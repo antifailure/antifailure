@@ -1,13 +1,13 @@
 {
   "counted_through": {
-    "console": "2026-12-01T19:45:13Z",
-    "control-plane-api": "2026-12-01T19:45:13Z",
-    "docs": "2026-12-01T19:45:14Z",
-    "installer": "2026-12-01T19:45:16Z",
-    "site-api": "2026-12-01T19:45:19Z",
-    "staging": "2026-12-01T19:45:19Z",
-    "website": "2026-12-01T19:45:14Z",
-    "installer-windows": "2026-12-01T19:45:16Z"
+    "console": "2026-12-02T15:47:05Z",
+    "control-plane-api": "2026-12-02T15:47:05Z",
+    "docs": "2026-12-02T15:47:06Z",
+    "installer": "2026-12-02T15:47:06Z",
+    "site-api": "2026-12-02T15:47:10Z",
+    "staging": "2026-12-02T15:47:10Z",
+    "website": "2026-12-02T15:47:06Z",
+    "installer-windows": "2026-12-02T15:47:06Z"
   },
   "days": [
     {
@@ -557,6 +557,12 @@
       "ok": 2
     },
     {
+      "id": "console",
+      "day": "2026-12-02",
+      "checks": 1,
+      "ok": 1
+    },
+    {
       "id": "control-plane-api",
       "day": "2026-09-02",
       "checks": 6,
@@ -1103,6 +1109,12 @@
       "ok": 2
     },
     {
+      "id": "control-plane-api",
+      "day": "2026-12-02",
+      "checks": 1,
+      "ok": 1
+    },
+    {
       "id": "docs",
       "day": "2026-09-02",
       "checks": 6,
@@ -1649,6 +1661,12 @@
       "ok": 2
     },
     {
+      "id": "docs",
+      "day": "2026-12-02",
+      "checks": 1,
+      "ok": 1
+    },
+    {
       "id": "installer",
       "day": "2026-09-02",
       "checks": 6,
@@ -2193,6 +2211,12 @@
       "day": "2026-12-01",
       "checks": 2,
       "ok": 2
+    },
+    {
+      "id": "installer",
+      "day": "2026-12-02",
+      "checks": 1,
+      "ok": 1
     },
     {
       "id": "installer-windows",
@@ -2541,6 +2565,12 @@
       "day": "2026-12-01",
       "checks": 2,
       "ok": 2
+    },
+    {
+      "id": "installer-windows",
+      "day": "2026-12-02",
+      "checks": 1,
+      "ok": 1
     },
     {
       "id": "site-api",
@@ -3087,6 +3117,12 @@
       "day": "2026-12-01",
       "checks": 2,
       "ok": 2
+    },
+    {
+      "id": "site-api",
+      "day": "2026-12-02",
+      "checks": 1,
+      "ok": 1
     },
     {
       "id": "staging",
@@ -3647,6 +3683,12 @@
       "ok": 0
     },
     {
+      "id": "staging",
+      "day": "2026-12-02",
+      "checks": 1,
+      "ok": 0
+    },
+    {
       "id": "website",
       "day": "2026-09-02",
       "checks": 6,
@@ -4191,6 +4233,12 @@
       "day": "2026-12-01",
       "checks": 2,
       "ok": 2
+    },
+    {
+      "id": "website",
+      "day": "2026-12-02",
+      "checks": 1,
+      "ok": 1
     }
   ]
 }
