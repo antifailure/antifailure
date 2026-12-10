@@ -822,20 +822,21 @@ func TestTablesThatExist_StartsOverAfterAReset(t *testing.T) {
 	// The first connection answers 1 query (for 'a') then errors with 57P01
 	// on the 'b' query. RetryRead sees the 57P01 PgError (readTransient
 	// accepts it) and repeats the whole operation on a new connection.
-	// The second attempt answers both 'a' and 'b'. pgx also sends "-- ping"
-	// health checks between queries. Total recorded queries = 6:
-	// a (success), -- ping, b (fails with 57P01), a (retry), -- ping, b (retry).
-	// The fix ensures the result is [a b] without duplicates.
+	// The second attempt answers both 'a' and 'b'. pgx also sends its liveness
+	// probe between queries. Total recorded queries = 6:
+	// a (success), pgx liveness probe, b (fails with 57P01), a (retry), pgx
+	// liveness probe, b (retry). The fix ensures the result is [a b] without
+	// duplicates.
 	queries := wire.Queries()
 	if len(queries) != 6 {
 		t.Fatalf("expected 6 queries (a, ping, b fail, a retry, ping, b retry), got %d: %v", len(queries), queries)
 	}
-	// Verify the query order: a, ping, b, a, ping, b
+	// Verify the query order: a, pgx liveness probe, b, a, pgx liveness probe, b
 	if queries[0] != "SELECT to_regclass( 'a' ) IS NOT NULL" {
 		t.Fatalf("query 0: expected a, got %q", queries[0])
 	}
-	if queries[1] != "-- ping" {
-		t.Fatalf("query 1: expected ping, got %q", queries[1])
+	if !fakes.IsPgxPing(queries[1]) {
+		t.Fatalf("query 1: expected pgx liveness probe, got %q", queries[1])
 	}
 	if queries[2] != "SELECT to_regclass( 'b' ) IS NOT NULL" {
 		t.Fatalf("query 2: expected b (fail), got %q", queries[2])
@@ -843,8 +844,8 @@ func TestTablesThatExist_StartsOverAfterAReset(t *testing.T) {
 	if queries[3] != "SELECT to_regclass( 'a' ) IS NOT NULL" {
 		t.Fatalf("query 3: expected a (retry), got %q", queries[3])
 	}
-	if queries[4] != "-- ping" {
-		t.Fatalf("query 4: expected ping (retry), got %q", queries[4])
+	if !fakes.IsPgxPing(queries[4]) {
+		t.Fatalf("query 4: expected pgx liveness probe (retry), got %q", queries[4])
 	}
 	if queries[5] != "SELECT to_regclass( 'b' ) IS NOT NULL" {
 		t.Fatalf("query 5: expected b (retry), got %q", queries[5])

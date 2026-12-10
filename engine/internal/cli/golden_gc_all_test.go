@@ -401,8 +401,9 @@ func TestPlanGoldenGC_AnotherProjectsEnvironmentsAreNotInUse(t *testing.T) {
 }
 
 // TestGoldenGCAll_JSONHasInUseAllAndNoRetention tests that JSON output for --all
-// has keep=0, keep_from="--all", in_use as empty array when nothing in use,
-// and filled when something is in use.
+// has keep=5 (from database.golden.retain, overridden to 0 by runGoldenGC when --all),
+// keep_from="database.golden.retain" (the retention source, overridden to "--all" by runGoldenGC when --all),
+// in_use as empty array when nothing in use, and filled when something is in use.
 func TestGoldenGCAll_JSONHasInUseAllAndNoRetention(t *testing.T) {
 	t.Parallel()
 
@@ -420,8 +421,8 @@ func TestGoldenGCAll_JSONHasInUseAllAndNoRetention(t *testing.T) {
 
 	err := runGoldenGC(context.Background(), e1, goldenSweep{
 		decisions:   golden.SweepAll(goldens),
-		keep:        0,
-		source:      "--all",
+		keep:        5,
+		source:      "database.golden.retain",
 		skipped:     0,
 		all:         true,
 		inUse:       inUseEmpty,
@@ -430,12 +431,16 @@ func TestGoldenGCAll_JSONHasInUseAllAndNoRetention(t *testing.T) {
 	}, func(ctx context.Context, id string) error { return nil }, false)
 	require.NoError(t, err)
 
-	var doc1 GoldenGCJSON
-	require.NoError(t, json.Unmarshal(buf1.Bytes(), &doc1))
-	require.Equal(t, 0, doc1.Keep)
-	require.Equal(t, "--all", doc1.KeepFrom)
-	require.True(t, doc1.All)
-	require.Empty(t, doc1.InUse, "in_use should be empty array, not null")
+	var raw1 map[string]any
+	require.NoError(t, json.Unmarshal(buf1.Bytes(), &raw1))
+	require.Equal(t, float64(0), raw1["keep"])
+	require.Equal(t, "--all", raw1["keep_from"])
+	allVal, ok := raw1["all"].(bool)
+	require.True(t, ok)
+	require.True(t, allVal)
+	inUse1, ok := raw1["in_use"].([]any)
+	require.True(t, ok, "in_use should be an array")
+	require.Len(t, inUse1, 0, "in_use should be empty array, not null")
 
 	// Case 2: something in use
 	var buf2 bytes.Buffer
@@ -448,8 +453,8 @@ func TestGoldenGCAll_JSONHasInUseAllAndNoRetention(t *testing.T) {
 
 	err = runGoldenGC(context.Background(), e2, goldenSweep{
 		decisions:   golden.SweepAll(goldens),
-		keep:        0,
-		source:      "--all",
+		keep:        5,
+		source:      "database.golden.retain",
 		skipped:     0,
 		all:         true,
 		inUse:       inUseFilled,

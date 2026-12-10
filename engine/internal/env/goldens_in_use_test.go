@@ -58,10 +58,11 @@ func TestGoldensInUse_GoldenAndCandidateNotCounted(t *testing.T) {
 	bus := events.NewBus(c)
 
 	// Use a custom fake that returns Inventory with "from" labels.
+	// Both golden and candidate have EnvID and "from" so that ONLY the Kind check excludes them.
 	customDB := &fakeProvider{
 		resources: []provider.Resource{
-			{Kind: "golden", ID: "gv_1", Labels: map[string]string{"from": "gv_1"}},
-			{Kind: "candidate", ID: "cand_1", Labels: map[string]string{"from": "gv_1"}},
+			{Kind: "golden", ID: "gv_1", EnvID: "env_golden", Labels: map[string]string{"from": "gv_1"}},
+			{Kind: "candidate", ID: "cand_1", EnvID: "env_candidate", Labels: map[string]string{"from": "gv_1"}},
 			{Kind: "branch", ID: "br_1", EnvID: "env_1", Labels: map[string]string{"from": "gv_1"}},
 		},
 	}
@@ -121,11 +122,14 @@ func TestGoldensInUse_SortedByVersionThenEnvID(t *testing.T) {
 	c := clock.New()
 	bus := events.NewBus(c)
 
+	// Return environments for gv_1 in reverse order (env_z, env_m, env_a)
+	// to prove the sorting happens inside goldensInUseWithin.
 	customDB := &fakeProvider{
 		resources: []provider.Resource{
 			{Kind: "branch", ID: "br_3", EnvID: "env_c", Labels: map[string]string{"from": "gv_2"}},
-			{Kind: "branch", ID: "br_1", EnvID: "env_a", Labels: map[string]string{"from": "gv_1"}},
-			{Kind: "branch", ID: "br_2", EnvID: "env_b", Labels: map[string]string{"from": "gv_1"}},
+			{Kind: "branch", ID: "br_1", EnvID: "env_z", Labels: map[string]string{"from": "gv_1"}},
+			{Kind: "branch", ID: "br_2", EnvID: "env_m", Labels: map[string]string{"from": "gv_1"}},
+			{Kind: "branch", ID: "br_4", EnvID: "env_a", Labels: map[string]string{"from": "gv_1"}},
 		},
 	}
 
@@ -141,14 +145,15 @@ func TestGoldensInUse_SortedByVersionThenEnvID(t *testing.T) {
 	require.Len(t, res, 2)
 	// Sorted by version: gv_1 then gv_2
 	require.Equal(t, "gv_1", res[0].Version)
-	require.Equal(t, []string{"env_a", "env_b"}, res[0].Environments)
+	// Environments within gv_1 must be sorted: env_a, env_m, env_z
+	require.Equal(t, []string{"env_a", "env_m", "env_z"}, res[0].Environments)
 	require.Equal(t, "gv_2", res[1].Version)
 	require.Equal(t, []string{"env_c"}, res[1].Environments)
 }
 
 // TestDestroyEnvironmentDatabases_CallsDestroyOncePerEnvironment tests that
 // DestroyEnvironmentDatabases calls Destroy once per environment with the
-// resource's ProviderRef.
+// resource's ProviderRef (EnvID and ProviderRef from Inventory).
 func TestDestroyEnvironmentDatabases_CallsDestroyOncePerEnvironment(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -164,7 +169,7 @@ func TestDestroyEnvironmentDatabases_CallsDestroyOncePerEnvironment(t *testing.T
 			{Kind: "branch", ID: "br_1", EnvID: "env_1", Labels: map[string]string{"from": "gv_1"}},
 			{Kind: "branch", ID: "br_2", EnvID: "env_2", Labels: map[string]string{"from": "gv_1"}},
 		},
-		destroyed: []string{},
+		destroyedBranches: []provider.Branch{},
 	}
 
 	o := &Orchestrator{
@@ -177,7 +182,11 @@ func TestDestroyEnvironmentDatabases_CallsDestroyOncePerEnvironment(t *testing.T
 	removed, err := o.destroyEnvironmentDatabasesWithin(ctx, s, []string{"env_1", "env_2"})
 	require.NoError(t, err)
 	require.Equal(t, 2, removed)
-	require.Equal(t, []string{"br_1", "br_2"}, customDB.destroyed)
+	require.Len(t, customDB.destroyedBranches, 2)
+	require.Equal(t, "env_1", customDB.destroyedBranches[0].EnvID)
+	require.Equal(t, "br_1", customDB.destroyedBranches[0].ProviderRef)
+	require.Equal(t, "env_2", customDB.destroyedBranches[1].EnvID)
+	require.Equal(t, "br_2", customDB.destroyedBranches[1].ProviderRef)
 }
 
 // TestDestroyEnvironmentDatabases_ContinuesPastFailure tests that it continues
@@ -198,8 +207,8 @@ func TestDestroyEnvironmentDatabases_ContinuesPastFailure(t *testing.T) {
 			{Kind: "branch", ID: "br_2", EnvID: "env_2", Labels: map[string]string{"from": "gv_1"}},
 			{Kind: "branch", ID: "br_3", EnvID: "env_3", Labels: map[string]string{"from": "gv_1"}},
 		},
-		destroyed:   []string{},
-		failOnEnvID: "env_2",
+		destroyedBranches: []provider.Branch{},
+		failOnEnvID:       "env_2",
 	}
 
 	o := &Orchestrator{
@@ -213,7 +222,9 @@ func TestDestroyEnvironmentDatabases_ContinuesPastFailure(t *testing.T) {
 	require.Error(t, err)
 	require.Equal(t, 2, removed) // env_1 and env_3 succeeded
 	require.Contains(t, err.Error(), "env_2")
-	require.Equal(t, []string{"br_1", "br_3"}, customDB.destroyed)
+	require.Len(t, customDB.destroyedBranches, 2)
+	require.Equal(t, "br_1", customDB.destroyedBranches[0].ProviderRef)
+	require.Equal(t, "br_3", customDB.destroyedBranches[1].ProviderRef)
 }
 
 // TestDestroyEnvironmentDatabases_NotFoundInInventory tests that an
@@ -232,7 +243,7 @@ func TestDestroyEnvironmentDatabases_NotFoundInInventory(t *testing.T) {
 		resources: []provider.Resource{
 			{Kind: "branch", ID: "br_1", EnvID: "env_1", Labels: map[string]string{"from": "gv_1"}},
 		},
-		destroyed: []string{},
+		destroyedBranches: []provider.Branch{},
 	}
 
 	o := &Orchestrator{
@@ -247,13 +258,15 @@ func TestDestroyEnvironmentDatabases_NotFoundInInventory(t *testing.T) {
 	require.Equal(t, 1, removed)
 	require.Contains(t, err.Error(), "env_not_exist")
 	require.Contains(t, err.Error(), "no database branch is recorded for environment env_not_exist")
+	require.Len(t, customDB.destroyedBranches, 1)
+	require.Equal(t, "br_1", customDB.destroyedBranches[0].ProviderRef)
 }
 
 // fakeProvider implements provider.Database with custom Inventory and Destroy.
 type fakeProvider struct {
-	resources   []provider.Resource
-	destroyed   []string
-	failOnEnvID string
+	resources         []provider.Resource
+	destroyedBranches []provider.Branch
+	failOnEnvID       string
 }
 
 func (f *fakeProvider) Inventory(ctx context.Context) ([]provider.Resource, error) {
@@ -276,7 +289,7 @@ func (f *fakeProvider) Destroy(ctx context.Context, b provider.Branch) error {
 	if f.failOnEnvID != "" && b.EnvID == f.failOnEnvID {
 		return &fakeDestroyError{envID: b.EnvID}
 	}
-	f.destroyed = append(f.destroyed, b.ProviderRef)
+	f.destroyedBranches = append(f.destroyedBranches, b)
 	return nil
 }
 
