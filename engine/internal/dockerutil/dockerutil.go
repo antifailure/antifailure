@@ -32,6 +32,72 @@ import (
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 )
 
+// CleanupWait is the maximum time a cleanup after an ordinary failure may
+// wait for the Docker daemon to answer.
+//
+// A cleanup that runs because something else failed (not because the user
+// pressed Control C) gets this budget. The daemon is expected to be healthy
+// in this case, so ten seconds is ample. If the daemon does not answer, the
+// cleanup returns an error and the resource is recorded in the journal so
+// that af down removes it.
+const CleanupWait = 10 * time.Second
+
+// InterruptWait is the maximum time a cleanup after a context cancellation
+// may wait for the Docker daemon to answer.
+//
+// When the user presses Control C, the context is cancelled. Several cleanup
+// paths deliberately detach from that cancellation with context.WithoutCancel
+// so that a container created but not started can still be removed. If the
+// daemon has died and accepts the connection but never answers, that call
+// would block forever. This bound limits the wait to two seconds after an
+// interrupt, so the person waiting gets control back promptly. A cleanup that
+// is cut short leaves its resource recorded in the journal so that af down
+// removes it.
+const InterruptWait = 2 * time.Second
+
+// CleanupContext returns a context for a cleanup operation that outlives a
+// cancelled parent but is bounded.
+//
+// It is equivalent to CleanupContextWithin(ctx, CleanupWait). The returned
+// context keeps the parent's values (via context.WithoutCancel) and has a
+// deadline of CleanupWait from now, or InterruptWait if the parent was
+// already cancelled at the moment of the call. The cancel function must be
+// called when the cleanup finishes.
+func CleanupContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return CleanupContextWithin(ctx, CleanupWait)
+}
+
+// CleanupContextWithin returns a context for a cleanup operation with a
+// specific limit.
+//
+// The returned context keeps the parent's values (via context.WithoutCancel)
+// and has a deadline of limit from now, except when the parent is already
+// cancelled (ctx.Err() != nil), in which case the deadline is min(limit,
+// InterruptWait). This bounds the wait after an interrupt while still
+// allowing longer waits for ordinary failures. The cancel function must be
+// called when the cleanup finishes.
+func CleanupContextWithin(ctx context.Context, limit time.Duration) (context.Context, context.CancelFunc) {
+	d := limit
+	if ctx.Err() != nil {
+		if InterruptWait < d {
+			d = InterruptWait
+		}
+	}
+	return context.WithTimeout(context.WithoutCancel(ctx), d)
+}
+
+// Alive pings the Docker daemon with its own timeout and returns the ping
+// error, or nil when the daemon answered.
+//
+// This is used to check whether a daemon is reachable without blocking the
+// caller indefinitely. The within parameter bounds the ping.
+func Alive(ctx context.Context, cli *client.Client, within time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, within)
+	defer cancel()
+	_, err := cli.Ping(ctx, client.PingOptions{})
+	return err
+}
+
 // Labels stamped on everything Antifailure creates.
 const (
 	// LabelManaged is present on every resource and on nothing else. Its

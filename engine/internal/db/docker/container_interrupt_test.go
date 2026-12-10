@@ -1,0 +1,93 @@
+package docker
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/antifailure/antifailure/engine/internal/clock"
+	"github.com/antifailure/antifailure/engine/internal/testutil/fakes"
+	"github.com/stretchr/testify/require"
+)
+
+// TestStartFailure_CleanupDoesNotHangOnDeadDaemon tests that when starting a
+// database container, if ContainerStart fails, the removal of the created
+// container does not hang on a dead daemon.
+//
+// Without the fix, this would hang forever because the cleanup uses
+// context.WithoutCancel with no deadline against a daemon that accepts the
+// connection but never answers.
+func TestStartFailure_CleanupDoesNotHangOnDeadDaemon(t *testing.T) {
+	// Fake daemon: container create succeeds, start fails (500), and all
+	// other paths (including the inspect that remove does first) hang.
+	fd := fakes.NewFakeDocker(t, map[string]http.HandlerFunc{
+		"POST /containers/create*": func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]string{"Id": "c1"})
+		},
+		"POST /containers/*/start": func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+			w.Write([]byte(`{"message":"container start failed"}`))
+		},
+		"DELETE /containers/test-db": func(w http.ResponseWriter, r *http.Request) {
+			// Initial remove of test-db (not found) - return 404
+			w.WriteHeader(http.StatusNotFound)
+			_ = json.NewEncoder(w).Encode(map[string]string{"message": "No such container"})
+		},
+		"GET /images/*": func(w http.ResponseWriter, r *http.Request) {
+			// Image inspect for ensureImage - return a valid image so it doesn't pull
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"Id":     "sha256:fake-image-id",
+				"Config": map[string]interface{}{},
+			})
+		},
+	}, fakes.BehaviorHang) // everything else (inspect, remove of created container) hangs
+
+	// Create a Provider with the fake daemon.
+	p, err := New(Options{Version: 17, Clock: clock.New()})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = p.Close() })
+
+	// Use a cancellable context. Run the function in a goroutine, cancel
+	// after create succeeds (detected by watching fd.Requests), so that
+	// cleanup runs with a cancelled parent (InterruptWait=2s).
+	ctx, cancel := context.WithCancel(context.Background())
+
+	errCh := make(chan error, 1)
+	go func() {
+		_, err := p.startWithRetry(ctx, "test-db", "postgres:17-alpine", map[string]string{}, nil, nil, 0)
+		errCh <- err
+	}()
+
+	// Wait for create to be called.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		reqs := fd.Requests()
+		for _, req := range reqs {
+			if strings.HasPrefix(req, "POST /containers/create") {
+				// Create succeeded, now cancel to simulate interrupt.
+				cancel()
+				goto waitResult
+			}
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Logf("Requests received: %v", fd.Requests())
+	t.Fatal("timed out waiting for container create")
+
+waitResult:
+	t.Logf("Requests received: %v", fd.Requests())
+	select {
+	case err := <-errCh:
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "db.docker: start the container")
+	case <-time.After(3 * time.Second):
+		t.Fatal("startWithRetry did not return within 3 seconds")
+	}
+}

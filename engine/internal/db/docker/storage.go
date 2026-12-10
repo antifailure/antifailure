@@ -186,7 +186,12 @@ func (p *Provider) startStorageAnchor(ctx context.Context, envID, img, vol strin
 		return fmt.Errorf("db.docker: create the data directory anchor %s: %w", name, err)
 	}
 	if _, err := p.cli.ContainerStart(ctx, resp.ID, client.ContainerStartOptions{}); err != nil {
-		_ = p.remove(context.WithoutCancel(ctx), resp.ID)
+		// Without cancellation so that a container created but not started is
+		// removed even when the context was cancelled. The wait is bounded so
+		// that a dead daemon does not make an interrupt wait forever.
+		cleanupCtx, cancel := dockerutil.CleanupContext(ctx)
+		defer cancel()
+		_ = p.remove(cleanupCtx, resp.ID)
 		return fmt.Errorf("db.docker: start the data directory anchor %s: %w", name, err)
 	}
 	return nil

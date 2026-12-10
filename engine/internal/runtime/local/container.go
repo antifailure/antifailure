@@ -521,8 +521,11 @@ func (r *Runtime) createIngress(
 	remove := func() {
 		// Without cancellation, because the context that failed the attempt is
 		// often the one that was cancelled, and a container left created holds
-		// the name against every retry after it.
-		_ = dockerutil.RemoveContainer(context.WithoutCancel(ctx), r.cli, resp.ID)
+		// the name against every retry after it. The wait is bounded so that a
+		// dead daemon does not make an interrupt wait forever.
+		cleanupCtx, cancel := dockerutil.CleanupContext(ctx)
+		defer cancel()
+		_ = dockerutil.RemoveContainer(cleanupCtx, r.cli, resp.ID)
 	}
 	if _, err := r.cli.NetworkConnect(ctx, nets.inner, client.NetworkConnectOptions{
 		Container:      resp.ID,
@@ -757,9 +760,12 @@ func (r *Runtime) runOnceAs(
 	}
 	var output string
 	defer func() {
-		c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 60*time.Second)
+		// The container is removed on any exit path. The 60 second budget is
+		// longer than InterruptWait, so we use CleanupContextWithin to keep
+		// that bound while still allowing the full wait for ordinary failures.
+		cleanupCtx, cancel := dockerutil.CleanupContextWithin(ctx, 60*time.Second)
 		defer cancel()
-		_ = dockerutil.RemoveContainer(c, r.cli, id)
+		_ = dockerutil.RemoveContainer(cleanupCtx, r.cli, id)
 	}()
 
 	if _, err := r.cli.ContainerStart(ctx, id, client.ContainerStartOptions{}); err != nil {
@@ -888,7 +894,12 @@ const maxLogLines = 40
 
 // lastLogLines reads the end of a container's output, redacted.
 func (r *Runtime) lastLogLines(ctx context.Context, id string) string {
-	rc, err := r.cli.ContainerLogs(context.WithoutCancel(ctx), id, client.ContainerLogsOptions{
+	// Without cancellation so that logs can be read after a failure even when
+	// the context was cancelled. The wait is bounded so that a dead daemon
+	// does not make an interrupt wait forever.
+	cleanupCtx, cancel := dockerutil.CleanupContext(ctx)
+	defer cancel()
+	rc, err := r.cli.ContainerLogs(cleanupCtx, id, client.ContainerLogsOptions{
 		ShowStdout: true, ShowStderr: true, Tail: strconv.Itoa(maxLogLines),
 	})
 	if err != nil {

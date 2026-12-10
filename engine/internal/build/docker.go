@@ -125,6 +125,8 @@ func NewDockerBuilder(opts DockerOptions) (*DockerBuilder, error) {
 		opts.Getenv = os.Getenv
 	}
 	b := &DockerBuilder{cli: cli, clock: opts.Clock, redactor: opts.Redactor, noCache: opts.NoCache}
+	// The 2 second bound in wantsBuildKit limits how long an interrupt during
+	// construction waits for the daemon to answer.
 	b.buildKit = wantsBuildKit(context.Background(), cli, opts.Getenv)
 	return b, nil
 }

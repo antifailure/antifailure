@@ -212,7 +212,12 @@ func startLocalServerOn(ctx context.Context, cli *dockerclient.Client, port int)
 	}
 	if _, err := cli.ContainerStart(ctx, resp.ID, dockerclient.ContainerStartOptions{}); err != nil {
 		startErr := fmt.Errorf("datastore.mysql: starting the %s container: %w", LocalServerName, err)
-		_, rmErr := cli.ContainerRemove(context.WithoutCancel(ctx), resp.ID,
+		// Without cancellation so that a container created but not started is
+		// removed even when the context was cancelled. The wait is bounded so
+		// that a dead daemon does not make an interrupt wait forever.
+		cleanupCtx, cancel := dockerutil.CleanupContext(ctx)
+		defer cancel()
+		_, rmErr := cli.ContainerRemove(cleanupCtx, resp.ID,
 			dockerclient.ContainerRemoveOptions{Force: true, RemoveVolumes: true})
 		if rmErr != nil && !cerrdefs.IsNotFound(rmErr) {
 			return errors.Join(startErr, fmt.Errorf(

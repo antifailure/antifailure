@@ -179,7 +179,12 @@ func (p *Provider) startWithRetry(
 	}
 
 	if _, err := p.cli.ContainerStart(ctx, resp.ID, client.ContainerStartOptions{}); err != nil {
-		_ = p.remove(context.WithoutCancel(ctx), resp.ID)
+		// Without cancellation so that a container created but not started is
+		// removed even when the context was cancelled. The wait is bounded so
+		// that a dead daemon does not make an interrupt wait forever.
+		cleanupCtx, cancel := dockerutil.CleanupContext(ctx)
+		defer cancel()
+		_ = p.remove(cleanupCtx, resp.ID)
 		// A port that was free when it was probed and taken when it was bound.
 		//
 		// The allocator asks the kernel whether it can listen on a port before

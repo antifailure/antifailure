@@ -286,8 +286,13 @@ func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) 
 	}
 	// The candidate is removed whatever happens. A failed refresh that leaves
 	// a running Postgres behind is exactly the kind of leak the journal exists
-	// to catch, and not creating it is better than catching it.
-	defer func() { _ = p.remove(context.WithoutCancel(ctx), c.id) }()
+	// to catch, and not creating it is better than catching it. The wait is
+	// bounded so that a dead daemon does not make an interrupt wait forever.
+	defer func() {
+		cleanupCtx, cancel := dockerutil.CleanupContext(ctx)
+		defer cancel()
+		_ = p.remove(cleanupCtx, c.id)
+	}()
 
 	conn := p.connString(c.port)
 	if err := p.waitReady(ctx, conn); err != nil {

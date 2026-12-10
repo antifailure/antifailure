@@ -12,6 +12,7 @@ import (
 
 	"github.com/moby/moby/client"
 
+	"github.com/antifailure/antifailure/engine/internal/dockerutil"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/proxyimage"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
@@ -277,8 +278,10 @@ func (r *Runtime) dialFromProxy(ctx context.Context, proxy, address string) (str
 func (r *Runtime) tearDownAfterEmulator(ctx context.Context, envID string, cause error) error {
 	// A context of its own. The caller's may already be done, and a teardown
 	// that inherits a cancelled context removes nothing while reporting that it
-	// did.
-	tctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+	// did. The 2 minute budget is longer than InterruptWait, so we use
+	// CleanupContextWithin to keep that bound while still allowing the full
+	// wait for ordinary failures.
+	tctx, cancel := dockerutil.CleanupContextWithin(ctx, 2*time.Minute)
 	defer cancel()
 	if _, err := r.Down(tctx, envID); err != nil {
 		// Both, because the first one says what went wrong and the second says

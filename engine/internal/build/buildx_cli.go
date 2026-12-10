@@ -29,6 +29,11 @@ func (b *DockerBuilder) buildxAvailable(ctx context.Context) (string, bool) {
 	cmd := exec.CommandContext(probe, path, "buildx", "version")
 	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
 	cmd.Env = dockerBuildEnv()
+	// WaitDelay bounds how long cmd.Wait waits for the copying goroutines
+	// after the process exits. A grandchild of the CLI (a credential helper,
+	// a buildx child) can hold the pipes open for ever, so without this an
+	// interrupt would wait until the grandchild exits.
+	cmd.WaitDelay = 2 * time.Second
 	if cmd.Run() != nil {
 		return "", false
 	}
@@ -38,6 +43,11 @@ func (b *DockerBuilder) buildxAvailable(ctx context.Context) (string, bool) {
 	}
 	cmd = exec.CommandContext(probe, path, "--host", b.cli.DaemonHost(), "info", "--format", "{{.ID}}")
 	cmd.Env = dockerBuildEnv()
+	// WaitDelay bounds how long cmd.Wait waits for the copying goroutines
+	// after the process exits. A grandchild of the CLI can hold the pipes
+	// open for ever, so without this an interrupt would wait until the
+	// grandchild exits.
+	cmd.WaitDelay = 2 * time.Second
 	cliID, err := cmd.Output()
 	if err != nil || strings.TrimSpace(string(cliID)) != info.Info.ID {
 		return "", false
@@ -91,6 +101,11 @@ func (b *DockerBuilder) attemptBuildx(
 	cmd.Stdin = req.Context.tarWith(extra)
 	output := &buildxOutput{redactor: b.redactor, progress: req.Progress}
 	cmd.Stdout, cmd.Stderr = output, output
+	// WaitDelay bounds how long cmd.Wait waits for the copying goroutines
+	// after the process exits. A grandchild of the CLI (a credential helper,
+	// a buildx child) can hold the pipes open for ever, so without this an
+	// interrupt would wait until the grandchild exits.
+	cmd.WaitDelay = 2 * time.Second
 	err = cmd.Run()
 	output.flush()
 	if ctx.Err() != nil {

@@ -274,7 +274,11 @@ func startLocalServerOn(ctx context.Context, cli *dockerclient.Client, port int)
 		// is a caller's deadline, and that is exactly when the container must
 		// still go. Volumes with it: the image declares one for its data
 		// directory, and a server that never started wrote nothing into it.
-		_, rmErr := cli.ContainerRemove(context.WithoutCancel(ctx), resp.ID,
+		// The wait is bounded so that a dead daemon does not make an interrupt
+		// wait forever.
+		cleanupCtx, cancel := dockerutil.CleanupContext(ctx)
+		defer cancel()
+		_, rmErr := cli.ContainerRemove(cleanupCtx, resp.ID,
 			dockerclient.ContainerRemoveOptions{Force: true, RemoveVolumes: true})
 		if rmErr != nil && !cerrdefs.IsNotFound(rmErr) {
 			return errors.Join(startErr, fmt.Errorf(

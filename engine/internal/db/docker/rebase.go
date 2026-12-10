@@ -281,8 +281,10 @@ func (p *Provider) branchReady(
 	// WithoutCancel, because the reason the wait ended may be that the context
 	// did, and the server's own account of why it refused is the deliverable. A
 	// log read on a cancelled context returns nothing, and nothing here is read
-	// as "not this finding".
-	logCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	// as "not this finding". The 30 second budget is longer than InterruptWait,
+	// so we use CleanupContextWithin to keep that bound while still allowing
+	// the full wait for ordinary failures.
+	logCtx, cancel := dockerutil.CleanupContextWithin(ctx, 30*time.Second)
 	defer cancel()
 	if said, ok := p.postmasterRefusal(logCtx, id); ok {
 		return aferrors.Coded(aferrors.AFDB044,
@@ -333,8 +335,13 @@ func (p *Provider) CheckImage(ctx context.Context, image string) error {
 	}
 	// Removed whatever happens, and labelled a candidate so that the sweep
 	// which collects orphaned candidates collects one of these too if the
-	// process is killed between the start and this defer.
-	defer func() { _ = p.remove(context.WithoutCancel(ctx), c.id) }()
+	// process is killed between the start and this defer. The wait is bounded
+	// so that a dead daemon does not make an interrupt wait forever.
+	defer func() {
+		cleanupCtx, cancel := dockerutil.CleanupContext(ctx)
+		defer cancel()
+		_ = p.remove(cleanupCtx, c.id)
+	}()
 	conn := p.connString(c.port)
 	if err := p.waitReady(ctx, conn); err != nil {
 		return err

@@ -200,7 +200,12 @@ func (r *Runtime) seedTransport(
 		return nil, nil, err
 	}
 	remove := func() {
-		_ = dockerutil.RemoveContainer(context.WithoutCancel(ctx), r.cli, id)
+		// Without cancellation so that a half-created container is removed even
+		// when the context was cancelled. The wait is bounded so that a dead
+		// daemon does not make an interrupt wait forever.
+		cleanupCtx, cancel := dockerutil.CleanupContext(ctx)
+		defer cancel()
+		_ = dockerutil.RemoveContainer(cleanupCtx, r.cli, id)
 		r.ports.Release(hostPort)
 	}
 	address := net.JoinHostPort("127.0.0.1", strconv.Itoa(hostPort))
@@ -353,11 +358,21 @@ func (r *Runtime) createSeedForwarder(
 		Container:      resp.ID,
 		EndpointConfig: &network.EndpointSettings{},
 	}); err != nil {
-		_ = dockerutil.RemoveContainer(context.WithoutCancel(ctx), r.cli, resp.ID)
+		// Without cancellation so that a half-created container is removed even
+		// when the context was cancelled. The wait is bounded so that a dead
+		// daemon does not make an interrupt wait forever.
+		cleanupCtx, cancel := dockerutil.CleanupContext(ctx)
+		defer cancel()
+		_ = dockerutil.RemoveContainer(cleanupCtx, r.cli, resp.ID)
 		return "", fmt.Errorf("attaching the seeding forwarder: %w", err)
 	}
 	if _, err := r.cli.ContainerStart(ctx, resp.ID, client.ContainerStartOptions{}); err != nil {
-		_ = dockerutil.RemoveContainer(context.WithoutCancel(ctx), r.cli, resp.ID)
+		// Without cancellation so that a half-created container is removed even
+		// when the context was cancelled. The wait is bounded so that a dead
+		// daemon does not make an interrupt wait forever.
+		cleanupCtx, cancel := dockerutil.CleanupContext(ctx)
+		defer cancel()
+		_ = dockerutil.RemoveContainer(cleanupCtx, r.cli, resp.ID)
 		return "", fmt.Errorf("starting the seeding forwarder: %w", err)
 	}
 	return resp.ID, nil
