@@ -64,6 +64,11 @@ import (
 // StateDir is where local state lives, relative to the repository root.
 const StateDir = ".antifailure"
 
+// storeDestroyWait bounds how long a datastore Destroy call may wait.
+// This prevents a local Docker-backed store from holding up the entire
+// teardown indefinitely when the daemon is unresponsive.
+const storeDestroyWait = 60 * time.Second
+
 // Options configure an orchestrator.
 type Options struct {
 	// Root is the repository root, where the manifest and .antifailure live.
@@ -3131,7 +3136,25 @@ func (o *Orchestrator) Down(ctx context.Context) (*Teardown, error) {
 	// double every number on it.
 	o.ReportDecisions(ctx, s)
 
-	td := o.teardown(ctx, s, o.envID)
+	// Build the finish command: "af down" plus --branch if the branch is not empty.
+	branch := o.Branch()
+	finish := "af down"
+	if branch != "" {
+		// Quote the branch if it contains characters outside [A-Za-z0-9._/-].
+		needsQuote := false
+		for _, c := range branch {
+			if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '/' || c == '-') {
+				needsQuote = true
+				break
+			}
+		}
+		if needsQuote {
+			finish += " --branch " + strconv.Quote(branch)
+		} else {
+			finish += " --branch " + branch
+		}
+	}
+	td := o.teardown(ctx, s, o.envID, finish)
 
 	// Ordering, and it is load bearing rather than stylistic: the replay inside
 	// teardown can append to td.Pending, and the event below reports
@@ -3170,6 +3193,20 @@ func (o *Orchestrator) Down(ctx context.Context) (*Teardown, error) {
 	return td, nil
 }
 
+// runtimePendingReason builds the pending reason sentence for a dead runtime.
+// It returns a single plain sentence with the exact command to finish teardown.
+func runtimePendingReason(err error, runtimeName, finish string) string {
+	msg := err.Error()
+	// Truncate at first newline to drop any NextStep line from coded errors.
+	if idx := strings.Index(msg, "\n"); idx >= 0 {
+		msg = msg[:idx]
+	}
+	if runtimeName == "local" {
+		return "the container runtime did not answer (" + msg + "), so this environment's containers, networks and volumes were not removed and are still recorded. Start Docker, then run: " + finish
+	}
+	return "the " + runtimeName + " runtime did not answer (" + msg + "), so this environment's containers, networks and volumes were not removed and are still recorded. Make it reachable again, then run: " + finish
+}
+
 // teardown removes one environment and everything recorded against it.
 //
 // Separate from Down and taking the environment id rather than reading
@@ -3178,30 +3215,19 @@ func (o *Orchestrator) Down(ctx context.Context) (*Teardown, error) {
 // through a hash, and there is no way back from the id to the branch. Down
 // passes its own id and gets what it always got.
 //
-// The three steps and their order are the whole contract. The runtime sweep
-// asks the daemon what carries this environment's labels, which covers
-// everything running and nothing else. The database goes second, because a
-// service still running against a database that has been taken away produces a
-// page of connection errors that has nothing to do with why the environment
-// went away. The journal goes last, and only after the sweep, because the two
-// find different things: the journal knows what was recorded, which covers a
-// resource created in the instant before a crash, a resource at a provider
-// with no daemon to sweep, and every kind no sweep looks for. Running both and
-// merging what each leaves behind is the only combination in which neither gap
-// is silent.
-func (o *Orchestrator) teardown(ctx context.Context, s *session, envID string) *Teardown {
+// The order is the whole contract. The database branch and the datastores
+// are provider side, paid and remote, and they must not queue behind a daemon
+// that is not answering. So provider side goes first. The runtime sweep
+// is bounded by a probe, so a daemon that accepts and never answers turns an
+// unbounded wait into a bounded one. The journal replay runs last and
+// compensates what the sweep missed. When the runtime is down, the replay
+// skips the Docker client path entirely and drops the runtime's own container,
+// network and volume records from the pending list because the single runtime
+// sentence covers them.
+func (o *Orchestrator) teardown(ctx context.Context, s *session, envID string, finish string) *Teardown {
 	td := &Teardown{EnvID: envID}
 
-	rt, err := s.runtime.Down(ctx, envID)
-	td.Removed += rt.Removed
-	td.Pending = append(td.Pending, rt.Pending...)
-	if err != nil {
-		td.Pending = append(td.Pending, provider.PendingResource{
-			Kind: "runtime", ID: envID, Reason: err.Error(),
-		})
-	}
-	o.progress(fmt.Sprintf("removed %d runtime resources", rt.Removed))
-
+	// a. Provider side first: database branch (paid, remote, billed by the hour).
 	if err := s.dbProv.Destroy(ctx, provider.Branch{EnvID: envID}); err != nil {
 		td.Pending = append(td.Pending, provider.PendingResource{
 			Kind: "database", ID: envID, Reason: err.Error(),
@@ -3211,19 +3237,32 @@ func (o *Orchestrator) teardown(ctx context.Context, s *session, envID string) *
 		o.progress("removed the database branch")
 	}
 
-	// The datastores, after the runtime and beside the database, for the same
-	// reason the database is where it is: a service still running against a
-	// store that has been taken away produces a page of errors that has
-	// nothing to do with why the environment went away.
+	// b. Datastores, each bounded by storeDestroyWait so a local Docker-backed
+	// store cannot hold the rest forever.
 	o.datastoreTeardown(ctx, s, envID, td)
 
-	// The rolling deploy check's own environments, which carry identifiers of
-	// their own so the sweep above does not see them. They exist only while
-	// that check is running, which means they are here for exactly the case
-	// that matters: a run somebody interrupted.
-	o.rollingDown(ctx, s, envID, td)
+	// c. Runtime sweep: bounded probe then label sweep.
+	rt, err := s.runtime.Down(ctx, envID)
+	td.Removed += rt.Removed
+	td.Pending = append(td.Pending, rt.Pending...)
+	dockerDown := err != nil
+	if dockerDown {
+		// Build the single clear sentence with the exact command to finish.
+		runtimeName := s.runtime.Name()
+		td.Pending = append(td.Pending, provider.PendingResource{
+			Kind: "runtime", ID: envID, Reason: runtimePendingReason(err, runtimeName, finish),
+		})
+	}
+	o.progress(fmt.Sprintf("removed %d runtime resources", rt.Removed))
 
-	o.reconcile(ctx, s, envID, td)
+	// d. Rolling deploy check's environments. Their database destroy always runs;
+	// their runtime Down only when the main runtime was reachable.
+	o.rollingDown(ctx, s, envID, td, !dockerDown)
+
+	// e. Journal replay. When dockerDown is true, skip the Docker client path
+	// entirely and drop the runtime's own container/network/volume Skipped
+	// records from the pending list because the single runtime sentence covers them.
+	o.reconcile(ctx, s, envID, td, dockerDown, finish)
 	return td
 }
 

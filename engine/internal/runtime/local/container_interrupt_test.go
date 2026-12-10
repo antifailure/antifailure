@@ -22,9 +22,16 @@ import (
 // context.WithoutCancel with no deadline against a daemon that accepts the
 // connection but never answers.
 func TestServiceForwarder_CleanupDoesNotHangOnDeadDaemon(t *testing.T) {
+	// Create a cancellable context BEFORE the fake docker, so the network
+	// connect handler can cancel it before writing its 500 response. This
+	// ensures the cleanup always runs after cancellation, making the test
+	// deterministic.
+	ctx, cancel := context.WithCancel(context.Background())
+
 	// Fake daemon: container create succeeds, network connect fails (500),
 	// and all other paths (including the inspect that RemoveContainer does
-	// first) hang.
+	// first) hang. The network connect handler cancels the context before
+	// responding, so the cleanup runs with a cancelled parent (InterruptWait=2s).
 	fd := fakes.NewFakeDocker(t, map[string]http.HandlerFunc{
 		"POST /containers/create*": func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
@@ -32,6 +39,7 @@ func TestServiceForwarder_CleanupDoesNotHangOnDeadDaemon(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]string{"Id": "c1"})
 		},
 		"POST /networks/*": func(w http.ResponseWriter, r *http.Request) {
+			cancel()
 			w.WriteHeader(http.StatusInternalServerError)
 			w.Write([]byte(`{"message":"network connect failed"}`))
 		},
@@ -47,11 +55,6 @@ func TestServiceForwarder_CleanupDoesNotHangOnDeadDaemon(t *testing.T) {
 	s := provider.ServiceSpec{Name: "web", Port: 8080, Kind: "web"}
 	nets := networks{inner: "fake-inner", edge: "fake-edge"}
 
-	// Use a context with a short timeout so it expires after create+connect
-	// but before cleanup. CleanupContext will then use InterruptWait (2s).
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer cancel()
-
 	start := time.Now()
 	err = r.createIngress(ctx, spec, s, nets, "test-ingress", 12345)
 	elapsed := time.Since(start)
@@ -59,8 +62,8 @@ func TestServiceForwarder_CleanupDoesNotHangOnDeadDaemon(t *testing.T) {
 	// Debug: print all requests received
 	t.Logf("Requests received: %v", fd.Requests())
 
-	// Must return its error in under 15 seconds (CleanupWait=10s + slack).
-	require.Less(t, elapsed, 15*time.Second, "createIngress must return promptly when context is cancelled")
+	// Must return its error in under 4 seconds (InterruptWait=2s + slack).
+	require.Less(t, elapsed, 4*time.Second, "createIngress must return promptly when context is cancelled")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "attaching the forwarder")
 }
@@ -68,8 +71,15 @@ func TestServiceForwarder_CleanupDoesNotHangOnDeadDaemon(t *testing.T) {
 // TestServiceForwarder_CleanupDoesNotHangOnDeadDaemon_StartFail tests that when
 // creating a service forwarder, if ContainerStart fails, the removal does not hang.
 func TestServiceForwarder_CleanupDoesNotHangOnDeadDaemon_StartFail(t *testing.T) {
+	// Create a cancellable context BEFORE the fake docker, so the container
+	// start handler can cancel it before writing its 500 response. This ensures
+	// the cleanup always runs after cancellation, making the test deterministic.
+	ctx, cancel := context.WithCancel(context.Background())
+
 	// Fake daemon: container create succeeds, network connect succeeds,
-	// container start fails (500), and all other paths hang.
+	// container start fails (500), and all other paths hang. The container
+	// start handler cancels the context before responding, so the cleanup runs
+	// with a cancelled parent (InterruptWait=2s).
 	fd := fakes.NewFakeDocker(t, map[string]http.HandlerFunc{
 		"POST /containers/create*": func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
@@ -80,9 +90,19 @@ func TestServiceForwarder_CleanupDoesNotHangOnDeadDaemon_StartFail(t *testing.T)
 			w.WriteHeader(http.StatusOK)
 			_ = json.NewEncoder(w).Encode(map[string]string{})
 		},
-		"POST /containers/*/start": func(w http.ResponseWriter, r *http.Request) {
-			w.WriteHeader(http.StatusInternalServerError)
-			w.Write([]byte(`{"message":"container start failed"}`))
+		"POST /containers/*": func(w http.ResponseWriter, r *http.Request) {
+			// Match container start: path is /containers/{id}/start
+			if strings.HasSuffix(r.URL.Path, "/start") {
+				cancel()
+				w.WriteHeader(http.StatusInternalServerError)
+				w.Write([]byte(`{"message":"container start failed"}`))
+				return
+			}
+			// For other container operations (like create), fall through to default
+			// by returning a 404 - the exact match for create will be tried first
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusNotFound)
+			_ = json.NewEncoder(w).Encode(map[string]string{"message": "No such container"})
 		},
 	}, fakes.BehaviorHang) // everything else (inspect, remove) hangs
 
@@ -94,39 +114,15 @@ func TestServiceForwarder_CleanupDoesNotHangOnDeadDaemon_StartFail(t *testing.T)
 	s := provider.ServiceSpec{Name: "web", Port: 8080, Kind: "web"}
 	nets := networks{inner: "fake-inner", edge: "fake-edge"}
 
-	// Use a cancellable context. Run the function in a goroutine, cancel
-	// after start is called (detected by watching fd.Requests), so that
-	// cleanup runs with a cancelled parent (InterruptWait=2s).
-	ctx, cancel := context.WithCancel(context.Background())
+	start := time.Now()
+	err = r.createIngress(ctx, spec, s, nets, "test-ingress", 12345)
+	elapsed := time.Since(start)
 
-	errCh := make(chan error, 1)
-	go func() {
-		err := r.createIngress(ctx, spec, s, nets, "test-ingress", 12345)
-		errCh <- err
-	}()
+	// Debug: print all requests received
+	t.Logf("Requests received: %v", fd.Requests())
 
-	// Wait for start to be called.
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		reqs := fd.Requests()
-		for _, req := range reqs {
-			if strings.HasPrefix(req, "POST /containers/") && strings.HasSuffix(req, "/start") {
-				// Start called, now cancel to simulate interrupt.
-				time.Sleep(10 * time.Millisecond)
-				cancel()
-				goto waitResult
-			}
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatal("timed out waiting for container start")
-
-waitResult:
-	select {
-	case err := <-errCh:
-		require.Error(t, err)
-		require.Contains(t, err.Error(), "starting the forwarder")
-	case <-time.After(5 * time.Second):
-		t.Fatal("createIngress did not return within 5 seconds")
-	}
+	// Must return its error in under 4 seconds (InterruptWait=2s + slack).
+	require.Less(t, elapsed, 4*time.Second, "createIngress must return promptly when context is cancelled")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "starting the forwarder")
 }

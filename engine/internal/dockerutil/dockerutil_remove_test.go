@@ -50,12 +50,17 @@ func TestAlive_ReportsADaemonThatDoesNotAnswer(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { _ = cli.Close() }()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	// Use a generous parent context (30s) and a short bound (300ms).
+	// Alive should return an error in under 2 seconds.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	// Alive should return an error within the given bound.
-	err = Alive(ctx, cli, 500*time.Millisecond)
+	start := time.Now()
+	err = Alive(ctx, cli, 300*time.Millisecond)
+	elapsed := time.Since(start)
+
 	require.Error(t, err)
+	require.Less(t, elapsed, 2*time.Second, "Alive must return error in under 2 seconds with 300ms bound")
 }
 
 func TestAlive_ReportsADaemonThatAnswers(t *testing.T) {

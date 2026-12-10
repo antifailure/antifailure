@@ -605,12 +605,17 @@ func (o *Orchestrator) datastoreTeardown(ctx context.Context, s *session, envID 
 		return
 	}
 	for _, h := range s.stores {
-		if err := h.prov.Destroy(ctx, provider.Branch{EnvID: envID}); err != nil {
+		// Bound each store's Destroy so a local Docker-backed store cannot
+		// hold the rest of teardown forever.
+		destroyCtx, cancel := context.WithTimeout(ctx, storeDestroyWait)
+		if err := h.prov.Destroy(destroyCtx, provider.Branch{EnvID: envID}); err != nil {
 			td.Pending = append(td.Pending, provider.PendingResource{
 				Kind: "datastore/" + h.decl.Name, ID: envID, Reason: err.Error(),
 			})
+			cancel()
 			continue
 		}
+		cancel()
 		td.Removed++
 		o.progress("removed the " + h.decl.Name + " datastore branch")
 	}

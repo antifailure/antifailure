@@ -98,6 +98,12 @@ const PublishedPortOffset = 3000
 // rather than waited on.
 const DefaultReadyTimeout = 3 * time.Minute
 
+// runtimeProbeWait bounds the initial probe of the Docker daemon in Down.
+// A daemon that accepts and never answers would make the label sweep wait
+// forever. This probe turns an unbounded wait into a bounded one. Tests can
+// shorten it by setting this variable.
+var runtimeProbeWait = 10 * time.Second
+
 // New returns a runtime talking to the local Docker daemon.
 func New(opts Options) (*Runtime, error) {
 	cli, err := dockerutil.Client()
@@ -511,6 +517,13 @@ func (r *Runtime) Down(ctx context.Context, envID string) (provider.Teardown, er
 	var td provider.Teardown
 	if envID == "" {
 		return td, aferrors.Coded(aferrors.AFRUN040, "detail", "the environment has no id")
+	}
+
+	// First, probe the daemon with a bounded ping. A daemon that accepts and
+	// never answers would make the label sweep wait forever. This turns an
+	// unbounded wait into a bounded one (default 10s).
+	if err := dockerutil.Alive(ctx, r.cli, runtimeProbeWait); err != nil {
+		return td, aferrors.Wrap(err, aferrors.AFRUN002, "endpoint", dockerutil.Host())
 	}
 
 	containers, err := r.cli.ContainerList(ctx, client.ContainerListOptions{

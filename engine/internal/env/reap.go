@@ -162,7 +162,7 @@ func (w *sweeper) Destroy(ctx context.Context, envID string) (int, error) {
 	defer func() { _ = l.Release() }()
 
 	w.o.eventFor(w.s, envID, events.EnvDestroying, "removing "+envID+", which has expired")
-	td := w.o.teardown(ctx, w.s, envID)
+	td := w.o.teardown(ctx, w.s, envID, "af reap")
 	w.result.Teardowns[envID] = td
 	w.o.eventFor(w.s, envID, events.EnvDestroyed, "removed "+envID,
 		events.F("removed", td.Removed), events.F("pending", len(td.Pending)),

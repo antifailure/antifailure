@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/moby/moby/client"
 
@@ -45,12 +46,28 @@ import (
 // after a crash between the intent and the commit; the replay finds resources
 // the sweep cannot see. Running both and merging what each leaves behind is the
 // only combination where neither gap is silent.
-func (o *Orchestrator) reconcile(ctx context.Context, s *session, envID string, td *Teardown) {
-	cli, err := dockerutil.Client()
-	if err == nil {
-		defer func() { _ = cli.Close() }()
+//
+// When dockerDown is true, the Docker client path is skipped entirely (the
+// cliErr branch in deleters is used), and the runtime's own container/network/volume
+// Skipped records are dropped from the pending list because the single runtime
+// pending sentence already covers them. When dockerDown is false, each Docker
+// deleter call is bounded by 30s so a daemon that dies halfway through cannot
+// hang the replay. The journal records stay live (not compensated) so the next
+// af down finishes them.
+func (o *Orchestrator) reconcile(ctx context.Context, s *session, envID string, td *Teardown, dockerDown bool, finish string) {
+	var cli *client.Client
+	var cliErr error
+	if !dockerDown {
+		cli, cliErr = dockerutil.Client()
+		if cliErr == nil {
+			defer func() { _ = cli.Close() }()
+		}
+	} else {
+		// When dockerDown is true, we don't even try to open the Docker client.
+		// This matches the cliErr branch in deleters.
+		cliErr = fmt.Errorf("docker daemon is down")
 	}
-	registry, err := o.deleters(s, cli, err)
+	registry, err := o.deleters(s, cli, cliErr)
 	if err != nil {
 		// Reported as pending rather than swallowed. Being unable to build the
 		// registry means nothing can be compensated, and reporting a clean
@@ -74,6 +91,8 @@ func (o *Orchestrator) reconcile(ctx context.Context, s *session, envID string, 
 			"the journal compensated %d resources the sweep did not find", result.Compensated))
 	}
 
+	runtimeName := s.runtime.Name()
+
 	// Failures and skips are reported one by one rather than as a count,
 	// because "three resources are still recorded" tells an operator nothing
 	// they can act on and "the network shop-main-a1b2 is still recorded"
@@ -84,6 +103,13 @@ func (o *Orchestrator) reconcile(ctx context.Context, s *session, envID string, 
 		})
 	}
 	for _, rec := range result.Skipped {
+		// When dockerDown is true, drop the runtime's own container/network/volume
+		// Skipped records because the single runtime pending sentence covers them.
+		if dockerDown && rec.Provider == runtimeName &&
+			(rec.Kind == journal.KindContainer || rec.Kind == journal.KindNetwork || rec.Kind == journal.KindVolume) {
+			// Keep the record live (not compensated) so the next af down finishes it.
+			continue
+		}
 		td.Pending = append(td.Pending, provider.PendingResource{
 			Kind: string(rec.Kind), ID: rec.IdemKey,
 			Reason: fmt.Sprintf(
@@ -134,18 +160,18 @@ func (o *Orchestrator) deleters(s *session, cli *client.Client, cliErr error) (*
 		return rec.IdemKey
 	}
 
-	reg.Register("local", journal.KindContainer, journal.DeleterFunc(
-		func(ctx context.Context, rec journal.Record) error {
-			return dockerutil.RemoveContainer(ctx, cli, handle(rec))
-		}))
-	reg.Register("local", journal.KindNetwork, journal.DeleterFunc(
-		func(ctx context.Context, rec journal.Record) error {
-			return dockerutil.RemoveNetwork(ctx, cli, handle(rec))
-		}))
-	reg.Register("local", journal.KindVolume, journal.DeleterFunc(
-		func(ctx context.Context, rec journal.Record) error {
-			return dockerutil.RemoveVolume(ctx, cli, handle(rec))
-		}))
+	// Bound each Docker deleter call to 30s so a daemon that dies mid-replay cannot hang it.
+	makeDockerDeleter := func(fn func(context.Context, *client.Client, string) error) journal.DeleterFunc {
+		return journal.DeleterFunc(func(ctx context.Context, rec journal.Record) error {
+			boundedCtx, cancel := dockerutil.CleanupContextWithin(ctx, 30*time.Second)
+			defer cancel()
+			return fn(boundedCtx, cli, handle(rec))
+		})
+	}
+
+	reg.Register("local", journal.KindContainer, makeDockerDeleter(dockerutil.RemoveContainer))
+	reg.Register("local", journal.KindNetwork, makeDockerDeleter(dockerutil.RemoveNetwork))
+	reg.Register("local", journal.KindVolume, makeDockerDeleter(dockerutil.RemoveVolume))
 
 	return o.datastoreDeleters(o.databaseDeleters(reg, s), s), nil
 }

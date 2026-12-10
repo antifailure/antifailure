@@ -38,6 +38,29 @@ Running it again is safe and is the answer. Teardown is idempotent by
 construction: removing something already gone succeeds, in every provider,
 because the conformance suite has a behaviour that requires it.
 
+## When the runtime is down
+
+If the container runtime (Docker) is not running when `af down` executes, the
+teardown order changes to protect paid provider-side resources:
+
+1. **Database branch** - destroyed first (billed by the hour, must not wait)
+2. **Datastores** - each destroy call bounded by 60 seconds
+3. **Runtime probe** - a single bounded ping (default 10s) replaces the unbounded label sweep
+4. **Rolling check environments** - database destroy always runs; runtime sweep only if probe succeeded
+5. **Journal replay** - skips Docker client path entirely when probe failed; drops the runtime's own container/network/volume Skipped records because the single runtime pending sentence covers them
+
+The pending output shows one clear sentence instead of individual container lines:
+
+```
+AF-RUN-030 The environment could not be torn down completely; 1 resource is
+still recorded.
+  runtime test-env: the container runtime did not answer (AF-RUN-002: The Docker daemon at unix:///var/run/docker.sock could not be reached.), so this environment's containers, networks and volumes were not removed and are still recorded. Start Docker, then run: af down --branch feature-x
+```
+
+The journal records stay live (not compensated) so the next `af down` after
+starting Docker finishes them. The database branch and datastores are already
+gone because provider side runs first.
+
 ## Leak detection
 
 ```sh

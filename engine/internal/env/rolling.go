@@ -874,12 +874,18 @@ func rollingStatements(r *insights.Rehearsal) []insights.Statement {
 // identifiers and a teardown of the environment under test would not touch
 // them. An interrupted run is exactly when they exist, and an environment that
 // outlives its pull request is the leak this product exists to prevent.
-func (o *Orchestrator) rollingDown(ctx context.Context, s *session, parent string, td *Teardown) {
+//
+// If runRuntimeDown is false, the runtime sweep is skipped (the main runtime
+// was unreachable, so these child environments' runtime resources are covered
+// by the main runtime's pending sentence).
+func (o *Orchestrator) rollingDown(ctx context.Context, s *session, parent string, td *Teardown, runRuntimeDown bool) {
 	for _, suffix := range []string{rollingSuffix, rollingControlSuffix} {
 		envID := parent + suffix
-		if rt, err := s.runtime.Down(ctx, envID); err == nil {
-			td.Removed += rt.Removed
-			td.Pending = append(td.Pending, rt.Pending...)
+		if runRuntimeDown {
+			if rt, err := s.runtime.Down(ctx, envID); err == nil {
+				td.Removed += rt.Removed
+				td.Pending = append(td.Pending, rt.Pending...)
+			}
 		}
 		if err := s.dbProv.Destroy(ctx, provider.Branch{EnvID: envID}); err != nil {
 			td.Pending = append(td.Pending, provider.PendingResource{
