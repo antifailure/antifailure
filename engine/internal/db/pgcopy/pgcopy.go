@@ -11,7 +11,6 @@ package pgcopy
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"io"
 	"os"
@@ -31,13 +30,14 @@ import (
 // test.
 type Sleeper func(ctx context.Context, d time.Duration) error
 
-// Ping runs one query.
-//
+// pingWith runs one query using the given connection policy.
 // A query rather than a ping, because Postgres accepts a connection before it
 // will answer during recovery, and a database that connects but cannot read is
 // not ready for what a caller is about to do with it.
-func Ping(ctx context.Context, conn secrets.Value) error {
-	db, err := sql.Open("pgx", conn.Reveal())
+// The connector already retries, and WaitReady is itself a retry loop, so we do
+// not wrap in RetryRead here.
+func pingWith(ctx context.Context, conn secrets.Value, p ConnectPolicy) error {
+	db, err := OpenDBWith(conn, p)
 	if err != nil {
 		return fmt.Errorf("pgcopy: open a connection: %w", err)
 	}
@@ -48,18 +48,35 @@ func Ping(ctx context.Context, conn secrets.Value) error {
 	return db.QueryRowContext(ctx, "SELECT 1").Scan(&one)
 }
 
+// Ping runs one query using the default connection policy.
+//
+// A query rather than a ping, because Postgres accepts a connection before it
+// will answer during recovery, and a database that connects but cannot read is
+// not ready for what a caller is about to do with it.
+func Ping(ctx context.Context, conn secrets.Value) error {
+	return pingWith(ctx, conn, DefaultConnectPolicy())
+}
+
 // WaitReady polls until the database answers a query, or the deadline passes.
 // It returns the last error seen, so the caller can wrap it in whichever coded
 // error suits its own transport.
+//
+// Each attempt k uses a per-address timeout of DefaultConnectPolicy().TimeoutFor(k)
+// and a context of 4x that timeout to allow for multiple resolved addresses plus
+// the query. WaitReady itself is the retry loop, so the connection policy uses
+// Attempts=1 and relies on WaitReady's own loop for retries.
 func WaitReady(ctx context.Context, conn secrets.Value, timeout time.Duration, now func() time.Time, sleep Sleeper) error {
 	deadline := now().Add(timeout)
 	var last error
+	attempt := 0
 	for now().Before(deadline) {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		attempt, cancel := context.WithTimeout(ctx, 5*time.Second)
-		err := Ping(attempt, conn)
+		attempt++
+		perAddr := DefaultConnectPolicy().TimeoutFor(attempt)
+		attemptCtx, cancel := context.WithTimeout(ctx, 4*perAddr)
+		err := pingWith(attemptCtx, conn, ConnectPolicy{Attempts: 1, PerAddress: perAddr, MaxPerAddress: perAddr})
 		cancel()
 		if err == nil {
 			return nil
@@ -77,17 +94,27 @@ func WaitReady(ctx context.Context, conn secrets.Value, timeout time.Duration, n
 
 // Exec runs a script. An empty script is not an error, because a provider with
 // no seed configured is a normal configuration and not a broken one.
+// It uses a single connection to avoid retries on write operations, which could
+// cause duplicate execution of statements.
 func Exec(ctx context.Context, conn secrets.Value, script string) error {
 	if strings.TrimSpace(script) == "" {
 		return nil
 	}
-	db, err := sql.Open("pgx", conn.Reveal())
+	db, err := OpenDB(conn)
 	if err != nil {
 		return fmt.Errorf("pgcopy: open a connection: %w", err)
 	}
 	defer func() { _ = db.Close() }()
 
-	if _, err := db.ExecContext(ctx, script); err != nil {
+	// Use a single connection to prevent retries on write operations.
+	// db.ExecContext retries on connection failure, which is unsafe for writes.
+	singleConn, err := db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("pgcopy: get a single connection: %w", err)
+	}
+	defer func() { _ = singleConn.Close() }()
+
+	if _, err := singleConn.ExecContext(ctx, script); err != nil {
 		return fmt.Errorf("pgcopy: run the script: %w", err)
 	}
 	return nil
@@ -173,14 +200,16 @@ func ServerMajor(ctx context.Context, conn secrets.Value) int {
 // chosen before anything is spawned. A failure here is not fatal: it falls back
 // to whatever is on PATH, which is the behaviour this had before.
 func serverMajor(ctx context.Context, conn secrets.Value) int {
-	db, err := sql.Open("pgx", conn.Reveal())
-	if err != nil {
-		return 0
-	}
-	defer func() { _ = db.Close() }()
-
 	var num int
-	if err := db.QueryRowContext(ctx, "SHOW server_version_num").Scan(&num); err != nil {
+	err := RetryRead(ctx, DefaultConnectPolicy(), func(ctx context.Context) error {
+		db, err := OpenDB(conn)
+		if err != nil {
+			return fmt.Errorf("pgcopy: open a connection: %w", err)
+		}
+		defer func() { _ = db.Close() }()
+		return db.QueryRowContext(ctx, "SHOW server_version_num").Scan(&num)
+	})
+	if err != nil {
 		return 0
 	}
 	// 170011 is 17.11. Versions before 10 encoded the minor in the middle
@@ -648,23 +677,30 @@ func CopyTableData(ctx context.Context, source, target secrets.Value, tables []s
 // a schema that does not exist as readily as for a missing table in one that
 // does, and those are the same answer for this purpose.
 func tablesThatExist(ctx context.Context, conn secrets.Value, tables []string) ([]string, error) {
-	db, err := sql.Open("pgx", conn.Reveal())
-	if err != nil {
-		return nil, fmt.Errorf("pgcopy: open a connection: %w", err)
-	}
-	defer func() { _ = db.Close() }()
-	db.SetMaxOpenConns(1)
+	var out []string
+	err := RetryRead(ctx, DefaultConnectPolicy(), func(ctx context.Context) error {
+		out = make([]string, 0, len(tables))
+		db, err := OpenDB(conn)
+		if err != nil {
+			return fmt.Errorf("pgcopy: open a connection: %w", err)
+		}
+		defer func() { _ = db.Close() }()
+		db.SetMaxOpenConns(1)
 
-	out := make([]string, 0, len(tables))
-	for _, table := range tables {
-		var present bool
-		if err := db.QueryRowContext(ctx,
-			`SELECT to_regclass($1) IS NOT NULL`, table).Scan(&present); err != nil {
-			return nil, fmt.Errorf("pgcopy: look for %s: %w", table, err)
+		for _, table := range tables {
+			var present bool
+			if err := db.QueryRowContext(ctx,
+				`SELECT to_regclass($1) IS NOT NULL`, table).Scan(&present); err != nil {
+				return fmt.Errorf("pgcopy: look for %s: %w", table, err)
+			}
+			if present {
+				out = append(out, table)
+			}
 		}
-		if present {
-			out = append(out, table)
-		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return out, nil
 }
@@ -748,7 +784,7 @@ func RestoreFrom(ctx context.Context, target secrets.Value, r io.Reader) error {
 // The cost is one pass over the sample, which is seconds on the databases this
 // runs against and is what anybody does by hand after a restore.
 func Analyze(ctx context.Context, conn secrets.Value) error {
-	db, err := sql.Open("pgx", conn.Reveal())
+	db, err := OpenDB(conn)
 	if err != nil {
 		return fmt.Errorf("pgcopy: open a connection to analyse: %w", err)
 	}
@@ -908,38 +944,45 @@ func requiredMemberships(ctx context.Context, conn secrets.Value, names []string
 	if len(names) == 0 {
 		return nil, nil
 	}
-	db, err := sql.Open("pgx", conn.Reveal())
-	if err != nil {
-		return nil, connectError(err, "the address in database.source_url_env")
-	}
-	defer func() { _ = db.Close() }()
-	db.SetMaxOpenConns(1)
-
-	rows, err := db.QueryContext(ctx, `
-		SELECT g.rolname, u.rolname,
-		       COALESCE((to_jsonb(am) ->> 'inherit_option')::bool, u.rolinherit),
-		       COALESCE((to_jsonb(am) ->> 'set_option')::bool, true),
-		       am.admin_option
-		FROM pg_auth_members am
-		JOIN pg_roles g ON g.oid = am.roleid
-		JOIN pg_roles u ON u.oid = am.member
-		WHERE g.rolname = ANY ($1::text[]) AND u.rolname = ANY ($1::text[])
-		ORDER BY 1, 2`, names)
-	if err != nil {
-		return nil, fmt.Errorf("pgcopy: read the memberships between the roles the source names: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-
 	var out []membership
-	for rows.Next() {
-		var m membership
-		if err := rows.Scan(&m.role, &m.member, &m.inherit, &m.set, &m.admin); err != nil {
-			return nil, fmt.Errorf("pgcopy: read a membership: %w", err)
+	err := RetryRead(ctx, DefaultConnectPolicy(), func(ctx context.Context) error {
+		out = nil
+		db, err := OpenDB(conn)
+		if err != nil {
+			return connectError(err, "the address in database.source_url_env")
 		}
-		out = append(out, m)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("pgcopy: read the memberships between the roles the source names: %w", err)
+		defer func() { _ = db.Close() }()
+		db.SetMaxOpenConns(1)
+
+		rows, err := db.QueryContext(ctx, `
+			SELECT g.rolname, u.rolname,
+			       COALESCE((to_jsonb(am) ->> 'inherit_option')::bool, u.rolinherit),
+			       COALESCE((to_jsonb(am) ->> 'set_option')::bool, true),
+			       am.admin_option
+			FROM pg_auth_members am
+			JOIN pg_roles g ON g.oid = am.roleid
+			JOIN pg_roles u ON u.oid = am.member
+			WHERE g.rolname = ANY ($1::text[]) AND u.rolname = ANY ($1::text[])
+			ORDER BY 1, 2`, names)
+		if err != nil {
+			return fmt.Errorf("pgcopy: read the memberships between the roles the source names: %w", err)
+		}
+		defer func() { _ = rows.Close() }()
+
+		for rows.Next() {
+			var m membership
+			if err := rows.Scan(&m.role, &m.member, &m.inherit, &m.set, &m.admin); err != nil {
+				return fmt.Errorf("pgcopy: read a membership: %w", err)
+			}
+			out = append(out, m)
+		}
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("pgcopy: read the memberships between the roles the source names: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return out, nil
 }
@@ -971,93 +1014,100 @@ func requiredMemberships(ctx context.Context, conn secrets.Value, names []string
 // themselves, and default privileges, which name a role before any object
 // exists for it to be granted on.
 func requiredRoles(ctx context.Context, conn secrets.Value, excludeSchemas []string) ([]string, error) {
-	db, err := sql.Open("pgx", conn.Reveal())
-	if err != nil {
-		return nil, connectError(err, "the address in database.source_url_env")
-	}
-	defer func() { _ = db.Close() }()
-	db.SetMaxOpenConns(1)
-
-	// Never nil. The driver sends a nil slice as NULL, `= ANY (NULL)` is NULL
-	// for every row, and NOT NULL is NULL too, so a copy with nothing excluded
-	// would read no schemas at all and create no roles.
-	excluded := make([]string, 0, len(excludeSchemas))
-	excluded = append(excluded, excludeSchemas...)
-
-	rows, err := db.QueryContext(ctx, `
-		WITH copied AS (
-			SELECT oid, nspname
-			FROM pg_namespace
-			WHERE nspname NOT IN ('pg_catalog', 'information_schema')
-			  AND nspname NOT LIKE 'pg\_toast%'
-			  AND nspname NOT LIKE 'pg\_temp\_%'
-			  AND NOT (nspname = ANY ($1::text[]))
-		),
-		granted AS (
-			SELECT a.grantee
-			FROM pg_class c
-			JOIN copied s ON s.oid = c.relnamespace
-			CROSS JOIN LATERAL aclexplode(c.relacl) a
-			WHERE a.grantee <> c.relowner
-			UNION
-			SELECT a.grantee
-			FROM pg_proc p
-			JOIN copied s ON s.oid = p.pronamespace
-			CROSS JOIN LATERAL aclexplode(p.proacl) a
-			WHERE a.grantee <> p.proowner
-			UNION
-			SELECT a.grantee
-			FROM pg_type t
-			JOIN copied s ON s.oid = t.typnamespace
-			CROSS JOIN LATERAL aclexplode(t.typacl) a
-			WHERE a.grantee <> t.typowner
-			UNION
-			SELECT a.grantee
-			FROM pg_namespace n
-			JOIN copied s ON s.oid = n.oid
-			CROSS JOIN LATERAL aclexplode(n.nspacl) a
-			WHERE a.grantee <> n.nspowner
-			UNION
-			SELECT a.grantee
-			FROM pg_default_acl d
-			CROSS JOIN LATERAL aclexplode(d.defaclacl) a
-			WHERE a.grantee <> d.defaclrole
-			  AND (d.defaclnamespace = 0 OR d.defaclnamespace IN (SELECT oid FROM copied))
-		),
-		named AS (
-			SELECT grantee AS oid FROM granted
-			UNION
-			SELECT unnest(p.polroles) FROM pg_policy p
-		)
-		SELECT DISTINCT r.rolname
-		FROM named x
-		JOIN pg_roles r ON r.oid = x.oid
-		WHERE r.rolname <> current_user
-		ORDER BY 1`, excluded)
-	if err != nil {
-		// A source that cannot be asked is not a source that has no policies.
-		// Saying which is which matters: the first is a connection problem and
-		// the second is a schema that needs nothing done.
-		//
-		// This is the first statement any copy sends, so it is where a typo in
-		// the connection string is met. It used to arrive as the driver's own
-		// account of four failed dial attempts under the words "read the roles
-		// the source's policies name", which describes the query rather than
-		// the problem and sends the reader to look at their policies.
-		return nil, connectError(err, "the address in database.source_url_env")
-	}
-	defer func() { _ = rows.Close() }()
-
 	var names []string
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			return nil, fmt.Errorf("pgcopy: read a role name: %w", err)
+	err := RetryRead(ctx, DefaultConnectPolicy(), func(ctx context.Context) error {
+		names = nil
+		db, err := OpenDB(conn)
+		if err != nil {
+			return connectError(err, "the address in database.source_url_env")
 		}
-		names = append(names, name)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("pgcopy: read the roles the source's policies and grants name: %w", err)
+		defer func() { _ = db.Close() }()
+		db.SetMaxOpenConns(1)
+
+		// Never nil. The driver sends a nil slice as NULL, `= ANY (NULL)` is NULL
+		// for every row, and NOT NULL is NULL too, so a copy with nothing excluded
+		// would read no schemas at all and create no roles.
+		excluded := make([]string, 0, len(excludeSchemas))
+		excluded = append(excluded, excludeSchemas...)
+
+		rows, err := db.QueryContext(ctx, `
+			WITH copied AS (
+				SELECT oid, nspname
+				FROM pg_namespace
+				WHERE nspname NOT IN ('pg_catalog', 'information_schema')
+				  AND nspname NOT LIKE 'pg\_toast%'
+				  AND nspname NOT LIKE 'pg\_temp\_%'
+				  AND NOT (nspname = ANY ($1::text[]))
+			),
+			granted AS (
+				SELECT a.grantee
+				FROM pg_class c
+				JOIN copied s ON s.oid = c.relnamespace
+				CROSS JOIN LATERAL aclexplode(c.relacl) a
+				WHERE a.grantee <> c.relowner
+				UNION
+				SELECT a.grantee
+				FROM pg_proc p
+				JOIN copied s ON s.oid = p.pronamespace
+				CROSS JOIN LATERAL aclexplode(p.proacl) a
+				WHERE a.grantee <> p.proowner
+				UNION
+				SELECT a.grantee
+				FROM pg_type t
+				JOIN copied s ON s.oid = t.typnamespace
+				CROSS JOIN LATERAL aclexplode(t.typacl) a
+				WHERE a.grantee <> t.typowner
+				UNION
+				SELECT a.grantee
+				FROM pg_namespace n
+				JOIN copied s ON s.oid = n.oid
+				CROSS JOIN LATERAL aclexplode(n.nspacl) a
+				WHERE a.grantee <> n.nspowner
+				UNION
+				SELECT a.grantee
+				FROM pg_default_acl d
+				CROSS JOIN LATERAL aclexplode(d.defaclacl) a
+				WHERE a.grantee <> d.defaclrole
+				  AND (d.defaclnamespace = 0 OR d.defaclnamespace IN (SELECT oid FROM copied))
+			),
+			named AS (
+				SELECT grantee AS oid FROM granted
+				UNION
+				SELECT unnest(p.polroles) FROM pg_policy p
+			)
+			SELECT DISTINCT r.rolname
+			FROM named x
+			JOIN pg_roles r ON r.oid = x.oid
+			WHERE r.rolname <> current_user
+			ORDER BY 1`, excluded)
+		if err != nil {
+			// A source that cannot be asked is not a source that has no policies.
+			// Saying which is which matters: the first is a connection problem and
+			// the second is a schema that needs nothing done.
+			//
+			// This is the first statement any copy sends, so it is where a typo in
+			// the connection string is met. It used to arrive as the driver's own
+			// account of four failed dial attempts under the words "read the roles
+			// the source's policies name", which describes the query rather than
+			// the problem and sends the reader to look at their policies.
+			return connectError(err, "the address in database.source_url_env")
+		}
+		defer func() { _ = rows.Close() }()
+
+		for rows.Next() {
+			var name string
+			if err := rows.Scan(&name); err != nil {
+				return fmt.Errorf("pgcopy: read a role name: %w", err)
+			}
+			names = append(names, name)
+		}
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("pgcopy: read the roles the source's policies and grants name: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return names, nil
 }

@@ -2,7 +2,6 @@ package supabase
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"net/http"
@@ -519,18 +518,20 @@ func (p *Provider) holdsVersion(ctx context.Context, b provider.Branch, version 
 	if err != nil {
 		return false, err
 	}
-	db, err := sql.Open("pgx", conn.Reveal())
-	if err != nil {
-		return false, fmt.Errorf("db.supabase: open branch %s: %w", b.ProviderRef, err)
-	}
-	defer func() { _ = db.Close() }()
-	db.SetMaxOpenConns(1)
-
 	var present bool
-	err = db.QueryRowContext(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM `+MetaSchema+`.golden WHERE version = $1
-		)`, version).Scan(&present)
+	err = pgcopy.RetryRead(ctx, pgcopy.DefaultConnectPolicy(), func(ctx context.Context) error {
+		db, err := pgcopy.OpenDB(conn)
+		if err != nil {
+			return fmt.Errorf("db.supabase: open branch %s: %w", b.ProviderRef, err)
+		}
+		defer func() { _ = db.Close() }()
+		db.SetMaxOpenConns(1)
+
+		return db.QueryRowContext(ctx, `
+			SELECT EXISTS (
+				SELECT 1 FROM `+MetaSchema+`.golden WHERE version = $1
+			)`, version).Scan(&present)
+	})
 	if err != nil {
 		// The table is missing on a branch that was created and never filled,
 		// which is the case this function exists to detect, so it is an answer
@@ -926,7 +927,7 @@ func (p *Provider) loadSource(ctx context.Context, target secrets.Value, spec pr
 
 // writeMeta records what was verified, inside the golden itself.
 func (p *Provider) writeMeta(ctx context.Context, conn secrets.Value, version, rules, attestation string, at time.Time) error {
-	db, err := sql.Open("pgx", conn.Reveal())
+	db, err := pgcopy.OpenDB(conn)
 	if err != nil {
 		return fmt.Errorf("db.supabase: open the candidate: %w", err)
 	}
@@ -967,15 +968,17 @@ func (p *Provider) Attestation(ctx context.Context, version string) (string, err
 	if err != nil {
 		return "", err
 	}
-	db, err := sql.Open("pgx", conn.Reveal())
-	if err != nil {
-		return "", fmt.Errorf("db.supabase: open the golden: %w", err)
-	}
-	defer func() { _ = db.Close() }()
-
 	var attestation string
-	err = db.QueryRowContext(ctx,
-		`SELECT attestation FROM `+MetaSchema+`.golden WHERE version = $1`, version).Scan(&attestation)
+	err = pgcopy.RetryRead(ctx, pgcopy.DefaultConnectPolicy(), func(ctx context.Context) error {
+		db, err := pgcopy.OpenDB(conn)
+		if err != nil {
+			return fmt.Errorf("db.supabase: open the golden: %w", err)
+		}
+		defer func() { _ = db.Close() }()
+
+		return db.QueryRowContext(ctx,
+			`SELECT attestation FROM `+MetaSchema+`.golden WHERE version = $1`, version).Scan(&attestation)
+	})
 	if err != nil {
 		return "", fmt.Errorf("db.supabase: read the attestation for %s: %w", version, err)
 	}

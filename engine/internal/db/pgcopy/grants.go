@@ -2,7 +2,6 @@ package pgcopy
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"regexp"
 	"strings"
@@ -131,142 +130,149 @@ func ensureGrants(ctx context.Context, source, target secrets.Value, names, excl
 // tables and sequences, which is every relkind an ACL can sit on; indexes,
 // TOAST tables and composite types have none.
 func requiredGrants(ctx context.Context, conn secrets.Value, names, excludeSchemas []string) ([]grant, error) {
-	db, err := sql.Open("pgx", conn.Reveal())
-	if err != nil {
-		return nil, connectError(err, "the address in database.source_url_env")
-	}
-	defer func() { _ = db.Close() }()
-	db.SetMaxOpenConns(1)
-
-	// Never nil, for the reason on requiredRoles: a nil slice is NULL and
-	// NOT (x = ANY (NULL)) is NULL for every schema.
-	excluded := make([]string, 0, len(excludeSchemas))
-	excluded = append(excluded, excludeSchemas...)
-	grantees := make([]string, 0, len(names))
-	grantees = append(grantees, names...)
-
-	rows, err := db.QueryContext(ctx, `
-		WITH copied AS (
-			SELECT oid, nspname
-			FROM pg_namespace
-			WHERE nspname NOT IN ('pg_catalog', 'information_schema')
-			  AND nspname NOT LIKE 'pg\_toast%'
-			  AND nspname NOT LIKE 'pg\_temp\_%'
-			  AND NOT (nspname = ANY ($1::text[]))
-		),
-		relations AS (
-			SELECT s.nspname, c.relname, c.relacl, c.relowner,
-			       CASE WHEN c.relkind = 'S' THEN 'SEQUENCE' ELSE 'TABLE' END AS target
-			FROM pg_class c
-			JOIN copied s ON s.oid = c.relnamespace
-			WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
-		),
-		routines AS (
-			SELECT s.nspname, p.proname, pg_get_function_identity_arguments(p.oid) AS sig, p.proacl, p.proowner
-			FROM pg_proc p
-			JOIN copied s ON s.oid = p.pronamespace
-		),
-		types AS (
-			SELECT s.nspname, t.typname, t.typacl, t.typowner
-			FROM pg_type t
-			JOIN copied s ON s.oid = t.typnamespace
-		),
-		schemas AS (
-			SELECT n.nspname, n.nspacl, n.nspowner
-			FROM pg_namespace n
-			JOIN copied s ON s.oid = n.oid
-		),
-		defaults AS (
-			SELECT coalesce(s.nspname, '') AS nspname, d.defaclacl, d.defaclrole,
-			       CASE d.defaclobjtype
-			         WHEN 'r' THEN 'TABLES' WHEN 'S' THEN 'SEQUENCES' WHEN 'f' THEN 'ROUTINES'
-			         WHEN 'T' THEN 'TYPES' WHEN 'n' THEN 'SCHEMAS' END AS target
-			FROM pg_default_acl d
-			LEFT JOIN copied s ON s.oid = d.defaclnamespace
-			WHERE d.defaclnamespace = 0 OR s.oid IS NOT NULL
-		),
-		held AS (
-			SELECT 0 AS ord, 'relation' AS kind, nspname AS schema, relname AS name, '' AS col, '' AS sig, target,
-			       '' AS privilege_type, 0::oid AS grantee, false AS is_grantable, true AS reset
-			FROM relations WHERE relacl IS NOT NULL
-			UNION ALL
-			SELECT 0, 'routine', nspname, proname, '', sig, 'ROUTINE', '', 0, false, true
-			FROM routines WHERE proacl IS NOT NULL
-			UNION ALL
-			SELECT 0, 'typ', nspname, typname, '', '', 'TYPE', '', 0, false, true
-			FROM types WHERE typacl IS NOT NULL
-			UNION ALL
-			SELECT 0, 'schema', nspname, nspname, '', '', 'SCHEMA', '', 0, false, true
-			FROM schemas WHERE nspacl IS NOT NULL
-			UNION ALL
-			SELECT 0, 'defaults', nspname, '', '', '', target, '', 0, false, true
-			FROM defaults
-			UNION ALL
-			SELECT 1, 'relation', x.nspname, x.relname, '', '', x.target,
-			       a.privilege_type, a.grantee, a.is_grantable, false
-			FROM relations x CROSS JOIN LATERAL aclexplode(x.relacl) a
-			WHERE a.grantee <> x.relowner
-			UNION ALL
-			SELECT 1, 'column', s.nspname, c.relname, at.attname, '', 'TABLE',
-			       a.privilege_type, a.grantee, a.is_grantable, false
-			FROM pg_attribute at
-			JOIN pg_class c ON c.oid = at.attrelid
-			JOIN copied s ON s.oid = c.relnamespace
-			CROSS JOIN LATERAL aclexplode(at.attacl) a
-			WHERE at.attnum > 0 AND NOT at.attisdropped
-			  AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
-			  AND a.grantee <> c.relowner
-			UNION ALL
-			SELECT 1, 'routine', x.nspname, x.proname, '', x.sig, 'ROUTINE',
-			       a.privilege_type, a.grantee, a.is_grantable, false
-			FROM routines x CROSS JOIN LATERAL aclexplode(x.proacl) a
-			WHERE a.grantee <> x.proowner
-			UNION ALL
-			SELECT 1, 'typ', x.nspname, x.typname, '', '', 'TYPE',
-			       a.privilege_type, a.grantee, a.is_grantable, false
-			FROM types x CROSS JOIN LATERAL aclexplode(x.typacl) a
-			WHERE a.grantee <> x.typowner
-			UNION ALL
-			SELECT 1, 'schema', x.nspname, x.nspname, '', '', 'SCHEMA',
-			       a.privilege_type, a.grantee, a.is_grantable, false
-			FROM schemas x CROSS JOIN LATERAL aclexplode(x.nspacl) a
-			WHERE a.grantee <> x.nspowner
-			UNION ALL
-			SELECT 1, 'defaults', x.nspname, '', '', '', x.target,
-			       a.privilege_type, a.grantee, a.is_grantable, false
-			FROM defaults x CROSS JOIN LATERAL aclexplode(x.defaclacl) a
-			WHERE a.grantee <> x.defaclrole
-		)
-		SELECT h.kind, h.schema, h.name, h.col, h.sig, h.target, h.privilege_type,
-		       coalesce(r.rolname, 'PUBLIC'), h.is_grantable, h.reset
-		FROM held h
-		LEFT JOIN pg_roles r ON r.oid = h.grantee
-		WHERE (h.grantee = 0 OR r.rolname = ANY ($2::text[]))
-		  AND h.target IS NOT NULL
-		ORDER BY h.ord, h.kind, h.schema, h.name, h.col, h.sig, r.rolname, h.privilege_type`,
-		excluded, grantees)
-	if err != nil {
-		return nil, fmt.Errorf("pgcopy: read the privileges the source holds for the roles it names: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-
 	var out []grant
-	for rows.Next() {
-		var g grant
-		if err := rows.Scan(&g.kind, &g.schema, &g.name, &g.column, &g.signature, &g.target,
-			&g.privilege, &g.grantee, &g.grantable, &g.reset); err != nil {
-			return nil, fmt.Errorf("pgcopy: read a privilege: %w", err)
+	err := RetryRead(ctx, DefaultConnectPolicy(), func(ctx context.Context) error {
+		out = nil
+		db, err := OpenDB(conn)
+		if err != nil {
+			return connectError(err, "the address in database.source_url_env")
 		}
-		if !g.reset && !privilegeWord.MatchString(g.privilege) {
-			// aclexplode's vocabulary is fixed and upper case. Anything else is
-			// a catalogue this code does not understand, and it goes into a
-			// statement, so it is refused rather than quoted.
-			return nil, fmt.Errorf("pgcopy: the source reports a privilege type %q, which this copy does not know how to grant", g.privilege)
+		defer func() { _ = db.Close() }()
+		db.SetMaxOpenConns(1)
+
+		// Never nil, for the reason on requiredRoles: a nil slice is NULL and
+		// NOT (x = ANY (NULL)) is NULL for every schema.
+		excluded := make([]string, 0, len(excludeSchemas))
+		excluded = append(excluded, excludeSchemas...)
+		grantees := make([]string, 0, len(names))
+		grantees = append(grantees, names...)
+
+		rows, err := db.QueryContext(ctx, `
+			WITH copied AS (
+				SELECT oid, nspname
+				FROM pg_namespace
+				WHERE nspname NOT IN ('pg_catalog', 'information_schema')
+				  AND nspname NOT LIKE 'pg\_toast%'
+				  AND nspname NOT LIKE 'pg\_temp\_%'
+				  AND NOT (nspname = ANY ($1::text[]))
+			),
+			relations AS (
+				SELECT s.nspname, c.relname, c.relacl, c.relowner,
+				       CASE WHEN c.relkind = 'S' THEN 'SEQUENCE' ELSE 'TABLE' END AS target
+				FROM pg_class c
+				JOIN copied s ON s.oid = c.relnamespace
+				WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
+			),
+			routines AS (
+				SELECT s.nspname, p.proname, pg_get_function_identity_arguments(p.oid) AS sig, p.proacl, p.proowner
+				FROM pg_proc p
+				JOIN copied s ON s.oid = p.pronamespace
+			),
+			types AS (
+				SELECT s.nspname, t.typname, t.typacl, t.typowner
+				FROM pg_type t
+				JOIN copied s ON s.oid = t.typnamespace
+			),
+			schemas AS (
+				SELECT n.nspname, n.nspacl, n.nspowner
+				FROM pg_namespace n
+				JOIN copied s ON s.oid = n.oid
+			),
+			defaults AS (
+				SELECT coalesce(s.nspname, '') AS nspname, d.defaclacl, d.defaclrole,
+				       CASE d.defaclobjtype
+				         WHEN 'r' THEN 'TABLES' WHEN 'S' THEN 'SEQUENCES' WHEN 'f' THEN 'ROUTINES'
+				         WHEN 'T' THEN 'TYPES' WHEN 'n' THEN 'SCHEMAS' END AS target
+				FROM pg_default_acl d
+				LEFT JOIN copied s ON s.oid = d.defaclnamespace
+				WHERE d.defaclnamespace = 0 OR s.oid IS NOT NULL
+			),
+			held AS (
+				SELECT 0 AS ord, 'relation' AS kind, nspname AS schema, relname AS name, '' AS col, '' AS sig, target,
+				       '' AS privilege_type, 0::oid AS grantee, false AS is_grantable, true AS reset
+				FROM relations WHERE relacl IS NOT NULL
+				UNION ALL
+				SELECT 0, 'routine', nspname, proname, '', sig, 'ROUTINE', '', 0, false, true
+				FROM routines WHERE proacl IS NOT NULL
+				UNION ALL
+				SELECT 0, 'typ', nspname, typname, '', '', 'TYPE', '', 0, false, true
+				FROM types WHERE typacl IS NOT NULL
+				UNION ALL
+				SELECT 0, 'schema', nspname, nspname, '', '', 'SCHEMA', '', 0, false, true
+				FROM schemas WHERE nspacl IS NOT NULL
+				UNION ALL
+				SELECT 0, 'defaults', nspname, '', '', '', target, '', 0, false, true
+				FROM defaults
+				UNION ALL
+				SELECT 1, 'relation', x.nspname, x.relname, '', '', x.target,
+				       a.privilege_type, a.grantee, a.is_grantable, false
+				FROM relations x CROSS JOIN LATERAL aclexplode(x.relacl) a
+				WHERE a.grantee <> x.relowner
+				UNION ALL
+				SELECT 1, 'column', s.nspname, c.relname, at.attname, '', 'TABLE',
+				       a.privilege_type, a.grantee, a.is_grantable, false
+				FROM pg_attribute at
+				JOIN pg_class c ON c.oid = at.attrelid
+				JOIN copied s ON s.oid = c.relnamespace
+				CROSS JOIN LATERAL aclexplode(at.attacl) a
+				WHERE at.attnum > 0 AND NOT at.attisdropped
+				  AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+				  AND a.grantee <> c.relowner
+				UNION ALL
+				SELECT 1, 'routine', x.nspname, x.proname, '', x.sig, 'ROUTINE',
+				       a.privilege_type, a.grantee, a.is_grantable, false
+				FROM routines x CROSS JOIN LATERAL aclexplode(x.proacl) a
+				WHERE a.grantee <> x.proowner
+				UNION ALL
+				SELECT 1, 'typ', x.nspname, x.typname, '', '', 'TYPE',
+				       a.privilege_type, a.grantee, a.is_grantable, false
+				FROM types x CROSS JOIN LATERAL aclexplode(x.typacl) a
+				WHERE a.grantee <> x.typowner
+				UNION ALL
+				SELECT 1, 'schema', x.nspname, x.nspname, '', '', 'SCHEMA',
+				       a.privilege_type, a.grantee, a.is_grantable, false
+				FROM schemas x CROSS JOIN LATERAL aclexplode(x.nspacl) a
+				WHERE a.grantee <> x.nspowner
+				UNION ALL
+				SELECT 1, 'defaults', x.nspname, '', '', '', x.target,
+				       a.privilege_type, a.grantee, a.is_grantable, false
+				FROM defaults x CROSS JOIN LATERAL aclexplode(x.defaclacl) a
+				WHERE a.grantee <> x.defaclrole
+			)
+			SELECT h.kind, h.schema, h.name, h.col, h.sig, h.target, h.privilege_type,
+			       coalesce(r.rolname, 'PUBLIC'), h.is_grantable, h.reset
+			FROM held h
+			LEFT JOIN pg_roles r ON r.oid = h.grantee
+			WHERE (h.grantee = 0 OR r.rolname = ANY ($2::text[]))
+			  AND h.target IS NOT NULL
+			ORDER BY h.ord, h.kind, h.schema, h.name, h.col, h.sig, r.rolname, h.privilege_type`,
+			excluded, grantees)
+		if err != nil {
+			return fmt.Errorf("pgcopy: read the privileges the source holds for the roles it names: %w", err)
 		}
-		out = append(out, g)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("pgcopy: read the privileges the source holds for the roles it names: %w", err)
+		defer func() { _ = rows.Close() }()
+
+		for rows.Next() {
+			var g grant
+			if err := rows.Scan(&g.kind, &g.schema, &g.name, &g.column, &g.signature, &g.target,
+				&g.privilege, &g.grantee, &g.grantable, &g.reset); err != nil {
+				return fmt.Errorf("pgcopy: read a privilege: %w", err)
+			}
+			if !g.reset && !privilegeWord.MatchString(g.privilege) {
+				// aclexplode's vocabulary is fixed and upper case. Anything else is
+				// a catalogue this code does not understand, and it goes into a
+				// statement, so it is refused rather than quoted.
+				return fmt.Errorf("pgcopy: the source reports a privilege type %q, which this copy does not know how to grant", g.privilege)
+			}
+			out = append(out, g)
+		}
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("pgcopy: read the privileges the source holds for the roles it names: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return out, nil
 }

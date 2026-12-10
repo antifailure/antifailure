@@ -137,33 +137,47 @@ func (p *Provider) managedSchemasIn(ctx context.Context, source secrets.Value) (
 		out = append(out, s)
 	}
 
-	db, err := sql.Open("pgx", source.Reveal())
-	if err != nil {
-		return nil, fmt.Errorf("db.supabase: open the source: %w", err)
-	}
-	defer func() { _ = db.Close() }()
-	db.SetMaxOpenConns(1)
+	err := pgcopy.RetryRead(ctx, pgcopy.DefaultConnectPolicy(), func(ctx context.Context) error {
+		// Reset accumulators so a retry starts over.
+		seen = map[string]bool{}
+		out = make([]string, 0, len(managedSchemas)+4)
+		for _, s := range managedSchemas {
+			seen[s] = true
+			out = append(out, s)
+		}
 
-	rows, err := db.QueryContext(ctx, `
-		SELECT nspname FROM pg_namespace
-		WHERE pg_get_userbyid(nspowner) LIKE 'supabase\_%'
-		ORDER BY nspname`)
+		db, err := pgcopy.OpenDB(source)
+		if err != nil {
+			return fmt.Errorf("db.supabase: open the source: %w", err)
+		}
+		defer func() { _ = db.Close() }()
+		db.SetMaxOpenConns(1)
+
+		rows, err := db.QueryContext(ctx, `
+			SELECT nspname FROM pg_namespace
+			WHERE pg_get_userbyid(nspowner) LIKE 'supabase\_%'
+			ORDER BY nspname`)
+		if err != nil {
+			return fmt.Errorf("db.supabase: ask the source which schemas the platform owns: %w", err)
+		}
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var name string
+			if err := rows.Scan(&name); err != nil {
+				return fmt.Errorf("db.supabase: read the platform's schemas: %w", err)
+			}
+			if !seen[name] {
+				seen[name] = true
+				out = append(out, name)
+			}
+		}
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("db.supabase: read the platform's schemas: %w", err)
+		}
+		return nil
+	})
 	if err != nil {
-		return nil, fmt.Errorf("db.supabase: ask the source which schemas the platform owns: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			return nil, fmt.Errorf("db.supabase: read the platform's schemas: %w", err)
-		}
-		if !seen[name] {
-			seen[name] = true
-			out = append(out, name)
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("db.supabase: read the platform's schemas: %w", err)
+		return nil, err
 	}
 	return out, nil
 }
@@ -177,7 +191,7 @@ func (p *Provider) managedSchemasIn(ctx context.Context, source secrets.Value) (
 // exist. Running it always means a first branch and a reset take the same path,
 // and the path that is used twice is the one that works.
 func (p *Provider) emptyTarget(ctx context.Context, target secrets.Value, managed []string) error {
-	db, err := sql.Open("pgx", target.Reveal())
+	db, err := pgcopy.OpenDB(target)
 	if err != nil {
 		return fmt.Errorf("db.supabase: open the target branch: %w", err)
 	}
