@@ -221,6 +221,11 @@ func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) 
 		},
 	})
 	if err != nil {
+		// Returned before the cleanup below is registered, and for AF-DB-047
+		// that order is the point. Supabase answered a project's first create
+		// with the project's own default branch, and the cleanup then sent a
+		// delete for production's row. A create that failed made nothing of
+		// ours, so there is nothing here to remove.
 		return provider.GoldenVersion{}, err
 	}
 
@@ -297,13 +302,13 @@ func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) 
 
 // ListGoldens returns published versions, newest first.
 func (p *Provider) ListGoldens(ctx context.Context) ([]provider.GoldenVersion, error) {
-	branches, err := p.client.ListBranches(ctx)
+	branches, err := p.client.ownBranches(ctx)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]provider.GoldenVersion, 0, len(branches))
 	for _, b := range branches {
-		if !b.IsOurs() || !strings.HasPrefix(b.Name, PrefixGolden) {
+		if !strings.HasPrefix(b.Name, PrefixGolden) {
 			continue
 		}
 		ann := parseAnnotation(b.GitBranch)
@@ -330,7 +335,7 @@ func (p *Provider) ListGoldens(ctx context.Context) ([]provider.GoldenVersion, e
 
 // DestroyGolden removes a version. Removing one that does not exist succeeds.
 func (p *Provider) DestroyGolden(ctx context.Context, version string) error {
-	branches, err := p.client.ListBranches(ctx)
+	branches, err := p.client.ownBranches(ctx)
 	if err != nil {
 		return err
 	}
@@ -347,7 +352,7 @@ func (p *Provider) DestroyGolden(ctx context.Context, version string) error {
 	// environment's ability to reset.
 	referencing := 0
 	for _, b := range branches {
-		if !b.IsOurs() || !strings.HasPrefix(b.Name, PrefixEnv) {
+		if !strings.HasPrefix(b.Name, PrefixEnv) {
 			continue
 		}
 		if parseAnnotation(b.GitBranch).From == version {
@@ -367,12 +372,28 @@ func (p *Provider) DestroyGolden(ctx context.Context, version string) error {
 
 // Branch creates a database for an environment from a golden version.
 func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.Branch, error) {
-	branches, err := p.client.ListBranches(ctx)
+	// The one place the unfiltered listing is read, to look for one thing: the
+	// project's own default branch carrying the name this environment would
+	// take. That is what an earlier create leaves behind when Supabase answers
+	// it with production's row. The row is not this environment's, so the
+	// lookup below would not find it, and the create after that would be
+	// refused with a bare 409 that says nothing about why.
+	listed, err := p.client.ListBranches(ctx)
 	if err != nil {
 		return provider.Branch{}, err
 	}
-
 	name := PrefixEnv + branchSafe(envID)
+	branches := make([]Branch, 0, len(listed))
+	for _, b := range listed {
+		if p.client.isParent(b) && b.Name == name {
+			return provider.Branch{}, aferrors.Coded(aferrors.AFDB048,
+				"branch", b.ID, "project", p.client.ProjectRef,
+				"action", "use as the database of environment "+envID)
+		}
+		if p.client.owns(b) {
+			branches = append(branches, b)
+		}
+	}
 
 	// Idempotent by environment. The engine retries after a timeout, and a
 	// retry that creates a second branch is how an orphan is made, which here
@@ -417,7 +438,7 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 		// listing shows it, and publishing a golden IS a rename, so a stale
 		// listing here would tell somebody their verified golden had failed
 		// verification.
-		fresh, refreshErr := p.client.ListBranches(ctx)
+		fresh, refreshErr := p.client.ownBranches(ctx)
 		if refreshErr == nil {
 			branches = fresh
 		}
@@ -432,7 +453,7 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 	if p.maxBranches > 0 {
 		live := 0
 		for _, b := range branches {
-			if b.IsOurs() && strings.HasPrefix(b.Name, PrefixEnv) {
+			if strings.HasPrefix(b.Name, PrefixEnv) {
 				live++
 			}
 		}
@@ -454,7 +475,7 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 			// Somebody else won the race between the listing above and this
 			// create. Their branch is the one that exists, and returning it is
 			// what makes this idempotent rather than merely usually idempotent.
-			if again, listErr := p.client.ListBranches(ctx); listErr == nil {
+			if again, listErr := p.client.ownBranches(ctx); listErr == nil {
 				if existing, ok := findNamed(again, name); ok {
 					return provider.Branch{
 						EnvID:       envID,
@@ -467,6 +488,10 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 		}
 		// Left in place rather than cleaned up. Inventory reports it, so the
 		// leak detector can see it; deleting it here would hide the evidence.
+		//
+		// Returned with no ProviderRef, which for AF-DB-047 is what keeps the
+		// engine from journaling production's row as this environment's
+		// branch and addressing it again at teardown.
 		return provider.Branch{}, err
 	}
 
@@ -552,7 +577,7 @@ func (p *Provider) Reset(ctx context.Context, b provider.Branch) error {
 		// read back from the journal, and af up and af test are separate
 		// processes. The annotation is the durable copy of the same fact, so it
 		// answers when the caller cannot.
-		branches, err := p.client.ListBranches(ctx)
+		branches, err := p.client.ownBranches(ctx)
 		if err != nil {
 			return err
 		}
@@ -574,6 +599,11 @@ func (p *Provider) Reset(ctx context.Context, b provider.Branch) error {
 }
 
 // Destroy removes a branch. Removing one that is already gone succeeds.
+//
+// The reference comes from the caller's journal, not from a listing, so
+// nothing here has shown it to be ours. DeleteBranch reads it first and refuses
+// the project's own default branch, which is what an environment recorded
+// before a create's answer was checked can hold.
 func (p *Provider) Destroy(ctx context.Context, b provider.Branch) error {
 	if b.ProviderRef == "" {
 		return nil
@@ -606,19 +636,17 @@ func (p *Provider) ConnString(ctx context.Context, b provider.Branch, mode provi
 // Inventory lists everything this provider holds, which the leak detector
 // compares against the journal.
 func (p *Provider) Inventory(ctx context.Context) ([]provider.Resource, error) {
-	branches, err := p.client.ListBranches(ctx)
+	branches, err := p.client.ownBranches(ctx)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]provider.Resource, 0, len(branches))
 	for _, b := range branches {
-		// Not ours. A Supabase project holds branches somebody made by hand,
-		// and the default branch, which stands for production itself. Reporting
-		// those as leaks is how a leak report becomes something people learn to
-		// ignore, and acting on them would be very much worse.
-		if !b.IsOurs() {
-			continue
-		}
+		// Only ours reach here. A Supabase project holds branches somebody
+		// made by hand, and the default branch, which stands for production
+		// itself and can carry one of our names. Reporting those as leaks is
+		// how a leak report becomes something people learn to ignore, and
+		// acting on them would be very much worse.
 		kind := ""
 		switch {
 		case strings.HasPrefix(b.Name, PrefixGolden):
@@ -876,7 +904,7 @@ func (p *Provider) branchConn(ctx context.Context, id string) (secrets.Value, er
 }
 
 func (p *Provider) goldenConn(ctx context.Context, version string) (secrets.Value, error) {
-	branches, err := p.client.ListBranches(ctx)
+	branches, err := p.client.ownBranches(ctx)
 	if err != nil {
 		return secrets.Value{}, err
 	}
@@ -956,13 +984,13 @@ func (p *Provider) Attestation(ctx context.Context, version string) (string, err
 
 // sweepCandidates removes candidates old enough that they can only be orphans.
 func (p *Provider) sweepCandidates(ctx context.Context) {
-	branches, err := p.client.ListBranches(ctx)
+	branches, err := p.client.ownBranches(ctx)
 	if err != nil {
 		return
 	}
 	cutoff := p.clock.Now().Add(-candidateMaxAge)
 	for _, b := range branches {
-		if !b.IsOurs() || !strings.HasPrefix(b.Name, PrefixCandidate) {
+		if !strings.HasPrefix(b.Name, PrefixCandidate) {
 			continue
 		}
 		if b.CreatedAt.After(cutoff) {

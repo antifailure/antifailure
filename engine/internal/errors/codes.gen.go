@@ -236,6 +236,14 @@ const (
 	// The MySQL at {host} did not complete a verified TLS connection,
 	// which a source on another machine requires: {detail}
 	AFDB046 Code = "AF-DB-046"
+	// Supabase answered the request to create branch {name} with the
+	// default branch of project {project}, which is production itself, and
+	// created no preview branch.
+	AFDB047 Code = "AF-DB-047"
+	// The Supabase branch {branch} is the default branch of project
+	// {project}, which is production itself, so the request to {action} it
+	// was refused and nothing was sent.
+	AFDB048 Code = "AF-DB-048"
 
 	// Detection
 	// No application could be detected in {path}.
@@ -1372,6 +1380,24 @@ var catalog = map[Code]Entry{
 		Docs:      "providers/datastores",
 		Retryable: false,
 		ExitCode:  ExitConfiguration,
+	},
+	AFDB047: {
+		Code:      AFDB047,
+		Area:      "DB",
+		Message:   "Supabase answered the request to create branch {name} with the default branch of project {project}, which is production itself, and created no preview branch.",
+		NextStep:  "Run the command again, because a project's first branch request can register production as its default branch instead of creating one; nothing was connected to, written or deleted, and the default branch now carrying the name {name} can be renamed back in the Supabase dashboard under Branches.",
+		Docs:      "providers/supabase",
+		Retryable: false,
+		ExitCode:  ExitProvider,
+	},
+	AFDB048: {
+		Code:      AFDB048,
+		Area:      "DB",
+		Message:   "The Supabase branch {branch} is the default branch of project {project}, which is production itself, so the request to {action} it was refused and nothing was sent.",
+		NextStep:  "Check which branch this environment or golden records with 'af env list' and the Branches page of the Supabase dashboard; a default branch that carries an af- name can be renamed back there and is never changed by Antifailure.",
+		Docs:      "providers/supabase",
+		Retryable: false,
+		ExitCode:  ExitPolicyDenied,
 	},
 	AFDET001: {
 		Code:      AFDET001,

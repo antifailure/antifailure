@@ -9656,6 +9656,28 @@ and a ` + "`" + `node_modules` + "`" + ` copied from a Mac afterwards would repl
 still wins. A Dockerfile you wrote keeps Docker's behaviour, where only your
 ` + "`" + `.dockerignore` + "`" + ` decides.
 
+It never holds a dotenv file either: ` + "`" + `.env` + "`" + ` and every file whose name begins
+with ` + "`" + `.env.` + "`" + `, such as ` + "`" + `.env.production` + "`" + ` or the local override beside it, in
+any directory. On a developer's machine those files hold production's values,
+a generated Dockerfile copies the whole context into the image, and a
+framework such as Next.js reads its local override when it builds and again
+when it starts. Without this, a repository with no
+` + "`" + `.dockerignore` + "`" + ` put production secrets into every image and into the running
+service, under any name the manifest did not set. Templates are kept, because
+they hold names and no values: a file ending in ` + "`" + `.example` + "`" + `, ` + "`" + `.sample` + "`" + `,
+` + "`" + `.template` + "`" + ` or ` + "`" + `.defaults` + "`" + `, such as ` + "`" + `.env.example` + "`" + ` or
+` + "`" + `.env.production.example` + "`" + `.
+
+A value the service needs is named in the service's ` + "`" + `env` + "`" + ` in the manifest and
+looked up the way [Secrets](/docs/guides/secrets) describes, which still reads
+the ` + "`" + `.env` + "`" + ` on your machine: leaving the file out of the image does not stop
+Antifailure reading it. The names in a dotenv file are still read, without
+their values, to decide which public variables the build is given: with a
+Supabase database, a name such as ` + "`" + `NEXT_PUBLIC_SUPABASE_URL` + "`" + ` set in one of
+them is passed to the build with the environment's own value. If a
+dotenv file holds only public defaults and the build needs the file itself,
+re-include it in ` + "`" + `.dockerignore` + "`" + `, for example ` + "`" + `!.env.production` + "`" + `.
+
 Every build, generated or not, leaves out a git worktree checked out inside the
 repository, such as ` + "`" + `.worktrees/fix-login` + "`" + ` or ` + "`" + `.claude/worktrees/agent-1` + "`" + `. Each
 is a second copy of the repository, and coding agents create one per task. The
@@ -18602,17 +18624,40 @@ will branch, and a candidate more than two hours old is swept on the next
 refresh.
 
 Everything else in the project is left alone, including branches somebody made
-by hand. One of those deserves naming: **the first branch ever created on a
-project also registers a row for production itself**, called ` + "`" + `main` + "`" + `, with
-` + "`" + `is_default` + "`" + ` set. It appears in every branch listing from then on. This provider
-never treats a default branch as its own, whatever it is called.
+by hand. One of those deserves naming: **the first branch request a project
+ever receives registers a row for production itself**, with ` + "`" + `is_default` + "`" + ` set
+and a ` + "`" + `project_ref` + "`" + ` equal to the project's own. It appears in every branch
+listing from then on.
+
+That row is not always called ` + "`" + `main` + "`" + `. On a project that had never had a
+branch, Supabase answered the first create with that default row, carrying the
+name that was asked for, such as ` + "`" + `af-cand-<version>` + "`" + `, and created no preview
+branch at all. A row that is the default branch, or whose ` + "`" + `project_ref` + "`" + ` is the
+configured project, is production, whatever it is called. The provider never
+uses one as a candidate, a golden or an environment, never connects to it, and
+never renames, fills, masks, sweeps or deletes it. Two errors say so:
+
+- ` + "`" + `AF-DB-047` + "`" + `: a create was answered with the default branch. Nothing was
+  connected to, written or deleted. Run the command again. The provider does
+  not send a second create by itself, because Supabase's published Management
+  API description does not say that the next request makes the preview branch,
+  and a guess is not something to make against a production project.
+- ` + "`" + `AF-DB-048` + "`" + `: something asked the provider to read, rename or delete a branch
+  that turned out to be the default one, for example an environment record
+  written before this check existed. The request is refused before anything
+  is sent.
+
+After ` + "`" + `AF-DB-047` + "`" + ` the default branch keeps the name the create asked for. That
+is harmless, and you can rename it back to ` + "`" + `main` + "`" + ` on the Branches page of the
+Supabase dashboard.
 
 Branches are created persistent. An ephemeral Supabase branch is paused after
 inactivity and deleted when its pull request closes, and an environment has
 neither a pull request nor a tolerance for its database quietly stopping.
 
 The consequence is that deleting one takes two calls: Supabase refuses to delete
-a persistent branch, so the provider clears persistence and then deletes. If you
+a persistent branch, so the provider clears persistence and then deletes. Before
+either, it reads the branch, to be sure it is not the default one. If you
 are cleaning up by hand, that is the order.
 
 ## What a branch is filled with
@@ -24278,6 +24323,30 @@ The MySQL at {host} did not complete a verified TLS connection, which a source o
 | Exit code | ` + "`" + `3` + "`" + ` |
 | Retryable | No. Retrying the same operation unchanged will fail the same way. |
 | More | [providers/datastores](/docs/providers/datastores) |
+
+### AF-DB-047
+
+Supabase answered the request to create branch {name} with the default branch of project {project}, which is production itself, and created no preview branch.
+
+**What to do.** Run the command again, because a project's first branch request can register production as its default branch instead of creating one; nothing was connected to, written or deleted, and the default branch now carrying the name {name} can be renamed back in the Supabase dashboard under Branches.
+
+| | |
+| --- | --- |
+| Exit code | ` + "`" + `5` + "`" + ` |
+| Retryable | No. Retrying the same operation unchanged will fail the same way. |
+| More | [providers/supabase](/docs/providers/supabase) |
+
+### AF-DB-048
+
+The Supabase branch {branch} is the default branch of project {project}, which is production itself, so the request to {action} it was refused and nothing was sent.
+
+**What to do.** Check which branch this environment or golden records with 'af env list' and the Branches page of the Supabase dashboard; a default branch that carries an af- name can be renamed back there and is never changed by Antifailure.
+
+| | |
+| --- | --- |
+| Exit code | ` + "`" + `6` + "`" + ` |
+| Retryable | No. Retrying the same operation unchanged will fail the same way. |
+| More | [providers/supabase](/docs/providers/supabase) |
 
 ## Detection
 

@@ -296,3 +296,159 @@ func TestIgnore_RefusesALineTooLongToRead(t *testing.T) {
 	require.Error(t, err)
 	require.ErrorIs(t, err, bufio.ErrTooLong)
 }
+
+func TestIgnore_GeneratedBuildDefaultsLeaveOutEveryDotenvFile(t *testing.T) {
+	t.Parallel()
+	root := tree(t, map[string]string{
+		".env":                        "SECRET=1",
+		".env.local":                  "SECRET=2",
+		".env.production":             "SECRET=3",
+		".env.production.local":       "SECRET=4",
+		"apps/web/.env":               "SECRET=5",
+		"apps/web/.env.local":         "SECRET=6",
+		".env.example":                "SECRET=",
+		"apps/web/.env.local.example": "SECRET=",
+		".env.sample":                 "SECRET=",
+		".env.template":               "SECRET=",
+		".env.defaults":               "SECRET=",
+		".envrc":                      "export SECRET=1",
+		"src/env.ts":                  "export const x = 1",
+		"src/.env-loader.ts":          "export const y = 2",
+		"package.json":                `{"name":"x"}`,
+	})
+	user, err := ParseIgnore(strings.NewReader(""))
+	require.NoError(t, err)
+	ig, err := user.With(GeneratedBuildExcludes...)
+	require.NoError(t, err)
+	c, err := NewContext(ContextOptions{Root: root, Ignore: ig, Service: "web"})
+	require.NoError(t, err)
+
+	// Templates and non-dotenv files are kept, sorted as NewContext returns them.
+	kept := []string{
+		".env.defaults",
+		".env.example",
+		".env.sample",
+		".env.template",
+		".envrc",
+		"apps/web/.env.local.example",
+		"package.json",
+		"src/.env-loader.ts",
+		"src/env.ts",
+	}
+	require.Equal(t, kept, c.Files)
+}
+
+func TestIgnore_AUsersRuleCanBringADotenvFileBack(t *testing.T) {
+	t.Parallel()
+	root := tree(t, map[string]string{
+		".env":            "SECRET=1",
+		".env.local":      "SECRET=2",
+		".env.production": "SECRET=3",
+		".env.example":    "SECRET=",
+		"package.json":    `{"name":"x"}`,
+	})
+	user, err := ParseIgnore(strings.NewReader("!.env.production\n"))
+	require.NoError(t, err)
+	ig, err := user.With(GeneratedBuildExcludes...)
+	require.NoError(t, err)
+	c, err := NewContext(ContextOptions{Root: root, Ignore: ig, Service: "web"})
+	require.NoError(t, err)
+
+	// User's exception brings back .env.production; .env.local stays out.
+	// Sorted as NewContext returns them.
+	require.Equal(t, []string{".env.example", ".env.production", "package.json"}, c.Files)
+}
+
+func TestIgnore_ADotenvFileIsOnlyLeftOutOfAGeneratedBuild(t *testing.T) {
+	t.Parallel()
+	root := tree(t, map[string]string{
+		".env":         "SECRET=1",
+		".env.local":   "SECRET=2",
+		".env.example": "SECRET=",
+		"package.json": `{"name":"x"}`,
+	})
+	// No With(GeneratedBuildExcludes...) - user's own Dockerfile uses Docker semantics.
+	user, err := ParseIgnore(strings.NewReader(""))
+	require.NoError(t, err)
+	c, err := NewContext(ContextOptions{Root: root, Ignore: user, Service: "web"})
+	require.NoError(t, err)
+
+	// Without the generated defaults, .env.local is included.
+	require.Contains(t, c.Files, ".env.local")
+	require.Contains(t, c.Files, ".env")
+	require.Contains(t, c.Files, ".env.example")
+	require.Contains(t, c.Files, "package.json")
+}
+
+func TestIgnore_GeneratedBuildDefaultsPruneNodeModules(t *testing.T) {
+	t.Parallel()
+	// The pruning test: node_modules must be PRUNED (not merely excluded),
+	// so the walk does not descend into it. We observe this via the Excluded
+	// count: a pruned directory counts once, a walked one counts once per entry.
+	root := tree(t, map[string]string{
+		"package.json":                     `{"name":"x"}`,
+		"node_modules/a/index.js":          "x",
+		"node_modules/b/index.js":          "x",
+		"node_modules/nested/c/index.js":   "x",
+		"apps/web/node_modules/d/index.js": "x",
+	})
+	user, err := ParseIgnore(strings.NewReader(""))
+	require.NoError(t, err)
+	ig, err := user.With(GeneratedBuildExcludes...)
+	require.NoError(t, err)
+	c, err := NewContext(ContextOptions{Root: root, Ignore: ig, Service: "web"})
+	require.NoError(t, err)
+
+	// Only package.json is included.
+	require.Equal(t, []string{"package.json"}, c.Files)
+	// Two node_modules directories (root and apps/web), each pruned and counted once.
+	require.Equal(t, 2, c.Excluded, "each excluded directory counted once, not per file")
+}
+
+func TestIgnore_GeneratedBuildExcludesPatterns(t *testing.T) {
+	t.Parallel()
+	user, err := ParseIgnore(strings.NewReader(""))
+	require.NoError(t, err)
+	ig, err := user.With(GeneratedBuildExcludes...)
+	require.NoError(t, err)
+
+	tests := []struct {
+		path     string
+		isDir    bool
+		excluded bool
+		by       string
+	}{
+		{".env", false, true, "**/.env"},
+		{"apps/web/.env", false, true, "**/.env"},
+		{".env.local", false, true, "**/.env.*"},
+		{".env.production.local", false, true, "**/.env.*"},
+		{".envrc", false, false, ""},
+		{".environment", false, false, ""},
+		{"env.ts", false, false, ""},
+		{"src/.env-loader.ts", false, false, ""},
+		// Templates are kept.
+		{".env.example", false, false, ""},
+		{".env.production.example", false, false, ""},
+		{".env.sample", false, false, ""},
+		{".env.test.sample", false, false, ""},
+		{".env.template", false, false, ""},
+		{".env.local.template", false, false, ""},
+		{".env.defaults", false, false, ""},
+		{".env.production.defaults", false, false, ""},
+		// .git and node_modules still excluded.
+		{".git/HEAD", false, true, ".git"},
+		{"node_modules/x", false, true, "**/node_modules"},
+		{"apps/web/node_modules/react/index.js", false, true, "**/node_modules"},
+		// A template inside a dependency stays out with the rest of it. The
+		// directory rules are last in the list so that this is the answer, and
+		// so that it agrees with a walk that never opens the directory.
+		{"node_modules/pkg/.env.example", false, true, "**/node_modules"},
+	}
+	for _, tc := range tests {
+		got, by := ig.Excluded(tc.path, tc.isDir)
+		require.Equal(t, tc.excluded, got, "path %q", tc.path)
+		if tc.by != "" {
+			require.Equal(t, tc.by, by, "path %q: deciding pattern", tc.path)
+		}
+	}
+}

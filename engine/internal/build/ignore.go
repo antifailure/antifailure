@@ -41,6 +41,14 @@ type ignoreRule struct {
 	// dirOnly is set for a pattern ending in a slash, which matches only a
 	// directory.
 	dirOnly bool
+	// builtin is true for patterns that come from GeneratedBuildExcludes.
+	// They are placed before the user's own rules, and every negated rule
+	// among them is followed in the list by the directory rules it could
+	// otherwise reach into (.git, **/node_modules). A user's own exception
+	// comes later still and wins. Therefore no builtin exception can ever
+	// bring back a path under an excluded directory, and treating one as if
+	// it could would walk every node_modules in the repository.
+	builtin bool
 }
 
 // alwaysSent are the files Docker requires regardless of the ignore file.
@@ -188,10 +196,16 @@ func (ig *Ignore) Excluded(p string, isDir bool) (bool, string) {
 // would match. Being wrong here costs a walk of a subtree that turns out to
 // have nothing in it; being wrong the other way silently drops a file somebody
 // asked for.
+//
+// Builtin negated rules (from GeneratedBuildExcludes) are skipped because the
+// list order guarantees they are followed by the directory rules they could
+// reach (.git, **/node_modules), and a user's own exception comes later and
+// wins. Counting a builtin exception would defeat the pruning that keeps a
+// monorepo with 23 services fast.
 func (ig *Ignore) MayHoldAnException(dir string) bool {
 	prefix := strings.TrimSuffix(dir, "/") + "/"
 	for _, r := range ig.rules {
-		if !r.negated {
+		if !r.negated || r.builtin {
 			continue
 		}
 		p := r.clean
@@ -248,9 +262,39 @@ func (r ignoreRule) matchesAncestorOf(p string) bool {
 // design partner's first af up on a pnpm monorepo with no .dockerignore sent
 // both to the builder for every one of 23 services.
 //
+// A dotenv file (a file named `.env` or matching `.env.*` such as
+// `.env.local`, `.env.production`) holds production secrets on a developer's
+// machine. Next.js and other frameworks load `.env.local` at build and at
+// start, so every production value the manifest does not override would be
+// live inside the container, and the image itself carries the secrets to
+// wherever it is pushed. A repository with no .dockerignore (the common case)
+// therefore sends every dotenv file to the builder, and the generated
+// Dockerfile's COPY copies them into the image. Template files that hold only
+// names and no values (ending in `.example`, `.sample`, `.template`, or
+// `.defaults`; see detect/env.go) are kept because a framework or a setup
+// script may read them.
+//
 // A Dockerfile the user wrote keeps Docker's own semantics, where only their
-// .dockerignore decides, because it may well read .git on purpose.
-var GeneratedBuildExcludes = []string{".git", "**/node_modules"}
+// .dockerignore decides, because it may well read .git or a dotenv file on
+// purpose.
+//
+// A rule in the user's own .dockerignore that re-includes a dotenv file, such
+// as `!.env.production`, still wins, because With() places these defaults
+// first and the last matching rule wins.
+var GeneratedBuildExcludes = []string{
+	"**/.env",
+	"**/.env.*",
+	"!**/.env.example",
+	"!**/.env.*.example",
+	"!**/.env.sample",
+	"!**/.env.*.sample",
+	"!**/.env.template",
+	"!**/.env.*.template",
+	"!**/.env.defaults",
+	"!**/.env.*.defaults",
+	".git",
+	"**/node_modules",
+}
 
 // With returns a copy of the ignore file with extra patterns placed BEFORE its
 // own rules.
@@ -258,6 +302,12 @@ var GeneratedBuildExcludes = []string{".git", "**/node_modules"}
 // Before, so the last matching rule still wins the way it does everywhere
 // else: an exception the user wrote, such as `!vendor/node_modules`, is later
 // than the default and keeps working.
+//
+// The patterns given here are marked as the engine's own, which changes one
+// thing: an exception among them does not stop the walk pruning an excluded
+// directory. That is only sound for a list whose exceptions are followed by
+// the directory rules they could reach into, which is how
+// GeneratedBuildExcludes is ordered and why it is the only list passed here.
 func (ig *Ignore) With(patterns ...string) (*Ignore, error) {
 	out := &Ignore{rules: make([]ignoreRule, 0, len(patterns)+len(ig.rules))}
 	for _, p := range patterns {
@@ -265,6 +315,7 @@ func (ig *Ignore) With(patterns ...string) (*Ignore, error) {
 		if err != nil {
 			return nil, err
 		}
+		r.builtin = true
 		out.rules = append(out.rules, r)
 	}
 	out.rules = append(out.rules, ig.rules...)

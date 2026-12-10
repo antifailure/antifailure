@@ -3,6 +3,9 @@ package env
 import (
 	"context"
 	"fmt"
+	"io"
+	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -172,6 +175,77 @@ var dotenvFiles = []string{".env", ".env.production", ".env.local", ".env.produc
 // buildFiles is the part of a build context this file reads.
 type buildFiles interface {
 	Read(path string) ([]byte, bool)
+}
+
+// dotenvOnDisk reads a dotenv file from disk under a root directory.
+// It only answers for paths whose last segment is one of dotenvFiles, and
+// refuses anything else. This exists because a generated build's context never
+// holds a dotenv file (its values are the developer's, usually production's),
+// but the NAMES in those files are still what the framework would have read
+// while building. We read them from disk, keep only the names, and pass each
+// as a build argument with this environment's own value. A symbolic link
+// named like a dotenv file is not followed, so a link pointing outside the
+// root cannot be used to read arbitrary files.
+type dotenvOnDisk struct {
+	root string
+}
+
+func (d dotenvOnDisk) Read(p string) ([]byte, bool) {
+	base := filepath.Base(p)
+	allowed := false
+	for _, name := range dotenvFiles {
+		if base == name {
+			allowed = true
+			break
+		}
+	}
+	if !allowed {
+		return nil, false
+	}
+
+	joined := filepath.Join(d.root, filepath.FromSlash(p))
+	cleaned := filepath.Clean(joined)
+
+	// Refuse any path that escapes the root.
+	rel, err := filepath.Rel(d.root, cleaned)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return nil, false
+	}
+
+	info, err := os.Lstat(cleaned)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, false
+	}
+
+	f, err := os.Open(cleaned)
+	if err != nil {
+		return nil, false
+	}
+	defer func() { _ = f.Close() }()
+
+	// Bounded, because only the names are wanted and a dotenv file of a
+	// megabyte is not one.
+	data, err := io.ReadAll(io.LimitReader(f, 1<<20))
+	if err != nil {
+		return nil, false
+	}
+	return data, true
+}
+
+// buildEnvFiles is where the names a service reads at build time are looked for.
+// A generated build's context never holds a dotenv file, because its values are
+// the developer's, usually production's, and a generated Dockerfile copies the
+// whole context into the image. The NAMES in it are still what the framework
+// would have read while building, so they are read from disk. Only the names are
+// used (publicBuildEnv keeps the key of each line and discards the value), and
+// each is given this environment's own value as a build argument. A Dockerfile
+// the repository wrote keeps the rule that only what is in the context can
+// decide the build.
+func buildEnvFiles(generated *build.Buildpack, inContext buildFiles, contextRoot string) buildFiles {
+	if generated != nil {
+		return dotenvOnDisk{root: contextRoot}
+	}
+	return inContext
 }
 
 // publicBuildEnv is the public platform variables a service's image has to be
