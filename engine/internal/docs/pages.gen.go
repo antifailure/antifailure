@@ -1530,7 +1530,7 @@ what makes a golden small enough to move.
 
 ## Collection
 
-` + "`" + `af golden gc` + "`" + ` lists the versions nothing branched from and removes them with
+` + "`" + `af golden gc` + "`" + ` lists the versions past the retention count and removes them with
 ` + "`" + `--yes` + "`" + `. A version an environment
 came from is refused:
 
@@ -1543,6 +1543,27 @@ AF-DB-005 The golden version gv_20260826120000_a1b2c3d4 is still referenced by
 That refusal is the point. Collecting a referenced version would pull the floor
 out from under a running environment, and the failure would arrive later, in
 somebody else's test, as a database that stopped existing.
+
+### Removing every golden
+
+The newest verified golden is normally kept, whatever the retention count says,
+because a project with nothing left to branch cannot bring an environment up at
+all, which is worse than the disk it saved.
+
+` + "`" + `af golden gc --all` + "`" + ` changes this behavior: it marks every golden for removal,
+including the newest verified one. Without ` + "`" + `--yes` + "`" + ` it lists them and removes
+nothing.
+
+` + "`" + `af golden gc --all --yes` + "`" + ` removes all goldens. If any golden is still the
+source of an environment, the command refuses with AF-DB-005 before removing
+anything, and prints which environments use each golden.
+
+` + "`" + `af golden gc --all --yes --with-environments` + "`" + ` first removes the databases of
+those environments (so the goldens they used can go), then removes the goldens.
+The environments' own containers are not touched; run ` + "`" + `af down` + "`" + ` for them.
+
+After ` + "`" + `af golden gc --all --yes` + "`" + ` the project has no goldens. The next
+` + "`" + `af golden refresh` + "`" + ` makes one.
 
 ## When a version is gone
 
@@ -2445,6 +2466,29 @@ still recorded.
 Running it again is safe and is the answer. Teardown is idempotent by
 construction: removing something already gone succeeds, in every provider,
 because the conformance suite has a behaviour that requires it.
+
+## When the runtime is down
+
+If the container runtime (Docker) is not running when ` + "`" + `af down` + "`" + ` executes, the
+teardown order changes to protect paid provider-side resources:
+
+1. **Database branch** - destroyed first (billed by the hour, must not wait)
+2. **Datastores** - each destroy call bounded by 60 seconds
+3. **Runtime probe** - a single bounded ping (default 10s) replaces the unbounded label sweep
+4. **Rolling check environments** - database destroy always runs; runtime sweep only if probe succeeded
+5. **Journal replay** - skips Docker client path entirely when probe failed; drops the runtime's own container/network/volume Skipped records because the single runtime pending sentence covers them
+
+The pending output shows one clear sentence instead of individual container lines:
+
+` + "`" + "`" + "`" + `
+AF-RUN-030 The environment could not be torn down completely; 1 resource is
+still recorded.
+  runtime test-env: the container runtime did not answer (AF-RUN-002: The Docker daemon at unix:///var/run/docker.sock could not be reached.), so this environment's containers, networks and volumes were not removed and are still recorded. Start Docker, then run: af down --branch feature-x
+` + "`" + "`" + "`" + `
+
+The journal records stay live (not compensated) so the next ` + "`" + `af down` + "`" + ` after
+starting Docker finishes them. The database branch and datastores are already
+gone because provider side runs first.
 
 ## Leak detection
 
@@ -18701,10 +18745,13 @@ Branches are created persistent. An ephemeral Supabase branch is paused after
 inactivity and deleted when its pull request closes, and an environment has
 neither a pull request nor a tolerance for its database quietly stopping.
 
-The consequence is that deleting one takes two calls: Supabase refuses to delete
-a persistent branch, so the provider clears persistence and then deletes. Before
-either, it reads the branch, to be sure it is not the default one. If you
-are cleaning up by hand, that is the order.
+The provider reads the branch, clears persistence, then deletes, in that order.
+If Supabase still refuses with the persistence message (a race, or the branch
+was made persistent again), it clears persistence once more and tries once more.
+No loop. A delete answering 404 is success.
+
+This is the supported way to remove every golden, so nobody has to PATCH by hand:
+` + "`" + `af golden gc --all --yes` + "`" + `.
 
 ## What a branch is filled with
 
@@ -20050,6 +20097,12 @@ which is the only thing that knows. The other is the newest verified golden,
 whatever the count says, because a project with nothing left to branch cannot
 bring an environment up at all, which is worse than the disk it saved.
 
+With --all, the command removes every golden of this project, including the
+newest verified one. The retention count is ignored. Without --yes it lists them
+and removes nothing. With --with-environments, it also removes the databases of
+environments still branched from a golden, so those goldens can go. The
+environments' own containers are not touched; run af down for them.
+
 ` + "`" + "`" + "`" + `
 af golden gc [flags]
 ` + "`" + "`" + "`" + `
@@ -20059,12 +20112,18 @@ af golden gc [flags]
 af golden gc
 af golden gc --yes
 af golden gc --keep 3 --yes
+# With --all, removes every golden including the newest verified one.
+af golden gc --all
+af golden gc --all --yes
+af golden gc --all --yes --with-environments
 ` + "`" + "`" + "`" + `
 
 | Flag | Default | What it does |
 | --- | --- | --- |
+| ` + "`" + `--all` + "`" + ` | ` + "`" + `false` + "`" + ` | Remove every golden of this project, the newest verified one included. Without --yes it lists them and removes nothing. |
 | ` + "`" + `--branch` + "`" + ` | - | Branch context to use, defaulting to the checked out one. |
 | ` + "`" + `--keep` + "`" + ` | ` + "`" + `0` + "`" + ` | How many of the newest goldens to keep, overriding database.golden.retain. |
+| ` + "`" + `--with-environments` + "`" + ` | ` + "`" + `false` + "`" + ` | With --all: also remove the database of every environment still branched from a golden, so those goldens can go. The environments' own containers are not touched; run af down for them. |
 | ` + "`" + `--yes` + "`" + ` | ` + "`" + `false` + "`" + ` | Remove what the plan lists. Without it nothing is removed. |
 
 ### ` + "`" + `af golden list` + "`" + `
