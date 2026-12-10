@@ -3013,7 +3013,10 @@ func (o *Orchestrator) buildOneFrom(
 	if !inside {
 		buildDir = dir
 	}
-	if missing := platformBuild(&req, platform, svc, bctx, buildDir, generated); len(missing) > 0 {
+	// A generated build looks for the names on disk, because its context no
+	// longer holds the dotenv files that name them. See buildEnvFiles.
+	files := buildEnvFiles(generated, bctx, contextRoot)
+	if missing := platformBuild(&req, platform, svc, files, buildDir, generated); len(missing) > 0 {
 		o.progress(fmt.Sprintf(
 			"%s: its Dockerfile declares no ARG for %s, so the image is built without this "+
 				"environment's own value and a browser bundle built there keeps whatever the "+

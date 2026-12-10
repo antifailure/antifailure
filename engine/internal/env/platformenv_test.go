@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -652,6 +653,168 @@ func TestThePreviousReleaseOnAProviderWithNoPlatformIsUnchanged(t *testing.T) {
 	require.Empty(t, c.builds, "nothing is built a second time when there is no platform to build for")
 	for _, svc := range first {
 		require.Equal(t, svc.Image, serviceNamed(t, spec, svc.Name).Image)
+	}
+}
+
+// TestPlatformBuild_AGeneratedBuildStillLearnsANameFromADotenvFileItLeavesOut
+// verifies that a generated build still learns the variable name from a
+// dotenv file even though the file is excluded from the build context by
+// GeneratedBuildExcludes. The context alone would lose the name; the fix
+// reads the names from disk and passes them as build arguments with this
+// environment's own values.
+func TestPlatformBuild_AGeneratedBuildStillLearnsANameFromADotenvFileItLeavesOut(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"name":"app","scripts":{"build":"next build","start":"node server.js"}}`), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".env.local"), []byte("NEXT_PUBLIC_SUPABASE_URL=https://production.example\n"), 0o644))
+
+	// Build a real context the way a generated build does: with GeneratedBuildExcludes.
+	ig, err := build.ParseIgnore(strings.NewReader(""))
+	require.NoError(t, err)
+	ig, err = ig.With(build.GeneratedBuildExcludes...)
+	require.NoError(t, err)
+	bctx, err := build.NewContext(build.ContextOptions{Root: dir, Ignore: ig, Service: "web"})
+	require.NoError(t, err)
+
+	// The dotenv file must be excluded from the context.
+	require.False(t, bctx.Has(".env.local"), "the file is out of the image")
+
+	pe := &provider.ServiceEnv{
+		Vars: map[string]secret.Value{
+			"NEXT_PUBLIC_SUPABASE_URL": secret.New("https://branch.example"),
+		},
+		Public: []string{"NEXT_PUBLIC_SUPABASE_URL"},
+	}
+	svc := schema.Service{}
+
+	// With buildEnvFiles (the fix), the name is learned from disk.
+	names := publicBuildEnv(pe, svc, buildEnvFiles(&build.Buildpack{}, bctx, dir), "")
+	require.Equal(t, []string{"NEXT_PUBLIC_SUPABASE_URL"}, names)
+
+	// With the raw context (no fix), the name is lost.
+	names = publicBuildEnv(pe, svc, bctx, "")
+	require.Nil(t, names, "the context alone would have lost the name, so the first assertion is not vacuous")
+}
+
+// TestBuildEnvFiles_ADockerfileOfYourOwnReadsOnlyWhatIsInItsContext
+// verifies that for a user-written Dockerfile (generated == nil),
+// buildEnvFiles returns the context itself, so a file left out by
+// .dockerignore still cannot decide that build.
+func TestBuildEnvFiles_ADockerfileOfYourOwnReadsOnlyWhatIsInItsContext(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"name":"app"}`), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".env.local"), []byte("NEXT_PUBLIC_SUPABASE_URL=https://production.example\n"), 0o644))
+
+	ig, err := build.ParseIgnore(strings.NewReader(""))
+	require.NoError(t, err)
+	bctx, err := build.NewContext(build.ContextOptions{Root: dir, Ignore: ig, Service: "web"})
+	require.NoError(t, err)
+
+	// generated == nil means a user-written Dockerfile.
+	files := buildEnvFiles(nil, bctx, dir)
+	// The interface values must be equal (same underlying value).
+	require.Equal(t, bctx, files, "a user-written Dockerfile keeps the rule that only the context decides")
+}
+
+// TestDotenvOnDisk_ReadsOnlyTheDotenvFilesAndOnlyInsideTheRoot
+// verifies that dotenvOnDisk only reads the four dotenv files and only
+// inside the root directory. It refuses other files, paths outside the
+// root, absolute paths, and symbolic links.
+func TestDotenvOnDisk_ReadsOnlyTheDotenvFilesAndOnlyInsideTheRoot(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, ".env.local"), []byte("A=1\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "secret.txt"), []byte("secret\n"), 0o644))
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "sub"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "sub", ".env"), []byte("B=2\n"), 0o644))
+
+	// A sibling directory outside the root holding .env. The two temporary
+	// directories share a parent, so the relative path below really names it.
+	outside := t.TempDir()
+	require.Equal(t, filepath.Dir(root), filepath.Dir(outside))
+	require.NoError(t, os.WriteFile(filepath.Join(outside, ".env"), []byte("OUTSIDE=1\n"), 0o644))
+
+	d := dotenvOnDisk{root: root}
+
+	// Allowed: .env.local at root.
+	data, ok := d.Read(".env.local")
+	require.True(t, ok)
+	require.Contains(t, string(data), "A=1")
+
+	// Allowed: sub/.env (last segment is .env).
+	data, ok = d.Read("sub/.env")
+	require.True(t, ok)
+	require.Contains(t, string(data), "B=2")
+
+	// Not allowed: secret.txt (not a dotenv file).
+	data, ok = d.Read("secret.txt")
+	require.False(t, ok)
+	require.Nil(t, data)
+
+	// Not allowed: path escaping the root.
+	data, ok = d.Read("../" + filepath.Base(outside) + "/.env")
+	require.False(t, ok)
+	require.Nil(t, data)
+
+	// Not allowed: absolute path.
+	absPath := filepath.Join(root, ".env.local")
+	data, ok = d.Read(absPath)
+	require.False(t, ok)
+	require.Nil(t, data)
+
+	// Not allowed: symbolic link named like a dotenv file pointing outside.
+	if runtime.GOOS != "windows" {
+		linkPath := filepath.Join(root, ".env.production")
+		require.NoError(t, os.Symlink(filepath.Join(root, "secret.txt"), linkPath))
+		data, ok = d.Read(".env.production")
+		require.False(t, ok, "a symbolic link named .env.production pointing at secret.txt is not followed")
+		require.Nil(t, data)
+	}
+}
+
+// TestDotenvOnDisk_NeverPutsAValueInABuildArgument
+// verifies that the values from the dotenv file on disk are never used;
+// only the names are used, and each is given this environment's own value
+// as a build argument.
+func TestDotenvOnDisk_NeverPutsAValueInABuildArgument(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"name":"app","scripts":{"build":"next build","start":"node server.js"}}`), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "package-lock.json"), []byte(`{"lockfileVersion":3}`), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".env.local"), []byte("NEXT_PUBLIC_SUPABASE_URL=https://production.example\n"), 0o644))
+
+	// Build a generated buildpack the way the existing tests do.
+	ig, err := build.ParseIgnore(strings.NewReader(""))
+	require.NoError(t, err)
+	ig, err = ig.With(build.GeneratedBuildExcludes...)
+	require.NoError(t, err)
+	bctx, err := build.NewContext(build.ContextOptions{Root: dir, Ignore: ig, Service: "web"})
+	require.NoError(t, err)
+
+	bp, ok := build.DetectBuildpack(bctx, ".", "node server.js", 3000)
+	require.True(t, ok, "the tree is a Node project, so a build is generated for it")
+
+	pe := &provider.ServiceEnv{
+		Vars: map[string]secret.Value{
+			"NEXT_PUBLIC_SUPABASE_URL": secret.New("https://branch.example"),
+		},
+		Public: []string{"NEXT_PUBLIC_SUPABASE_URL"},
+	}
+	svc := schema.Service{}
+
+	req := build.Request{Service: "web", Context: bctx, EnvID: "test-env"}
+	missing := platformBuild(&req, pe, svc, buildEnvFiles(bp, bctx, dir), "", bp)
+
+	// No missing arguments for a generated build.
+	require.Empty(t, missing)
+
+	// The build argument must be this environment's value, not the dotenv file's.
+	require.Equal(t, "https://branch.example", req.Args["NEXT_PUBLIC_SUPABASE_URL"])
+
+	// No value in req.Args may contain the production value from the dotenv file.
+	for _, v := range req.Args {
+		require.NotContains(t, v, "production.example", "a build argument must never contain the dotenv file's value")
 	}
 }
 
