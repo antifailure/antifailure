@@ -672,6 +672,12 @@ which is the only thing that knows. The other is the newest verified golden,
 whatever the count says, because a project with nothing left to branch cannot
 bring an environment up at all, which is worse than the disk it saved.
 
+With --all, the command removes every golden of this project, including the
+newest verified one. The retention count is ignored. Without --yes it lists them
+and removes nothing. With --with-environments, it also removes the databases of
+environments still branched from a golden, so those goldens can go. The
+environments' own containers are not touched; run af down for them.
+
 ```
 af golden gc [flags]
 ```
@@ -681,12 +687,18 @@ af golden gc [flags]
 af golden gc
 af golden gc --yes
 af golden gc --keep 3 --yes
+# With --all, removes every golden including the newest verified one.
+af golden gc --all
+af golden gc --all --yes
+af golden gc --all --yes --with-environments
 ```
 
 | Flag | Default | What it does |
 | --- | --- | --- |
+| `--all` | `false` | Remove every golden of this project, the newest verified one included. Without --yes it lists them and removes nothing. |
 | `--branch` | - | Branch context to use, defaulting to the checked out one. |
 | `--keep` | `0` | How many of the newest goldens to keep, overriding database.golden.retain. |
+| `--with-environments` | `false` | With --all: also remove the database of every environment still branched from a golden, so those goldens can go. The environments' own containers are not touched; run af down for them. |
 | `--yes` | `false` | Remove what the plan lists. Without it nothing is removed. |
 
 ### `af golden list`

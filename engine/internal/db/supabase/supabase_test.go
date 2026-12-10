@@ -215,9 +215,9 @@ func TestDeletingAPersistentBranchClearsPersistenceFirst(t *testing.T) {
 	require.NoError(t, f.client(srv).DeleteBranch(context.Background(), "br1"))
 	// The read comes first: it is what says the branch is not the project's
 	// own default one before anything is sent that could remove it.
+	// The new order is: GET (refuseParent), PATCH (clear persistence), DELETE.
 	require.Equal(t, []string{
 		"GET /branches/br1",
-		"DELETE /branches/br1",
 		"PATCH /branches/br1",
 		"DELETE /branches/br1",
 	}, f.calls)

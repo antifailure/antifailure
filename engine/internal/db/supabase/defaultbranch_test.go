@@ -570,7 +570,6 @@ func TestARealBranchIsStillDeletedInTwoStepsAfterOneRead(t *testing.T) {
 
 	require.Equal(t, []string{
 		"GET /branches/br-1",
-		"DELETE /branches/br-1",
 		"PATCH /branches/br-1",
 		"DELETE /branches/br-1",
 	}, f.recorded())

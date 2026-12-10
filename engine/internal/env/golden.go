@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -1272,6 +1273,140 @@ func (o *Orchestrator) Goldens(ctx context.Context) ([]provider.GoldenVersion, e
 	}
 	defer s.close()
 	return s.dbProv.ListGoldens(ctx)
+}
+
+// goldensInUseWithin is the internal version of GoldensInUse that takes a
+// session, for testing.
+func (o *Orchestrator) goldensInUseWithin(ctx context.Context, s *session) ([]GoldenUse, error) {
+	resources, err := s.dbProv.Inventory(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	// Group environments by golden version from the "from" label.
+	useMap := make(map[string]map[string]struct{})
+	for _, r := range resources {
+		if r.Kind == "golden" || r.Kind == "candidate" {
+			continue
+		}
+		if r.EnvID == "" {
+			continue
+		}
+		from, ok := r.Labels["from"]
+		if !ok || from == "" {
+			continue
+		}
+		if _, ok := useMap[from]; !ok {
+			useMap[from] = make(map[string]struct{})
+		}
+		useMap[from][r.EnvID] = struct{}{}
+	}
+
+	// Convert to sorted slice.
+	var out []GoldenUse
+	for version, envs := range useMap {
+		envList := make([]string, 0, len(envs))
+		for env := range envs {
+			envList = append(envList, env)
+		}
+		sort.Strings(envList)
+		out = append(out, GoldenUse{Version: version, Environments: envList})
+	}
+	// Sort by version then by environment id (already sorted envs)
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].Version < out[j].Version
+	})
+	return out, nil
+}
+
+// GoldenUse describes one golden version and the environments that use it as
+// their source.
+type GoldenUse struct {
+	Version      string
+	Environments []string
+}
+
+// GoldensInUse reports which golden versions are currently the source of one
+// or more environments, grouped by version.
+//
+// It opens a reading session the way Goldens does (openReading), calls
+// dbProv.Inventory, and for every resource whose Kind is not "golden" and not
+// "candidate" and whose EnvID is non empty and whose Labels["from"] is non
+// empty, groups EnvID by that version. Sorted by version then environment id,
+// deduplicated.
+//
+// A provider that does not record "from" gives an empty result, and that is
+// documented here: the provider's own AF-DB-005 refusal at destroy time stays
+// the authority, this is only the early look.
+func (o *Orchestrator) GoldensInUse(ctx context.Context) ([]GoldenUse, error) {
+	s, err := o.openReading(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer s.close()
+	return o.goldensInUseWithin(ctx, s)
+}
+
+// destroyEnvironmentDatabasesWithin is the internal version of
+// DestroyEnvironmentDatabases that takes a session, for testing.
+func (o *Orchestrator) destroyEnvironmentDatabasesWithin(ctx context.Context, s *session, envIDs []string) (removed int, err error) {
+	resources, err := s.dbProv.Inventory(ctx)
+	if err != nil {
+		return 0, err
+	}
+
+	// Build a lookup from EnvID to resource for non-golden, non-candidate resources.
+	envToResource := make(map[string]provider.Resource)
+	for _, r := range resources {
+		if r.Kind == "golden" || r.Kind == "candidate" {
+			continue
+		}
+		if r.EnvID != "" {
+			envToResource[r.EnvID] = r
+		}
+	}
+
+	var errs []error
+	for _, envID := range envIDs {
+		res, ok := envToResource[envID]
+		if !ok {
+			errs = append(errs, fmt.Errorf("af golden gc: no database branch is recorded for environment %s", envID))
+			continue
+		}
+		branch := provider.Branch{EnvID: envID, ProviderRef: res.ID}
+		if destroyErr := s.dbProv.Destroy(ctx, branch); destroyErr != nil {
+			errs = append(errs, fmt.Errorf("af golden gc: removing the database of environment %s: %w", envID, destroyErr))
+			continue
+		}
+		removed++
+	}
+
+	if len(errs) > 0 {
+		return removed, errors.Join(errs...)
+	}
+	return removed, nil
+}
+
+// DestroyEnvironmentDatabases removes the database for each environment id in
+// envIDs. It opens a session the way DestroyGolden does ("af golden gc"), takes
+// the PUBLICATION lock the same way DestroyGolden does, and for each env id
+// looks up its Inventory resource (Kind not golden/candidate, EnvID equal) and
+// calls dbProv.Destroy(ctx, provider.Branch{EnvID: id, ProviderRef:
+// resource.ID}). It never stops at the first failure; it returns how many went
+// and a joined error naming each failure.
+func (o *Orchestrator) DestroyEnvironmentDatabases(ctx context.Context, envIDs []string) (removed int, err error) {
+	unlock, lockErr := o.ReplayStore().LockPublication(ctx)
+	if lockErr != nil {
+		return 0, lockErr
+	}
+	defer unlock()
+
+	s, err := o.open(ctx, "af golden gc")
+	if err != nil {
+		return 0, err
+	}
+	defer s.close()
+	return o.destroyEnvironmentDatabasesWithin(ctx, s, envIDs)
 }
 
 // SelectGolden is the golden af up would branch, out of a listing, for the

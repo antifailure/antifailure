@@ -180,3 +180,82 @@ func TestStale_IsAboutDriftAndNotAboutAge(t *testing.T) {
 		"a project that configured no maximum age is never interrupted by a refresh it did not ask for")
 	require.False(t, golden.Stale(now.Add(-1000*time.Hour), 0, now))
 }
+
+// ---------------------------------------------------------------------------
+// SweepAll tests
+// ---------------------------------------------------------------------------
+
+func TestSweepAll_EmptyInputGivesEmptyNonNilSlice(t *testing.T) {
+	t.Parallel()
+	decisions := golden.SweepAll([]golden.Version{})
+	require.NotNil(t, decisions)
+	require.Empty(t, decisions)
+}
+
+func TestSweepAll_RemovesEveryVersionIncludingNewestVerified(t *testing.T) {
+	t.Parallel()
+	base := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
+	vs := []golden.Version{
+		{ID: "gv_old", CreatedAt: base, Verified: true},
+		{ID: "gv_mid", CreatedAt: base.Add(time.Hour), Verified: true},
+		{ID: "gv_new", CreatedAt: base.Add(2 * time.Hour), Verified: true},
+	}
+	decisions := golden.SweepAll(vs)
+	require.Len(t, decisions, 3)
+	// All should be marked for removal
+	for _, d := range decisions {
+		require.True(t, d.Remove, "%s should be removed", d.Version.ID)
+	}
+	// Newest first
+	require.Equal(t, []string{"gv_new", "gv_mid", "gv_old"}, removed(decisions))
+	// Newest verified gets special reason
+	require.Equal(t, "all goldens of this project were asked for, the newest verified one included", decisions[0].Reason)
+	// Others get generic reason
+	require.Equal(t, "all goldens of this project were asked for", decisions[1].Reason)
+	require.Equal(t, "all goldens of this project were asked for", decisions[2].Reason)
+}
+
+func TestSweepAll_RemovesUnverifiedVersions(t *testing.T) {
+	t.Parallel()
+	base := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
+	vs := []golden.Version{
+		{ID: "gv_unverified", CreatedAt: base.Add(2 * time.Hour), Verified: false},
+		{ID: "gv_verified", CreatedAt: base, Verified: true},
+	}
+	decisions := golden.SweepAll(vs)
+	require.Len(t, decisions, 2)
+	require.Equal(t, []string{"gv_unverified", "gv_verified"}, removed(decisions))
+	// Both removed, newest (unverified) first
+}
+
+func TestSweepAll_OrderIsNewestFirstWithIDTiebreak(t *testing.T) {
+	t.Parallel()
+	base := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
+	vs := []golden.Version{
+		{ID: "gv_a", CreatedAt: base, Verified: true},
+		{ID: "gv_b", CreatedAt: base, Verified: true},
+		{ID: "gv_c", CreatedAt: base, Verified: true},
+	}
+	decisions := golden.SweepAll(vs)
+	require.Equal(t, []string{"gv_c", "gv_b", "gv_a"}, removed(decisions))
+	// Reversing input does not change the answer
+	reversed := []golden.Version{vs[2], vs[1], vs[0]}
+	decisions2 := golden.SweepAll(reversed)
+	require.Equal(t, []string{"gv_c", "gv_b", "gv_a"}, removed(decisions2))
+}
+
+func TestSweepAll_ContrastWithSweepKeepsNewestVerified(t *testing.T) {
+	t.Parallel()
+	base := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
+	vs := []golden.Version{
+		{ID: "gv_old", CreatedAt: base, Verified: true},
+		{ID: "gv_new", CreatedAt: base.Add(time.Hour), Verified: true},
+	}
+	// Sweep keeps the newest verified
+	sweepDecisions := golden.Sweep(vs, 1)
+	require.False(t, sweepDecisions[0].Remove, "Sweep keeps newest verified")
+	// SweepAll removes it
+	allDecisions := golden.SweepAll(vs)
+	require.True(t, allDecisions[0].Remove, "SweepAll removes newest verified")
+	require.Contains(t, allDecisions[0].Reason, "newest verified one included")
+}

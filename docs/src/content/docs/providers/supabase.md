@@ -267,10 +267,13 @@ Branches are created persistent. An ephemeral Supabase branch is paused after
 inactivity and deleted when its pull request closes, and an environment has
 neither a pull request nor a tolerance for its database quietly stopping.
 
-The consequence is that deleting one takes two calls: Supabase refuses to delete
-a persistent branch, so the provider clears persistence and then deletes. Before
-either, it reads the branch, to be sure it is not the default one. If you
-are cleaning up by hand, that is the order.
+The provider reads the branch, clears persistence, then deletes, in that order.
+If Supabase still refuses with the persistence message (a race, or the branch
+was made persistent again), it clears persistence once more and tries once more.
+No loop. A delete answering 404 is success.
+
+This is the supported way to remove every golden, so nobody has to PATCH by hand:
+`af golden gc --all --yes`.
 
 ## What a branch is filled with
 

@@ -110,7 +110,11 @@ var commandExamples = map[string]string{
 		"# Lists which versions would go and which stay, and removes nothing.\n" +
 		"af golden gc\n" +
 		"af golden gc --yes\n" +
-		"af golden gc --keep 3 --yes",
+		"af golden gc --keep 3 --yes\n" +
+		"# With --all, removes every golden including the newest verified one.\n" +
+		"af golden gc --all\n" +
+		"af golden gc --all --yes\n" +
+		"af golden gc --all --yes --with-environments",
 	"af golden list": "af golden list",
 	"af golden pull": "" +
 		"af golden pull\n" +

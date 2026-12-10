@@ -8,9 +8,11 @@ import (
 
 	"github.com/spf13/cobra"
 
+	envpkg "github.com/antifailure/antifailure/engine/internal/env"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/golden"
 	"github.com/antifailure/antifailure/engine/internal/verify"
+	"github.com/antifailure/antifailure/engine/pkg/provider"
 )
 
 // A golden is a masked, verified copy of production that branches are made
@@ -281,8 +283,11 @@ type GoldenGCJSON struct {
 	Keep     int    `json:"keep"`
 	KeepFrom string `json:"keep_from"`
 	DryRun   bool   `json:"dry_run"`
+	All      bool   `json:"all"`
 	// WouldRemove names the versions a bare run would take.
 	WouldRemove []string `json:"would_remove"`
+	// InUse lists golden versions that are still the source of environments.
+	InUse []GoldenUseJSON `json:"in_use"`
 	// Removed counts versions that went; Kept counts the ones the sweep chose
 	// to keep, whichever mode. Refused names versions the provider would not
 	// release, with its reason.
@@ -293,19 +298,97 @@ type GoldenGCJSON struct {
 	Proceed       string   `json:"proceed,omitempty"`
 }
 
+// GoldenUseJSON is one entry in the in_use array.
+type GoldenUseJSON struct {
+	Version      string   `json:"version"`
+	Environments []string `json:"environments"`
+}
+
+// planGoldenGCResult holds the result of planning a golden GC.
+type planGoldenGCResult struct {
+	decisions    []golden.Decision
+	skipped      int
+	projectInUse []envpkg.GoldenUse
+}
+
+// planGoldenGC extracts the GC planning logic: filter by provenance, build
+// versions, run the appropriate sweep, and filter inUse to this project's
+// versions only.
+func planGoldenGC(
+	goldens []provider.GoldenVersion,
+	mine string,
+	all bool,
+	keep int,
+	inUse []envpkg.GoldenUse,
+) planGoldenGCResult {
+	// Only this project's, which is a correctness rule and not a
+	// courtesy. The Docker provider keeps goldens as images on a
+	// machine wide daemon, so this used to sweep every project on the
+	// laptop: running `af golden gc` in one repository destroyed
+	// another repository's goldens, and the retention count it
+	// enforced was a count across all of them. The same shared pool
+	// that let `af up` branch somebody else's golden let this delete
+	// it. Left alone is counted so the outcome is not silent.
+	skipped := 0
+	versions := make([]golden.Version, 0, len(goldens))
+	for _, g := range goldens {
+		if g.Provenance != mine {
+			skipped++
+			continue
+		}
+		versions = append(versions, golden.Version{
+			ID: g.ID, CreatedAt: g.CreatedAt, Verified: g.Verified,
+		})
+	}
+
+	var decisions []golden.Decision
+	if all {
+		decisions = golden.SweepAll(versions)
+	} else {
+		decisions = golden.Sweep(versions, keep)
+	}
+
+	// Filter inUse to only this project's versions. The Docker provider
+	// keeps every project's goldens and environments on one daemon, so
+	// the provider's Inventory lists other projects' environments too.
+	// An environment of ANOTHER project must never make `--all --yes`
+	// refuse, and must never be removed by --with-environments.
+	ourVersions := make(map[string]struct{}, len(versions))
+	for _, v := range versions {
+		ourVersions[v.ID] = struct{}{}
+	}
+	projectInUse := make([]envpkg.GoldenUse, 0, len(inUse))
+	for _, iu := range inUse {
+		if _, ok := ourVersions[iu.Version]; ok {
+			projectInUse = append(projectInUse, iu)
+		}
+	}
+
+	return planGoldenGCResult{
+		decisions:    decisions,
+		skipped:      skipped,
+		projectInUse: projectInUse,
+	}
+}
+
 // goldenSweep is what af golden gc decided, before anything is destroyed.
 type goldenSweep struct {
-	decisions []golden.Decision
-	keep      int
-	source    string
-	// skipped counts other projects' versions, left alone.
-	skipped int
+	decisions   []golden.Decision
+	keep        int                // number to keep (0 when --all)
+	source      string             // where keep came from ("--all" or "database.golden.retain")
+	skipped     int                // other projects' versions, left alone
+	all         bool               // whether --all was passed
+	inUse       []envpkg.GoldenUse // goldens still used by environments (this project only)
+	withEnvs    bool               // whether --with-environments was passed
+	destroyEnvs func(context.Context, []string) (int, error)
 }
 
 func newGoldenGCCommand(env *Env) *cobra.Command {
 	var branch string
 	var keep int
 	var yes bool
+	var all bool
+	var withEnvironments bool
 	cmd := &cobra.Command{
 		Use:   "gc",
 		Short: "List the goldens past the retention count, and remove them with --yes",
@@ -324,9 +407,24 @@ branched from: taking away the copy something is running on breaks the
 environment rather than tidying it, and that refusal comes from the provider,
 which is the only thing that knows. The other is the newest verified golden,
 whatever the count says, because a project with nothing left to branch cannot
-bring an environment up at all, which is worse than the disk it saved.`),
+bring an environment up at all, which is worse than the disk it saved.
+
+With --all, the command removes every golden of this project, including the
+newest verified one. The retention count is ignored. Without --yes it lists them
+and removes nothing. With --with-environments, it also removes the databases of
+environments still branched from a golden, so those goldens can go. The
+environments' own containers are not touched; run af down for them.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			// Usage error: --all and --keep are mutually exclusive
+			if all && cmd.Flags().Changed("keep") {
+				return &usageError{err: fmt.Errorf("af golden gc: --all removes every golden, so --keep has nothing to count; drop one of them")}
+			}
+			// Usage error: --with-environments only applies with --all
+			if withEnvironments && !all {
+				return &usageError{err: fmt.Errorf("af golden gc: --with-environments only applies with --all")}
+			}
+
 			o, err := orchestrator(env, branch, false)
 			if err != nil {
 				return err
@@ -349,33 +447,36 @@ bring an environment up at all, which is worse than the disk it saved.`),
 			if err != nil {
 				return err
 			}
-			// Only this project's, which is a correctness rule and not a
-			// courtesy. The Docker provider keeps goldens as images on a
-			// machine wide daemon, so this used to sweep every project on the
-			// laptop: running `af golden gc` in one repository destroyed
-			// another repository's goldens, and the retention count it
-			// enforced was a count across all of them. The same shared pool
-			// that let `af up` branch somebody else's golden let this delete
-			// it. Left alone is counted so the outcome is not silent.
-			skipped := 0
-			versions := make([]golden.Version, 0, len(goldens))
-			for _, g := range goldens {
-				if g.Provenance != mine {
-					skipped++
-					continue
+
+			var inUse []envpkg.GoldenUse
+			if all {
+				inUseResult, err := o.GoldensInUse(cmd.Context())
+				if err != nil {
+					return err
 				}
-				versions = append(versions, golden.Version{
-					ID: g.ID, CreatedAt: g.CreatedAt, Verified: g.Verified,
-				})
+				inUse = inUseResult
 			}
+
+			plan := planGoldenGC(goldens, mine, all, effective, inUse)
+
 			return runGoldenGC(cmd.Context(), env, goldenSweep{
-				decisions: golden.Sweep(versions, effective),
-				keep:      effective, source: source, skipped: skipped,
+				decisions:   plan.decisions,
+				keep:        effective,
+				source:      source,
+				skipped:     plan.skipped,
+				all:         all,
+				inUse:       plan.projectInUse,
+				withEnvs:    withEnvironments,
+				destroyEnvs: o.DestroyEnvironmentDatabases,
 			}, o.DestroyGolden, yes)
 		},
 	}
 	cmd.Flags().IntVar(&keep, "keep", 0,
 		"How many of the newest goldens to keep, overriding database.golden.retain")
+	cmd.Flags().BoolVar(&all, "all", false,
+		"Remove every golden of this project, the newest verified one included. Without --yes it lists them and removes nothing")
+	cmd.Flags().BoolVar(&withEnvironments, "with-environments", false,
+		"With --all: also remove the database of every environment still branched from a golden, so those goldens can go. The environments' own containers are not touched; run af down for them")
 	cmd.Flags().StringVar(&branch, "branch", "", "Branch context to use, defaulting to the checked out one")
 	cmd.Flags().BoolVar(&yes, "yes", false,
 		"Remove what the plan lists. Without it nothing is removed")
@@ -390,10 +491,74 @@ func runGoldenGC(
 	ctx context.Context, env *Env, sweep goldenSweep,
 	destroy func(context.Context, string) error, remove bool,
 ) error {
-	doc := GoldenGCJSON{
-		Keep: sweep.keep, KeepFrom: sweep.source, DryRun: !remove,
-		WouldRemove: []string{}, Refused: []string{}, OtherProjects: sweep.skipped,
+	// When --all, keep is 0 and keep_from is "--all"
+	keep := sweep.keep
+	keepFrom := sweep.source
+	if sweep.all {
+		keep = 0
+		keepFrom = "--all"
 	}
+
+	doc := GoldenGCJSON{
+		Keep:          keep,
+		KeepFrom:      keepFrom,
+		DryRun:        !remove,
+		All:           sweep.all,
+		WouldRemove:   []string{},
+		InUse:         []GoldenUseJSON{},
+		Refused:       []string{},
+		OtherProjects: sweep.skipped,
+	}
+	for _, iu := range sweep.inUse {
+		doc.InUse = append(doc.InUse, GoldenUseJSON{Version: iu.Version, Environments: iu.Environments})
+	}
+
+	// If --all with --yes and there are in-use goldens, and --with-environments
+	// is not set, refuse before removing anything.
+	if sweep.all && remove && len(sweep.inUse) > 0 && !sweep.withEnvs {
+		// Print in-use block before returning error
+		if env.Out.Format != FormatJSON {
+			for _, iu := range sweep.inUse {
+				env.Out.Printf("  in use: %s is the source of %d environment(s): %s\n",
+					iu.Version, len(iu.Environments), strings.Join(iu.Environments, ", "))
+			}
+		}
+		// Return AF-DB-005 for the first in-use version
+		first := sweep.inUse[0]
+		err := aferrors.Coded(aferrors.AFDB005, "version", first.Version, "count", fmt.Sprint(len(first.Environments)))
+		if env.Out.Format == FormatJSON {
+			if jsonErr := env.Out.JSON(doc); jsonErr != nil {
+				return jsonErr
+			}
+		}
+		return err
+	}
+
+	// If --all with --yes and --with-environments, first destroy environment databases
+	if sweep.all && remove && sweep.withEnvs && len(sweep.inUse) > 0 && sweep.destroyEnvs != nil {
+		// Collect all environment IDs from in-use goldens
+		var allEnvIDs []string
+		for _, iu := range sweep.inUse {
+			allEnvIDs = append(allEnvIDs, iu.Environments...)
+		}
+		// Remove duplicates
+		seen := make(map[string]struct{})
+		var uniqueEnvIDs []string
+		for _, id := range allEnvIDs {
+			if _, ok := seen[id]; !ok {
+				seen[id] = struct{}{}
+				uniqueEnvIDs = append(uniqueEnvIDs, id)
+			}
+		}
+		removedEnvs, err := sweep.destroyEnvs(ctx, uniqueEnvIDs)
+		if env.Out.Format != FormatJSON && removedEnvs > 0 {
+			env.Out.Printf("Removed %d environment database(s) first.\n", removedEnvs)
+		}
+		if err != nil {
+			return err
+		}
+	}
+
 	for _, d := range sweep.decisions {
 		if !d.Remove {
 			doc.Kept++
@@ -412,7 +577,17 @@ func runGoldenGC(
 		}
 		doc.Removed++
 	}
-	const proceed = "af golden gc --yes"
+
+	// Proceed hint: when --all and inUse is non-empty, always suggest --with-environments
+	var proceed string
+	if sweep.all {
+		proceed = "af golden gc --all --yes"
+		if len(sweep.inUse) > 0 {
+			proceed += " --with-environments"
+		}
+	} else {
+		proceed = "af golden gc --yes"
+	}
 	if !remove && len(doc.WouldRemove) > 0 {
 		doc.Proceed = proceed
 	}
@@ -422,16 +597,41 @@ func runGoldenGC(
 			return err
 		}
 	} else if remove {
-		env.Out.Printf("Removed %d, kept %d, keeping %d from %s.\n",
-			doc.Removed, doc.Kept, sweep.keep, sweep.source)
+		if sweep.all {
+			if doc.Removed > 0 && len(doc.Refused) == 0 {
+				env.Out.Printf("Removed %d goldens. This project has no golden now; the next af golden refresh makes one.\n", doc.Removed)
+			} else if doc.Removed > 0 && len(doc.Refused) > 0 {
+				env.Out.Printf("Removed %d goldens, %d refused.\n", doc.Removed, len(doc.Refused))
+			} else {
+				env.Out.Printf("Removed 0 goldens, keeping 0 from --all.\n")
+			}
+		} else {
+			env.Out.Printf("Removed %d, kept %d, keeping %d from %s.\n",
+				doc.Removed, doc.Kept, sweep.keep, sweep.source)
+		}
 	} else {
-		env.Out.Printf("Would remove %d, keeping %d from %s. Nothing has been removed.\n",
-			len(doc.WouldRemove), sweep.keep, sweep.source)
+		if sweep.all {
+			env.Out.Printf("Would remove %d goldens (all of them). Nothing has been removed.\n", len(doc.WouldRemove))
+		} else {
+			env.Out.Printf("Would remove %d, keeping %d from %s. Nothing has been removed.\n",
+				len(doc.WouldRemove), sweep.keep, sweep.source)
+		}
 	}
 	if env.Out.Format != FormatJSON {
 		if sweep.skipped > 0 {
 			env.Out.Printf("  %d belong to other projects on this machine and were left alone.\n",
 				sweep.skipped)
+		}
+		// Print in-use block if there are any
+		if len(sweep.inUse) > 0 {
+			for _, iu := range sweep.inUse {
+				env.Out.Printf("  in use: %s is the source of %d environment(s): %s\n",
+					iu.Version, len(iu.Environments), strings.Join(iu.Environments, ", "))
+			}
+			// When --all and there are in-use goldens, add the sentence about removing databases first
+			if sweep.all {
+				env.Out.Println("This removes the databases of the environments listed above first.")
+			}
 		}
 		for _, d := range sweep.decisions {
 			switch {

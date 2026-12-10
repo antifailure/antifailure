@@ -380,6 +380,30 @@ func persistentRefusal(err error) bool {
 	return strings.Contains(strings.ToLower(api.Message), "persistent")
 }
 
+// branchAlreadyGone is a sentinel error returned by clearPersistenceIfNeeded when
+// the PATCH returns 404, meaning the branch was already deleted. It is not a
+// real error - the caller should treat it as success and not attempt a DELETE.
+type branchAlreadyGone struct{}
+
+func (branchAlreadyGone) Error() string { return "branch already gone" }
+
+// clearPersistenceIfNeeded attempts to clear the persistence flag on a branch.
+// It returns nil if the PATCH succeeded, branchAlreadyGone{} if the branch was
+// already gone (PATCH returned 404), or an error if the PATCH failed for any
+// other reason. The error is wrapped with context about which branch and
+// operation.
+func (c *Client) clearPersistenceIfNeeded(ctx context.Context, id string) error {
+	err := c.setPersistent(ctx, id, false)
+	if err == nil {
+		return nil
+	}
+	if NotFound(err) {
+		// The branch was already deleted by someone else between our read and this PATCH.
+		return branchAlreadyGone{}
+	}
+	return fmt.Errorf("supabase: clear persistence before deleting branch %s: %w", id, err)
+}
+
 func (c *Client) base() string {
 	if c.BaseURL != "" {
 		return strings.TrimRight(c.BaseURL, "/")
@@ -807,14 +831,19 @@ func (c *Client) SetPersistent(ctx context.Context, id string, persistent bool) 
 
 // DeleteBranch removes a branch. Deleting one that is already gone succeeds.
 //
-// Two calls, because Supabase refuses to delete a persistent branch and every
-// branch this provider makes is persistent. The refusal is a 422 with a message
-// about persistence, so the clearing PATCH is sent only when that is what came
-// back: sending it unconditionally would be one wasted round trip on every
-// teardown, and reading every 422 as this one would turn a different refusal
-// into a silent no-op.
+// The order is: refuseParent (read), then PATCH persistent=false, then DELETE.
+// Every branch this provider makes is persistent, so asking first is one call
+// fewer than the refuse-then-retry path and it makes the order the same
+// everywhere. A PATCH answering 404 means the branch is already gone: return
+// nil without a DELETE.
 //
-// Before either, one read of what the id names. The project's own default
+// The existing reactive path is kept as a fallback: if the DELETE still answers
+// the persistent 422 (a race, a branch made persistent again), PATCH once more
+// and DELETE once more, exactly once, no loop. A DELETE answering 404 is
+// success. Any other PATCH failure is returned wrapped as it is today
+// ("supabase: clear persistence before deleting branch %s: %w").
+//
+// Before any write, one read of what the id names. The project's own default
 // branch is refused and neither call is sent, which costs every delete a
 // request and is the difference between a failed refresh and a delete
 // addressed to production.
@@ -822,18 +851,35 @@ func (c *Client) DeleteBranch(ctx context.Context, id string) error {
 	if err := c.refuseParent(ctx, id, "delete"); err != nil {
 		return err
 	}
+
+	// First, clear persistence. Every branch this provider creates is persistent,
+	// so asking first avoids a wasted DELETE that would answer 422.
+	if err := c.clearPersistenceIfNeeded(ctx, id); err != nil {
+		// If the branch was already gone (404 from PATCH), return success.
+		if _, ok := err.(branchAlreadyGone); ok {
+			return nil
+		}
+		return err
+	}
+
+	// Now try to delete.
 	err := c.do(ctx, http.MethodDelete, "/branches/"+url.PathEscape(id), nil, nil)
 	if err == nil || NotFound(err) {
 		return nil
 	}
+
+	// Fallback: if the DELETE still says persistent (a race, or the branch was
+	// made persistent again), try the PATCH+DELETE sequence once more, exactly
+	// once, no loop.
 	if !persistentRefusal(err) {
 		return err
 	}
-	if clearErr := c.setPersistent(ctx, id, false); clearErr != nil {
-		if NotFound(clearErr) {
+
+	if clearErr := c.clearPersistenceIfNeeded(ctx, id); clearErr != nil {
+		if _, ok := clearErr.(branchAlreadyGone); ok {
 			return nil
 		}
-		return fmt.Errorf("supabase: clear persistence before deleting branch %s: %w", id, clearErr)
+		return clearErr
 	}
 	err = c.do(ctx, http.MethodDelete, "/branches/"+url.PathEscape(id), nil, nil)
 	if err == nil || NotFound(err) {

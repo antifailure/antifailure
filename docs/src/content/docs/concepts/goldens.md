@@ -252,7 +252,7 @@ what makes a golden small enough to move.
 
 ## Collection
 
-`af golden gc` lists the versions nothing branched from and removes them with
+`af golden gc` lists the versions past the retention count and removes them with
 `--yes`. A version an environment
 came from is refused:
 
@@ -265,6 +265,27 @@ AF-DB-005 The golden version gv_20260826120000_a1b2c3d4 is still referenced by
 That refusal is the point. Collecting a referenced version would pull the floor
 out from under a running environment, and the failure would arrive later, in
 somebody else's test, as a database that stopped existing.
+
+### Removing every golden
+
+The newest verified golden is normally kept, whatever the retention count says,
+because a project with nothing left to branch cannot bring an environment up at
+all, which is worse than the disk it saved.
+
+`af golden gc --all` changes this behavior: it marks every golden for removal,
+including the newest verified one. Without `--yes` it lists them and removes
+nothing.
+
+`af golden gc --all --yes` removes all goldens. If any golden is still the
+source of an environment, the command refuses with AF-DB-005 before removing
+anything, and prints which environments use each golden.
+
+`af golden gc --all --yes --with-environments` first removes the databases of
+those environments (so the goldens they used can go), then removes the goldens.
+The environments' own containers are not touched; run `af down` for them.
+
+After `af golden gc --all --yes` the project has no goldens. The next
+`af golden refresh` makes one.
 
 ## When a version is gone
 

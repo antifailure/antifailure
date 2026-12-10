@@ -125,3 +125,46 @@ func Newest(versions []Version) (Version, bool) {
 	}
 	return best, found
 }
+
+// SweepAll decides that every version should be removed, newest first.
+//
+// This is used when a project wants to remove all its goldens, including the
+// newest verified one. The newest verified version gets a specific reason
+// explaining that it is being removed because all goldens were asked for;
+// other versions get the generic "all goldens of this project were asked for"
+// reason. The ordering and tiebreak are the same as Sweep (newest first, ID
+// descending for equal timestamps).
+func SweepAll(versions []Version) []Decision {
+	sorted := append([]Version(nil), versions...)
+	// Newest first, with the identifier as the tiebreak so that two versions
+	// created in the same second are ordered the same way on every run.
+	sort.Slice(sorted, func(i, j int) bool {
+		if !sorted[i].CreatedAt.Equal(sorted[j].CreatedAt) {
+			return sorted[i].CreatedAt.After(sorted[j].CreatedAt)
+		}
+		return sorted[i].ID > sorted[j].ID
+	})
+
+	// Find the newest verified version (first verified in the sorted list).
+	newestVerifiedIdx := -1
+	for i, v := range sorted {
+		if v.Verified {
+			newestVerifiedIdx = i
+			break
+		}
+	}
+
+	out := make([]Decision, 0, len(sorted))
+	for i, v := range sorted {
+		reason := "all goldens of this project were asked for"
+		if i == newestVerifiedIdx {
+			reason = "all goldens of this project were asked for, the newest verified one included"
+		}
+		out = append(out, Decision{
+			Version: v,
+			Remove:  true,
+			Reason:  reason,
+		})
+	}
+	return out
+}
