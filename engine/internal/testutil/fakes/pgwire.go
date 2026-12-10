@@ -34,6 +34,13 @@ type PgWireOptions struct {
 	// many queries and then close without answering the next. Subsequent connections
 	// answer all queries normally.
 	DropFirstConnectionAfter int
+	// ErrorFirstConnectionAfter causes the FIRST accepted connection to answer this
+	// many queries normally, then answer the next query with an ErrorResponse
+	// (severity FATAL for 57P01, code as given by ErrorCode, message "test error")
+	// followed by ReadyForQuery, and keeps the connection open.
+	ErrorFirstConnectionAfter int
+	// ErrorCode is the SQLSTATE to use with ErrorFirstConnectionAfter. Default "57P01".
+	ErrorCode string
 	// AnswerSQLWithType maps query text to an answer with a specific column type.
 	// The received query (after trimming) must equal the key or start with the key.
 	// Longest matching key wins. If set for a query, it takes precedence over AnswerSQL.
@@ -162,6 +169,8 @@ func (w *PgWire) handleConn(conn net.Conn, connIdx int, shouldReset bool) {
 	dropAfterQuery := w.opts.DropAfterQuery
 	answerSQL := w.opts.AnswerSQL
 	dropFirstAfter := w.opts.DropFirstConnectionAfter
+	errorFirstAfter := w.opts.ErrorFirstConnectionAfter
+	errorCode := w.opts.ErrorCode
 	answerSQLWithType := w.opts.AnswerSQLWithType
 	w.mu.Unlock()
 
@@ -248,6 +257,9 @@ func (w *PgWire) handleConn(conn net.Conn, connIdx int, shouldReset bool) {
 				continue
 			}
 
+			// Ignore pgx ping queries (they start with "-- ping") for fault injection counting
+			isPing := strings.HasPrefix(strings.TrimSpace(queryStr), "-- ping")
+
 			if dropAfterQuery {
 				if tcpConn, ok := conn.(*net.TCPConn); ok {
 					tcpConn.SetLinger(0)
@@ -255,7 +267,9 @@ func (w *PgWire) handleConn(conn net.Conn, connIdx int, shouldReset bool) {
 				return
 			}
 
-			queryCount++
+			if !isPing {
+				queryCount++
+			}
 
 			// DropFirstConnectionAfter: first connection answers N queries then closes
 			if connIdx == 1 && dropFirstAfter > 0 && queryCount > dropFirstAfter {
@@ -263,6 +277,23 @@ func (w *PgWire) handleConn(conn net.Conn, connIdx int, shouldReset bool) {
 					tcpConn.SetLinger(0)
 				}
 				return
+			}
+
+			// ErrorFirstConnectionAfter: first connection answers N queries normally,
+			// then the next query gets an ErrorResponse (FATAL) followed by ReadyForQuery,
+			// and the connection stays open.
+			if connIdx == 1 && errorFirstAfter > 0 && queryCount == errorFirstAfter+1 {
+				code := errorCode
+				if code == "" {
+					code = "57P01"
+				}
+				if err := sendErrorResponse(backend, code, "FATAL"); err != nil {
+					return
+				}
+				if err := sendReadyForQuery(backend, 'I'); err != nil {
+					return
+				}
+				continue
 			}
 
 			// Check for custom answer with type (longest matching key wins)

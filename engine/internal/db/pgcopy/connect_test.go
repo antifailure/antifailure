@@ -387,9 +387,12 @@ func TestConnectTransient_Table(t *testing.T) {
 		{"pgconn.ConnectError", &pgconn.ConnectError{}, true},
 		{"pgconn.PgError 53300", &pgconn.PgError{Code: "53300"}, true},
 		{"pgconn.PgError 42601", &pgconn.PgError{Code: "42601"}, false},
-		{"x509 unknown authority", x509.UnknownAuthorityError{}, false},
-		{"x509 hostname", fmt.Errorf("tls error: %w", x509.HostnameError{Host: "db.example.com"}), false},
-		{"x509 certificate invalid", fmt.Errorf("tls error: %w", x509.CertificateInvalidError{Reason: x509.Expired}), false},
+		{"x509 unknown authority", errors.Join(&pgconn.ConnectError{}, fmt.Errorf("tls error: %w", x509.UnknownAuthorityError{})), false},
+		{"x509 hostname", errors.Join(&pgconn.ConnectError{}, fmt.Errorf("tls error: %w", x509.HostnameError{Host: "db.example.com"})), false},
+		{"x509 certificate invalid", errors.Join(&pgconn.ConnectError{}, fmt.Errorf("tls error: %w", x509.CertificateInvalidError{Reason: x509.Expired})), false},
+		{"pgconn.ConnectError with dial error", errors.Join(&pgconn.ConnectError{}, errors.New("dial error: connection refused")), true},
+		{"syscall.ENOENT", fmt.Errorf("dial: %w", syscall.ENOENT), false},
+		{"syscall.EACCES", fmt.Errorf("dial: %w", syscall.EACCES), false},
 	}
 
 	for _, tc := range tests {
@@ -432,6 +435,8 @@ func TestReadTransient_Table(t *testing.T) {
 		{"pgconn.PgError 42601", &pgconn.PgError{Code: "42601"}, false},
 		{"context.Canceled", context.Canceled, false},
 		{"context.DeadlineExceeded", context.DeadlineExceeded, false},
+		{"syscall.ENOENT", fmt.Errorf("read: %w", syscall.ENOENT), false},
+		{"syscall.EACCES", fmt.Errorf("read: %w", syscall.EACCES), false},
 	}
 
 	for _, tc := range tests {
@@ -781,18 +786,20 @@ func TestPingWith_UsesThePerAddressTimeoutItWasGiven(t *testing.T) {
 }
 
 // TestTablesThatExist_StartsOverAfterAReset: extend the PgWire fake with
-// DropFirstConnectionAfter: the FIRST accepted connection answers that many
-// queries and then is closed without answering the next; later connections
-// answer everything. With AnswerSQL for the inlined query text (pgx in simple
-// protocol mode inlines the argument), tablesThatExist(ctx, url,
-// []string{"a","b"}) returns exactly [a b] without duplicates after the drop
-// on the second query.
+// ErrorFirstConnectionAfter: the FIRST accepted connection answers that many
+// queries normally, then the next query gets an ErrorResponse (FATAL, code
+// 57P01) followed by ReadyForQuery, and the connection stays open. Later
+// connections answer everything normally. With AnswerSQL for the inlined query
+// text (pgx in simple protocol mode inlines the argument),
+// tablesThatExist(ctx, url, []string{"a","b"}) returns exactly [a b] without
+// duplicates after the error on the second query.
 // What breaks if removed: accumulators in tablesThatExist are not reset on
-// retry, so a reset halfway through the rows leaves the first rows in the
+// retry, so an error halfway through the rows leaves the first rows in the
 // result twice (e.g., [a a b] instead of [a b]).
 func TestTablesThatExist_StartsOverAfterAReset(t *testing.T) {
 	wire := fakes.NewPgWire(t, fakes.PgWireOptions{
-		DropFirstConnectionAfter: 1, // first connection answers 1 query then drops
+		ErrorFirstConnectionAfter: 1, // first connection answers 1 query then errors with 57P01
+		ErrorCode:                 "57P01",
 		AnswerSQLWithType: map[string]fakes.AnswerSpec{
 			"SELECT to_regclass( 'a' ) IS NOT NULL": {Value: "t", Type: 16}, // bool
 			"SELECT to_regclass( 'b' ) IS NOT NULL": {Value: "t", Type: 16}, // bool
@@ -812,12 +819,34 @@ func TestTablesThatExist_StartsOverAfterAReset(t *testing.T) {
 		t.Fatalf("expected [a b], got %v", tables)
 	}
 
-	// The first connection answers 1 query (for 'a') then drops.
-	// RetryRead retries the whole operation, so the second connection
-	// answers both 'a' and 'b' again. Total queries = 3.
+	// The first connection answers 1 query (for 'a') then errors with 57P01
+	// on the 'b' query. RetryRead sees the 57P01 PgError (readTransient
+	// accepts it) and repeats the whole operation on a new connection.
+	// The second attempt answers both 'a' and 'b'. pgx also sends "-- ping"
+	// health checks between queries. Total recorded queries = 6:
+	// a (success), -- ping, b (fails with 57P01), a (retry), -- ping, b (retry).
 	// The fix ensures the result is [a b] without duplicates.
 	queries := wire.Queries()
-	if len(queries) != 3 {
-		t.Fatalf("expected 3 queries (1 on first conn, 2 on retry), got %d: %v", len(queries), queries)
+	if len(queries) != 6 {
+		t.Fatalf("expected 6 queries (a, ping, b fail, a retry, ping, b retry), got %d: %v", len(queries), queries)
+	}
+	// Verify the query order: a, ping, b, a, ping, b
+	if queries[0] != "SELECT to_regclass( 'a' ) IS NOT NULL" {
+		t.Fatalf("query 0: expected a, got %q", queries[0])
+	}
+	if queries[1] != "-- ping" {
+		t.Fatalf("query 1: expected ping, got %q", queries[1])
+	}
+	if queries[2] != "SELECT to_regclass( 'b' ) IS NOT NULL" {
+		t.Fatalf("query 2: expected b (fail), got %q", queries[2])
+	}
+	if queries[3] != "SELECT to_regclass( 'a' ) IS NOT NULL" {
+		t.Fatalf("query 3: expected a (retry), got %q", queries[3])
+	}
+	if queries[4] != "-- ping" {
+		t.Fatalf("query 4: expected ping (retry), got %q", queries[4])
+	}
+	if queries[5] != "SELECT to_regclass( 'b' ) IS NOT NULL" {
+		t.Fatalf("query 5: expected b (retry), got %q", queries[5])
 	}
 }

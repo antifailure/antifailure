@@ -125,9 +125,6 @@ func (p ConnectPolicy) pause(attempt int) time.Duration {
 			break
 		}
 	}
-	if backoff > p.MaxBackoff {
-		backoff = p.MaxBackoff
-	}
 	jitter := p.Jitter(backoff)
 	return backoff + jitter
 }
@@ -313,13 +310,8 @@ func connectTransient(err error) bool {
 		return false
 	}
 
-	// For other errors, check if it's a net.Error or syscall error that might be transient
-	var netErr net.Error
-	if errors.As(err, &netErr) {
-		return true
-	}
-
-	// Check for syscall.ECONNRESET and similar
+	// Check for syscall.ECONNRESET and similar - must be before net.Error check
+	// because syscall.Errno satisfies net.Error (Timeout/Temporary methods)
 	var sysErr syscall.Errno
 	if errors.As(err, &sysErr) {
 		switch sysErr {
@@ -329,6 +321,12 @@ func connectTransient(err error) bool {
 			return true
 		}
 		return false
+	}
+
+	// For other errors, check if it's a net.Error that might be transient
+	var netErr net.Error
+	if errors.As(err, &netErr) {
+		return true
 	}
 
 	// pgconn.ConnectError is transient
@@ -365,13 +363,7 @@ func readTransient(err error) bool {
 		return true
 	}
 
-	// net.Error
-	var netErr net.Error
-	if errors.As(err, &netErr) {
-		return true
-	}
-
-	// syscall errors
+	// syscall errors - must be before net.Error check because syscall.Errno satisfies net.Error
 	var sysErr syscall.Errno
 	if errors.As(err, &sysErr) {
 		switch sysErr {
@@ -381,6 +373,12 @@ func readTransient(err error) bool {
 			return true
 		}
 		return false
+	}
+
+	// net.Error
+	var netErr net.Error
+	if errors.As(err, &netErr) {
+		return true
 	}
 
 	// pgconn.ConnectError
