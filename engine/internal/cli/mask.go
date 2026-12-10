@@ -228,11 +228,19 @@ column called customer_notes, means the notes ship.`),
 
 // maskingWritten is what af mask init did, for the two commands that report it.
 type maskingWritten struct {
-	Path    string `json:"path"`
-	Source  string `json:"source"`
-	Tables  int    `json:"tables"`
-	Columns int    `json:"columns"`
-	Rules   int    `json:"rules"`
+	Path      string             `json:"path"`
+	Source    string             `json:"source"`
+	Tables    int                `json:"tables"`
+	Columns   int                `json:"columns"`
+	Rules     int                `json:"rules"`
+	Undecided []maskingUndecided `json:"undecided,omitempty"`
+}
+
+// maskingUndecided is one column that needs a decision.
+type maskingUndecided struct {
+	Table  string `json:"table"`
+	Column string `json:"column"`
+	Reason string `json:"reason"`
 }
 
 func newMaskInitCommand(env *Env) *cobra.Command {
@@ -266,6 +274,7 @@ because the rules somebody edited are the most valuable thing in it.`),
 			env.Out.Status(env.Out.S(StyleGood, SymbolOK), "masking rules",
 				fmt.Sprintf("written from %d tables, %d columns", written.Tables, written.Columns))
 			env.Out.Printf("  %s, read from %s\n", short(env.WorkDir, written.Path), written.Source)
+			renderUndecided(env, written)
 			env.Out.Hint("Read it, then see what it does column by column with", "af mask plan")
 			return nil
 		},
@@ -301,9 +310,35 @@ func writeMaskingRules(ctx context.Context, env *Env, branch string, force bool)
 	if err := writeAtomic(path, []byte(body), 0o644); err != nil {
 		return nil, err
 	}
+	undecided := masking.Undecided(res.Assignments)
+	undecidedOut := make([]maskingUndecided, len(undecided))
+	for i, a := range undecided {
+		undecidedOut[i] = maskingUndecided{
+			Table:  a.Table.String(),
+			Column: a.Column.Name,
+			Reason: a.Problem,
+		}
+	}
 	return &maskingWritten{
-		Path: path, Source: res.Source, Tables: len(res.Tables), Columns: columns, Rules: len(rules),
+		Path: path, Source: res.Source, Tables: len(res.Tables), Columns: columns, Rules: len(rules), Undecided: undecidedOut,
 	}, nil
+}
+
+// renderUndecided prints the "Needs your decision" section for columns that
+// matched a built in rule but were refused. It is called by af mask init and
+// by af init when it writes masking rules.
+func renderUndecided(env *Env, written *maskingWritten) {
+	if len(written.Undecided) == 0 {
+		return
+	}
+	env.Out.Println("")
+	env.Out.Section("Needs your decision")
+	for _, u := range written.Undecided {
+		env.Out.Printf("  %s\n", u.Table+"."+u.Column)
+		env.Out.Printf("    %s\n", env.Out.Wrap(u.Reason, 4))
+	}
+	env.Out.Println("")
+	env.Out.Printf("  %s\n", env.Out.Wrap("af mask plan refuses these until masking.yaml has a rule for each", 0))
 }
 
 func newMaskPlanCommand(env *Env) *cobra.Command {

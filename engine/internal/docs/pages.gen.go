@@ -3494,7 +3494,18 @@ fixed list of values is a category and not personal data. The
 verified passes the constraint.
 
 Built in defaults on a checked column fall back to nullify where that is safe
-and otherwise copy the column unchanged and say why.
+and otherwise refuse the column with a Problem. A column that a built in rule
+or the Supabase preset recognised as personal data is never copied unchanged
+or drafted as preserve automatically. Instead the plan refuses it and names two
+ways out: write a rule with a transform that fits and satisfies_checks: true,
+or write preserve yourself once you have decided its values are not personal
+data. An enumerated check only keeps a column that nothing matched (unmatched
+columns become preserve). A nullable column whose checks do not mention NULL
+falls back to nullify.
+
+When ` + "`" + `af mask init` + "`" + ` encounters a matched column it cannot safely mask, it prints
+a "Needs your decision" section listing each column and the reason, writes no
+rule for it, and ` + "`" + `af mask plan` + "`" + ` refuses the file until you add a rule.
 
 ## Supabase's own schemas
 
@@ -3506,6 +3517,9 @@ auth.users.email with email, auth.users.phone with hash_hex because it is
 unique, auth.users.raw_user_meta_data with empty_json because it is the profile
 a user typed. Generated columns are never transformed. Unique columns get
 hash_hex when a default would collide. A rule of your own beats the preset.
+
+Anything the preset or a built in rule recognises is masked, refused, or left
+for you to decide, never copied unchanged.
 
 ## Arrays
 

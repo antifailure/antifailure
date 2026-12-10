@@ -46,7 +46,7 @@ func TestCheck_EnumeratesRecognisesAFixedList(t *testing.T) {
 				Columns:    []string{"kind"},
 			},
 			column:     "kind",
-			wantEnum:   true,
+			wantEnum:   false, // Postgres prints IN lists as = ANY (ARRAY[...]), so a literal IN is not the printed form
 			wantCovers: true,
 		},
 		{
@@ -175,7 +175,7 @@ func TestAssign_DefaultsStayClearOfChecks(t *testing.T) {
 		Checks: []masking.Check{
 			{Name: "email_shape", Definition: "CHECK (email LIKE '%@%')", Columns: []string{"email"}},
 			{Name: "notes_check", Definition: "CHECK (length(notes) > 10)", Columns: []string{"notes"}},
-			{Name: "status_enum", Definition: "CHECK (status IN ('open','paid','void'))", Columns: []string{"status"}},
+			{Name: "status_enum", Definition: "CHECK ((status = ANY (ARRAY['open'::text, 'paid'::text, 'void'::text])))", Columns: []string{"status"}},
 			{Name: "kind_enum", Definition: "CHECK (kind = ANY (ARRAY['a'::text, 'b'::text]))", Columns: []string{"kind"}},
 		},
 	}
@@ -188,33 +188,38 @@ func TestAssign_DefaultsStayClearOfChecks(t *testing.T) {
 		byCol[a.Column.Name] = a
 	}
 
-	t.Run("email NOT NULL with non-enumerated check -> unmatched", func(t *testing.T) {
+	t.Run("email NOT NULL with non-enumerated check (matched) -> Problem", func(t *testing.T) {
 		a := byCol["email"]
 		require.Equal(t, "", a.Transform)
-		require.True(t, a.Unmatched)
-		require.Contains(t, a.Why, "email_shape")
-		require.Contains(t, a.Why, "copied unchanged")
+		require.False(t, a.Unmatched)
+		require.NotEmpty(t, a.Problem)
+		require.Contains(t, a.Problem, "email_shape")
+		require.Contains(t, a.Problem, "preserve")
+		require.Contains(t, a.Problem, "satisfies_checks")
 	})
 
 	t.Run("notes nullable with non-enumerated check not mentioning NULL -> nullify", func(t *testing.T) {
 		a := byCol["notes"]
 		require.Equal(t, "nullify", a.Transform)
 		require.False(t, a.Unmatched)
+		require.Empty(t, a.Problem)
 	})
 
-	t.Run("status NOT NULL with enumerated check -> preserve", func(t *testing.T) {
+	t.Run("status NOT NULL with enumerated check (unmatched) -> preserve", func(t *testing.T) {
 		a := byCol["status"]
 		require.Equal(t, "preserve", a.Transform)
 		require.False(t, a.Unmatched)
+		require.Empty(t, a.Problem)
 		require.Contains(t, a.Why, "category")
 		require.Contains(t, a.Why, "status_enum")
 	})
 
-	t.Run("kind NOT NULL with enumerated check -> preserve", func(t *testing.T) {
+	t.Run("kind NOT NULL with enumerated check (unmatched) -> preserve", func(t *testing.T) {
 		// The column is unmatched and NOT NULL, and the enumerated check makes it preserve.
 		a := byCol["kind"]
 		require.Equal(t, "preserve", a.Transform)
 		require.False(t, a.Unmatched)
+		require.Empty(t, a.Problem)
 		require.Contains(t, a.Why, "category")
 		require.Contains(t, a.Why, "kind_enum")
 	})
@@ -235,7 +240,7 @@ func TestDraftRules_KeepCheckedColumnsAndTheDraftPlansClean(t *testing.T) {
 			Checks: []masking.Check{
 				{Name: "email_shape", Definition: "CHECK (email LIKE '%@%')", Columns: []string{"email"}},
 				{Name: "notes_check", Definition: "CHECK (length(notes) > 10)", Columns: []string{"notes"}},
-				{Name: "status_enum", Definition: "CHECK (status IN ('open','paid','void'))", Columns: []string{"status"}},
+				{Name: "status_enum", Definition: "CHECK ((status = ANY (ARRAY['open'::text, 'paid'::text, 'void'::text])))", Columns: []string{"status"}},
 				{Name: "kind_enum", Definition: "CHECK (kind = ANY (ARRAY['a'::text, 'b'::text]))", Columns: []string{"kind"}},
 			},
 		},
@@ -246,10 +251,30 @@ func TestDraftRules_KeepCheckedColumnsAndTheDraftPlansClean(t *testing.T) {
 	assignments := defaults.Assign(tables)
 	rules := masking.DraftRules(tables, assignments)
 
+	// email is matched by default email rule with a non-enumerated check -> Problem
+	// DraftRules emits no rule for it, Undecided lists it
+	undecided := masking.Undecided(assignments)
+	require.Len(t, undecided, 1)
+	require.Equal(t, "email", undecided[0].Column.Name)
+
+	// Check that no rule is drafted for email
+	found := false
+	for _, r := range rules {
+		if r.Column == "email" {
+			found = true
+			break
+		}
+	}
+	require.False(t, found, "DraftRules should not emit a rule for matched email with check")
+
+	// Re-plan with drafted rules - email will still have Problem
 	rs, err := masking.NewRuleSet(rules)
 	require.NoError(t, err)
 	plan := masking.BuildPlan(tables, rs.Assign(tables), "test")
-	require.Empty(t, plan.Problems, "drafted rules must not produce problems: %v", masking.DescribeProblems(plan.Problems))
+	require.Len(t, plan.Problems, 1)
+	require.Equal(t, "email", plan.Problems[0].Column.Name)
+
+	// Other columns should be fine
 	require.Empty(t, plan.Unclassified, "drafted rules must not leave unclassified columns")
 
 	byCol := map[string]masking.Rule{}
@@ -263,18 +288,21 @@ func TestDraftRules_KeepCheckedColumnsAndTheDraftPlansClean(t *testing.T) {
 		require.Contains(t, r.Why, "category")
 	})
 
-	t.Run("email non-enumerated NOT NULL -> preserve with constraint name", func(t *testing.T) {
-		r := byCol["public.users.email"]
-		require.Equal(t, "preserve", r.Transform)
-		require.Contains(t, r.Why, "email_shape")
-		require.Contains(t, r.Why, "copied unchanged")
+	t.Run("notes nullable with check -> nullify", func(t *testing.T) {
+		r := byCol["public.users.notes"]
+		require.Equal(t, "nullify", r.Transform)
 	})
 
-	t.Run("kind enumerated with default free_text -> preserve", func(t *testing.T) {
+	t.Run("kind enumerated (unmatched) -> preserve", func(t *testing.T) {
 		r := byCol["public.users.kind"]
 		require.Equal(t, "preserve", r.Transform)
 		require.Contains(t, r.Why, "category")
 		require.Contains(t, r.Why, "kind_enum")
+	})
+
+	t.Run("plain_notes unmatched nullable -> nullify", func(t *testing.T) {
+		r := byCol["public.users.plain_notes"]
+		require.Equal(t, "nullify", r.Transform)
 	})
 }
 
@@ -297,7 +325,8 @@ func TestAssign_ADefaultRuleOnAnEnumeratedColumnIsPreserved(t *testing.T) {
 	require.Equal(t, "free_text", a.Transform, "without the check the default free_text rule matches")
 	require.True(t, a.FromDefault)
 
-	// Table WITH the enumerated check: the check should override to preserve.
+	// Table WITH the enumerated check: the matched default rule now gets a Problem
+	// instead of preserve, because a matched column must not be auto-preserved.
 	tableWithCheck := masking.Table{
 		Schema: "public", Name: "items", PrimaryKey: []string{"id"},
 		Columns: []masking.ColumnInfo{
@@ -312,13 +341,26 @@ func TestAssign_ADefaultRuleOnAnEnumeratedColumnIsPreserved(t *testing.T) {
 	assignments = rules.Assign([]masking.Table{tableWithCheck})
 	require.Len(t, assignments, 2)
 	a = assignments[1]
-	require.Equal(t, "preserve", a.Transform)
+	require.Equal(t, "", a.Transform)
 	require.False(t, a.Unmatched)
+	require.NotEmpty(t, a.Problem)
+	require.Contains(t, a.Problem, "description_enum")
+	require.Contains(t, a.Problem, "preserve")
+	require.Contains(t, a.Problem, "satisfies_checks")
 	require.True(t, a.FromDefault)
-	require.Contains(t, a.Why, "category")
-	require.Contains(t, a.Why, "description_enum")
 
-	// BuildPlan on the checked table must be runnable.
+	// BuildPlan on the checked table must NOT be runnable (has Problem).
 	plan := masking.BuildPlan([]masking.Table{tableWithCheck}, assignments, "test")
-	require.True(t, plan.Runnable(), masking.DescribeProblems(plan.Problems))
+	require.False(t, plan.Runnable(), masking.DescribeProblems(plan.Problems))
+	require.Len(t, plan.Problems, 1)
+	require.Equal(t, "description", plan.Problems[0].Column.Name)
+
+	// With a user rule preserve, it becomes runnable.
+	userRules, err := masking.NewRuleSet([]masking.Rule{
+		{Table: "items", Column: "description", Transform: "preserve", Why: "user decided"},
+	})
+	require.NoError(t, err)
+	userAssignments := userRules.Assign([]masking.Table{tableWithCheck})
+	userPlan := masking.BuildPlan([]masking.Table{tableWithCheck}, userAssignments, "test")
+	require.True(t, userPlan.Runnable(), "user rule preserve should make plan runnable: %v", masking.DescribeProblems(userPlan.Problems))
 }

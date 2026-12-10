@@ -209,8 +209,10 @@ func (d postgresDialect) SelectChunk(tp TablePlan, after []string) Query {
 //
 // Array columns are written as text literals and must be cast to the array type
 // so that Postgres knows the element type (especially for empty arrays).
-// The cast uses ::text::array_type as suggested by the task, with the length
-// specifier stripped from the SQLType.
+// The cast uses ::text::array_type where array_type comes from the catalog's
+// BareType (format_type with no typmod), which is quoted and schema qualified
+// by Postgres itself. For a hand built Table without BareType, the bare
+// placeholder is used.
 func (d postgresDialect) Update(tp TablePlan) Statement {
 	width := tp.AddressWidth()
 	names := make([]string, 0, len(tp.Columns))
@@ -219,12 +221,14 @@ func (d postgresDialect) Update(tp TablePlan) Statement {
 		names = append(names, c.Column.Name)
 		placeholder := d.Placeholder(width + i + 1)
 		// Array columns need an explicit cast from text to the array type.
-		if c.Column.Type == "ARRAY" && c.Column.SQLType != "" {
-			// SQLType from format_type includes length specifiers like
-			// "character varying(20)[]". Strip the length to get a castable
-			// array type like "character varying[]".
-			arrayType := stripArrayLength(c.Column.SQLType)
-			placeholder += "::text::" + arrayType
+		if c.Column.Type == "ARRAY" {
+			if c.Column.BareType != "" {
+				// BareType from the catalog is format_type(att.atttypid, NULL),
+				// e.g. "character varying[]", "numeric[]", or a quoted domain
+				// array like "\"odd (name)\"[]". It is exactly what a cast needs.
+				placeholder += "::text::" + c.Column.BareType
+			}
+			// If BareType is empty (hand built Table), use the bare placeholder.
 		}
 		sets = append(sets, fmt.Sprintf("%s = %s", quoteIdent(c.Column.Name), placeholder))
 	}
@@ -239,21 +243,4 @@ func (d postgresDialect) Update(tp TablePlan) Statement {
 		Table: tp.Table.String(), Columns: names,
 		Keyed: len(tp.OrderBy) > 0,
 	}
-}
-
-// stripArrayLength removes length/precision specifiers from an array type
-// name, e.g. "character varying(20)[]" -> "character varying[]",
-// "numeric(10,2)[]" -> "numeric[]".
-func stripArrayLength(sqlType string) string {
-	// Remove trailing [] first.
-	base := strings.TrimSuffix(sqlType, "[]")
-	// Find the last parenthesis that might contain length/precision.
-	// We want to remove (N) or (N,M) but keep the base type name.
-	if idx := strings.LastIndex(base, "("); idx >= 0 {
-		// Check if there's a closing paren after it.
-		if strings.Contains(base[idx:], ")") {
-			base = base[:idx]
-		}
-	}
-	return base + "[]"
 }

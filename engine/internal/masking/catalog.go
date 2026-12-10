@@ -42,12 +42,8 @@ func (c Check) Enumerates(column string) bool {
 	if len(c.Columns) != 1 || c.Columns[0] != column {
 		return false
 	}
-	def := strings.ToUpper(c.Definition)
-	// Postgres prints IN lists as = ANY (ARRAY[...]), sometimes with extra
-	// parentheses and casts: = ANY ((ARRAY[...])::text[]).
-	return strings.Contains(def, "= ANY (ARRAY[") ||
-		strings.Contains(def, "= ANY ((ARRAY[") ||
-		strings.Contains(def, " IN (")
+	col, ok := enumeratedColumn(c.Definition)
+	return ok && col == column
 }
 
 // Table is one table and its columns.
@@ -137,6 +133,9 @@ type ColumnInfo struct {
 	// accepts either. It is what a key parameter is cast to, so the comparison
 	// is on the column as stored and the key's index serves it.
 	SQLType string
+	// BareType is format_type with no typmod, which is how a cast names an
+	// array's type and is quoted and schema qualified by Postgres itself.
+	BareType string
 	// Nullable reports whether the column accepts null, which decides whether
 	// nullify is available for it.
 	Nullable bool
@@ -181,6 +180,7 @@ func ReadCatalog(ctx context.Context, conn *pgx.Conn) ([]Table, error) {
 	const query = `
 SELECT c.table_schema, c.table_name, c.column_name, c.data_type,
        format_type(att.atttypid, att.atttypmod) AS sql_type,
+       format_type(att.atttypid, NULL) AS bare_type,
        c.is_nullable = 'YES' AS nullable,
        c.is_generated <> 'NEVER' OR c.identity_generation IS NOT NULL AS generated,
        c.ordinal_position,
@@ -224,10 +224,10 @@ ORDER BY c.table_schema, c.table_name, c.ordinal_position`
 	byTable := map[string]*Table{}
 	var order []string
 	for rows.Next() {
-		var schema, table, column, dataType, sqlType, accessMethod string
+		var schema, table, column, dataType, sqlType, bareType, accessMethod string
 		var nullable, generated bool
 		var position int
-		if err := rows.Scan(&schema, &table, &column, &dataType, &sqlType, &nullable, &generated,
+		if err := rows.Scan(&schema, &table, &column, &dataType, &sqlType, &bareType, &nullable, &generated,
 			&position, &accessMethod); err != nil {
 			return nil, fmt.Errorf("masking: reading the catalog: %w", err)
 		}
@@ -243,7 +243,7 @@ ORDER BY c.table_schema, c.table_name, c.ordinal_position`
 			order = append(order, key)
 		}
 		byTable[key].Columns = append(byTable[key].Columns, ColumnInfo{
-			Name: column, Type: dataType, SQLType: sqlType, Nullable: nullable, Generated: generated,
+			Name: column, Type: dataType, SQLType: sqlType, BareType: bareType, Nullable: nullable, Generated: generated,
 		})
 	}
 	if err := rows.Err(); err != nil {

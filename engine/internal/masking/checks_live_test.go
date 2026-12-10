@@ -102,35 +102,81 @@ func TestApply_TheDraftedRulesViolateNoCheck(t *testing.T) {
 	rs, err := masking.NewRuleSet(rules)
 	require.NoError(t, err)
 	plan := masking.BuildPlan(tables, rs.Assign(tables), "test")
-	require.True(t, plan.Runnable(), "plan must be runnable: %v", masking.DescribeProblems(plan.Problems))
+	// The built in rules now refuse app_orders.email because it is NOT NULL under a check.
+	// Drafted file has no rule for it; plan refuses.
+	require.False(t, plan.Runnable(), "plan must not be runnable: %v", masking.DescribeProblems(plan.Problems))
+	require.Len(t, plan.Problems, 1)
+	require.Equal(t, "email", plan.Problems[0].Column.Name)
 
-	// Restrict to our tables only, like preserve_live_test.go does.
+	// With an added user rule preserve for it the run applies without a violation
+	// and the email is unchanged.
+	rulesWithPreserve := append(rules, masking.Rule{
+		Table: "app_orders", Column: "email", Transform: "preserve", Why: "keep email unchanged",
+	})
+	rs2, err := masking.NewRuleSet(rulesWithPreserve)
+	require.NoError(t, err)
+	plan2 := masking.BuildPlan(tables, rs2.Assign(tables), "test")
+	require.True(t, plan2.Runnable(), "plan with user preserve must be runnable: %v", masking.DescribeProblems(plan2.Problems))
+
 	var mine []masking.TablePlan
-	for _, tp := range plan.Tables {
+	for _, tp := range plan2.Tables {
 		if strings.HasPrefix(tp.Table.Name, "app_") {
 			mine = append(mine, tp)
 		}
 	}
-	plan.Tables = mine
+	plan2.Tables = mine
 
 	exec, err := masking.NewExecutor(masking.ExecutorOptions{Key: testKey(t), Clock: clock.New()})
 	require.NoError(t, err)
-	_, err = exec.Apply(ctx, conn, plan)
+	_, err = exec.Apply(ctx, conn, plan2)
 	require.NoError(t, err, "apply must not violate any CHECK constraint")
 
-	// The email column has a non-enumerated CHECK and is NOT NULL, so it was
-	// copied unchanged (preserve). The original emails should still be there.
+	// The email column is preserved unchanged.
 	emailCount := queryOne(t, conn, `SELECT count(*) FROM app_orders WHERE email LIKE '%@realcorp.com'`)
 	require.Equal(t, int64(30), emailCount, "email column under non-enumerated CHECK must be preserved unchanged")
+
+	// With a user rule email plus satisfies_checks true the run applies,
+	// no constraint fails and no realcorp address is left.
+	_, err = conn.Exec(ctx, `TRUNCATE app_orders RESTART IDENTITY;
+INSERT INTO app_orders (id, status, email, note, code)
+SELECT i,
+       CASE (i % 3) WHEN 0 THEN 'open' WHEN 1 THEN 'paid' ELSE 'void' END,
+       'person' || i || '@realcorp.com',
+       CASE WHEN (i % 3) = 2 THEN NULL ELSE 'note' || i END,
+       'CODE' || i
+FROM generate_series(1, 30) i`)
+	require.NoError(t, err)
+
+	rulesWithEmail := append(rules, masking.Rule{
+		Table: "app_orders", Column: "email", Transform: "email", Why: "mask email", SatisfiesChecks: true,
+	})
+	rs3, err := masking.NewRuleSet(rulesWithEmail)
+	require.NoError(t, err)
+	plan3 := masking.BuildPlan(tables, rs3.Assign(tables), "test")
+	require.True(t, plan3.Runnable(), "plan with user email + satisfies_checks must be runnable: %v", masking.DescribeProblems(plan3.Problems))
+
+	mine = nil
+	for _, tp := range plan3.Tables {
+		if strings.HasPrefix(tp.Table.Name, "app_") {
+			mine = append(mine, tp)
+		}
+	}
+	plan3.Tables = mine
+
+	exec, err = masking.NewExecutor(masking.ExecutorOptions{Key: testKey(t), Clock: clock.New()})
+	require.NoError(t, err)
+	_, err = exec.Apply(ctx, conn, plan3)
+	require.NoError(t, err, "apply must not violate any CHECK constraint")
+
+	// No realcorp address should remain
+	emailCount = queryOne(t, conn, `SELECT count(*) FROM app_orders WHERE email LIKE '%@realcorp.com'`)
+	require.Equal(t, int64(0), emailCount, "email column must be masked, no realcorp address left")
 
 	// The status column has an enumerated CHECK, so it was preserved unchanged.
 	statusCount := queryOne(t, conn, `SELECT count(*) FROM app_orders WHERE status IN ('open','paid','void')`)
 	require.Equal(t, int64(30), statusCount, "status values must be unchanged")
 
-	// The note column has a pair check mentioning NULL, so adaptToChecks marks
-	// it with CheckNote and the draft preserves it. The original notes remain.
-	// Data has 10 rows with status='void' (note=NULL) and 20 rows with notes.
-	// After preserve, 20 non-null, 10 null.
+	// The note column has a pair check mentioning NULL, so it is preserved unchanged.
 	nullNotes := queryOne(t, conn, `SELECT count(*) FROM app_orders WHERE note IS NULL`)
 	require.Equal(t, int64(10), nullNotes, "nullable note column with pair check mentioning NULL is preserved")
 

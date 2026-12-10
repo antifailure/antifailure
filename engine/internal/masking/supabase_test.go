@@ -306,7 +306,7 @@ func TestSupabasePreset_KeepsWhatSignInNeeds(t *testing.T) {
 	checkTransform(assignments1, "auth.users", "email", "email", "auth.users.email is an address (no file)")
 	checkTransform(assignments2, "auth.users", "email", "email", "auth.users.email is an address (drafted)")
 
-	// auth.users phone is hash_hex because it is unique
+	// auth.users phone is hash_hex because it is unique (preset phone rule -> hash_hex via adaptToShape)
 	checkTransform(assignments1, "auth.users", "phone", "hash_hex", "auth.users.phone is unique (no file)")
 	checkTransform(assignments2, "auth.users", "phone", "hash_hex", "auth.users.phone is unique (drafted)")
 
@@ -398,8 +398,10 @@ func TestRuleSet_PresetNamesNothingWhenTheSchemaIsAbsent(t *testing.T) {
 	}
 }
 
-// TestEveryBuiltInRuleAlwaysPlans tests that every built-in rule plans successfully
-// across various column shapes.
+// TestEveryBuiltInRuleAlwaysPlans tests that every built-in rule on every
+// column shape either plans Runnable, or every Problem is on the column
+// under test, names the way out (contains the word preserve), and the
+// drafted file contains no rule for that column and Undecided lists it.
 func TestEveryBuiltInRuleAlwaysPlans(t *testing.T) {
 	// Collect all default rule column names with no wildcard, and instantiate wildcards
 	var ruleNames []string
@@ -442,7 +444,7 @@ func TestEveryBuiltInRuleAlwaysPlans(t *testing.T) {
 		{"jsonb NOT NULL", false, false, false, "jsonb", "jsonb", nil},
 		{"jsonb nullable", true, false, false, "jsonb", "jsonb", nil},
 		{"inet unique", true, true, false, "inet", "inet", nil},
-		{"text enumerated check", false, false, false, "text", "text", []masking.Check{{Name: "enum_check", Definition: "CHECK (col IN ('a','b'))", Columns: []string{"col"}}}},
+		{"text enumerated check", false, false, false, "text", "text", []masking.Check{{Name: "enum_check", Definition: "CHECK (col = ANY (ARRAY['a'::text, 'b'::text]))", Columns: []string{"col"}}}},
 		{"text NOT NULL length check", false, false, false, "text", "text", []masking.Check{{Name: "len_check", Definition: "CHECK (length(col) > 5)", Columns: []string{"col"}}}},
 		{"text[] nullable", true, false, false, "ARRAY", "text[]", nil},
 		{"text[] NOT NULL", false, false, false, "ARRAY", "text[]", nil},
@@ -466,15 +468,48 @@ func TestEveryBuiltInRuleAlwaysPlans(t *testing.T) {
 				require.NoError(t, err)
 				assignments := rs.Assign([]masking.Table{table})
 				plan := masking.BuildPlan([]masking.Table{table}, assignments, "test")
-				require.True(t, plan.Runnable(), "plan should be runnable for %s/%s: %s", shape.name, colName, masking.DescribeProblems(plan.Problems))
 
-				// Test with drafted rules
-				rules := masking.DraftRules([]masking.Table{table}, assignments)
-				rs2, err := masking.NewRuleSet(rules)
-				require.NoError(t, err)
-				assignments2 := rs2.Assign([]masking.Table{table})
-				plan2 := masking.BuildPlan([]masking.Table{table}, assignments2, "test")
-				require.True(t, plan2.Runnable(), "drafted plan should be runnable for %s/%s: %s", shape.name, colName, masking.DescribeProblems(plan2.Problems))
+				// Check the property: if there are Problems, they must be on the
+				// column under test, name the way out (contain "preserve"), and
+				// the drafted file must contain no rule for that column and
+				// Undecided must list it.
+				if !plan.Runnable() {
+					require.Len(t, plan.Problems, 1, "exactly one problem expected for %s/%s", shape.name, colName)
+					prob := plan.Problems[0]
+					require.Equal(t, colName, prob.Column.Name, "problem must be on the column under test")
+					require.Contains(t, prob.Problem, "preserve", "problem must mention preserve: %s", prob.Problem)
+					// For CHECK constraints, must mention satisfies_checks; for uniqueness, must mention unique
+					if len(shape.checks) > 0 {
+						require.Contains(t, prob.Problem, "satisfies_checks", "problem for checked column must mention satisfies_checks: %s", prob.Problem)
+					} else if shape.unique {
+						require.Contains(t, prob.Problem, "unique", "problem for unique column must mention unique: %s", prob.Problem)
+					}
+
+					// Drafted file must contain no rule for this column
+					rules := masking.DraftRules([]masking.Table{table}, assignments)
+					found := false
+					for _, r := range rules {
+						if r.Column == colName {
+							found = true
+							break
+						}
+					}
+					require.False(t, found, "drafted file must not contain a rule for %s", colName)
+
+					// Undecided must list it
+					undecided := masking.Undecided(assignments)
+					require.Len(t, undecided, 1, "Undecided must list the refused column")
+					require.Equal(t, colName, undecided[0].Column.Name)
+				} else {
+					// Plan is runnable - verify drafted plan is also runnable
+					rules := masking.DraftRules([]masking.Table{table}, assignments)
+					rs2, err := masking.NewRuleSet(rules)
+					require.NoError(t, err)
+					assignments2 := rs2.Assign([]masking.Table{table})
+					plan2 := masking.BuildPlan([]masking.Table{table}, assignments2, "test")
+					require.True(t, plan2.Runnable(), "drafted plan should be runnable for %s/%s: %s", shape.name, colName, masking.DescribeProblems(plan2.Problems))
+					require.Empty(t, plan2.Unclassified, "drafted plan should have zero unclassified columns for %s/%s", shape.name, colName)
+				}
 			})
 		}
 	}

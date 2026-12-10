@@ -418,6 +418,10 @@ func initMaskingRules(
 		return "not written: " + err.Error(), append(extra, initExtra{StyleWarn,
 			"Masking rules were not written: " + err.Error() + " Run 'af mask init' once that is fixed."})
 	}
+	// Render undecided columns in the text output (not JSON).
+	if env.Out.Format != FormatJSON {
+		renderUndecided(env, written)
+	}
 	return fmt.Sprintf("written from %d tables", written.Tables), append(extra, initExtra{StyleDim,
 		fmt.Sprintf("Masking rules written to %s from %d tables, %d columns.",
 			short(env.WorkDir, written.Path), written.Tables, written.Columns)})

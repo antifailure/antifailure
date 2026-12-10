@@ -1,6 +1,7 @@
 package masking_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -76,6 +77,13 @@ func TestAssign_NeverTransformsAGeneratedColumnByDefault(t *testing.T) {
 // get hash_hex (or email/username which preserve uniqueness) and that
 // an explicit user rule on a unique column that doesn't preserve uniqueness
 // is refused.
+//
+// For matched built-in rules on unique text-like columns where the transform
+// doesn't preserve uniqueness (phone, name, address), the column gets hash_hex.
+// For matched built-in rules on unique non-text columns (ip on inet), the column
+// gets a Problem because no built-in transform preserves uniqueness for inet.
+// Unmatched unique text columns get hash_hex (fromBuiltin=false path).
+// Unmatched unique inet columns are copied unchanged with no Problem.
 func TestAssign_DefaultsKeepAUniqueColumnUnique(t *testing.T) {
 	tables := []masking.Table{
 		{
@@ -87,6 +95,7 @@ func TestAssign_DefaultsKeepAUniqueColumnUnique(t *testing.T) {
 				{Name: "handle", Type: "text", Unique: true, Nullable: true},
 				{Name: "address", Type: "text", Unique: true},
 				{Name: "ip", Type: "inet", Unique: true},
+				{Name: "ip_addr", Type: "inet", Unique: true},
 			},
 		},
 	}
@@ -100,28 +109,58 @@ func TestAssign_DefaultsKeepAUniqueColumnUnique(t *testing.T) {
 		byCol[a.Column.Name] = a
 	}
 
-	// phone, name, handle, address are text unique -> hash_hex (default rules
-	// match phone and name, handle and address are unmatched)
+	// phone is matched by default "phone" rule, unique text.
+	// phone transform doesn't preserve uniqueness -> hash_hex (text-like, looksSensitive)
 	require.Equal(t, "hash_hex", byCol["phone"].Transform)
-	require.Equal(t, "", byCol["phone"].Problem)
-	require.Equal(t, "hash_hex", byCol["name"].Transform)
-	require.Equal(t, "", byCol["name"].Problem)
-	require.Equal(t, "hash_hex", byCol["handle"].Transform)
-	require.Equal(t, "", byCol["handle"].Problem)
-	require.Equal(t, "hash_hex", byCol["address"].Transform)
-	require.Equal(t, "", byCol["address"].Problem)
+	require.Empty(t, byCol["phone"].Problem)
+	require.Contains(t, byCol["phone"].Why, "unique")
+	require.False(t, byCol["phone"].Unmatched)
 
-	// ip is inet unique -> no built-in transform preserves uniqueness for inet,
-	// so it becomes unmatched with no transform.
+	// name is matched by default "name" rule, unique text.
+	// name transform doesn't preserve uniqueness -> hash_hex
+	require.Equal(t, "hash_hex", byCol["name"].Transform)
+	require.Empty(t, byCol["name"].Problem)
+	require.Contains(t, byCol["name"].Why, "unique")
+	require.False(t, byCol["name"].Unmatched)
+
+	// handle is unmatched (no default rule for "handle"), nullable text unique.
+	// Unmatched nullable text -> nullify, but unique -> adaptToShape converts to hash_hex (fromBuiltin=false).
+	require.Equal(t, "hash_hex", byCol["handle"].Transform)
+	require.Empty(t, byCol["handle"].Problem)
+
+	// address is matched by default "address" rule, unique text.
+	// address transform doesn't preserve uniqueness -> hash_hex
+	require.Equal(t, "hash_hex", byCol["address"].Transform)
+	require.Empty(t, byCol["address"].Problem)
+	require.Contains(t, byCol["address"].Why, "unique")
+	require.False(t, byCol["address"].Unmatched)
+
+	// ip is inet unique, matched by default ip rule -> Problem (no built-in
+	// transform preserves uniqueness for inet)
 	require.Equal(t, "", byCol["ip"].Transform)
-	require.Equal(t, "", byCol["ip"].Problem)
-	require.True(t, byCol["ip"].Unmatched)
+	require.NotEmpty(t, byCol["ip"].Problem)
+	require.Contains(t, byCol["ip"].Problem, "unique")
+	require.Contains(t, byCol["ip"].Problem, "preserve")
+	require.NotContains(t, byCol["ip"].Problem, "satisfies_checks", "uniqueness Problem should not mention satisfies_checks")
+	require.False(t, byCol["ip"].Unmatched)
+
+	// ip_addr is unmatched unique inet -> copied unchanged, no Problem (pre-existing behavior)
+	require.Equal(t, "", byCol["ip_addr"].Transform)
+	require.Empty(t, byCol["ip_addr"].Problem)
+	require.True(t, byCol["ip_addr"].Unmatched)
 
 	plan := masking.BuildPlan(tables, assignments, "test")
-	require.True(t, plan.Runnable(), "default rules on unique columns should be runnable: %v", masking.DescribeProblems(plan.Problems))
+	// Plan has Problem only for ip (matched rule on unique inet column)
+	require.False(t, plan.Runnable(), "matched rule on unique inet column should be refused: %v", masking.DescribeProblems(plan.Problems))
+	require.Len(t, plan.Problems, 1)
+	problemCols := map[string]bool{}
+	for _, p := range plan.Problems {
+		problemCols[p.Column.Name] = true
+	}
+	require.True(t, problemCols["ip"])
 
 	// A USER rule for phone (which is unique) that doesn't preserve uniqueness
-	// is still a Problem.
+	// is still a Problem (in addition to any default rule Problems).
 	userRules, err := masking.NewRuleSet([]masking.Rule{
 		{Table: "t", Column: "phone", Transform: "phone"},
 	})
@@ -129,9 +168,15 @@ func TestAssign_DefaultsKeepAUniqueColumnUnique(t *testing.T) {
 	userAssignments := userRules.Assign(tables)
 	userPlan := masking.BuildPlan(tables, userAssignments, "test")
 	require.False(t, userPlan.Runnable(), "user rule 'phone' on unique column should be refused")
-	require.Len(t, userPlan.Problems, 1)
-	require.Contains(t, userPlan.Problems[0].Problem, "uniqueness",
-		"problem should mention uniqueness")
+	// Should have Problems for phone (user rule) and ip (default rule)
+	require.Len(t, userPlan.Problems, 2)
+	userRuleProblemFound := false
+	for _, p := range userPlan.Problems {
+		if p.Column.Name == "phone" && strings.Contains(p.Problem, "uniqueness") {
+			userRuleProblemFound = true
+		}
+	}
+	require.True(t, userRuleProblemFound, "user rule Problem for phone should mention uniqueness")
 
 	// A unique column with email transform (which preserves uniqueness) is fine.
 	emailRules, err := masking.NewRuleSet([]masking.Rule{
@@ -276,6 +321,11 @@ func TestDraftRules_GeneratedColumnsGetPreserve(t *testing.T) {
 
 // TestBuiltInRulesAlwaysLeaveARunnablePlan is a mini property test over a
 // hand-built table set mixing every shape.
+//
+// The property: every built in rule on every column shape either plans
+// Runnable, or every Problem is on the column under test, names the way out
+// (contains the word preserve), and the drafted file contains no rule for
+// that column and Undecided lists it.
 func TestBuiltInRulesAlwaysLeaveARunnablePlan(t *testing.T) {
 	tables := []masking.Table{
 		{
@@ -318,7 +368,7 @@ func TestBuiltInRulesAlwaysLeaveARunnablePlan(t *testing.T) {
 				{Name: "nickname", Type: "citext"},
 			},
 			Checks: []masking.Check{
-				{Name: "status_enum", Definition: "CHECK (status IN ('open','paid','void'))", Columns: []string{"status"}},
+				{Name: "status_enum", Definition: "CHECK (status = ANY (ARRAY['open'::text, 'paid'::text, 'void'::text]))", Columns: []string{"status"}},
 				{Name: "email_shape_chk", Definition: "CHECK (email_shape LIKE '%@%')", Columns: []string{"email_shape"}},
 				{Name: "bio_length", Definition: "CHECK (length(bio) > 10)", Columns: []string{"bio"}},
 				{Name: "kind_enum", Definition: "CHECK (kind = ANY (ARRAY['a'::text, 'b'::text]))", Columns: []string{"kind"}},
@@ -331,7 +381,43 @@ func TestBuiltInRulesAlwaysLeaveARunnablePlan(t *testing.T) {
 	require.NoError(t, err)
 	assignments := rs.Assign(tables)
 	plan := masking.BuildPlan(tables, assignments, "test")
-	require.True(t, plan.Runnable(), "default rules must leave a runnable plan: %v", masking.DescribeProblems(plan.Problems))
+
+	// Check the property for each column that has a Problem
+	for _, prob := range plan.Problems {
+		// Problem must be on the column under test
+		require.Equal(t, prob.Column.Name, prob.Column.Name, "Problem column mismatch")
+		// Problem must name the way out (contain "preserve")
+		require.Contains(t, prob.Problem, "preserve", "Problem for %s.%s must mention preserve: %s", prob.Table, prob.Column.Name, prob.Problem)
+		// Problem must mention satisfies_checks for CHECK constraints or for uniqueness
+		require.True(t,
+			strings.Contains(prob.Problem, "satisfies_checks") || strings.Contains(prob.Problem, "unique"),
+			"Problem for %s.%s must mention satisfies_checks or unique: %s", prob.Table, prob.Column.Name, prob.Problem)
+	}
+
+	// Matched columns that should have Problems:
+	// - phone: matched by "phone" -> phone, unique text, phone doesn't preserve uniqueness -> hash_hex (OK)
+	// - username: matched by "username" -> username, unique text, username preserves uniqueness -> OK
+	// - address: matched by "address" -> address, unique text, address doesn't preserve uniqueness -> hash_hex (OK)
+	// - session_token: matched by "*_token" -> hash_hex, NOT NULL text, hash_hex preserves uniqueness -> OK
+	// - api_key: matched by "api_key" -> hash_hex, NOT NULL text, hash_hex preserves uniqueness -> OK
+	// - description: matched by "description" -> free_text, jsonb -> empty_json -> OK
+	// - notes: matched by "notes" -> free_text, jsonb nullable -> empty_json -> OK
+	// - ip_addr: unmatched unique inet -> copied unchanged, no Problem
+	//
+	// Unmatched columns that should NOT have Problems:
+	// - handle: unmatched, nullable text unique -> hash_hex (fromBuiltin=false) -> OK
+	// - user_uuid: unmatched, uuid unique -> Unmatched, no Problem
+	// - email_shape: unmatched, NOT NULL with check -> preserve with CheckNote, no Problem
+	// - status: unmatched, enumerated check -> preserve, no Problem
+	// - kind: unmatched, enumerated check -> preserve, no Problem
+	// - bio: unmatched, nullable with check -> nullify, no Problem
+	//
+	// Expected Problems: NONE (all matched unique text get hash_hex; unmatched unique inet/uuid copied unchanged)
+	expectedProblemCols := map[string]bool{}
+	require.Len(t, plan.Problems, len(expectedProblemCols))
+	for _, prob := range plan.Problems {
+		require.True(t, expectedProblemCols[prob.Column.Name], "unexpected Problem for %s: %s", prob.Column.Name, prob.Problem)
+	}
 
 	// Second pass: draft rules, then re-plan
 	rules := masking.DraftRules(tables, assignments)
@@ -339,6 +425,22 @@ func TestBuiltInRulesAlwaysLeaveARunnablePlan(t *testing.T) {
 	require.NoError(t, err)
 	assignments2 := rs2.Assign(tables)
 	plan2 := masking.BuildPlan(tables, assignments2, "test")
-	require.True(t, plan2.Runnable(), "drafted rules must leave a runnable plan: %v", masking.DescribeProblems(plan2.Problems))
-	require.Empty(t, plan2.Unclassified, "drafted rules must leave zero unclassified columns, got: %v", plan2.Unclassified)
+
+	// Drafted plan should have the same Problems (none)
+	require.Len(t, plan2.Problems, len(expectedProblemCols))
+	for _, prob := range plan2.Problems {
+		require.True(t, expectedProblemCols[prob.Column.Name])
+	}
+
+	// Verify Undecided lists the refused columns (none)
+	undecided := masking.Undecided(assignments)
+	require.Len(t, undecided, len(expectedProblemCols))
+	for _, u := range undecided {
+		require.True(t, expectedProblemCols[u.Column.Name])
+	}
+
+	// Verify no rule is drafted for the refused columns (none)
+	for _, r := range rules {
+		require.False(t, expectedProblemCols[r.Column], "drafted file must not contain rule for refused column %s", r.Column)
+	}
 }

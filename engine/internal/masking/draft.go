@@ -30,6 +30,11 @@ import (
 // is computed from, which masking rewrites. A preserve rule on a generated
 // column is accepted by checkFeasible because nothing is written.
 //
+// An assignment with a Problem (from a matched built in rule that cannot
+// safely run) gets NO rule, so the drafted file never contains an automatic
+// preserve for a recognised column and `af mask plan` on that file still
+// refuses it until the person writes a rule.
+//
 // Structural columns, the numbers, times and identifiers, get no rule. Assign
 // never asks about them, so a rule would be noise.
 func DraftRules(tables []Table, assignments []Assignment) []Rule {
@@ -45,6 +50,11 @@ func DraftRules(tables []Table, assignments []Assignment) []Rule {
 				Transform: PreserveTransform,
 				Why:       "The database computes this column from other columns, so it cannot be written to; it follows the columns it is computed from.",
 			})
+			continue
+		}
+		if a.Problem != "" {
+			// No rule for a column that matched a built in rule but cannot
+			// safely run. The plan will refuse it until the person writes a rule.
 			continue
 		}
 		switch {
@@ -65,6 +75,26 @@ func DraftRules(tables []Table, assignments []Assignment) []Rule {
 		return rules[i].Column < rules[j].Column
 	})
 	return rules
+}
+
+// Undecided returns every assignment with a Problem that is not a Generated
+// column, sorted by table then column. These are the columns that matched a
+// built in rule but were refused, and the person must decide what to do with
+// them by writing a rule.
+func Undecided(assignments []Assignment) []Assignment {
+	var out []Assignment
+	for _, a := range assignments {
+		if a.Problem != "" && !a.Column.Generated {
+			out = append(out, a)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Table.String() != out[j].Table.String() {
+			return out[i].Table.String() < out[j].Table.String()
+		}
+		return out[i].Column.Name < out[j].Column.Name
+	})
+	return out
 }
 
 // linkFor keeps the link only when it is not the transform's own name, which

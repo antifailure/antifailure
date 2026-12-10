@@ -242,6 +242,10 @@ type Assignment struct {
 	// user wrote. A plan shows these separately so somebody can see what was
 	// decided for them.
 	FromDefault bool
+	// Matched reports whether any rule (built in, preset, or user) matched this
+	// column. A column that matched a built in rule or the preset must never be
+	// copied unchanged or drafted as preserve automatically.
+	Matched bool
 	// Unmatched reports that no rule named this column at all, so the
 	// transform it carries is the fail-closed default rather than a decision
 	// anybody made. A plan still lists it as a question, because "emptied
@@ -277,7 +281,11 @@ func (a Assignment) Rewrites() bool { return a.Masked() && a.Transform != Preser
 // adaptToArray adjusts the assignment for array columns that would get a
 // scalar transform from the built-in rules. It runs for FromDefault or
 // Unmatched columns on Postgres (engine "" or "postgres").
-func adaptToArray(a Assignment, cc ColumnInfo, compiledDefaults []Rule) Assignment {
+//
+// fromBuiltin is true when a built in rule or the preset matched the column
+// by exact name. When true and the matched transform is neither preserve nor
+// nullify, assign Transform "each:"+T directly instead of Suggest.
+func adaptToArray(a Assignment, cc ColumnInfo, compiledDefaults []Rule, fromBuiltin bool) Assignment {
 	// Only for Postgres tables.
 	if a.Table.Engine != "" && a.Table.Engine != "postgres" {
 		return a
@@ -317,6 +325,15 @@ func adaptToArray(a Assignment, cc ColumnInfo, compiledDefaults []Rule) Assignme
 			score, ok := r.matches(a.Table, probeColumn)
 			if ok && score > 0 {
 				// Found a matching default rule.
+				if fromBuiltin && a.Transform != "preserve" && a.Transform != "nullify" {
+					// Exact name match from built in rule: apply each: transform directly.
+					a.Transform = "each:" + r.Transform
+					a.Link = ""
+					a.Suggest = ""
+					a.Why = a.Why + " Applied to every element because the column is an array."
+					return a
+				}
+				// Unmatched or plural/singular heuristic: Suggest and copy unchanged.
 				a.Transform = ""
 				a.Unmatched = true
 				a.Suggest = r.Transform
@@ -400,6 +417,11 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 				a.ChecksSatisfied = r.SatisfiesChecks
 			}
 
+			// A column matched a rule (built in, preset, or user) if any rule
+			// had a positive score. FromDefault is only true for built in and
+			// preset rules; user rules have FromDefault false.
+			a.Matched = best > 0
+
 			// Nothing matched. A column nobody has classified is not a column
 			// anybody has confirmed is safe, so free text and JSON are emptied
 			// rather than copied.
@@ -476,12 +498,18 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 				}
 			}
 
+			// fromBuiltin is true when a built in rule or the preset matched.
+			// A user rule has FromDefault false. This flag controls whether the
+			// adaptation functions refuse the column (set Problem) instead of
+			// letting it fall through to copied unchanged.
+			fromBuiltin := a.Matched && a.FromDefault
+
 			// Adapt the default decision for array columns: if a built-in rule
 			// would give it a scalar transform, replace with Unmatched and a
 			// Suggest for the each: variant. Only applies when the decision
 			// came from a default rule or nothing matched.
 			if a.FromDefault || a.Unmatched {
-				a = adaptToArray(a, cc, compiledDefaults)
+				a = adaptToArray(a, cc, compiledDefaults, fromBuiltin)
 			}
 
 			// Adapt the default decision to the column's shape (generated,
@@ -489,14 +517,14 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 			// when the decision came from a default rule or nothing matched.
 			// A user rule that is infeasible must still be refused by checkFeasible.
 			if a.FromDefault || a.Unmatched {
-				a = adaptToShape(a, cc)
+				a = adaptToShape(a, cc, fromBuiltin)
 			}
 
 			// Adapt the default decision when CHECK constraints are present.
 			// Only applies when the decision came from a default rule, not a
 			// user rule.
 			if a.FromDefault || a.Unmatched {
-				a = adaptToChecks(a)
+				a = adaptToChecks(a, fromBuiltin)
 			}
 
 			// Columns holding the same kind of thing mask identically unless
@@ -595,7 +623,7 @@ func violatedCheck(a Assignment) *Check {
 	checks := a.Table.ChecksOn(a.Column.Name)
 	for _, c := range checks {
 		if a.Transform == "nullify" {
-			if strings.Contains(strings.ToUpper(c.Definition), "NULL") {
+			if checkMentionsNull(c.Definition) {
 				return &c
 			}
 			continue
@@ -608,16 +636,48 @@ func violatedCheck(a Assignment) *Check {
 // adaptToChecks adjusts the default assignment when CHECK constraints are
 // present on the column. It only runs for decisions that came from a default
 // rule (FromDefault or Unmatched).
-func adaptToChecks(a Assignment) Assignment {
+//
+// fromBuiltin is true when a built in rule or the preset matched the column.
+// When true: an enumerating check must NOT turn the column into preserve (it
+// may only turn an otherwise unmatched column into a kept category). If the
+// transform is nullify and no check mentions NULL, keep nullify. Otherwise,
+// if the column is nullable and no check mentions NULL, the transform becomes
+// nullify. Otherwise set Problem and leave Transform empty with Unmatched false.
+// When fromBuiltin is false (nothing matched), keep today's behavior exactly.
+func adaptToChecks(a Assignment, fromBuiltin bool) Assignment {
+	// (a) A refusal from adaptToShape must not be overwritten.
+	if a.Problem != "" {
+		return a
+	}
+
+	// (b) A generated column is never transformed; adaptToShape already
+	// returned early with Transform "", but guard here too.
+	if a.Column.Generated {
+		return a
+	}
+
 	checks := a.Table.ChecksOn(a.Column.Name)
 	if len(checks) == 0 {
 		return a
 	}
+
 	// If the transform is already preserve, there's nothing to adapt.
-	if a.Transform == "" || a.Transform == PreserveTransform {
-		// Even for unmatched columns with no transform, check for enumerated checks.
+	if a.Transform == PreserveTransform {
+		return a
+	}
+
+	// (c) Transform == "" means nothing matched and there's nothing to
+	// rewrite. The original handling: for unmatched, enumerated -> preserve,
+	// non-enumerated -> CheckNote with "copied unchanged". For matched
+	// (fromBuiltin true), return unchanged - do NOT convert to nullify.
+	if a.Transform == "" {
 		for _, c := range checks {
 			if c.Enumerates(a.Column.Name) {
+				if fromBuiltin {
+					// Matched column with empty transform: return unchanged.
+					return a
+				}
+				// Unmatched column: enumerated check makes it preserve.
 				a.Transform = PreserveTransform
 				a.Link = ""
 				a.Unmatched = false
@@ -628,35 +688,43 @@ func adaptToChecks(a Assignment) Assignment {
 				return a
 			}
 		}
-		if a.Transform == "" && a.Unmatched && a.CheckNote == "" {
-			// Copied unchanged for want of a transform. The draft must keep it
-			// rather than empty it, because the constraint is unknown to it.
-			c := checks[0]
-			a.CheckNote = c.Name
-			a.Why = fmt.Sprintf(
-				"The CHECK constraint %s, %s, constrains this column and no built in transform can promise to satisfy it, so it is copied unchanged. Keep it with preserve once you have decided that is fine, or give it a transform and satisfies_checks: true.",
-				c.Name, c.Definition)
+		// No enumerated check.
+		if fromBuiltin {
+			// Matched column with empty transform: return unchanged.
+			return a
 		}
+		// Unmatched column: non-enumerated check -> CheckNote and copied unchanged.
+		c := checks[0]
+		a.CheckNote = c.Name
+		a.Why = fmt.Sprintf(
+			"The CHECK constraint %s, %s, constrains this column and no built in transform can promise to satisfy it, so it is copied unchanged. Keep it with preserve once you have decided that is fine, or give it a transform and satisfies_checks: true.",
+			c.Name, c.Definition)
 		return a
 	}
 
-	// Check for enumerated constraints first.
+	// Check for enumerated constraints first (for non-empty transform).
 	for _, c := range checks {
 		if c.Enumerates(a.Column.Name) {
-			a.Transform = PreserveTransform
-			a.Link = ""
-			a.Unmatched = false
-			a.FromDefault = true
-			a.Why = fmt.Sprintf(
-				"A CHECK constraint (%s) limits this column to a fixed list of values, which is a category and not personal data, so it is kept.",
-				c.Name)
-			return a
+			if fromBuiltin {
+				// A matched column must NOT be turned into preserve.
+				// Fall through to the fromBuiltin handling below.
+			} else {
+				// Unmatched column: enumerated check makes it preserve.
+				a.Transform = PreserveTransform
+				a.Link = ""
+				a.Unmatched = false
+				a.FromDefault = true
+				a.Why = fmt.Sprintf(
+					"A CHECK constraint (%s) limits this column to a fixed list of values, which is a category and not personal data, so it is kept.",
+					c.Name)
+				return a
+			}
 		}
 	}
 
 	// If the transform is nullify, keep it unless a check explicitly mentions NULL.
 	if a.Transform == "nullify" {
-		if violatedCheck(a) == nil {
+		if !checkMentionsNullAny(checks) {
 			return a
 		}
 		// Fall through to the default handling below.
@@ -665,27 +733,30 @@ func adaptToChecks(a Assignment) Assignment {
 	// For a nullable column with a non-enumerated check that does not mention
 	// NULL, the safe default is to nullify rather than risk violating the
 	// check with a built-in transform like free_text.
-	if a.Column.Nullable {
-		hasNullMentioningCheck := false
-		for _, c := range checks {
-			if strings.Contains(strings.ToUpper(c.Definition), "NULL") {
-				hasNullMentioningCheck = true
-				break
-			}
-		}
-		if !hasNullMentioningCheck {
-			a.Transform = "nullify"
-			a.Link = ""
-			a.Unmatched = false
-			a.FromDefault = true
-			a.Why = "This column is nullable and has a CHECK constraint that does not mention NULL, so it is safely emptied."
-			return a
-		}
+	// This applies for both fromBuiltin true and false.
+	if a.Column.Nullable && !checkMentionsNullAny(checks) {
+		a.Transform = "nullify"
+		a.Link = ""
+		a.Unmatched = false
+		a.FromDefault = true
+		a.Why = "This column is nullable and has a CHECK constraint that does not mention NULL, so it is safely emptied."
+		return a
 	}
 
 	// For any other transform (or nullify with a NULL-mentioning check),
 	// the built-in transforms cannot promise to satisfy the check.
-	// Make it unmatched so the plan asks, and record the check name.
+	if fromBuiltin {
+		// Matched column: set Problem instead of copying unchanged.
+		c := checks[0]
+		a.Transform = ""
+		a.Link = ""
+		a.Unmatched = false
+		a.CheckNote = ""
+		a.Problem = fmt.Sprintf("%s.%s matched a built in rule (%s), but the CHECK constraint %s, %s, constrains it and no built in transform can promise to satisfy it, so it is not copied unchanged. Write a rule with a transform that fits and satisfies_checks: true, or write preserve yourself once you have decided its values are not personal data.", a.Table, a.Column.Name, a.Why, c.Name, c.Definition)
+		return a
+	}
+
+	// Unmatched column: existing behavior - make it unmatched and record CheckNote.
 	c := checks[0]
 	a.Transform = ""
 	a.Link = ""
@@ -697,12 +768,27 @@ func adaptToChecks(a Assignment) Assignment {
 	return a
 }
 
+// checkMentionsNullAny returns true if any of the checks mentions NULL.
+func checkMentionsNullAny(checks []Check) bool {
+	for _, c := range checks {
+		if checkMentionsNull(c.Definition) {
+			return true
+		}
+	}
+	return false
+}
+
 // adaptToShape adjusts the default assignment to the column's inherent
 // shape: generated, JSON, NOT NULL, and uniqueness. It only runs for
 // decisions that came from a default rule (FromDefault) or nothing matched
 // (Unmatched). A user rule that is infeasible must still be refused by
 // checkFeasible.
-func adaptToShape(a Assignment, cc ColumnInfo) Assignment {
+//
+// fromBuiltin is true when a built in rule or the preset matched the column.
+// When true, the two fallbacks that would copy the column unchanged instead
+// set a Problem and leave Transform empty with Unmatched false, so the column
+// is refused rather than silently preserved.
+func adaptToShape(a Assignment, cc ColumnInfo, fromBuiltin bool) Assignment {
 	// a. Generated: the database computes this column, so it cannot be
 	// written to and no transform is ever applied.
 	if a.Column.Generated {
@@ -749,6 +835,13 @@ func adaptToShape(a Assignment, cc ColumnInfo) Assignment {
 
 	// Also handle the case where nullify was assigned but column is NOT NULL and not sensitive.
 	if a.Transform == "nullify" && !a.Column.Nullable {
+		if fromBuiltin {
+			a.Transform = ""
+			a.Link = ""
+			a.Unmatched = false
+			a.Problem = fmt.Sprintf("%s.%s matched a built in rule (%s), and it cannot hold null and no built in transform fits type %s, so no built in transform can run on it and it is not copied unchanged. Write a rule with a transform that fits, or write preserve yourself once you have decided its values are not personal data.", a.Table, a.Column.Name, a.Why, a.Column.Type)
+			return a
+		}
 		a.Transform = ""
 		a.Link = ""
 		a.Unmatched = true
@@ -761,10 +854,20 @@ func adaptToShape(a Assignment, cc ColumnInfo) Assignment {
 	if a.Transform != "" && a.Column.Unique {
 		t, ok := Lookup(a.Transform)
 		if ok && !t.PreservesUniqueness() {
+			// For matched built-in columns on text-like types (looksSensitive
+			// and not JSON), first try hash_hex which preserves uniqueness.
+			// Only when no transform fits (non-text types like inet) set Problem.
 			if looksSensitive(cc) && !isJSON(cc) {
 				a.Transform = "hash_hex"
 				a.Link = ""
 				a.Why = a.Why + " The column is unique, so it is replaced by a hash, which keeps every row distinct."
+				return a
+			}
+			if fromBuiltin {
+				a.Transform = ""
+				a.Link = ""
+				a.Unmatched = false
+				a.Problem = fmt.Sprintf("%s.%s matched a built in rule (%s), and it is unique but no built in transform keeps a column of type %s unique, so no built in transform can run on it and it is not copied unchanged. Write a rule with a transform that fits, or write preserve yourself once you have decided its values are not personal data.", a.Table, a.Column.Name, a.Why, a.Column.Type)
 				return a
 			}
 			a.Transform = ""
