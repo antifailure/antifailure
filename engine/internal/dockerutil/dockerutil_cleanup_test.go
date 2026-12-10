@@ -47,7 +47,7 @@ func TestCleanupContext_UsesTheLongerWaitWhenNothingWasCancelled(t *testing.T) {
 
 func TestCleanupContextWithin_RespectsLimitWhenNotCancelled(t *testing.T) {
 	parent := context.Background()
-	limit := 5 * time.Second
+	limit := 30 * time.Second
 
 	child, childCancel := CleanupContextWithin(parent, limit)
 	defer childCancel()
@@ -61,8 +61,8 @@ func TestCleanupContextWithin_RespectsLimitWhenNotCancelled(t *testing.T) {
 func TestCleanupContextWithin_UsesInterruptWaitWhenCancelled(t *testing.T) {
 	parent := context.Background()
 	parent, cancel := context.WithCancel(parent)
-	cancel()                 // parent is now cancelled
-	limit := 5 * time.Second // longer than InterruptWait
+	cancel()                  // parent is now cancelled
+	limit := 30 * time.Second // longer than InterruptWait
 
 	child, childCancel := CleanupContextWithin(parent, limit)
 	defer childCancel()

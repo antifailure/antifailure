@@ -36,7 +36,7 @@ func TestRemoveContainer_AgainstADaemonThatNeverAnswersReturnsWithinTheInterrupt
 
 	// Should return an error (context deadline exceeded or similar) within ~3 seconds.
 	require.Error(t, err)
-	require.Less(t, elapsed, 3*time.Second, "RemoveContainer must not hang on a dead daemon")
+	require.Less(t, elapsed, InterruptWait+2*time.Second, "RemoveContainer must not hang on a dead daemon")
 }
 
 func TestAlive_ReportsADaemonThatDoesNotAnswer(t *testing.T) {

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/antifailure/antifailure/engine/internal/clock"
+	"github.com/antifailure/antifailure/engine/internal/dockerutil"
 	"github.com/antifailure/antifailure/engine/internal/testutil/fakes"
 	"github.com/stretchr/testify/require"
 )
@@ -56,7 +57,7 @@ func TestStartFailure_CleanupDoesNotHangOnDeadDaemon(t *testing.T) {
 
 	// Use a cancellable context. Run the function in a goroutine, cancel
 	// after create succeeds (detected by watching fd.Requests), so that
-	// cleanup runs with a cancelled parent (InterruptWait=2s).
+	// cleanup runs with a cancelled parent (InterruptWait).
 	ctx, cancel := context.WithCancel(context.Background())
 
 	errCh := make(chan error, 1)
@@ -87,7 +88,7 @@ waitResult:
 	case err := <-errCh:
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "db.docker: start the container")
-	case <-time.After(3 * time.Second):
-		t.Fatal("startWithRetry did not return within 3 seconds")
+	case <-time.After(dockerutil.InterruptWait + 2*time.Second):
+		t.Fatal("startWithRetry did not return within the interrupt wait plus two seconds")
 	}
 }

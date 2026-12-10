@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/antifailure/antifailure/engine/internal/clock"
+	"github.com/antifailure/antifailure/engine/internal/dockerutil"
 	"github.com/antifailure/antifailure/engine/internal/testutil/fakes"
 	"github.com/stretchr/testify/require"
 )
@@ -30,7 +31,7 @@ func TestSeedForwarder_CleanupDoesNotHangOnDeadDaemon(t *testing.T) {
 	// Fake daemon: container create succeeds, network connect fails (500),
 	// and all other paths (including the inspect that RemoveContainer does
 	// first) hang. The network connect handler cancels the context before
-	// responding, so the cleanup runs with a cancelled parent (InterruptWait=2s).
+	// responding, so the cleanup runs with a cancelled parent (InterruptWait).
 	fd := fakes.NewFakeDocker(t, map[string]http.HandlerFunc{
 		"POST /containers/create*": func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
@@ -59,8 +60,8 @@ func TestSeedForwarder_CleanupDoesNotHangOnDeadDaemon(t *testing.T) {
 	// Debug: print all requests received
 	t.Logf("Requests received: %v", fd.Requests())
 
-	// Must return its error in under 4 seconds (InterruptWait=2s + slack).
-	require.Less(t, elapsed, 4*time.Second, "createSeedForwarder must return promptly when context is cancelled")
+	// Must return its error in under InterruptWait plus two seconds.
+	require.Less(t, elapsed, dockerutil.InterruptWait+2*time.Second, "createSeedForwarder must return promptly when context is cancelled")
 	require.Error(t, err)
 	// The error should be the network connect failure (not context timeout).
 	require.Contains(t, err.Error(), "attaching the seeding forwarder")
@@ -78,7 +79,7 @@ func TestSeedForwarder_CleanupDoesNotHangOnDeadDaemon_StartFail(t *testing.T) {
 	// Fake daemon: container create succeeds, network connect succeeds,
 	// container start fails (500), and all other paths hang. The container
 	// start handler cancels the context before responding, so the cleanup runs
-	// with a cancelled parent (InterruptWait=2s).
+	// with a cancelled parent (InterruptWait).
 	// Use prefix route for create (longer prefix than wide route) so it wins deterministically.
 	fd := fakes.NewFakeDocker(t, map[string]http.HandlerFunc{
 		"POST /containers/create*": func(w http.ResponseWriter, r *http.Request) {
@@ -116,8 +117,8 @@ func TestSeedForwarder_CleanupDoesNotHangOnDeadDaemon_StartFail(t *testing.T) {
 	// Debug: print all requests received
 	t.Logf("Requests received: %v", fd.Requests())
 
-	// Must return its error in under 4 seconds (InterruptWait=2s + slack).
-	require.Less(t, elapsed, 4*time.Second, "createSeedForwarder must return promptly when context is cancelled")
+	// Must return its error in under InterruptWait plus two seconds.
+	require.Less(t, elapsed, dockerutil.InterruptWait+2*time.Second, "createSeedForwarder must return promptly when context is cancelled")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "starting the seeding forwarder")
 }

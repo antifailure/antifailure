@@ -53,7 +53,7 @@ const CleanupWait = 10 * time.Second
 // interrupt, so the person waiting gets control back promptly. A cleanup that
 // is cut short leaves its resource recorded in the journal so that af down
 // removes it.
-const InterruptWait = 2 * time.Second
+const InterruptWait = 5 * time.Second
 
 // CleanupContext returns a context for a cleanup operation that outlives a
 // cancelled parent but is bounded.
