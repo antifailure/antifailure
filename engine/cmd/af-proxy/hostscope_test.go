@@ -80,6 +80,7 @@ func TestAnotherSupabaseProjectIsRefusedOnTheWire(t *testing.T) {
 	req, err := http.NewRequest(http.MethodGet, "http://prodprodprodprodprod.supabase.co/rest/v1/profiles", nil)
 	require.NoError(t, err)
 	resp := through(t, s, req)
+	defer func() { _ = resp.Body.Close() }()
 	require.Equal(t, http.StatusForbidden, resp.StatusCode)
 	require.Equal(t, "block", resp.Header.Get("X-Antifailure-Decision"))
 	require.Equal(t, "*.supabase.co", resp.Header.Get("X-Antifailure-Rule"))
@@ -139,6 +140,9 @@ func openTunnel(t *testing.T, s *sidecar, host string, say func(net.Conn)) {
 	require.NoError(t, err)
 	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
 	require.NoError(t, err)
+	// A 200 to CONNECT has no body, and the connection it would close is the
+	// tunnel, which the caller still writes into.
+	_ = resp.Body.Close()
 	require.Equal(t, http.StatusOK, resp.StatusCode, "the tunnel for the environment's own host was not opened")
 	say(conn)
 }
@@ -242,6 +246,7 @@ func TestSharedHostsAndBareAddressesAreRefused(t *testing.T) {
 		require.NoError(t, err)
 		resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
 		require.NoError(t, err)
+		_ = resp.Body.Close()
 		require.Equal(t, http.StatusForbidden, resp.StatusCode, target)
 	}
 }
