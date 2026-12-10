@@ -10,6 +10,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/policy"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
+	"github.com/antifailure/antifailure/engine/pkg/schema"
 	"github.com/antifailure/antifailure/engine/pkg/secret"
 )
 
@@ -109,6 +110,9 @@ type egressPolicyDoc struct {
 	Total     int             `json:"total_rules"`
 	Truncated bool            `json:"truncated"`
 	Note      string          `json:"note,omitempty"`
+	// Scopes outrank the rules: each confines the environment to its own
+	// project of a platform that keeps every customer under one domain.
+	Scopes []string `json:"scopes,omitempty"`
 }
 
 type egressRuleDoc struct {
@@ -185,7 +189,11 @@ const (
 func inspectEgress(
 	ctx context.Context, p *Project, observe observeDecisions, args map[string]any,
 ) (any, *Fault) {
-	eng, err := policy.New(p.Manifest.Egress)
+	// From the manifest and not from its rules alone, which is what af net
+	// explain does and what the sidecar enforces. An agent asking whether the
+	// environment can reach production's project on a shared platform was
+	// told yes by the rules while the sidecar said no.
+	eng, err := policy.NewForManifest(p.Manifest)
 	if err != nil {
 		// A manifest that validates but will not compile is a defect in the
 		// validator, and the safety subsystem is therefore not established.
@@ -280,6 +288,9 @@ func describePolicy(eng *policy.Engine) egressPolicyDoc {
 	doc := egressPolicyDoc{
 		Default: string(eng.Default()), AllowIPv6: eng.AllowsIPv6(), Total: len(rules),
 	}
+	for _, sc := range eng.Scopes() {
+		doc.Scopes = append(doc.Scopes, sc.Describe())
+	}
 	shown := rules
 	if len(shown) > maxRulesReported {
 		shown = shown[:maxRulesReported]
@@ -294,13 +305,22 @@ func describePolicy(eng *policy.Engine) egressPolicyDoc {
 		doc.Rules = append(doc.Rules, egressRuleDoc{
 			Host: r.Host, Mode: string(r.Mode), Paths: r.Paths, Methods: r.Methods,
 			Credential: r.Credential, RateLimit: r.RateLimit,
-			Caution: manifest.EgressCaution(r.Host, r.Mode),
+			Caution: cautionFor(eng, r),
 		})
 	}
 	if doc.Rules == nil {
 		doc.Rules = []egressRuleDoc{}
 	}
 	return doc
+}
+
+// cautionFor withholds the wildcard caution from a rule a platform scope
+// confines, as af net policy does, so the two say the same thing about it.
+func cautionFor(eng *policy.Engine, r schema.EgressRule) string {
+	if eng.Confines(r.Host) {
+		return ""
+	}
+	return manifest.EgressCaution(r.Host, r.Mode)
 }
 
 func describeContainment(c egress.Containment) containmentDoc {

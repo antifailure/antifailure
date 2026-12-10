@@ -655,3 +655,38 @@ func TestTheSidecarIsAlwaysASingleton(t *testing.T) {
 	require.NotNil(t, deployment.Spec.Replicas)
 	require.Equal(t, int32(1), *deployment.Spec.Replicas)
 }
+
+// The cluster runtime's half of the chain from the database provider to the
+// sidecar, and the half the first version of this left out: the local runtime
+// passed the confinement on and this one built its own configuration without
+// it, so the same environment was refused production's Supabase project on a
+// laptop and reached it in a cluster.
+func TestTheSidecarIsGivenTheHostScopes(t *testing.T) {
+	scopes := []provider.HostScope{{
+		Platform: "Supabase",
+		Hosts:    []string{"ownownownownownownow.supabase.co"},
+		Suffixes: []string{".supabase.co", ".supabase.in"},
+		Origin:   []string{"prodprodprodprodprod.supabase.co"},
+	}}
+	r := &Runtime{prefix: DefaultNamespacePrefix, proxyRef: "proxy:test"}
+	secret, _, _, err := r.proxyObjects(context.Background(), "e1", "af-env-e1", "10.42.0.0/16", "10.43.0.10",
+		provider.EnvSpec{EnvID: "e1", HostScopes: scopes})
+	require.NoError(t, err)
+
+	var file map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(secret.Data[configKey], &file))
+	require.JSONEq(t, `[{
+		"platform": "Supabase",
+		"hosts": ["ownownownownownownow.supabase.co"],
+		"suffixes": [".supabase.co", ".supabase.in"],
+		"origin": ["prodprodprodprodprod.supabase.co"]
+	}]`, string(file["host_scopes"]),
+		"the sidecar reads host_scopes, and this is not what it would find there")
+
+	// No scope, no key: every other provider's sidecar reads the file it read
+	// before.
+	secret, _, _, err = r.proxyObjects(context.Background(), "e1", "af-env-e1", "10.42.0.0/16", "10.43.0.10",
+		provider.EnvSpec{EnvID: "e1"})
+	require.NoError(t, err)
+	require.NotContains(t, string(secret.Data[configKey]), "host_scopes")
+}

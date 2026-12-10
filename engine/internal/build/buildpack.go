@@ -685,3 +685,71 @@ func BuildpackNames() []string {
 	sort.Strings(names)
 	return names
 }
+
+// ---------------------------------------------------------------- Build env
+
+var buildEnvName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// DeclareBuildEnv returns a generated Dockerfile in which each name is a build
+// argument exported to the build script, and whether this buildpack has a
+// build script such a variable could reach.
+//
+// A JavaScript framework compiles the variables a browser may read into the
+// bundle while the image is built: NEXT_PUBLIC_ under Next.js, VITE_ under
+// Vite, and so on. A generated Dockerfile used to declare none, so the build
+// ran with whatever a dotenv file in the repository said and nothing the
+// environment knew, and a page built that way talks to the project the file
+// names, which is production's. Passing a build argument alone changes
+// nothing: the builder discards an argument no ARG declares, which is how the
+// first attempt at this passed the values and shipped the same bundle.
+//
+// Each name gets an ARG and an ENV in the runtime stage, which in every Node
+// shape this file generates is the stage that copies the source and runs the
+// build script, and both lines sit before either. ENV rather than ARG alone,
+// because a framework reads its process environment and an ARG is only in a
+// RUN's environment under some builders. The names are sorted and the caller
+// passes only the ones this service reads, so two environments whose services
+// read none of them still share one image.
+//
+// False for every other buildpack. A Python, Go or Ruby image has no browser
+// bundle, and its process reads the variable when it starts, from the
+// container.
+func DeclareBuildEnv(bp *Buildpack, names []string) (string, bool) {
+	if bp == nil || bp.Name != "node" {
+		return "", false
+	}
+	sorted := append([]string(nil), names...)
+	sort.Strings(sorted)
+	var decl strings.Builder
+	for _, name := range sorted {
+		// A name is written into a Dockerfile, so it is held to what a
+		// variable name can be. Anything else would be an instruction.
+		if !buildEnvName.MatchString(name) {
+			continue
+		}
+		fmt.Fprintf(&decl, "ARG %s\nENV %s=$%s\n", name, name, name)
+	}
+	if decl.Len() == 0 {
+		return bp.Dockerfile, true
+	}
+
+	lines := strings.SplitAfter(bp.Dockerfile, "\n")
+	var out strings.Builder
+	placed := false
+	for _, line := range lines {
+		out.WriteString(line)
+		fields := strings.Fields(line)
+		if len(fields) == 4 && fields[0] == "FROM" && strings.EqualFold(fields[2], "AS") && fields[3] == "runtime" {
+			out.WriteString(decl.String())
+			placed = true
+		}
+	}
+	if !placed {
+		// A generated Node build with no runtime stage would be a change to
+		// this file that forgot this function. Saying no is what makes the
+		// caller's test fail rather than the bundle quietly keep production's
+		// address.
+		return "", false
+	}
+	return out.String(), true
+}

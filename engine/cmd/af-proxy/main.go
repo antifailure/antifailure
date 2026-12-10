@@ -86,6 +86,12 @@ type Config struct {
 	CAKey  string `json:"ca_key,omitempty"`
 	// DatabaseRoutes are supplied by the orchestrator, never by an application.
 	DatabaseRoutes []provider.DatabaseRoute `json:"database_routes,omitempty"`
+	// HostScopes confine the environment to its own tenant of a platform that
+	// keeps every customer under one domain. Supplied by the orchestrator from
+	// what the database provider said about this environment's branch, never
+	// by an application, and applied after the rules so that no rule and no
+	// default can open another tenant's project.
+	HostScopes []policy.Scope `json:"host_scopes,omitempty"`
 }
 
 func main() {
@@ -141,7 +147,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("af-proxy: %v", err)
 	}
-	engine, err := policy.New(&cfg.Egress)
+	engine, err := cfg.engine()
 	if err != nil {
 		log.Fatalf("af-proxy: %v", err)
 	}
@@ -344,6 +350,17 @@ func loadConfig(path string) (*Config, error) {
 		c.Egress.Default = schema.ModeBlock
 	}
 	return &c, nil
+}
+
+// engine compiles what this sidecar enforces: the rules, and the scopes that
+// confine the environment to its own tenant of a shared platform.
+//
+// One function, so that the scopes cannot be read from the file and then left
+// out of the engine. That would be a sidecar which parses its confinement,
+// reports ready, and lets a wildcard for the platform reach production's
+// project, which is the failure the scopes exist to end.
+func (c *Config) engine() (*policy.Engine, error) {
+	return policy.NewScoped(&c.Egress, c.HostScopes)
 }
 
 // record is one line of the decision log.
@@ -611,6 +628,39 @@ func (p *proxy) serveConnect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A tunnel nobody reads inside is decided on the name in the CONNECT line
+	// and nothing else. On a platform that serves every customer from the
+	// same addresses, the far end picks the project from the name in the TLS
+	// handshake, so a client could open the tunnel for the environment's own
+	// project and then ask for production's inside it. For a host a platform
+	// scope governs, the handshake therefore has to name the host the tunnel
+	// was opened for, and one that names another, or cannot be read, is
+	// closed before a byte reaches anybody.
+	peeked := false
+	if p.engine.Confined(host) {
+		_ = client.SetReadDeadline(time.Now().Add(30 * time.Second))
+		sni, sniErr := peekSNI(buffered.Reader)
+		_ = client.SetReadDeadline(time.Time{})
+		if sniErr != nil || !sameHost(sni, host) {
+			rec.Allowed = false
+			rec.Mode = string(schema.ModeBlock)
+			rec.Status = http.StatusForbidden
+			rec.Reason = fmt.Sprintf(
+				"The tunnel was opened for %s and the TLS handshake inside it did not name that "+
+					"host, so it was closed. On a platform that serves every project from the same "+
+					"addresses, the handshake is what chooses the project.", host)
+			if sniErr != nil {
+				rec.Error = sniErr.Error()
+			}
+			rec.Duration = time.Since(started).String()
+			p.emit(rec)
+			return
+		}
+		// The handshake was only peeked at, so it is still in the reader and
+		// has to be what goes upstream first.
+		peeked = true
+	}
+
 	// Background rather than the request's context. The connection was
 	// hijacked a few lines up, so this handler owns it now and no longer
 	// wants a deadline that belongs to a request net/http considers finished.
@@ -625,9 +675,20 @@ func (p *proxy) serveConnect(w http.ResponseWriter, r *http.Request) {
 	defer func() { _ = upstream.Close() }()
 
 	rec.Status = http.StatusOK
-	rec.Bytes = pipe(client, upstream)
+	if peeked {
+		rec.Bytes = pipeBuffered(client, buffered.Reader, upstream)
+	} else {
+		rec.Bytes = pipe(client, upstream)
+	}
 	rec.Duration = time.Since(started).String()
 	p.emit(rec)
+}
+
+// sameHost reports whether two names are one host, as the policy compares
+// them: without regard to case or a trailing dot.
+func sameHost(a, b string) bool {
+	norm := func(h string) string { return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(h)), ".") }
+	return norm(a) == norm(b)
 }
 
 // pipe copies in both directions and returns the bytes sent upstream.

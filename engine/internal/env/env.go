@@ -193,6 +193,9 @@ type Orchestrator struct {
 	// is what af up, the oracle's baseline and every long-lived environment
 	// want.
 	ephemeralTTL time.Duration
+	// buildWith replaces the container builder, and is set only by tests. See
+	// runBuild.
+	buildWith func(context.Context, build.Request) (build.Result, error)
 }
 
 // MarkEphemeral bounds the lifetime of the environment this orchestrator
@@ -1962,7 +1965,17 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 		return result, err
 	}
 
-	specs, built, cached, err := o.buildServices(ctx, s, providedStores)
+	// What the branch's own platform services are, asked once the branch
+	// exists and before anything is built, because a browser bundle is
+	// compiled with the address in it. A provider that cannot say fails the
+	// environment here: the only other source of these values is the secret
+	// chain, and the secret chain's are production's.
+	platform, err := platformEnvFor(ctx, s.dbProv, branch)
+	if err != nil {
+		return result, err
+	}
+
+	specs, built, cached, err := o.buildServices(ctx, s, providedStores, platform)
 	if err != nil {
 		return result, err
 	}
@@ -2168,6 +2181,12 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 			}
 		}
 		o.opts.Redactor.Register(value)
+	}
+
+	// Last, after every other source of a service's variables, so that
+	// nothing can put a production value back under a name the branch owns.
+	for _, note := range confineToBranch(&spec, platform, o.opts.Redactor.Register) {
+		o.progress(note)
 	}
 
 	trust, err := databaseTrust(ctx, s.dbProv, branch)
@@ -2627,7 +2646,7 @@ func (o *Orchestrator) branchFrom(
 
 // buildServices builds an image for every service in the manifest.
 func (o *Orchestrator) buildServices(
-	ctx context.Context, s *session, provided []string,
+	ctx context.Context, s *session, provided []string, platform *provider.ServiceEnv,
 ) ([]provider.ServiceSpec, int, int, error) {
 	ig, err := readIgnore(o.buildRoot())
 	if err != nil {
@@ -2656,7 +2675,7 @@ func (o *Orchestrator) buildServices(
 					"resolves to the store", svc.Name, svc.Name))
 			continue
 		}
-		image, wasCached, err := o.buildOne(ctx, s, svc, ig)
+		image, wasCached, err := o.buildOne(ctx, s, svc, ig, platform)
 		if err != nil {
 			return nil, built, cached, err
 		}
@@ -2794,8 +2813,9 @@ func readIgnore(root string) (*build.Ignore, error) {
 // buildOne resolves how a service is built and builds it.
 func (o *Orchestrator) buildOne(
 	ctx context.Context, s *session, svc schema.Service, ig *build.Ignore,
+	platform *provider.ServiceEnv,
 ) (string, bool, error) {
-	return o.buildOneFrom(ctx, s, o.buildRoot(), svc, ig)
+	return o.buildOneFrom(ctx, s, o.buildRoot(), svc, ig, platform)
 }
 
 // buildOneFrom builds a service out of a tree that is not necessarily this
@@ -2806,8 +2826,15 @@ func (o *Orchestrator) buildOne(
 // about the build is identical, including the image reference, which is
 // derived from the build context's digest and so distinguishes the two trees
 // without anybody naming them differently.
+//
+// platform is the branch's own platform environment, or nil. Its public
+// variables are part of the build of a service that reads them, so every
+// caller that builds for a branch passes that branch's: a build made without
+// it produces a different image, and for a service with a browser bundle a
+// bundle that carries some other project's address.
 func (o *Orchestrator) buildOneFrom(
 	ctx context.Context, s *session, root string, svc schema.Service, ig *build.Ignore,
+	platform *provider.ServiceEnv,
 ) (string, bool, error) {
 	dir := strings.Trim(filepath.ToSlash(svc.Path), "/")
 	o.event(s, events.BuildStarted, svc.Name+": build starting", events.F("service", svc.Name))
@@ -2915,6 +2942,7 @@ func (o *Orchestrator) buildOneFrom(
 	}
 
 	explained := false
+	var generated *build.Buildpack
 	req := build.Request{Service: svc.Name, Context: bctx, EnvID: o.envID}
 	// Every build line reaches the event stream, and only reaches the terminal
 	// when verbose was asked for. A dashboard has a pane for seventeen lines
@@ -2975,7 +3003,22 @@ func (o *Orchestrator) buildOneFrom(
 		}
 		o.progress(fmt.Sprintf("%s: no Dockerfile, so %s", svc.Name, lowerFirst(bp.Why)))
 		req.Dockerfile = bp.Dockerfile
+		generated = bp
 		explained = true
+	}
+
+	// After the Dockerfile is settled and before the image is named, because
+	// the build arguments are part of the name.
+	buildDir, inside := inContext(dir)
+	if !inside {
+		buildDir = dir
+	}
+	if missing := platformBuild(&req, platform, svc, bctx, buildDir, generated); len(missing) > 0 {
+		o.progress(fmt.Sprintf(
+			"%s: its Dockerfile declares no ARG for %s, so the image is built without this "+
+				"environment's own value and a browser bundle built there keeps whatever the "+
+				"build finds; add an ARG and an ENV line for each before the build step",
+			svc.Name, strings.Join(missing, ", ")))
 	}
 
 	if !explained {
@@ -2993,7 +3036,7 @@ func (o *Orchestrator) buildOneFrom(
 		o.event(s, events.Warning, svc.Name+": building with the legacy builder",
 			events.F("service", svc.Name), events.F("builder", "legacy"))
 	}
-	res, err := s.builder.Build(ctx, req)
+	res, err := o.runBuild(ctx, s, req)
 	if err != nil {
 		// The build output is the only thing that explains a failed build, so
 		// it is printed here whether or not verbose was asked for. Withholding
@@ -3016,6 +3059,20 @@ func (o *Orchestrator) buildOneFrom(
 		events.F("seconds", res.Duration.Seconds()))
 
 	return res.ImageRef, res.Cached, nil
+}
+
+// runBuild hands one request to the builder.
+//
+// The indirection is for the one thing about a build that cannot be checked
+// any other way without a daemon: what the request holds by the time it is
+// sent. The build arguments and the generated Dockerfile are assembled over a
+// hundred lines by three functions, and a value dropped anywhere along them
+// produces an image that builds, runs and carries the wrong project's address.
+func (o *Orchestrator) runBuild(ctx context.Context, s *session, req build.Request) (build.Result, error) {
+	if o.buildWith != nil {
+		return o.buildWith(ctx, req)
+	}
+	return s.builder.Build(ctx, req)
 }
 
 // lowerFirst makes a sentence read as a clause after "so".

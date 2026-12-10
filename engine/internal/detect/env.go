@@ -338,7 +338,8 @@ func (a *MigrationAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, erro
 				Extra: map[string]string{"tool": "supabase", "dir": ""}},
 			Finding{Kind: KindDatabase, Subject: "postgres", Value: "supabase",
 				Confidence: High, Evidence: "supabase/config.toml",
-				Detail: "The project is a Supabase project, so its database is Postgres."},
+				Detail: "The project is a Supabase project, so its database is Postgres.",
+				Extra:  map[string]string{"project": supabaseProjectRef(r)}},
 		)
 	}
 
@@ -558,4 +559,68 @@ func (a *ScheduleAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error
 		}
 	}
 	return out, nil
+}
+
+// supabaseProjectRef is the reference of the Supabase project a repository is
+// linked to, or empty when the repository does not say.
+//
+// database.project is required for this provider and af init used to leave it
+// out, so the first af up after an init failed on a key the init had every
+// means to fill. Two files carry it. supabase link writes the reference alone
+// into supabase/.temp/project-ref. supabase/config.toml has a project_id, which
+// is the reference in a project created from the dashboard and a made up name
+// in one created with supabase init, so it is taken only when it has the
+// shape of a reference.
+//
+// The shape is twenty lower case letters and nothing else is accepted, digits
+// included: the value becomes part of a host name the environment is refused
+// or allowed by, and a wrong one is a wrong project. Nothing here reads a key
+// or a token. The same directory holds both, and neither belongs in a
+// manifest.
+func supabaseProjectRef(r *Repo) string {
+	if body, ok := r.ReadString("supabase/.temp/project-ref"); ok {
+		if ref := strings.TrimSpace(body); isSupabaseRef(ref) {
+			return ref
+		}
+	}
+	body, ok := r.ReadString("supabase/config.toml")
+	if !ok {
+		return ""
+	}
+	for _, line := range strings.Split(body, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "[") {
+			// project_id is a top level key. The first table ends the top
+			// level, and a key of the same name under one is something else.
+			return ""
+		}
+		key, value, found := strings.Cut(line, "=")
+		// The whole key, so that project_id_alias or a longer name that
+		// begins the same way is not read as this one.
+		if !found || strings.TrimSpace(key) != "project_id" {
+			continue
+		}
+		if comment := strings.Index(value, "#"); comment >= 0 {
+			value = value[:comment]
+		}
+		if ref := strings.Trim(strings.TrimSpace(value), "\"'"); isSupabaseRef(ref) {
+			return ref
+		}
+		return ""
+	}
+	return ""
+}
+
+// isSupabaseRef reports whether a string has the shape of a Supabase project
+// reference: exactly twenty lower case letters.
+func isSupabaseRef(s string) bool {
+	if len(s) != 20 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < 'a' || s[i] > 'z' {
+			return false
+		}
+	}
+	return true
 }

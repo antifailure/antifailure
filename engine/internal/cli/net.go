@@ -46,6 +46,20 @@ type PolicyJSON struct {
 	Default   string           `json:"default"`
 	AllowIPv6 bool             `json:"allow_ipv6"`
 	Rules     []PolicyRuleJSON `json:"rules"`
+	// Scopes are what confines an environment to its own project of a
+	// platform that keeps every customer under one domain. They outrank the
+	// rules, so a reader of the rules alone would take an allow for the whole
+	// domain at its word. Absent when the manifest implies none.
+	Scopes []PolicyScopeJSON `json:"scopes,omitempty"`
+}
+
+// PolicyScopeJSON is one platform scope.
+type PolicyScopeJSON struct {
+	Platform string   `json:"platform"`
+	Domains  []string `json:"domains"`
+	// Refused are hosts known to be production's.
+	Refused []string `json:"refused,omitempty"`
+	Summary string   `json:"summary"`
 }
 
 // ExplainMatchJSON is one rule that matched, in the order that decides.
@@ -87,7 +101,11 @@ func loadPolicy(env *Env) (*schema.Manifest, *policy.Engine, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	eng, err := policy.New(m.Egress)
+	// The manifest, not its egress section alone. A database on a shared
+	// platform confines the environment to its own project whatever the rules
+	// say, and an engine compiled from the rules would explain an allow for a
+	// request the sidecar refuses.
+	eng, err := policy.NewForManifest(m)
 	if err != nil {
 		// A manifest that validates but will not compile is a bug in the
 		// validator, not in the user's file, so it is reported as one rather
@@ -135,13 +153,19 @@ in the decision, no matter where it sits in the file.`),
 					AllowIPv6: eng.AllowsIPv6(),
 					Rules:     make([]PolicyRuleJSON, 0, len(rules)),
 				}
+				for _, sc := range eng.Scopes() {
+					doc.Scopes = append(doc.Scopes, PolicyScopeJSON{
+						Platform: sc.Platform, Domains: sc.Suffixes, Refused: sc.Origin,
+						Summary: sc.Describe(),
+					})
+				}
 				for _, r := range rules {
 					doc.Rules = append(doc.Rules, PolicyRuleJSON{
 						Host: r.Host, Mode: string(r.Mode), Paths: r.Paths,
 						Methods: r.Methods, RateLimit: r.RateLimit,
 						Credential: r.Credential, Fixtures: r.Fixtures,
 						WebhookPath: r.WebhookPath, Emulator: r.Emulator, Note: r.Note,
-						Caution: manifest.EgressCaution(r.Host, r.Mode),
+						Caution: ruleCaution(eng, r),
 					})
 				}
 				return env.Out.JSON(doc)
@@ -155,6 +179,11 @@ in the decision, no matter where it sits in the file.`),
 				env.Out.Println(env.Out.Wrap(
 					"IPv6 is off, so a host that resolves only to an IPv6 address is refused rather than "+
 						"connected to directly, which is the usual way an egress control is defeated.", 0))
+			}
+			// Before the rules and before the empty case, because it holds
+			// with no rule at all and outranks every rule there is.
+			for _, sc := range eng.Scopes() {
+				env.Out.Println(env.Out.Wrap(sc.Describe(), 0))
 			}
 			env.Out.Println("")
 
@@ -183,7 +212,7 @@ in the decision, no matter where it sits in the file.`),
 				if s := scopeOf(r); s != "" {
 					env.Out.Printf("%s%s\n", strings.Repeat(" ", gutter), env.Out.S(StyleDim, s))
 				}
-				if c := manifest.EgressCaution(r.Host, r.Mode); c != "" {
+				if c := ruleCaution(eng, r); c != "" {
 					env.Out.Printf("%s%s\n", strings.Repeat(" ", gutter),
 						env.Out.S(StyleWarn, env.Out.Wrap(c, gutter)))
 				}
@@ -213,6 +242,17 @@ in the decision, no matter where it sits in the file.`),
 			return nil
 		},
 	}
+}
+
+// ruleCaution is the caution a policy view prints under a rule that lets
+// requests out without naming their host, and nothing for a rule a platform
+// scope confines: that rule reaches the environment's own project and no
+// other, so the sentence about every host under the domain is not true of it.
+func ruleCaution(eng *policy.Engine, r schema.EgressRule) string {
+	if eng.Confines(r.Host) {
+		return ""
+	}
+	return manifest.EgressCaution(r.Host, r.Mode)
 }
 
 // scopeOf describes what narrows a rule beyond its host, as prose.
@@ -321,7 +361,11 @@ matched, so a surprising answer is diagnosable rather than mysterious.`),
 				for i, m := range chain {
 					doc.Matched = append(doc.Matched, ExplainMatchJSON{
 						Host: m.Rule.Host, Mode: string(m.Rule.Mode),
-						Specificity: m.Specificity, Why: m.Why, Winner: i == 0,
+						Specificity: m.Specificity, Why: m.Why,
+						// No rule won when a platform scope decided, and
+						// marking the first as the winner would put an allow
+						// beside a refusal.
+						Winner: i == 0 && !d.ScopeDecided(),
 					})
 				}
 				return env.Out.JSON(doc)
@@ -364,11 +408,22 @@ matched, so a surprising answer is diagnosable rather than mysterious.`),
 				env.Out.Println("")
 			}
 
-			switch len(chain) {
-			case 0:
+			switch {
+			case d.ScopeDecided() && len(chain) > 0:
+				// The rules that matched are still worth seeing, and none of
+				// them decided, so none of them gets the arrow.
+				env.Out.Printf("  %s\n\n", env.Out.Wrap(fmt.Sprintf(
+					"%s matched this request and did not decide it, for the reason above.",
+					plural(len(chain), "rule", "rules")), 2))
+				for _, m := range chain {
+					env.Out.Printf("     %s%s\n", pad(string(m.Rule.Mode), 9),
+						env.Out.S(StyleBold, m.Rule.Host))
+					env.Out.Printf("     %s%s\n", pad("", 9), env.Out.S(StyleDim, m.Why))
+				}
+			case len(chain) == 0:
 				// The reason already says no rule matched. Repeating it here
 				// would be the third sentence in a row saying one thing.
-			case 1:
+			case len(chain) == 1:
 				env.Out.Println("  No other rule matches this request.")
 			default:
 				env.Out.Printf("  %s\n\n", env.Out.Wrap(fmt.Sprintf(

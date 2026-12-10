@@ -108,7 +108,41 @@ type Decision struct {
 	host      string
 	note      string
 	namesHost bool
+	// scoped records that a platform scope decided rather than a rule or the
+	// default, and which way. scope points at the engine's own compiled scope,
+	// which is never written after New returns, so nothing can alias it into a
+	// different answer. overruled is the mode of the rule the scope set aside,
+	// when RuleHost names one.
+	scoped    scopeVerdict
+	scope     *compiledScope
+	overruled schema.Mode
 }
+
+// scopeVerdict is what a platform scope said about a host.
+type scopeVerdict uint8
+
+const (
+	// scopeSilent is a host no scope has anything to say about, which is every
+	// host of a manifest whose database provider is not a shared platform.
+	scopeSilent scopeVerdict = iota
+	// scopeOwn is one of the environment's own hosts.
+	scopeOwn
+	// scopeForeign is some other tenant's host under the platform's domain.
+	scopeForeign
+	// scopeShared is a host the platform serves every tenant from, such as a
+	// connection pooler or the platform's own management API. The name says
+	// nothing about whose project a request is for, so it cannot be anybody's
+	// own.
+	scopeShared
+)
+
+// ScopeDecided reports whether a platform scope decided this request, rather
+// than a rule or the default.
+//
+// A caller that renders the chain of matching rules needs it: when a scope
+// decided, the first rule in the chain did NOT, and marking it as the winner
+// would print an allow beside a refusal.
+func (d Decision) ScopeDecided() bool { return d.scoped != scopeSilent }
 
 // Matched reports whether a rule decided, rather than the default.
 func (d Decision) Matched() bool { return d.RuleHost != "" }
@@ -146,6 +180,9 @@ func (d Decision) Allowed() bool {
 // and most decisions are never printed. A blocked request is printed, and a
 // blocked request is exactly the one somebody needs a sentence for.
 func (d Decision) Reason() string {
+	if d.scoped != scopeSilent {
+		return d.scopeReason()
+	}
 	if d.RuleHost == "" {
 		if d.Mode == schema.ModeBlock {
 			return fmt.Sprintf(
@@ -165,6 +202,65 @@ func (d Decision) Reason() string {
 			" emulator answers it inside the environment, so the application needs no endpoint override."
 	}
 	return base
+}
+
+// scopeReason explains a decision a platform scope made.
+//
+// It says three things a refusal on a shared platform has to say, because each
+// was missing from the failure this exists for: that the host is somebody
+// else's project and which kind, that a rule covering the whole platform does
+// not open it, and the one thing that does.
+func (d Decision) scopeReason() string {
+	platform := d.scope.platform
+	if d.scoped == scopeOwn {
+		return fmt.Sprintf(
+			"%s is this environment's own %s project, which an environment reaches without a rule.",
+			d.host, platform)
+	}
+
+	var b strings.Builder
+	switch {
+	case d.scoped == scopeShared:
+		fmt.Fprintf(&b,
+			"%s is a %s host that every project shares, production's included, so its name "+
+				"cannot say whose project a request is for and it is refused. An environment "+
+				"reaches its own database through the address it was given and needs no rule "+
+				"for this.", d.host, platform)
+	case d.scope.origin[d.host]:
+		fmt.Fprintf(&b,
+			"%s is the %s project this environment was branched from, which is production and "+
+				"not this environment's own, so it is refused.", d.host, platform)
+	case len(d.scope.hosts) == 0:
+		// Asked of a manifest rather than of a running environment. The
+		// environment's own project is created with it, so which host that is
+		// cannot be read from the file.
+		fmt.Fprintf(&b,
+			"%s is a %s project host, and an environment reaches only its own %s project, which "+
+				"is created with the environment and allowed without a rule. From the manifest "+
+				"alone this is some other project, so it is refused.", d.host, platform, platform)
+	default:
+		fmt.Fprintf(&b,
+			"%s is another %s project, not this environment's own, which is %s, so it is refused.",
+			d.host, platform, d.scope.hosts[0])
+	}
+	switch {
+	case d.RuleHost != "" && d.scoped == scopeShared:
+		fmt.Fprintf(&b,
+			" The rule for %s would have decided %s, and a pattern does not open a host every "+
+				"%s project is behind.", d.RuleHost, d.overruled, platform)
+	case d.RuleHost != "":
+		fmt.Fprintf(&b,
+			" The rule for %s would have decided %s, and a rule that covers every %s project "+
+				"does not open one of them.", d.RuleHost, d.overruled, platform)
+	case d.overruled != "" && d.overruled != schema.ModeBlock && d.scoped == scopeShared:
+		fmt.Fprintf(&b, " The default of %s does not open it either.", d.overruled)
+	case d.overruled != "" && d.overruled != schema.ModeBlock:
+		fmt.Fprintf(&b,
+			" The default of %s does not open another %s project either.", d.overruled, platform)
+	}
+	fmt.Fprintf(&b,
+		" Write a rule naming %s exactly if the environment is really meant to reach it.", d.host)
+	return b.String()
 }
 
 // why records which parts of a rule matched a request.
@@ -236,6 +332,202 @@ type Engine struct {
 	rules     []compiled
 	fallback  schema.Mode
 	allowIPv6 bool
+	// scopes confine the environment to its own tenant of a shared platform.
+	// Empty for every manifest whose database is not one, and then Evaluate
+	// does exactly what it did before scopes existed.
+	scopes []compiledScope
+}
+
+// Scope confines an environment to its own tenant of a platform that keeps
+// every customer's project under one domain.
+//
+// It exists because of one failure. With a database on Supabase, each
+// environment is its own Supabase project, and the manifest af init wrote
+// allowed *.supabase.co. That rule reads as "Supabase" and means "every
+// Supabase project there is", production's included, so an environment that
+// was handed production's API address reached production and the policy said
+// allow. A rule cannot express "only my own project", because the project does
+// not exist until the environment does.
+//
+// A scope is therefore not a rule and is applied after the rules, so that
+// nothing in a manifest can outrank it by accident: not a broader wildcard,
+// not a rule for every host, not a default of allow. One thing does outrank
+// it, and it is deliberate: a rule naming the other project's host exactly.
+// Somebody who writes a project's own host into the manifest has said which
+// project they mean, which is the consent a wildcard never carries.
+//
+// The JSON form is the sidecar's configuration. engine/pkg/provider declares
+// HostScope with the same shape, and TestAHostScopeReachesTheSidecarIntact
+// holds the two together.
+type Scope struct {
+	// Platform is the platform's name as a person writes it.
+	Platform string `json:"platform"`
+	// Hosts are the environment's own hosts. Empty means they are not known,
+	// which is the case for a question asked of a manifest with no environment
+	// running, and then every host under Suffixes is refused.
+	Hosts []string `json:"hosts"`
+	// Suffixes are the domains every tenant's host sits under, each with its
+	// leading dot.
+	Suffixes []string `json:"suffixes"`
+	// Shared are domains whose hosts every tenant is served from: a
+	// connection pooler, the platform's management API. No host under one is
+	// ever the environment's own, because the same name carries production's
+	// traffic, so each is refused unless a rule names it exactly. This is the
+	// half the first scope missed: production's pooler is not under the
+	// domain production's project is.
+	Shared []string `json:"shared,omitempty"`
+	// Origin are hosts known to belong to the project environments are
+	// branched from. They are refused like any other tenant's and named for
+	// what they are, because "production" is the word that makes somebody
+	// stop.
+	Origin []string `json:"origin,omitempty"`
+}
+
+// Describe is the scope as one paragraph, for a policy view. The sidecar never
+// calls it.
+//
+// A policy view that lists only the rules is wrong for a manifest with a
+// scope, in the direction that matters: it shows an allow for the platform's
+// whole domain and says nothing about the refusal that outranks it.
+func (s Scope) Describe() string {
+	domains := make([]string, 0, len(s.Suffixes))
+	for _, suffix := range s.Suffixes {
+		domains = append(domains, "*"+suffix)
+	}
+	var b strings.Builder
+	own := "which is created with the environment and needs no rule"
+	if len(s.Hosts) > 0 {
+		own = "which is " + s.Hosts[0]
+	}
+	fmt.Fprintf(&b,
+		"An environment reaches its own %s project, %s, and no other host under %s. "+
+			"No rule for a wider pattern and no default opens another project: only a rule "+
+			"naming that project's host exactly does.",
+		s.Platform, own, strings.Join(domains, " or "))
+	if len(s.Shared) > 0 {
+		shared := make([]string, 0, len(s.Shared))
+		for _, suffix := range s.Shared {
+			shared = append(shared, "*"+suffix)
+		}
+		fmt.Fprintf(&b,
+			" A host under %s is shared by every project, so it is refused unless a rule "+
+				"names it exactly.", strings.Join(shared, " or "))
+	}
+	if len(s.Origin) > 0 {
+		fmt.Fprintf(&b,
+			" %s is the project environments are branched from, which is production, and is "+
+				"refused like any other.", s.Origin[0])
+	}
+	return b.String()
+}
+
+type compiledScope struct {
+	platform string
+	// hosts and origins keep the order they were given in, because the first
+	// of each is the one a sentence names and it should be the project's
+	// main address rather than whichever sorts first.
+	hosts    []string
+	origins  []string
+	own      map[string]bool
+	origin   map[string]bool
+	suffixes []string
+	shared   []string
+}
+
+// platforms are the database providers whose every branch is a project on a
+// domain shared with every other customer.
+//
+// It is here, in the one package the sidecar, af net explain and the MCP
+// server all share, so that a manifest can be asked about a host with no
+// environment running and no provider credential in reach, and so that the
+// provider itself has one place to read its own domains from. The provider
+// cannot own this table: the sidecar image is compiled from a fixed list of
+// files and no provider is on it.
+var platforms = map[schema.DBProvider]struct {
+	name     string
+	suffixes []string
+	shared   []string
+	// hosts are the hosts one project answers on, given its reference.
+	hosts func(ref string) []string
+}{
+	schema.DBSupabase: {
+		name:     "Supabase",
+		suffixes: []string{".supabase.co", ".supabase.in"},
+		// Everything under supabase.com is the platform's own and none of it
+		// is one project's: the connection poolers at
+		// <region>.pooler.supabase.com, where the project is chosen by the
+		// user name inside the connection, and api.supabase.com, where a
+		// token reaches every project its owner can see.
+		shared: []string{".supabase.com"},
+		hosts: func(ref string) []string {
+			return []string{
+				// The REST API, Auth, Storage, Realtime and Edge Functions.
+				ref + ".supabase.co",
+				// The database's direct address.
+				"db." + ref + ".supabase.co",
+				// Storage's own address, which large uploads and the S3
+				// protocol use, and the older address of Edge Functions.
+				ref + ".storage.supabase.co",
+				ref + ".functions.supabase.co",
+			}
+		},
+	},
+}
+
+// PlatformScope is the scope for one project of a database provider's
+// platform: own lists the references of the environment's own projects and
+// origin the reference of the project it was branched from. The second result
+// is false for a provider that is not a shared platform, which is all but one
+// of them.
+func PlatformScope(p schema.DBProvider, own []string, origin string) (Scope, bool) {
+	platform, ok := platforms[p]
+	if !ok {
+		return Scope{}, false
+	}
+	sc := Scope{
+		Platform: platform.name,
+		Suffixes: append([]string(nil), platform.suffixes...),
+		Shared:   append([]string(nil), platform.shared...),
+	}
+	for _, ref := range own {
+		if ref = strings.ToLower(strings.TrimSpace(ref)); ref != "" {
+			sc.Hosts = append(sc.Hosts, platform.hosts(ref)...)
+		}
+	}
+	if origin = strings.ToLower(strings.TrimSpace(origin)); origin != "" {
+		sc.Origin = platform.hosts(origin)
+	}
+	return sc, true
+}
+
+// ManifestScopes are the scopes a manifest implies before any environment
+// exists: the platform's domains, and production's hosts when the manifest
+// names the project. The environment's own hosts are not in it, because the
+// environment's project is created with the environment.
+func ManifestScopes(m *schema.Manifest) []Scope {
+	if m == nil || m.Database == nil {
+		return nil
+	}
+	sc, ok := PlatformScope(m.Database.Provider, nil, m.Database.Project)
+	if !ok {
+		return nil
+	}
+	return []Scope{sc}
+}
+
+// NewForManifest compiles a manifest's egress section together with the scopes
+// its database provider implies.
+//
+// Every surface that answers a question about a manifest uses this rather than
+// New: af net explain, af net policy, the MCP egress tool and the change
+// analysis. New alone answers from the rules, and for a database on a shared
+// platform the rules are not the whole policy, so a surface built on it would
+// print allow for a request the sidecar refuses.
+func NewForManifest(m *schema.Manifest) (*Engine, error) {
+	if m == nil {
+		return New(nil)
+	}
+	return NewScoped(m.Egress, ManifestScopes(m))
 }
 
 type compiled struct {
@@ -280,14 +572,29 @@ type compiled struct {
 // which is the worst possible failure for a security control: it looks like it
 // is working.
 func New(e *schema.Egress) (*Engine, error) {
+	return NewScoped(e, nil)
+}
+
+// NewScoped compiles an egress section together with the platform scopes that
+// confine the environment to its own tenant. The sidecar is built with the
+// scopes the database provider supplied for this environment.
+//
+// A scope that cannot be compiled is refused for the reason a rule is: an
+// engine that dropped it would enforce less than it was asked to and look the
+// same.
+func NewScoped(e *schema.Egress, scopes []Scope) (*Engine, error) {
+	compiledScopes, err := compileScopes(scopes)
+	if err != nil {
+		return nil, err
+	}
 	if e == nil {
-		return &Engine{fallback: schema.ModeBlock}, nil
+		return &Engine{fallback: schema.ModeBlock, scopes: compiledScopes}, nil
 	}
 	fallback := e.Default
 	if fallback == "" {
 		fallback = schema.ModeBlock
 	}
-	eng := &Engine{fallback: fallback, allowIPv6: e.AllowIPv6}
+	eng := &Engine{fallback: fallback, allowIPv6: e.AllowIPv6, scopes: compiledScopes}
 
 	for i, r := range e.Rules {
 		c, err := compile(r, i)
@@ -306,6 +613,150 @@ func New(e *schema.Egress) (*Engine, error) {
 		return eng.rules[a].index < eng.rules[b].index
 	})
 	return eng, nil
+}
+
+func compileScopes(scopes []Scope) ([]compiledScope, error) {
+	var out []compiledScope
+	for i, sc := range scopes {
+		c := compiledScope{
+			platform: strings.TrimSpace(sc.Platform),
+			own:      map[string]bool{},
+			origin:   map[string]bool{},
+		}
+		if c.platform == "" {
+			return nil, fmt.Errorf("policy: host scope %d names no platform", i)
+		}
+		for _, list := range []struct {
+			from []string
+			into *[]string
+		}{{sc.Suffixes, &c.suffixes}, {sc.Shared, &c.shared}} {
+			for _, suffix := range list.from {
+				suffix = strings.ToLower(strings.TrimSpace(suffix))
+				// A suffix is a domain with its leading dot. Without the dot
+				// it would also cover notsupabase.co, and with nothing after
+				// the dot it would cover every host there is.
+				if len(suffix) < 2 || suffix[0] != '.' || strings.ContainsAny(suffix, "*/:@ ") {
+					return nil, fmt.Errorf(
+						"policy: host scope %d for %s: %q is not a domain with a leading dot",
+						i, c.platform, suffix)
+				}
+				*list.into = append(*list.into, suffix)
+			}
+		}
+		if len(c.suffixes) == 0 {
+			return nil, fmt.Errorf("policy: host scope %d for %s names no domain", i, c.platform)
+		}
+		for _, host := range sc.Hosts {
+			host = normalizeHost(host)
+			if host == "" {
+				continue
+			}
+			if !c.own[host] {
+				c.own[host] = true
+				c.hosts = append(c.hosts, host)
+			}
+		}
+		for _, host := range sc.Origin {
+			// A host that is the environment's own is not also production's.
+			// It cannot happen for a branch, and if it ever did, own has to
+			// win: refusing an environment its own database is an outage.
+			if host = normalizeHost(host); host != "" && !c.own[host] && !c.origin[host] {
+				c.origin[host] = true
+				c.origins = append(c.origins, host)
+			}
+		}
+		out = append(out, c)
+	}
+	return out, nil
+}
+
+// normalizeHost is the form a request's host is compared in.
+func normalizeHost(host string) string {
+	return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+}
+
+// scopeFor says what the scopes make of a host.
+//
+// It runs on every request of an environment that has a scope and allocates
+// nothing. The own hosts are looked up before the suffixes, so an own host
+// outside every listed domain is still the environment's own.
+func (e *Engine) scopeFor(host string) (*compiledScope, scopeVerdict) {
+	for i := range e.scopes {
+		sc := &e.scopes[i]
+		if sc.own[host] {
+			return sc, scopeOwn
+		}
+	}
+	for i := range e.scopes {
+		sc := &e.scopes[i]
+		for _, suffix := range sc.suffixes {
+			if len(host) > len(suffix) && strings.HasSuffix(host, suffix) {
+				return sc, scopeForeign
+			}
+		}
+		for _, suffix := range sc.shared {
+			if len(host) > len(suffix) && strings.HasSuffix(host, suffix) {
+				return sc, scopeShared
+			}
+		}
+	}
+	return nil, scopeSilent
+}
+
+// Confined reports whether a host is one a scope has a say about: the
+// environment's own, another tenant's, or one every tenant shares.
+//
+// The sidecar asks before it opens a tunnel it will not read inside. For such
+// a host the name on the tunnel is the whole of what was decided, so the name
+// the client then asks the far end for has to be the same one.
+func (e *Engine) Confined(host string) bool {
+	if len(e.scopes) == 0 {
+		return false
+	}
+	_, verdict := e.scopeFor(normalizeHost(host))
+	return verdict != scopeSilent
+}
+
+// Scopes returns the platform scopes this engine applies, for a policy view.
+func (e *Engine) Scopes() []Scope {
+	out := make([]Scope, 0, len(e.scopes))
+	for _, sc := range e.scopes {
+		out = append(out, Scope{
+			Platform: sc.platform,
+			Hosts:    append([]string(nil), sc.hosts...),
+			Suffixes: append([]string(nil), sc.suffixes...),
+			Shared:   append([]string(nil), sc.shared...),
+			Origin:   append([]string(nil), sc.origins...),
+		})
+	}
+	return out
+}
+
+// Confines reports whether a rule's host pattern is the wildcard for a domain
+// a scope confines the environment within, such as *.supabase.co.
+//
+// A policy view uses it to withhold the caution it prints under a wildcard
+// that lets requests out: under a scope that rule reaches the environment's
+// own project and nothing else, and printing that it reaches every host under
+// the domain would be the view contradicting the engine.
+func (e *Engine) Confines(ruleHost string) bool {
+	host := strings.ToLower(strings.TrimSpace(ruleHost))
+	if !strings.HasPrefix(host, "*.") {
+		return false
+	}
+	for i := range e.scopes {
+		for _, suffix := range e.scopes[i].suffixes {
+			if host[1:] == suffix {
+				return true
+			}
+		}
+		for _, suffix := range e.scopes[i].shared {
+			if host[1:] == suffix {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // ruleHostForMessage is a rule's host with any user information replaced, for
@@ -576,11 +1027,35 @@ func normalize(req Request) (host string, port int, method, path string) {
 func (e *Engine) Evaluate(req Request) Decision {
 	host, port, method, path := normalize(req)
 
+	// Nothing here runs for an engine with no scope, which is every
+	// environment whose database is not on a shared platform.
+	var scope *compiledScope
+	verdict := scopeSilent
+	if len(e.scopes) > 0 {
+		scope, verdict = e.scopeFor(host)
+	}
+
 	for i := range e.rules {
 		c := &e.rules[i]
 		why, ok := c.matches(host, port, method, path)
 		if !ok {
 			continue
+		}
+		// A scope gives way to exactly one kind of rule: one that names this
+		// host and no other. The rules are sorted most specific first and an
+		// exact host outranks every pattern, so if the first rule that matches
+		// is not exact, no exact rule matches at all. Everything else, a
+		// wildcard of any width or the rule for every host, covers this host
+		// only by covering every tenant of the platform, and that is not
+		// somebody choosing this one.
+		if verdict != scopeSilent && c.hostExact == "" {
+			if verdict == scopeOwn {
+				return Decision{Mode: schema.ModeAllow, host: host, scoped: scopeOwn, scope: scope}
+			}
+			return Decision{
+				Mode: schema.ModeBlock, RuleHost: c.rule.Host, host: host,
+				scoped: verdict, scope: scope, overruled: c.rule.Mode,
+			}
 		}
 		return Decision{
 			Mode:        c.rule.Mode,
@@ -594,6 +1069,19 @@ func (e *Engine) Evaluate(req Request) Decision {
 			host:        host,
 			note:        c.rule.Note,
 			namesHost:   c.namesHost,
+		}
+	}
+	switch verdict {
+	case scopeOwn:
+		// No rule is needed for the environment's own project, and a manifest
+		// with no egress section at all still reaches it.
+		return Decision{Mode: schema.ModeAllow, host: host, scoped: scopeOwn, scope: scope}
+	case scopeForeign, scopeShared:
+		// The default does not open another tenant's project either. A
+		// default of allow is the widest wildcard there is.
+		return Decision{
+			Mode: schema.ModeBlock, host: host,
+			scoped: verdict, scope: scope, overruled: e.fallback,
 		}
 	}
 	return Decision{Mode: e.fallback, host: host}

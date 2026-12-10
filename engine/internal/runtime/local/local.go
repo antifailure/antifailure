@@ -245,9 +245,7 @@ func (r *Runtime) Up(ctx context.Context, spec provider.EnvSpec) (provider.Env, 
 	if err := r.startEmulators(ctx, spec.EnvID, spec.Emulators, nets, journal, progress); err != nil {
 		return env, err
 	}
-	proxyIP, err := r.startProxy(ctx, spec.EnvID, spec.Egress, names, spec.Datastores, ca,
-		spec.SandboxCredentials, spec.MockPacks, spec.ModelEnv, spec.Emulators,
-		nets, journal, progress, spec.DatabaseRoutes...)
+	proxyIP, err := r.startProxy(ctx, spec, names, ca, nets, journal, progress)
 	if err != nil {
 		return env, err
 	}

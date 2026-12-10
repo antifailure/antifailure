@@ -144,6 +144,102 @@ type Detail struct {
 	DBPass          secrets.Value `json:"db_pass"`
 }
 
+// APIKey is one entry of a project's API keys, as the Management API lists
+// them.
+//
+// The response is a JSON array at the top level, and of everything in an
+// entry only the name is guaranteed. That shape was read from Supabase's
+// published OpenAPI document and from a real project, not inferred, because
+// the first version of this decoder was written against an invented object
+// with a "keys" member and a fake that served the same invention: every test
+// passed and the first real project would have decoded to nothing.
+//
+// The key is a secrets.Value so that an entry printed by a failing test or an
+// error prints the redaction marker. A service role key is a credential that
+// bypasses row level security.
+type APIKey struct {
+	// Name is "anon" or "service_role" for the two legacy keys. For the newer
+	// kinds it is whatever the project called the key, and "default" for the
+	// pair every project starts with, so the name says nothing about what a
+	// newer key is. Type does.
+	Name string `json:"name"`
+	// Type is "legacy", "publishable" or "secret". It is absent on responses
+	// from before the newer kinds existed, where every key is a legacy one.
+	Type string `json:"type"`
+	// Key is the zero value for a key the project has disabled, which the API
+	// lists with a null where the key would be.
+	Key secrets.Value
+}
+
+// UnmarshalJSON decodes one entry.
+//
+// Written out rather than left to a struct tag on Key, because the secret
+// type keeps whatever bytes it is given: a null would become a four letter
+// key reading "null", which is not empty, would be handed to an application
+// as its service role key, and would fail there instead of here.
+func (k *APIKey) UnmarshalJSON(b []byte) error {
+	var wire struct {
+		Name string  `json:"name"`
+		Type *string `json:"type"`
+		Key  *string `json:"api_key"`
+	}
+	if err := json.Unmarshal(b, &wire); err != nil {
+		return err
+	}
+	*k = APIKey{Name: wire.Name}
+	if wire.Type != nil {
+		k.Type = *wire.Type
+	}
+	if wire.Key != nil {
+		k.Key = secrets.New(*wire.Key)
+	}
+	return nil
+}
+
+// The kinds of API key, as Supabase spells them.
+const (
+	keyTypeLegacy      = "legacy"
+	keyTypePublishable = "publishable"
+	keyTypeSecret      = "secret"
+
+	legacyAnon        = "anon"
+	legacyServiceRole = "service_role"
+)
+
+// APIKeys are a project's keys, sorted into the two things an application
+// uses them as. A field is the zero value when the project has no such key.
+type APIKeys struct {
+	// Anon and ServiceRole are the legacy pair, which are signed tokens.
+	Anon        secrets.Value
+	ServiceRole secrets.Value
+	// Publishable and Secret are the newer pair, which are opaque strings.
+	Publishable secrets.Value
+	Secret      secrets.Value
+}
+
+// public is the key a browser may hold, in the form asked for first.
+func (k APIKeys) public(preferNewer bool) secrets.Value {
+	return firstSet(preferNewer, k.Publishable, k.Anon)
+}
+
+// private is the key that bypasses row level security.
+func (k APIKeys) private(preferNewer bool) secrets.Value {
+	return firstSet(preferNewer, k.Secret, k.ServiceRole)
+}
+
+func firstSet(preferNewer bool, newer, legacy secrets.Value) secrets.Value {
+	if preferNewer {
+		if !newer.IsZero() {
+			return newer
+		}
+		return legacy
+	}
+	if !legacy.IsZero() {
+		return legacy
+	}
+	return newer
+}
+
 // Pooler is one entry of a branch's pooler configuration.
 type Pooler struct {
 	Identifier   string `json:"identifier"`
@@ -486,6 +582,72 @@ func (c *Client) GetDetail(ctx context.Context, id string) (Detail, error) {
 		return Detail{}, err
 	}
 	return out, nil
+}
+
+// GetAPIKeys reads the API keys of one project, by the project's own
+// reference. For a branch that is Detail.Ref and never the branch's id: the
+// keys endpoint is addressed by project, and a branch id there is not found.
+//
+// reveal=true is not optional. Without it Supabase returns a secret key with
+// most of its characters replaced by a mask, which is a string of the right
+// length that authenticates nothing, and an application handed one fails on
+// its first privileged call with an error about a key nobody can see is wrong.
+// So a key that still arrives masked is treated as a key this token may not
+// read, and dropped here, rather than passed on.
+func (c *Client) GetAPIKeys(ctx context.Context, ref string) (APIKeys, error) {
+	var entries []APIKey
+	path := "/projects/" + url.PathEscape(ref) + "/api-keys?reveal=true"
+	if err := c.do(ctx, http.MethodGet, path, nil, &entries); err != nil {
+		return APIKeys{}, err
+	}
+	return sortAPIKeys(entries), nil
+}
+
+// sortAPIKeys files each entry under what it is.
+//
+// By type, because the name of a newer key is the project's to choose. A
+// legacy entry is told apart by name, which for those two is fixed, and an
+// entry with no type at all is a legacy one from before the field existed.
+// Where a project has several keys of one newer kind, the one named default
+// wins and otherwise the first listed, so the choice does not move between
+// two calls.
+func sortAPIKeys(entries []APIKey) APIKeys {
+	var out APIKeys
+	take := func(slot *secrets.Value, e APIKey) {
+		if slot.IsZero() || e.Name == "default" {
+			*slot = e.Key
+		}
+	}
+	for _, e := range entries {
+		if e.Key.IsZero() || masked(e.Key) {
+			continue
+		}
+		switch e.Type {
+		case keyTypePublishable:
+			take(&out.Publishable, e)
+		case keyTypeSecret:
+			take(&out.Secret, e)
+		case keyTypeLegacy, "":
+			switch e.Name {
+			case legacyAnon:
+				out.Anon = e.Key
+			case legacyServiceRole:
+				out.ServiceRole = e.Key
+			}
+		}
+	}
+	return out
+}
+
+// masked reports whether a key came back with characters hidden. A real key of
+// either kind is printable ASCII throughout, and the mask is not.
+func masked(key secrets.Value) bool {
+	for _, r := range key.Reveal() {
+		if r < 0x21 || r > 0x7e {
+			return true
+		}
+	}
+	return false
 }
 
 // Rename gives a branch a new name, which is how a candidate becomes a golden.

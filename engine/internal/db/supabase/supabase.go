@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"sort"
 	"strconv"
@@ -16,8 +17,10 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/clock"
 	"github.com/antifailure/antifailure/engine/internal/db/pgcopy"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/policy"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
+	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
 // Branch name prefixes.
@@ -661,6 +664,195 @@ func (p *Provider) Health(ctx context.Context, b provider.Branch) (provider.Heal
 		return provider.Health{Reachable: false, Detail: err.Error()}, nil
 	}
 	return provider.Health{Reachable: true, Latency: p.clock.Now().Sub(start)}, nil
+}
+
+// The variables a Supabase application reads, by what each one holds.
+//
+// Every framework has its own prefix for a variable the browser may see, and
+// Supabase has renamed its keys once, so one value goes by many names. The
+// lists are the names Supabase's own quickstarts and templates use. A name
+// missing from them is a name an environment keeps production's value under,
+// so a new convention belongs here the day it appears.
+var (
+	urlVars = []string{
+		"SUPABASE_URL",
+		"NEXT_PUBLIC_SUPABASE_URL",
+		"VITE_SUPABASE_URL",
+		"PUBLIC_SUPABASE_URL",
+		"EXPO_PUBLIC_SUPABASE_URL",
+	}
+	// anonVars are named for the legacy key and publishableVars for the newer
+	// one. Both hold the key a browser may carry, and either kind of key works
+	// under either name, so each list takes its own kind first and the other
+	// when the project has only that.
+	anonVars = []string{
+		"SUPABASE_ANON_KEY",
+		"NEXT_PUBLIC_SUPABASE_ANON_KEY",
+		"VITE_SUPABASE_ANON_KEY",
+		"PUBLIC_SUPABASE_ANON_KEY",
+		"EXPO_PUBLIC_SUPABASE_ANON_KEY",
+	}
+	publishableVars = []string{
+		"SUPABASE_PUBLISHABLE_KEY",
+		"NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY",
+		"NEXT_PUBLIC_SUPABASE_PUBLISHABLE_DEFAULT_KEY",
+	}
+	// The same split for the key that bypasses row level security.
+	serviceRoleVars = []string{
+		"SUPABASE_SERVICE_ROLE_KEY",
+		"SUPABASE_SERVICE_KEY",
+	}
+	secretVars = []string{
+		"SUPABASE_SECRET_KEY",
+	}
+	// The names the Supabase and Vercel integrations, Prisma and the Supabase
+	// CLI give a connection string. An application that reads one of these
+	// instead of the variable the manifest names would otherwise connect with
+	// production's, through a pooler host production and every branch share,
+	// where no host rule can tell the two apart.
+	pooledURLVars = []string{"POSTGRES_URL", "POSTGRES_PRISMA_URL"}
+	directURLVars = []string{"POSTGRES_URL_NON_POOLING", "SUPABASE_DB_URL", "DIRECT_URL"}
+	// Names with no value an environment can be given. The parts of a
+	// connection string are no use without the port a contained service
+	// connects on, which has no conventional name, and a branch project's JWT
+	// secret is not something the Management API hands out. Each is removed,
+	// because what it holds is production's.
+	removedVars = []string{
+		"POSTGRES_HOST", "POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DATABASE",
+		"SUPABASE_JWT_SECRET",
+	}
+)
+
+// ServiceEnv says what an application needs to reach this branch's own
+// project, and which names it must not keep.
+//
+// A branch is a whole Supabase project: its own API address, its own keys, its
+// own Auth users and Storage buckets. Until this existed the engine told an
+// environment only the branch's connection string, so the address and keys an
+// application read came from the secret chain, which holds production's. A
+// supabase-js application in an environment then signed users in against
+// production, uploaded to production's buckets and ran its REST calls there,
+// while its DATABASE_URL pointed at the branch and every report said the
+// environment was isolated.
+//
+// Every name on the lists above is accounted for in the result, one way or
+// the other: set to this branch's value, or listed to be removed because this
+// branch has no such key. None is left alone, because what a name is left
+// holding is production's value.
+func (p *Provider) ServiceEnv(ctx context.Context, b provider.Branch) (provider.ServiceEnv, error) {
+	detail, err := p.client.GetDetail(ctx, b.ProviderRef)
+	if err != nil {
+		return provider.ServiceEnv{}, err
+	}
+	// Checked before it is put into a host name and an address. Everything
+	// below is built from this one string, and a reference that is not a
+	// reference would produce an allowed host that is somebody's guess.
+	if !validRef(detail.Ref) {
+		return provider.ServiceEnv{}, fmt.Errorf(
+			"db.supabase: branch %s reports no project reference of its own, so there is no "+
+				"address to give the application and nothing to confine it to", b.ProviderRef)
+	}
+	if detail.Ref == p.client.ProjectRef {
+		// The row Supabase keeps for the default branch points at the parent.
+		// An environment is never that branch, and handing out its keys would
+		// be handing out production's with this provider's name on them.
+		return provider.ServiceEnv{}, fmt.Errorf(
+			"db.supabase: branch %s resolves to the project environments are branched from, "+
+				"which is production, and its keys are not handed to an environment", b.ProviderRef)
+	}
+
+	// The keys are read for the branch's own project reference. The branch id
+	// names the branch among the parent's branches and is not a project.
+	keys, err := p.client.GetAPIKeys(ctx, detail.Ref)
+	if err != nil {
+		if NotFound(err) || forbidden(err) {
+			return provider.ServiceEnv{}, fmt.Errorf(
+				"db.supabase: the access token cannot read the API keys of branch project %s, "+
+					"so the application cannot be given its own and is not given production's "+
+					"instead; use a token that can read the project's API keys: %w",
+				detail.Ref, err)
+		}
+		return provider.ServiceEnv{}, err
+	}
+	if keys.public(false).IsZero() && keys.private(false).IsZero() {
+		return provider.ServiceEnv{}, fmt.Errorf(
+			"db.supabase: branch project %s lists no usable API key, so the application has "+
+				"nothing to reach its own project with and is not given production's instead",
+			detail.Ref)
+	}
+
+	apiURL := secrets.New("https://" + detail.Ref + ".supabase.co")
+	env := provider.ServiceEnv{Vars: map[string]secrets.Value{}}
+	place := func(names []string, value secrets.Value) {
+		for _, name := range names {
+			if value.IsZero() {
+				env.Unset = append(env.Unset, name)
+				continue
+			}
+			env.Vars[name] = value
+		}
+	}
+	place(urlVars, apiURL)
+	place(anonVars, keys.public(false))
+	place(publishableVars, keys.public(true))
+	place(serviceRoleVars, keys.private(false))
+	place(secretVars, keys.private(true))
+	env.Unset = append(env.Unset, removedVars...)
+	env.PooledURL = append([]string(nil), pooledURLVars...)
+	env.DirectURL = append([]string(nil), directURLVars...)
+
+	// What a browser bundle may carry: the address and the public key, under
+	// the prefixed names a framework inlines at build time. Never the key that
+	// bypasses row level security, under any name.
+	for _, name := range append(append(append([]string(nil), urlVars...), anonVars...), publishableVars...) {
+		if _, set := env.Vars[name]; set && publicName(name) {
+			env.Public = append(env.Public, name)
+		}
+	}
+
+	scope, ok := policy.PlatformScope(schema.DBSupabase, []string{detail.Ref}, p.client.ProjectRef)
+	if !ok {
+		return provider.ServiceEnv{}, errors.New(
+			"db.supabase: the egress engine has no scope for Supabase, so the environment " +
+				"cannot be confined to its own project")
+	}
+	env.Scope = &provider.HostScope{
+		Platform: scope.Platform, Hosts: scope.Hosts, Suffixes: scope.Suffixes,
+		Shared: scope.Shared, Origin: scope.Origin,
+	}
+	return env, nil
+}
+
+// publicName reports whether a framework compiles a variable into the bundle
+// it sends to a browser.
+func publicName(name string) bool {
+	for _, prefix := range []string{"NEXT_PUBLIC_", "VITE_", "PUBLIC_", "EXPO_PUBLIC_"} {
+		if strings.HasPrefix(name, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// validRef reports whether a string is a Supabase project reference, which is
+// twenty lower case letters.
+func validRef(ref string) bool {
+	if len(ref) != 20 {
+		return false
+	}
+	for i := 0; i < len(ref); i++ {
+		if ref[i] < 'a' || ref[i] > 'z' {
+			return false
+		}
+	}
+	return true
+}
+
+// forbidden reports whether Supabase refused an action the token is not
+// allowed, as distinct from refusing the token.
+func forbidden(err error) bool {
+	var api *APIError
+	return errors.As(err, &api) && api.Status == http.StatusForbidden
 }
 
 // ---------------------------------------------------------------------------

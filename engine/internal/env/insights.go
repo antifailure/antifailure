@@ -338,7 +338,17 @@ func (o *Orchestrator) applierFor(
 	// The environment is already up, so this is a cache lookup rather than a
 	// build: the image reference is derived from the build context's digest,
 	// so the same tree produces the same tag.
-	image, _, err := o.buildOne(ctx, s, svc, ig)
+	//
+	// Built with no platform environment, on purpose. This image exists to run
+	// the migrate command, and a browser bundle inside it is never served, so
+	// there is nothing in it for a branch's public address to be right about.
+	// For a service whose build reads none of those variables this is the very
+	// image af up made. For one that does it is one image shared by every
+	// rehearsal, where passing the rehearsal branch's values would compile the
+	// whole application again for a branch that lives a few minutes. What the
+	// migration tool is GIVEN when it runs is another matter and is the
+	// branch's own, below.
+	image, _, err := o.buildOne(ctx, s, svc, ig, nil)
 	if err != nil {
 		return nil, "", err
 	}
@@ -353,8 +363,21 @@ func (o *Orchestrator) applierFor(
 	if err != nil {
 		return nil, "", err
 	}
+	platform, err := platformEnvFor(ctx, s.dbProv, branch)
+	if err != nil {
+		return nil, "", err
+	}
 	env := serviceEnv(svc)
 	resolveInto(svc.Name, env, resolved)
+	// The migration tool boots the application, and an application that boots
+	// with production's keys can write to production while it migrates a
+	// rehearsal branch. The same override af up applies, for the same branch.
+	env = applyPlatformEnv(env, platform)
+	if platform != nil {
+		for _, value := range platform.Vars {
+			o.opts.Redactor.Register(value.Reveal())
+		}
+	}
 
 	applier := &insights.ContainerApplier{
 		Image:    image,

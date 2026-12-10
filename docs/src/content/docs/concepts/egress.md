@@ -134,6 +134,34 @@ is one. A wildcard over one reaches every customer's names and not only yours,
 and the caution says that instead. Which suffixes those are comes from the
 public suffix list compiled into the engine, so asking opens no connection.
 
+### When the database is the platform
+
+That caution was not enough for one case, and the case is worth knowing. With
+`database.provider: supabase`, every environment is its own Supabase project,
+and `af init` used to write `*.supabase.co` in `allow` for it. The rule read as
+"Supabase" and meant every Supabase project, so an environment that had been
+handed production's API address reached production, and the policy said allow.
+
+No rule can say "only this environment's project", because the project is
+created with the environment. So the database provider tells the sidecar which
+hosts are the environment's own, and the sidecar applies that after the rules
+rather than as one of them:
+
+- the environment's own project is allowed, with no rule;
+- every other host under `supabase.co` and `supabase.in` is refused, whatever
+  rule or default would have let it out, and so is every host under
+  `supabase.com`, where the pooler hosts every project shares live;
+- a rule naming another project's host exactly is honoured, because an exact
+  host is a choice and a wildcard is not.
+
+`af net explain`, `af net policy` and the MCP probe apply the same thing, so
+they do not print allow for a request the sidecar refuses. The refusal names
+the rule it set aside. `af init` writes no Supabase rule for such a project.
+When Supabase is only a service the application calls and the database is
+somewhere else, none of this applies and the rule is written with its caution
+as before. [The Supabase provider](/docs/providers/supabase#what-it-may-reach)
+has the detail.
+
 A star where the owner's name goes is refused outside `block`. `*.com`,
 `*.co.uk` and `hooks.*.com` hold still only a suffix nobody owns, so they reach
 names registered by anybody. That is the reach a bare `*` has, arrived at one
