@@ -758,7 +758,7 @@ says so.
 - `cookie` 0.7.2, MIT
 - `cookie-signature` 1.2.2, MIT
 - `cors` 2.8.6, MIT
-- `cross-spawn` 7.0.6, MIT
+- `cross-spawn` 7.1.2, MIT
 - `debug` 4.4.3, MIT
 - `depd` 2.0.0, MIT
 - `drizzle-orm` 0.45.4, Apache-2.0 (declared, no licence file shipped)
