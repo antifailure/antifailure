@@ -218,9 +218,10 @@ func (p *checkParser) expectPunct(text string) bool {
 		return false
 	}
 	p.consume()
-	if text == "(" {
+	switch text {
+	case "(":
 		p.parenDepth++
-	} else if text == ")" {
+	case ")":
 		p.parenDepth--
 		if p.parenDepth < 0 {
 			// More closing than opening
@@ -277,13 +278,14 @@ func (p *checkParser) parseLHS() (string, bool) {
 
 	var colName string
 	tok := p.peek()
-	if tok.kind == tokenWord {
+	switch tok.kind {
+	case tokenWord:
 		colName = tok.text
 		p.consume()
-	} else if tok.kind == tokenQuotedIdent {
+	case tokenQuotedIdent:
 		colName = tok.text
 		p.consume()
-	} else {
+	default:
 		return "", false
 	}
 
@@ -302,16 +304,15 @@ func (p *checkParser) parseLHS() (string, bool) {
 // parseLIT parses a literal: string literal or number optionally preceded by - punct, optionally followed by :: TYPE.
 func (p *checkParser) parseLIT() bool {
 	// Optional leading minus
-	if p.expectPunct("-") {
-		// minus consumed, continue to literal
-	}
+	p.expectPunct("-") // optional minus consumed if present
 
 	tok := p.peek()
-	if tok.kind == tokenString {
+	switch tok.kind {
+	case tokenString:
 		p.consume()
-	} else if tok.kind == tokenNumber {
+	case tokenNumber:
 		p.consume()
-	} else {
+	default:
 		return false
 	}
 
