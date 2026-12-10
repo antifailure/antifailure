@@ -236,17 +236,40 @@ will branch, and a candidate more than two hours old is swept on the next
 refresh.
 
 Everything else in the project is left alone, including branches somebody made
-by hand. One of those deserves naming: **the first branch ever created on a
-project also registers a row for production itself**, called `main`, with
-`is_default` set. It appears in every branch listing from then on. This provider
-never treats a default branch as its own, whatever it is called.
+by hand. One of those deserves naming: **the first branch request a project
+ever receives registers a row for production itself**, with `is_default` set
+and a `project_ref` equal to the project's own. It appears in every branch
+listing from then on.
+
+That row is not always called `main`. On a project that had never had a
+branch, Supabase answered the first create with that default row, carrying the
+name that was asked for, such as `af-cand-<version>`, and created no preview
+branch at all. A row that is the default branch, or whose `project_ref` is the
+configured project, is production, whatever it is called. The provider never
+uses one as a candidate, a golden or an environment, never connects to it, and
+never renames, fills, masks, sweeps or deletes it. Two errors say so:
+
+- `AF-DB-047`: a create was answered with the default branch. Nothing was
+  connected to, written or deleted. Run the command again. The provider does
+  not send a second create by itself, because Supabase's published Management
+  API description does not say that the next request makes the preview branch,
+  and a guess is not something to make against a production project.
+- `AF-DB-048`: something asked the provider to read, rename or delete a branch
+  that turned out to be the default one, for example an environment record
+  written before this check existed. The request is refused before anything
+  is sent.
+
+After `AF-DB-047` the default branch keeps the name the create asked for. That
+is harmless, and you can rename it back to `main` on the Branches page of the
+Supabase dashboard.
 
 Branches are created persistent. An ephemeral Supabase branch is paused after
 inactivity and deleted when its pull request closes, and an environment has
 neither a pull request nor a tolerance for its database quietly stopping.
 
 The consequence is that deleting one takes two calls: Supabase refuses to delete
-a persistent branch, so the provider clears persistence and then deletes. If you
+a persistent branch, so the provider clears persistence and then deletes. Before
+either, it reads the branch, to be sure it is not the default one. If you
 are cleaning up by hand, that is the order.
 
 ## What a branch is filled with

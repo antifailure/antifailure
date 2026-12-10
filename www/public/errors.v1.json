@@ -905,6 +905,28 @@
       "planned": false
     },
     {
+      "code": "AF-DB-047",
+      "area": "DB",
+      "areaName": "Database",
+      "message": "Supabase answered the request to create branch {name} with the default branch of project {project}, which is production itself, and created no preview branch.",
+      "resolution": "Run the command again, because a project's first branch request can register production as its default branch instead of creating one; nothing was connected to, written or deleted, and the default branch now carrying the name {name} can be renamed back in the Supabase dashboard under Branches.",
+      "docs": "https://antifailure.dev/docs/providers/supabase",
+      "retryable": false,
+      "exitCode": 5,
+      "planned": false
+    },
+    {
+      "code": "AF-DB-048",
+      "area": "DB",
+      "areaName": "Database",
+      "message": "The Supabase branch {branch} is the default branch of project {project}, which is production itself, so the request to {action} it was refused and nothing was sent.",
+      "resolution": "Check which branch this environment or golden records with 'af env list' and the Branches page of the Supabase dashboard; a default branch that carries an af- name can be renamed back there and is never changed by Antifailure.",
+      "docs": "https://antifailure.dev/docs/providers/supabase",
+      "retryable": false,
+      "exitCode": 6,
+      "planned": false
+    },
+    {
       "code": "AF-DET-001",
       "area": "DET",
       "areaName": "Detection",

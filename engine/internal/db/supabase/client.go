@@ -40,6 +40,7 @@ import (
 	"strings"
 	"time"
 
+	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
 	"github.com/antifailure/antifailure/engine/pkg/airgap"
 )
@@ -117,8 +118,13 @@ type Branch struct {
 // The first branch anybody ever creates on a project also registers a `main`
 // row whose project_ref is the PRODUCTION project, and it appears in every
 // listing from then on. A sweep that iterates branches and deletes would delete
-// production's row. This is the function that stops that, so it is deliberately
-// the only place either rule is written.
+// production's row.
+//
+// This is half of the rule and is not enough by itself. It knows a row only by
+// its flag and its name, and the row for production can carry one of our names:
+// Supabase answered a project's first create with the default branch, renamed
+// to what was asked for. Client.owns adds the half that needs the configured
+// project, and it is what the provider filters every listing with.
 func (b Branch) IsOurs() bool {
 	if b.IsDefault {
 		return false
@@ -126,6 +132,43 @@ func (b Branch) IsOurs() bool {
 	return strings.HasPrefix(b.Name, PrefixGolden) ||
 		strings.HasPrefix(b.Name, PrefixCandidate) ||
 		strings.HasPrefix(b.Name, PrefixEnv)
+}
+
+// isParent reports whether a listing row is the project environments are
+// branched from, which is production.
+//
+// Either sign is enough. The default flag is what Supabase calls the row, and
+// the project reference is what the row is: a preview branch is a project of
+// its own, so a row that names the configured project is not one. Both were
+// set on the row a real project returned, and neither is documented as the
+// definition, so neither is trusted to be the only one that ever is.
+func (c *Client) isParent(b Branch) bool {
+	return b.IsDefault || (b.ProjectRef != "" && b.ProjectRef == c.ProjectRef)
+}
+
+// owns reports whether a branch is one this provider created: it carries one
+// of the prefixes and it is not the parent, whatever it is called.
+func (c *Client) owns(b Branch) bool {
+	return b.IsOurs() && !c.isParent(b)
+}
+
+// ownBranches lists the branches this provider created and nothing else.
+//
+// Everything the provider does to a branch it found in a listing starts here,
+// so a row that is production cannot be selected as a golden, an environment
+// or a candidate, counted, swept or reported, by any caller.
+func (c *Client) ownBranches(ctx context.Context) ([]Branch, error) {
+	branches, err := c.ListBranches(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Branch, 0, len(branches))
+	for _, b := range branches {
+		if c.owns(b) {
+			out = append(out, b)
+		}
+	}
+	return out, nil
 }
 
 // Detail is a branch's own project reference and its credentials.
@@ -562,6 +605,23 @@ func (c *Client) CreateBranch(ctx context.Context, req CreateBranchRequest) (Bra
 	if err := c.do(ctx, http.MethodPost, "/projects/"+c.ProjectRef+"/branches", body, &out); err != nil {
 		return Branch{}, err
 	}
+	// A 201 is not proof that a branch was made. On a project that had never
+	// had a branch, Supabase answered this request with the project's own
+	// default branch, is_default set and project_ref the parent's, carrying
+	// the name that was asked for, and created no preview project. The caller
+	// took the row as its golden candidate, dialed production's database, and
+	// sent a delete for the row when that failed.
+	//
+	// Refused rather than retried. The published description of this endpoint
+	// (api.supabase.com/api/v1-json, read 2026-12-10) says only "Creates a
+	// database branch from the specified project" and that 201 carries a
+	// branch. It says nothing about a first call answering with the default
+	// branch, or about the next call making the preview branch, so a second
+	// POST from here would be a guess made against somebody's production
+	// project. The operator is told to run the command again instead.
+	if c.isParent(out) {
+		return Branch{}, aferrors.Coded(aferrors.AFDB047, "name", req.Name, "project", c.ProjectRef)
+	}
 	return out, nil
 }
 
@@ -575,13 +635,37 @@ func (c *Client) ListBranches(ctx context.Context) ([]Branch, error) {
 	return out, nil
 }
 
-// GetDetail reads a branch's own project reference, status and credentials.
-func (c *Client) GetDetail(ctx context.Context, id string) (Detail, error) {
+// rawDetail reads a branch's detail and hands it back whatever it is. Only
+// the two guards call it, because they are the ones deciding what it is.
+func (c *Client) rawDetail(ctx context.Context, id string) (Detail, error) {
 	var out Detail
 	if err := c.do(ctx, http.MethodGet, "/branches/"+url.PathEscape(id), nil, &out); err != nil {
 		return Detail{}, err
 	}
 	return out, nil
+}
+
+// GetDetail reads a branch's own project reference, status and credentials.
+//
+// It refuses a detail whose reference is the configured project. That detail
+// is production's: its host is production's database. Every path that turns a
+// branch into something to connect to reads the host and password here, the
+// wait for a new branch, the connection string, the fill, the health check,
+// so refusing here is what keeps any of them from holding production's.
+func (c *Client) GetDetail(ctx context.Context, id string) (Detail, error) {
+	// The path takes a project reference where a branch id goes, and the
+	// configured one names production directly, so it is refused unsent.
+	if id == c.ProjectRef {
+		return Detail{}, aferrors.Coded(aferrors.AFDB048, "branch", id, "project", c.ProjectRef, "action", "read the connection details of")
+	}
+	detail, err := c.rawDetail(ctx, id)
+	if err != nil {
+		return Detail{}, err
+	}
+	if detail.Ref != "" && detail.Ref == c.ProjectRef {
+		return Detail{}, aferrors.Coded(aferrors.AFDB048, "branch", id, "project", c.ProjectRef, "action", "read the connection details of")
+	}
+	return detail, nil
 }
 
 // GetAPIKeys reads the API keys of one project, by the project's own
@@ -650,16 +734,75 @@ func masked(key secrets.Value) bool {
 	return false
 }
 
+// refuseParent says whether a write addressed by branch id would land on the
+// project environments are branched from, and it is asked before every one.
+//
+// A branch id proves nothing about what it names. An id arrives from a create
+// response, from a listing, or from a journal written by an earlier run, and
+// the one that mattered arrived from a create: Supabase answered with the
+// default branch, and the cleanup sent DELETE and the PATCH that clears
+// persistence at production's own row. So a write does not rely on where its
+// id came from. It reads what the id names, and sends nothing when that is
+// production or when it cannot tell.
+func (c *Client) refuseParent(ctx context.Context, id, action string) error {
+	// A project reference is accepted where a branch id goes.
+	if id == c.ProjectRef {
+		return aferrors.Coded(aferrors.AFDB048, "branch", id, "project", c.ProjectRef, "action", action)
+	}
+	detail, err := c.rawDetail(ctx, id)
+	if err == nil {
+		if detail.Ref != "" && detail.Ref == c.ProjectRef {
+			return aferrors.Coded(aferrors.AFDB048, "branch", id, "project", c.ProjectRef, "action", action)
+		}
+		return nil
+	}
+	// Not found is not an answer to this question. A branch created seconds
+	// ago can answer 404 on its detail while the listing already has it, and
+	// the row in the incident was seconds old. The listing carries both signs,
+	// so it decides. A branch in neither place is gone, and the delete that
+	// follows is the ordinary delete of something already gone.
+	if NotFound(err) {
+		branches, lerr := c.ListBranches(ctx)
+		if lerr != nil {
+			return lerr
+		}
+		for _, b := range branches {
+			if b.ID == id && c.isParent(b) {
+				return aferrors.Coded(aferrors.AFDB048, "branch", id, "project", c.ProjectRef, "action", action)
+			}
+		}
+		return nil
+	}
+	// Anything else leaves the question open, and an open question is not
+	// permission to delete.
+	return err
+}
+
 // Rename gives a branch a new name, which is how a candidate becomes a golden.
+// The default branch is refused: renaming it to a golden's name would publish
+// production as a masked, verified copy of itself.
 func (c *Client) Rename(ctx context.Context, id, name string) error {
+	if err := c.refuseParent(ctx, id, "rename"); err != nil {
+		return err
+	}
 	body := map[string]string{"branch_name": name}
 	return c.do(ctx, http.MethodPatch, "/branches/"+url.PathEscape(id), body, nil)
 }
 
-// SetPersistent marks a branch persistent or ephemeral.
-func (c *Client) SetPersistent(ctx context.Context, id string, persistent bool) error {
+// setPersistent is the PATCH alone. DeleteBranch has already asked what the
+// id names by the time it clears persistence, and does not ask twice.
+func (c *Client) setPersistent(ctx context.Context, id string, persistent bool) error {
 	body := map[string]bool{"persistent": persistent}
 	return c.do(ctx, http.MethodPatch, "/branches/"+url.PathEscape(id), body, nil)
+}
+
+// SetPersistent marks a branch persistent or ephemeral. The default branch is
+// refused, because clearing persistence is the first half of deleting it.
+func (c *Client) SetPersistent(ctx context.Context, id string, persistent bool) error {
+	if err := c.refuseParent(ctx, id, "change the persistence of"); err != nil {
+		return err
+	}
+	return c.setPersistent(ctx, id, persistent)
 }
 
 // DeleteBranch removes a branch. Deleting one that is already gone succeeds.
@@ -670,7 +813,15 @@ func (c *Client) SetPersistent(ctx context.Context, id string, persistent bool) 
 // back: sending it unconditionally would be one wasted round trip on every
 // teardown, and reading every 422 as this one would turn a different refusal
 // into a silent no-op.
+//
+// Before either, one read of what the id names. The project's own default
+// branch is refused and neither call is sent, which costs every delete a
+// request and is the difference between a failed refresh and a delete
+// addressed to production.
 func (c *Client) DeleteBranch(ctx context.Context, id string) error {
+	if err := c.refuseParent(ctx, id, "delete"); err != nil {
+		return err
+	}
 	err := c.do(ctx, http.MethodDelete, "/branches/"+url.PathEscape(id), nil, nil)
 	if err == nil || NotFound(err) {
 		return nil
@@ -678,7 +829,7 @@ func (c *Client) DeleteBranch(ctx context.Context, id string) error {
 	if !persistentRefusal(err) {
 		return err
 	}
-	if clearErr := c.SetPersistent(ctx, id, false); clearErr != nil {
+	if clearErr := c.setPersistent(ctx, id, false); clearErr != nil {
 		if NotFound(clearErr) {
 			return nil
 		}
@@ -704,10 +855,13 @@ func (c *Client) DeleteBranch(ctx context.Context, id string) error {
 // Bounded tightly and separately from PollTimeout, because this is a cache
 // catching up rather than a project being provisioned. If it has not happened
 // in a minute, something else is wrong and waiting five more will not fix it.
+//
+// Only a branch of ours counts. The default branch can carry any name, and
+// one carrying the awaited name is not a golden that has been published.
 func (c *Client) WaitNamed(ctx context.Context, name string) error {
 	deadline := time.Now().Add(c.visibleTimeout())
 	for {
-		branches, err := c.ListBranches(ctx)
+		branches, err := c.ownBranches(ctx)
 		if err != nil {
 			return err
 		}

@@ -1026,6 +1026,30 @@ The MySQL at {host} did not complete a verified TLS connection, which a source o
 | Retryable | No. Retrying the same operation unchanged will fail the same way. |
 | More | [providers/datastores](/docs/providers/datastores) |
 
+### AF-DB-047
+
+Supabase answered the request to create branch {name} with the default branch of project {project}, which is production itself, and created no preview branch.
+
+**What to do.** Run the command again, because a project's first branch request can register production as its default branch instead of creating one; nothing was connected to, written or deleted, and the default branch now carrying the name {name} can be renamed back in the Supabase dashboard under Branches.
+
+| | |
+| --- | --- |
+| Exit code | `5` |
+| Retryable | No. Retrying the same operation unchanged will fail the same way. |
+| More | [providers/supabase](/docs/providers/supabase) |
+
+### AF-DB-048
+
+The Supabase branch {branch} is the default branch of project {project}, which is production itself, so the request to {action} it was refused and nothing was sent.
+
+**What to do.** Check which branch this environment or golden records with 'af env list' and the Branches page of the Supabase dashboard; a default branch that carries an af- name can be renamed back there and is never changed by Antifailure.
+
+| | |
+| --- | --- |
+| Exit code | `6` |
+| Retryable | No. Retrying the same operation unchanged will fail the same way. |
+| More | [providers/supabase](/docs/providers/supabase) |
+
 ## Detection
 
 ### AF-DET-001
