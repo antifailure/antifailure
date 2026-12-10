@@ -9656,23 +9656,25 @@ and a ` + "`" + `node_modules` + "`" + ` copied from a Mac afterwards would repl
 still wins. A Dockerfile you wrote keeps Docker's behaviour, where only your
 ` + "`" + `.dockerignore` + "`" + ` decides.
 
-It never holds a dotenv file either: ` + "`" + `.env` + "`" + ` and every ` + "`" + `.env.*` + "`" + `, such as
-` + "`" + `.env.local` + "`" + ` and ` + "`" + `.env.production` + "`" + `, in any directory. On a developer's machine
-those files hold production's values, a generated Dockerfile copies the whole
-context into the image, and a framework such as Next.js reads ` + "`" + `.env.local` + "`" + `
-when it builds and again when it starts. Without this, a repository with no
+It never holds a dotenv file either: ` + "`" + `.env` + "`" + ` and every file whose name begins
+with ` + "`" + `.env.` + "`" + `, such as ` + "`" + `.env.production` + "`" + ` or the local override beside it, in
+any directory. On a developer's machine those files hold production's values,
+a generated Dockerfile copies the whole context into the image, and a
+framework such as Next.js reads its local override when it builds and again
+when it starts. Without this, a repository with no
 ` + "`" + `.dockerignore` + "`" + ` put production secrets into every image and into the running
 service, under any name the manifest did not set. Templates are kept, because
 they hold names and no values: a file ending in ` + "`" + `.example` + "`" + `, ` + "`" + `.sample` + "`" + `,
-` + "`" + `.template` + "`" + ` or ` + "`" + `.defaults` + "`" + `, such as ` + "`" + `.env.example` + "`" + ` or ` + "`" + `.env.local.example` + "`" + `.
+` + "`" + `.template` + "`" + ` or ` + "`" + `.defaults` + "`" + `, such as ` + "`" + `.env.example` + "`" + ` or
+` + "`" + `.env.production.example` + "`" + `.
 
 A value the service needs is named in the service's ` + "`" + `env` + "`" + ` in the manifest and
 looked up the way [Secrets](/docs/guides/secrets) describes, which still reads
 the ` + "`" + `.env` + "`" + ` on your machine: leaving the file out of the image does not stop
 Antifailure reading it. The names in a dotenv file are still read, without
 their values, to decide which public variables the build is given: with a
-Supabase database, a name such as ` + "`" + `NEXT_PUBLIC_SUPABASE_URL` + "`" + ` set in
-` + "`" + `.env.local` + "`" + ` is passed to the build with the environment's own value. If a
+Supabase database, a name such as ` + "`" + `NEXT_PUBLIC_SUPABASE_URL` + "`" + ` set in one of
+them is passed to the build with the environment's own value. If a
 dotenv file holds only public defaults and the build needs the file itself,
 re-include it in ` + "`" + `.dockerignore` + "`" + `, for example ` + "`" + `!.env.production` + "`" + `.
 
