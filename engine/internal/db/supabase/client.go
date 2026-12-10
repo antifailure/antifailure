@@ -856,7 +856,8 @@ func (c *Client) DeleteBranch(ctx context.Context, id string) error {
 	// so asking first avoids a wasted DELETE that would answer 422.
 	if err := c.clearPersistenceIfNeeded(ctx, id); err != nil {
 		// If the branch was already gone (404 from PATCH), return success.
-		if _, ok := err.(branchAlreadyGone); ok {
+		var gone branchAlreadyGone
+		if errors.As(err, &gone) {
 			return nil
 		}
 		return err
@@ -876,7 +877,8 @@ func (c *Client) DeleteBranch(ctx context.Context, id string) error {
 	}
 
 	if clearErr := c.clearPersistenceIfNeeded(ctx, id); clearErr != nil {
-		if _, ok := clearErr.(branchAlreadyGone); ok {
+		var gone branchAlreadyGone
+		if errors.As(clearErr, &gone) {
 			return nil
 		}
 		return clearErr

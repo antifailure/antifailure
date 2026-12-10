@@ -39,7 +39,7 @@ func TestBuild_ReturnsPromptlyWhenTheContextIsCancelledDuringTheStream(t *testin
 		},
 	}, fakes.BehaviorHang)
 
-	cli, err := client.NewClientWithOpts(
+	cli, err := client.New(
 		client.WithHost(fd.URL()),
 		client.WithAPIVersion("1.47"),
 	)

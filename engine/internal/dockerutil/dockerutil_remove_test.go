@@ -15,7 +15,7 @@ func TestRemoveContainer_AgainstADaemonThatNeverAnswersReturnsWithinTheInterrupt
 	// Fake daemon that hangs on all requests.
 	fd := fakes.NewFakeDocker(t, nil, fakes.BehaviorHang)
 
-	cli, err := client.NewClientWithOpts(
+	cli, err := client.New(
 		client.WithHost(fd.URL()),
 		client.WithAPIVersion("1.47"),
 	)
@@ -43,7 +43,7 @@ func TestAlive_ReportsADaemonThatDoesNotAnswer(t *testing.T) {
 	// Fake daemon that hangs on ping.
 	fd := fakes.NewFakeDocker(t, nil, fakes.BehaviorHang)
 
-	cli, err := client.NewClientWithOpts(
+	cli, err := client.New(
 		client.WithHost(fd.URL()),
 		client.WithAPIVersion("1.47"),
 	)
@@ -72,7 +72,7 @@ func TestAlive_ReportsADaemonThatAnswers(t *testing.T) {
 		},
 	}, fakes.BehaviorAnswer)
 
-	cli, err := client.NewClientWithOpts(
+	cli, err := client.New(
 		client.WithHost(fd.URL()),
 		client.WithAPIVersion("1.47"),
 	)

@@ -79,7 +79,7 @@ func NewPgWire(t testing.TB, o PgWireOptions) *PgWire {
 		opts:     o,
 		tb:       t,
 	}
-	t.Cleanup(func() { w.Close() })
+	t.Cleanup(func() { _ = w.Close() })
 	go w.acceptLoop()
 	return w
 }
@@ -162,7 +162,7 @@ func (w *PgWire) acceptLoop() {
 }
 
 func (w *PgWire) handleConn(conn net.Conn, connIdx int, shouldReset bool) {
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 
 	w.mu.Lock()
 	rejectWith := w.opts.RejectWith
@@ -177,7 +177,7 @@ func (w *PgWire) handleConn(conn net.Conn, connIdx int, shouldReset bool) {
 	if shouldReset {
 		atomic.AddInt32(&w.resetCount, 1)
 		if tcpConn, ok := conn.(*net.TCPConn); ok {
-			tcpConn.SetLinger(0)
+			_ = tcpConn.SetLinger(0)
 		}
 		return
 	}
@@ -262,7 +262,7 @@ func (w *PgWire) handleConn(conn net.Conn, connIdx int, shouldReset bool) {
 
 			if dropAfterQuery {
 				if tcpConn, ok := conn.(*net.TCPConn); ok {
-					tcpConn.SetLinger(0)
+					_ = tcpConn.SetLinger(0)
 				}
 				return
 			}
@@ -274,7 +274,7 @@ func (w *PgWire) handleConn(conn net.Conn, connIdx int, shouldReset bool) {
 			// DropFirstConnectionAfter: first connection answers N queries then closes
 			if connIdx == 1 && dropFirstAfter > 0 && queryCount > dropFirstAfter {
 				if tcpConn, ok := conn.(*net.TCPConn); ok {
-					tcpConn.SetLinger(0)
+					_ = tcpConn.SetLinger(0)
 				}
 				return
 			}
@@ -375,10 +375,6 @@ func sendErrorResponse(b *pgproto3.Backend, sqlstate, severity string) error {
 	}
 	b.Send(errMsg)
 	return b.Flush()
-}
-
-func sendQueryResponse(b *pgproto3.Backend, textValue string) error {
-	return sendQueryResponseWithType(b, textValue, 23)
 }
 
 func sendQueryResponseWithType(b *pgproto3.Backend, textValue string, typeOID uint32) error {

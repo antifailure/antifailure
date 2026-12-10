@@ -16,7 +16,7 @@ func TestFakeDocker_Answer(t *testing.T) {
 	// BehaviorAnswer: unmatched routes return 404 with Docker error shape.
 	fd := NewFakeDocker(t, nil, BehaviorAnswer)
 
-	cli, err := client.NewClientWithOpts(
+	cli, err := client.New(
 		client.WithHost(fd.URL()),
 		client.WithAPIVersion("1.47"),
 	)
@@ -41,7 +41,7 @@ func TestFakeDocker_Hang(t *testing.T) {
 	// BehaviorHang: unmatched routes block until context cancellation.
 	fd := NewFakeDocker(t, nil, BehaviorHang)
 
-	cli, err := client.NewClientWithOpts(
+	cli, err := client.New(
 		client.WithHost(fd.URL()),
 		client.WithAPIVersion("1.47"),
 	)
@@ -68,7 +68,7 @@ func TestFakeDocker_Drop(t *testing.T) {
 	// BehaviorDrop: unmatched routes close the connection immediately.
 	fd := NewFakeDocker(t, nil, BehaviorDrop)
 
-	cli, err := client.NewClientWithOpts(
+	cli, err := client.New(
 		client.WithHost(fd.URL()),
 		client.WithAPIVersion("1.47"),
 	)
@@ -104,7 +104,7 @@ func TestFakeDocker_CustomRoute(t *testing.T) {
 		},
 	}, BehaviorHang) // fallback would hang, but our route matches
 
-	cli, err := client.NewClientWithOpts(
+	cli, err := client.New(
 		client.WithHost(fd.URL()),
 		client.WithAPIVersion("1.47"),
 	)
@@ -129,7 +129,7 @@ func TestFakeDocker_PrefixRoute(t *testing.T) {
 		},
 	}, BehaviorAnswer)
 
-	cli, err := client.NewClientWithOpts(
+	cli, err := client.New(
 		client.WithHost(fd.URL()),
 		client.WithAPIVersion("1.47"),
 	)

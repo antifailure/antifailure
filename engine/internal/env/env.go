@@ -61,6 +61,10 @@ import (
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
+// shellSafeBranchRe matches branch names that need no shell quoting.
+// A branch is shell-safe if it contains only [A-Za-z0-9._/-].
+var shellSafeBranchRe = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
+
 // StateDir is where local state lives, relative to the repository root.
 const StateDir = ".antifailure"
 
@@ -3141,17 +3145,10 @@ func (o *Orchestrator) Down(ctx context.Context) (*Teardown, error) {
 	finish := "af down"
 	if branch != "" {
 		// Quote the branch if it contains characters outside [A-Za-z0-9._/-].
-		needsQuote := false
-		for _, c := range branch {
-			if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '/' || c == '-') {
-				needsQuote = true
-				break
-			}
-		}
-		if needsQuote {
-			finish += " --branch " + strconv.Quote(branch)
-		} else {
+		if shellSafeBranchRe.MatchString(branch) {
 			finish += " --branch " + branch
+		} else {
+			finish += " --branch " + strconv.Quote(branch)
 		}
 	}
 	td := o.teardown(ctx, s, o.envID, finish)

@@ -331,11 +331,7 @@ func connectTransient(err error) bool {
 
 	// pgconn.ConnectError is transient
 	var connectErr *pgconn.ConnectError
-	if errors.As(err, &connectErr) {
-		return true
-	}
-
-	return false
+	return errors.As(err, &connectErr)
 }
 
 // readTransient reports whether a read error is a transient connection-level failure.

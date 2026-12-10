@@ -8,8 +8,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// testContextKey is a private type for context values in tests to avoid
+// collisions (SA1029).
+type testContextKey struct{}
+
 func TestCleanupContext_OutlivesACancelledParentButIsBounded(t *testing.T) {
-	parent := context.Background()
+	parent := context.WithValue(context.Background(), testContextKey{}, "test-value")
 	parent, cancel := context.WithCancel(parent)
 	cancel() // parent is now cancelled
 
@@ -25,7 +29,7 @@ func TestCleanupContext_OutlivesACancelledParentButIsBounded(t *testing.T) {
 	require.LessOrEqual(t, time.Until(deadline), InterruptWait+100*time.Millisecond) // allow small slack
 
 	// Child keeps parent's values.
-	require.Equal(t, parent.Value("test-key"), child.Value("test-key"))
+	require.Equal(t, parent.Value(testContextKey{}), child.Value(testContextKey{}))
 }
 
 func TestCleanupContext_UsesTheLongerWaitWhenNothingWasCancelled(t *testing.T) {
@@ -69,12 +73,12 @@ func TestCleanupContextWithin_UsesInterruptWaitWhenCancelled(t *testing.T) {
 }
 
 func TestCleanupContextWithin_KeepsValues(t *testing.T) {
-	parent := context.WithValue(context.Background(), "test-key", "test-value")
+	parent := context.WithValue(context.Background(), testContextKey{}, "test-value")
 	parent, cancel := context.WithCancel(parent)
 	cancel()
 
 	child, childCancel := CleanupContextWithin(parent, 5*time.Second)
 	defer childCancel()
 
-	require.Equal(t, "test-value", child.Value("test-key"))
+	require.Equal(t, "test-value", child.Value(testContextKey{}))
 }
