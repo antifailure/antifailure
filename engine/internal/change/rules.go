@@ -548,7 +548,11 @@ func hostFacts(f File, engine *policy.Engine) []Fact {
 	for _, host := range order {
 		d := engine.Evaluate(policy.Request{Host: host, Method: "GET", Path: "/", TLS: true})
 		var why string
-		if d.Matched() {
+		if d.ScopeDecided() {
+			// Neither a rule nor the default decided, so neither sentence
+			// below is true of it. The decision's own reason is.
+			why = "an added line names " + host + ". " + d.Reason()
+		} else if d.Matched() {
 			why = "an added line names " + host + ", which the manifest routes to mode " + string(d.Mode)
 		} else {
 			why = "an added line names " + host + ", which no egress rule matches, so the default of " +

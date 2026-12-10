@@ -43,6 +43,7 @@ type sidecarConfig struct {
 	CACert         string                   `json:"ca_cert,omitempty"`
 	CAKey          string                   `json:"ca_key,omitempty"`
 	DatabaseRoutes []provider.DatabaseRoute `json:"database_routes,omitempty"`
+	HostScopes     []provider.HostScope     `json:"host_scopes,omitempty"`
 }
 
 // falseRef is a pointer to false, needed by several pod fields.
@@ -405,6 +406,10 @@ func (r *Runtime) proxyObjects(
 		Resolver:       net.JoinHostPort(resolver, strconv.Itoa(dnsPort)),
 		CACert:         spec.CACertPEM,
 		DatabaseRoutes: spec.DatabaseRoutes,
+		// Without this line a cluster's sidecar enforces the rules and not
+		// the confinement, so an environment on Kubernetes reaches production's
+		// project through the same wildcard a local one is refused under.
+		HostScopes: spec.HostScopes,
 	}
 	if spec.CAKeyPEM.Reveal() != "" {
 		cfg.CAKey = spec.CAKeyPEM.Reveal()

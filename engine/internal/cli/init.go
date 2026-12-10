@@ -15,6 +15,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/detect"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
+	"github.com/antifailure/antifailure/engine/internal/policy"
 	"github.com/antifailure/antifailure/engine/internal/state"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
@@ -708,6 +709,18 @@ func renderInitSummary(env *Env, res *detect.Result, assumed map[string]string, 
 		env.Out.Note(StyleWarn, "These images were not added. No command or port established their runtime; a base image may supply one. If an image runs part of your application, declare that service and its command in Compose or in this manifest before af up.")
 	}
 
+	// What confines the environment to its own project of a shared platform,
+	// which is not a rule and so is not in the table. Said here, where the
+	// caution about the platform's wildcard used to be printed, because a
+	// reader who knows the application calls Supabase and sees no rule for it
+	// will otherwise add one, and the one they add is the wildcard.
+	scopes := policy.ManifestScopes(res.Draft)
+	if len(res.Draft.Egress.Rules) == 0 && len(scopes) > 0 {
+		env.Out.Section("Network policy")
+		for _, sc := range scopes {
+			env.Out.Note(StyleDim, scopeNote(sc))
+		}
+	}
 	if len(res.Draft.Egress.Rules) > 0 {
 		env.Out.Section("Network policy")
 		ruleRows := make([][]string, 0, len(res.Draft.Egress.Rules))
@@ -734,6 +747,9 @@ func renderInitSummary(env *Env, res *detect.Result, assumed map[string]string, 
 			for _, c := range cautions {
 				env.Out.Note(StyleWarn, c)
 			}
+		}
+		for _, sc := range scopes {
+			env.Out.Note(StyleDim, scopeNote(sc))
 		}
 	}
 
@@ -1056,3 +1072,10 @@ names.
 }
 
 var _ = sort.Strings
+
+// scopeNote is the one sentence af init prints about a platform scope.
+func scopeNote(sc policy.Scope) string {
+	return fmt.Sprintf(
+		"Each environment's own %s project is allowed automatically and no other %s project "+
+			"is reachable, so no rule for %s is written.", sc.Platform, sc.Platform, sc.Platform)
+}

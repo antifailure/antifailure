@@ -702,6 +702,34 @@ is one. A wildcard over one reaches every customer's names and not only yours,
 and the caution says that instead. Which suffixes those are comes from the
 public suffix list compiled into the engine, so asking opens no connection.
 
+### When the database is the platform
+
+That caution was not enough for one case, and the case is worth knowing. With
+` + "`" + `database.provider: supabase` + "`" + `, every environment is its own Supabase project,
+and ` + "`" + `af init` + "`" + ` used to write ` + "`" + `*.supabase.co` + "`" + ` in ` + "`" + `allow` + "`" + ` for it. The rule read as
+"Supabase" and meant every Supabase project, so an environment that had been
+handed production's API address reached production, and the policy said allow.
+
+No rule can say "only this environment's project", because the project is
+created with the environment. So the database provider tells the sidecar which
+hosts are the environment's own, and the sidecar applies that after the rules
+rather than as one of them:
+
+- the environment's own project is allowed, with no rule;
+- every other host under ` + "`" + `supabase.co` + "`" + ` and ` + "`" + `supabase.in` + "`" + ` is refused, whatever
+  rule or default would have let it out, and so is every host under
+  ` + "`" + `supabase.com` + "`" + `, where the pooler hosts every project shares live;
+- a rule naming another project's host exactly is honoured, because an exact
+  host is a choice and a wildcard is not.
+
+` + "`" + `af net explain` + "`" + `, ` + "`" + `af net policy` + "`" + ` and the MCP probe apply the same thing, so
+they do not print allow for a request the sidecar refuses. The refusal names
+the rule it set aside. ` + "`" + `af init` + "`" + ` writes no Supabase rule for such a project.
+When Supabase is only a service the application calls and the database is
+somewhere else, none of this applies and the rule is written with its caution
+as before. [The Supabase provider](/docs/providers/supabase#what-it-may-reach)
+has the detail.
+
 A star where the owner's name goes is refused outside ` + "`" + `block` + "`" + `. ` + "`" + `*.com` + "`" + `,
 ` + "`" + `*.co.uk` + "`" + ` and ` + "`" + `hooks.*.com` + "`" + ` hold still only a suffix nobody owns, so they reach
 names registered by anybody. That is the reach a bare ` + "`" + `*` + "`" + ` has, arrived at one
@@ -18402,6 +18430,153 @@ it reads as a project that is not there rather than a credential that was
 refused. If every call reports a missing project, check ` + "`" + `project` + "`" + ` before you
 reach for a new token.
 
+## What the application is given
+
+A branch is a whole project, so it has an API address and API keys of its own,
+and a Supabase application reads those from variables beside its connection
+string. Until this was built, an environment was told only the connection
+string. The address and the keys came from wherever the rest of its variables
+come from, which is your secrets, and your secrets hold production's. The
+application's ` + "`" + `DATABASE_URL` + "`" + ` pointed at its branch while supabase-js signed
+users in, uploaded files and ran its REST calls against the production project.
+
+So when an environment comes up, the provider reads the branch project's
+address and keys from the Management API and every service is given them,
+under every name an application conventionally reads:
+
+| Holds | Variables |
+| --- | --- |
+| The branch's API address, ` + "`" + `https://<branch ref>.supabase.co` + "`" + ` | ` + "`" + `SUPABASE_URL` + "`" + `, ` + "`" + `NEXT_PUBLIC_SUPABASE_URL` + "`" + `, ` + "`" + `VITE_SUPABASE_URL` + "`" + `, ` + "`" + `PUBLIC_SUPABASE_URL` + "`" + `, ` + "`" + `EXPO_PUBLIC_SUPABASE_URL` + "`" + ` |
+| The key a browser may hold, the legacy anon key first | ` + "`" + `SUPABASE_ANON_KEY` + "`" + `, ` + "`" + `NEXT_PUBLIC_SUPABASE_ANON_KEY` + "`" + `, ` + "`" + `VITE_SUPABASE_ANON_KEY` + "`" + `, ` + "`" + `PUBLIC_SUPABASE_ANON_KEY` + "`" + `, ` + "`" + `EXPO_PUBLIC_SUPABASE_ANON_KEY` + "`" + ` |
+| The key a browser may hold, the publishable key first | ` + "`" + `SUPABASE_PUBLISHABLE_KEY` + "`" + `, ` + "`" + `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` + "`" + `, ` + "`" + `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_DEFAULT_KEY` + "`" + ` |
+| The key that bypasses row level security, the legacy service role key first | ` + "`" + `SUPABASE_SERVICE_ROLE_KEY` + "`" + `, ` + "`" + `SUPABASE_SERVICE_KEY` + "`" + ` |
+| The key that bypasses row level security, the secret key first | ` + "`" + `SUPABASE_SECRET_KEY` + "`" + ` |
+| The branch's pooled connection string, as a service reaches it | ` + "`" + `POSTGRES_URL` + "`" + `, ` + "`" + `POSTGRES_PRISMA_URL` + "`" + ` |
+| The branch's direct connection string, as a service reaches it | ` + "`" + `POSTGRES_URL_NON_POOLING` + "`" + `, ` + "`" + `SUPABASE_DB_URL` + "`" + `, ` + "`" + `DIRECT_URL` + "`" + ` |
+
+Each value **replaces** one of the same name from the manifest or from your
+secrets. Everywhere else a variable a service already has is kept, because
+somebody chose it. Here the value it already has is production's, and keeping
+it is the fault. A service does not have to declare a name to be given it.
+
+Supabase has two generations of keys and a project may have either or both.
+Each row above takes the kind it is named for and falls back to the other, so
+an application written against ` + "`" + `SUPABASE_ANON_KEY` + "`" + ` works on a project that has
+only a publishable key. A name the branch has no key for at all is **removed**
+from the service, and ` + "`" + `af up` + "`" + ` says which. An application that reads it finds
+it missing, which is an error you can read; left alone it would hold
+production's key.
+
+Five names are always removed, because an environment has no value to give
+them: ` + "`" + `POSTGRES_HOST` + "`" + `, ` + "`" + `POSTGRES_USER` + "`" + `, ` + "`" + `POSTGRES_PASSWORD` + "`" + ` and
+` + "`" + `POSTGRES_DATABASE` + "`" + `, which are no use without the port a contained service
+connects on, and ` + "`" + `SUPABASE_JWT_SECRET` + "`" + `, which the Management API does not hand
+out for a branch. Read the whole connection string from one of the names above
+instead.
+
+The connection string names matter more than they look. Production's pooler
+and a branch's pooler are the same host, and the project is chosen by the user
+name inside the connection, so no host rule can tell them apart. An
+application that read production's ` + "`" + `POSTGRES_URL` + "`" + ` would have connected to
+production's database.
+
+If the keys cannot be read, ` + "`" + `af up` + "`" + ` fails and nothing starts. The token needs
+permission to read the branch project's API keys, including the secret ones.
+There is no fallback to your secrets, because that fallback is the fault.
+
+A required variable still has to resolve before any of this happens. A service
+that declares ` + "`" + `NEXT_PUBLIC_SUPABASE_URL` + "`" + ` without ` + "`" + `required: false` + "`" + ` needs some
+value for it in your secrets, which is then replaced.
+
+The previous release that a [rolling deploy check](/docs/concepts/insights)
+starts and the container a migration rehearsal runs your migration tool in are
+each on a branch of their own, and are given that branch's values the same way.
+
+### The page your browser loads
+
+Next.js, Vite, SvelteKit and Expo compile the variables a browser may read into
+the page bundle while the image is built. Setting one on the container
+afterwards changes what the server reads and not what the browser was sent.
+
+So for a service that reads one of the public names above, the build receives
+the branch's value as a build argument. A service reads a name when it declares
+it under ` + "`" + `env` + "`" + `, or when a ` + "`" + `.env` + "`" + ` or ` + "`" + `.env.production` + "`" + ` file in its directory
+sets it, or the variant of either that a framework reads on one machine only.
+Only the address and the browser's key are ever build arguments. The key that
+bypasses row level security never is.
+
+A build Antifailure generates for a Node service declares the argument for you.
+A Dockerfile of your own receives the ones it declares, and ` + "`" + `af up` + "`" + ` names any
+it does not. Add both lines before the build step:
+
+` + "`" + "`" + "`" + `dockerfile
+ARG NEXT_PUBLIC_SUPABASE_URL
+ENV NEXT_PUBLIC_SUPABASE_URL=$NEXT_PUBLIC_SUPABASE_URL
+` + "`" + "`" + "`" + `
+
+Such a service gets one image per environment rather than one shared by all of
+them, and its first build in each environment is a full build. That is correct
+rather than a cost to work around: the bundle carries the branch's address, so
+the image differs. A service that reads none of these names keeps one image.
+
+### What it may reach
+
+` + "`" + `<ref>.supabase.co` + "`" + ` is one customer's project and ` + "`" + `*.supabase.co` + "`" + ` is all of
+them, production's included. A rule cannot say "only this environment's
+project", because that project does not exist until the environment does. So
+this is not a rule. The provider tells the egress sidecar which hosts are the
+branch's own, and the sidecar applies that after the rules:
+
+- The branch's own hosts are allowed, with no rule and with no ` + "`" + `egress` + "`" + `
+  section at all: ` + "`" + `<ref>.supabase.co` + "`" + `, ` + "`" + `db.<ref>.supabase.co` + "`" + `,
+  ` + "`" + `<ref>.storage.supabase.co` + "`" + ` and ` + "`" + `<ref>.functions.supabase.co` + "`" + `.
+- Every other host under ` + "`" + `supabase.co` + "`" + ` or ` + "`" + `supabase.in` + "`" + ` is refused, whatever
+  the manifest says. ` + "`" + `*.supabase.co` + "`" + ` in ` + "`" + `allow` + "`" + ` does not open one. Neither does
+  a wider pattern.
+- Every host under ` + "`" + `supabase.com` + "`" + ` is refused too. That is where the pooler
+  hosts and the Management API live, and each is shared by every project,
+  production's included, so none of them is ever the branch's own. An
+  environment reaches its own database through the address it was given, which
+  does not go through these rules.
+- A rule naming a host exactly is honoured. A wildcard reaches a project by
+  reaching every project; an exact host is you choosing that one.
+- A tunnel opened for one of these hosts has to name the same host in its TLS
+  handshake. Supabase serves every project from the same addresses and picks
+  the project from that name, so a tunnel for the branch that asks for
+  production inside is closed.
+
+` + "`" + `af net explain` + "`" + `, ` + "`" + `af net policy` + "`" + `, the MCP egress tool and the change analysis
+answer from the manifest, where the branch does not exist yet. They refuse
+every Supabase project host that no rule names exactly and say why, and they
+name the host of ` + "`" + `database.project` + "`" + ` as production:
+
+` + "`" + "`" + "`" + `
+GET https://abcdefghijklmnopqrst.supabase.co/rest/v1/profiles
+
+  BLOCK
+
+  abcdefghijklmnopqrst.supabase.co is the Supabase project this environment was
+  branched from, which is production and not this environment's own, so it is
+  refused. The rule for *.supabase.co would have decided allow, and a rule that
+  covers every Supabase project does not open one of them. Write a rule naming
+  abcdefghijklmnopqrst.supabase.co exactly if the environment is really meant to
+  reach it.
+` + "`" + "`" + "`" + `
+
+` + "`" + `af init` + "`" + ` writes no rule for Supabase when the database is Supabase, and fills
+in ` + "`" + `project` + "`" + ` from ` + "`" + `supabase/.temp/project-ref` + "`" + ` or from a ` + "`" + `project_id` + "`" + ` in
+` + "`" + `supabase/config.toml` + "`" + ` that is a project reference. A manifest written before
+this that carries ` + "`" + `*.supabase.co` + "`" + ` keeps working and is confined in the same
+way. You can delete the rule.
+
+What this does not cover. A request addressed to an IP address has no name to
+read, so the ordinary rules decide it, and with no rule for that address it is
+refused. A connection the sidecar does not read inside is held to the name in
+its handshake and not to the ` + "`" + `Host` + "`" + ` header encrypted behind it, so an
+application that deliberately sent a different one would not be noticed here.
+A page in your own browser talks to whatever address its bundle was built
+with, without passing the sidecar, which is what the build argument above is
+for.
 
 ## What it costs
 
@@ -18571,6 +18746,15 @@ Supabase Management API, on a project created for the purpose. Not against a
 fake: a fake would have agreed that a persistent branch can be deleted, that a
 database copies cleanly into another one, and that the pooled connection string
 you are given can be connected to. None of those is true.
+
+[What the application is given](#what-the-application-is-given) is the
+exception, and it is stated here rather than left to be assumed. The shape of
+the API keys listing was read from Supabase's published OpenAPI description
+and from a real project's listing, and the tests answer in that shape and
+refuse what the real endpoint refuses. No environment has yet been brought up
+on a real branch with it, so that a branch project's keys can be revealed with
+an ordinary access token, and that every host a branch serves is on the list
+above, are read from the description and not measured.
 `,
 	"providers/xata.md": `---
 title: Xata

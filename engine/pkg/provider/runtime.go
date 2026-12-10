@@ -144,6 +144,15 @@ type EnvSpec struct {
 	// it hands the policy to the sidecar, which shares the decision code with
 	// af net explain, so the two cannot disagree.
 	Egress *schema.Egress
+	// HostScopes confine the environment to its own tenant of a platform that
+	// keeps every customer under one domain. The runtime hands them to the
+	// sidecar beside the policy and decides nothing about them itself.
+	//
+	// They are not rules and are deliberately not written into Egress. A rule
+	// can be outranked, and a manifest whose default is allow has no rule to
+	// outrank: the confinement has to hold whatever the manifest says, so it
+	// travels on its own and the engine applies it after the rules.
+	HostScopes []HostScope
 	// MockPacks are fixture packs from the repository, as raw JSON. The packs
 	// that ship with the engine are always available and are not listed here.
 	MockPacks []string

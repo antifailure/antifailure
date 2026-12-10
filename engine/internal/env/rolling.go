@@ -136,7 +136,7 @@ func (o *Orchestrator) rollingCheck(
 	// Built before anything is branched, so a build failure costs no database.
 	// It is also the failure most likely to happen, because the previous
 	// commit's build is one nothing in this run has exercised.
-	specs, err := o.buildPreviousRelease(ctx, s, tree, prevManifest)
+	specs, err := o.buildPreviousRelease(ctx, s, tree, prevManifest, nil)
 	if err != nil {
 		return blocked("the previous release's image at %s would not build, which is a fact "+
 			"about that commit rather than about this migration: %s",
@@ -411,8 +411,37 @@ func (o *Orchestrator) previousSpec(
 	ctx context.Context, s *session, prev *Orchestrator,
 	in previousRelease, branch provider.Branch, direct secrets.Value,
 ) (provider.EnvSpec, error) {
-	services := make([]provider.ServiceSpec, 0, len(in.specs))
-	for _, svc := range in.specs {
+	// This branch is its own project, with its own address and keys, exactly
+	// as the environment's branch is. The previous release is the same
+	// application reading the same variable names, so without this it reads
+	// production's and the check compares two releases that are both writing
+	// to the production project.
+	//
+	// Asked for here, inside the one function that assembles the previous
+	// release's specification, rather than by its caller: a value the caller
+	// has to remember to fetch and pass is a value one edit away from nil,
+	// and nil is the secret chain's.
+	platform, err := platformEnvFor(ctx, s.dbProv, branch)
+	if err != nil {
+		return provider.EnvSpec{}, err
+	}
+	specs := in.specs
+	if platform != nil {
+		// The images were built before this branch existed, so a service whose
+		// browser bundle carries the platform's address has to be built for
+		// this branch. For every other service the reference comes out the
+		// same and this is a lookup. It also gives this start services of its
+		// own: the ones built first are started for both of the check's
+		// branches, and writing one branch's values into them would hand
+		// those values to the other.
+		specs, err = o.buildPreviousRelease(ctx, s, in.tree, in.manifest, platform)
+		if err != nil {
+			return provider.EnvSpec{}, err
+		}
+	}
+
+	services := make([]provider.ServiceSpec, 0, len(specs))
+	for _, svc := range specs {
 		svc.Migrate = ""
 		services = append(services, svc)
 	}
@@ -455,6 +484,15 @@ func (o *Orchestrator) previousSpec(
 		return spec, err
 	}
 	spec.MockPacks = packs
+
+	// After the secret chain, which is the order af up applies them in and the
+	// only order that works: the chain's values for these names are
+	// production's, and this replaces them with this branch's own. The host
+	// scopes go with them, so the previous release is confined to this
+	// branch's project and not merely pointed at it.
+	for _, note := range confineToBranch(&spec, platform, o.opts.Redactor.Register) {
+		o.progress(in.envID + ": " + note)
+	}
 
 	// The same attachment the environment itself gets. A branch that is a
 	// container on this machine is reachable from inside another container
@@ -545,8 +583,12 @@ func (o *Orchestrator) applyPending(
 
 // buildPreviousRelease builds an image for every service the previous commit
 // declared.
+//
+// platform is nil for the first build, which happens before either of the
+// check's branches exists, and each branch's own once it does.
 func (o *Orchestrator) buildPreviousRelease(
 	ctx context.Context, s *session, tree string, m *schema.Manifest,
+	platform *provider.ServiceEnv,
 ) ([]provider.ServiceSpec, error) {
 	ig, err := readIgnore(tree)
 	if err != nil {
@@ -554,7 +596,7 @@ func (o *Orchestrator) buildPreviousRelease(
 	}
 	var specs []provider.ServiceSpec
 	for _, svc := range m.Services {
-		image, _, err := o.buildOneFrom(ctx, s, tree, svc, ig)
+		image, _, err := o.buildOneFrom(ctx, s, tree, svc, ig, platform)
 		if err != nil {
 			return nil, err
 		}

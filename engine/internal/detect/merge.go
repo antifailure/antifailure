@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/antifailure/antifailure/engine/internal/policy"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -47,7 +48,7 @@ func Merge(findings []Finding, root string) (*schema.Manifest, []Question, Propo
 	// promises the opposite.
 	var proposals Proposals
 	proposals.Datastores, m.Datastores = mergeDatastores(findings, hasPostgresFinding(findings))
-	m.Egress, proposals.Emulators = mergeEgress(findings)
+	m.Egress, proposals.Emulators = mergeEgress(findings, policy.ManifestScopes(m))
 	m.Personas = defaultPersonas(findings)
 	m.Auth = mergeAuth(findings)
 	m.Workflows = suggestedWorkflows(findings)
@@ -767,6 +768,9 @@ func mergeDatabase(findings []Finding, services []schema.Service, questions *[]Q
 			foundPostgres = true
 			if f.Value == "supabase" {
 				supabase = true
+				if ref := f.Extra["project"]; ref != "" {
+					db.Project = ref
+				}
 			}
 		case "mysql", "mongodb":
 			*questions = append(*questions, Question{
@@ -846,7 +850,20 @@ func isDatabaseURLName(name string) bool {
 	return false
 }
 
-func mergeEgress(findings []Finding) (*schema.Egress, []DetectedEmulator) {
+// mergeEgress drafts the egress rules from what the repository uses.
+//
+// scopes are the platform scopes the drafted database implies. A host
+// pattern for a domain a scope covers is left out, and the reason is the
+// failure it caused. With the database on Supabase every environment is its
+// own Supabase project, and the catalogue's rule for the SDK is an allow for
+// *.supabase.co, which is every Supabase project there is: af init wrote it,
+// and it was the rule that let an environment holding production's keys reach
+// production. The environment's own project needs no rule, since the scope
+// allows it, and no wildcard should open the others. When Supabase is only an
+// SDK beside some other database there is no scope, the application's project
+// is one this product does not create, and the rule and its caution are
+// written as before.
+func mergeEgress(findings []Finding, scopes []policy.Scope) (*schema.Egress, []DetectedEmulator) {
 	e := &schema.Egress{Default: schema.ModeBlock}
 	seen := map[string]bool{}
 	// A provider's webhook path belongs on the host that serves its API, not
@@ -860,6 +877,9 @@ func mergeEgress(findings []Finding) (*schema.Egress, []DetectedEmulator) {
 			continue
 		}
 		seen[f.Subject] = true
+		if coveredByScope(f.Subject, scopes) {
+			continue
+		}
 		rule := schema.EgressRule{
 			Host: f.Subject,
 			Mode: schema.Mode(f.Value),
@@ -888,6 +908,22 @@ func mergeEgress(findings []Finding) (*schema.Egress, []DetectedEmulator) {
 	emulators := mergeEmulators(findings, e, seen)
 	sort.SliceStable(e.Rules, func(i, j int) bool { return e.Rules[i].Host < e.Rules[j].Host })
 	return e, emulators
+}
+
+// coveredByScope reports whether a host pattern is a wildcard for a domain
+// that a platform scope confines the environment within.
+func coveredByScope(host string, scopes []policy.Scope) bool {
+	if !strings.HasPrefix(host, "*.") {
+		return false
+	}
+	for _, sc := range scopes {
+		for _, suffix := range sc.Suffixes {
+			if host[1:] == suffix {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // mergeEmulators turns a cloud emulator running in the repository's own

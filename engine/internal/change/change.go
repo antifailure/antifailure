@@ -367,7 +367,13 @@ func Analyze(opts Options) *Profile {
 	// dropped anyway, because the alternative is an analysis that silently
 	// reports no outbound hosts, which reads exactly like a change that calls
 	// nothing.
-	engine, policyErr := policy.New(manifestEgress(opts.Manifest))
+	//
+	// Compiled from the manifest rather than from its rules alone, as every
+	// other surface that answers about a manifest is: a database on a shared
+	// platform refuses every project but the environment's own whatever the
+	// rules say, and a change that adds a call to production's project should
+	// be reported as refused, not as allowed by the platform's wildcard.
+	engine, policyErr := policy.NewForManifest(opts.Manifest)
 
 	for _, f := range sorted {
 		facts := classify(f, opts.Manifest, engine)
@@ -418,13 +424,6 @@ func anyBase(facts []Fact) bool {
 		}
 	}
 	return false
-}
-
-func manifestEgress(m *schema.Manifest) *schema.Egress {
-	if m == nil {
-		return nil
-	}
-	return m.Egress
 }
 
 // sortFacts orders facts so that output is identical across runs.

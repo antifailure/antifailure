@@ -24,7 +24,6 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/envcert"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/proxyimage"
-	"github.com/antifailure/antifailure/engine/internal/secrets"
 	"github.com/antifailure/antifailure/engine/pkg/airgap"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
@@ -64,6 +63,8 @@ type sidecarConfig struct {
 	CACert         string                   `json:"ca_cert,omitempty"`
 	CAKey          string                   `json:"ca_key,omitempty"`
 	DatabaseRoutes []provider.DatabaseRoute `json:"database_routes,omitempty"`
+	// HostScopes mirrors the sidecar's own field of the same name.
+	HostScopes []provider.HostScope `json:"host_scopes,omitempty"`
 }
 
 // emulatorRoute mirrors the sidecar's own type of the same name, declared here
@@ -84,19 +85,12 @@ type emulatorRoute struct {
 // SDK fails to connect rather than quietly reaching the internet.
 func (r *Runtime) startProxy(
 	ctx context.Context,
-	envID string,
-	egress *schema.Egress,
+	spec provider.EnvSpec,
 	serviceNames []string,
-	datastores []string,
 	ca *envcert.Authority,
-	credentials map[string]secrets.Value,
-	mockPacks []string,
-	modelEnv []string,
-	emulators []provider.EmulatorSpec,
 	nets networks,
 	journal func(string, string) error,
 	progress func(string),
-	databaseRoutes ...provider.DatabaseRoute,
 ) (string, error) {
 	if err := r.ensureProxyImage(ctx, progress); err != nil {
 		return "", err
@@ -107,37 +101,8 @@ func (r *Runtime) startProxy(
 		return "", err
 	}
 
-	// Written in rather than baked into the image, so that editing a rule
-	// rebuilds nothing and one image serves every environment on the machine.
-	//
-	// The subnet is passed rather than the address, because Docker does not
-	// assign an address until the container starts, which is after this file
-	// has to exist. The sidecar finds its own inside it.
-	cfg := sidecarConfig{
-		Egress: orEmptyEgress(egress),
-		Subnet: subnet,
-		// The emulator aliases are internal names, exactly as the datastore
-		// names are and for exactly the same reason: the sidecar answers DNS
-		// for the environment, and a name it answered for itself is a name it
-		// could never forward to. Leaving them out would make the sidecar
-		// resolve af-emu-localstack to its own address and forward the
-		// request to itself, forever.
-		Internal: emulatorAliases(append(
-			append([]string{DatabaseAlias, ProxyAlias}, serviceNames...), datastores...), emulators),
-		EnvID:          envID,
-		Emulators:      emulatorRoutes(emulators),
-		DatabaseRoutes: databaseRoutes,
-	}
-	if ca != nil {
-		cfg.CACert, cfg.CAKey = ca.CertPEM, ca.KeyPEM.Reveal()
-	}
-	cfg.MockPacks = mockPacks
-	if len(credentials) > 0 {
-		cfg.Credentials = make(map[string]string, len(credentials))
-		for name, value := range credentials {
-			cfg.Credentials[name] = value.Reveal()
-		}
-	}
+	envID, modelEnv, egress := spec.EnvID, spec.ModelEnv, spec.Egress
+	cfg := proxyConfig(spec, subnet, serviceNames, ca)
 	compiled, err := json.Marshal(cfg)
 	if err != nil {
 		return "", aferrors.Wrap(err, aferrors.AFRUN040, "detail", "compiling the policy: "+err.Error())
@@ -801,4 +766,57 @@ func (r *Runtime) EnsureProxyImage(ctx context.Context, progress func(string)) (
 		return "", err
 	}
 	return proxyimage.Tag(), nil
+}
+
+// proxyConfig is the sidecar's whole configuration for one environment.
+//
+// A function of its arguments with no daemon in it, so that a test can read
+// what the sidecar will be told without starting one. Everything the sidecar
+// enforces arrives through this value, which makes a field left out of it a
+// control that silently does not exist. It takes the specification whole for
+// that reason: handed the fields one at a time, as it used to be, a caller can
+// drop one and nothing notices.
+func proxyConfig(
+	spec provider.EnvSpec,
+	subnet string,
+	serviceNames []string,
+	ca *envcert.Authority,
+) sidecarConfig {
+	// Written in rather than baked into the image, so that editing a rule
+	// rebuilds nothing and one image serves every environment on the machine.
+	//
+	// The subnet is passed rather than the address, because Docker does not
+	// assign an address until the container starts, which is after this file
+	// has to exist. The sidecar finds its own inside it.
+	cfg := sidecarConfig{
+		Egress: orEmptyEgress(spec.Egress),
+		Subnet: subnet,
+		// The emulator aliases are internal names, exactly as the datastore
+		// names are and for exactly the same reason: the sidecar answers DNS
+		// for the environment, and a name it answered for itself is a name it
+		// could never forward to. Leaving them out would make the sidecar
+		// resolve af-emu-localstack to its own address and forward the
+		// request to itself, forever.
+		Internal: emulatorAliases(append(
+			append([]string{DatabaseAlias, ProxyAlias}, serviceNames...), spec.Datastores...), spec.Emulators),
+		EnvID:          spec.EnvID,
+		Emulators:      emulatorRoutes(spec.Emulators),
+		DatabaseRoutes: spec.DatabaseRoutes,
+		// The confinement to the environment's own tenant, beside the rules
+		// and never inside them. Dropping this line leaves a sidecar that
+		// enforces the manifest and lets a wildcard for the platform reach
+		// production's project.
+		HostScopes: spec.HostScopes,
+	}
+	if ca != nil {
+		cfg.CACert, cfg.CAKey = ca.CertPEM, ca.KeyPEM.Reveal()
+	}
+	cfg.MockPacks = spec.MockPacks
+	if len(spec.SandboxCredentials) > 0 {
+		cfg.Credentials = make(map[string]string, len(spec.SandboxCredentials))
+		for name, value := range spec.SandboxCredentials {
+			cfg.Credentials[name] = value.Reveal()
+		}
+	}
+	return cfg
 }
