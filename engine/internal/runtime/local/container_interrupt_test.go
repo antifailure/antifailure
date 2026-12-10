@@ -80,6 +80,8 @@ func TestServiceForwarder_CleanupDoesNotHangOnDeadDaemon_StartFail(t *testing.T)
 	// container start fails (500), and all other paths hang. The container
 	// start handler cancels the context before responding, so the cleanup runs
 	// with a cancelled parent (InterruptWait=2s).
+	// The create route is more specific (longer prefix) than the wide route,
+	// so it will match first deterministically.
 	fd := fakes.NewFakeDocker(t, map[string]http.HandlerFunc{
 		"POST /containers/create*": func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
@@ -98,11 +100,8 @@ func TestServiceForwarder_CleanupDoesNotHangOnDeadDaemon_StartFail(t *testing.T)
 				w.Write([]byte(`{"message":"container start failed"}`))
 				return
 			}
-			// For other container operations (like create), fall through to default
-			// by returning a 404 - the exact match for create will be tried first
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusNotFound)
-			_ = json.NewEncoder(w).Encode(map[string]string{"message": "No such container"})
+			// Other container ops (inspect, remove) fall through to BehaviorHang.
+			// The create route wins for /containers/create because its prefix is longer.
 		},
 	}, fakes.BehaviorHang) // everything else (inspect, remove) hangs
 

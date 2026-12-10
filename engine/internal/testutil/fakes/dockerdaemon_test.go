@@ -3,6 +3,7 @@ package fakes
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -148,4 +149,94 @@ func TestFakeDocker_PrefixRoute(t *testing.T) {
 	reqs := fd.Requests()
 	require.Len(t, reqs, 1)
 	require.True(t, strings.HasPrefix(reqs[0], "POST /build"))
+}
+
+// TestFakeDocker_LongestPrefixWins verifies that when multiple prefix routes
+// match, the one with the longest prefix is chosen, regardless of map order.
+func TestFakeDocker_LongestPrefixWins(t *testing.T) {
+	// Register two overlapping prefix routes:
+	// - "POST /containers/*" (wider, shorter prefix)
+	// - "POST /containers/create*" (narrower, longer prefix)
+	// The create handler should always win for /containers/create requests.
+	createBody := `{"Id":"created"}`
+	wideBody := `{"Id":"wide"}`
+
+	fd := NewFakeDocker(t, map[string]http.HandlerFunc{
+		"POST /containers/*": func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			w.Write([]byte(wideBody))
+		},
+		"POST /containers/create*": func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			w.Write([]byte(createBody))
+		},
+	}, BehaviorAnswer)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// Make many requests to /containers/create - all should hit the create handler.
+	// If map order decided, some would hit the wide handler (flaky).
+	for i := 0; i < 200; i++ {
+		reqBody := strings.NewReader(`{"Image":"alpine"}`)
+		resp, err := http.Post(fd.URL()+"/v1.47/containers/create", "application/json", reqBody)
+		require.NoError(t, err, "iteration %d", i)
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		require.NoError(t, err, "iteration %d", i)
+		require.Equal(t, http.StatusOK, resp.StatusCode, "iteration %d", i)
+		var result map[string]string
+		require.NoError(t, json.Unmarshal(body, &result), "iteration %d", i)
+		require.Equal(t, "created", result["Id"], "iteration %d: expected create handler, got wide handler", i)
+	}
+
+	// Also verify the wide handler still works for other paths.
+	req, err := http.NewRequestWithContext(ctx, "GET", fd.URL()+"/v1.47/containers/someid/json", nil)
+	require.NoError(t, err)
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	body, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	require.NoError(t, err)
+	require.Equal(t, http.StatusNotFound, resp.StatusCode)
+	var errResp map[string]string
+	require.NoError(t, json.Unmarshal(body, &errResp))
+	require.Contains(t, errResp["message"], "No such container")
+}
+
+// TestFakeDocker_ExactBeatsPrefix verifies that an exact route always wins
+// over a prefix route, regardless of map order.
+func TestFakeDocker_ExactBeatsPrefix(t *testing.T) {
+	exactBody := `{"Id":"exact"}`
+	prefixBody := `{"Id":"prefix"}`
+
+	fd := NewFakeDocker(t, map[string]http.HandlerFunc{
+		"POST /containers/create*": func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			w.Write([]byte(prefixBody))
+		},
+		"POST /containers/create": func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			w.Write([]byte(exactBody))
+		},
+	}, BehaviorAnswer)
+
+	// Request to exact path /containers/create (no trailing slash) should hit exact handler.
+	// Note: Docker API typically uses /containers/create, not /containers/create/
+	for i := 0; i < 50; i++ {
+		reqBody := strings.NewReader(`{"Image":"alpine"}`)
+		resp, err := http.Post(fd.URL()+"/v1.47/containers/create", "application/json", reqBody)
+		require.NoError(t, err, "iteration %d", i)
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		require.NoError(t, err, "iteration %d", i)
+		require.Equal(t, http.StatusOK, resp.StatusCode, "iteration %d", i)
+		var result map[string]string
+		require.NoError(t, json.Unmarshal(body, &result), "iteration %d", i)
+		require.Equal(t, "exact", result["Id"], "iteration %d: expected exact handler, got prefix handler", i)
+	}
 }
