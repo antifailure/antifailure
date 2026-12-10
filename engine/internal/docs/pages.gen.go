@@ -2474,7 +2474,7 @@ teardown order changes to protect paid provider-side resources:
 
 1. **Database branch** - destroyed first (billed by the hour, must not wait)
 2. **Datastores** - each destroy call bounded by 60 seconds
-3. **Runtime probe** - a single bounded ping (default 10s) replaces the unbounded label sweep
+3. **Runtime probe** - a single bounded ping (10 seconds by default) replaces the unbounded label sweep
 4. **Rolling check environments** - database destroy always runs; runtime sweep only if probe succeeded
 5. **Journal replay** - skips Docker client path entirely when probe failed; drops the runtime's own container/network/volume Skipped records because the single runtime pending sentence covers them
 
