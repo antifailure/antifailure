@@ -43,6 +43,9 @@ type Rule struct {
 	Link string `json:"link,omitempty" yaml:"link,omitempty"`
 	// Why is one sentence explaining the rule, printed by af mask plan.
 	Why string `json:"why,omitempty" yaml:"why,omitempty"`
+	// SatisfiesChecks means the author confirmed this transform's output
+	// passes every CHECK constraint on the column, so the plan does not refuse it.
+	SatisfiesChecks bool `json:"satisfies_checks,omitempty" yaml:"satisfies_checks,omitempty"`
 
 	table, column *regexp.Regexp
 }
@@ -145,8 +148,18 @@ type RuleSet struct {
 // masking configuration that silently enforces less than it says is the worst
 // possible failure for this particular subsystem.
 func NewRuleSet(rules []Rule) (*RuleSet, error) {
-	out := make([]Rule, 0, len(rules)+len(DefaultRules()))
+	preset := SupabaseRules()
+	out := make([]Rule, 0, len(rules)+len(preset)+len(DefaultRules()))
 	for _, r := range rules {
+		if err := r.compile(); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	// The preset sits underneath user rules but above defaults, so a user
+	// rule for the same column still wins on specificity, and the preset beats
+	// a default on the same column because it names a table.
+	for _, r := range preset {
 		if err := r.compile(); err != nil {
 			return nil, err
 		}
@@ -236,6 +249,16 @@ type Assignment struct {
 	Unmatched bool
 	// Problem, when set, says why this column cannot be masked as assigned.
 	Problem string
+	// ChecksSatisfied means the transform's output was confirmed to pass every
+	// CHECK constraint on the column.
+	ChecksSatisfied bool
+	// CheckNote names the constraint that caused the default adaptation, when
+	// one applied.
+	CheckNote string
+	// Suggest names a transform that the built-in rules would use for this
+	// column's elements if it were not an array. When set on an array column,
+	// the draft will emit an each: rule.
+	Suggest string
 }
 
 // Masked reports whether a rule decided this column, including a decision that
@@ -251,12 +274,88 @@ func (a Assignment) Masked() bool { return a.Transform != "" && a.Problem == "" 
 // written, never addressed, and never a reason a plan cannot run.
 func (a Assignment) Rewrites() bool { return a.Masked() && a.Transform != PreserveTransform }
 
+// adaptToArray adjusts the assignment for array columns that would get a
+// scalar transform from the built-in rules. It runs for FromDefault or
+// Unmatched columns on Postgres (engine "" or "postgres").
+func adaptToArray(a Assignment, cc ColumnInfo, compiledDefaults []Rule) Assignment {
+	// Only for Postgres tables.
+	if a.Table.Engine != "" && a.Table.Engine != "postgres" {
+		return a
+	}
+	elem, isArray := arrayElementType(a.Column)
+	if !isArray || !textElement(elem) {
+		return a
+	}
+	// Only for FromDefault or Unmatched columns.
+	if !a.FromDefault && !a.Unmatched {
+		return a
+	}
+	// If it already has an each: transform, keep it.
+	if strings.HasPrefix(a.Transform, "each:") {
+		return a
+	}
+
+	// Probe the default rules with the column typed as its element type.
+	probeColumn := a.Column
+	probeColumn.Type = "text"
+	probeColumn.SQLType = elem
+
+	// Try the name as-is, then singularized.
+	candidates := []string{a.Column.Name}
+	singular := singularize(a.Column.Name)
+	if singular != a.Column.Name {
+		candidates = append(candidates, singular)
+	}
+
+	for _, name := range candidates {
+		probeColumn.Name = name
+		for _, r := range compiledDefaults {
+			if r.Transform == "preserve" || r.Transform == "nullify" {
+				continue
+			}
+			// Check if this default rule would match the probe column.
+			score, ok := r.matches(a.Table, probeColumn)
+			if ok && score > 0 {
+				// Found a matching default rule.
+				a.Transform = ""
+				a.Unmatched = true
+				a.Suggest = r.Transform
+				why := r.Why
+				// Remove trailing period if present.
+				why = strings.TrimSuffix(why, ".")
+				a.Why = fmt.Sprintf("This array's name matches the built in rule for %s (%s), so its elements probably hold the same thing, and it is copied unchanged because no built in rule rewrites an array by itself. Give it each:%s.", name, why, r.Transform)
+				return a
+			}
+		}
+	}
+	return a
+}
+
+// singularize returns a singular form for common plural column name patterns.
+func singularize(name string) string {
+	if strings.HasSuffix(name, "ies") && len(name) > 3 {
+		return name[:len(name)-3] + "y"
+	}
+	if strings.HasSuffix(name, "s") && len(name) > 3 {
+		return name[:len(name)-1]
+	}
+	return name
+}
+
 // Assign classifies every column of every table.
 func (rs *RuleSet) Assign(tables []Table) []Assignment {
 	defaults := map[string]bool{}
+	preset := SupabaseRules()
+	for _, r := range preset {
+		defaults[r.describe()+"/"+r.Transform] = true
+	}
 	for _, r := range DefaultRules() {
 		defaults[r.describe()+"/"+r.Transform] = true
 	}
+
+	// Extract the compiled default rules (they are at the end of rs.rules).
+	numDefaults := len(preset) + len(DefaultRules())
+	compiledDefaults := rs.rules[len(rs.rules)-numDefaults:]
 
 	var out []Assignment
 	for _, t := range tables {
@@ -298,6 +397,7 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 				best = score
 				a.Transform, a.Link, a.Why = r.Transform, r.Link, r.Why
 				a.FromDefault = defaults[r.describe()+"/"+r.Transform]
+				a.ChecksSatisfied = r.SatisfiesChecks
 			}
 
 			// Nothing matched. A column nobody has classified is not a column
@@ -376,6 +476,29 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 				}
 			}
 
+			// Adapt the default decision for array columns: if a built-in rule
+			// would give it a scalar transform, replace with Unmatched and a
+			// Suggest for the each: variant. Only applies when the decision
+			// came from a default rule or nothing matched.
+			if a.FromDefault || a.Unmatched {
+				a = adaptToArray(a, cc, compiledDefaults)
+			}
+
+			// Adapt the default decision to the column's shape (generated,
+			// JSON, NOT NULL, unique) before CHECK constraints. Only applies
+			// when the decision came from a default rule or nothing matched.
+			// A user rule that is infeasible must still be refused by checkFeasible.
+			if a.FromDefault || a.Unmatched {
+				a = adaptToShape(a, cc)
+			}
+
+			// Adapt the default decision when CHECK constraints are present.
+			// Only applies when the decision came from a default rule, not a
+			// user rule.
+			if a.FromDefault || a.Unmatched {
+				a = adaptToChecks(a)
+			}
+
 			// Columns holding the same kind of thing mask identically unless
 			// somebody says otherwise, and the default link is the transform's
 			// own name.
@@ -418,6 +541,26 @@ func checkFeasible(a Assignment) Assignment {
 		a.Problem = "the database computes this column, so it cannot be written to"
 		return a
 	}
+
+	// Array feasibility checks.
+	elem, isArray := arrayElementType(a.Column)
+	if isArray {
+		if a.Transform == "nullify" || a.Transform == "preserve" {
+			// These are fine on arrays.
+		} else if strings.HasPrefix(a.Transform, "each:") {
+			if !textElement(elem) {
+				a.Problem = fmt.Sprintf("each: rewrites arrays of text and this column holds %s", elem)
+				return a
+			}
+		} else {
+			a.Problem = fmt.Sprintf("this column is an array and %s writes a single value, which would corrupt it; use each:%s to rewrite the elements one at a time, or nullify, or preserve", a.Transform, a.Transform)
+			return a
+		}
+	} else if strings.HasPrefix(a.Transform, "each:") {
+		a.Problem = "each: is for array columns and this column is not one"
+		return a
+	}
+
 	t, ok := Lookup(a.Transform)
 	if !ok {
 		a.Problem = "there is no transform called " + a.Transform
@@ -434,6 +577,204 @@ func checkFeasible(a Assignment) Assignment {
 		a.Problem = "the column is not nullable, so it cannot be set to null"
 		return a
 	}
+	if !a.ChecksSatisfied {
+		if c := violatedCheck(a); c != nil {
+			a.Problem = fmt.Sprintf(
+				"%s can violate the CHECK constraint %s on this column, %s, and the plan cannot evaluate a constraint; keep the column with preserve, or set satisfies_checks: true on the rule once you have confirmed its output passes",
+				a.Transform, c.Name, c.Definition)
+			return a
+		}
+	}
+	return a
+}
+
+// violatedCheck returns the first CHECK constraint that the assignment's
+// transform can violate. For nullify, a check only counts when it explicitly
+// mentions NULL. For every other transform, the first covering check counts.
+func violatedCheck(a Assignment) *Check {
+	checks := a.Table.ChecksOn(a.Column.Name)
+	for _, c := range checks {
+		if a.Transform == "nullify" {
+			if strings.Contains(strings.ToUpper(c.Definition), "NULL") {
+				return &c
+			}
+			continue
+		}
+		return &c
+	}
+	return nil
+}
+
+// adaptToChecks adjusts the default assignment when CHECK constraints are
+// present on the column. It only runs for decisions that came from a default
+// rule (FromDefault or Unmatched).
+func adaptToChecks(a Assignment) Assignment {
+	checks := a.Table.ChecksOn(a.Column.Name)
+	if len(checks) == 0 {
+		return a
+	}
+	// If the transform is already preserve, there's nothing to adapt.
+	if a.Transform == "" || a.Transform == PreserveTransform {
+		// Even for unmatched columns with no transform, check for enumerated checks.
+		for _, c := range checks {
+			if c.Enumerates(a.Column.Name) {
+				a.Transform = PreserveTransform
+				a.Link = ""
+				a.Unmatched = false
+				a.FromDefault = true
+				a.Why = fmt.Sprintf(
+					"A CHECK constraint (%s) limits this column to a fixed list of values, which is a category and not personal data, so it is kept.",
+					c.Name)
+				return a
+			}
+		}
+		if a.Transform == "" && a.Unmatched && a.CheckNote == "" {
+			// Copied unchanged for want of a transform. The draft must keep it
+			// rather than empty it, because the constraint is unknown to it.
+			c := checks[0]
+			a.CheckNote = c.Name
+			a.Why = fmt.Sprintf(
+				"The CHECK constraint %s, %s, constrains this column and no built in transform can promise to satisfy it, so it is copied unchanged. Keep it with preserve once you have decided that is fine, or give it a transform and satisfies_checks: true.",
+				c.Name, c.Definition)
+		}
+		return a
+	}
+
+	// Check for enumerated constraints first.
+	for _, c := range checks {
+		if c.Enumerates(a.Column.Name) {
+			a.Transform = PreserveTransform
+			a.Link = ""
+			a.Unmatched = false
+			a.FromDefault = true
+			a.Why = fmt.Sprintf(
+				"A CHECK constraint (%s) limits this column to a fixed list of values, which is a category and not personal data, so it is kept.",
+				c.Name)
+			return a
+		}
+	}
+
+	// If the transform is nullify, keep it unless a check explicitly mentions NULL.
+	if a.Transform == "nullify" {
+		if violatedCheck(a) == nil {
+			return a
+		}
+		// Fall through to the default handling below.
+	}
+
+	// For a nullable column with a non-enumerated check that does not mention
+	// NULL, the safe default is to nullify rather than risk violating the
+	// check with a built-in transform like free_text.
+	if a.Column.Nullable {
+		hasNullMentioningCheck := false
+		for _, c := range checks {
+			if strings.Contains(strings.ToUpper(c.Definition), "NULL") {
+				hasNullMentioningCheck = true
+				break
+			}
+		}
+		if !hasNullMentioningCheck {
+			a.Transform = "nullify"
+			a.Link = ""
+			a.Unmatched = false
+			a.FromDefault = true
+			a.Why = "This column is nullable and has a CHECK constraint that does not mention NULL, so it is safely emptied."
+			return a
+		}
+	}
+
+	// For any other transform (or nullify with a NULL-mentioning check),
+	// the built-in transforms cannot promise to satisfy the check.
+	// Make it unmatched so the plan asks, and record the check name.
+	c := checks[0]
+	a.Transform = ""
+	a.Link = ""
+	a.Unmatched = true
+	a.CheckNote = c.Name
+	a.Why = fmt.Sprintf(
+		"The CHECK constraint %s, %s, constrains this column and no built in transform can promise to satisfy it, so it is copied unchanged. Keep it with preserve once you have decided that is fine, or give it a transform and satisfies_checks: true.",
+		c.Name, c.Definition)
+	return a
+}
+
+// adaptToShape adjusts the default assignment to the column's inherent
+// shape: generated, JSON, NOT NULL, and uniqueness. It only runs for
+// decisions that came from a default rule (FromDefault) or nothing matched
+// (Unmatched). A user rule that is infeasible must still be refused by
+// checkFeasible.
+func adaptToShape(a Assignment, cc ColumnInfo) Assignment {
+	// a. Generated: the database computes this column, so it cannot be
+	// written to and no transform is ever applied.
+	if a.Column.Generated {
+		a.Transform = ""
+		a.Link = ""
+		a.Unmatched = true
+		a.Why = "The database computes it from other columns, so this column cannot be written to and no transform is ever applied to it. It follows the columns it is computed from, which masking rewrites."
+		return a
+	}
+
+	// If preserve, nothing to adapt.
+	if a.Transform == PreserveTransform {
+		return a
+	}
+
+	// b. JSON: free-form JSON holds whatever the code that wrote it
+	// decided to include, and a text transform would write something
+	// that is not JSON, so it is emptied.
+	if isJSON(cc) && a.Transform != "nullify" && a.Transform != "empty_json" {
+		a.Transform = "empty_json"
+		a.Link = ""
+		a.Why = "Free form JSON holds whatever the code that wrote it decided to include, and a text transform would write something that is not JSON, so it is emptied."
+		return a
+	}
+
+	// c. Nullify on a column that cannot hold null. An unmatched NOT NULL
+	// column with no transform is deliberately left alone: it is copied
+	// unchanged and the plan says so.
+	if a.Transform == "nullify" && !a.Column.Nullable && looksSensitive(cc) {
+		if isJSON(cc) {
+			a.Transform = "empty_json"
+			a.Link = ""
+			a.Why = "Free form JSON holds whatever the code that wrote it decided to include, and a text transform would write something that is not JSON, so it is emptied."
+			return a
+		}
+		a.Transform = "free_text"
+		if a.Why == "" {
+			a.Why = "No rule names this column, and it cannot hold null, so it is replaced by generated text until somebody says otherwise."
+		} else {
+			a.Why = a.Why + " The column cannot hold null, so generated text is written instead."
+		}
+		// Do not return here; fall through to uniqueness check (step d).
+	}
+
+	// Also handle the case where nullify was assigned but column is NOT NULL and not sensitive.
+	if a.Transform == "nullify" && !a.Column.Nullable {
+		a.Transform = ""
+		a.Link = ""
+		a.Unmatched = true
+		a.Why = "The default would empty this column and it cannot hold null, and no built in transform fits type " + a.Column.Type + ", so it is copied unchanged. Decide whether that is fine."
+		return a
+	}
+
+	// d. Uniqueness: if the column is unique and the transform does not
+	// preserve uniqueness.
+	if a.Transform != "" && a.Column.Unique {
+		t, ok := Lookup(a.Transform)
+		if ok && !t.PreservesUniqueness() {
+			if looksSensitive(cc) && !isJSON(cc) {
+				a.Transform = "hash_hex"
+				a.Link = ""
+				a.Why = a.Why + " The column is unique, so it is replaced by a hash, which keeps every row distinct."
+				return a
+			}
+			a.Transform = ""
+			a.Link = ""
+			a.Unmatched = true
+			a.Why = "This column is unique and no built in transform keeps a column of type " + a.Column.Type + " unique, so it is copied unchanged. Decide whether that is fine."
+			return a
+		}
+	}
+
 	return a
 }
 
@@ -513,6 +854,36 @@ func knownStructural(c ColumnInfo) bool {
 		"boolean", "uuid", "date", "time", "time without time zone",
 		"time with time zone", "timestamp", "timestamp without time zone",
 		"timestamp with time zone", "interval", "oid", "bit", "bit varying":
+		return true
+	}
+	return false
+}
+
+// arrayElementType returns the element type name and whether the column is an
+// array. The element type comes from SQLType (format_type, e.g. "text[]",
+// "character varying(20)[]") with trailing "[]" removed. If SQLType is empty
+// (hand built tables), the element type is "text".
+func arrayElementType(c ColumnInfo) (elem string, isArray bool) {
+	if c.Type != "ARRAY" {
+		return "", false
+	}
+	sqlType := strings.TrimSpace(c.SQLType)
+	if sqlType == "" {
+		return "text", true
+	}
+	elem = strings.TrimSuffix(sqlType, "[]")
+	return elem, true
+}
+
+// textElement reports whether the element type is a text-like type that the
+// each: transforms can rewrite.
+func textElement(elem string) bool {
+	elem = strings.ToLower(elem)
+	switch elem {
+	case "text", "citext", "name":
+		return true
+	}
+	if strings.HasPrefix(elem, "character varying") || strings.HasPrefix(elem, "varchar") {
 		return true
 	}
 	return false

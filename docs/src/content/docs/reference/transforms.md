@@ -110,6 +110,16 @@ against the registry now, by the same test that generates the table above it,
 because the table was right the whole time and sitting directly above the
 sentence contradicting it.
 
+## Array transforms
+
+`each:<transform>` applies a transform to every element of a text array. The
+inner transform is called with the same seeding as the scalar case, so a link
+shared with a scalar column keeps joins intact. The array length and null
+elements are preserved. Nested arrays and arrays with explicit bounds are not
+supported and produce an error at execution time. `af mask init` drafts an
+each: rule when an array column's name matches a built in rule and the plan
+reports the column it does not rewrite.
+
 ## Determinism
 
 Every transform is keyed. The key is generated once and kept, so the same input

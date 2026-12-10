@@ -25,14 +25,26 @@ import (
 // would collide; a type this package cannot transform is preserved, and the
 // reason names it as the one thing on the list a person still has to decide.
 //
+// A generated column gets a preserve rule because the database computes it
+// from other columns, so it cannot be written to; it follows the columns it
+// is computed from, which masking rewrites. A preserve rule on a generated
+// column is accepted by checkFeasible because nothing is written.
+//
 // Structural columns, the numbers, times and identifiers, get no rule. Assign
 // never asks about them, so a rule would be noise.
 func DraftRules(tables []Table, assignments []Assignment) []Rule {
 	var rules []Rule
 	for _, a := range assignments {
 		if a.Column.Generated {
-			// Nothing can be written to it, so no rule can apply, and a rule
-			// that cannot apply is a Problem in every plan that reads it.
+			// The database computes this column, so it cannot be written to.
+			// A preserve rule records that it was reviewed and is safe, and
+			// checkFeasible accepts it because nothing is written.
+			rules = append(rules, Rule{
+				Table:     a.Table.String(),
+				Column:    a.Column.Name,
+				Transform: PreserveTransform,
+				Why:       "The database computes this column from other columns, so it cannot be written to; it follows the columns it is computed from.",
+			})
 			continue
 		}
 		switch {
@@ -72,14 +84,48 @@ func linkFor(a Assignment) string {
 // describes would be a rules file that changes the plan the moment somebody
 // applies it.
 func unmatchedRule(a Assignment) Rule {
+	// If the assignment has a Suggest for an array column, emit an each: rule.
+	if a.Suggest != "" {
+		return Rule{
+			Table:     a.Table.String(),
+			Column:    a.Column.Name,
+			Transform: "each:" + a.Suggest,
+			Why:       "A list whose name matches the built in rule for " + a.Suggest + ", so every element is rewritten the same way.",
+		}
+	}
+
 	c := a.Column
 	cc := canonical(a.Table, c)
 	r := Rule{Table: a.Table.String(), Column: c.Name}
 	const because = "Nothing recognised this column, so it is emptied until somebody says otherwise."
+	// If the assignment was adapted because of a CHECK constraint, the draft
+	// preserves that decision with a clear reason.
+	if a.CheckNote != "" {
+		return Rule{
+			Table:     a.Table.String(),
+			Column:    c.Name,
+			Transform: PreserveTransform,
+			Why:       fmt.Sprintf("Constrained by the CHECK %s, so no built in transform is safe to run on it and it is copied unchanged. Decide whether that is fine.", a.CheckNote),
+		}
+	}
+	// Match Assign's adaptToShape logic for unmatched columns.
+	// Priority: JSON -> uniqueness (for sensitive) -> NOT NULL sensitive -> nullable non-unique -> non-sensitive.
 	switch {
 	case isJSON(cc):
+		// JSON columns (nullable or not) get empty_json.
 		r.Transform, r.Why = "empty_json", because
+	case looksSensitive(cc) && c.Unique:
+		// Unique sensitive column (nullable or not): hash_hex preserves uniqueness.
+		r.Transform = "hash_hex"
+		r.Why = "Nothing recognised this column, and it is unique, so it is replaced by a hash " +
+			"rather than emptied, which would make every row collide."
+	case !c.Nullable && looksSensitive(cc):
+		// NOT NULL sensitive column (not unique): nullify would fail, so free_text.
+		r.Transform = "free_text"
+		r.Why = "Nothing recognised this column, and it cannot hold null, so it is replaced by generated text until somebody says otherwise."
 	case c.Nullable && !c.Unique:
+		// Nullable column (sensitive or not) that is not unique: nullify.
+		// This preserves the original behavior for types like ARRAY, citext, etc.
 		r.Transform, r.Why = "nullify", because
 	case !looksSensitive(cc):
 		// Not a type this package can rewrite, so no transform would run.
@@ -88,14 +134,9 @@ func unmatchedRule(a Assignment) Rule {
 		r.Transform = "preserve"
 		r.Why = fmt.Sprintf("Nothing recognised this column and its type %s cannot be emptied here, "+
 			"so it is copied unchanged. Decide whether that is fine.", c.Type)
-	case c.Unique:
-		r.Transform = "hash_hex"
-		r.Why = "Nothing recognised this column, and it is unique, so it is replaced by a hash " +
-			"rather than emptied, which would make every row collide."
 	default:
-		r.Transform = "free_text"
-		r.Why = "Nothing recognised this column, and it cannot hold null, so it is replaced by " +
-			"generated text until somebody says otherwise."
+		// Nullable sensitive column (not unique): nullify.
+		r.Transform, r.Why = "nullify", because
 	}
 	return r
 }

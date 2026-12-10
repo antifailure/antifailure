@@ -19,6 +19,37 @@ import (
 // classified today, and a column nobody wrote a rule for is reported rather
 // than skipped.
 
+// Check is a table level CHECK constraint.
+type Check struct {
+	Name       string
+	Definition string
+	Columns    []string
+}
+
+// Covers reports whether this check references the given column.
+func (c Check) Covers(column string) bool {
+	for _, col := range c.Columns {
+		if col == column {
+			return true
+		}
+	}
+	return false
+}
+
+// Enumerates reports whether this check limits the column to a fixed list of
+// values. That is a category and not personal data.
+func (c Check) Enumerates(column string) bool {
+	if len(c.Columns) != 1 || c.Columns[0] != column {
+		return false
+	}
+	def := strings.ToUpper(c.Definition)
+	// Postgres prints IN lists as = ANY (ARRAY[...]), sometimes with extra
+	// parentheses and casts: = ANY ((ARRAY[...])::text[]).
+	return strings.Contains(def, "= ANY (ARRAY[") ||
+		strings.Contains(def, "= ANY ((ARRAY[") ||
+		strings.Contains(def, " IN (")
+}
+
 // Table is one table and its columns.
 type Table struct {
 	// Engine is the datastore engine this table was read from, which decides
@@ -56,6 +87,22 @@ type Table struct {
 	// so the engine cannot ask; what it can do is know it is not on the heap
 	// and refuse at planning time.
 	AccessMethod string
+	// Checks are the table level CHECK constraints. Definition is the text
+	// from pg_get_constraintdef, and Columns are the columns the expression
+	// references, from conkey.
+	Checks []Check
+}
+
+// ChecksOn returns every check that covers the given column, in the order
+// they were read.
+func (t Table) ChecksOn(column string) []Check {
+	var out []Check
+	for _, c := range t.Checks {
+		if c.Covers(column) {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // heapAccessMethod is Postgres's own table access method, and the only one
@@ -209,6 +256,9 @@ ORDER BY c.table_schema, c.table_name, c.ordinal_position`
 	if err := readUnique(ctx, conn, byTable); err != nil {
 		return nil, err
 	}
+	if err := readChecks(ctx, conn, byTable); err != nil {
+		return nil, err
+	}
 	if err := readEstimates(ctx, conn, byTable); err != nil {
 		return nil, err
 	}
@@ -308,6 +358,50 @@ WHERE idx.indisunique AND array_length(idx.indkey::int[], 1) = 1
 				t.Columns[i].Unique = true
 			}
 		}
+	}
+	return rows.Err()
+}
+
+// readChecks reads table level CHECK constraints.
+func readChecks(ctx context.Context, conn *pgx.Conn, tables map[string]*Table) error {
+	const query = `
+SELECT ns.nspname, cl.relname, con.conname::text,
+       pg_get_constraintdef(con.oid),
+       ARRAY(
+         SELECT att.attname::text
+         FROM unnest(con.conkey) AS k(attnum)
+         JOIN pg_attribute att ON att.attrelid = con.conrelid AND att.attnum = k.attnum
+         ORDER BY att.attnum
+       )
+FROM pg_constraint con
+JOIN pg_class cl ON cl.oid = con.conrelid
+JOIN pg_namespace ns ON ns.oid = cl.relnamespace
+WHERE con.contype = 'c'
+  AND con.conrelid <> 0
+  AND ns.nspname NOT IN ('pg_catalog', 'information_schema')
+ORDER BY ns.nspname, cl.relname, con.conname`
+
+	rows, err := conn.Query(ctx, query)
+	if err != nil {
+		return fmt.Errorf("masking: reading check constraints: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var schema, table, name, definition string
+		var columns []string
+		if err := rows.Scan(&schema, &table, &name, &definition, &columns); err != nil {
+			return fmt.Errorf("masking: reading check constraints: %w", err)
+		}
+		t, ok := tables[schema+"."+table]
+		if !ok {
+			continue
+		}
+		t.Checks = append(t.Checks, Check{
+			Name:       name,
+			Definition: definition,
+			Columns:    columns,
+		})
 	}
 	return rows.Err()
 }

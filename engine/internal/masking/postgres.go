@@ -153,7 +153,14 @@ func (d postgresDialect) SelectChunk(tp TablePlan, after []string) Query {
 	cols := make([]string, 0, len(tp.Columns)+len(tp.OrderBy)+1)
 	cols = append(cols, d.RowKey(tp)...)
 	for _, c := range tp.Columns {
-		cols = append(cols, quoteIdent(c.Column.Name))
+		// An array column is read as its text literal, which is what the each:
+		// transforms parse. Natively it arrives as a Go slice, which would be
+		// flattened to a string no parser could read back.
+		if c.Column.Type == "ARRAY" {
+			cols = append(cols, quoteIdent(c.Column.Name)+"::text AS "+quoteIdent(c.Column.Name))
+		} else {
+			cols = append(cols, quoteIdent(c.Column.Name))
+		}
 	}
 
 	var b strings.Builder
@@ -199,13 +206,27 @@ func (d postgresDialect) SelectChunk(tp TablePlan, after []string) Query {
 // The address is the first parameters, one per key column, and the masked
 // values follow in the plan's column order. ctid is compared as a tid, which is
 // a TID scan, where ctid::text was a scan of the whole table to find one row.
+//
+// Array columns are written as text literals and must be cast to the array type
+// so that Postgres knows the element type (especially for empty arrays).
+// The cast uses ::text::array_type as suggested by the task, with the length
+// specifier stripped from the SQLType.
 func (d postgresDialect) Update(tp TablePlan) Statement {
 	width := tp.AddressWidth()
 	names := make([]string, 0, len(tp.Columns))
 	sets := make([]string, 0, len(tp.Columns))
 	for i, c := range tp.Columns {
 		names = append(names, c.Column.Name)
-		sets = append(sets, fmt.Sprintf("%s = %s", quoteIdent(c.Column.Name), d.Placeholder(width+i+1)))
+		placeholder := d.Placeholder(width + i + 1)
+		// Array columns need an explicit cast from text to the array type.
+		if c.Column.Type == "ARRAY" && c.Column.SQLType != "" {
+			// SQLType from format_type includes length specifiers like
+			// "character varying(20)[]". Strip the length to get a castable
+			// array type like "character varying[]".
+			arrayType := stripArrayLength(c.Column.SQLType)
+			placeholder += "::text::" + arrayType
+		}
+		sets = append(sets, fmt.Sprintf("%s = %s", quoteIdent(c.Column.Name), placeholder))
 	}
 
 	where := "ctid = " + d.Placeholder(1) + "::tid"
@@ -218,4 +239,21 @@ func (d postgresDialect) Update(tp TablePlan) Statement {
 		Table: tp.Table.String(), Columns: names,
 		Keyed: len(tp.OrderBy) > 0,
 	}
+}
+
+// stripArrayLength removes length/precision specifiers from an array type
+// name, e.g. "character varying(20)[]" -> "character varying[]",
+// "numeric(10,2)[]" -> "numeric[]".
+func stripArrayLength(sqlType string) string {
+	// Remove trailing [] first.
+	base := strings.TrimSuffix(sqlType, "[]")
+	// Find the last parenthesis that might contain length/precision.
+	// We want to remove (N) or (N,M) but keep the base type name.
+	if idx := strings.LastIndex(base, "("); idx >= 0 {
+		// Check if there's a closing paren after it.
+		if strings.Contains(base[idx:], ")") {
+			base = base[:idx]
+		}
+	}
+	return base + "[]"
 }

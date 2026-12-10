@@ -343,6 +343,38 @@ Read how the application treats an unreadable value before choosing. A
 decryption that fails closed with a typed error is what you want on the copy; a
 crash is not.
 
+## CHECK constraints
+
+The plan reads every CHECK constraint on a column. It refuses a rule whose
+transform can violate one and names the constraint and its definition in the
+problem message.
+
+`af mask init` keeps a column under an enumerated check with preserve because a
+fixed list of values is a category and not personal data. The
+`satisfies_checks: true` rule field lets you confirm a transform you have
+verified passes the constraint.
+
+Built in defaults on a checked column fall back to nullify where that is safe
+and otherwise copy the column unchanged and say why.
+
+## Supabase's own schemas
+
+The built in preset masks Supabase's platform schemas. It keeps what sign in
+needs: auth.users.aud, role, instance_id, raw_app_meta_data,
+auth.identities.provider, storage.buckets.name,
+storage.buckets_analytics.name, vault.secrets.name all preserve. It masks
+auth.users.email with email, auth.users.phone with hash_hex because it is
+unique, auth.users.raw_user_meta_data with empty_json because it is the profile
+a user typed. Generated columns are never transformed. Unique columns get
+hash_hex when a default would collide. A rule of your own beats the preset.
+
+## Arrays
+
+`each:<transform>` applies a transform to every element of a text array, using
+the same seeding as the scalar so a link keeps joins. Nested arrays are
+refused. `af mask init` drafts an `each:` rule for an array column whose name
+matches a built in rule and the plan reports one it does not rewrite.
+
 ## What masking does not decide
 
 Whether the result is safe. That is [verification](/docs/concepts/verification),

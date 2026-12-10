@@ -62,9 +62,192 @@ func Names() []string {
 }
 
 // Lookup returns a transform by name.
+//
+// If the name has the prefix "each:", the remainder is looked up as an
+// element transform and an arrayTransform wrapping it is returned. The
+// inner transform must exist and must not itself be an each: transform.
 func Lookup(name string) (Transform, bool) {
+	if strings.HasPrefix(name, "each:") {
+		innerName := strings.TrimPrefix(name, "each:")
+		if innerName == "" || strings.HasPrefix(innerName, "each:") {
+			return nil, false
+		}
+		inner, ok := Registry[innerName]
+		if !ok {
+			return nil, false
+		}
+		return arrayTransform{inner: inner}, true
+	}
 	t, ok := Registry[name]
 	return t, ok
+}
+
+// arrayTransform applies an element transform to every element of a text array.
+//
+// It preserves the array's length and null elements. The inner transform is
+// called with the same Column so that seeding matches the scalar case.
+type arrayTransform struct {
+	inner Transform
+}
+
+func (a arrayTransform) Name() string { return "each:" + a.inner.Name() }
+
+func (a arrayTransform) Describe() string {
+	return fmt.Sprintf("Applies %s to every element of a text array, keeping the array's length and its null elements.", a.inner.Name())
+}
+
+func (a arrayTransform) PreservesUniqueness() bool { return a.inner.PreservesUniqueness() }
+
+func (a arrayTransform) Apply(k *Key, c Column, in *string) (*string, error) {
+	if nullOK(in) {
+		return nil, nil
+	}
+	elements, err := parseArrayLiteral(*in)
+	if err != nil {
+		return nil, fmt.Errorf("masking: each:%s on %s received %q, which is not a one dimensional array value; nested arrays and arrays with explicit bounds are not supported", a.inner.Name(), c, *in)
+	}
+	out := make([]*string, len(elements))
+	for i, elem := range elements {
+		if elem == nil {
+			out[i] = nil
+			continue
+		}
+		transformed, err := a.inner.Apply(k, c, elem)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = transformed
+	}
+	return str(encodeArrayLiteral(out)), nil
+}
+
+// parseArrayLiteral parses a Postgres text array literal into a slice of
+// string pointers. A nil pointer represents a SQL NULL element.
+//
+// The format handled is: {elem1,elem2,NULL,"quoted,elem"}
+//   - Braces are required
+//   - Elements are separated by commas
+//   - Quoted elements support backslash escapes for backslash and double quote;
+//     other backslash escapes are accepted by taking the next character literally
+//   - Unquoted elements are trimmed of leading/trailing whitespace
+//   - The unquoted word NULL (any case) is a null element; a quoted "NULL" is the string NULL
+//   - Nested braces and explicit bounds like [0:1]={...} are rejected
+//   - An unquoted empty element (e.g. {a,,b}) is invalid Postgres output and returns an error
+func parseArrayLiteral(s string) ([]*string, error) {
+	s = strings.TrimSpace(s)
+	if s == "{}" {
+		return []*string{}, nil
+	}
+	if len(s) < 2 || s[0] != '{' || s[len(s)-1] != '}' {
+		return nil, errNotOneDimensionalArray
+	}
+	content := s[1 : len(s)-1]
+	var elements []*string
+	var current strings.Builder
+	inQuote := false
+	escaped := false
+	elementQuoted := false // tracks whether the current element started with a quote
+	for i := 0; i < len(content); i++ {
+		ch := content[i]
+		if escaped {
+			// Postgres only escapes backslash and double quote, but be tolerant
+			// on read: accept any escaped character by taking it literally.
+			current.WriteByte(ch)
+			escaped = false
+			continue
+		}
+		if inQuote {
+			if ch == '\\' {
+				escaped = true
+				continue
+			}
+			if ch == '"' {
+				inQuote = false
+				continue
+			}
+			current.WriteByte(ch)
+			continue
+		}
+		if ch == '"' {
+			inQuote = true
+			elementQuoted = true
+			continue
+		}
+		if ch == '{' {
+			return nil, errNotOneDimensionalArray
+		}
+		// '[' inside an unquoted element (e.g. a[1]) is legal; explicit bounds
+		// appear only before the opening brace, which the leading-brace check rejects.
+		if ch == ',' {
+			elem := current.String()
+			if !elementQuoted {
+				elem = strings.TrimSpace(elem)
+			}
+			if !elementQuoted && strings.EqualFold(elem, "NULL") {
+				elements = append(elements, nil)
+			} else if !elementQuoted && elem == "" {
+				// Unquoted empty element between commas (e.g. {a,,b}) is not valid
+				// Postgres output; return an error rather than inventing an empty element.
+				return nil, errNotOneDimensionalArray
+			} else {
+				elements = append(elements, str(elem))
+			}
+			current.Reset()
+			elementQuoted = false
+			continue
+		}
+		current.WriteByte(ch)
+	}
+	if inQuote {
+		return nil, errNotOneDimensionalArray
+	}
+	elem := current.String()
+	if !elementQuoted {
+		elem = strings.TrimSpace(elem)
+	}
+	if !elementQuoted && strings.EqualFold(elem, "NULL") {
+		elements = append(elements, nil)
+	} else if !elementQuoted && elem == "" {
+		return nil, errNotOneDimensionalArray
+	} else {
+		elements = append(elements, str(elem))
+	}
+	return elements, nil
+}
+
+// errNotOneDimensionalArray is a sentinel error returned by parseArrayLiteral.
+// arrayTransform.Apply wraps it with the inner transform name, column, and input.
+var errNotOneDimensionalArray = fmt.Errorf("not a one dimensional array value")
+
+// encodeArrayLiteral encodes a slice of string pointers into a Postgres text
+// array literal. A nil pointer becomes an unquoted NULL. Non-null elements are
+// double quoted with backslash and double quote escaped by a backslash. An
+// empty slice becomes "{}".
+func encodeArrayLiteral(elements []*string) string {
+	if len(elements) == 0 {
+		return "{}"
+	}
+	var b strings.Builder
+	b.WriteByte('{')
+	for i, elem := range elements {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		if elem == nil {
+			b.WriteString("NULL")
+			continue
+		}
+		b.WriteByte('"')
+		for _, ch := range *elem {
+			if ch == '\\' || ch == '"' {
+				b.WriteByte('\\')
+			}
+			b.WriteRune(ch)
+		}
+		b.WriteByte('"')
+	}
+	b.WriteByte('}')
+	return b.String()
 }
 
 func init() {
