@@ -61,9 +61,25 @@ import (
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
-// shellSafeBranchRe matches branch names that need no shell quoting.
-// A branch is shell-safe if it contains only [A-Za-z0-9._/-].
-var shellSafeBranchRe = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
+// shellQuote leaves a word made only of characters no shell treats specially
+// alone, and wraps anything else in single quotes, which is the one quoting in
+// which nothing but the quote itself is special. Same behavior as
+// engine/internal/explore/steer.go shellQuote.
+func shellQuote(s string) string {
+	plain := s != ""
+	for _, r := range s {
+		letter := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z'
+		digit := r >= '0' && r <= '9'
+		if !letter && !digit && !strings.ContainsRune("/_.:-=", r) {
+			plain = false
+			break
+		}
+	}
+	if plain {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
 
 // StateDir is where local state lives, relative to the repository root.
 const StateDir = ".antifailure"
@@ -3144,12 +3160,7 @@ func (o *Orchestrator) Down(ctx context.Context) (*Teardown, error) {
 	branch := o.Branch()
 	finish := "af down"
 	if branch != "" {
-		// Quote the branch if it contains characters outside [A-Za-z0-9._/-].
-		if shellSafeBranchRe.MatchString(branch) {
-			finish += " --branch " + branch
-		} else {
-			finish += " --branch " + strconv.Quote(branch)
-		}
+		finish += " --branch " + shellQuote(branch)
 	}
 	td := o.teardown(ctx, s, o.envID, finish)
 
