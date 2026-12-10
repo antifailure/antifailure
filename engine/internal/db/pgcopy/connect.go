@@ -256,6 +256,39 @@ func extractAddresses(cfg *pgx.ConnConfig) []string {
 	return addrs
 }
 
+// Windows Winsock error numbers (WSA*). These do not collide with Unix errno
+// values (all below 200). Defined as plain syscall.Errno constants because
+// Go's syscall package does not export these on Windows.
+const (
+	wsaENETDOWN     syscall.Errno = 10050 // WSAENETDOWN
+	wsaENETUNREACH  syscall.Errno = 10051 // WSAENETUNREACH
+	wsaENETRESET    syscall.Errno = 10052 // WSAENETRESET
+	wsaECONNABORTED syscall.Errno = 10053 // WSAECONNABORTED
+	wsaECONNRESET   syscall.Errno = 10054 // WSAECONNRESET
+	wsaETIMEDOUT    syscall.Errno = 10060 // WSAETIMEDOUT
+	wsaECONNREFUSED syscall.Errno = 10061 // WSAECONNREFUSED
+	wsaEHOSTDOWN    syscall.Errno = 10064 // WSAEHOSTDOWN
+	wsaEHOSTUNREACH syscall.Errno = 10065 // WSAEHOSTUNREACH
+)
+
+// retryableErrno reports whether a syscall.Errno represents a transient
+// connection failure that should be retried. Includes both Unix errnos and
+// Windows Winsock equivalents.
+func retryableErrno(e syscall.Errno) bool {
+	switch e {
+	case syscall.ECONNRESET, syscall.EPIPE, syscall.ECONNABORTED,
+		syscall.ETIMEDOUT, syscall.EHOSTUNREACH, syscall.ENETUNREACH,
+		syscall.ECONNREFUSED:
+		return true
+	// Windows Winsock errors
+	case wsaENETDOWN, wsaENETUNREACH, wsaENETRESET, wsaECONNABORTED,
+		wsaECONNRESET, wsaETIMEDOUT, wsaECONNREFUSED,
+		wsaEHOSTDOWN, wsaEHOSTUNREACH:
+		return true
+	}
+	return false
+}
+
 // connectTransient reports whether a connection establishment error is transient and should be retried.
 // Precondition: the caller's context has already been checked and is not done.
 // Therefore, a DeadlineExceeded here must be from the inner attempt's per-address timeout,
@@ -310,17 +343,11 @@ func connectTransient(err error) bool {
 		return false
 	}
 
-	// Check for syscall.ECONNRESET and similar - must be before net.Error check
+	// Check for syscall.Errno - must be before net.Error check
 	// because syscall.Errno satisfies net.Error (Timeout/Temporary methods)
 	var sysErr syscall.Errno
 	if errors.As(err, &sysErr) {
-		switch sysErr {
-		case syscall.ECONNRESET, syscall.EPIPE, syscall.ECONNABORTED,
-			syscall.ETIMEDOUT, syscall.EHOSTUNREACH, syscall.ENETUNREACH,
-			syscall.ECONNREFUSED:
-			return true
-		}
-		return false
+		return retryableErrno(sysErr)
 	}
 
 	// For other errors, check if it's a net.Error that might be transient
@@ -362,13 +389,7 @@ func readTransient(err error) bool {
 	// syscall errors - must be before net.Error check because syscall.Errno satisfies net.Error
 	var sysErr syscall.Errno
 	if errors.As(err, &sysErr) {
-		switch sysErr {
-		case syscall.ECONNRESET, syscall.EPIPE, syscall.ECONNABORTED,
-			syscall.ETIMEDOUT, syscall.EHOSTUNREACH, syscall.ENETUNREACH,
-			syscall.ECONNREFUSED:
-			return true
-		}
-		return false
+		return retryableErrno(sysErr)
 	}
 
 	// net.Error

@@ -326,5 +326,5 @@ type fakeDestroyError struct {
 }
 
 func (e *fakeDestroyError) Error() string {
-	return "AF-DB-010: failed to destroy " + e.envID
+	return "failed to destroy " + e.envID
 }

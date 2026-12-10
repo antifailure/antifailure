@@ -393,6 +393,9 @@ func TestConnectTransient_Table(t *testing.T) {
 		{"pgconn.ConnectError with dial error", errors.Join(&pgconn.ConnectError{}, errors.New("dial error: connection refused")), true},
 		{"syscall.ENOENT", fmt.Errorf("dial: %w", syscall.ENOENT), false},
 		{"syscall.EACCES", fmt.Errorf("dial: %w", syscall.EACCES), false},
+		// Windows Winsock errors
+		{"WSAECONNRESET (10054)", fmt.Errorf("wsarecv: %w", syscall.Errno(10054)), true},
+		{"WSAEACCES (10013)", fmt.Errorf("dial: %w", syscall.Errno(10013)), false},
 	}
 
 	for _, tc := range tests {
@@ -437,6 +440,9 @@ func TestReadTransient_Table(t *testing.T) {
 		{"context.DeadlineExceeded", context.DeadlineExceeded, false},
 		{"syscall.ENOENT", fmt.Errorf("read: %w", syscall.ENOENT), false},
 		{"syscall.EACCES", fmt.Errorf("read: %w", syscall.EACCES), false},
+		// Windows Winsock errors
+		{"WSAECONNRESET (10054)", fmt.Errorf("wsarecv: %w", syscall.Errno(10054)), true},
+		{"WSAEACCES (10013)", fmt.Errorf("read: %w", syscall.Errno(10013)), false},
 	}
 
 	for _, tc := range tests {
