@@ -312,6 +312,21 @@ with whatever the source database says is owned by one of Supabase's own roles,
 so a schema Supabase adds after this was written is excluded without waiting for
 a release. Your own schemas belong to `postgres` and are never caught by it.
 
+### Migrations, the golden and the environment
+
+A golden carries the schema, so a branch of it is migrated already. A service's
+`migrate` command only matters for a migration newer than the golden, and
+`af golden refresh` brings those in by building a new golden. The command runs
+inside the service's own image, which holds neither the Supabase CLI nor `psql`
+unless you put them there, so `af init` writes no `supabase db push` for a
+generated image and says so in a comment above `services:`. Your SQL files under
+`supabase/migrations` are still read by the
+[migration rehearsal](/docs/concepts/insights), which replays them from the host
+and needs no `migrate` command at all. If you want the environment to apply
+newer migrations itself, add a Dockerfile that installs the CLI and put
+`migrate: supabase db push --db-url "$DATABASE_URL"` back; `af up` checks the
+program is there before it builds.
+
 ### Why the branch is emptied first
 
 Before a golden is restored, the provider drops the application's objects in the

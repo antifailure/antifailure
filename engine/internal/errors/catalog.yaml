@@ -644,6 +644,13 @@ errors:
     docs: guides/build
     retryable: false
     exit_code: 4
+  - code: AF-BLD-013
+    area: BLD
+    message: "The migrate command for service {service} runs {binary}, which {image} does not contain."
+    next_step: "Add a Dockerfile for {service} that installs {binary}, or point build.image at an image that has it, or remove migrate and let the golden carry the schema; af golden refresh brings in newer migrations."
+    docs: guides/build
+    retryable: false
+    exit_code: 3
   - code: AF-RUN-001
     area: RUN
     message: "The command '{command}' is not available in this version."

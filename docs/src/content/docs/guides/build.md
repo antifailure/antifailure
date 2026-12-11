@@ -91,6 +91,17 @@ imports another package's compiled output finds it built:
 A package with its own lockfile is treated as a project that happens to sit in
 a subdirectory, and installs in that directory.
 
+## What a generated image holds, and a migrate command
+
+A generated image has the language runtime and your own dependencies. It has no
+database client: no `psql`, no Supabase CLI, no Flyway. A service's `migrate`
+command runs inside that image, so one that names such a program can never run.
+`af up` refuses it before building, with `AF-BLD-013`, and `af doctor` reports
+the same on the manifest. Install the program in a Dockerfile for the service,
+point `build.image` at an image that has it, or remove `migrate` and let the
+golden carry the schema. A project that lists the `supabase` package in its own
+dependencies is not refused for `supabase`.
+
 ## What a generated build leaves out
 
 A generated Dockerfile is Antifailure's file, so Antifailure decides what it

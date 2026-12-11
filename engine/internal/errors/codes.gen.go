@@ -67,6 +67,9 @@ const (
 	// The Dockerfile {dockerfile} for {service} is outside the build
 	// context {context}.
 	AFBLD012 Code = "AF-BLD-012"
+	// The migrate command for service {service} runs {binary}, which
+	// {image} does not contain.
+	AFBLD013 Code = "AF-BLD-013"
 
 	// Fault injection and crash recovery
 	// A fault names the target {target}, which this environment does not
@@ -822,6 +825,15 @@ var catalog = map[Code]Entry{
 		Docs:      "guides/build",
 		Retryable: false,
 		ExitCode:  ExitAuth,
+	},
+	AFBLD013: {
+		Code:      AFBLD013,
+		Area:      "BLD",
+		Message:   "The migrate command for service {service} runs {binary}, which {image} does not contain.",
+		NextStep:  "Add a Dockerfile for {service} that installs {binary}, or point build.image at an image that has it, or remove migrate and let the golden carry the schema; af golden refresh brings in newer migrations.",
+		Docs:      "guides/build",
+		Retryable: false,
+		ExitCode:  ExitConfiguration,
 	},
 	AFCHS001: {
 		Code:      AFCHS001,

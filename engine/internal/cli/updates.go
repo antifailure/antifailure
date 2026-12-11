@@ -7,11 +7,14 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/antifailure/antifailure/engine/internal/manifest"
+	"github.com/antifailure/antifailure/engine/internal/migratetools"
 	"github.com/antifailure/antifailure/engine/pkg/airgap"
 )
 
@@ -140,11 +143,27 @@ func checkProjectManifest(_ context.Context, env *Env, _ Prober) CheckResult {
 		r.Detail = "no readable antifailure.yaml was found; this project is not ready for 'af up'"
 		return r
 	}
-	if _, err := manifest.Load(path); err != nil {
+	m, err := manifest.Load(path)
+	if err != nil {
 		r.Status = CheckFail
 		r.Detail = err.Error()
 		r.Remediation = "Fix the reported manifest problems, then run 'af doctor' again. No project file was changed."
 		return r
+	}
+	// A valid manifest whose migrate command can never run is the failure af
+	// up refuses with AF-BLD-013 before building. Said here too, so the first
+	// place anyone looks is not the last place that knows.
+	for _, svc := range m.Services {
+		if gaps := migratetools.Check(os.DirFS(filepath.Dir(path)), svc); len(gaps) > 0 {
+			g := gaps[0]
+			r.Status = CheckFail
+			r.Detail = fmt.Sprintf("the migrate command for %s runs %s, which %s does not contain",
+				g.Service, g.Binary, g.Image)
+			r.Remediation = "Add a Dockerfile for " + g.Service + " that installs " + g.Binary +
+				", or point build.image at an image that has it, or remove migrate and let the golden " +
+				"carry the schema ('af golden refresh' brings in newer migrations). Then run 'af doctor' again."
+			return r
+		}
 	}
 	r.Status = CheckPass
 	r.Detail = path + " is valid"

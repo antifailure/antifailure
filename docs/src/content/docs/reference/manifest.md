@@ -81,6 +81,16 @@ needs privileges the application must not have, and giving the application a
 second variable it should never read is a worse answer than giving each
 container exactly the connection it is allowed to use.
 
+The program a `migrate` command runs has to exist in the service's image,
+because the command runs inside it. A generated image holds the language
+runtime and the project's own packages and nothing else: no `psql`, no Supabase
+CLI, no Flyway. `af up` and `af doctor` read the command before anything is
+built and refuse one that names such a program, with `AF-BLD-013`, the program
+and the three ways out: a Dockerfile that installs it, `build.image` pointing at
+an image that has it, or no `migrate` at all. `af init` writes none for a
+command it finds that the generated image cannot run, and says why in a comment
+above `services:`. A prebuilt image cannot be inspected and is never refused.
+
 The consequence for an image author: a migration entry point should read
 `DATABASE_URL` and expect to be able to run DDL with it. An image built for a
 deployment that names two connections explicitly needs to accept

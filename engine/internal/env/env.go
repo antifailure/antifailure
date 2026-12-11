@@ -1930,6 +1930,10 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 	if err := o.checkPolicy(ctx); err != nil {
 		return result, err
 	}
+	// Also before anything is created, for the same reason.
+	if err := o.checkMigrateTools(); err != nil {
+		return result, err
+	}
 	defer func() {
 		// Reported whether the environment came up or not, because a failed
 		// creation still consumed capacity and a meter that only counts

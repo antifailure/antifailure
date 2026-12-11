@@ -278,6 +278,17 @@
       "planned": false
     },
     {
+      "code": "AF-BLD-013",
+      "area": "BLD",
+      "areaName": "Build",
+      "message": "The migrate command for service {service} runs {binary}, which {image} does not contain.",
+      "resolution": "Add a Dockerfile for {service} that installs {binary}, or point build.image at an image that has it, or remove migrate and let the golden carry the schema; af golden refresh brings in newer migrations.",
+      "docs": "https://antifailure.dev/docs/guides/build",
+      "retryable": false,
+      "exitCode": 3,
+      "planned": false
+    },
+    {
       "code": "AF-CHS-001",
       "area": "CHS",
       "areaName": "Fault injection and crash recovery",

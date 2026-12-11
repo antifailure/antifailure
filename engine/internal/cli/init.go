@@ -299,7 +299,11 @@ func runInit(ctx context.Context, env *Env, opts initOptions) error {
 
 	// The draft is normalized and validated before it is written, so af init
 	// can never produce a file that af up then refuses.
-	body, err := renderManifest(res.Draft)
+	migrateNotes := dropUnrunnableMigrations(os.DirFS(env.WorkDir), res.Draft)
+	for _, n := range migrateNotes {
+		env.Out.Note(StyleWarn, n)
+	}
+	body, err := renderManifestWithNotes(res.Draft, migrateNotes)
 	if err != nil {
 		return err
 	}
@@ -856,6 +860,14 @@ func renderInitSummary(env *Env, res *detect.Result, assumed map[string]string, 
 // people who did not run the command, and the first thing they need to know is
 // that everything not listed under egress is blocked.
 func renderManifest(m *schema.Manifest) ([]byte, error) {
+	return renderManifestWithNotes(m, nil)
+}
+
+// renderManifestWithNotes is renderManifest with paragraphs of explanation
+// written as a comment block above the services key. The notes say why
+// something detection found is absent from the file, which is the one thing a
+// reader of the committed manifest cannot otherwise learn.
+func renderManifestWithNotes(m *schema.Manifest, notes []string) ([]byte, error) {
 	var b strings.Builder
 	b.WriteString("# Antifailure manifest. https://antifailure.dev/docs/reference/manifest\n")
 	b.WriteString("#\n")
@@ -936,6 +948,16 @@ func renderManifest(m *schema.Manifest) ([]byte, error) {
 			"expectations naming words the response actually contains. Left as they are,",
 			"they will not pass here, and a run that verified nothing is reported as such",
 			"rather than as a pass.")
+	}
+	if len(notes) > 0 {
+		var lines []string
+		for i, n := range notes {
+			if i > 0 {
+				lines = append(lines, "")
+			}
+			lines = append(lines, wrapNote(n, 76)...)
+		}
+		body = noteBefore(body, "services", lines)
 	}
 	body = noteBefore(body, "personas", personaNote)
 	body = noteBefore(body, "workflows", workflowNote)

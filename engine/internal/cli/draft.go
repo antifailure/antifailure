@@ -110,6 +110,9 @@ func draftManifest(ctx context.Context, e *Env, root string) (*draft, error) {
 	}
 	sort.Strings(d.Dropped)
 
+	// A migrate command the image cannot run is dropped, as af init drops it.
+	d.Dropped = append(d.Dropped, dropUnrunnableMigrations(os.DirFS(root), res.Draft)...)
+
 	// Normalised and validated exactly the way af init does before it writes,
 	// so a draft that would have been refused as a file is refused here too
 	// rather than reaching an orchestrator.

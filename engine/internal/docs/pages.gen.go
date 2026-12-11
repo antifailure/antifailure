@@ -9759,6 +9759,17 @@ imports another package's compiled output finds it built:
 A package with its own lockfile is treated as a project that happens to sit in
 a subdirectory, and installs in that directory.
 
+## What a generated image holds, and a migrate command
+
+A generated image has the language runtime and your own dependencies. It has no
+database client: no ` + "`" + `psql` + "`" + `, no Supabase CLI, no Flyway. A service's ` + "`" + `migrate` + "`" + `
+command runs inside that image, so one that names such a program can never run.
+` + "`" + `af up` + "`" + ` refuses it before building, with ` + "`" + `AF-BLD-013` + "`" + `, and ` + "`" + `af doctor` + "`" + ` reports
+the same on the manifest. Install the program in a Dockerfile for the service,
+point ` + "`" + `build.image` + "`" + ` at an image that has it, or remove ` + "`" + `migrate` + "`" + ` and let the
+golden carry the schema. A project that lists the ` + "`" + `supabase` + "`" + ` package in its own
+dependencies is not refused for ` + "`" + `supabase` + "`" + `.
+
 ## What a generated build leaves out
 
 A generated Dockerfile is Antifailure's file, so Antifailure decides what it
@@ -18813,6 +18824,21 @@ with whatever the source database says is owned by one of Supabase's own roles,
 so a schema Supabase adds after this was written is excluded without waiting for
 a release. Your own schemas belong to ` + "`" + `postgres` + "`" + ` and are never caught by it.
 
+### Migrations, the golden and the environment
+
+A golden carries the schema, so a branch of it is migrated already. A service's
+` + "`" + `migrate` + "`" + ` command only matters for a migration newer than the golden, and
+` + "`" + `af golden refresh` + "`" + ` brings those in by building a new golden. The command runs
+inside the service's own image, which holds neither the Supabase CLI nor ` + "`" + `psql` + "`" + `
+unless you put them there, so ` + "`" + `af init` + "`" + ` writes no ` + "`" + `supabase db push` + "`" + ` for a
+generated image and says so in a comment above ` + "`" + `services:` + "`" + `. Your SQL files under
+` + "`" + `supabase/migrations` + "`" + ` are still read by the
+[migration rehearsal](/docs/concepts/insights), which replays them from the host
+and needs no ` + "`" + `migrate` + "`" + ` command at all. If you want the environment to apply
+newer migrations itself, add a Dockerfile that installs the CLI and put
+` + "`" + `migrate: supabase db push --db-url "$DATABASE_URL"` + "`" + ` back; ` + "`" + `af up` + "`" + ` checks the
+program is there before it builds.
+
 ### Why the branch is emptied first
 
 Before a golden is restored, the provider drops the application's objects in the
@@ -23760,6 +23786,18 @@ The Dockerfile {dockerfile} for {service} is outside the build context {context}
 | Retryable | No. Retrying the same operation unchanged will fail the same way. |
 | More | [guides/build](/docs/guides/build) |
 
+### AF-BLD-013
+
+The migrate command for service {service} runs {binary}, which {image} does not contain.
+
+**What to do.** Add a Dockerfile for {service} that installs {binary}, or point build.image at an image that has it, or remove migrate and let the golden carry the schema; af golden refresh brings in newer migrations.
+
+| | |
+| --- | --- |
+| Exit code | ` + "`" + `3` + "`" + ` |
+| Retryable | No. Retrying the same operation unchanged will fail the same way. |
+| More | [guides/build](/docs/guides/build) |
+
 ## Fault injection and crash recovery
 
 ### AF-CHS-001
@@ -25944,6 +25982,16 @@ is the service or the service's migration. That is deliberate: a migration
 needs privileges the application must not have, and giving the application a
 second variable it should never read is a worse answer than giving each
 container exactly the connection it is allowed to use.
+
+The program a ` + "`" + `migrate` + "`" + ` command runs has to exist in the service's image,
+because the command runs inside it. A generated image holds the language
+runtime and the project's own packages and nothing else: no ` + "`" + `psql` + "`" + `, no Supabase
+CLI, no Flyway. ` + "`" + `af up` + "`" + ` and ` + "`" + `af doctor` + "`" + ` read the command before anything is
+built and refuse one that names such a program, with ` + "`" + `AF-BLD-013` + "`" + `, the program
+and the three ways out: a Dockerfile that installs it, ` + "`" + `build.image` + "`" + ` pointing at
+an image that has it, or no ` + "`" + `migrate` + "`" + ` at all. ` + "`" + `af init` + "`" + ` writes none for a
+command it finds that the generated image cannot run, and says why in a comment
+above ` + "`" + `services:` + "`" + `. A prebuilt image cannot be inspected and is never refused.
 
 The consequence for an image author: a migration entry point should read
 ` + "`" + `DATABASE_URL` + "`" + ` and expect to be able to run DDL with it. An image built for a

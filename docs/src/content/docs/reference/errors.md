@@ -334,6 +334,18 @@ The Dockerfile {dockerfile} for {service} is outside the build context {context}
 | Retryable | No. Retrying the same operation unchanged will fail the same way. |
 | More | [guides/build](/docs/guides/build) |
 
+### AF-BLD-013
+
+The migrate command for service {service} runs {binary}, which {image} does not contain.
+
+**What to do.** Add a Dockerfile for {service} that installs {binary}, or point build.image at an image that has it, or remove migrate and let the golden carry the schema; af golden refresh brings in newer migrations.
+
+| | |
+| --- | --- |
+| Exit code | `3` |
+| Retryable | No. Retrying the same operation unchanged will fail the same way. |
+| More | [guides/build](/docs/guides/build) |
+
 ## Fault injection and crash recovery
 
 ### AF-CHS-001
