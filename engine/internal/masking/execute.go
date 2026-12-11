@@ -66,9 +66,11 @@ type Executor struct {
 	checkpoints Checkpointer
 	// report receives progress, and may be nil.
 	report func(Progress)
-	// foreignKeyTables names the tables of the plan being applied that have a
-	// rewritten column on either side of a foreign key.
-	foreignKeyTables map[string]bool
+	// noReplica maps a table to the constraint that forbids running it under the
+	// replica role (its rewritten columns are referenced, or it cascades).
+	noReplica map[string]string
+	// childSideRewrite names the tables with a rewritten foreign key column.
+	childSideRewrite map[string]bool
 }
 
 // ExecutorOptions configure an executor.
@@ -124,8 +126,10 @@ func (e *Executor) Apply(ctx context.Context, conn *pgx.Conn, plan Plan) (Result
 			len(plan.Problems), describeProblems(plan.Problems))
 	}
 	started := e.clock.Now()
-	e.foreignKeyTables = foreignKeyTables(plan)
 	res := Result{CopiedUnchanged: plan.CopiedUnchangedNames()}
+	if err := e.prepareForeignKeys(ctx, conn, plan); err != nil {
+		return Result{Refused: true}, err
+	}
 
 	for _, tp := range plan.Tables {
 		rows, resumed, err := e.applyTable(ctx, conn, tp)
@@ -329,6 +333,10 @@ func (e *Executor) applyChunk(
 	// The application's own UPDATE triggers would refuse the rewrite (a guard on
 	// an append only audit table did), so they are suspended for this
 	// transaction and put back before it commits.
+	triggersBefore, err := readUserTriggers(ctx, tx, tp.Table.dialect().Qualify(tp.Table))
+	if err != nil {
+		return 0, nil, fmt.Errorf("masking: reading the triggers of %s: %w", tp.Table, err)
+	}
 	restoreTriggers, err := e.suspendTriggers(ctx, tx, tp)
 	if err != nil {
 		return 0, nil, err
@@ -377,6 +385,11 @@ func (e *Executor) applyChunk(
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return 0, nil, fmt.Errorf("masking: committing %s: %w", tp.Table, err)
+	}
+	if len(triggersBefore) > 0 {
+		if err := e.verifyTriggers(ctx, conn, tp, triggersBefore); err != nil {
+			return 0, nil, err
+		}
 	}
 	return int64(len(batch)), last, nil
 }

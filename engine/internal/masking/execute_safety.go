@@ -4,90 +4,255 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
+// This file is what keeps masking from being stopped by a database's own rules,
+// without ever letting one of them keep real data alive.
+//
+// Three things can get in the way of rewriting a row, and each is dealt with in
+// the narrowest way that works:
+//
+//   - a trigger of the application's own on UPDATE (a guard on an append only
+//     audit table refused the rewrite, fourth Posthouse proof P4-4): disabled by
+//     name for the one transaction and put back exactly as it was;
+//   - a foreign key that points at a column being rewritten: it stays ENFORCED.
+//     With ON UPDATE CASCADE the database rewrites the children, in the tables
+//     of the plan and outside it, to the masked value; without it the rewrite is
+//     refused before anything is written, naming the constraint, because the
+//     alternative leaves the children holding the real value;
+//   - a foreign key on a column being rewritten that no parent can match yet:
+//     the replica role, only for such a table and only when the role may set it.
+//
+// session_replication_role = replica is never used for a table whose rewritten
+// columns are referenced by a foreign key or that is the parent in a constraint
+// with a cascading action: with it the cascade does not run, and the children
+// keep what production had.
+
+// foreignKey is one foreign key as pg_constraint describes it, single column or
+// composite, wherever its tables are.
+type foreignKey struct {
+	name                      string
+	childSchema, childTable   string
+	childCols                 []string
+	parentSchema, parentTable string
+	parentCols                []string
+	onUpdate, onDelete        string // pg_constraint confupdtype, confdeltype: a no action, r restrict, c cascade, n set null, d set default
+}
+
+func (f foreignKey) child() string  { return f.childSchema + "." + f.childTable }
+func (f foreignKey) parent() string { return f.parentSchema + "." + f.parentTable }
+
+// readForeignKeys reads every foreign key in the database.
+func readForeignKeys(ctx context.Context, conn *pgx.Conn) ([]foreignKey, error) {
+	rows, err := conn.Query(ctx, `
+		SELECT con.conname, cn.nspname, cc.relname,
+		       (SELECT array_agg(a.attname ORDER BY k.ord)
+		          FROM unnest(con.conkey) WITH ORDINALITY k(attnum, ord)
+		          JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum),
+		       pn.nspname, pc.relname,
+		       (SELECT array_agg(a.attname ORDER BY k.ord)
+		          FROM unnest(con.confkey) WITH ORDINALITY k(attnum, ord)
+		          JOIN pg_attribute a ON a.attrelid = con.confrelid AND a.attnum = k.attnum),
+		       con.confupdtype::text, con.confdeltype::text
+		FROM pg_constraint con
+		JOIN pg_class cc ON cc.oid = con.conrelid JOIN pg_namespace cn ON cn.oid = cc.relnamespace
+		JOIN pg_class pc ON pc.oid = con.confrelid JOIN pg_namespace pn ON pn.oid = pc.relnamespace
+		WHERE con.contype = 'f'
+		ORDER BY cn.nspname, cc.relname, con.conname`)
+	if err != nil {
+		return nil, fmt.Errorf("masking: reading the foreign keys: %s", sqlState(err))
+	}
+	defer rows.Close()
+	var out []foreignKey
+	for rows.Next() {
+		var f foreignKey
+		if err := rows.Scan(&f.name, &f.childSchema, &f.childTable, &f.childCols,
+			&f.parentSchema, &f.parentTable, &f.parentCols, &f.onUpdate, &f.onDelete); err != nil {
+			return nil, fmt.Errorf("masking: reading the foreign keys: %s", sqlState(err))
+		}
+		out = append(out, f)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("masking: reading the foreign keys: %s", sqlState(err))
+	}
+	return out, nil
+}
+
+// rewrittenColumns is every column the plan rewrites, as schema.table -> column.
+func rewrittenColumns(plan Plan) map[string]map[string]bool {
+	out := map[string]map[string]bool{}
+	for _, tp := range plan.Tables {
+		for _, a := range tp.Columns {
+			if !a.Rewrites() {
+				continue
+			}
+			t := tp.Table.String()
+			if out[t] == nil {
+				out[t] = map[string]bool{}
+			}
+			out[t][a.Column.Name] = true
+		}
+	}
+	return out
+}
+
+func touches(rewritten map[string]map[string]bool, table string, cols []string) bool {
+	for _, c := range cols {
+		if rewritten[table][c] {
+			return true
+		}
+	}
+	return false
+}
+
+// prepareForeignKeys reads the foreign keys once, refuses a plan that would
+// rewrite a referenced column the database will not cascade, and records which
+// tables may and may not run under the replica role.
+//
+// It runs before the first write, so a refusal leaves the copy untouched.
+func (e *Executor) prepareForeignKeys(ctx context.Context, conn *pgx.Conn, plan Plan) error {
+	e.noReplica = map[string]string{}
+	e.childSideRewrite = map[string]bool{}
+	rewritten := rewrittenColumns(plan)
+	if len(rewritten) == 0 {
+		return nil
+	}
+	fks, err := readForeignKeys(ctx, conn)
+	if err != nil {
+		return err
+	}
+	for _, f := range fks {
+		if touches(rewritten, f.parent(), f.parentCols) {
+			if f.onUpdate != "c" {
+				return fmt.Errorf("masking: %s is rewritten and the foreign key %s on %s (%s) references it with no ON UPDATE CASCADE, "+
+					"so the database would refuse the update, and with foreign keys switched off the child rows would keep the real value; "+
+					"stop rewriting the referenced column, or make the constraint ON UPDATE CASCADE on the copy",
+					f.parent(), f.name, f.child(), strings.Join(f.childCols, ", "))
+			}
+			e.noReplica[f.parent()] = f.name
+		}
+		if touches(rewritten, f.child(), f.childCols) {
+			e.childSideRewrite[f.child()] = true
+		}
+		if f.onUpdate != "a" || f.onDelete != "a" {
+			if _, set := e.noReplica[f.parent()]; !set && rewritten[f.parent()] != nil {
+				e.noReplica[f.parent()] = f.name
+			}
+		}
+	}
+	return nil
+}
+
+// checkForeignKeys finds foreign keys masking broke, whichever way it ran.
+//
+// Every foreign key in the database is read from pg_constraint, single column or
+// composite, and each one with a rewritten column on either side is checked,
+// including children that are not in the plan at all: a child row whose key has
+// no parent is either orphaned by a rewrite on one side, or still holds the value
+// production had after the parent was rewritten. Both are the same test, rows
+// with no parent. The error names the constraint and counts rows, never a value.
+func (e *Executor) checkForeignKeys(ctx context.Context, conn *pgx.Conn, plan Plan) error {
+	rewritten := rewrittenColumns(plan)
+	if len(rewritten) == 0 {
+		return nil
+	}
+	fks, err := readForeignKeys(ctx, conn)
+	if err != nil {
+		return err
+	}
+	var broken []string
+	for _, f := range fks {
+		if !touches(rewritten, f.parent(), f.parentCols) && !touches(rewritten, f.child(), f.childCols) {
+			continue
+		}
+		var notNull, match []string
+		for i, c := range f.childCols {
+			notNull = append(notNull, "c."+quoteIdent(c)+" IS NOT NULL")
+			match = append(match, "p."+quoteIdent(f.parentCols[i])+" = c."+quoteIdent(c))
+		}
+		q := fmt.Sprintf("SELECT count(*) FROM %s.%s c WHERE %s AND NOT EXISTS (SELECT 1 FROM %s.%s p WHERE %s)",
+			quoteIdent(f.childSchema), quoteIdent(f.childTable), strings.Join(notNull, " AND "),
+			quoteIdent(f.parentSchema), quoteIdent(f.parentTable), strings.Join(match, " AND "))
+		var orphans int64
+		if err := conn.QueryRow(ctx, q).Scan(&orphans); err != nil {
+			return fmt.Errorf("masking: checking the foreign key %s on %s after masking: %s", f.name, f.child(), sqlState(err))
+		}
+		if orphans > 0 {
+			broken = append(broken, fmt.Sprintf("%s on %s (%s) -> %s (%s), %d rows",
+				f.name, f.child(), strings.Join(f.childCols, ", "), f.parent(), strings.Join(f.parentCols, ", "), orphans))
+		}
+	}
+	if len(broken) > 0 {
+		sort.Strings(broken)
+		return fmt.Errorf("masking broke %d foreign keys, so some rows have no parent: %s. "+
+			"Give the key and the column it references the same link, or the same transform on both sides",
+			len(broken), strings.Join(broken, "; "))
+	}
+	return nil
+}
+
 // userTrigger is a trigger the application defined on a table, and how it was
 // enabled.
 type userTrigger struct {
 	name    string
-	enabled string // pg_trigger.tgenabled: O origin, A always (R replica never fires here)
+	enabled string // pg_trigger.tgenabled: O origin, A always, D disabled, R replica
 }
 
 // suspendTriggers stops the application's own UPDATE triggers from firing for
 // the rest of the transaction, and returns what puts them back.
 //
-// Masking rewrites rows, and a guard trigger (an append only audit table is the
-// common one) refuses the rewrite: an audit table raised P0001 "never rewritten"
-// and the golden refresh stopped (fourth Posthouse proof, P4-4). The plan cannot
-// see a trigger, and masking is not the application: no business rule is meant
-// to hold for a row while a copy of production is being made safe.
+// The triggers are disabled by name, and an ALTER TABLE inside the transaction
+// is undone with it on any error, so nothing is left disabled by a failed chunk;
+// on success the returned function re-enables each as it was (enabled, always)
+// and verifyTriggers confirms from pg_trigger afterwards. The foreign key
+// machinery is not touched: those are system triggers.
 //
-// Two ways, tried in this order. ALTER TABLE ... DISABLE TRIGGER names exactly
-// the triggers in the way and leaves every other mechanism running, foreign keys
-// included, but needs the table's owner. Failing that,
-// SET LOCAL session_replication_role = replica, which needs a role that may set
-// it, ends with the transaction by itself, and ALSO stops foreign key checks,
-// which is why checkForeignKeys runs after every table is done. Each attempt is
-// inside a savepoint, because a refused statement would otherwise abort the
-// whole transaction. If neither is allowed the error names the triggers and says
-// so, rather than letting the UPDATE fail with the trigger's own message.
-//
-// It is only ever run by the executor, and the executor only ever writes to the
-// copy it is given: a golden candidate branch, never the source.
+// A role that is not the table's owner cannot do that. The replica role is the
+// fallback, and it is refused for a table whose columns are referenced or that
+// has a cascading action, because it would stop the cascade; the error then names
+// the constraint. A role that may do neither gets an error naming the triggers,
+// not the trigger's own message.
 func (e *Executor) suspendTriggers(ctx context.Context, tx pgx.Tx, tp TablePlan) (func(context.Context) error, error) {
 	noop := func(context.Context) error { return nil }
 	qualified := tp.Table.dialect().Qualify(tp.Table)
+	table := tp.Table.String()
 
-	// A key that is remapped is referenced by foreign keys, and the database
-	// refuses to update a referenced key at all while it enforces them (the
-	// first parent chunk fails with 23503), so a table with such a column runs
-	// under the replica role when the role may set it. Foreign keys are then not
-	// enforced during masking, which is why checkForeignKeys runs afterwards.
+	// A column that must take a value no parent has yet (a foreign key column
+	// being rewritten) cannot be written with the key enforced.
 	replica := false
-	if e.foreignKeyTables[tp.Table.String()] {
+	if e.childSideRewrite[table] && e.noReplica[table] == "" {
 		replica = trySetReplica(ctx, tx)
 	}
 
-	rows, err := tx.Query(ctx, `
-		SELECT tgname, tgenabled::text FROM pg_trigger
-		WHERE tgrelid = $1::regclass AND NOT tgisinternal
-		  AND (tgtype & 16) <> 0 AND tgenabled IN ('O', 'A')
-		ORDER BY tgname`, qualified)
+	triggers, err := readUserTriggers(ctx, tx, qualified)
 	if err != nil {
 		return noop, fmt.Errorf("masking: reading the triggers of %s: %w", tp.Table, err)
 	}
-	var triggers []userTrigger
-	for rows.Next() {
-		var t userTrigger
-		if err := rows.Scan(&t.name, &t.enabled); err != nil {
-			rows.Close()
-			return noop, fmt.Errorf("masking: reading the triggers of %s: %w", tp.Table, err)
+	var live []userTrigger
+	for _, t := range triggers {
+		if t.enabled != "O" && t.enabled != "A" {
+			continue
 		}
-		// Under the replica role only triggers set to fire always still fire.
 		if replica && t.enabled != "A" {
 			continue
 		}
-		triggers = append(triggers, t)
+		live = append(live, t)
 	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return noop, fmt.Errorf("masking: reading the triggers of %s: %w", tp.Table, err)
-	}
-	if len(triggers) == 0 {
+	if len(live) == 0 {
 		return noop, nil
 	}
 
-	// Precisely: disable each, restore each as it was.
 	sp, err := tx.Begin(ctx)
 	if err != nil {
 		return noop, fmt.Errorf("masking: preparing to suspend the triggers of %s: %w", tp.Table, err)
 	}
 	var disableErr error
-	for _, t := range triggers {
+	for _, t := range live {
 		if _, err := sp.Exec(ctx, "ALTER TABLE "+qualified+" DISABLE TRIGGER "+quoteIdent(t.name)); err != nil {
 			disableErr = err
 			break
@@ -98,7 +263,7 @@ func (e *Executor) suspendTriggers(ctx context.Context, tx pgx.Tx, tp TablePlan)
 			return noop, fmt.Errorf("masking: suspending the triggers of %s: %w", tp.Table, err)
 		}
 		return func(ctx context.Context) error {
-			for _, t := range triggers {
+			for _, t := range live {
 				enable := "ENABLE"
 				if t.enabled == "A" {
 					enable = "ENABLE ALWAYS"
@@ -112,17 +277,65 @@ func (e *Executor) suspendTriggers(ctx context.Context, tx pgx.Tx, tp TablePlan)
 	}
 	_ = sp.Rollback(ctx)
 
-	// Not the owner. The replica role is the other way, if this role may set it.
+	names := make([]string, len(live))
+	for i, t := range live {
+		names[i] = t.name
+	}
+	if constraint := e.noReplica[table]; constraint != "" {
+		return noop, fmt.Errorf("masking: %s has triggers that fire on UPDATE (%s), this role may not disable them (%s), and "+
+			"session_replication_role = replica is not used for it because the constraint %s cascades from it and replica mode would stop the cascade; "+
+			"run masking as the table's owner", tp.Table, strings.Join(names, ", "), sqlState(disableErr), constraint)
+	}
 	if !replica && trySetReplica(ctx, tx) {
 		return noop, nil
-	}
-	names := make([]string, len(triggers))
-	for i, t := range triggers {
-		names[i] = t.name
 	}
 	return noop, fmt.Errorf("masking: %s has triggers that fire on UPDATE (%s) and this role may neither disable them "+
 		"(%s) nor set session_replication_role, so the rows cannot be rewritten; run masking as the table's owner or a role that may set it",
 		tp.Table, strings.Join(names, ", "), sqlState(disableErr))
+}
+
+// readUserTriggers reads the application's UPDATE triggers on a table and how
+// each is enabled.
+func readUserTriggers(ctx context.Context, q interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}, qualified string) ([]userTrigger, error) {
+	rows, err := q.Query(ctx, `
+		SELECT tgname, tgenabled::text FROM pg_trigger
+		WHERE tgrelid = $1::regclass AND NOT tgisinternal AND (tgtype & 16) <> 0
+		ORDER BY tgname`, qualified)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []userTrigger
+	for rows.Next() {
+		var t userTrigger
+		if err := rows.Scan(&t.name, &t.enabled); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// verifyTriggers reads the table's triggers back from pg_trigger after the
+// chunk committed and fails if any is in a different state than before.
+func (e *Executor) verifyTriggers(ctx context.Context, conn *pgx.Conn, tp TablePlan, before []userTrigger) error {
+	after, err := readUserTriggers(ctx, conn, tp.Table.dialect().Qualify(tp.Table))
+	if err != nil {
+		return fmt.Errorf("masking: reading the triggers of %s back: %s", tp.Table, sqlState(err))
+	}
+	was := map[string]string{}
+	for _, t := range before {
+		was[t.name] = t.enabled
+	}
+	for _, t := range after {
+		if was[t.name] != t.enabled {
+			return fmt.Errorf("masking: the trigger %s on %s was left in state %q after masking, and was %q before; it must be put back by hand",
+				t.name, tp.Table, t.enabled, was[t.name])
+		}
+	}
+	return nil
 }
 
 // trySetReplica sets the replica role for the rest of the transaction when this
@@ -139,37 +352,6 @@ func trySetReplica(ctx context.Context, tx pgx.Tx) bool {
 	return sp.Commit(ctx) == nil
 }
 
-// foreignKeyTables names the planned tables that have a rewritten column on
-// either side of a single column foreign key.
-func foreignKeyTables(plan Plan) map[string]bool {
-	rewritten := map[string]bool{}
-	for _, tp := range plan.Tables {
-		for _, a := range tp.Columns {
-			if a.Rewrites() {
-				rewritten[tp.Table.String()+"."+a.Column.Name] = true
-			}
-		}
-	}
-	out := map[string]bool{}
-	for _, tp := range plan.Tables {
-		for _, col := range tp.Table.Columns {
-			if col.ForeignKey == "" {
-				continue
-			}
-			child := tp.Table.String() + "." + col.Name
-			if rewritten[child] {
-				out[tp.Table.String()] = true
-			}
-			if rewritten[col.ForeignKey] {
-				if cut := strings.LastIndex(col.ForeignKey, "."); cut > 0 {
-					out[col.ForeignKey[:cut]] = true
-				}
-			}
-		}
-	}
-	return out
-}
-
 // sqlState is the SQLSTATE of a database error, or a fixed phrase, and never
 // any text from it.
 func sqlState(err error) string {
@@ -178,61 +360,4 @@ func sqlState(err error) string {
 		return "SQLSTATE " + pgErr.Code
 	}
 	return "refused"
-}
-
-// checkForeignKeys finds foreign keys that masking broke.
-//
-// Replacing the triggers' protection with the replica role stops the database
-// checking foreign keys while rows are rewritten, and a key that was remapped
-// on one side only (a different link on each, or a rule on the parent and none
-// on the child) leaves orphans that only show up later as an application error.
-// So after the last table, every single column foreign key with a rewritten
-// column on either side is checked for rows that no longer point at anything.
-// The error names the columns and counts rows, never a value. Composite keys are
-// not checked.
-func (e *Executor) checkForeignKeys(ctx context.Context, conn *pgx.Conn, plan Plan) error {
-	rewritten := map[string]bool{}
-	for _, tp := range plan.Tables {
-		for _, a := range tp.Columns {
-			if a.Rewrites() {
-				rewritten[tp.Table.String()+"."+a.Column.Name] = true
-			}
-		}
-	}
-	if len(rewritten) == 0 {
-		return nil
-	}
-	var broken []string
-	for _, tp := range plan.Tables {
-		for _, col := range tp.Table.Columns {
-			if col.ForeignKey == "" {
-				continue
-			}
-			child := tp.Table.String() + "." + col.Name
-			if !rewritten[child] && !rewritten[col.ForeignKey] {
-				continue
-			}
-			cut := strings.LastIndex(col.ForeignKey, ".")
-			dot := strings.Index(col.ForeignKey, ".")
-			if cut < 0 || dot < 0 || dot == cut {
-				continue
-			}
-			parent := quoteIdent(col.ForeignKey[:dot]) + "." + quoteIdent(col.ForeignKey[dot+1:cut])
-			q := fmt.Sprintf("SELECT count(*) FROM %s c WHERE c.%s IS NOT NULL AND NOT EXISTS (SELECT 1 FROM %s p WHERE p.%s = c.%s)",
-				tp.Table.dialect().Qualify(tp.Table), quoteIdent(col.Name), parent, quoteIdent(col.ForeignKey[cut+1:]), quoteIdent(col.Name))
-			var orphans int64
-			if err := conn.QueryRow(ctx, q).Scan(&orphans); err != nil {
-				return fmt.Errorf("masking: checking the foreign key %s -> %s after masking: %s", child, col.ForeignKey, sqlState(err))
-			}
-			if orphans > 0 {
-				broken = append(broken, fmt.Sprintf("%s -> %s (%d rows)", child, col.ForeignKey, orphans))
-			}
-		}
-	}
-	if len(broken) > 0 {
-		return fmt.Errorf("masking broke %d foreign keys, so some rows no longer point at anything: %s. "+
-			"Give the key and the column it references the same link, or the same transform on both sides",
-			len(broken), strings.Join(broken, "; "))
-	}
-	return nil
 }

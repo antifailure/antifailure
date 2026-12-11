@@ -438,13 +438,17 @@ That needs the table's owner. A role that is not the owner falls back to
 neither stops with an error that names the triggers, instead of the trigger's own
 message.
 
-A column that is remapped and sits on either side of a foreign key cannot be
-updated while the database enforces the key, so such a table is also rewritten
-under the replica role where the role may set it. That means foreign keys are not
-enforced during masking, so after the last table every single column foreign key
-with a rewritten column on either side is checked for rows that no longer point at
-anything. The error names the columns and counts rows, never a value, and says to
-give both sides the same link. Composite keys are not checked.
+Foreign keys stay enforced. A rewritten column that other tables reference is only
+allowed when the constraint is `ON UPDATE CASCADE`: the database then rewrites the
+child rows too, including tables outside the plan. Without the cascade the run is
+refused before anything is written, with the constraint named, because the
+alternative leaves the children holding the real value. The replica role is never
+used for a table that a cascade starts from. After the last table every foreign
+key in the database, single column or composite, with a rewritten column on either
+side, is read from the catalog and checked for child rows with no parent. The error
+names the constraint and counts rows, never a value. After each chunk the table's
+triggers are read back from `pg_trigger` and the run fails if any is not in the
+state it was in before.
 
 Each chunk is written in one round trip, not one per row. Through a 40 ms round
 trip that is the difference between about 20 and about 580 rows a second.

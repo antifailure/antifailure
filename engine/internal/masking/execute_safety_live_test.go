@@ -144,36 +144,128 @@ GRANT SET ON PARAMETER session_replication_role TO af_masker_replica;`)
 	require.NotContains(t, err.Error(), "never rewritten", "the trigger's own message is not the answer")
 }
 
-// A foreign key masking broke is reported, naming the columns and a count and no
-// value, and one that both sides rewrote the same way is not.
-func TestMaskingReportsAForeignKeyItBroke(t *testing.T) {
+func selectAll(t *testing.T, conn *pgx.Conn, q string) []string {
+	t.Helper()
+	rows, err := conn.Query(context.Background(), q)
+	require.NoError(t, err)
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var v *string
+		require.NoError(t, rows.Scan(&v))
+		if v == nil {
+			out = append(out, "<null>")
+		} else {
+			out = append(out, *v)
+		}
+	}
+	return out
+}
+
+const realA = "11111111-1111-4111-8111-111111111111"
+const realB = "22222222-2222-4222-8222-222222222222"
+
+// A key that children reference stays enforced while it is rewritten: with ON
+// UPDATE CASCADE the database rewrites the children too, in a table the plan
+// never mentions, so none of them keeps what production had. (With foreign keys
+// switched off the cascade would not run and the real value would survive.)
+func TestMaskingACascadeRewritesAChildOutsideThePlan(t *testing.T) {
+	conn, done := openLiveDatabase(t, `
+CREATE TABLE parents (id integer PRIMARY KEY, ref uuid UNIQUE NOT NULL);
+CREATE TABLE kids (id integer PRIMARY KEY, parent_ref uuid REFERENCES parents(ref) ON UPDATE CASCADE);
+INSERT INTO parents VALUES (1, '`+realA+`'), (2, '`+realB+`');
+INSERT INTO kids VALUES (1, '`+realA+`'), (2, '`+realB+`'), (3, NULL);`)
+	defer done()
+	_, err := applyRules(t, conn, []masking.Rule{{Table: "parents", Column: "ref", Transform: "uuid_remap", Why: "decided"}})
+	require.NoError(t, err)
+	require.Empty(t, selectAll(t, conn, `SELECT parent_ref::text FROM kids WHERE parent_ref IN ('`+realA+`', '`+realB+`')`), "no child holds a real value")
+	require.Equal(t, []string{"2"}, selectAll(t, conn, `SELECT count(*)::text FROM kids k JOIN parents p ON p.ref = k.parent_ref`), "the children follow their parents")
+}
+
+// Without ON UPDATE CASCADE the rewrite of a referenced column is refused before
+// anything is written, and the message names the constraint.
+func TestMaskingRefusesAReferencedColumnThatDoesNotCascade(t *testing.T) {
+	conn, done := openLiveDatabase(t, `
+CREATE TABLE parents (id integer PRIMARY KEY, ref uuid UNIQUE NOT NULL);
+CREATE TABLE kids (id integer PRIMARY KEY, parent_ref uuid, CONSTRAINT kids_parent_fk FOREIGN KEY (parent_ref) REFERENCES parents(ref));
+INSERT INTO parents VALUES (1, '`+realA+`');
+INSERT INTO kids VALUES (1, '`+realA+`');`)
+	defer done()
+	_, err := applyRules(t, conn, []masking.Rule{{Table: "parents", Column: "ref", Transform: "uuid_remap", Why: "decided"}})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "kids_parent_fk")
+	require.Contains(t, err.Error(), "ON UPDATE CASCADE")
+	require.NotContains(t, err.Error(), realA)
+	require.Equal(t, []string{realA}, selectAll(t, conn, `SELECT ref::text FROM parents`), "nothing was written")
+}
+
+// A composite key is read from pg_constraint like any other: it cascades when it
+// says so, and a child that was rewritten alone is found.
+func TestMaskingChecksACompositeForeignKey(t *testing.T) {
 	ddl := `
-CREATE TABLE parents (id integer PRIMARY KEY, ref uuid UNIQUE NOT NULL, label text);
-CREATE TABLE kids (id integer PRIMARY KEY, parent_ref uuid REFERENCES parents(ref));
-INSERT INTO parents VALUES (1, '11111111-1111-4111-8111-111111111111', 'a'), (2, '22222222-2222-4222-8222-222222222222', 'b');
-INSERT INTO kids VALUES (1, '11111111-1111-4111-8111-111111111111'), (2, '22222222-2222-4222-8222-222222222222'), (3, NULL);`
-	t.Run("different links break the key", func(t *testing.T) {
+CREATE TABLE parents (id integer PRIMARY KEY, a uuid NOT NULL, b integer NOT NULL, UNIQUE (a, b));
+CREATE TABLE kids (id integer PRIMARY KEY, a uuid, b integer,
+  CONSTRAINT kids_composite_fk FOREIGN KEY (a, b) REFERENCES parents(a, b) ON UPDATE CASCADE);
+INSERT INTO parents VALUES (1, '` + realA + `', 7), (2, '` + realB + `', 8);
+INSERT INTO kids VALUES (1, '` + realA + `', 7), (2, '` + realB + `', 8);`
+	t.Run("the cascade carries the child", func(t *testing.T) {
 		conn, done := openLiveDatabase(t, ddl)
 		defer done()
-		_, err := applyRules(t, conn, []masking.Rule{
-			{Table: "parents", Column: "ref", Transform: "uuid_remap", Link: "parent", Why: "decided"},
-			{Table: "kids", Column: "parent_ref", Transform: "uuid_remap", Link: "other", Why: "decided"},
-		})
-		require.Error(t, err)
-		require.Contains(t, err.Error(), "kids.parent_ref")
-		require.Contains(t, err.Error(), "parents.ref")
-		require.Contains(t, err.Error(), "2 rows")
-		require.NotContains(t, err.Error(), "11111111")
-	})
-	t.Run("one shared link keeps it", func(t *testing.T) {
-		conn, done := openLiveDatabase(t, ddl)
-		defer done()
-		_, err := applyRules(t, conn, []masking.Rule{
-			{Table: "parents", Column: "ref", Transform: "uuid_remap", Link: "parent", Why: "decided"},
-			{Table: "kids", Column: "parent_ref", Transform: "uuid_remap", Link: "parent", Why: "decided"},
-		})
+		_, err := applyRules(t, conn, []masking.Rule{{Table: "parents", Column: "a", Transform: "uuid_remap", Why: "decided"}})
 		require.NoError(t, err)
+		require.Empty(t, selectAll(t, conn, `SELECT a::text FROM kids WHERE a IN ('`+realA+`', '`+realB+`')`))
 	})
+	t.Run("a child rewritten alone is orphaned and named", func(t *testing.T) {
+		conn, done := openLiveDatabase(t, ddl)
+		defer done()
+		_, err := applyRules(t, conn, []masking.Rule{{Table: "kids", Column: "a", Transform: "uuid_remap", Why: "decided"}})
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "kids_composite_fk")
+		require.Contains(t, err.Error(), "2 rows")
+		require.NotContains(t, err.Error(), realA)
+	})
+}
+
+// A child column that is nulled leaves nothing without a parent.
+func TestMaskingAChildColumnSetToNullBreaksNothing(t *testing.T) {
+	conn, done := openLiveDatabase(t, `
+CREATE TABLE parents (id integer PRIMARY KEY, ref uuid UNIQUE NOT NULL);
+CREATE TABLE kids (id integer PRIMARY KEY, parent_ref uuid REFERENCES parents(ref));
+INSERT INTO parents VALUES (1, '`+realA+`');
+INSERT INTO kids VALUES (1, '`+realA+`');`)
+	defer done()
+	_, err := applyRules(t, conn, []masking.Rule{{Table: "kids", Column: "parent_ref", Transform: "nullify", Why: "decided"}})
+	require.NoError(t, err)
+}
+
+// A role that cannot disable the table's triggers does not fall back to the
+// replica role for a table whose key cascades: that would stop the cascade and
+// leave the children with the real value. The error names the constraint.
+func TestMaskingDoesNotUseTheReplicaRoleWhereACascadeWouldStop(t *testing.T) {
+	conn, done := openLiveDatabase(t, `
+CREATE TABLE parents (id uuid PRIMARY KEY, note text);
+CREATE TABLE kids (id uuid PRIMARY KEY, CONSTRAINT kids_cascade_fk FOREIGN KEY (id) REFERENCES parents(id) ON UPDATE CASCADE);
+CREATE FUNCTION guard() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'never'; END $$;
+CREATE TRIGGER guard BEFORE UPDATE ON parents FOR EACH ROW EXECUTE FUNCTION guard();
+INSERT INTO parents VALUES ('`+realA+`', 'n'); INSERT INTO kids VALUES ('`+realA+`');
+CREATE ROLE af_masker_cascade NOLOGIN;
+GRANT USAGE ON SCHEMA public TO af_masker_cascade;
+GRANT SELECT, UPDATE ON parents, kids TO af_masker_cascade;
+GRANT SET ON PARAMETER session_replication_role TO af_masker_cascade;`)
+	defer done()
+	ctx := context.Background()
+	defer func() {
+		_, _ = conn.Exec(ctx, "RESET ROLE")
+		_, _ = conn.Exec(ctx, "REVOKE SET ON PARAMETER session_replication_role FROM af_masker_cascade")
+		_, _ = conn.Exec(ctx, "DROP OWNED BY af_masker_cascade")
+		_, _ = conn.Exec(ctx, "DROP ROLE IF EXISTS af_masker_cascade")
+	}()
+	_, err := conn.Exec(ctx, "SET ROLE af_masker_cascade")
+	require.NoError(t, err)
+	_, err = applyRules(t, conn, []masking.Rule{{Table: "parents", Column: "id", Transform: "uuid_remap", Link: "pid", Why: "decided"}, {Table: "parents", Column: "note", Transform: "free_text", Why: "decided"}})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "kids_cascade_fk")
+	require.Contains(t, err.Error(), "replica")
 }
 
 // uuid_remap could not read a uuid column that is not a key: pgx returned
