@@ -121,7 +121,10 @@ func TestPrepareBranchRetryStage(t *testing.T) {
 						// DefaultStagePolicy backoffs are 15s, 30s, 60s
 						// Two retries means two sleeps: 15s then 30s
 						// The fake clock should have advanced by 45s total
-						require.Equal(t, 45*time.Second, fc.Since(start), "fake clock should have advanced by 15s + 30s")
+						// The ticker advances the clock in 100ms steps, so it can overshoot a
+						// pause by one step: the two pauses are 15s and 30s, never less.
+						require.GreaterOrEqual(t, fc.Since(start), 45*time.Second, "fake clock should have advanced by 15s + 30s")
+						require.Less(t, fc.Since(start), 46*time.Second)
 					}
 					return
 
