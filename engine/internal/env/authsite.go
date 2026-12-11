@@ -59,6 +59,6 @@ func (o *Orchestrator) applyAuthSite(ctx context.Context, s *session, result *Re
 	if aerr != nil {
 		o.recordAuthSiteFailure(s, result, aerr)
 	} else if done {
-		o.progress("the branch's sign in site address is the environment's own")
+		o.progress("the branch's sign in site address is the environment's own, and its outbound auth mail is switched off")
 	}
 }

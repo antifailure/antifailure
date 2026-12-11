@@ -13875,8 +13875,12 @@ receiving it is a person getting mail from a pull request.
 
 ### Sign in by an emailed code on a Supabase branch
 
-A Supabase branch's auth cannot send mail. When the application asks it for a
-code (` + "`" + `signInWithOtp` + "`" + `) the branch answers ` + "`" + `500 Error sending magic link email` + "`" + `,
+An environment's Supabase branch is not allowed to send mail. A branch inherits
+its parent project's custom SMTP settings, production's mail provider and
+credentials included, so at ` + "`" + `af up` + "`" + ` Antifailure points the branch's SMTP at a
+sink that accepts nothing and lowers its mail rate limit, on the environment's
+own branch only. When the application asks it for a code (` + "`" + `signInWithOtp` + "`" + `) the
+branch answers ` + "`" + `500 Error sending magic link email` + "`" + `,
 the application turns that into an error, and its page never shows the field the
 code goes in. The egress capture never sees the mail either, because the
 application did not send it. So on a branch the page's own code step cannot be
@@ -19170,9 +19174,16 @@ engine makes a sign in code it also passes the environment's address as
 it is always ` + "`" + `authenticated` + "`" + `. The persona's own ` + "`" + `role:` + "`" + ` is written to
 ` + "`" + `user_metadata.role` + "`" + `.
 
-**Whether mail can be sent.** It cannot. The branch's mailer answers ` + "`" + `500 Error
-sending magic link email` + "`" + `, so an application that asks for a code itself never
-shows its code field. See [Personas](/docs/guides/personas) for the two ways
+**Whether mail can be sent.** It cannot, on purpose. The branch inherits the
+parent project's custom SMTP block, host and credentials included, and a branch
+that could use it could send real mail through production's provider. So ` + "`" + `af up` + "`" + `
+overwrites the branch's SMTP host and port with a sink that accepts nothing,
+clears its SMTP user and password without reading them, and sets its mail rate
+limit to the minimum, in the same guarded call that sets the site address.
+The branch's mailer answers ` + "`" + `500 Error sending magic link email` + "`" + `, so an
+application that asks for a code itself never shows its code field. ` + "`" + `generate_link` + "`" + `
+and ` + "`" + `/auth/v1/verify` + "`" + ` do not send mail; that they are unaffected still needs a
+run on a real branch. See [Personas](/docs/guides/personas) for the two ways
 through, ` + "`" + `login: session` + "`" + ` and a branch with SMTP of your own. The Management API
 accepts ` + "`" + `smtp_host` + "`" + `, ` + "`" + `smtp_port` + "`" + `, ` + "`" + `smtp_user` + "`" + `, ` + "`" + `smtp_pass` + "`" + `, ` + "`" + `smtp_admin_email` + "`" + `
 and ` + "`" + `smtp_max_frequency` + "`" + ` on that same endpoint, and Supabase documents branch
@@ -19180,6 +19191,14 @@ secrets for SMTP credentials. Antifailure does not configure a mail server for
 the branch itself, because the server would have to be reachable from Supabase's
 network and nothing the engine runs is, and whether the endpoint accepts SMTP
 settings for a branch project has not been measured.
+
+## The status MIGRATIONS_FAILED on a branch
+
+The Management API lists an environment's branch, and the golden's, as
+` + "`" + `MIGRATIONS_FAILED` + "`" + ` while ` + "`" + `af` + "`" + ` reports success. That is expected: Supabase
+replays the project's migrations on a new branch and the replay fails, and the
+branch is then emptied and filled from the golden, which is what the environment
+uses. Nothing there needs chasing.
 
 ## Where the attestation lives
 

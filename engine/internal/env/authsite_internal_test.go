@@ -117,7 +117,7 @@ func TestApplyAuthSiteSuccessAppendsNothingAndEmitsProgress(t *testing.T) {
 
 	require.Empty(t, result.Degraded, "success must not append to Degraded")
 	require.Len(t, progressLines, 1)
-	require.Equal(t, "the branch's sign in site address is the environment's own", progressLines[0])
+	require.Equal(t, "the branch's sign in site address is the environment's own, and its outbound auth mail is switched off", progressLines[0])
 	require.Equal(t, "branch-ref-1", ap.seenBranch.ProviderRef)
 	require.Equal(t, "https://env.example.test", ap.seenURL)
 }

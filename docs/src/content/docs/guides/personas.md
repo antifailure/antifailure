@@ -53,8 +53,12 @@ receiving it is a person getting mail from a pull request.
 
 ### Sign in by an emailed code on a Supabase branch
 
-A Supabase branch's auth cannot send mail. When the application asks it for a
-code (`signInWithOtp`) the branch answers `500 Error sending magic link email`,
+An environment's Supabase branch is not allowed to send mail. A branch inherits
+its parent project's custom SMTP settings, production's mail provider and
+credentials included, so at `af up` Antifailure points the branch's SMTP at a
+sink that accepts nothing and lowers its mail rate limit, on the environment's
+own branch only. When the application asks it for a code (`signInWithOtp`) the
+branch answers `500 Error sending magic link email`,
 the application turns that into an error, and its page never shows the field the
 code goes in. The egress capture never sees the mail either, because the
 application did not send it. So on a branch the page's own code step cannot be
