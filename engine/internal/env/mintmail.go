@@ -3,7 +3,6 @@ package env
 import (
 	"context"
 	"encoding/json"
-	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
@@ -80,7 +79,7 @@ func (o *Orchestrator) mintFor(ctx context.Context, s *session, to string) (loca
 		return local.Message{}, false, err
 	}
 	o.opts.Redactor.Register(key.Reveal())
-	minted, err := personas.MintSignIn(ctx, &http.Client{Timeout: 20 * time.Second}, base, key, to)
+	minted, err := personas.MintSignIn(ctx, nil, base, key, to)
 	if err != nil {
 		return local.Message{}, false, err
 	}

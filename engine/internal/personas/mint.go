@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/antifailure/antifailure/engine/internal/secrets"
+	"github.com/antifailure/antifailure/engine/pkg/airgap"
 )
 
 // Minted is a sign in code and link GoTrue made for one user without sending
@@ -40,7 +41,7 @@ func MintSignIn(
 	ctx context.Context, client *http.Client, base string, serviceKey secrets.Value, email string,
 ) (Minted, error) {
 	if client == nil {
-		client = &http.Client{Timeout: 20 * time.Second}
+		client = airgap.Client(airgap.SitePersonas, 20*time.Second)
 	}
 	req, err := jsonRequest(http.MethodPost, strings.TrimRight(base, "/")+"/auth/v1/admin/generate_link",
 		map[string]any{"type": "magiclink", "email": email})
