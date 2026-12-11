@@ -509,6 +509,109 @@ rules:
     why: "card, which is the only value"
 
   # ---------------------------------------------------------------------------
+  # Columns a CHECK constrains, decided by a person.
+  #
+  # The engine no longer guesses for a column with a CHECK that no rule names:
+  # it asks, because a guess either fails the constraint partway through a run
+  # or keeps something that was not read. Each one below was read against the
+  # migration that made it. A fixed vocabulary is kept; a value that locates
+  # somebody's infrastructure, repository or content is replaced by a
+  # transform that is probed against the CHECK before the plan will run.
+  # ---------------------------------------------------------------------------
+
+  - table: artifact_chunks
+    column: bytes
+    transform: hash_hex
+    satisfies_checks: true
+    why: "a chunk of an uploaded artifact. Replaced by a hash, which keeps the bounded size the CHECK asks for and none of the content"
+  - table: artifacts
+    column: backend
+    transform: preserve
+    why: "which store holds the bytes: a fixed vocabulary the application branches on"
+  - table: audit_stream_destinations
+    column: url
+    transform: url
+    satisfies_checks: true
+    why: "a customer's collector address. Rewritten to another https address that carries no credentials, which is what the CHECK asks for"
+  - table: audit_stream_destinations
+    column: ciphertext
+    transform: hash_hex
+    satisfies_checks: true
+    why: "the customer's sealed collector credential. Unreadable without the sealing key and not the customer's blob in a copy"
+  - table: audit_stream_destinations
+    column: nonce
+    transform: hash_hex
+    satisfies_checks: true
+    why: "the nonce the blob was sealed with, replaced beside the blob"
+  - table: feature_flags
+    column: key
+    transform: preserve
+    why: "the name of a flag, matched by literal value by the application. It names a switch, not a person"
+  - table: mcp_authorization_codes
+    column: code_challenge_method
+    transform: preserve
+    why: "the PKCE method, which the CHECK pins to S256. A protocol constant"
+  - table: mcp_clients
+    column: redirect_uris
+    transform: each:url
+    satisfies_checks: true
+    why: "where a client asked to be sent back to, one address per element. Each is rewritten and the list keeps its length"
+  - table: oidc_repository_bindings
+    column: repository
+    transform: repository
+    satisfies_checks: true
+    why: "owner/name of a customer's repository, which identifies the customer. The repository transform keeps the shape the CHECK asks for"
+  - table: runtime_commands
+    column: kind
+    transform: preserve
+    why: "a command name the runtime matches by value. A fixed vocabulary"
+  - table: runtime_commands
+    column: state
+    transform: preserve
+    why: "where a command is in its life. A fixed vocabulary the CHECK ties to a timestamp"
+  - table: sso_connections
+    column: default_role
+    transform: preserve
+    why: "the role a new member gets. A fixed vocabulary, and the CHECK says it is never owner"
+  - table: website_assets
+    column: bytes
+    transform: preserve
+    why: "the marketing site's own images, video and fonts, which are public and whose size the CHECK ties to the byte count"
+  - table: website_draft
+    column: id
+    transform: preserve
+    why: "always the literal homepage"
+  - table: website_published
+    column: id
+    transform: preserve
+    why: "always the literal homepage"
+  - table: website_refresh_jobs
+    column: lease_token
+    transform: nullify
+    why: "a worker's lease on a job. Nullable, and a copy holds no lease"
+  - table: website_secrets
+    column: value
+    transform: hash_hex
+    satisfies_checks: true
+    why: "a signing secret of the site's publishing path. Replaced, so a copy cannot sign what production would accept"
+  - table: workload_evidence
+    column: availability
+    transform: preserve
+    why: "whether the evidence is held or expired. A fixed vocabulary"
+  - table: workload_run_results
+    column: kind
+    transform: preserve
+    why: "which kind of workload produced the result. A fixed vocabulary the CHECK matches to the shape"
+  - table: workload_runs
+    column: state
+    transform: preserve
+    why: "where a run is in its life. A fixed vocabulary"
+  - table: workload_versions
+    column: source
+    transform: preserve
+    why: "where a definition came from. A fixed vocabulary"
+
+  # ---------------------------------------------------------------------------
   # Columns the verification scan cannot read.
   #
   # bytea. The scan reads text, and a bytea column was not text, not skipped

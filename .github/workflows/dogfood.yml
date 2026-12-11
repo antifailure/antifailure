@@ -473,7 +473,9 @@ jobs:
         # it cannot read. Those are the ones that would leave a table half
         # masked, and catching them here is worth the step.
         #
-        # It does NOT fail on a column nobody classified. That column is listed
+        # It fails on a column a CHECK constrains that no rule names (the engine
+        # asks a person rather than guess, and masking.yaml carries those
+        # answers), and it does NOT fail on any other column nobody classified. That column is listed
         # under "Columns no rule covers" in the output above, with what the
         # default did to it, and the output is where somebody has to look.
         # Making the step refuse instead would fail the next migration that
