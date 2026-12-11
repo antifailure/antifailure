@@ -521,12 +521,28 @@ deps:
 # Build
 # ---------------------------------------------------------------------------
 
-# Build the af binary into bin/af.
+# Build the af binary into bin/af with commit and build date stamps.
+# A binary built without the stamp reports commit none which made a proof run unable to say which source it ran.
 build:
-    @mkdir -p bin
-    cd engine && go build -o ../bin/af ./cmd/af
-    @echo "bin/af"
-    @./bin/af version
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mkdir -p bin
+    commit=""
+    date=""
+    if git rev-parse --git-dir > /dev/null 2>&1; then
+      commit="$(git rev-parse --short=12 HEAD)"
+      if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+        commit="${commit}-dirty"
+      fi
+      date="$(git show -s --format=%cI HEAD)"
+      (cd engine && go build -trimpath \
+        -ldflags "-X github.com/antifailure/antifailure/engine/internal/cli.Commit=$commit -X github.com/antifailure/antifailure/engine/internal/cli.BuildDate=$date" \
+        -o ../bin/af ./cmd/af)
+    else
+      (cd engine && go build -o ../bin/af ./cmd/af)
+    fi
+    echo "bin/af"
+    ./bin/af version
 
 # Build it the way a release does, so the version is stamped.
 #
