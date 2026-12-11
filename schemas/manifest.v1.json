@@ -923,7 +923,7 @@
             "session"
           ],
           "default": "password",
-          "description": "How this persona signs in. none is for an application with no sign in, or a page that is public: the agent goes straight to start_path. magic_link and email_code read the message from the captured inbox, so they work with no mail provider at all. The runner drives none, password, magic_link, email_code and sms_code today; a persona set to totp or session is reported as blocked with the reason, rather than failing the change."
+          "description": "How this persona signs in. none is for an application with no sign in, or a page that is public: the agent goes straight to start_path. magic_link and email_code read the message from the captured inbox, so they work with no mail provider at all. The runner drives none, password, magic_link, email_code and sms_code today; a persona set to totp is reported as blocked with the reason, rather than failing the change. session is signed in by the environment itself on a hosted Supabase branch: the engine verifies a code it minted and the runner installs the session, without the sign in page."
         },
         "mfa": {
           "type": "boolean",
@@ -934,6 +934,14 @@
           "type": "string",
           "maxLength": 512,
           "description": "Where this persona's sign-in form lives, when it is not where the workflow starts. The runner looks for a form at the workflow's start path first and then at the usual paths, which finds the wrong form for a persona whose sign-in surface is elsewhere on the same origin, such as an operator portal beside a customer console."
+        },
+        "session_storage": {
+          "type": "string",
+          "enum": [
+            "cookie",
+            "local_storage"
+          ],
+          "description": "Where the application's auth library keeps the session of a persona whose login is session. cookie is what @supabase/ssr does; local_storage is what supabase-js does in a browser. Omit it and the engine reads it from the project's package.json."
         },
         "attributes": {
           "type": "object",

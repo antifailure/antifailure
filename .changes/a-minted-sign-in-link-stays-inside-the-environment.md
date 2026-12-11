@@ -1,0 +1,5 @@
+# security
+
+A sign in link made for a persona on a Supabase branch led to production.
+
+A branch inherits its parent project's auth settings, so the link the engine's code request produced carried `redirect_to=https://<production site>`; anything that followed it left the environment. The engine now always sends the environment's own address as `redirect_to` when it makes a code, refuses to make one when it does not know that address, and withholds any link whose `redirect_to` leads somewhere else (the code, which only works against the branch's own auth, is still shown). At `af up` the branch's site URL and redirect allow list are set to the environment's own address, through the Management API, on the environment's own branch only: the call is refused for the production project and for the default branch, and it reads the setting back to prove the branch kept it. If the branch refuses the setting, `af up` still finishes and says so in its degraded list. Tested against fake Management and auth APIs; a real branch is not yet proven.

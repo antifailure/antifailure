@@ -526,7 +526,7 @@ var knownKeys = []string{
 	"virtual_relationships", "default", "allow_ipv6", "rules",
 	"host", "mode", "paths", "methods", "rate_limit", "credential", "fixtures",
 	"webhook_path", "note", "emulator",
-	"email", "phone", "role", "login", "mfa", "attributes", "sign_in_path",
+	"email", "phone", "role", "login", "mfa", "attributes", "sign_in_path", "session_storage",
 	"description", "persona", "start_path", "independent", "budget", "expect", "tags",
 	"steps", "usd", "duration", "sql",
 	// The terminal surface: its own list of workflows, what is typed at the

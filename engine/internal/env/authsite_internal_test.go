@@ -1,0 +1,106 @@
+package env
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/antifailure/antifailure/engine/internal/journal"
+	"github.com/antifailure/antifailure/engine/pkg/provider"
+)
+
+type authSiteProvider struct {
+	provider.Database
+	seenBranch provider.Branch
+	seenURL    string
+	err        error
+}
+
+func (a *authSiteProvider) Name() string { return "supabase" }
+
+func (a *authSiteProvider) ConfigureAuthSite(_ context.Context, b provider.Branch, siteURL string) error {
+	a.seenBranch = b
+	a.seenURL = siteURL
+	return a.err
+}
+
+func authSiteFixture(t *testing.T, journalBranchRef string) (*Orchestrator, *session, *authSiteProvider) {
+	t.Helper()
+	o, s, _, _ := emptySourceFixture(t, nil)
+	ap := &authSiteProvider{}
+	s.dbProv = ap
+	// The reference the provider needs is in the journal, as it is after af up.
+	rec, err := s.journal.Intent(context.Background(), o.envID, "supabase", journal.KindDatabaseBranch, o.envID, nil)
+	require.NoError(t, err)
+	require.NoError(t, s.journal.Commit(context.Background(), rec.ID, journalBranchRef))
+	return o, s, ap
+}
+
+func TestConfigureAuthSiteCallsProviderWithJournalledBranchAndURL(t *testing.T) {
+	ctx := context.Background()
+	o, s, ap := authSiteFixture(t, "branch-ref-1")
+
+	done, err := o.configureAuthSite(ctx, s, "https://env.example.test")
+	require.NoError(t, err)
+	require.True(t, done)
+	require.Equal(t, "branch-ref-1", ap.seenBranch.ProviderRef)
+	require.Equal(t, o.envID, ap.seenBranch.EnvID)
+	require.Equal(t, "https://env.example.test", ap.seenURL)
+}
+
+func TestConfigureAuthSiteDoesNothingWhenURLIsEmpty(t *testing.T) {
+	ctx := context.Background()
+	o, s, ap := authSiteFixture(t, "branch-ref-1")
+
+	done, err := o.configureAuthSite(ctx, s, "")
+	require.NoError(t, err)
+	require.False(t, done)
+	require.Empty(t, ap.seenBranch.ProviderRef)
+	require.Empty(t, ap.seenURL)
+}
+
+func TestConfigureAuthSiteDoesNothingWhenProviderDoesNotImplementInterface(t *testing.T) {
+	ctx := context.Background()
+	o, s, _, _ := emptySourceFixture(t, nil) // in-memory fake database, no ConfigureAuthSite
+	rec, err := s.journal.Intent(ctx, o.envID, "inmemory", journal.KindDatabaseBranch, o.envID, nil)
+	require.NoError(t, err)
+	require.NoError(t, s.journal.Commit(ctx, rec.ID, "branch-ref-1"))
+
+	done, err := o.configureAuthSite(ctx, s, "https://env.example.test")
+	require.NoError(t, err)
+	require.False(t, done)
+}
+
+func TestConfigureAuthSiteRecordsFailureAndRedactsError(t *testing.T) {
+	ctx := context.Background()
+	o, s, ap := authSiteFixture(t, "branch-ref-1")
+
+	// Register a canary secret that should be redacted.
+	canary := "CANARY-KEY-123"
+	o.opts.Redactor.Register(canary)
+	ap.err = errors.New("supabase: the request failed with " + canary)
+
+	var result Result
+	done, err := o.configureAuthSite(ctx, s, "https://env.example.test")
+	require.True(t, done)
+	require.Error(t, err)
+
+	o.recordAuthSiteFailure(s, &result, err)
+
+	require.Len(t, result.Degraded, 1)
+	require.Contains(t, result.Degraded[0], "sign in site address could not be set")
+	require.NotContains(t, result.Degraded[0], canary, "the canary secret must be redacted")
+}
+
+func TestConfigureAuthSiteDoesNothingWhenNoJournalRecord(t *testing.T) {
+	ctx := context.Background()
+	o, s, ap := authSiteFixture(t, "") // empty branch ref
+
+	done, err := o.configureAuthSite(ctx, s, "https://env.example.test")
+	require.NoError(t, err)
+	require.False(t, done)
+	require.Empty(t, ap.seenBranch.ProviderRef)
+	require.Empty(t, ap.seenURL)
+}

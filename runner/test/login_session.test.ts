@@ -1,0 +1,329 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { signIn, FIELD, type Page, type Persona } from '../src/login.ts';
+import type { InboxSource, SessionBundle } from '../src/inbox.ts';
+import { CommandInbox } from '../src/inbox.ts';
+
+/** FakePage records what was typed and pressed, and answers with whatever the
+ *  test says the application would show. */
+class FakePage implements Page {
+  filled: Record<string, string> = {};
+  clicked: string[] = [];
+  visited: string[] = [];
+  outcome: RegExp | null;
+  current = 'https://app.test/login';
+  installedSession: SessionBundle | null = null;
+  installedBaseURL: string | null = null;
+
+  constructor(outcome: RegExp | null) { this.outcome = outcome; }
+
+  signInAt: readonly string[] | null = null;
+
+  async goto(url: string) { this.visited.push(url); this.current = url; }
+  async fill(field: RegExp, value: string) { this.filled[field.source] = value; }
+  checked: string[] = [];
+  async check(field: RegExp) { this.checked.push(field.source); }
+  async has(_field: RegExp) {
+    if (this.signInAt === null) return true;
+    return this.signInAt.some((p) => this.current.endsWith(p));
+  }
+  onClick: (() => void) | undefined;
+
+  async click(control: RegExp) {
+    this.clicked.push(control.source);
+    this.onClick?.();
+  }
+  async waitForAny(patterns: readonly RegExp[]): Promise<RegExp | null> {
+    if (this.outcome === null) return null;
+    return patterns.find((p) => p.source === this.outcome!.source) ?? null;
+  }
+  async text() { return ''; }
+  url() { return this.current; }
+
+  async installSession(bundle: SessionBundle, baseURL: string): Promise<void> {
+    this.installedSession = bundle;
+    this.installedBaseURL = baseURL;
+  }
+}
+
+class FakePageNoInstallSession implements Page {
+  filled: Record<string, string> = {};
+  clicked: string[] = [];
+  visited: string[] = [];
+  outcome: RegExp | null;
+  current = 'https://app.test/login';
+
+  constructor(outcome: RegExp | null) { this.outcome = outcome; }
+
+  signInAt: readonly string[] | null = null;
+
+  async goto(url: string) { this.visited.push(url); this.current = url; }
+  async fill(field: RegExp, value: string) { this.filled[field.source] = value; }
+  checked: string[] = [];
+  async check(field: RegExp) { this.checked.push(field.source); }
+  async has(_field: RegExp) {
+    if (this.signInAt === null) return true;
+    return this.signInAt.some((p) => this.current.endsWith(p));
+  }
+  onClick: (() => void) | undefined;
+
+  async click(control: RegExp) {
+    this.clicked.push(control.source);
+    this.onClick?.();
+  }
+  async waitForAny(patterns: readonly RegExp[]): Promise<RegExp | null> {
+    if (this.outcome === null) return null;
+    return patterns.find((p) => p.source === this.outcome!.source) ?? null;
+  }
+  async text() { return ''; }
+  url() { return this.current; }
+  // No installSession method
+}
+
+class FakeInboxWithSession implements InboxSource {
+  sessionCalls: string[] = [];
+  sessionResult: SessionBundle | Error;
+  messages: Message[] = [];
+
+  constructor(sessionResult: SessionBundle | Error) {
+    this.sessionResult = sessionResult;
+  }
+
+  async list(limit: number): Promise<readonly Message[]> {
+    return this.messages;
+  }
+
+  async session(persona: string): Promise<SessionBundle> {
+    this.sessionCalls.push(persona);
+    if (this.sessionResult instanceof Error) throw this.sessionResult;
+    return this.sessionResult;
+  }
+}
+
+interface Message {
+  readonly seq: number;
+  readonly at: string;
+  readonly provider: string;
+  readonly kind: string;
+  readonly from?: string;
+  readonly to?: readonly string[];
+  readonly subject?: string;
+  readonly text?: string;
+  readonly html?: string;
+  readonly links?: readonly string[];
+  readonly link?: string;
+  readonly code?: string;
+}
+
+const owner: Persona = {
+  name: 'owner', email: 'owner@example.test', password: 'correct horse', login: 'session',
+};
+
+const validBundle: SessionBundle = {
+  storage: 'cookie',
+  items: [
+    { kind: 'cookie', name: 'session_id', value: 'abc123' },
+    { kind: 'local_storage', name: 'auth_token', value: 'xyz789' },
+  ],
+};
+
+test('login session with inbox.session and page.installSession calls installSession once', async () => {
+  const page = new FakePage(/dashboard/i);
+  const inbox = new FakeInboxWithSession(validBundle);
+
+  const result = await signIn(page, owner, {
+    baseURL: 'https://app.test', inbox, timeoutMs: 1_000,
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.blocked, false);
+  assert.match(result.detail, /was not used/);
+  assert.equal(inbox.sessionCalls.length, 1);
+  assert.equal(inbox.sessionCalls[0], 'owner');
+  assert.equal(page.installedSession, validBundle);
+  assert.equal(page.installedBaseURL, 'https://app.test');
+  assert.equal(page.visited.length, 0, 'must not call goto');
+  assert.equal(page.filled[FIELD.email.source], undefined, 'must not fill email');
+  assert.equal(page.clicked.length, 0, 'must not click');
+});
+
+test('login session with no inbox is blocked', async () => {
+  const page = new FakePage(/dashboard/i);
+
+  const result = await signIn(page, owner, {
+    baseURL: 'https://app.test', timeoutMs: 1_000,
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.blocked, true);
+  assert.match(result.detail, /nothing is available to make it/);
+});
+
+test('login session with page without installSession is blocked', async () => {
+  const page = new FakePageNoInstallSession(/dashboard/i);
+  const inbox = new FakeInboxWithSession(validBundle);
+
+  const result = await signIn(page, owner, {
+    baseURL: 'https://app.test', inbox, timeoutMs: 1_000,
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.blocked, true);
+  assert.equal(result.detail, 'This browser cannot install a session.');
+});
+
+test('login session with inbox.session rejecting is blocked with the message', async () => {
+  const page = new FakePage(/dashboard/i);
+  const inbox = new FakeInboxWithSession(new Error('session unavailable'));
+
+  const result = await signIn(page, owner, {
+    baseURL: 'https://app.test', inbox, timeoutMs: 1_000,
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.blocked, true);
+  assert.equal(result.detail, 'session unavailable');
+});
+
+test('login none still returns ok with no calls', async () => {
+  const page = new FakePage(null);
+  const nonePersona: Persona = { ...owner, login: 'none' };
+
+  const result = await signIn(page, nonePersona, {
+    baseURL: 'https://app.test', timeoutMs: 1_000,
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.blocked, false);
+  assert.equal(page.visited.length, 0);
+  assert.equal(page.filled[FIELD.email.source], undefined);
+  assert.equal(page.clicked.length, 0);
+});
+
+test('CommandInbox.session builds correct args', async () => {
+  let capturedArgs: readonly string[] | null = null;
+  const run = async (args: readonly string[]): Promise<string> => {
+    capturedArgs = args;
+    return JSON.stringify({
+      storage: 'cookie',
+      items: [{ kind: 'cookie', name: 'session_id', value: 'abc123' }],
+    });
+  };
+  const inbox = new CommandInbox(run);
+
+  const bundle = await inbox.session('owner');
+
+  assert.deepEqual(capturedArgs, ['personas', 'session', 'owner', '-o', 'json']);
+  assert.equal(bundle.storage, 'cookie');
+  assert.equal(bundle.items.length, 1);
+});
+
+test('CommandInbox.session rejects invalid storage value', async () => {
+  const run = async (): Promise<string> => JSON.stringify({
+    storage: 'cookies',
+    items: [{ kind: 'cookie', name: 'session_id', value: 'secret-value' }],
+  });
+  const inbox = new CommandInbox(run);
+
+  await assert.rejects(
+    () => inbox.session('owner'),
+    (err: Error) => {
+      assert.match(err.message, /shape the runner does not know/);
+      assert.ok(!err.message.includes('secret-value'), 'must not leak item values');
+      return true;
+    }
+  );
+});
+
+test('CommandInbox.session rejects empty items array', async () => {
+  const run = async (): Promise<string> => JSON.stringify({
+    storage: 'cookie',
+    items: [],
+  });
+  const inbox = new CommandInbox(run);
+
+  await assert.rejects(
+    () => inbox.session('owner'),
+    (err: Error) => {
+      assert.match(err.message, /shape the runner does not know/);
+      return true;
+    }
+  );
+});
+
+test('CommandInbox.session rejects missing items', async () => {
+  const run = async (): Promise<string> => JSON.stringify({
+    storage: 'cookie',
+  });
+  const inbox = new CommandInbox(run);
+
+  await assert.rejects(
+    () => inbox.session('owner'),
+    (err: Error) => {
+      assert.match(err.message, /shape the runner does not know/);
+      return true;
+    }
+  );
+});
+
+test('CommandInbox.session rejects item with invalid kind', async () => {
+  const run = async (): Promise<string> => JSON.stringify({
+    storage: 'cookie',
+    items: [{ kind: 'session_storage', name: 'session_id', value: 'secret-value' }],
+  });
+  const inbox = new CommandInbox(run);
+
+  await assert.rejects(
+    () => inbox.session('owner'),
+    (err: Error) => {
+      assert.match(err.message, /shape the runner does not know/);
+      assert.ok(!err.message.includes('secret-value'), 'must not leak item values');
+      return true;
+    }
+  );
+});
+
+test('CommandInbox.session rejects item with missing name or value', async () => {
+  const run = async (): Promise<string> => JSON.stringify({
+    storage: 'cookie',
+    items: [{ kind: 'cookie', name: 'session_id' }],
+  });
+  const inbox = new CommandInbox(run);
+
+  await assert.rejects(
+    () => inbox.session('owner'),
+    (err: Error) => {
+      assert.match(err.message, /shape the runner does not know/);
+      return true;
+    }
+  );
+});
+
+test('CommandInbox.session rejects non-object items', async () => {
+  const run = async (): Promise<string> => JSON.stringify({
+    storage: 'cookie',
+    items: ['not an object'],
+  });
+  const inbox = new CommandInbox(run);
+
+  await assert.rejects(
+    () => inbox.session('owner'),
+    (err: Error) => {
+      assert.match(err.message, /shape the runner does not know/);
+      return true;
+    }
+  );
+});
+
+test('CommandInbox.session rejects non-object root', async () => {
+  const run = async (): Promise<string> => '"not an object"';
+  const inbox = new CommandInbox(run);
+
+  await assert.rejects(
+    () => inbox.session('owner'),
+    (err: Error) => {
+      assert.match(err.message, /shape the runner does not know/);
+      return true;
+    }
+  );
+});

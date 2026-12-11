@@ -45,7 +45,7 @@ is reserved for fictional use, for the same reason.
 | `email_code` | Waits for the mail, reads the code. |
 | `sms_code` | Reads the code from the captured text. |
 | `totp` | Types the password, then generates the code from the enrolled secret. |
-| `session` | Does not sign in through a form. |
+| `session` | Does not use the sign in page: the environment makes the session and the runner installs it (hosted Supabase). |
 
 Everything except `none` and `password` depends on capture mode: a magic link
 that was really emailed is a link the agent cannot read, and a real address
@@ -53,25 +53,83 @@ receiving it is a person getting mail from a pull request.
 
 ### Sign in by an emailed code on a Supabase branch
 
-Supabase's own mailer cannot send from a branch, so the mail an application asks
-Supabase Auth for never arrives anywhere, and the egress capture never sees it
-because it was not sent through the application. When a persona signs in with
-`email_code` or `magic_link` and the database is a Supabase branch, `af inbox
-list` and `af inbox wait` make the code themselves: they ask the branch's auth
-admin API (`generate_link`, with the branch's own service role key, never
-production's) for the code and link the mail would have carried, and show it in
-the inbox as a message from `supabase-auth`. Nothing is mailed. The same code is
-shown for 30 seconds, because the runner reads the inbox repeatedly during one
-sign in and a new code on every read would replace the one it is about to type.
+A Supabase branch's auth cannot send mail. When the application asks it for a
+code (`signInWithOtp`) the branch answers `500 Error sending magic link email`,
+the application turns that into an error, and its page never shows the field the
+code goes in. The egress capture never sees the mail either, because the
+application did not send it. So on a branch the page's own code step cannot be
+driven with the branch's default mailer, and nothing Antifailure does can change
+what the application does with that error. There are two honest ways through.
 
-Two limits. A code made this way is numbered one above everything the inbox
-holds, and a capture that arrives later counts on from its own sequence, so an
-application that also sends its own mail during the same run can have one
-capture missed. And this was written against a fake GoTrue: a real branch run is
-still to be proven.
+**`login: session` (what `af init` drafts for a Supabase project).** The
+environment signs the persona in and the page's sign in is not used. The engine
+asks the branch's auth admin API (`generate_link`, with the branch's own service
+role key, never production's) for a code, verifies it against the branch's own
+`/auth/v1/verify` with the branch's publishable key (the call the page's
+`verifyOtp` makes), and the runner installs the resulting session the way the
+application's auth library keeps it: as the `sb-<ref>-auth-token` cookie in the
+`@supabase/ssr` format (chunked past 3180 characters), or as the same key in
+`localStorage` for `supabase-js` alone. The engine reads which from the
+project's `package.json`; `session_storage: cookie` or `local_storage` on the
+persona overrides it. The report says the session was installed and that the
+sign in page was not used, so nobody mistakes it for the page flow.
 
-`af init` writes `login: email_code` for the personas when the source calls
-`signInWithOtp` with an email and never `signInWithPassword`.
+```yaml
+personas:
+  - name: owner
+    email: owner@example.test
+    role: admin
+    login: session
+    session_storage: cookie   # optional; detected from package.json when absent
+```
+
+**`login: email_code` drives the page.** It works when the branch can deliver
+mail, which means giving the branch a working SMTP server of your own (Supabase
+documents branch secrets and the `[auth.smtp]` block of `config.toml`; the
+Management API takes `smtp_host`, `smtp_port`, `smtp_user`, `smtp_pass` on
+`PATCH /v1/projects/{ref}/config/auth`). Antifailure does not point a branch at
+an SMTP sink of its own: Supabase's auth would have to reach that sink from
+Supabase's network, and the capture runs on the machine that runs the
+environment, a laptop or a runner with no public mail port, so nothing it hosts
+is reachable from there. Whether Supabase accepts SMTP settings on a branch
+project through that endpoint has not been measured.
+
+#### The inbox contract
+
+* `af inbox list` never makes a code. Reading the inbox must not use up GoTrue's
+  60 second per address allowance, because the application's own request for a
+  code is refused for as long as that allowance is spent.
+* `af inbox wait --persona <name>` (or `--to <address>`) returns the newest code
+  for that persona issued after the wait began, or after `--since <number>`. A
+  code the application's own request or an earlier wait already replaced is
+  never returned. When none has arrived it asks the branch's auth for one, once,
+  and waits out GoTrue's cooldown inside `--timeout`; if the cooldown is longer
+  than the time left it says how many seconds remain. `--no-mint` only waits for
+  what arrives.
+* The runner reads the inbox before it presses the button only to learn where
+  the numbering stood, and asks for the code after the button, so the
+  application's own request always comes first.
+* A code is minted with `redirect_to` set to the environment's own address. A
+  link whose redirect leads anywhere else is withheld and only the code is
+  shown. At `af up` the branch's site URL and redirect allow list are set to the
+  environment's address, on the environment's own branch only; the call is
+  refused for production and for the default branch.
+* Two waits for one persona at the same time share one code.
+
+A persona's `role:` is the application's own word for the role. On Supabase it is
+written to `user_metadata.role`, and the database role in the token
+(`auth.users.role`) is always `authenticated`, because PostgREST runs every query
+as that role and an application role such as `member` is not a database role.
+
+Known limits: a code made by the engine is numbered one above everything the
+inbox holds, so a capture that arrives later can share a number with it; and
+all of this was written against fake auth and management servers, so a run on a
+real branch is still to be proven.
+
+`af init` writes `login: session` for the personas when the project has a
+Supabase directory and the source calls `signInWithOtp` with an email and never
+`signInWithPassword`, and `login: email_code` with the sign in page's `sign_in_path` when it
+finds one for the same source without one.
 
 A persona set to `none` has no account, so nothing is created for it and your
 application does not need anywhere to put one. That is the shape an API with no

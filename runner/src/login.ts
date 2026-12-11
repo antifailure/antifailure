@@ -7,7 +7,7 @@
 // somebody changes a class name and stops working when somebody removes the
 // label a screen reader depends on. That second case is a bug worth failing on.
 
-import type { Message, InboxSource, Match } from './inbox.ts';
+import type { Message, InboxSource, Match, SessionBundle } from './inbox.ts';
 import { waitFor } from './inbox.ts';
 import { totpCode, secondsIntoWindow, PERIOD } from './totp.ts';
 
@@ -92,6 +92,9 @@ export interface Page {
   /** text returns the page's visible text, for the assertions. */
   text(): Promise<string>;
   url(): string;
+  /** Puts a signed in session into the browser's own storage, the way the
+   *  application's auth library would have, without using the sign in page. */
+  installSession?(bundle: SessionBundle, baseURL: string): Promise<void>;
 }
 
 /** What a sign in attempt produced. */
@@ -247,11 +250,50 @@ export async function signIn(
   },
 ): Promise<LoginResult> {
   const timeoutMs = options.timeoutMs ?? 30_000;
-  if (persona.login === 'session' || persona.login === 'none') {
+  if (persona.login === 'none') {
     // The environment provides the session rather than the agent typing
     // credentials, so there is no form to drive and the workflow starts where
     // it starts.
     return { ok: true, blocked: false, detail: 'This persona does not sign in through a form.' };
+  }
+  if (persona.login === 'session') {
+    if (!options.inbox) {
+      return {
+        ok: false,
+        blocked: true,
+        detail: `The persona ${persona.name} signs in with a session the environment makes, and nothing is available to make it.`,
+      };
+    }
+    if (!options.inbox.session) {
+      return {
+        ok: false,
+        blocked: true,
+        detail: `The persona ${persona.name} signs in with a session the environment makes, and nothing is available to make it.`,
+      };
+    }
+    if (!page.installSession) {
+      return {
+        ok: false,
+        blocked: true,
+        detail: 'This browser cannot install a session.',
+      };
+    }
+    let bundle: SessionBundle;
+    try {
+      bundle = await options.inbox.session(persona.name);
+    } catch (err) {
+      return {
+        ok: false,
+        blocked: true,
+        detail: err instanceof Error ? err.message : String(err),
+      };
+    }
+    await page.installSession(bundle, options.baseURL);
+    return {
+      ok: true,
+      blocked: false,
+      detail: `A session was installed for ${persona.name} (${bundle.storage}), made from a code the environment minted. The application's own sign in page was not used.`,
+    };
   }
 
   // An sms code is asked for by number and everything else by address, so the
@@ -332,7 +374,11 @@ async function signInWithLink(
   const want: Match = { to: persona.email, hasLink: true };
   let message: Message;
   try {
-    message = await waitFor(inbox, want, { timeoutMs, after: floor });
+    if (inbox.issue) {
+      message = await inbox.issue(persona.email, floor, timeoutMs);
+    } else {
+      message = await waitFor(inbox, want, { timeoutMs, after: floor });
+    }
   } catch (err) {
     return {
       ok: false, blocked: true,
@@ -380,7 +426,11 @@ async function signInWithCode(
 
   let message: Message;
   try {
-    message = await waitFor(inbox, { to: recipient, hasCode: true }, { timeoutMs, after: floor });
+    if (inbox.issue) {
+      message = await inbox.issue(recipient, floor, timeoutMs);
+    } else {
+      message = await waitFor(inbox, { to: recipient, hasCode: true }, { timeoutMs, after: floor });
+    }
   } catch (err) {
     return { ok: false, blocked: true, detail: err instanceof Error ? err.message : String(err) };
   }
@@ -390,7 +440,15 @@ async function signInWithCode(
       detail: `The message to ${recipient} carried no code to enter.`,
     };
   }
-  await page.fill(FIELD.code, message.code);
+  try {
+    await page.fill(FIELD.code, message.code);
+  } catch {
+    return {
+      ok: false,
+      blocked: true,
+      detail: `The page never showed a field for the code after the request to send one. The application's own request to send the code probably failed (on a Supabase branch the auth mailer cannot send mail). Use login: session for this persona, which signs in without the page's code step, or give the branch a working mailer.`,
+    };
+  }
   await page.click(CONTROL.signIn);
   return settle(page, timeoutMs, persona);
 }

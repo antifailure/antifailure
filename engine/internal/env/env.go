@@ -2297,6 +2297,11 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 	// be browsed; what is missing is the accounts, and that is worth saying
 	// loudly rather than tearing down everything that did work. af test, where
 	// a missing persona genuinely blocks the agents, still treats it as fatal.
+	if done, aerr := o.configureAuthSite(ctx, s, env.URL()); aerr != nil {
+		o.recordAuthSiteFailure(s, result, aerr)
+	} else if done {
+		o.progress("the branch's sign in site address is the environment's own")
+	}
 	if provisioned, perr := o.provisionPersonas(ctx, s); perr != nil {
 		o.recordPersonaFailure(s, result, perr)
 	} else if provisioned != nil {
@@ -3418,61 +3423,11 @@ func (o *Orchestrator) Messages(ctx context.Context, limit int) ([]local.Message
 }
 
 // WaitForMessage blocks until a matching message arrives.
+// It keeps its signature and calls WaitForMessageSince with since=nil, mint=true.
 func (o *Orchestrator) WaitForMessage(
 	ctx context.Context, to, subject string, timeout time.Duration,
 ) (local.Message, error) {
-	rt, err := o.sidecarRuntime(ctx)
-	if err != nil {
-		return local.Message{}, err
-	}
-	defer rt.close()
-
-	match := func(m local.Message) bool {
-		if to != "" {
-			matched := false
-			for _, r := range m.To {
-				if strings.EqualFold(r, to) {
-					matched = true
-					break
-				}
-			}
-			if !matched {
-				return false
-			}
-		}
-		if subject != "" && !strings.Contains(strings.ToLower(m.Subject), strings.ToLower(subject)) {
-			return false
-		}
-		return true
-	}
-
-	// A persona that signs in by a mailed code on a branch whose own mailer
-	// cannot send: read the capture and the codes the engine makes itself, as
-	// `af inbox list` does, until one matches.
-	if _, emailed := o.emailedPersona(to); emailed {
-		deadline := o.opts.Clock.Now().Add(timeout)
-		for {
-			msgs, err := o.PersonaMail(ctx, 200)
-			if err != nil {
-				return local.Message{}, err
-			}
-			for _, m := range msgs {
-				if match(m) {
-					return m, nil
-				}
-			}
-			if !o.opts.Clock.Now().Before(deadline) {
-				return local.Message{}, aferrors.Coded(aferrors.AFNET011,
-					"match", "the filter", "timeout", timeout.Round(time.Second).String())
-			}
-			select {
-			case <-ctx.Done():
-				return local.Message{}, ctx.Err()
-			case <-o.opts.Clock.After(500 * time.Millisecond):
-			}
-		}
-	}
-	return rt.WaitForMessage(ctx, o.envID, match, timeout)
+	return o.WaitForMessageSince(ctx, to, subject, nil, true, timeout)
 }
 
 // DeliverWebhook sends a signed event into the environment.

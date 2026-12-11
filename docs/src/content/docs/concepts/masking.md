@@ -409,12 +409,13 @@ On a Supabase project, Supabase's own migration ledgers are left alone, named on
 by one: `auth.schema_migrations`, `storage.migrations`, `realtime.schema_migrations`,
 `supabase_migrations.schema_migrations`, `supabase_migrations.seed_files` and
 `supabase_functions.migrations`. Supabase creates them on every branch, the branch
-role cannot write them, and they hold bookkeeping, not production data. Nothing else
-of the platform is kept: pg_net's queue and responses carry request headers and
-bodies, and `supabase_functions.hooks` carries webhook payloads. Those schemas are
-never copied from production in the first place, and no rule keeps them. The
-Supabase rules apply only to a catalog that is Supabase's (it has `auth.users` and
-`auth.identities` or `storage.buckets`).
+role cannot write them, and they hold bookkeeping, not production data. pg_net's
+queue and responses carry request headers and bodies, and `supabase_functions.hooks`
+carries webhook payloads, so no rule of yours or of the preset keeps them: they are
+left alone only because the provider says its copy never writes to the `net` and
+`supabase_functions` schemas, and only while the before and after comparison below
+finds them unchanged. The Supabase rules apply only to a catalog that is Supabase's
+(it has `auth.users` and `auth.identities` or `storage.buckets`).
 
 A text column named `timezone`, `time_zone`, `tz`, `locale`, `currency`,
 `currency_code` or `country_code` is kept only on evidence: every distinct value
@@ -455,7 +456,7 @@ init`:
   unique.
 
 On a Supabase project the tables of the `auth` (except `users` and `identities`),
-`storage` and `realtime` schemas are left alone, with the reason, when the
+`storage`, `realtime`, `net` and `supabase_functions` schemas are left alone, with the reason, when the
 provider that made the copy says it brought none of production's rows into them
 (a Supabase golden carries the rows of `auth.users` and `auth.identities` only).
 That is told by the provider and never guessed from a name: with nobody saying

@@ -12,6 +12,8 @@ import type { Request as PWRequest, Response as PWResponse } from 'playwright';
 import * as nodePath from 'node:path';
 import type { Page } from './login.ts';
 import type { Snapshot } from './workflow.ts';
+import type { SessionBundle } from './inbox.ts';
+import { applySessionBundle } from './sessionstore.ts';
 import { FramePump, type LiveSink } from './live.ts';
 import { retryNetworkChange } from './navigate.ts';
 
@@ -655,6 +657,9 @@ export class Session {
       },
       url() {
         return pw.url();
+      },
+      async installSession(bundle: SessionBundle, baseURL: string) {
+        await applySessionBundle(self.#context, bundle, baseURL);
       },
     };
   }

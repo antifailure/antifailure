@@ -1,0 +1,7 @@
+# fixed
+
+A persona's emailed sign in code could not be used on a Supabase branch, for two reasons that each cost a run.
+
+Reading the inbox made a code. `af inbox list`, which the runner read before pressing the button, minted a fresh code for every persona that signs in by mail, and GoTrue then refused the application's own request for a code for the next 60 seconds ("you can only request this after 57 seconds"), so the page never showed its code field. A list never makes a code now. A code is made only when something asks for one: `af inbox wait --persona <name>` (or `--to <address>`) returns the newest code issued after the wait began, or after `--since <number>`, and when none has arrived it asks the branch's auth for one, once. If GoTrue answers with its cooldown the wait sleeps it out inside `--timeout`, or says how many seconds remain when the timeout is shorter. `--no-mint` only waits for what arrives. Two waits for one persona at the same time share one code.
+
+And a wait returned the oldest matching message, which on a second attempt was a code already replaced, so verifying it answered 403 `otp_expired`. It returns the newest now. The runner reads the inbox before pressing the button only to learn where the numbering stood, and asks for the code afterwards, so the application's own request always comes first. When the page never shows the code field the runner says why and names `login: session`. Tested against fake auth servers; a real branch run is still to be proven.
