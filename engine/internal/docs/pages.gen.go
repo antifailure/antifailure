@@ -3608,6 +3608,30 @@ like any other text column nobody classified. The application parses these from 
 fixed vocabulary and a generated value is not a member of it. A rule you wrote for
 a column always wins over a built in one.
 
+## Triggers, foreign keys and speed
+
+Masking rewrites rows on the copy of the database it was given, never on the
+source. A trigger the application defined on UPDATE would run during that
+rewrite, and a guard on an append only audit table refuses it. So for the
+transaction that rewrites a chunk of such a table, the triggers that fire on UPDATE
+are disabled by name and put back as they were before it commits (a trigger the
+owner had disabled stays disabled, one set to fire always comes back as always).
+That needs the table's owner. A role that is not the owner falls back to
+` + "`" + `session_replication_role = replica` + "`" + ` when it may set it. A role that may do
+neither stops with an error that names the triggers, instead of the trigger's own
+message.
+
+A column that is remapped and sits on either side of a foreign key cannot be
+updated while the database enforces the key, so such a table is also rewritten
+under the replica role where the role may set it. That means foreign keys are not
+enforced during masking, so after the last table every single column foreign key
+with a rewritten column on either side is checked for rows that no longer point at
+anything. The error names the columns and counts rows, never a value, and says to
+give both sides the same link. Composite keys are not checked.
+
+Each chunk is written in one round trip, not one per row. Through a 40 ms round
+trip that is the difference between about 20 and about 580 rows a second.
+
 When ` + "`" + `af mask init` + "`" + ` encounters a column it cannot safely mask, it prints
 a "Needs your decision" section listing each column and the reason, writes no
 rule for it, and ` + "`" + `af mask plan` + "`" + ` refuses the file until you add a rule.

@@ -629,6 +629,11 @@ func checkFeasible(a Assignment) Assignment {
 		return a
 	}
 
+	if problem := typeMismatch(a); problem != "" {
+		a.Problem = problem
+		return a
+	}
+
 	// Array feasibility checks.
 	elem, isArray := arrayElementType(a.Column)
 	if isArray {
@@ -1161,3 +1166,42 @@ func unmatchedProblem(a Assignment, c Check, tried []string, reason string) Assi
 // userPriority lifts a rule somebody wrote above every score a built in rule
 // can reach, so a matching user rule always wins.
 const userPriority = 1_000_000
+
+// typeMismatch says when a transform writes something the column's type cannot
+// hold. It exists because the plan passed hash_hex on a uuid column, draft
+// wrote it, and the run failed halfway with 22P02 invalid input syntax for type
+// uuid (fourth Posthouse proof, lease_token and run_token): a plan that says
+// "runnable" and then fails is the failure checkFeasible exists to prevent.
+//
+// Only the types knownStructural names are judged, because their text form is
+// settled: a uuid takes a uuid, a number takes digits, a date takes a date. A
+// type this package does not know is left to the database, as before. nullify
+// and preserve write nothing the type could refuse.
+func typeMismatch(a Assignment) string {
+	if !knownStructural(a.Column) || a.Transform == "nullify" || a.Transform == PreserveTransform {
+		return ""
+	}
+	typ := strings.ToLower(a.Column.Type)
+	var fits []string
+	switch typ {
+	case "uuid":
+		fits = []string{"uuid_remap"}
+	case "smallint", "integer", "bigint", "smallserial", "serial", "bigserial", "oid":
+		fits = []string{"int_fpe", "numeric_noise"}
+	case "decimal", "numeric", "real", "double precision", "money":
+		fits = []string{"numeric_noise"}
+	case "date", "timestamp", "timestamp without time zone", "timestamp with time zone":
+		fits = []string{"date_shift"}
+	}
+	for _, f := range fits {
+		if a.Transform == f {
+			return ""
+		}
+	}
+	use := "nullify, or preserve once you have decided its values are not personal data"
+	if len(fits) > 0 {
+		use = strings.Join(fits, " or ") + ", nullify, or preserve"
+	}
+	return fmt.Sprintf("%s writes text and this column is %s, which cannot hold it, so the run would fail partway through; use %s",
+		a.Transform, typ, use)
+}

@@ -66,6 +66,9 @@ type Executor struct {
 	checkpoints Checkpointer
 	// report receives progress, and may be nil.
 	report func(Progress)
+	// foreignKeyTables names the tables of the plan being applied that have a
+	// rewritten column on either side of a foreign key.
+	foreignKeyTables map[string]bool
 }
 
 // ExecutorOptions configure an executor.
@@ -121,6 +124,7 @@ func (e *Executor) Apply(ctx context.Context, conn *pgx.Conn, plan Plan) (Result
 			len(plan.Problems), describeProblems(plan.Problems))
 	}
 	started := e.clock.Now()
+	e.foreignKeyTables = foreignKeyTables(plan)
 	res := Result{CopiedUnchanged: plan.CopiedUnchangedNames()}
 
 	for _, tp := range plan.Tables {
@@ -143,6 +147,10 @@ func (e *Executor) Apply(ctx context.Context, conn *pgx.Conn, plan Plan) (Result
 			return res, err
 		}
 		res.Tables++
+	}
+	if err := e.checkForeignKeys(ctx, conn, plan); err != nil {
+		res.Duration = e.clock.Since(started)
+		return res, err
 	}
 	res.Duration = e.clock.Since(started)
 	return res, nil
@@ -317,6 +325,20 @@ func (e *Executor) applyChunk(
 
 	stmt := tp.Compile()
 	last := after
+
+	// The application's own UPDATE triggers would refuse the rewrite (a guard on
+	// an append only audit table did), so they are suspended for this
+	// transaction and put back before it commits.
+	restoreTriggers, err := e.suspendTriggers(ctx, tx, tp)
+	if err != nil {
+		return 0, nil, err
+	}
+
+	// One round trip for the whole chunk, not one per row: at 40 ms to the
+	// database a row at a time was about 17 rows a second, and a 388 thousand row
+	// copy took hours (fourth Posthouse proof, P4-5). The statements and their
+	// order are the same, inside the same transaction.
+	pipeline := &pgx.Batch{}
 	for _, r := range batch {
 		params := make([]any, 0, len(tp.Columns)+width)
 		for _, k := range r.key {
@@ -337,10 +359,21 @@ func (e *Executor) applyChunk(
 			}
 			params = append(params, out)
 		}
-		if _, err := tx.Exec(ctx, stmt.SQL, params...); err != nil {
+		pipeline.Queue(stmt.SQL, params...)
+		last = r.key
+	}
+	br := tx.SendBatch(ctx, pipeline)
+	for range batch {
+		if _, err := br.Exec(); err != nil {
+			_ = br.Close()
 			return 0, nil, fmt.Errorf("masking: writing %s: %w", tp.Table, err)
 		}
-		last = r.key
+	}
+	if err := br.Close(); err != nil {
+		return 0, nil, fmt.Errorf("masking: writing %s: %w", tp.Table, err)
+	}
+	if err := restoreTriggers(ctx); err != nil {
+		return 0, nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return 0, nil, fmt.Errorf("masking: committing %s: %w", tp.Table, err)

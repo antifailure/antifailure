@@ -156,7 +156,10 @@ func (d postgresDialect) SelectChunk(tp TablePlan, after []string) Query {
 		// An array column is read as its text literal, which is what the each:
 		// transforms parse. Natively it arrives as a Go slice, which would be
 		// flattened to a string no parser could read back.
-		if c.Column.Type == "ARRAY" {
+		// A uuid column arrives as pgx's [16]byte, which a transform would see
+		// as "[115 2 ...]" and uuid_remap would refuse (fourth proof, P4-7), so
+		// it is read as text for the same reason.
+		if c.Column.Type == "ARRAY" || strings.EqualFold(c.Column.Type, "uuid") {
 			cols = append(cols, quoteIdent(c.Column.Name)+"::text AS "+quoteIdent(c.Column.Name))
 		} else {
 			cols = append(cols, quoteIdent(c.Column.Name))
