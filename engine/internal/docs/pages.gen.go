@@ -3588,6 +3588,15 @@ under "Needs your decision" with no rule, and ` + "`" + `af mask plan` + "`" + `
 write one. A nullable column whose checks do not mention NULL falls back to
 nullify.
 
+On Supabase the platform's own tables are left alone: the migration ledgers
+(` + "`" + `auth.schema_migrations` + "`" + `, ` + "`" + `storage.migrations` + "`" + `, ` + "`" + `realtime.schema_migrations` + "`" + `,
+` + "`" + `supabase_migrations` + "`" + `), ` + "`" + `supabase_functions` + "`" + ` and ` + "`" + `net` + "`" + `. Supabase creates them on
+every branch, the branch role cannot write them, and they hold bookkeeping, not
+production data. Columns that name a time zone, locale, currency or country
+code (` + "`" + `timezone` + "`" + `, ` + "`" + `locale` + "`" + `, ` + "`" + `currency_code` + "`" + `, ` + "`" + `country_code` + "`" + ` and their prefixed
+forms) are kept too, because the application parses them from a fixed
+vocabulary and a generated value is not a member of it.
+
 When ` + "`" + `af mask init` + "`" + ` encounters a column it cannot safely mask, it prints
 a "Needs your decision" section listing each column and the reason, writes no
 rule for it, and ` + "`" + `af mask plan` + "`" + ` refuses the file until you add a rule.

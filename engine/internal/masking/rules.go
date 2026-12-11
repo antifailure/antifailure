@@ -228,6 +228,23 @@ func DefaultRules() []Rule {
 		{Column: "card_number", Transform: "credit_card", Why: "A payment instrument."},
 		{Column: "*_url", Transform: "url", Why: "A URL can carry a token in its query."},
 		{Column: "avatar", Transform: "url", Why: "A URL can carry a token in its query."},
+		// Columns whose value must come from a fixed vocabulary the application
+		// parses. free_text wrote "Invalid time zone" into about 190 log lines of a
+		// proof run, and no transform here produces a valid member, so they are
+		// kept: a time zone, a locale, a currency or a country code names a
+		// place or a convention, not a person.
+		{Column: "timezone", Type: "text", Transform: "preserve", Why: vocabularyWhy},
+		{Column: "time_zone", Type: "text", Transform: "preserve", Why: vocabularyWhy},
+		{Column: "*_timezone", Type: "text", Transform: "preserve", Why: vocabularyWhy},
+		{Column: "tz", Type: "text", Transform: "preserve", Why: vocabularyWhy},
+		{Column: "locale", Type: "text", Transform: "preserve", Why: vocabularyWhy},
+		{Column: "*_locale", Type: "text", Transform: "preserve", Why: vocabularyWhy},
+		{Column: "language_code", Type: "text", Transform: "preserve", Why: vocabularyWhy},
+		{Column: "currency", Type: "text", Transform: "preserve", Why: vocabularyWhy},
+		{Column: "currency_code", Type: "text", Transform: "preserve", Why: vocabularyWhy},
+		{Column: "*_currency", Type: "text", Transform: "preserve", Why: vocabularyWhy},
+		{Column: "country_code", Type: "text", Transform: "preserve", Why: vocabularyWhy},
+		{Column: "*_country_code", Type: "text", Transform: "preserve", Why: vocabularyWhy},
 	}
 }
 
@@ -1126,3 +1143,7 @@ func unmatchedProblem(a Assignment, c Check, tried []string, reason string) Assi
 		a.Table, a.Column.Name, c.Name, c.Definition, what)
 	return a
 }
+
+// vocabularyWhy is the reason on the default rules that keep a column whose
+// value comes from a fixed vocabulary.
+const vocabularyWhy = "Names a time zone, locale, currency or country from a fixed vocabulary the application parses, so a generated value would not be a member of it; it names a convention, not a person."
