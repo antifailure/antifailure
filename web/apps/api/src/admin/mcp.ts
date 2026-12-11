@@ -559,6 +559,28 @@ export const MCP_TOOLS: readonly McpToolFact[] = [
     servedBy: 'engine/internal/mcp/tools_env.go:newSendWebhookEventTool',
   },
   {
+    name: 'list_scheduled_routes',
+    does:
+      'List the routes the hosting platform calls on a schedule, such as the crons in vercel.json, ' +
+      'with each one\'s schedule, method and path and the web service it calls. A route that cannot ' +
+      'be fired says why.',
+    refuses:
+      'It reads the manifest and changes nothing, and it carries no secret.',
+    servedBy: 'engine/internal/mcp/tools_cron.go:newListScheduledRoutesTool',
+  },
+  {
+    name: 'fire_scheduled_route',
+    does:
+      'Call one scheduled route INTO the running environment now, the way the hosting platform would, ' +
+      'with the route\'s own method and path and the bearer header the platform sends. This has a real ' +
+      'effect: the job runs and does whatever it does in the environment\'s database.',
+    refuses:
+      'The secret in the header is made for this environment and is never production\'s, and no argument ' +
+      'here carries a secret. expect_status and expect_body assert on the answer; a refusal such as a 401 ' +
+      'comes back as a finding and not a fault.',
+    servedBy: 'engine/internal/mcp/tools_cron.go:newFireScheduledRouteTool',
+  },
+  {
     name: 'start_environment',
     does:
       'Create a running copy of the application for the branch this server\'s checkout has open, so ' +

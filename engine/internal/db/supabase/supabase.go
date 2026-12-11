@@ -19,6 +19,7 @@ import (
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/policy"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
+	"github.com/antifailure/antifailure/engine/pkg/airgap"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
@@ -158,27 +159,55 @@ func New(opts Options) (*Provider, error) {
 
 // ipv4Available reports whether host has an IPv4 address, using the injected
 // probe when one is set and the default lookup otherwise.
+//
+// The lookup goes through airgap.LookupHost because a DNS query is an outbound
+// packet too: LookupHost checks the name against the air gap before resolving
+// it, which is the leak this guard exists to stop. airgap.LookupHost takes no
+// context, so the lookup runs in a goroutine and the existing 3 second bound
+// is kept with a select on ctx.Done and a timer. The channel is buffered with
+// size 1 so the goroutine can always send its result and exit, which keeps it
+// from leaking when the select returns before the lookup finishes.
 func (p *Provider) ipv4Available(ctx context.Context, host string) bool {
 	if p.hasIPv4 != nil {
 		return p.hasIPv4(ctx, host)
 	}
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	ips, err := net.DefaultResolver.LookupIP(ctx, "ip4", host)
-	return err == nil && len(ips) > 0
+	type lookupResult struct {
+		ips []string
+		err error
+	}
+	ch := make(chan lookupResult, 1)
+	go func() {
+		ips, err := airgap.LookupHost(airgap.SiteSupabase, host)
+		ch <- lookupResult{ips: ips, err: err}
+	}()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(3 * time.Second):
+		return false
+	case r := <-ch:
+		if r.err != nil {
+			return false
+		}
+		for _, ip := range r.ips {
+			if parsed := net.ParseIP(ip); parsed != nil && parsed.To4() != nil {
+				return true
+			}
+		}
+		return false
+	}
 }
 
 // ipv6Routed reports whether this machine has an IPv6 route, using the
 // injected probe when one is set and a udp6 dial to a public DNS address
-// otherwise. The dial only proves a route exists; the connection is closed
-// and nothing is sent.
+// otherwise. The dial goes through airgap.Dial so the attempt is checked
+// against the air gap before the socket is opened; the dial only proves a
+// route exists, the connection is closed and nothing is sent.
 func (p *Provider) ipv6Routed() bool {
 	if p.hasIPv6Route != nil {
 		return p.hasIPv6Route()
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	conn, err := (&net.Dialer{}).DialContext(ctx, "udp6", "[2001:4860:4860::8888]:53")
+	conn, err := airgap.Dial(airgap.SiteSupabase, "udp6", "[2001:4860:4860::8888]:53", 2*time.Second)
 	if err != nil {
 		return false
 	}
