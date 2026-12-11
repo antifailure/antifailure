@@ -53,3 +53,25 @@ func TestOnlyServices_RefusesANameTheManifestDoesNotHave(t *testing.T) {
 	_, _, err = onlyServices(onlyManifest(), []string{" "})
 	require.ErrorContains(t, err, "no service names")
 }
+
+// af up --only web dropped the platform crons, which nothing depends on, so the
+// environment forgot it had any: the web service got the developer's own
+// CRON_SECRET and af cron run, which derives the environment's, was answered
+// 401 by a correct route (fourth Posthouse proof).
+func TestOnlyServices_KeepsTheScheduledRoutesOfWhatItKeeps(t *testing.T) {
+	t.Parallel()
+	m := &schema.Manifest{
+		Services: []schema.Service{
+			{Name: "web", Kind: schema.ServiceWeb},
+			{Name: "admin", Kind: schema.ServiceWeb},
+			{Name: "tick", Kind: schema.ServiceCron, HealthPath: "/api/cron/tick", DependsOn: []string{"web"}},
+			{Name: "other", Kind: schema.ServiceCron, HealthPath: "/api/other", DependsOn: []string{"admin"}},
+			{Name: "sweep", Kind: schema.ServiceCron, Command: "node sweep.js"},
+		},
+	}
+	narrowed, kept, err := onlyServices(m, []string{"web"})
+	require.NoError(t, err)
+	require.Equal(t, []string{"web", "tick"}, kept,
+		"the cron that calls web stays; the one that calls admin and the worker cron do not")
+	require.Len(t, narrowed.Services, 2)
+}

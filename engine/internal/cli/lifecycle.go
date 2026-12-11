@@ -562,6 +562,20 @@ func onlyServices(m *schema.Manifest, names []string) (*schema.Manifest, []strin
 			}
 		}
 	}
+	// A scheduled route that calls a service being kept stays with it. It starts
+	// nothing (the platform's scheduler is what it stands for), so it costs no
+	// build, and dropping it made the environment forget it had a cron: the
+	// service was brought up with the developer's own CRON_SECRET instead of the
+	// environment's, and af cron run, which derives the environment's, got 401
+	// from a correct route.
+	for _, svc := range m.Services {
+		if !svc.IsHTTPCron() {
+			continue
+		}
+		if t, ok := m.CronTarget(svc); ok && want[t.Name] {
+			want[svc.Name] = true
+		}
+	}
 	narrowed := *m
 	narrowed.Services = make([]schema.Service, 0, len(want))
 	kept := make([]string, 0, len(want))
