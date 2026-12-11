@@ -34,6 +34,10 @@ type UpJSON struct {
 	Cached      int           `json:"cached"`
 	Duration    string        `json:"duration"`
 	Services    []ServiceJSON `json:"services"`
+	// Degraded lists what did not work although the environment came up, such
+	// as personas that could not be created. Always present, empty when nothing
+	// is known to be wrong.
+	Degraded []string `json:"degraded"`
 }
 
 // ServiceJSON is one service in the JSON forms of up and status.
@@ -391,7 +395,12 @@ network, and bring the environment up.
 
 The environment is created under a lock for this branch, so two invocations
 cannot fight over it, and every resource is journaled before it is made, so an
-interrupt at any point leaves something af down can clean up.`),
+interrupt at any point leaves something af down can clean up.
+
+An environment that came up but has something wrong with it, such as personas
+that could not be created so nobody can sign in, still exits 0 because it can be
+browsed. The text form prints a Degraded line for each and the JSON form lists
+them under degraded, so check that list rather than the exit code alone.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if live && e.Out.Format == FormatJSON {
@@ -469,11 +478,15 @@ interrupt at any point leaves something af down can clean up.`),
 					Built:       res.Built, Cached: res.Cached,
 					Duration: res.Duration.Round(1e9).String(),
 					Services: servicesJSON(res.Services),
+					Degraded: degradedOrEmpty(res.Degraded),
 				})
 			}
 
 			e.Out.Println("")
 			renderServices(e, res.Services)
+			for _, d := range res.Degraded {
+				e.Out.Printf("  %s %s\n", e.Out.S(StyleBold, "Degraded"), e.Out.Wrap(d, 11))
+			}
 			e.Out.Println("")
 			if res.URL != "" {
 				e.Out.Printf("  %s  %s\n", e.Out.S(StyleBold, "Open"), e.Out.S(StyleAccent, res.URL))
@@ -896,4 +909,12 @@ func newStatusCommand(e *Env) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&branch, "branch", "", "Branch to report on, defaulting to the checked out one")
 	return cmd
+}
+
+// degradedOrEmpty keeps the JSON field an array, never null.
+func degradedOrEmpty(d []string) []string {
+	if d == nil {
+		return []string{}
+	}
+	return d
 }

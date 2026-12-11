@@ -247,6 +247,9 @@ const (
 	// {project}, which is production itself, so the request to {action} it
 	// was refused and nothing was sent.
 	AFDB048 Code = "AF-DB-048"
+	// A request to {action} a Supabase branch was refused because no
+	// branch id was given, and nothing was sent.
+	AFDB049 Code = "AF-DB-049"
 
 	// Detection
 	// No application could be detected in {path}.
@@ -1418,6 +1421,15 @@ var catalog = map[Code]Entry{
 		Docs:      "providers/supabase",
 		Retryable: false,
 		ExitCode:  ExitPolicyDenied,
+	},
+	AFDB049: {
+		Code:      AFDB049,
+		Area:      "DB",
+		Message:   "A request to {action} a Supabase branch was refused because no branch id was given, and nothing was sent.",
+		NextStep:  "This is a fault in how the command found this environment's branch, not in your configuration. Run 'af env list' to see whether the environment has a database branch recorded, and report the command you ran.",
+		Docs:      "providers/supabase",
+		Retryable: false,
+		ExitCode:  ExitFailure,
 	},
 	AFDET001: {
 		Code:      AFDET001,

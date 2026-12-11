@@ -408,6 +408,12 @@ type Result struct {
 	// environment has somebody to sign in as rather than leaving it to be
 	// discovered when a sign in fails.
 	Personas int
+	// Degraded lists what did not work although the environment came up, each a
+	// sentence a person can act on. Empty means nothing is known to be wrong.
+	// A failed personas step lands here: the run is browsable, so af up still
+	// succeeds, but "ok" must not be the only thing it says when nobody can
+	// sign in.
+	Degraded []string
 	// EmptySource reports that the golden this environment branched holds no
 	// production data, because database.source_url_env names nothing and no
 	// seed command was run. The report says so at the top, because an
@@ -2292,8 +2298,7 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 	// loudly rather than tearing down everything that did work. af test, where
 	// a missing persona genuinely blocks the agents, still treats it as fatal.
 	if provisioned, perr := o.provisionPersonas(ctx, s); perr != nil {
-		o.progress("the personas could not be created, so signing in will not work: " +
-			o.opts.Redactor.String(perr.Error()))
+		o.recordPersonaFailure(s, result, perr)
 	} else if provisioned != nil {
 		result.Personas = len(provisioned.Accounts)
 	}
@@ -2302,6 +2307,18 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 	result.Proxied = env.ProxyReady
 	result.Duration = o.opts.Clock.Since(started)
 	return result, nil
+}
+
+// recordPersonaFailure says, three ways, that the accounts could not be made:
+// a progress line, a warning event, and the result's Degraded list that every
+// front end prints. A progress line alone scrolled past under the build output
+// and the run ended "ok" with nobody able to sign in.
+func (o *Orchestrator) recordPersonaFailure(s *session, result *Result, perr error) {
+	msg := "the personas could not be created, so signing in will not work: " +
+		o.opts.Redactor.String(perr.Error())
+	o.progress(msg)
+	o.emit(s, events.LevelWarn, events.Warning, msg)
+	result.Degraded = append(result.Degraded, msg)
 }
 
 // codeOf reports the engine error code carried by err, or the empty string.

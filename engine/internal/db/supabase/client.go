@@ -67,6 +67,11 @@ type Client struct {
 	// PollInterval and PollTimeout bound waiting for a branch to come up.
 	PollInterval time.Duration
 	PollTimeout  time.Duration
+	// MigrationQuiet is how long a branch must keep reporting a status that
+	// does not say whether its migration replay finished (FUNCTIONS_DEPLOYED,
+	// FUNCTIONS_FAILED or none) before WaitMigrationsDone believes Supabase has
+	// stopped writing. Zero means 45 seconds.
+	MigrationQuiet time.Duration
 	// Retries bounds attempts at an idempotent request. Zero uses four.
 	Retries int
 	// VisibleTimeout bounds waiting for a write Supabase has already
@@ -472,6 +477,12 @@ func (c *Client) retries() int {
 // reset connection says nothing about the request; 429, because Supabase is
 // asking; and 5xx, because it is Supabase's side.
 func (c *Client) do(ctx context.Context, method, path string, body, out any) error {
+	// A branch URL built from an empty id is GET /v1/branches/, which Supabase
+	// answers 404 Cannot GET, and a PATCH or DELETE of it would be worse. It was
+	// what the personas step sent, from a caller that never knew the id.
+	if emptyBranchID(path) {
+		return aferrors.Coded(aferrors.AFDB049, "action", strings.ToLower(method))
+	}
 	attempts := 1
 	switch method {
 	case http.MethodGet, http.MethodDelete, http.MethodPatch:
@@ -1003,28 +1014,36 @@ func (c *Client) WaitReady(ctx context.Context, id string) (Detail, error) {
 //
 // Supabase replays the project's recorded migrations into a new branch in the
 // background after the create answers 201, and the listing's status field is
-// the only signal about that replay: CREATING_PROJECT and RUNNING_MIGRATIONS
-// mean it is still writing, and MIGRATIONS_PASSED, MIGRATIONS_FAILED,
-// FUNCTIONS_DEPLOYED and FUNCTIONS_FAILED mean it has stopped.
+// the only signal about that replay. CREATING_PROJECT and RUNNING_MIGRATIONS
+// mean it is still writing. MIGRATIONS_PASSED and MIGRATIONS_FAILED mean it has
+// finished.
 //
-// The field is deprecated and may vanish from the listing, so an empty status
-// never blocks: an absent field is not a reason to wait forever.
-//
-// The wait exists because of what happened without it. On a real run the
-// branch restarts its Postgres after the API says healthy, killing the first
-// restore (SQLSTATE 57P01), and the application schema restore failed with
-// function "claim_free" already exists because Supabase's replay recreated
-// objects after emptyTarget had emptied the target. Waiting here, after
-// WaitReady says the project is healthy, keeps the restore out of the replay's
-// way until Supabase has stopped writing.
+// FUNCTIONS_DEPLOYED, FUNCTIONS_FAILED and an empty status do NOT mean that. A
+// real run showed a branch reach FUNCTIONS_DEPLOYED and report
+// MIGRATIONS_FAILED ten seconds later, the replay still creating objects in
+// between, which recreated public.claim_free after the branch had been emptied
+// (function "claim_free" already exists, intermittently, because it depended on
+// how long the replay took). So those statuses count only once they have held
+// unchanged for MigrationQuiet, and any other status resets the count. The field
+// is deprecated and may vanish, so an absent status is treated the same way
+// rather than blocking for ever.
 //
 // A branch missing from the listing after having been seen once is gone, not
 // hidden between polls: that is an error. Missing on the first poll keeps
 // polling until the timeout, because listings lag a write.
 func (c *Client) WaitMigrationsDone(ctx context.Context, id string) error {
 	deadline := time.Now().Add(c.pollTimeout())
+	quiet := c.MigrationQuiet
+	if quiet <= 0 {
+		quiet = 45 * time.Second
+	}
+	needed := int(quiet / c.pollInterval())
+	if needed < 1 {
+		needed = 1
+	}
 	var seen bool
 	var status string
+	held := 0
 	for {
 		branches, err := c.ownBranches(ctx)
 		if err != nil {
@@ -1037,11 +1056,20 @@ func (c *Client) WaitMigrationsDone(ctx context.Context, id string) error {
 			}
 			found = true
 			seen = true
-			status = b.Status
 			switch b.Status {
-			case "MIGRATIONS_PASSED", "MIGRATIONS_FAILED", "FUNCTIONS_DEPLOYED", "FUNCTIONS_FAILED", "":
+			case "MIGRATIONS_PASSED", "MIGRATIONS_FAILED":
 				return nil
+			case "FUNCTIONS_DEPLOYED", "FUNCTIONS_FAILED", "":
+				if b.Status == status {
+					held++
+				} else {
+					held = 1
+				}
+				if held >= needed {
+					return nil
+				}
 			}
+			status = b.Status
 		}
 		if !found && seen {
 			return fmt.Errorf("supabase: branch %s disappeared while its migrations ran", id)
@@ -1054,4 +1082,16 @@ func (c *Client) WaitMigrationsDone(ctx context.Context, id string) error {
 			return err
 		}
 	}
+}
+
+// emptyBranchID reports whether path addresses a single branch and names none:
+// "/branches/" with nothing after it, or "/branches//...".
+func emptyBranchID(path string) bool {
+	const marker = "/branches/"
+	i := strings.Index(path, marker)
+	if i < 0 {
+		return false
+	}
+	rest := path[i+len(marker):]
+	return rest == "" || strings.HasPrefix(rest, "/") || strings.HasPrefix(rest, "?")
 }

@@ -349,13 +349,16 @@ the branch's Postgres once more, so a restore that starts at the first sign of
 health is killed with "terminating connection due to administrator command", or
 finds objects the replay created after the branch was emptied.
 
-Before a restore the provider waits for the branch's own workflow to reach a final
-state (passed or failed, since both mean Supabase has stopped writing), for the
+Before a restore the provider waits for the branch's own workflow to report that its
+migrations passed or failed, since both mean Supabase has stopped writing. A branch
+that reports only that its functions were deployed is not believed until it has said
+so for 45 seconds, because a real run showed that status ten seconds before the
+migration replay finished. Then it waits for the
 database to answer, and for three checks five seconds apart that report the same
 server start time. Then it empties the branch, asks again whether anything was
 recreated, and empties it again, up to three times. If the server still restarts
-under a restore, the restore starts over, up to four attempts with a growing
-pause. That is safe because a restore begins by emptying the branch. A data error
+under a restore, or the restore stops because an object already exists, the restore
+starts over, up to four attempts with a growing pause. That is safe because a restore begins by emptying the branch. A data error
 such as a unique or check violation is never repeated. The error names the stage,
 the attempts and the SQL state code, and shows the first line `pg_restore` printed and
 never a row.

@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/journal"
 	"github.com/antifailure/antifailure/engine/internal/personas"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
@@ -295,10 +296,44 @@ func (o *Orchestrator) lookupSecret(ctx context.Context, name string) (secrets.V
 // rows, has somewhere to write them. Registered with the redactor on the way
 // out, because it is about to be put into a child process's environment.
 func (o *Orchestrator) branchURL(ctx context.Context, s *session) (secrets.Value, error) {
-	url, err := s.dbProv.ConnString(ctx, provider.Branch{EnvID: o.envID}, provider.ConnDirect)
+	url, err := s.dbProv.ConnString(ctx, o.environmentBranch(ctx, s), provider.ConnDirect)
 	if err != nil {
 		return secrets.Value{}, err
 	}
 	o.opts.Redactor.Register(url.Reveal())
 	return url, nil
+}
+
+// environmentBranch is the branch this environment's database lives on, as the
+// provider that made it knows it.
+//
+// The provider's own reference is not derivable from the environment id on a
+// hosted provider (a Supabase branch has an id Supabase chose), and it is
+// recorded only in the journal when the branch is created. A caller that built
+// provider.Branch{EnvID: ...} by hand sent the Supabase client an empty id, so
+// the personas step asked for GET /v1/branches/ and was answered 404. Docker
+// ignores the reference, which is why nothing noticed until a hosted run.
+//
+// With no record the branch carries no reference, and a provider that needs one
+// refuses with a coded error instead of guessing.
+func (o *Orchestrator) environmentBranch(ctx context.Context, s *session) provider.Branch {
+	b := provider.Branch{EnvID: o.envID}
+	j := s.journal
+	if j == nil && s.db != nil {
+		j = journal.New(s.db, o.opts.Clock, nil)
+	}
+	if j == nil || s.dbProv == nil {
+		return b
+	}
+	records, err := j.All(ctx, o.envID)
+	if err != nil {
+		return b
+	}
+	for _, rec := range records {
+		if rec.Kind == journal.KindDatabaseBranch && rec.Provider == s.dbProv.Name() &&
+			rec.State == journal.StateCommitted && rec.ExternalID != "" {
+			b.ProviderRef = rec.ExternalID // the newest record wins: All is oldest first
+		}
+	}
+	return b
 }

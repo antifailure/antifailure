@@ -938,6 +938,17 @@
       "planned": false
     },
     {
+      "code": "AF-DB-049",
+      "area": "DB",
+      "areaName": "Database",
+      "message": "A request to {action} a Supabase branch was refused because no branch id was given, and nothing was sent.",
+      "resolution": "This is a fault in how the command found this environment's branch, not in your configuration. Run 'af env list' to see whether the environment has a database branch recorded, and report the command you ran.",
+      "docs": "https://antifailure.dev/docs/providers/supabase",
+      "retryable": false,
+      "exitCode": 1,
+      "planned": false
+    },
+    {
       "code": "AF-DET-001",
       "area": "DET",
       "areaName": "Detection",

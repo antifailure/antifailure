@@ -456,6 +456,9 @@ type environmentDoc struct {
 	ServiceTotal int          `json:"services_total"`
 	Truncated    bool         `json:"services_truncated"`
 	Ready        int          `json:"services_ready"`
+	// Degraded lists what did not work although the environment came up, such
+	// as personas that could not be created.
+	Degraded []string `json:"degraded,omitempty"`
 	// Proxied says whether the egress sidecar is deciding outbound traffic.
 	// When it is false the environment has no route out at all, which is a
 	// different thing from an environment that is reaching nothing.
@@ -570,6 +573,9 @@ func describeEnvironment(res *env.Result, fromUp bool) *environmentDoc {
 		golden, _ := safeIdentifier(res.Golden)
 		doc.Golden = golden
 		doc.Built, doc.Cached, doc.Personas = res.Built, res.Cached, res.Personas
+		for _, d := range res.Degraded {
+			doc.Degraded = append(doc.Degraded, neutralize(d, 300))
+		}
 		if res.Duration > 0 {
 			doc.Duration = res.Duration.String()
 		}
@@ -639,6 +645,9 @@ func environmentSummary(res *env.Result, native string) string {
 		ready, len(res.Services), res.Built, res.Cached, res.Duration.Round(1e9))
 	if res.Golden != "" {
 		b.WriteString("The database is a branch of the masked golden. ")
+	}
+	for _, d := range res.Degraded {
+		b.WriteString("DEGRADED: " + neutralize(d, 300) + ". ")
 	}
 	if res.Personas > 0 {
 		fmt.Fprintf(&b, "%d %s provisioned, so a workflow has somebody to sign in as. ",

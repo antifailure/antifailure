@@ -115,7 +115,7 @@ func TestWaitMigrationsDoneReturnsNilAfterRunningThenFailed(t *testing.T) {
 }
 
 func TestWaitMigrationsDoneReturnsAtOnceForTerminalStatus(t *testing.T) {
-	for _, status := range []string{"MIGRATIONS_PASSED", "FUNCTIONS_DEPLOYED", "FUNCTIONS_FAILED"} {
+	for _, status := range []string{"MIGRATIONS_PASSED", "MIGRATIONS_FAILED"} {
 		t.Run(status, func(t *testing.T) {
 			f := &migrationsAPI{replies: [][]Branch{{migrationBranch("br-1", status)}}}
 			srv := f.serve()
@@ -128,15 +128,57 @@ func TestWaitMigrationsDoneReturnsAtOnceForTerminalStatus(t *testing.T) {
 	}
 }
 
-func TestWaitMigrationsDoneReturnsAtOnceForEmptyStatus(t *testing.T) {
-	// The deprecated field may vanish; an empty status never blocks.
-	f := &migrationsAPI{replies: [][]Branch{{migrationBranch("br-1", "")}}}
+// TestWaitMigrationsDoneDoesNotTrustFunctionsDeployedAlone is the ordering a
+// real run showed: FUNCTIONS_DEPLOYED first, the migration replay still writing,
+// MIGRATIONS_FAILED some seconds later. Returning at FUNCTIONS_DEPLOYED let the
+// restore start while the replay recreated objects (claim_free already exists).
+func TestWaitMigrationsDoneDoesNotTrustFunctionsDeployedAlone(t *testing.T) {
+	f := &migrationsAPI{replies: [][]Branch{
+		{migrationBranch("br-1", "FUNCTIONS_DEPLOYED")},
+		{migrationBranch("br-1", "FUNCTIONS_DEPLOYED")},
+		{migrationBranch("br-1", "MIGRATIONS_FAILED")},
+	}}
 	srv := f.serve()
 	defer srv.Close()
 	c := f.client(srv)
+	c.MigrationQuiet = 10 * time.Millisecond // ten polls of quiet are needed
 
 	require.NoError(t, c.WaitMigrationsDone(context.Background(), "br-1"))
-	require.Len(t, f.calls, 1)
+	require.Len(t, f.calls, 3, "it kept polling past FUNCTIONS_DEPLOYED until the replay reported")
+}
+
+// A branch that stays at one of the ambiguous statuses for the whole quiet
+// period is believed, and not before.
+func TestWaitMigrationsDoneAcceptsAQuietAmbiguousStatus(t *testing.T) {
+	for _, status := range []string{"FUNCTIONS_DEPLOYED", "FUNCTIONS_FAILED", ""} {
+		t.Run(status, func(t *testing.T) {
+			f := &migrationsAPI{replies: [][]Branch{{migrationBranch("br-1", status)}}}
+			srv := f.serve()
+			defer srv.Close()
+			c := f.client(srv)
+			c.MigrationQuiet = 5 * time.Millisecond // five polls at 1ms
+
+			require.NoError(t, c.WaitMigrationsDone(context.Background(), "br-1"))
+			require.Len(t, f.calls, 5, "returns on the fifth identical poll, not the first")
+		})
+	}
+}
+
+// Another status in between restarts the quiet count.
+func TestWaitMigrationsDoneRestartsTheQuietCountOnAChange(t *testing.T) {
+	f := &migrationsAPI{replies: [][]Branch{
+		{migrationBranch("br-1", "FUNCTIONS_DEPLOYED")},
+		{migrationBranch("br-1", "FUNCTIONS_DEPLOYED")},
+		{migrationBranch("br-1", "RUNNING_MIGRATIONS")},
+		{migrationBranch("br-1", "FUNCTIONS_DEPLOYED")},
+	}}
+	srv := f.serve()
+	defer srv.Close()
+	c := f.client(srv)
+	c.MigrationQuiet = 3 * time.Millisecond
+
+	require.NoError(t, c.WaitMigrationsDone(context.Background(), "br-1"))
+	require.Len(t, f.calls, 6, "two polls, a reset, then three more")
 }
 
 func TestWaitMigrationsDoneGivesUpWhileStillWriting(t *testing.T) {

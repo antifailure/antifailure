@@ -1062,6 +1062,18 @@ The Supabase branch {branch} is the default branch of project {project}, which i
 | Retryable | No. Retrying the same operation unchanged will fail the same way. |
 | More | [providers/supabase](/docs/providers/supabase) |
 
+### AF-DB-049
+
+A request to {action} a Supabase branch was refused because no branch id was given, and nothing was sent.
+
+**What to do.** This is a fault in how the command found this environment's branch, not in your configuration. Run 'af env list' to see whether the environment has a database branch recorded, and report the command you ran.
+
+| | |
+| --- | --- |
+| Exit code | `1` |
+| Retryable | No. Retrying the same operation unchanged will fail the same way. |
+| More | [providers/supabase](/docs/providers/supabase) |
+
 ## Detection
 
 ### AF-DET-001

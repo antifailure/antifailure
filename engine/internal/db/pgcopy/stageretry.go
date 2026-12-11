@@ -30,6 +30,39 @@ type StagePolicy struct {
 	// Backoff is the pause before attempt 2, 3, and so on. Default
 	// 15s, 30s, 60s; the last value repeats for every later attempt.
 	Backoff []time.Duration
+	// Also names failures other than a server restart that the caller knows
+	// are safe to repeat because its stage starts by undoing what it did. It
+	// returns the SQLSTATE the failure stands for. Nil means restarts only.
+	Also func(err error) (sqlstate string, ok bool)
+}
+
+// AlreadyExists reports whether err is the target already holding an object
+// the stage was creating, and the SQLSTATE that stands for. It is retryable only
+// for a stage that empties its target first: something else created the object
+// after the emptying (Supabase's migration replay did, with
+// function "claim_free" already exists), and emptying again removes it. A data
+// error is never one of these.
+func AlreadyExists(err error) (string, bool) {
+	if err == nil {
+		return "", false
+	}
+	text := strings.ToLower(err.Error())
+	if restartData(text) || !strings.Contains(text, "already exists") {
+		return "", false
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && restartDataCode(pgErr.Code) {
+		return "", false
+	}
+	switch {
+	case strings.Contains(text, "function "), strings.Contains(text, "routine "), strings.Contains(text, "procedure "):
+		return "42723", true
+	case strings.Contains(text, "schema "):
+		return "42P06", true
+	case strings.Contains(text, "relation "), strings.Contains(text, "table "), strings.Contains(text, "sequence "), strings.Contains(text, "index "), strings.Contains(text, "view "):
+		return "42P07", true
+	}
+	return "42710", true
 }
 
 // DefaultStagePolicy returns the default stage retry policy.
@@ -141,6 +174,7 @@ func RetryStage(ctx context.Context, name string, p StagePolicy, sleep Sleeper, 
 
 	var lastErr error
 	var code string
+	alsoUsed := false
 	for attempt := 1; attempt <= p.Attempts; attempt++ {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -153,6 +187,12 @@ func RetryStage(ctx context.Context, name string, p StagePolicy, sleep Sleeper, 
 
 		lastErr = err
 		state, restart := ServerRestart(err)
+		if !restart && p.Also != nil {
+			state, restart = p.Also(err)
+			if restart {
+				alsoUsed = true
+			}
+		}
 		if !restart {
 			return err
 		}
@@ -171,5 +211,9 @@ func RetryStage(ctx context.Context, name string, p StagePolicy, sleep Sleeper, 
 		}
 	}
 
-	return fmt.Errorf("pgcopy: %s failed after %d attempts, the server kept restarting (SQLSTATE %s): %w", name, p.Attempts, code, lastErr)
+	what := "the server kept restarting"
+	if alsoUsed {
+		what = "the target kept gaining objects"
+	}
+	return fmt.Errorf("pgcopy: %s failed after %d attempts, %s (SQLSTATE %s): %w", name, p.Attempts, what, code, lastErr)
 }

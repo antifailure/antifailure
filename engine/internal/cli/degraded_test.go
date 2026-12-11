@@ -1,0 +1,20 @@
+package cli
+
+import (
+	"encoding/json"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+// af up exits 0 when the personas cannot be made, so the machine readable form
+// has to say it: the field is always an array, never null, never absent.
+func TestUpJSONAlwaysCarriesTheDegradedList(t *testing.T) {
+	out, err := json.Marshal(UpJSON{EnvID: "e", Degraded: degradedOrEmpty(nil)})
+	require.NoError(t, err)
+	require.Contains(t, string(out), `"degraded":[]`)
+
+	out, err = json.Marshal(UpJSON{EnvID: "e", Degraded: degradedOrEmpty([]string{"the personas could not be created"})})
+	require.NoError(t, err)
+	require.Contains(t, string(out), `"degraded":["the personas could not be created"]`)
+}

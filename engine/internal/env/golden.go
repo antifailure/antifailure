@@ -1249,7 +1249,7 @@ func (o *Orchestrator) connectBranch(ctx context.Context) (*pgx.Conn, func(), er
 
 // connectSession connects using a session that is already open.
 func connectSession(ctx context.Context, o *Orchestrator, s *session) (*pgx.Conn, error) {
-	url, err := s.dbProv.ConnString(ctx, provider.Branch{EnvID: o.envID}, provider.ConnDirect)
+	url, err := s.dbProv.ConnString(ctx, o.environmentBranch(ctx, s), provider.ConnDirect)
 	if err != nil {
 		return nil, err
 	}

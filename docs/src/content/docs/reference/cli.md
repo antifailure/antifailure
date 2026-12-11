@@ -2782,6 +2782,11 @@ The environment is created under a lock for this branch, so two invocations
 cannot fight over it, and every resource is journaled before it is made, so an
 interrupt at any point leaves something af down can clean up.
 
+An environment that came up but has something wrong with it, such as personas
+that could not be created so nobody can sign in, still exits 0 because it can be
+browsed. The text form prints a Degraded line for each and the JSON form lists
+them under degraded, so check that list rather than the exit code alone.
+
 ```
 af up [flags]
 ```

@@ -128,7 +128,7 @@ func (p *Provider) restore(ctx context.Context, source, target secrets.Value) er
 	if p.restoreStage != nil {
 		stage = p.restoreStage
 	}
-	return pgcopy.RetryStage(ctx, "the restore into the branch", pgcopy.DefaultStagePolicy(), p.clock.Sleep, func(ctx context.Context) error {
+	return pgcopy.RetryStage(ctx, "the restore into the branch", p.stagePolicy(), p.clock.Sleep, func(ctx context.Context) error {
 		return stage(ctx, source, target)
 	})
 }
@@ -353,6 +353,9 @@ SELECT stmt FROM (
     JOIN app a ON a.oid = c.relnamespace
     WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
       AND c.relispartition IS NOT TRUE
+      /* An identity column's sequence depends on its column internally and cannot
+         be dropped alone, with or without CASCADE; dropping the table takes it. */
+      AND NOT (c.relkind = 'S' AND EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = c.oid AND d.deptype = 'i'))
       AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = c.oid AND d.deptype = 'e')
     UNION ALL
     SELECT 2, format('DROP ROUTINE IF EXISTS %I.%I(%s) CASCADE',
@@ -470,4 +473,15 @@ func primaryPooler(entries []Pooler) (Pooler, bool) {
 		return entries[0], true
 	}
 	return Pooler{}, false
+}
+
+// stagePolicy is the retry policy for a restore into a branch. Besides a server
+// restart it repeats a stage that failed because an object already existed:
+// restoreOnce empties the branch first, and Supabase's migration replay is the
+// known thing that recreates objects behind it (function "claim_free" already
+// exists), so emptying again is the right answer to that failure too.
+func (p *Provider) stagePolicy() pgcopy.StagePolicy {
+	sp := pgcopy.DefaultStagePolicy()
+	sp.Also = pgcopy.AlreadyExists
+	return sp
 }

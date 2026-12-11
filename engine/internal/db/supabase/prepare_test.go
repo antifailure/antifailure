@@ -45,6 +45,28 @@ func TestPrepareBranchRetryStage(t *testing.T) {
 			errorContains: []string{"4 attempts", "57P01", "the restore into the branch"},
 		},
 		{
+			name: "stage fails twice with already exists, the replay recreating claim_free, then succeeds",
+			stageErrors: []error{
+				errors.New(`pg_restore: error: could not execute query: ERROR: function "claim_free" already exists with same argument types`),
+				errors.New(`pg_restore: error: could not execute query: ERROR: function "claim_free" already exists with same argument types`),
+				nil,
+			},
+			expectedCalls: 3,
+			expectError:   false,
+		},
+		{
+			name: "already exists forever is bounded and says so",
+			stageErrors: []error{
+				errors.New(`ERROR: relation "t" already exists`),
+				errors.New(`ERROR: relation "t" already exists`),
+				errors.New(`ERROR: relation "t" already exists`),
+				errors.New(`ERROR: relation "t" already exists`),
+			},
+			expectedCalls: 4,
+			expectError:   true,
+			errorContains: []string{"4 attempts", "42P07", "kept gaining objects"},
+		},
+		{
 			name: "stage fails with duplicate key violation",
 			stageErrors: []error{
 				errors.New(`ERROR: duplicate key value violates unique constraint`),

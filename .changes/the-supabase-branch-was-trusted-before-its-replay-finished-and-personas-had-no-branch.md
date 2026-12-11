@@ -1,0 +1,7 @@
+# fixed
+
+A golden refresh into a new Supabase branch still failed now and then with `function "claim_free" already exists`, `af up` could not create personas on Supabase, and nothing said so.
+
+Three causes, three fixes. First, the wait for Supabase's migration replay believed a branch that reported FUNCTIONS_DEPLOYED, which a real run showed ten seconds before the replay ended, so the restore raced the replay. FUNCTIONS_DEPLOYED, FUNCTIONS_FAILED and a missing status are now believed only after they hold for 45 seconds, and a restore that stops because an object already exists is repeated from its start (it begins by emptying the branch). Second, emptying a branch tried to drop the sequence of an identity column on its own, which Postgres refuses, so the first refresh stopped before restoring anything; the sequence now goes with its table. Third, the personas step, the SQL loader and the connection helpers asked for a connection to the environment's branch without its Supabase id, so the Management API was called as `GET /v1/branches/` and answered 404. They now take the id from the run journal, and no request is built from an empty branch id (AF-DB-049).
+
+`af up` still exits 0 when the personas cannot be created, because the environment can be browsed, but it now says so: a `Degraded` line in the text form, a `degraded` list in `--json`, a warning event, and the same in the MCP result.

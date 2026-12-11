@@ -99,7 +99,7 @@ func (o *Orchestrator) SQLLoad(ctx context.Context, opts SQLLoadOptions) (*sqllo
 	}
 	defer s.close()
 
-	url, err := s.dbProv.ConnString(ctx, provider.Branch{EnvID: o.envID}, provider.ConnDirect)
+	url, err := s.dbProv.ConnString(ctx, o.environmentBranch(ctx, s), provider.ConnDirect)
 	if err != nil {
 		return nil, nil, aferrors.Coded(aferrors.AFLOD017, "detail", err.Error())
 	}
@@ -164,7 +164,7 @@ func (o *Orchestrator) sqlLoadMix(ctx context.Context, opts SQLLoadOptions) (*SQ
 	}
 	defer s.close()
 
-	url, err := s.dbProv.ConnString(ctx, provider.Branch{EnvID: o.envID}, provider.ConnDirect)
+	url, err := s.dbProv.ConnString(ctx, o.environmentBranch(ctx, s), provider.ConnDirect)
 	if err != nil {
 		return nil, aferrors.Coded(aferrors.AFLOD017, "detail", err.Error())
 	}

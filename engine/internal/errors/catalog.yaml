@@ -514,6 +514,14 @@ errors:
     retryable: false
     exit_code: 6
 
+  - code: AF-DB-049
+    area: DB
+    message: "A request to {action} a Supabase branch was refused because no branch id was given, and nothing was sent."
+    next_step: "This is a fault in how the command found this environment's branch, not in your configuration. Run 'af env list' to see whether the environment has a database branch recorded, and report the command you ran."
+    docs: providers/supabase
+    retryable: false
+    exit_code: 1
+
   # Masking
   - code: AF-MSK-001
     area: MSK
