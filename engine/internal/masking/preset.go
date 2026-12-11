@@ -62,19 +62,22 @@ func SupabaseRules() []Rule {
 		// storage.buckets_analytics
 		{Table: "storage.buckets_analytics", Column: "name", Transform: "preserve", Why: "Bucket names are configuration the application addresses by name."},
 
-		// The platform's own ledgers and internals. A Supabase branch creates
-		// these itself, they are owned by Supabase's roles (the branch role gets
-		// 42501 writing them), and they hold the branch's own bookkeeping, not
-		// production data. A rule that rewrote a migration version would also be
-		// wrong whether or not it could be written. They are named so that init
-		// does not draft a transform for them, and so that the plan and the run
-		// agree they are covered.
+		// Supabase's own migration ledgers, named one by one. Supabase creates
+		// each on every branch, they are owned by its roles (the branch role gets
+		// 42501 writing them, which stopped a golden refresh), and each holds
+		// the branch's own bookkeeping, never production data; rewriting a
+		// migration version would be wrong whether or not it could be written.
+		// Nothing else is covered by this: pg_net's queue and responses carry
+		// request URLs, headers and bodies and supabase_functions.hooks carries
+		// webhook payloads, and those must never be kept, so they have no rule
+		// here (they are not copied from production either, see the Supabase
+		// provider's managed schemas).
 		{Table: "auth.schema_migrations", Column: "*", Transform: "preserve", Why: platformLedgerWhy},
 		{Table: "storage.migrations", Column: "*", Transform: "preserve", Why: platformLedgerWhy},
 		{Table: "realtime.schema_migrations", Column: "*", Transform: "preserve", Why: platformLedgerWhy},
-		{Table: "supabase_migrations.*", Column: "*", Transform: "preserve", Why: platformLedgerWhy},
-		{Table: "supabase_functions.*", Column: "*", Transform: "preserve", Why: platformLedgerWhy},
-		{Table: "net.*", Column: "*", Transform: "preserve", Why: platformLedgerWhy},
+		{Table: "supabase_migrations.schema_migrations", Column: "*", Transform: "preserve", Why: platformLedgerWhy},
+		{Table: "supabase_migrations.seed_files", Column: "*", Transform: "preserve", Why: platformLedgerWhy},
+		{Table: "supabase_functions.migrations", Column: "*", Transform: "preserve", Why: platformLedgerWhy},
 
 		// vault.secrets
 		{Table: "vault.secrets", Column: "name", Transform: "preserve", Why: "Secret names are configuration the application addresses by name."},
@@ -84,4 +87,4 @@ func SupabaseRules() []Rule {
 
 // platformLedgerWhy is the reason on every rule that leaves one of the
 // platform's own tables alone.
-const platformLedgerWhy = "A table Supabase creates and owns on every branch for its own bookkeeping; it holds no production data and the branch role cannot write it."
+const platformLedgerWhy = "A migration ledger Supabase creates and owns on every branch for its own bookkeeping; it holds no production data and the branch role cannot write it."

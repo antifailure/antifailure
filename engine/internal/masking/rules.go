@@ -38,6 +38,10 @@ type Rule struct {
 	Type string `json:"type,omitempty" yaml:"type,omitempty"`
 	// Transform is the name of the transform to apply.
 	Transform string `json:"transform" yaml:"transform"`
+
+	// preset marks a rule from SupabaseRules, which applies only to a catalog
+	// that is Supabase's.
+	preset bool
 	// Link makes several columns mask identically. Two columns joined by a
 	// foreign key must share one, or the join breaks the moment they are
 	// masked to different values.
@@ -166,6 +170,7 @@ func NewRuleSet(rules []Rule) (*RuleSet, error) {
 		if err := r.compile(); err != nil {
 			return nil, err
 		}
+		r.preset = true
 		out = append(out, r)
 	}
 	// The defaults sit underneath, so a user rule for the same column always
@@ -228,23 +233,6 @@ func DefaultRules() []Rule {
 		{Column: "card_number", Transform: "credit_card", Why: "A payment instrument."},
 		{Column: "*_url", Transform: "url", Why: "A URL can carry a token in its query."},
 		{Column: "avatar", Transform: "url", Why: "A URL can carry a token in its query."},
-		// Columns whose value must come from a fixed vocabulary the application
-		// parses. free_text wrote "Invalid time zone" into about 190 log lines of a
-		// proof run, and no transform here produces a valid member, so they are
-		// kept: a time zone, a locale, a currency or a country code names a
-		// place or a convention, not a person.
-		{Column: "timezone", Type: "text", Transform: "preserve", Why: vocabularyWhy},
-		{Column: "time_zone", Type: "text", Transform: "preserve", Why: vocabularyWhy},
-		{Column: "*_timezone", Type: "text", Transform: "preserve", Why: vocabularyWhy},
-		{Column: "tz", Type: "text", Transform: "preserve", Why: vocabularyWhy},
-		{Column: "locale", Type: "text", Transform: "preserve", Why: vocabularyWhy},
-		{Column: "*_locale", Type: "text", Transform: "preserve", Why: vocabularyWhy},
-		{Column: "language_code", Type: "text", Transform: "preserve", Why: vocabularyWhy},
-		{Column: "currency", Type: "text", Transform: "preserve", Why: vocabularyWhy},
-		{Column: "currency_code", Type: "text", Transform: "preserve", Why: vocabularyWhy},
-		{Column: "*_currency", Type: "text", Transform: "preserve", Why: vocabularyWhy},
-		{Column: "country_code", Type: "text", Transform: "preserve", Why: vocabularyWhy},
-		{Column: "*_country_code", Type: "text", Transform: "preserve", Why: vocabularyWhy},
 	}
 }
 
@@ -399,6 +387,9 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 	numDefaults := len(preset) + len(DefaultRules())
 	compiledDefaults := rs.rules[len(rs.rules)-numDefaults:]
 
+	numUser := len(rs.rules) - numDefaults
+	supabase := detectSupabase(tables)
+
 	var out []Assignment
 	for _, t := range tables {
 		// The dialect is looked up once per table and its failure is carried
@@ -431,9 +422,24 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 			cc := canonical(t, c)
 
 			best := -1
-			for _, r := range rs.rules {
+			for i, r := range rs.rules {
+				// The preset describes Supabase's own tables and means nothing for
+				// a database that is not one.
+				if r.preset && !supabase {
+					continue
+				}
 				score, ok := r.matches(t, cc)
-				if !ok || score <= best {
+				if !ok {
+					continue
+				}
+				// A rule somebody wrote beats every built in one whatever the
+				// scores say. A default that names a column's type scores ten
+				// above a user rule that does not, so a user's own decision for
+				// `timezone` lost to a default for `timezone` of type text.
+				if i < numUser {
+					score += userPriority
+				}
+				if score <= best {
 					continue
 				}
 				best = score
@@ -462,6 +468,14 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 			// Only the types that can hold a sentence. A bigint called quantity
 			// needs no rule and emptying it would break every environment for
 			// nothing, which is how a fail-closed default gets turned off.
+			if a.Transform == "" && !a.Matched && rs.prober != nil {
+				if kind := vocabularyKind(c.Name); kind != "" && looksSensitive(cc) && !isJSON(cc) {
+					if why, ok := vocabularyEvidence(rs.prober, t, c, kind); ok {
+						a.Transform, a.Link, a.Why = PreserveTransform, "", why
+						a.FromDefault, a.Matched = true, true
+					}
+				}
+			}
 			if a.Transform == "" && !knownStructural(cc) {
 				a.Unmatched = true
 				switch {
@@ -1144,6 +1158,6 @@ func unmatchedProblem(a Assignment, c Check, tried []string, reason string) Assi
 	return a
 }
 
-// vocabularyWhy is the reason on the default rules that keep a column whose
-// value comes from a fixed vocabulary.
-const vocabularyWhy = "Names a time zone, locale, currency or country from a fixed vocabulary the application parses, so a generated value would not be a member of it; it names a convention, not a person."
+// userPriority lifts a rule somebody wrote above every score a built in rule
+// can reach, so a matching user rule always wins.
+const userPriority = 1_000_000

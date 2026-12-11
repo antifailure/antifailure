@@ -405,14 +405,25 @@ under "Needs your decision" with no rule, and `af mask plan` refuses it until yo
 write one. A nullable column whose checks do not mention NULL falls back to
 nullify.
 
-On Supabase the platform's own tables are left alone: the migration ledgers
-(`auth.schema_migrations`, `storage.migrations`, `realtime.schema_migrations`,
-`supabase_migrations`), `supabase_functions` and `net`. Supabase creates them on
-every branch, the branch role cannot write them, and they hold bookkeeping, not
-production data. Columns that name a time zone, locale, currency or country
-code (`timezone`, `locale`, `currency_code`, `country_code` and their prefixed
-forms) are kept too, because the application parses them from a fixed
-vocabulary and a generated value is not a member of it.
+On a Supabase project, Supabase's own migration ledgers are left alone, named one
+by one: `auth.schema_migrations`, `storage.migrations`, `realtime.schema_migrations`,
+`supabase_migrations.schema_migrations`, `supabase_migrations.seed_files` and
+`supabase_functions.migrations`. Supabase creates them on every branch, the branch
+role cannot write them, and they hold bookkeeping, not production data. Nothing else
+of the platform is kept: pg_net's queue and responses carry request headers and
+bodies, and `supabase_functions.hooks` carries webhook payloads. Those schemas are
+never copied from production in the first place, and no rule keeps them. The
+Supabase rules apply only to a catalog that is Supabase's (it has `auth.users` and
+`auth.identities` or `storage.buckets`).
+
+A text column named `timezone`, `time_zone`, `tz`, `locale`, `currency`,
+`currency_code` or `country_code` is kept only on evidence: every distinct value
+sampled from it is a member of the set its name stands for (IANA zone names, ISO
+4217 currencies, ISO 3166 alpha-2 country codes, a BCP 47 shape for locales). One
+value outside the set, an empty table, or no database to sample, and it is treated
+like any other text column nobody classified. The application parses these from a
+fixed vocabulary and a generated value is not a member of it. A rule you wrote for
+a column always wins over a built in one.
 
 When `af mask init` encounters a column it cannot safely mask, it prints
 a "Needs your decision" section listing each column and the reason, writes no

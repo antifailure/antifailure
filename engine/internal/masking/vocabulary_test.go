@@ -8,66 +8,158 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/masking"
 )
 
-func vocabTable(schema, name string, cols ...masking.ColumnInfo) masking.Table {
+func sp(s string) *string { return &s }
+
+func textCol(name string) masking.ColumnInfo {
+	return masking.ColumnInfo{Name: name, Type: "text", SQLType: "text", Nullable: true}
+}
+
+func tableOf(schema, name string, cols ...masking.ColumnInfo) masking.Table {
 	return masking.Table{Schema: schema, Name: name, Columns: cols}
 }
 
-func assignOf(t *testing.T, tbl masking.Table, col string) masking.Assignment {
+// supabaseCatalog is enough of a Supabase project for the preset to apply.
+func supabaseShape() []masking.Table {
+	return []masking.Table{
+		tableOf("auth", "users", textCol("email")),
+		tableOf("auth", "identities", textCol("provider")),
+	}
+}
+
+func assignIn(t *testing.T, rules []masking.Rule, p masking.CheckProber, tables []masking.Table, schema, table, col string) masking.Assignment {
 	t.Helper()
-	rs, err := masking.NewRuleSet(nil)
+	rs, err := masking.NewRuleSet(rules)
 	require.NoError(t, err)
-	for _, a := range rs.Assign([]masking.Table{tbl}) {
-		if a.Column.Name == col {
+	if p != nil {
+		rs = rs.Probing(p)
+	}
+	for _, a := range rs.Assign(tables) {
+		if a.Table.Schema == schema && a.Table.Name == table && a.Column.Name == col {
 			return a
 		}
 	}
-	t.Fatalf("no assignment for %s", col)
+	t.Fatalf("no assignment for %s.%s.%s", schema, table, col)
 	return masking.Assignment{}
 }
 
-// brands.timezone was masked with free_text and the application logged about
-// 190 "Invalid time zone" errors (fourth Posthouse proof).
-func TestAColumnWithAFixedVocabularyIsKeptNotRewritten(t *testing.T) {
-	for _, name := range []string{"timezone", "time_zone", "user_timezone", "tz", "locale", "ui_locale", "currency", "currency_code", "billing_currency", "country_code", "shipping_country_code"} {
-		tbl := vocabTable("public", "brands", masking.ColumnInfo{Name: name, Type: "text", SQLType: "text"})
-		a := assignOf(t, tbl, name)
-		require.Equal(t, masking.PreserveTransform, a.Transform, name)
-		require.Contains(t, a.Why, "fixed vocabulary", name)
-		require.Empty(t, a.Problem, name)
-		// Only a text column is covered: the same name on an integer is not a
-		// vocabulary value.
-		n := assignOf(t, vocabTable("public", "brands", masking.ColumnInfo{Name: name, Type: "integer", SQLType: "integer"}), name)
-		require.NotEqual(t, masking.PreserveTransform, n.Transform, name+" on an integer")
-	}
-	// A column that only looks similar is not covered.
-	a := assignOf(t, vocabTable("public", "brands", masking.ColumnInfo{Name: "timezone_notes", Type: "text", SQLType: "text"}), "timezone_notes")
-	require.NotEqual(t, masking.PreserveTransform, a.Transform)
-	// And only a text column is: an integer called tz is not a vocabulary value.
-	a = assignOf(t, vocabTable("public", "brands", masking.ColumnInfo{Name: "tz", Type: "integer", SQLType: "integer"}), "tz")
-	require.NotEqual(t, masking.PreserveTransform, a.Transform)
+func sampling(values ...string) *fakeProber {
+	return &fakeProber{sample: func() ([]*string, error) {
+		out := make([]*string, len(values))
+		for i, v := range values {
+			out[i] = sp(v)
+		}
+		return out, nil
+	}}
 }
 
-// Fresh af mask init wrote hash_hex for auth.schema_migrations.version and the
-// branch role answered 42501 (P4-3). The platform's ledgers are left alone, and
-// the rule says why.
-func TestThePlatformsOwnLedgersAreLeftAlone(t *testing.T) {
-	for _, tc := range []struct{ schema, table, column string }{
-		{"auth", "schema_migrations", "version"},
-		{"storage", "migrations", "hash"},
-		{"realtime", "schema_migrations", "version"},
-		{"supabase_migrations", "schema_migrations", "version"},
-		{"supabase_migrations", "seed_files", "path"},
-		{"supabase_functions", "hooks", "hook_name"},
-		{"supabase_functions", "migrations", "version"},
-		{"net", "http_request_queue", "url"},
-		{"net", "_http_response", "content"},
+// brands.timezone was masked with free_text and the application logged about
+// 190 "Invalid time zone" errors (fourth Posthouse proof). A name is not proof,
+// so the column is kept only when every sampled value is a member of the set
+// the name stands for.
+func TestAVocabularyColumnIsKeptOnlyWhenEveryValueIsAMember(t *testing.T) {
+	for _, tc := range []struct {
+		col    string
+		values []string
+		kind   string
+	}{
+		{"timezone", []string{"America/Chicago", "Europe/London", "UTC"}, "time zone"},
+		{"time_zone", []string{"Asia/Kolkata"}, "time zone"},
+		{"tz", []string{"Australia/Sydney"}, "time zone"},
+		{"locale", []string{"en-US", "fr_FR", "pt"}, "locale"},
+		{"currency", []string{"USD", "EUR", "JPY"}, "currency"},
+		{"currency_code", []string{"GBP"}, "currency"},
+		{"country_code", []string{"US", "DE", "IN"}, "country code"},
 	} {
-		tbl := vocabTable(tc.schema, tc.table, masking.ColumnInfo{Name: tc.column, Type: "text", SQLType: "text"})
-		a := assignOf(t, tbl, tc.column)
-		require.Equal(t, masking.PreserveTransform, a.Transform, tc.schema+"."+tc.table)
-		require.Contains(t, a.Why, "Supabase creates and owns", tc.schema+"."+tc.table)
+		tables := []masking.Table{tableOf("public", "brands", textCol(tc.col))}
+		a := assignIn(t, nil, sampling(tc.values...), tables, "public", "brands", tc.col)
+		require.Equal(t, masking.PreserveTransform, a.Transform, tc.col)
+		require.Contains(t, a.Why, tc.kind, tc.col)
+		for _, v := range tc.values {
+			require.NotContains(t, a.Why, v, "no value in the reason")
+		}
+
+		// One value outside the set and the column is not kept.
+		bad := append(append([]string{}, tc.values...), "not-a-member-123")
+		a = assignIn(t, nil, sampling(bad...), tables, "public", "brands", tc.col)
+		require.NotEqual(t, masking.PreserveTransform, a.Transform, tc.col+" with a non member")
 	}
-	// A table of the same name in the application's own schema is not covered.
-	a := assignOf(t, vocabTable("public", "schema_migrations", masking.ColumnInfo{Name: "version", Type: "text", SQLType: "text"}), "version")
-	require.NotContains(t, a.Why, "Supabase creates and owns")
+}
+
+func TestAVocabularyNameWithoutEvidenceIsAnyOtherTextColumn(t *testing.T) {
+	tables := []masking.Table{tableOf("public", "brands", textCol("timezone"))}
+	// No database to sample.
+	require.NotEqual(t, masking.PreserveTransform, assignIn(t, nil, nil, tables, "public", "brands", "timezone").Transform)
+	// A table with no rows proves nothing.
+	require.NotEqual(t, masking.PreserveTransform, assignIn(t, nil, sampling(), tables, "public", "brands", "timezone").Transform)
+	// A glob is a guess: a free text column that only ends in the name.
+	notes := []masking.Table{tableOf("public", "leads", textCol("notes_country_code"))}
+	a := assignIn(t, nil, sampling("a customer wrote this sentence", "and this one"), notes, "public", "leads", "notes_country_code")
+	require.NotEqual(t, masking.PreserveTransform, a.Transform)
+	// Even when its values happen to be members: only the exact names are examined.
+	a = assignIn(t, nil, sampling("US", "DE"), notes, "public", "leads", "notes_country_code")
+	require.NotEqual(t, masking.PreserveTransform, a.Transform)
+	// An integer called tz is not a vocabulary value.
+	ints := []masking.Table{tableOf("public", "brands", masking.ColumnInfo{Name: "tz", Type: "integer", SQLType: "integer"})}
+	require.NotEqual(t, masking.PreserveTransform, assignIn(t, nil, sampling("1"), ints, "public", "brands", "tz").Transform)
+}
+
+// A rule the user wrote beats every built in rule whatever the scores say.
+func TestAUserRuleBeatsABuiltInRule(t *testing.T) {
+	tables := []masking.Table{tableOf("public", "brands", textCol("timezone"), textCol("email"))}
+	rules := []masking.Rule{
+		{Table: "brands", Column: "timezone", Transform: "nullify", Why: "decided"},
+		{Table: "brands", Column: "email", Transform: "preserve", Why: "decided"},
+	}
+	// The members would have been kept, and the default for a text `email`
+	// would have scored above this rule: neither is allowed to win.
+	a := assignIn(t, rules, sampling("UTC", "Europe/Paris"), tables, "public", "brands", "timezone")
+	require.Equal(t, "nullify", a.Transform)
+	require.False(t, a.FromDefault)
+	require.Equal(t, masking.PreserveTransform, assignIn(t, rules, nil, tables, "public", "brands", "email").Transform)
+}
+
+// The ledgers are named one by one. pg_net's queue and responses and
+// supabase_functions.hooks carry request headers, bodies and webhook payloads
+// and are never kept.
+func TestOnlyTheNamedMigrationLedgersAreKept(t *testing.T) {
+	ledgers := [][2]string{
+		{"auth", "schema_migrations"}, {"storage", "migrations"}, {"realtime", "schema_migrations"},
+		{"supabase_migrations", "schema_migrations"}, {"supabase_migrations", "seed_files"},
+		{"supabase_functions", "migrations"},
+	}
+	var data = [][2]string{
+		{"net", "http_request_queue"}, {"net", "_http_response"}, {"supabase_functions", "hooks"},
+		{"supabase_migrations", "something_else"}, {"auth", "sessions"}, {"storage", "objects"}, {"realtime", "messages"}, {"supabase_functions", "migrations_archive"},
+	}
+	var tables = supabaseShape()
+	for _, l := range append(append([][2]string{}, ledgers...), data...) {
+		tables = append(tables, tableOf(l[0], l[1], textCol("payload")))
+	}
+	for _, l := range ledgers {
+		a := assignIn(t, nil, nil, tables, l[0], l[1], "payload")
+		require.Equal(t, masking.PreserveTransform, a.Transform, l[0]+"."+l[1])
+		require.Contains(t, a.Why, "migration ledger")
+	}
+	for _, d := range data {
+		a := assignIn(t, nil, nil, tables, d[0], d[1], "payload")
+		require.NotEqual(t, masking.PreserveTransform, a.Transform, d[0]+"."+d[1]+" must never be kept")
+	}
+	// And nothing drafted for them is a preserve.
+	rs, err := masking.NewRuleSet(nil)
+	require.NoError(t, err)
+	for _, r := range masking.DraftRules(tables, rs.Assign(tables)) {
+		if r.Table == "net.http_request_queue" || r.Table == "net._http_response" || r.Table == "supabase_functions.hooks" {
+			require.NotEqual(t, masking.PreserveTransform, r.Transform, r.Table)
+		}
+	}
+}
+
+// The preset describes Supabase's own tables and means nothing to a database
+// that is not one: an application with its own auth.schema_migrations keeps no
+// special treatment.
+func TestThePresetOnlyAppliesToASupabaseCatalog(t *testing.T) {
+	own := []masking.Table{tableOf("auth", "schema_migrations", textCol("version"))}
+	require.NotEqual(t, masking.PreserveTransform, assignIn(t, nil, nil, own, "auth", "schema_migrations", "version").Transform)
+	withSupabase := append(supabaseShape(), own...)
+	require.Equal(t, masking.PreserveTransform, assignIn(t, nil, nil, withSupabase, "auth", "schema_migrations", "version").Transform)
 }
