@@ -252,6 +252,7 @@ func encodeArrayLiteral(elements []*string) string {
 
 func init() {
 	register(emailTransform{})
+	register(domainTransform{})
 	register(nameTransform{})
 	register(firstNameTransform{})
 	register(lastNameTransform{})
@@ -332,6 +333,50 @@ func (emailTransform) Apply(k *Key, c Column, in *string) (*string, error) {
 		local += "+" + tag
 	}
 	return str(local + "@" + syntheticDomain), nil
+}
+
+// domainTransform replaces a domain name with a unique synthetic one under
+// example.test, which is reserved and can never resolve. It keeps the shape a
+// domain check expects: lower case, dotted, no leading or trailing hyphen.
+type domainTransform struct{}
+
+func (domainTransform) Name() string { return "domain" }
+
+func (domainTransform) Describe() string {
+	return "Replaces a domain name with a unique synthetic one under example.test, which is reserved and can never resolve. It keeps the shape a domain check expects: lower case, dotted, no leading or trailing hyphen."
+}
+
+func (domainTransform) PreservesUniqueness() bool { return true }
+
+func (domainTransform) Apply(k *Key, c Column, in *string) (*string, error) {
+	if nullOK(in) {
+		return nil, nil
+	}
+	trimmed := strings.TrimSpace(*in)
+	if trimmed == "" {
+		// An empty or all whitespace input is returned unchanged.
+		return in, nil
+	}
+	// Normalize: lower case and trim so that two spellings of one domain map
+	// to the same output. The real column is compared case insensitively and
+	// the CHECK in the control plane requires lower case.
+	normalized := strings.ToLower(trimmed)
+	sub := k.Sub(c)
+	h := prf(sub, normalized)
+	label := base32Encode(h, 13)
+	// The base32 alphabet is lower case and contains only a-z and 2-7.
+	// The encoded label is already lower case, but defensively lower case it
+	// and verify it matches ^[a-z0-9]+$.
+	label = strings.ToLower(label)
+	for _, r := range label {
+		if (r < 'a' || r > 'z') && (r < '0' || r > '9') {
+			// Should never happen with Crockford's base32, but guard anyway.
+			return nil, fmt.Errorf("masking: domain transform produced invalid label %q", label)
+		}
+	}
+	// Return label + "." + syntheticDomain (example.test), which satisfies
+	// ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$.
+	return str(label + "." + syntheticDomain), nil
 }
 
 func base32Encode(v uint64, n int) string {

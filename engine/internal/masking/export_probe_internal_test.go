@@ -1,0 +1,38 @@
+package masking
+
+import (
+	"context"
+)
+
+// ProbeInputs exposes probeInputs for tests in masking_test.
+func ProbeInputs() []*string {
+	return probeInputs()
+}
+
+// CheckCandidates exposes checkCandidates for tests in masking_test.
+func CheckCandidates(a Assignment, cc ColumnInfo) []string {
+	return checkCandidates(a, cc)
+}
+
+// CallArities exposes callArities for tests in masking_test.
+func CallArities(tokens []checkToken) []CallShape {
+	return callArities(tokens)
+}
+
+// TokenizeCheck exposes tokenizeCheck for tests in masking_test.
+func TokenizeCheck(def string) ([]checkToken, bool) {
+	return tokenizeCheck(def)
+}
+
+// DebugToken exposes checkToken fields for tests.
+func DebugToken(tok checkToken) (kind tokenKind, text, value string) {
+	return tok.kind, tok.text, tok.value
+}
+
+// ProveChecks exposes proveChecks for tests in masking_test.
+func ProveChecks(ctx context.Context, p CheckProber, a Assignment, cc ColumnInfo, checks []Check) (string, []string, error) {
+	return proveChecks(ctx, p, a, cc, checks)
+}
+
+// NewPostgresProberWithTimeout is declared in checkprobe_pg.go and is
+// available to tests in masking_test because it is in the same package.

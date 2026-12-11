@@ -24,6 +24,9 @@ type Check struct {
 	Name       string
 	Definition string
 	Columns    []string
+	// Expr is the expression exactly as Postgres prints it, from
+	// pg_get_expr(con.conbin, con.conrelid), without the CHECK wrapper.
+	Expr string
 }
 
 // Covers reports whether this check references the given column.
@@ -367,6 +370,7 @@ func readChecks(ctx context.Context, conn *pgx.Conn, tables map[string]*Table) e
 	const query = `
 SELECT ns.nspname, cl.relname, con.conname::text,
        pg_get_constraintdef(con.oid),
+       pg_get_expr(con.conbin, con.conrelid),
        ARRAY(
          SELECT att.attname::text
          FROM unnest(con.conkey) AS k(attnum)
@@ -388,9 +392,9 @@ ORDER BY ns.nspname, cl.relname, con.conname`
 	defer rows.Close()
 
 	for rows.Next() {
-		var schema, table, name, definition string
+		var schema, table, name, definition, expr string
 		var columns []string
-		if err := rows.Scan(&schema, &table, &name, &definition, &columns); err != nil {
+		if err := rows.Scan(&schema, &table, &name, &definition, &expr, &columns); err != nil {
 			return fmt.Errorf("masking: reading check constraints: %w", err)
 		}
 		t, ok := tables[schema+"."+table]
@@ -401,6 +405,7 @@ ORDER BY ns.nspname, cl.relname, con.conname`
 			Name:       name,
 			Definition: definition,
 			Columns:    columns,
+			Expr:       expr,
 		})
 	}
 	return rows.Err()

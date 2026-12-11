@@ -1,0 +1,9 @@
+# fixed
+
+The nightly Dogfood golden refresh failed because the masking plan refused ordinary columns that had CHECK constraints. The admin_notes.body column (a free_text column with a length check), admin_users.email (an email column with a lowercase check), and several name columns were all marked with Problems and not masked. The planner had no way to evaluate the constraints against generated values, so it fell back to refusing them.
+
+The fix adds a real Postgres prober that runs inside a read only transaction with a 10 second statement timeout. For single column checks it evaluates the constraint against generated values without reading any table data. For multi column checks it reads at most 200 real rows to provide values for the other referenced columns. The prober checks function volatility and refuses non immutable functions. A drafted rules file now records the result as satisfies_checks: true so a later plan without a database connection can still run.
+
+User rules on checked columns are now probed using the column's real values. If the probe passes, the rule is accepted with ChecksProven and no satisfies_checks required. If the probe fails, the rule is refused with a Problem containing the constraint name and a failing output example. If the probe cannot run, the rule needs satisfies_checks: true as before.
+
+The plan's check test found a real latent bug in this repository's own masking rules. The sso_domains.domain column was hashed with hash_hex, but a keyed hash has no dot so it violates the column's CHECK constraint (sso_domains_shape) the first time the table holds a row. A new domain transform replaces it, producing valid lower case dotted domains under the reserved example.test suffix.

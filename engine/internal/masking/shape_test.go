@@ -385,7 +385,7 @@ func TestBuiltInRulesAlwaysLeaveARunnablePlan(t *testing.T) {
 	// Check the property for each column that has a Problem
 	for _, prob := range plan.Problems {
 		// Problem must be on the column under test
-		require.Equal(t, prob.Column.Name, prob.Column.Name, "Problem column mismatch")
+		require.Equal(t, "email_shape", prob.Column.Name, "Problem column mismatch")
 		// Problem must name the way out (contain "preserve")
 		require.Contains(t, prob.Problem, "preserve", "Problem for %s.%s must mention preserve: %s", prob.Table, prob.Column.Name, prob.Problem)
 		// Problem must mention satisfies_checks for CHECK constraints or for uniqueness

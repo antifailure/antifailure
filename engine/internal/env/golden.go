@@ -759,7 +759,7 @@ func (o *Orchestrator) maskDatabase(
 	if err != nil {
 		return 0, 0, aferrors.Wrap(err, aferrors.AFMSK010, "detail", err.Error())
 	}
-	plan := masking.BuildPlan(tables, rules.Assign(tables), hash)
+	plan := masking.BuildPlan(tables, rules.Probing(masking.NewPostgresProber(conn)).Assign(tables), hash)
 	if !plan.Runnable() {
 		return 0, 0, aferrors.Coded(aferrors.AFMSK010,
 			"detail", masking.DescribeProblems(plan.Problems))
@@ -967,7 +967,7 @@ func (o *Orchestrator) unruledColumns(ctx context.Context, conn *pgx.Conn) ([]st
 	if err != nil {
 		return nil, aferrors.Wrap(err, aferrors.AFMSK010, "detail", err.Error())
 	}
-	return masking.BuildPlan(tables, rules.Assign(tables), hash).CopiedUnchangedNames(), nil
+	return masking.BuildPlan(tables, rules.Probing(masking.NewPostgresProber(conn)).Assign(tables), hash).CopiedUnchangedNames(), nil
 }
 
 // describeSkip splits one of verify.Scan's skipped lines into the fields the
@@ -1032,7 +1032,7 @@ func (o *Orchestrator) MaskPlan(ctx context.Context) (*PlanResult, error) {
 		return nil, aferrors.Wrap(err, aferrors.AFMSK010, "detail", err.Error())
 	}
 	return &PlanResult{
-		Plan:      masking.BuildPlan(tables, rules.Assign(tables), hash),
+		Plan:      masking.BuildPlan(tables, rules.Probing(masking.NewPostgresProber(conn)).Assign(tables), hash),
 		RulesHash: hash,
 		Source:    source,
 	}, nil
@@ -1070,7 +1070,7 @@ func (o *Orchestrator) MaskDraft(ctx context.Context) (*DraftResult, error) {
 	if err != nil {
 		return nil, aferrors.Wrap(err, aferrors.AFMSK010, "detail", err.Error())
 	}
-	return &DraftResult{Tables: tables, Assignments: rules.Assign(tables), Source: source}, nil
+	return &DraftResult{Tables: tables, Assignments: rules.Probing(masking.NewPostgresProber(conn)).Assign(tables), Source: source}, nil
 }
 
 // MaskingRulesPath is where the manifest says the rules live, resolved
@@ -1150,7 +1150,7 @@ func (o *Orchestrator) MaskApply(ctx context.Context) (masking.Result, error) {
 	if err != nil {
 		return masking.Result{}, aferrors.Wrap(err, aferrors.AFMSK010, "detail", err.Error())
 	}
-	plan := masking.BuildPlan(tables, rules.Assign(tables), hash)
+	plan := masking.BuildPlan(tables, rules.Probing(masking.NewPostgresProber(conn)).Assign(tables), hash)
 	if !plan.Runnable() {
 		return masking.Result{Refused: true}, aferrors.Coded(aferrors.AFMSK010,
 			"detail", masking.DescribeProblems(plan.Problems))
@@ -1491,7 +1491,7 @@ func (o *Orchestrator) MaskPreview(ctx context.Context, table string, rows int) 
 	if err != nil {
 		return nil, aferrors.Wrap(err, aferrors.AFMSK010, "detail", err.Error())
 	}
-	plan := masking.BuildPlan(tables, rules.Assign(tables), hash)
+	plan := masking.BuildPlan(tables, rules.Probing(masking.NewPostgresProber(conn)).Assign(tables), hash)
 
 	for _, tp := range plan.Tables {
 		if table != "" && tp.Table.Name != table && tp.Table.String() != table {

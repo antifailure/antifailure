@@ -714,16 +714,16 @@ rules:
 
   # A customer's real domain. It decides which connection a sign-in is routed
   # to, so it is identifying in the way a company name is.
-  # Unique, and matched exactly rather than parsed, which is what makes a hash
-  # the right answer here where it would be wrong on a column somebody reads.
-  # `company` was tried first and refused for the same reason as the one above.
+  # Unique, and matched exactly rather than parsed. A plain hash has no dot and
+  # violates the column's shape check, which the plan's check test found.
   - table: sso_domains
     column: domain
-    transform: hash_hex
+    transform: domain
     why: >-
-      the customer's own domain, which names them as surely as their name does.
-      It is unique and it is compared rather than displayed, so a keyed hash
-      keeps the routing working and carries nothing back to the customer
+      the customer's own domain names them as surely as their name does. The
+      column is unique and compared rather than displayed, and the domain
+      transform keeps it a valid unique lower case domain under the reserved
+      example.test
 
   - table: sso_connections
     column: display_name

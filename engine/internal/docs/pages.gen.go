@@ -3528,9 +3528,32 @@ crash is not.
 
 ## CHECK constraints
 
-The plan reads every CHECK constraint on a column. It refuses a rule whose
-transform can violate one and names the constraint and its definition in the
-problem message.
+The plan reads every CHECK constraint on a column. For each column with a
+CHECK constraint, the plan tests the transform on the column's own values
+(up to 200 distinct non-null values read in the same read-only transaction
+with a 10 second statement timeout; the values never leave the process and
+are never logged or shown). The test evaluates the constraint the way Postgres
+prints it: single column checks use only the generated values; multi column
+checks read up to 200 real rows to provide values for the other referenced
+columns.
+
+For built-in rules, the first transform that passes is kept, trying the matched
+transform first, then free_text, then hash_hex, then nullify (when nullable).
+A check that calls a non-immutable function, a query that fails, or a planner
+with no database connection cannot be decided - the column is refused with a
+Problem naming the constraint. A drafted file records the proven result as
+` + "`" + `satisfies_checks: true` + "`" + `.
+
+For a rule you wrote (not a built-in default), the plan probes exactly that
+transform on the column's real values. If the probe passes, the rule is
+accepted with ` + "`" + `ChecksProven` + "`" + ` and ` + "`" + `ChecksSatisfied` + "`" + ` set, and the ` + "`" + `Why` + "`" + ` is
+unchanged. If the probe fails, the rule is refused with a Problem that names
+the constraint and includes a failing OUTPUT example (truncated to 60
+characters); the transform is NOT substituted. If the probe cannot run (no
+connection, volatile function, timeout, error, or no usable inputs), the
+column is refused with today's message telling you to write
+` + "`" + `satisfies_checks: true` + "`" + `, and the reason is appended. A rule with
+` + "`" + `satisfies_checks: true` + "`" + ` is never probed and never refused.
 
 ` + "`" + `af mask init` + "`" + ` keeps a column under an enumerated check with preserve because a
 fixed list of values is a category and not personal data. The
@@ -28961,6 +28984,7 @@ before anything runs.
 | ` + "`" + `company` + "`" + ` | no | Replaces a company name with a synthetic one that reads as a company. |
 | ` + "`" + `credit_card` + "`" + ` | no | Replaces a card number with a Luhn valid test number, so a payment form still validates it and no real card is ever present. |
 | ` + "`" + `date_shift` + "`" + ` | no | Moves a date or timestamp by a deterministic offset of up to a year, keeping its format and its time of day. |
+| ` + "`" + `domain` + "`" + ` | yes | Replaces a domain name with a unique synthetic one under example.test, which is reserved and can never resolve. It keeps the shape a domain check expects: lower case, dotted, no leading or trailing hyphen. |
 | ` + "`" + `email` + "`" + ` | yes | Replaces an address with a unique synthetic one at example.test, which is reserved and can never receive mail. |
 | ` + "`" + `empty_json` + "`" + ` | no | Replaces a JSON value with an empty one of the same kind, an object or an array. This is what empties a JSON column that cannot hold null, which nullify cannot do. |
 | ` + "`" + `first_name` + "`" + ` | no | Replaces a given name with a synthetic one. |
@@ -29031,7 +29055,7 @@ unique constraint users_email_key.
 ` + "`" + "`" + "`" + `
 
 <!-- unique:start -->
-` + "`" + `email` + "`" + `, ` + "`" + `hash_hex` + "`" + `, ` + "`" + `prefixed_id` + "`" + `, ` + "`" + `preserve` + "`" + `, ` + "`" + `repository` + "`" + `, ` + "`" + `username` + "`" + ` and ` + "`" + `uuid_remap` + "`" + ` preserve uniqueness.
+` + "`" + `domain` + "`" + `, ` + "`" + `email` + "`" + `, ` + "`" + `hash_hex` + "`" + `, ` + "`" + `prefixed_id` + "`" + `, ` + "`" + `preserve` + "`" + `, ` + "`" + `repository` + "`" + `, ` + "`" + `username` + "`" + ` and ` + "`" + `uuid_remap` + "`" + ` preserve uniqueness.
 <!-- unique:end -->
 
 ` + "`" + `name` + "`" + `, ` + "`" + `city` + "`" + `, ` + "`" + `company` + "`" + ` and the rest do not, because two people can share a

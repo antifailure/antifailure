@@ -1,6 +1,7 @@
 package masking
 
 import (
+	"context"
 	"fmt"
 	"regexp"
 	"sort"
@@ -139,7 +140,8 @@ func (r Rule) matches(table Table, col ColumnInfo) (int, bool) {
 
 // RuleSet is the rules plus the defaults they sit on top of.
 type RuleSet struct {
-	rules []Rule
+	rules  []Rule
+	prober CheckProber
 }
 
 // NewRuleSet compiles a set of rules.
@@ -256,6 +258,10 @@ type Assignment struct {
 	// ChecksSatisfied means the transform's output was confirmed to pass every
 	// CHECK constraint on the column.
 	ChecksSatisfied bool
+	// ChecksProven means the plan tested this transform's output against the
+	// column's CHECK constraints in the database and every generated value
+	// passed.
+	ChecksProven bool
 	// CheckNote names the constraint that caused the default adaptation, when
 	// one applied.
 	CheckNote string
@@ -263,6 +269,10 @@ type Assignment struct {
 	// column's elements if it were not an array. When set on an array column,
 	// the draft will emit an each: rule.
 	Suggest string
+	// ProbeFailure is set when a user rule's transform was probed and failed.
+	// It contains a detailed message with the constraint name and a failing
+	// output example. When set, checkFeasible uses this as the Problem.
+	ProbeFailure string
 }
 
 // Masked reports whether a rule decided this column, including a decision that
@@ -524,7 +534,17 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 			// Only applies when the decision came from a default rule, not a
 			// user rule.
 			if a.FromDefault || a.Unmatched {
-				a = adaptToChecks(a, fromBuiltin)
+				a = adaptToChecks(a, fromBuiltin, rs.prober, cc)
+			}
+
+			// Probe user rules on columns with CHECK constraints.
+			// A user rule is: Matched && !FromDefault && !Unmatched.
+			// We only probe if the rule did not declare satisfies_checks.
+			// We never probe a preserve transform.
+			isUserRule := a.Matched && !a.FromDefault && !a.Unmatched
+			hasChecks := len(t.ChecksOn(c.Name)) > 0
+			if isUserRule && hasChecks && a.Transform != PreserveTransform && !a.ChecksSatisfied {
+				a = probeUserRule(rs.prober, a, t, c)
 			}
 
 			// Columns holding the same kind of thing mask identically unless
@@ -539,6 +559,9 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 			// link, and the join survives without anybody writing it out.
 			if a.Transform != "" && a.Link == "" {
 				a.Link = a.Transform
+			}
+			if a.ChecksProven {
+				a.ChecksSatisfied = true
 			}
 			a = checkFeasible(a)
 			if a.Problem == "" && a.Rewrites() && unaddressable != "" {
@@ -561,6 +584,13 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 // halfway leaves a table partly masked, which is worse than not starting: the
 // data is neither real nor safe, and nothing says which rows are which.
 func checkFeasible(a Assignment) Assignment {
+	// If ProbeFailure is set (from a user rule probe that failed), use it as the Problem.
+	// This takes precedence over other checks because the probe already ran and failed.
+	if a.ProbeFailure != "" {
+		a.Problem = a.ProbeFailure
+		return a
+	}
+
 	if a.Transform == "" || a.Transform == PreserveTransform {
 		// Nothing is written, so nothing about writing it can be infeasible.
 		return a
@@ -642,9 +672,11 @@ func violatedCheck(a Assignment) *Check {
 // may only turn an otherwise unmatched column into a kept category). If the
 // transform is nullify and no check mentions NULL, keep nullify. Otherwise,
 // if the column is nullable and no check mentions NULL, the transform becomes
-// nullify. Otherwise set Problem and leave Transform empty with Unmatched false.
-// When fromBuiltin is false (nothing matched), keep today's behavior exactly.
-func adaptToChecks(a Assignment, fromBuiltin bool) Assignment {
+// nullify. Otherwise, if a prober is available, try to prove the checks with
+// generated values. If no prober or none pass, set Problem and leave Transform
+// empty with Unmatched false. When fromBuiltin is false (nothing matched),
+// keep today's behavior exactly, but also try the prober if available.
+func adaptToChecks(a Assignment, fromBuiltin bool, prober CheckProber, cc ColumnInfo) Assignment {
 	// (a) A refusal from adaptToShape must not be overwritten.
 	if a.Problem != "" {
 		return a
@@ -670,6 +702,7 @@ func adaptToChecks(a Assignment, fromBuiltin bool) Assignment {
 	// rewrite. The original handling: for unmatched, enumerated -> preserve,
 	// non-enumerated -> CheckNote with "copied unchanged". For matched
 	// (fromBuiltin true), return unchanged - do NOT convert to nullify.
+	// But if a prober is available, try to prove the checks first.
 	if a.Transform == "" {
 		for _, c := range checks {
 			if c.Enumerates(a.Column.Name) {
@@ -693,11 +726,12 @@ func adaptToChecks(a Assignment, fromBuiltin bool) Assignment {
 			// Matched column with empty transform: return unchanged.
 			return a
 		}
-		// Unmatched column: non-enumerated check -> CheckNote and copied unchanged.
+		// An unmatched column with nothing to rewrite is never probed: there is no
+		// transform to test, and it stays copied unchanged and listed, as before.
 		c := checks[0]
 		a.CheckNote = c.Name
 		a.Why = fmt.Sprintf(
-			"The CHECK constraint %s, %s, constrains this column and no built in transform can promise to satisfy it, so it is copied unchanged. Keep it with preserve once you have decided that is fine, or give it a transform and satisfies_checks: true.",
+			"The CHECK constraint %s, %s, constrains this column and no built in transform can promise to satisfy it, so it is copied unchanged. Keep it with preserve once you have decided that is fine, or give it a transform and satisfies_checks: true. The check could not be tested against the database because planning had no database connection.",
 			c.Name, c.Definition)
 		return a
 	}
@@ -725,6 +759,7 @@ func adaptToChecks(a Assignment, fromBuiltin bool) Assignment {
 	// If the transform is nullify, keep it unless a check explicitly mentions NULL.
 	if a.Transform == "nullify" {
 		if !checkMentionsNullAny(checks) {
+			a.ChecksSatisfied = true // NULL passes CHECK
 			return a
 		}
 		// Fall through to the default handling below.
@@ -739,12 +774,92 @@ func adaptToChecks(a Assignment, fromBuiltin bool) Assignment {
 		a.Link = ""
 		a.Unmatched = false
 		a.FromDefault = true
+		a.ChecksSatisfied = true // NULL passes CHECK
 		a.Why = "This column is nullable and has a CHECK constraint that does not mention NULL, so it is safely emptied."
 		return a
 	}
 
 	// For any other transform (or nullify with a NULL-mentioning check),
 	// the built-in transforms cannot promise to satisfy the check.
+	// If we have a prober, try to prove the checks with generated values.
+	if prober != nil {
+		ctx := context.Background()
+		winner, tried, err := proveChecks(ctx, prober, a, cc, checks)
+		if err != nil {
+			// An unexpected error from proveChecks (should not happen).
+			c := checks[0]
+			a.Transform = ""
+			a.Link = ""
+			a.Unmatched = false
+			a.CheckNote = ""
+			a.Problem = fmt.Sprintf("%s.%s matched a built in rule (%s), but the CHECK constraint %s, %s, constrains it and the check could not be tested: %v", a.Table, a.Column.Name, a.Why, c.Name, c.Definition, err)
+			return a
+		}
+		if winner != "" {
+			a.Transform = winner
+			a.Link = ""
+			a.ChecksProven = true
+			// Build constraint names list.
+			var names []string
+			for _, c := range checks {
+				names = append(names, c.Name)
+			}
+			a.Why = a.Why + " The CHECK constraint " + strings.Join(names, ", ") + " was tested against generated values from the transform and every one passed."
+			return a
+		}
+		// None passed or all errored.
+		// Fallback: if the column is nullable and no check mentions NULL,
+		// nullify is safe because a CHECK passes on NULL and that needs no database.
+		if a.Column.Nullable && !checkMentionsNullAny(checks) {
+			a.Transform = "nullify"
+			a.Link = ""
+			a.Unmatched = false
+			a.FromDefault = true
+			a.Why = "This column is nullable and has a CHECK constraint that does not mention NULL, so it is safely emptied."
+			return a
+		}
+		// No fallback applies.
+		if fromBuiltin {
+			c := checks[0]
+			a.Transform = ""
+			a.Link = ""
+			a.Unmatched = false
+			a.CheckNote = ""
+			triedStr := strings.Join(tried, ", ")
+			a.Problem = fmt.Sprintf("%s.%s matched a built in rule (%s), but the CHECK constraint %s, %s, constrains it and no built in transform can promise to satisfy it, so it is not copied unchanged. Write a rule with a transform that fits and satisfies_checks: true, or write preserve yourself once you have decided its values are not personal data. It was tested against generated values from these transforms and none passed: %s.", a.Table, a.Column.Name, a.Why, c.Name, c.Definition, triedStr)
+			return a
+		}
+		// Unmatched column: if the check could not be tested (volatile function,
+		// query error, etc.), set a Problem instead of copying unchanged.
+		c := checks[0]
+		unprovable := false
+		for _, t := range tried {
+			if strings.Contains(t, "could not be tested") {
+				unprovable = true
+				break
+			}
+		}
+		if unprovable {
+			a.Transform = ""
+			a.Link = ""
+			a.Unmatched = false
+			a.CheckNote = ""
+			triedStr := strings.Join(tried, ", ")
+			a.Problem = fmt.Sprintf("the CHECK constraint %s, %s, constrains this column and the check could not be tested: %s", c.Name, c.Definition, triedStr)
+			return a
+		}
+		a.Transform = ""
+		a.Link = ""
+		a.Unmatched = true
+		a.CheckNote = c.Name
+		triedStr := strings.Join(tried, ", ")
+		a.Why = fmt.Sprintf(
+			"The CHECK constraint %s, %s, constrains this column and no built in transform can promise to satisfy it, so it is copied unchanged. Keep it with preserve once you have decided that is fine, or give it a transform and satisfies_checks: true. It was tested against generated values from these transforms and none passed: %s.",
+			c.Name, c.Definition, triedStr)
+		return a
+	}
+
+	// No prober available.
 	if fromBuiltin {
 		// Matched column: set Problem instead of copying unchanged.
 		c := checks[0]
@@ -752,7 +867,7 @@ func adaptToChecks(a Assignment, fromBuiltin bool) Assignment {
 		a.Link = ""
 		a.Unmatched = false
 		a.CheckNote = ""
-		a.Problem = fmt.Sprintf("%s.%s matched a built in rule (%s), but the CHECK constraint %s, %s, constrains it and no built in transform can promise to satisfy it, so it is not copied unchanged. Write a rule with a transform that fits and satisfies_checks: true, or write preserve yourself once you have decided its values are not personal data.", a.Table, a.Column.Name, a.Why, c.Name, c.Definition)
+		a.Problem = fmt.Sprintf("%s.%s matched a built in rule (%s), but the CHECK constraint %s, %s, constrains it and no built in transform can promise to satisfy it, so it is not copied unchanged. Write a rule with a transform that fits and satisfies_checks: true, or write preserve yourself once you have decided its values are not personal data. The check could not be tested against the database because planning had no database connection.", a.Table, a.Column.Name, a.Why, c.Name, c.Definition)
 		return a
 	}
 
@@ -763,7 +878,7 @@ func adaptToChecks(a Assignment, fromBuiltin bool) Assignment {
 	a.Unmatched = true
 	a.CheckNote = c.Name
 	a.Why = fmt.Sprintf(
-		"The CHECK constraint %s, %s, constrains this column and no built in transform can promise to satisfy it, so it is copied unchanged. Keep it with preserve once you have decided that is fine, or give it a transform and satisfies_checks: true.",
+		"The CHECK constraint %s, %s, constrains this column and no built in transform can promise to satisfy it, so it is copied unchanged. Keep it with preserve once you have decided that is fine, or give it a transform and satisfies_checks: true. The check could not be tested against the database because planning had no database connection.",
 		c.Name, c.Definition)
 	return a
 }

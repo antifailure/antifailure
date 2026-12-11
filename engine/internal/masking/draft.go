@@ -61,11 +61,17 @@ func DraftRules(tables []Table, assignments []Assignment) []Rule {
 		case a.Unmatched:
 			rules = append(rules, unmatchedRule(a))
 		case a.Transform != "":
-			rules = append(rules, Rule{
-				Table: a.Table.String(), Column: a.Column.Name,
-				Transform: a.Transform, Link: linkFor(a),
-				Why: a.Why,
-			})
+			r := Rule{
+				Table:     a.Table.String(),
+				Column:    a.Column.Name,
+				Transform: a.Transform,
+				Link:      linkFor(a),
+				Why:       a.Why,
+			}
+			if a.ChecksProven {
+				r.SatisfiesChecks = true
+			}
+			rules = append(rules, r)
 		}
 	}
 	sort.SliceStable(rules, func(i, j int) bool {
@@ -114,6 +120,17 @@ func linkFor(a Assignment) string {
 // describes would be a rules file that changes the plan the moment somebody
 // applies it.
 func unmatchedRule(a Assignment) Rule {
+	// If checks were proven, emit the proven transform with satisfies_checks.
+	if a.ChecksProven && a.Transform != "" {
+		return Rule{
+			Table:           a.Table.String(),
+			Column:          a.Column.Name,
+			Transform:       a.Transform,
+			SatisfiesChecks: true,
+			Why:             a.Why,
+		}
+	}
+
 	// If the assignment has a Suggest for an array column, emit an each: rule.
 	if a.Suggest != "" {
 		return Rule{
@@ -197,6 +214,9 @@ func RulesFile(rules []Rule, source string, tables, columns int) string {
 			fmt.Fprintf(&b, "    link: %s\n", yamlString(r.Link))
 		}
 		fmt.Fprintf(&b, "    why: %s\n", yamlString(r.Why))
+		if r.SatisfiesChecks {
+			b.WriteString("    satisfies_checks: true\n")
+		}
 	}
 	return b.String()
 }
