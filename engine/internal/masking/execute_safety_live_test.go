@@ -20,6 +20,17 @@ func applyRules(t *testing.T, conn *pgx.Conn, rules []masking.Rule) (masking.Res
 	ctx := context.Background()
 	tables, err := masking.ReadCatalog(ctx, conn)
 	require.NoError(t, err)
+	// The plan now refuses a referenced key without a cascade and a table whose
+	// triggers cannot be switched off before anything runs. These tests are
+	// about the executor's own defences for the case where the catalog the plan
+	// was made from is behind the database (a constraint added since), so the
+	// plan is made from a catalog that does not know about either.
+	for i := range tables {
+		tables[i].ReferencedBy = nil
+		tables[i].UpdateTriggers = nil
+		tables[i].TriggersControllable = false
+		tables[i].ReplicaAllowed = false
+	}
 	rs, err := masking.NewRuleSet(rules)
 	require.NoError(t, err)
 	plan := masking.BuildPlan(tables, rs.Assign(tables), "test")

@@ -98,3 +98,24 @@ func setOf(words string) map[string]bool {
 	}
 	return out
 }
+
+// supabaseUncarried reports whether a table is one Supabase creates on every
+// branch in a schema this tool leaves alone, and whose production rows the
+// golden does not copy. Only auth.users and auth.identities travel (see
+// carriedPlatformTables in the Supabase provider), so every other table of the
+// auth, storage and realtime schemas holds only what the branch itself made.
+//
+// pg_net and the functions schema are not in this list on purpose: they carry
+// request headers and webhook payloads, and nothing here vouches for them.
+func supabaseUncarried(t Table) bool {
+	switch t.Schema {
+	case "storage", "realtime":
+		return true
+	case "auth":
+		return t.Name != "users" && t.Name != "identities"
+	}
+	return false
+}
+
+// platformTableWhy is the reason on every column of such a table.
+const platformTableWhy = "Supabase creates this table on every branch and the golden does not copy production's rows into it, so it holds nothing of production's. Left as the branch made it."

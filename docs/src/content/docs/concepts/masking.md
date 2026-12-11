@@ -425,6 +425,37 @@ like any other text column nobody classified. The application parses these from 
 fixed vocabulary and a generated value is not a member of it. A rule you wrote for
 a column always wins over a built in one.
 
+## What the plan decides before the run
+
+A masking run that stops on the third table, one database round trip at a time,
+is a slow way to find out what the plan could have said. These are decided from
+the catalog, for every column at once, when you run `af mask plan` or `af mask
+init`:
+
+- **A column other tables' foreign keys point at.** Rewriting it needs `ON UPDATE
+  CASCADE`, so a column a default would rewrite is kept as it is, with the
+  constraint named. A rule you wrote for it is refused, with every constraint
+  listed and both ways out: keep the column, or make each constraint cascade on
+  the source.
+- **A table whose triggers cannot be switched off.** The run disables a table's
+  UPDATE triggers for the chunk it writes, which needs the table's owner or a
+  role that can act as it, or failing that `session_replication_role`. A column
+  a default would rewrite on such a table is kept, with the owner and the
+  triggers named; a rule you wrote is refused with the ways out that exist.
+- **A list of text.** It gets what a text column gets: each element is replaced
+  (`each:free_text`, or `each:email`, `each:url` and the others when its name
+  says what it holds). It is no longer copied because a list "cannot be emptied
+  here". A list of numbers is still reported as copied unchanged.
+- **An enum, a reference by name (`regclass` and its kin) and a bytea.** An
+  enum and a `regclass` are kept as the fixed vocabulary they are, with the
+  reason said; a bytea is emptied, or hashed when it cannot hold null or must be
+  unique.
+
+On a Supabase project the tables of the `auth` (except `users` and `identities`),
+`storage` and `realtime` schemas are left alone, with the reason: the golden does
+not copy production's rows into them, so there is nothing of production's to
+mask, and their triggers belong to roles nobody can act as.
+
 ## Triggers, foreign keys and speed
 
 Masking rewrites rows on the copy of the database it was given, never on the

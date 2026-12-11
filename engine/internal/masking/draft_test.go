@@ -85,7 +85,8 @@ func TestDraftRules_RestateTheDefaultsAndEmptyTheRest(t *testing.T) {
 		"nullify on a unique column makes every row collide")
 	require.Equal(t, "free_text", byColumn["public.users.tagline"].Transform,
 		"a column that cannot hold null cannot be nullified")
-	require.Equal(t, "nullify", byColumn["public.orders.tags"].Transform)
+	require.Equal(t, "each:free_text", byColumn["public.orders.tags"].Transform,
+		"a list of text is replaced element by element, not nulled and not kept")
 	preserved := byColumn["public.orders.nickname"]
 	require.Equal(t, "preserve", preserved.Transform,
 		"a type this package cannot rewrite and cannot null is copied, and the file says so")

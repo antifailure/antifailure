@@ -1,0 +1,5 @@
+# changed
+
+`af mask plan` and `af mask init` now decide, for every column at once, what the run used to find out one table and one round trip at a time.
+
+In the fifth Posthouse proof three golden refreshes each stopped on one table: a rewritten key that other tables' foreign keys point at without `ON UPDATE CASCADE`, and a Supabase platform table whose triggers belong to a role nobody can act as, while `af mask plan` exited 0 on the same file. The plan now reads foreign keys, triggers and who owns what from the catalog. A column a default would rewrite is kept, with the constraint or the owner named; a rule you wrote for such a column is refused with every constraint listed and the ways out. On Supabase the tables of `auth` (except `users` and `identities`), `storage` and `realtime` are left alone, because the golden copies none of production's rows into them. Separately, a text list (such as a `reasons text[]` that held an email) is now rewritten element by element instead of being copied, an enum or a `regclass` is kept as a vocabulary with the reason said, and a bytea is emptied or hashed; none of these is drafted as "decide whether that is fine" any more.

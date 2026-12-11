@@ -346,14 +346,16 @@ func adaptToArray(a Assignment, cc ColumnInfo, compiledDefaults []Rule, fromBuil
 					a.Why = a.Why + " Applied to every element because the column is an array."
 					return a
 				}
-				// Unmatched or plural/singular heuristic: Suggest and copy unchanged.
-				a.Transform = ""
-				a.Unmatched = true
-				a.Suggest = r.Transform
-				why := r.Why
-				// Remove trailing period if present.
-				why = strings.TrimSuffix(why, ".")
-				a.Why = fmt.Sprintf("This array's name matches the built in rule for %s (%s), so its elements probably hold the same thing, and it is copied unchanged because no built in rule rewrites an array by itself. Give it each:%s.", name, why, r.Transform)
+				// The name says what the elements are (a plural, or a singular
+				// that matches), so each is rewritten the way that rule
+				// rewrites one. It was suggested and copied unchanged, which
+				// for a list called emails meant the addresses shipped.
+				a.Transform = "each:" + r.Transform
+				a.Link = ""
+				a.Unmatched = false
+				a.Suggest = ""
+				why := strings.TrimSuffix(r.Why, ".")
+				a.Why = fmt.Sprintf("This array's name matches the built in rule for %s (%s), so its elements probably hold the same thing and each is rewritten that way.", name, why)
 				return a
 			}
 		}
@@ -421,8 +423,20 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 			// because a person reading it is looking at their own schema.
 			cc := canonical(t, c)
 
+			// A table Supabase creates on every branch, whose rows the golden
+			// never copies from production, has nothing of production's in it
+			// for a rule to mask. Its columns are decided here rather than by
+			// the preset and the defaults, which would draft rewrites for
+			// storage.objects and realtime.subscription and then fail on
+			// triggers owned by roles nobody can act as (fifth Posthouse proof).
+			// A rule somebody wrote still applies.
+			leaveAlone := supabase && supabaseUncarried(t)
+
 			best := -1
 			for i, r := range rs.rules {
+				if leaveAlone && i >= numUser {
+					continue
+				}
 				// The preset describes Supabase's own tables and means nothing for
 				// a database that is not one.
 				if r.preset && !supabase {
@@ -446,6 +460,12 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 				a.Transform, a.Link, a.Why = r.Transform, r.Link, r.Why
 				a.FromDefault = defaults[r.describe()+"/"+r.Transform]
 				a.ChecksSatisfied = r.SatisfiesChecks
+			}
+
+			if leaveAlone && best < 0 {
+				a.Transform, a.Link, a.Why = PreserveTransform, "", platformTableWhy
+				a.FromDefault = true
+				best = 1
 			}
 
 			// A column matched a rule (built in, preset, or user) if any rule
@@ -479,6 +499,15 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 			if a.Transform == "" && !knownStructural(cc) {
 				a.Unmatched = true
 				switch {
+				case unrecognisedDefault(&a, c, cc):
+					// Decided by the default for its type: a text list is
+					// rewritten element by element, an enum and a reference
+					// by name are kept as the fixed vocabulary they are, and a
+					// bytea is emptied or hashed. None is left to somebody
+					// reading "decide whether that is fine" (fifth Posthouse
+					// proof, where a list called reasons held an email).
+					a.Unmatched = false
+					a.FromDefault, a.Matched = true, true
 				case !looksSensitive(cc):
 					// A THIRD ANSWER, and the reason it exists.
 					//
@@ -550,6 +579,19 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 			if a.FromDefault || a.Unmatched {
 				a = adaptToArray(a, cc, compiledDefaults, fromBuiltin)
 			}
+			// A list of text nothing named gets what a text column gets: its
+			// elements are replaced, and it is never copied because a list
+			// "cannot be emptied here" (a list called reasons held an email in
+			// the fifth Posthouse proof, and only the verifier saw it).
+			if a.Unmatched && a.Transform == "" && strings.EqualFold(c.Type, "ARRAY") && !c.Enum {
+				if elem, _ := arrayElementType(c); textElement(elem) {
+					a.Transform, a.Link = "each:free_text", ""
+					a.Unmatched = false
+					a.FromDefault, a.Matched = true, true
+					a.Suggest = ""
+					a.Why = "No rule names this column, and a list of text holds whatever the code that wrote it decided to include, so each element is replaced by generated text."
+				}
+			}
 
 			// Adapt the default decision to the column's shape (generated,
 			// JSON, NOT NULL, unique) before CHECK constraints. Only applies
@@ -592,6 +634,8 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 			if a.ChecksProven {
 				a.ChecksSatisfied = true
 			}
+			a = adaptToReferences(a)
+			a = adaptToTriggers(a)
 			a = checkFeasible(a)
 			if a.Problem == "" && a.Rewrites() && unaddressable != "" {
 				// The engine cannot say which row a statement means, so the
@@ -1221,4 +1265,142 @@ func uniqueBlocks(c ColumnInfo, transform string, t Transform) bool {
 		return true
 	}
 	return c.UniquePartial && transform != "empty_string"
+}
+
+// adaptToReferences keeps a column that other tables' foreign keys point at out
+// of the rewrite unless the database will carry the new value to them.
+//
+// Rewriting a referenced key needs ON UPDATE CASCADE: without it the database
+// refuses the update, and with foreign keys switched off the child rows would
+// keep the real value. The executor refuses at the first such table, one round
+// trip to the database per table, which in the fifth Posthouse proof meant
+// three full runs to find three columns. This finds every one of them from the
+// catalog, before anything is read.
+//
+// A decision a default made (a built in rule, or nothing matched) becomes
+// preserve, with the constraint named, because a key is an identifier that
+// carries no personal data on its own and the children pointing at it are masked
+// or kept by their own rules. A rule somebody wrote is refused instead of
+// overridden, naming every constraint and both ways out.
+func adaptToReferences(a Assignment) Assignment {
+	if a.Problem != "" || !a.Rewrites() {
+		return a
+	}
+	var blocking []Reference
+	for _, ref := range a.Table.ReferencedBy {
+		if ref.Cascades() {
+			continue
+		}
+		for _, pc := range ref.ParentColumns {
+			if pc == a.Column.Name {
+				blocking = append(blocking, ref)
+				break
+			}
+		}
+	}
+	if len(blocking) == 0 {
+		return a
+	}
+	names := make([]string, len(blocking))
+	for i, ref := range blocking {
+		names[i] = fmt.Sprintf("%s on %s (%s)", ref.Constraint, ref.Child, strings.Join(ref.ChildColumns, ", "))
+	}
+	list := strings.Join(names, "; ")
+	if a.FromDefault || a.Unmatched {
+		a.Transform, a.Link = PreserveTransform, ""
+		a.Unmatched = false
+		a.Suggest = ""
+		a.Why = "Other tables' foreign keys point at this column without ON UPDATE CASCADE (" + list +
+			"), so the database would refuse to rewrite it and the rows pointing at it would keep the real value. " +
+			"It is a key, kept as it is, and what holds personal data around it is masked by its own rules."
+		a.Matched = true
+		return a
+	}
+	a.Problem = fmt.Sprintf("%s is rewritten by %s, and these foreign keys reference it without ON UPDATE CASCADE: %s. "+
+		"The database refuses that update, so the run would stop partway. Either keep the column with a preserve rule, "+
+		"or make each constraint ON UPDATE CASCADE on the source so the rows pointing at it follow the new value",
+		a.Table.Name+"."+a.Column.Name, a.Transform, list)
+	return a
+}
+
+// adaptToTriggers refuses, at plan time, a rewrite the run could not carry out
+// because the table's UPDATE triggers cannot be switched off by this role.
+//
+// The run disables a table's triggers for the chunk it writes, which needs the
+// owner role, or failing that session_replication_role, which a Supabase branch
+// role has but which is never used for a table whose keys other tables
+// reference (the cascade would stop). A table that belongs to the platform, such
+// as storage.buckets (owned by supabase_storage_admin), fails both, and the
+// whole refresh stopped on the first one in the fifth Posthouse proof, with a
+// remedy ("run masking as the owner") nobody on a hosted platform can follow.
+//
+// A default decision becomes preserve with the reason. A rule somebody wrote is
+// refused, naming the triggers, the owner and the way out that exists.
+func adaptToTriggers(a Assignment) Assignment {
+	t := a.Table
+	if a.Problem != "" || !a.Rewrites() || len(t.UpdateTriggers) == 0 || t.TriggersControllable {
+		return a
+	}
+	if t.ReplicaAllowed {
+		usable := true
+		for _, ref := range t.ReferencedBy {
+			if ref.OnUpdate != "a" || ref.OnDelete != "a" {
+				usable = false
+				break
+			}
+		}
+		if usable {
+			return a
+		}
+	}
+	why := fmt.Sprintf("%s has triggers that fire on UPDATE (%s) and belongs to the role %s, which this role cannot act as, "+
+		"so the run cannot switch the triggers off to rewrite it",
+		t.Schema+"."+t.Name, strings.Join(t.UpdateTriggers, ", "), t.Owner)
+	if a.FromDefault || a.Unmatched {
+		a.Transform, a.Link = PreserveTransform, ""
+		a.Unmatched = false
+		a.Suggest = ""
+		a.Why = why + ", so the column is kept as it is. If it holds personal data, run masking as a role that can act as " +
+			t.Owner + " or exclude the table's rows from the copy."
+		a.Matched = true
+		return a
+	}
+	a.Problem = why + ". Either keep the column with a preserve rule, run masking as a role that is a member of " +
+		t.Owner + ", or exclude the table's rows from the copy; on a hosted platform's own tables only the first and last are possible"
+	return a
+}
+
+// unrecognisedDefault gives a column of a type this package does not rewrite as
+// text the default that type deserves, and reports whether it did.
+//
+// The scalar and list forms of one thing get one answer: a text column is
+// emptied or replaced, so a text[] is rewritten element by element, never kept
+// because a list "cannot be emptied here". An enum names a state, a regclass
+// names a database object, and neither holds a sentence somebody typed, so they
+// are kept with the reason said. A bytea holds whatever was uploaded, so it is
+// nulled when it can be and hashed when it cannot hold null.
+func unrecognisedDefault(a *Assignment, c, cc ColumnInfo) bool {
+	typ := strings.ToLower(c.Type)
+	switch {
+	case c.Enum:
+		a.Transform, a.Link = PreserveTransform, ""
+		a.Why = "An enum: a fixed list of names the application matches by value, which holds no free text."
+		return true
+	case typ == "regclass" || typ == "regtype" || typ == "regproc" || typ == "regprocedure" ||
+		typ == "regnamespace" || typ == "regrole" || typ == "regoper" || typ == "regconfig" || typ == "regdictionary":
+		a.Transform, a.Link = PreserveTransform, ""
+		a.Why = "A reference to a database object by name, which holds no data of anybody's."
+		return true
+	case typ == "bytea":
+		switch {
+		case c.Unique || !c.Nullable:
+			a.Transform, a.Link = "hash_hex", ""
+			a.Why = "No rule names this column and it holds whatever was uploaded, so it is replaced by a hash, which keeps it unique and non null."
+		default:
+			a.Transform, a.Link = "nullify", ""
+			a.Why = "No rule names this column and it holds whatever was uploaded, so it is emptied."
+		}
+		return true
+	}
+	return false
 }

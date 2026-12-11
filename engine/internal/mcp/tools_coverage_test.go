@@ -95,15 +95,17 @@ func TestMaskPlan_SaysHowManyUnclassifiedColumnsShipUnchanged(t *testing.T) {
 	require.Nil(t, fault)
 
 	doc := out.(*maskingPlanDoc)
-	require.Equal(t, 3, doc.UnclassifiedTotal)
-	require.Equal(t, 2, doc.CopiedUnchangedTotal)
-	require.Contains(t, doc.Summary, "3 columns are covered by no rule: 1 emptied by the fail closed default")
-	require.Contains(t, doc.Summary, "2 copied unchanged because the default could not empty them")
+	// The bytea is hashed by default now (a NOT NULL one cannot be emptied), so
+	// only the NOT NULL text column is copied unchanged.
+	require.Equal(t, 2, doc.UnclassifiedTotal)
+	require.Equal(t, 1, doc.CopiedUnchangedTotal)
+	require.Contains(t, doc.Summary, "2 columns are covered by no rule: 1 emptied by the fail closed default")
+	require.Contains(t, doc.Summary, "1 copied unchanged because the default could not empty it")
 	names := map[string]float64{}
 	for _, m := range doc.Metrics {
 		names[m.Name] = m.Value
 	}
-	require.Equal(t, 2.0, names["columns_copied_unchanged_with_no_rule"])
+	require.Equal(t, 1.0, names["columns_copied_unchanged_with_no_rule"])
 }
 
 func attestationJSON(t *testing.T, rep verify.Report) string {

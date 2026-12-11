@@ -86,6 +86,27 @@ type Table struct {
 	// so the engine cannot ask; what it can do is know it is not on the heap
 	// and refuse at planning time.
 	AccessMethod string
+	// ReferencedBy are the foreign keys, from any table, that point at columns of
+	// this one, single column and composite. Rewriting a referenced column is
+	// only possible when the constraint is ON UPDATE CASCADE, and the plan needs
+	// to know that before the run, not on the table where it fails.
+	ReferencedBy []Reference
+	// UpdateTriggers are the names of the triggers that fire on UPDATE of this
+	// table and are enabled, which a rewrite would run. The masking run disables
+	// them for the chunk it is writing, and that needs more than a write
+	// privilege.
+	UpdateTriggers []string
+	// Owner is the role that owns the table.
+	Owner string
+	// TriggersControllable reports whether the role reading the catalog can
+	// disable this table's triggers: it is the owner, a member of the owner role,
+	// or a superuser. On a hosted platform's own tables (Supabase's storage
+	// tables belong to supabase_storage_admin) it is not, and nothing the user
+	// can do changes that.
+	TriggersControllable bool
+	// ReplicaAllowed reports whether the role may set session_replication_role,
+	// the fallback that skips triggers when it cannot disable them.
+	ReplicaAllowed bool
 	// Checks are the table level CHECK constraints. Definition is the text
 	// from pg_get_constraintdef, and Columns are the columns the expression
 	// references, from conkey.
@@ -139,6 +160,9 @@ type ColumnInfo struct {
 	// BareType is format_type with no typmod, which is how a cast names an
 	// array's type and is quoted and schema qualified by Postgres itself.
 	BareType string
+	// Enum reports that the column is an enum, or an array of one: a fixed list
+	// of names the application matches by value, which holds no free text.
+	Enum bool
 	// Nullable reports whether the column accepts null, which decides whether
 	// nullify is available for it.
 	Nullable bool
@@ -193,6 +217,10 @@ SELECT c.table_schema, c.table_name, c.column_name, c.data_type,
        c.is_nullable = 'YES' AS nullable,
        c.is_generated <> 'NEVER' OR c.identity_generation IS NOT NULL AS generated,
        c.ordinal_position,
+       -- An enum, or an array of one: a fixed list of names, not free text.
+       COALESCE((SELECT t.typtype = 'e' OR (t.typtype = 'b' AND t.typelem <> 0 AND
+                  EXISTS (SELECT 1 FROM pg_type e WHERE e.oid = t.typelem AND e.typtype = 'e'))
+                 FROM pg_type t WHERE t.oid = att.atttypid), false) AS is_enum,
        -- A partitioned parent holds no rows of its own and carries no access
        -- method, and masking addresses one through the parent, so reading
        -- relam off the parent alone would report "" for a tree whose leaves
@@ -234,10 +262,10 @@ ORDER BY c.table_schema, c.table_name, c.ordinal_position`
 	var order []string
 	for rows.Next() {
 		var schema, table, column, dataType, sqlType, bareType, accessMethod string
-		var nullable, generated bool
+		var nullable, generated, isEnum bool
 		var position int
 		if err := rows.Scan(&schema, &table, &column, &dataType, &sqlType, &bareType, &nullable, &generated,
-			&position, &accessMethod); err != nil {
+			&position, &isEnum, &accessMethod); err != nil {
 			return nil, fmt.Errorf("masking: reading the catalog: %w", err)
 		}
 		key := schema + "." + table
@@ -252,7 +280,7 @@ ORDER BY c.table_schema, c.table_name, c.ordinal_position`
 			order = append(order, key)
 		}
 		byTable[key].Columns = append(byTable[key].Columns, ColumnInfo{
-			Name: column, Type: dataType, SQLType: sqlType, BareType: bareType, Nullable: nullable, Generated: generated,
+			Name: column, Type: dataType, SQLType: sqlType, BareType: bareType, Nullable: nullable, Generated: generated, Enum: isEnum,
 		})
 	}
 	if err := rows.Err(); err != nil {
@@ -266,6 +294,12 @@ ORDER BY c.table_schema, c.table_name, c.ordinal_position`
 		return nil, err
 	}
 	if err := readChecks(ctx, conn, byTable); err != nil {
+		return nil, err
+	}
+	if err := readReferences(ctx, conn, byTable); err != nil {
+		return nil, err
+	}
+	if err := readTriggers(ctx, conn, byTable); err != nil {
 		return nil, err
 	}
 	if err := readEstimates(ctx, conn, byTable); err != nil {
@@ -486,4 +520,89 @@ func SortTables(tables []Table) {
 		}
 		return tables[i].Name < tables[j].Name
 	})
+}
+
+// Reference is one foreign key that points at a table, as pg_constraint has it.
+type Reference struct {
+	// Constraint is the foreign key's name.
+	Constraint string
+	// Child is the table that holds it, as schema.table, and ChildColumns the
+	// columns on that side.
+	Child        string
+	ChildColumns []string
+	// ParentColumns are the referenced columns of this table.
+	ParentColumns []string
+	// OnUpdate is the constraint's update action: a no action, r restrict,
+	// c cascade, n set null, d set default.
+	OnUpdate string
+	// OnDelete is the delete action, with the same letters.
+	OnDelete string
+}
+
+// Cascades reports whether updating the referenced key updates the child rows.
+func (r Reference) Cascades() bool { return r.OnUpdate == "c" }
+
+// readReferences attaches every foreign key to the table it points at.
+func readReferences(ctx context.Context, conn *pgx.Conn, tables map[string]*Table) error {
+	fks, err := readForeignKeys(ctx, conn)
+	if err != nil {
+		return err
+	}
+	for _, f := range fks {
+		t, ok := tables[f.parent()]
+		if !ok {
+			continue
+		}
+		t.ReferencedBy = append(t.ReferencedBy, Reference{
+			Constraint: f.name, Child: f.child(), ChildColumns: f.childCols,
+			ParentColumns: f.parentCols, OnUpdate: f.onUpdate, OnDelete: f.onDelete,
+		})
+	}
+	return nil
+}
+
+// readTriggers records, for every table with UPDATE triggers, what they are and
+// whether the role connected can switch them off.
+func readTriggers(ctx context.Context, conn *pgx.Conn, tables map[string]*Table) error {
+	var super bool
+	if err := conn.QueryRow(ctx, `SELECT rolsuper FROM pg_roles WHERE rolname = current_user`).Scan(&super); err != nil {
+		return fmt.Errorf("masking: reading the connected role: %w", err)
+	}
+	replica := super
+	if !super {
+		// PG 15 and later. An older server has no such privilege, so only a
+		// superuser may set the parameter there.
+		var ok bool
+		if err := conn.QueryRow(ctx, `SELECT has_parameter_privilege(current_user, 'session_replication_role', 'SET')`).Scan(&ok); err == nil {
+			replica = ok
+		}
+	}
+	rows, err := conn.Query(ctx, `
+SELECT ns.nspname, cl.relname, pg_get_userbyid(cl.relowner), tg.tgname,
+       pg_has_role(current_user, cl.relowner, 'USAGE')
+FROM pg_trigger tg
+JOIN pg_class cl ON cl.oid = tg.tgrelid
+JOIN pg_namespace ns ON ns.oid = cl.relnamespace
+WHERE NOT tg.tgisinternal AND (tg.tgtype & 16) <> 0 AND tg.tgenabled IN ('O', 'A')
+ORDER BY ns.nspname, cl.relname, tg.tgname`)
+	if err != nil {
+		return fmt.Errorf("masking: reading the triggers: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var schema, table, owner, trigger string
+		var member bool
+		if err := rows.Scan(&schema, &table, &owner, &trigger, &member); err != nil {
+			return fmt.Errorf("masking: reading the triggers: %w", err)
+		}
+		t, ok := tables[schema+"."+table]
+		if !ok {
+			continue
+		}
+		t.UpdateTriggers = append(t.UpdateTriggers, trigger)
+		t.Owner = owner
+		t.TriggersControllable = super || member
+		t.ReplicaAllowed = replica
+	}
+	return rows.Err()
 }

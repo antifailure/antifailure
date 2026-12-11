@@ -378,9 +378,9 @@ func TestRefuse_ExactNameArray(t *testing.T) {
 			break
 		}
 	}
-	require.Equal(t, "", emailsArrAssign.Transform, "plural array should have empty Transform")
-	require.Equal(t, "email", emailsArrAssign.Suggest, "plural array should Suggest email")
-	require.True(t, emailsArrAssign.Unmatched, "plural array should be Unmatched")
+	require.Equal(t, "each:email", emailsArrAssign.Transform, "plural array is rewritten element by element the way its name says")
+	require.Empty(t, emailsArrAssign.Suggest)
+	require.False(t, emailsArrAssign.Unmatched, "plural array is decided, not left for a person to notice")
 	require.Empty(t, emailsArrAssign.Problem, "plural array should have no Problem")
 	// The plan should be runnable (unmatched columns are not problems)
 	require.True(t, plan2.Runnable(), "plan should be runnable for plural array")
@@ -682,12 +682,10 @@ func TestRefuse_UnmatchedNullableByteaWithCheck(t *testing.T) {
 	}
 	require.NotNil(t, a)
 
-	// bytea is not looksSensitive, so unmatched with no transform. With a CHECK
-	// constraint and no prober, the column gets a Problem (cannot be tested).
-	require.Equal(t, "", a.Transform)
-	require.False(t, a.Unmatched, "has Problem so not unmatched")
-	require.NotEmpty(t, a.Problem, "should have Problem: no prober to test candidates")
-	require.Contains(t, a.Problem, "token_chk")
-	require.Contains(t, a.Problem, "could not be tested")
-	require.False(t, plan.Runnable(), "plan should not be runnable: %s", masking.DescribeProblems(plan.Problems))
+	// A nullable bytea is emptied by default now, and null passes any CHECK, so
+	// there is nothing to test and nothing to ask: the column is decided.
+	require.Equal(t, "nullify", a.Transform)
+	require.False(t, a.Unmatched)
+	require.Empty(t, a.Problem)
+	require.True(t, plan.Runnable(), "plan should be runnable: %s", masking.DescribeProblems(plan.Problems))
 }

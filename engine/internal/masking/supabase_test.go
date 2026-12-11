@@ -351,9 +351,12 @@ func TestSupabasePreset_KeepsWhatSignInNeeds(t *testing.T) {
 	require.Equal(t, "preserve", a.Transform, "auth.identities.email is generated, drafted rule should be preserve (drafted)")
 	require.Equal(t, "", a.Problem, "auth.identities.email should have no problem (drafted)")
 
-	// auth.refresh_tokens token hash_hex
-	checkTransform(assignments1, "auth.refresh_tokens", "token", "hash_hex", "auth.refresh_tokens.token is a secret (no file)")
-	checkTransform(assignments2, "auth.refresh_tokens", "token", "hash_hex", "auth.refresh_tokens.token is a secret (drafted)")
+	// auth.refresh_tokens is a table the golden does not copy production's rows
+	// into (only auth.users and auth.identities travel), so it is left as the
+	// branch made it, and no rule for its token is needed. This used to assert
+	// hash_hex.
+	checkPreserve(assignments1, "auth.refresh_tokens", "token", "auth.refresh_tokens.token holds no production rows (no file)")
+	checkPreserve(assignments2, "auth.refresh_tokens", "token", "auth.refresh_tokens.token holds no production rows (drafted)")
 }
 
 func findAssignment(assignments []masking.Assignment, table, column string) *masking.Assignment {

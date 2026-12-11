@@ -189,7 +189,13 @@ func TestAssign_AsksAboutATypeItDoesNotRecognise(t *testing.T) {
 		masking.ColumnInfo{Name: "passport_scan", Type: "bytea", Nullable: true},
 	)
 
-	for _, column := range []string{"handle", "tags", "passport_scan"} {
+	// A text list and a bytea are decided by the default for their type now
+	// (each:free_text and nullify), and no longer asked about: a list called
+	// reasons held an email in the fifth Posthouse proof. citext stays asked
+	// about, because nothing says what it holds.
+	require.Equal(t, "each:free_text", find(t, assignments, "orders", "tags").Transform)
+	require.Equal(t, "nullify", find(t, assignments, "orders", "passport_scan").Transform)
+	for _, column := range []string{"handle"} {
 		a := find(t, assignments, "orders", column)
 		require.True(t, a.Unmatched,
 			"%s is of a type nothing classifies, so it is copied into every preview "+

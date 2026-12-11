@@ -142,21 +142,22 @@ func TestPlan_CopiedUnchangedIsTheHalfOfUnclassifiedThatShips(t *testing.T) {
 		Schema: "public", Name: "subscriptions", PrimaryKey: []string{"id"},
 		Columns: []masking.ColumnInfo{
 			{Name: "id", Type: "uuid"},
-			{Name: "stripe_customer_id", Type: "text"},   // NOT NULL: copied unchanged
-			{Name: "memo", Type: "text", Nullable: true}, // emptied by default
-			{Name: "sealed", Type: "bytea"},              // unrecognised type: copied unchanged
-			{Name: "state", Type: "USER-DEFINED"},        // enum: copied unchanged
-			{Name: "email", Type: "text"},                // a default rule names it
+			{Name: "stripe_customer_id", Type: "text"},        // NOT NULL: copied unchanged
+			{Name: "memo", Type: "text", Nullable: true},      // emptied by default
+			{Name: "sealed", Type: "bytea"},                   // hashed by default
+			{Name: "state", Type: "USER-DEFINED", Enum: true}, // enum: kept, as a vocabulary
+			{Name: "email", Type: "text"},                     // a default rule names it
 		},
 	}}
 	rules, err := masking.NewRuleSet(nil)
 	require.NoError(t, err)
 	plan := masking.BuildPlan(tables, rules.Assign(tables), "h")
 
-	require.Len(t, plan.Unclassified, 4)
+	// The bytea is hashed and the enum kept as a vocabulary, both by default, so
+	// only the NOT NULL text column nobody can empty is copied unchanged.
+	require.Len(t, plan.Unclassified, 2)
 	require.Equal(t, []string{
-		"public.subscriptions.sealed", "public.subscriptions.state",
 		"public.subscriptions.stripe_customer_id",
 	}, plan.CopiedUnchangedNames(), "sorted the way the unclassified list is")
-	require.Len(t, plan.CopiedUnchanged(), 3)
+	require.Len(t, plan.CopiedUnchanged(), 1)
 }

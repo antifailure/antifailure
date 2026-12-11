@@ -274,19 +274,21 @@ func TestAssign_ArrayColumns(t *testing.T) {
 		byCol[a.Column.Name] = a
 	}
 
-	t.Run("emails text[] NOT NULL gets Suggest email", func(t *testing.T) {
+	t.Run("emails text[] NOT NULL is rewritten as each:email", func(t *testing.T) {
+		// It used to be suggested and copied unchanged, which shipped the
+		// addresses; the name says what the elements are, so each is rewritten.
 		a := byCol["emails"]
-		require.Equal(t, "", a.Transform, "Transform should be empty")
-		require.True(t, a.Unmatched, "should be Unmatched")
-		require.Equal(t, "email", a.Suggest, "Suggest should be email")
+		require.Equal(t, "each:email", a.Transform)
+		require.False(t, a.Unmatched, "decided, not left for a person to notice")
+		require.Empty(t, a.Suggest)
 		require.Empty(t, a.Problem, "should have no Problem: %s", a.Problem)
 	})
 
-	t.Run("image_urls text[] gets Suggest url", func(t *testing.T) {
+	t.Run("image_urls text[] is rewritten as each:url", func(t *testing.T) {
 		a := byCol["image_urls"]
-		require.Equal(t, "", a.Transform)
-		require.True(t, a.Unmatched)
-		require.Equal(t, "url", a.Suggest)
+		require.Equal(t, "each:url", a.Transform)
+		require.False(t, a.Unmatched)
+		require.Empty(t, a.Suggest)
 		require.Empty(t, a.Problem)
 	})
 
@@ -301,16 +303,15 @@ func TestAssign_ArrayColumns(t *testing.T) {
 		}
 	})
 
-	t.Run("nullable arrays with no match stay as today", func(t *testing.T) {
-		// paths and labels have no default rule match, so they should
-		// get the default behavior for unmatched non-sensitive types.
+	t.Run("text arrays with no name match are replaced element by element", func(t *testing.T) {
+		// paths and labels match no rule by name. They used to be copied
+		// unchanged and reported as not recognised; a list of text gets what a
+		// text column gets.
 		for _, name := range []string{"paths", "labels"} {
 			a := byCol[name]
-			// ARRAY is not in looksSensitive, so it should be copied unchanged
-			// with a Why explaining it's not recognized.
-			require.Equal(t, "", a.Transform)
-			require.True(t, a.Unmatched)
-			require.Contains(t, a.Why, "does not recognise")
+			require.Equal(t, "each:free_text", a.Transform)
+			require.False(t, a.Unmatched)
+			require.Contains(t, a.Why, "list of text")
 		}
 	})
 
@@ -484,29 +485,24 @@ func TestPlan_ReportsAnArrayThatLooksLikePersonalData(t *testing.T) {
 	assignments := rules.Assign(tables)
 	plan := masking.BuildPlan(tables, assignments, "test")
 
-	// The emails array should appear in Unclassified with a Why mentioning each:email
-	found := false
+	// The emails array used to be listed as unclassified and copied unchanged,
+	// which shipped the addresses. It is rewritten element by element and is in
+	// neither list; the plan row says so.
 	for _, a := range plan.Unclassified {
-		if a.Column.Name == "emails" {
-			require.True(t, a.Unmatched)
-			require.Contains(t, a.Why, "each:email")
-			found = true
-			break
+		require.NotEqual(t, "emails", a.Column.Name, "an array the plan rewrites is not unclassified")
+	}
+	for _, a := range plan.CopiedUnchanged() {
+		require.NotEqual(t, "emails", a.Column.Name, "an array the plan rewrites is not copied unchanged")
+	}
+	var emails masking.Assignment
+	for _, tp := range plan.Tables {
+		for _, a := range tp.Columns {
+			if a.Column.Name == "emails" {
+				emails = a
+			}
 		}
 	}
-	require.True(t, found, "emails array not found in Unclassified")
-
-	// It should also appear in CopiedUnchanged because it has no transform
-	copied := plan.CopiedUnchanged()
-	found = false
-	for _, a := range copied {
-		if a.Column.Name == "emails" {
-			require.Contains(t, a.Why, "each:email")
-			found = true
-			break
-		}
-	}
-	require.True(t, found, "emails array not found in CopiedUnchanged")
+	require.Equal(t, "each:email", emails.Transform)
 }
 
 func TestEach_EmptyStringIsNotNull(t *testing.T) {
