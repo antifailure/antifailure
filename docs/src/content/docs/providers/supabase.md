@@ -357,7 +357,7 @@ recreated, and empties it again, up to three times. If the server still restarts
 under a restore, the restore starts over, up to four attempts with a growing
 pause. That is safe because a restore begins by emptying the branch. A data error
 such as a unique or check violation is never repeated. The error names the stage,
-the attempts and the SQLSTATE, and shows the first line `pg_restore` printed and
+the attempts and the SQL state code, and shows the first line `pg_restore` printed and
 never a row.
 
 ## Reset
