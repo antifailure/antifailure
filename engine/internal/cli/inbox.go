@@ -75,16 +75,7 @@ func newInboxListCommand(env *Env) *cobra.Command {
 			msgs = filterTo(msgs, to)
 
 			if env.Out.Format == FormatJSON {
-				docs := make([]MessageJSON, 0, len(msgs))
-				for _, m := range msgs {
-					// The bodies are dropped from a listing. A list of twenty
-					// emails with their HTML is not a list anybody can read,
-					// and 'af inbox get' returns the whole thing.
-					doc := messageJSON(m)
-					doc.Text, doc.HTML = "", ""
-					docs = append(docs, doc)
-				}
-				return env.Out.JSON(docs)
+				return env.Out.JSON(listJSON(msgs))
 			}
 			if len(msgs) == 0 {
 				env.Out.Empty(
@@ -248,6 +239,18 @@ func readMessages(cmd *cobra.Command, env *Env, branch string, limit int) ([]loc
 		return nil, err
 	}
 	return o.PersonaMail(cmd.Context(), limit)
+}
+
+// listJSON converts messages to the JSON array that `af inbox list -o json` prints.
+// Bodies are dropped: Text and HTML are set to empty strings.
+func listJSON(msgs []local.Message) []MessageJSON {
+	docs := make([]MessageJSON, 0, len(msgs))
+	for _, m := range msgs {
+		doc := messageJSON(m)
+		doc.Text, doc.HTML = "", ""
+		docs = append(docs, doc)
+	}
+	return docs
 }
 
 func filterTo(msgs []local.Message, to string) []local.Message {

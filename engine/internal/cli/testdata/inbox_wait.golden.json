@@ -1,0 +1,14 @@
+{
+  "at": "2026-06-01T12:00:00Z",
+  "seq": 2,
+  "provider": "capture",
+  "kind": "email",
+  "from": "noreply@example.test",
+  "to": [
+    "owner@example.test"
+  ],
+  "subject": "Your sign in code",
+  "text": "Your verification code is GOLDEN-CODE-123456.",
+  "html": "<p>Your verification code is <strong>GOLDEN-CODE-123456</strong>.</p>",
+  "code": "GOLDEN-CODE-123456"
+}

@@ -1,0 +1,29 @@
+[
+  {
+    "at": "2026-06-01T12:00:00Z",
+    "seq": 2,
+    "provider": "capture",
+    "kind": "email",
+    "from": "noreply@example.test",
+    "to": [
+      "owner@example.test"
+    ],
+    "subject": "Your sign in code",
+    "code": "GOLDEN-CODE-123456"
+  },
+  {
+    "at": "2026-06-01T11:59:00Z",
+    "seq": 1,
+    "provider": "capture",
+    "kind": "email",
+    "from": "noreply@example.test",
+    "to": [
+      "owner@example.test"
+    ],
+    "subject": "Sign in to the app",
+    "links": [
+      "https://app.example.test/magic?token=GOLDEN-TOKEN-ABCDEF"
+    ],
+    "link": "https://app.example.test/magic?token=GOLDEN-TOKEN-ABCDEF"
+  }
+]

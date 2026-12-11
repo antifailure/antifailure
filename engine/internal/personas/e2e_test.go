@@ -491,13 +491,72 @@ func signInEndToEndWith(
 	server := httptest.NewServer(app.handler())
 	defer server.Close()
 
-	// A stand in for `af inbox list`, which is the only thing the runner uses
-	// the engine binary for. The real one returns the messages the egress
-	// proxy captured; this returns the ones the application sent. The
-	// contract between them is the JSON, and that is what is being exercised.
+	// A stand in for `af inbox list` and `af inbox wait`. The real engine
+	// returns messages the egress proxy captured; this returns the ones the
+	// application sent. The JSON shapes are pinned by the golden files in
+	// engine/internal/cli/testdata/ (inbox_list.golden.json,
+	// inbox_wait.golden.json). Both commands are answered:
+	//   inbox list ...           -> prints the messages file (newest first)
+	//   inbox wait --to X --since N ... -> prints ONE object: the message
+	//       with greatest seq > N, addressed to X (case insensitive, to is an
+	//       array), carrying a code or a link; exits 1 with stderr if none.
 	afPath := filepath.Join(work, "af")
-	require.NoError(t, os.WriteFile(afPath,
-		[]byte("#!/bin/sh\ncat "+app.msgPath+"\n"), 0o755))
+	script := `#!/bin/sh
+msgPath="` + app.msgPath + `"
+subcmd="$1"
+shift
+case "$subcmd" in
+  inbox)
+    cmd="$1"
+    shift
+    case "$cmd" in
+      list)
+        cat "$msgPath"
+        ;;
+      wait)
+        # Parse --to and --since from args
+        to=""
+        since=0
+        while [ $# -gt 0 ]; do
+          case "$1" in
+            --to) to="$2"; shift 2 ;;
+            --since) since="$2"; shift 2 ;;
+            *) shift ;;
+          esac
+        done
+        node -e '
+          const fs = require("fs");
+          const msgPath = process.argv[1];
+          const to = process.argv[2].toLowerCase();
+          const since = parseInt(process.argv[3], 10);
+          const msgs = JSON.parse(fs.readFileSync(msgPath, "utf8"));
+          // msgs is newest first (seq descending)
+          for (const m of msgs) {
+            if (m.seq > since) {
+              const match = (m.to || []).some(r => r.toLowerCase() === to);
+              if (match && (m.code || m.link)) {
+                console.log(JSON.stringify(m, null, 2));
+                process.exit(0);
+              }
+            }
+          }
+          console.error("No matching message found");
+          process.exit(1);
+        ' "$msgPath" "$to" "$since"
+        ;;
+      *)
+        echo "Unknown inbox command: $cmd" >&2
+        exit 1
+        ;;
+    esac
+    ;;
+  *)
+    echo "Unknown command: $subcmd" >&2
+    exit 1
+    ;;
+esac
+`
+	require.NoError(t, os.WriteFile(afPath, []byte(script), 0o755))
 
 	job := map[string]any{
 		"base_url":  server.URL,

@@ -1,0 +1,10 @@
+{
+  "storage": "cookie",
+  "items": [
+    {
+      "kind": "cookie",
+      "name": "sb-abcdefghijklmnopqrst-auth-token",
+      "value": "base64-GOLDEN"
+    }
+  ]
+}
