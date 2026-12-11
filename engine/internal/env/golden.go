@@ -467,15 +467,16 @@ func (o *Orchestrator) refreshGoldenSpec(
 	s *session, key *masking.Key, rules *masking.RuleSet, hash string,
 	prov provenance, source secrets.Value, result *GoldenResult,
 ) provider.GoldenSpec {
-	// Tables the provider says its copy changed although it does not copy them
-	// by design, learned after the copy and before Mask runs.
-	var copied []string
+	// What the provider's own platform tables held before anything was written
+	// to the candidate, learned once it was ready. maskDatabase compares it with
+	// what they hold when masking starts.
+	var baseline map[string]string
 	return provider.GoldenSpec{
 		Version:    databaseVersion(o.opts.Manifest),
 		RulesHash:  hash,
 		Provenance: prov.digest(),
 		SourceURL:  source,
-		CopyReport: func(tables []string) { copied = tables },
+		Baseline:   func(fp map[string]string) { baseline = fp },
 		Mask: func(ctx context.Context, url secrets.Value) error {
 			// The seed, on the path that exists to make goldens.
 			//
@@ -498,9 +499,7 @@ func (o *Orchestrator) refreshGoldenSpec(
 			if seedErr := o.runSeed(ctx, s, prov.Seed, url); seedErr != nil {
 				return seedErr
 			}
-			// A platform table the copy changed has production's rows in it,
-			// so it is masked by its rules like any other.
-			rows, tables, maskErr := o.maskDatabase(ctx, s, url, key, rules.AlsoCarried(copied), hash)
+			rows, tables, maskErr := o.maskDatabase(ctx, s, url, key, rules, hash, baseline)
 			result.Rows, result.Tables = rows, tables
 			return maskErr
 		},
@@ -766,8 +765,12 @@ func (o *Orchestrator) maskingRequest(
 // reported its work with o.progress alone, which reaches a terminal and no sink.
 func (o *Orchestrator) maskDatabase(
 	ctx context.Context, s *session, url secrets.Value,
-	key *masking.Key, rules *masking.RuleSet, hash string,
+	key *masking.Key, rules *masking.RuleSet, hash string, baseline map[string]string,
 ) (int64, int, error) {
+	// Decided here, where every caller passes through, and after everything
+	// that writes to the candidate (the copy, and the seed the Mask hooks run
+	// first). A caller that has no baseline exempts nothing.
+	rules = platformRulesAfterCopy(ctx, url, rules, baseline)
 	conn, err := pgx.Connect(ctx, url.Reveal())
 	if err != nil {
 		return 0, 0, aferrors.Wrap(err, aferrors.AFDB004, "env", "the golden candidate")
@@ -1582,4 +1585,29 @@ func (o *Orchestrator) VerifyGolden(ctx context.Context, version string) (verify
 		Now:     func() time.Time { return o.opts.Clock.Now() },
 		Unruled: unruled,
 	})
+}
+
+// platformRulesAfterCopy decides which platform tables the rules may leave
+// alone, from what the copy and the seed did to them.
+//
+// A table is left alone only on positive knowledge: the provider handed over a
+// fingerprint of it before anything was written, and it is the same now. A table
+// that changed has rows somebody wrote, so its rules apply (production rows may
+// have arrived), and with no fingerprint at all, or none that can be read, no
+// table is exempt. Only a Supabase provider declares tables to leave alone, so
+// anything else returns its rules untouched.
+func platformRulesAfterCopy(
+	ctx context.Context, url secrets.Value, rules *masking.RuleSet, baseline map[string]string,
+) *masking.RuleSet {
+	if !rules.LeavesTablesAlone() {
+		return rules
+	}
+	if baseline == nil {
+		return rules.WithoutLeftAlone()
+	}
+	after, err := supabasedb.PlatformFingerprints(ctx, url)
+	if err != nil {
+		return rules.WithoutLeftAlone()
+	}
+	return rules.AlsoCarried(supabasedb.ChangedPlatformTables(baseline, after))
 }

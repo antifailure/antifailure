@@ -177,6 +177,19 @@ func (rs *RuleSet) leavesAlone(t Table) bool {
 	return rs.carried != nil && supabaseUncarried(t) && !rs.carried[t.String()]
 }
 
+// LeavesTablesAlone reports whether the provider declared which platform
+// tables its copy carries, which is what lets any of them be left alone.
+func (rs *RuleSet) LeavesTablesAlone() bool { return rs.carried != nil }
+
+// WithoutLeftAlone returns the rule set with no table exempted: every preset
+// rule and default applies everywhere. It is what a caller that cannot say what
+// the copy wrote gets.
+func (rs *RuleSet) WithoutLeftAlone() *RuleSet {
+	cp := *rs
+	cp.carried = nil
+	return &cp
+}
+
 // AlsoCarried adds tables the copy turned out to write to, as schema.table, to
 // the ones the provider declared it carries, so their rules apply. With no
 // declared list it does nothing: nobody has said any table is left alone.

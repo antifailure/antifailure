@@ -3642,9 +3642,14 @@ On a Supabase project the tables of the ` + "`" + `auth` + "`" + ` (except ` + "
 provider that made the copy says it brought none of production's rows into them
 (a Supabase golden carries the rows of ` + "`" + `auth.users` + "`" + ` and ` + "`" + `auth.identities` + "`" + ` only).
 That is told by the provider and never guessed from a name: with nobody saying
-so, every preset rule and default applies to them. The run also checks, before
-it writes anything, that each such table is empty on the candidate, and stops,
-naming the table, if one holds rows.
+so, every preset rule and default applies to them. It is also checked. When the
+candidate is ready and before anything is written to it, the provider
+fingerprints each such table (row count and the newest transaction that wrote
+a row, per leaf partition), and masking fingerprints them again once the copy
+and any seed have run. A table that is the same is the branch's own, and is left
+alone. One that changed, or that cannot be read, has its rules applied like any
+other table, and a caller with no fingerprint exempts nothing. ` + "`" + `af mask plan` + "`" + `
+cannot make that comparison, because it needs the candidate, and says so.
 
 ## Triggers, foreign keys and speed
 

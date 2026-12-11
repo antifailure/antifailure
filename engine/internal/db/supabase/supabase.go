@@ -317,27 +317,21 @@ func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) 
 	if err := p.prepareBranch(ctx, candidate.ID, conn); err != nil {
 		return provider.GoldenVersion{}, err
 	}
-	// What the branch's own platform tables hold before anything is copied, so
-	// that afterwards the copy can be asked whether it wrote to any of them.
-	// Their rules are skipped on the provider's word that it does not, and that
-	// word is checked here (sixth Posthouse proof: an emptiness check refused
+	// What the branch's own platform tables hold before anything is written to
+	// it, handed on so that masking, which runs after the copy and after any
+	// seed, can ask whether production rows reached them. Their rules are
+	// skipped on the provider's word that none do, and that word is checked
+	// rather than trusted (sixth Posthouse proof: an emptiness check refused
 	// every golden, because a branch's own ledgers are never empty).
-	var platformBefore map[string]string
-	if spec.CopyReport != nil {
-		var fpErr error
-		if platformBefore, fpErr = platformFingerprints(ctx, conn); fpErr != nil {
-			return provider.GoldenVersion{}, fpErr
-		}
-	}
-	if err := p.loadSource(ctx, conn, spec); err != nil {
-		return provider.GoldenVersion{}, err
-	}
-	if spec.CopyReport != nil {
-		platformAfter, fpErr := platformFingerprints(ctx, conn)
+	if spec.Baseline != nil {
+		baseline, fpErr := PlatformFingerprints(ctx, conn)
 		if fpErr != nil {
 			return provider.GoldenVersion{}, fpErr
 		}
-		spec.CopyReport(changedPlatformTables(platformBefore, platformAfter))
+		spec.Baseline(baseline)
+	}
+	if err := p.loadSource(ctx, conn, spec); err != nil {
+		return provider.GoldenVersion{}, err
 	}
 
 	if spec.Mask != nil {

@@ -68,7 +68,7 @@ func TestMaskDatabase_AnInterruptedRunIsReportedAsInterrupted(t *testing.T) {
 	}()
 
 	_, _, err = o.maskDatabase(
-		runCtx, maskPolicySession(t, o), url, maskEventsKey(t), maskEventsRules(t), "h1")
+		runCtx, maskPolicySession(t, o), url, maskEventsKey(t), maskEventsRules(t), "h1", nil)
 	require.NotZero(t, <-stalled, "masking never reached the stalled row, so this measured no interruption")
 
 	var coded *aferrors.Error

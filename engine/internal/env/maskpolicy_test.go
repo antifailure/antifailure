@@ -77,7 +77,7 @@ func TestMaskDatabase_AsksTheHookWithTheColumnsTheCatalogueActuallyHas(t *testin
 
 	_, _, err := o.maskDatabase(
 		t.Context(), maskPolicySession(t, o), url,
-		maskEventsKey(t), maskEventsRules(t), "h1")
+		maskEventsKey(t), maskEventsRules(t), "h1", nil)
 	require.NoError(t, err)
 
 	require.NotNil(t, spy.seen, "the masking hook was never asked")
@@ -114,7 +114,7 @@ func TestMaskDatabase_ATableNoManifestNamesIsStillInTheRequest(t *testing.T) {
 
 	_, _, err := o.maskDatabase(
 		t.Context(), maskPolicySession(t, o), url,
-		maskEventsKey(t), maskEventsRules(t), "h1")
+		maskEventsKey(t), maskEventsRules(t), "h1", nil)
 	require.NoError(t, err, "a plan was refused for naming a table the manifest does not")
 
 	require.NotNil(t, spy.seen)
@@ -135,7 +135,7 @@ func TestMaskDatabase_ARefusalStopsTheRunWithTheRowsIntact(t *testing.T) {
 
 	_, _, err := o.maskDatabase(
 		t.Context(), maskPolicySession(t, o), url,
-		maskEventsKey(t), maskEventsRules(t), "h1")
+		maskEventsKey(t), maskEventsRules(t), "h1", nil)
 	require.ErrorIs(t, err, refusal, "the refusal did not reach the caller")
 
 	conn, connErr := pgx.Connect(t.Context(), url.Reveal())
@@ -158,7 +158,7 @@ func TestMaskDatabase_WithNothingRegisteredNothingIsAsked(t *testing.T) {
 
 	rows, tables, err := o.maskDatabase(
 		t.Context(), maskPolicySession(t, o), url,
-		maskEventsKey(t), maskEventsRules(t), "h1")
+		maskEventsKey(t), maskEventsRules(t), "h1", nil)
 	require.NoError(t, err)
 	require.Positive(t, rows, "an empty registry changed what masking did")
 	require.Positive(t, tables)

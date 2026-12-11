@@ -142,7 +142,7 @@ func TestMaskDatabase_PutsThePlanAndTheProgressOnTheStream(t *testing.T) {
 	bus.AddSink(sink)
 	s := &session{bus: bus}
 
-	rows, tables, err := o.maskDatabase(t.Context(), s, url, maskEventsKey(t), maskEventsRules(t), "h1")
+	rows, tables, err := o.maskDatabase(t.Context(), s, url, maskEventsKey(t), maskEventsRules(t), "h1", nil)
 	require.NoError(t, err)
 	require.Positive(t, rows, "the fixture has rows, so masking should have rewritten some")
 	require.NoError(t, bus.Close())
@@ -181,7 +181,7 @@ func TestMaskDatabase_ProgressRisesTableByTable(t *testing.T) {
 	bus.AddSink(sink)
 
 	_, tables, err := o.maskDatabase(
-		t.Context(), &session{bus: bus}, url, maskEventsKey(t), maskEventsRules(t), "h1")
+		t.Context(), &session{bus: bus}, url, maskEventsKey(t), maskEventsRules(t), "h1", nil)
 	require.NoError(t, err)
 	require.NoError(t, bus.Close())
 	require.Greater(t, tables, 1, "the fixture needs more than one table for this to mean anything")
@@ -207,7 +207,7 @@ func TestVerifyDatabase_SaysVerifiedOnTheStream(t *testing.T) {
 	bus.AddSink(sink)
 	s := &session{bus: bus}
 
-	_, _, err := o.maskDatabase(t.Context(), s, url, maskEventsKey(t), maskEventsRules(t), "h1")
+	_, _, err := o.maskDatabase(t.Context(), s, url, maskEventsKey(t), maskEventsRules(t), "h1", nil)
 	require.NoError(t, err)
 
 	report, attestation, err := o.verifyDatabase(t.Context(), s, url, "h1", "gp1-test")

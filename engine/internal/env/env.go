@@ -3660,7 +3660,11 @@ func (o *Orchestrator) seedGoldenSpec(
 	s *session, seed string, key *masking.Key, rules *masking.RuleSet, hash string,
 	provDigest string,
 ) provider.GoldenSpec {
+	// The provider's platform tables as they were before the candidate was
+	// written to, for maskDatabase to compare, as on the refresh path.
+	var baseline map[string]string
 	return provider.GoldenSpec{
+		Baseline:  func(fp map[string]string) { baseline = fp },
 		Version:   databaseVersion(o.opts.Manifest),
 		RulesHash: seedRulesHash(seed),
 		// Recorded here as well as on the refresh path, and it is what
@@ -3709,7 +3713,7 @@ func (o *Orchestrator) seedGoldenSpec(
 			// a rule and a seed together meant the rule silently did
 			// nothing; there is no reason a seed should be the one input
 			// masking is not allowed to touch.
-			_, _, maskErr := o.maskDatabase(ctx, s, candidate, key, rules, hash)
+			_, _, maskErr := o.maskDatabase(ctx, s, candidate, key, rules, hash, baseline)
 			return maskErr
 		},
 		// The provenance is signed into the attestation, not just stamped on

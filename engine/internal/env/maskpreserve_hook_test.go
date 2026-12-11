@@ -48,7 +48,7 @@ func TestMaskDatabase_APreserveRuleDoesNotSatisfyAHookThatRequiresTheColumnMaske
 	})
 	require.NoError(t, err)
 
-	_, _, err = o.maskDatabase(t.Context(), maskPolicySession(t, o), url, maskEventsKey(t), rules, "h1")
+	_, _, err = o.maskDatabase(t.Context(), maskPolicySession(t, o), url, maskEventsKey(t), rules, "h1", nil)
 	require.Error(t, err,
 		"a hook requiring public.customers.email masked approved a plan whose only rule for it is preserve")
 	require.ErrorContains(t, err, "public.customers.email", "the refusal does not name the column")
