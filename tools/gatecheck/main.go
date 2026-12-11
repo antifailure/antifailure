@@ -824,6 +824,7 @@ func uncalledByGate(recipes []recipe, reachable map[string]bool) []string {
 	convenience := map[string]bool{
 		"default": true, "setup": true, "db": true, "db-down": true, "deps": true,
 		"stores": true, "stores-down": true,
+		"supabase-db": true, "supabase-db-down": true,
 		"build": true, "build-release": true, "test": true, "test-short": true,
 		"fmt": true, "generate": true, "clean": true, "gate": true, "leaks": true,
 		// Re-runs ONE package that `gate` already runs, and prints the note it

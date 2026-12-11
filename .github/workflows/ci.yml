@@ -757,6 +757,33 @@ jobs:
             docker logs af-cp-target; echo "the second postgres never came up"; exit 1
           fi
 
+      # A THIRD CLUSTER, FOR THE SUPABASE BRANCH GOLDEN REFRESH TEST.
+      #
+      # The test creates cluster wide roles (supabase_auth_admin, etc.) so the
+      # cluster must be dedicated. The bootstrap superuser is named
+      # supabase_admin (not postgres) so the app role postgres can be a non
+      # superuser, exactly as Supabase provisions it. The provider declares
+      # Postgres 15 and 17 as branch engines (supabase.go Capabilities), so
+      # we use the same Postgres 17 image the other two clusters use.
+      # Pinned by the same digest, because TestEveryPinnedImageAgreesOnOneDigest
+      # refuses a tree where the same image appears at two digests.
+      - name: Start a Supabase shaped Postgres, for the branch golden refresh test
+        run: |
+          set -euo pipefail
+          docker run -d --name af-supabase-fixture -p 55434:5432 \
+            -e POSTGRES_USER=supabase_admin -e POSTGRES_PASSWORD=test -e POSTGRES_DB=postgres postgres:17-alpine@sha256:18cfe3ef5e6815560c98237d6216d1e5119702fb0f3894c8785dd58b8bbe5d73
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec af-supabase-fixture psql -U supabase_admin -d postgres -tAc 'select 1' \
+                 > /dev/null 2>&1; then
+              ready=1; break
+            fi
+            sleep 1
+          done
+          if [ "$ready" != "1" ]; then
+            docker logs af-supabase-fixture; echo "the supabase fixture postgres never came up"; exit 1
+          fi
+
       - name: Object storage the golden store suites can use
         # THE SAME DEFECT THE POSTGRES STEP ABOVE FIXED, one directory over and
         # still live until now. engine/internal/golden holds three round trip
@@ -993,6 +1020,10 @@ jobs:
           # of the source's roles. Under AF_REQUIRE_DATABASE its absence is a
           # failure, not a skip.
           AF_TEST_TARGET_CLUSTER_URL: postgres://postgres:test@127.0.0.1:55433/antifailure
+          # The Supabase shaped cluster for the branch golden refresh test.
+          # Under AF_REQUIRE_DATABASE its absence fails the test instead of
+          # skipping it.
+          AF_SUPABASE_FIXTURE_URL: postgres://supabase_admin:test@127.0.0.1:55434/postgres
           # And if that Postgres is not there, say so loudly rather than
           # skipping every test that needed it.
           AF_REQUIRE_DATABASE: '1'
@@ -1012,6 +1043,50 @@ jobs:
           # existed every one of them skipped here and the package printed ok.
           # One variable for all three, named for the resource, because three
           # variables is three chances to wire two and forget the third.
+          AF_REQUIRE_OBJECT_STORE: '1'
+
+      - name: The Supabase branch golden refresh test ran, not skipped
+        # go test prints ok for a package where a test skipped or was renamed
+        # away, which is how three regressions reached paid runs before a test
+        # existed. This step runs the specific test and fails unless it sees
+        # the exact PASS line and no SKIP or FAIL.
+        run: |
+          set -euo pipefail
+          cd engine
+          GOTOOLCHAIN=local go test ./internal/env -run 'SupabaseBranchGolden' -count=1 -v 2>&1 | tee "$RUNNER_TEMP/supabase-golden.log"
+          if ! grep -qe '--- PASS: TestSupabaseBranchGolden_PlanTimeProblemsThenFirstRunVerifies' "$RUNNER_TEMP/supabase-golden.log"; then
+            echo "expected PASS line not found"; exit 1
+          fi
+          if grep -qe '--- SKIP' "$RUNNER_TEMP/supabase-golden.log"; then
+            echo "test was skipped"; exit 1
+          fi
+          if grep -qe '--- FAIL' "$RUNNER_TEMP/supabase-golden.log"; then
+            echo "test failed"; exit 1
+          fi
+          # Also run the three supabase live tests and verify they all pass.
+          GOTOOLCHAIN=local go test ./internal/db/supabase -run 'TestEmptyTargetHandlesAnIdentityColumnsSequence|TestPlatformFingerprints' -count=1 -v 2>&1 | tee "$RUNNER_TEMP/supabase-live.log"
+          for test in \
+            TestEmptyTargetHandlesAnIdentityColumnsSequence \
+            TestPlatformFingerprints_AnUntouchedLedgerIsUnchangedAndAWrittenTableIsNamed \
+            TestPlatformFingerprints_RowsReplacedOneForOneAndUpdatedInPlaceAreChanges; do
+            if ! grep -qe "^--- PASS: $test" "$RUNNER_TEMP/supabase-live.log"; then
+              echo "expected PASS line for $test not found"; exit 1
+            fi
+          done
+          if grep -qe '^--- SKIP' "$RUNNER_TEMP/supabase-live.log"; then
+            echo "a test was skipped"; exit 1
+          fi
+          if grep -qe '^--- FAIL' "$RUNNER_TEMP/supabase-live.log"; then
+            echo "a test failed"; exit 1
+          fi
+        env:
+          GOTOOLCHAIN: local
+          AF_TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:55432/antifailure
+          AF_TEST_TARGET_CLUSTER_URL: postgres://postgres:test@127.0.0.1:55433/antifailure
+          AF_SUPABASE_FIXTURE_URL: postgres://supabase_admin:test@127.0.0.1:55434/postgres
+          AF_REQUIRE_DATABASE: '1'
+          AF_REQUIRE_DOCKER: '1'
+          AF_REQUIRE_RUNNER: '1'
           AF_REQUIRE_OBJECT_STORE: '1'
 
       - name: The vendor's own SDK reaches the emulator with no endpoint override

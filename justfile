@@ -325,6 +325,35 @@ db-down:
     @docker rm -f af-cp-test af-cp-target > /dev/null 2>&1 || true
     @echo "removed"
 
+# The Supabase shaped Postgres for the branch golden refresh test.
+#
+# The test creates cluster wide roles so the cluster must be dedicated. The
+# bootstrap superuser is named supabase_admin (not postgres) so the app role
+# postgres can be a non superuser, exactly as Supabase provisions it. The
+# provider declares Postgres 15 and 17 as branch engines (supabase.go
+# Capabilities), so we use the same Postgres 17 image the other clusters use.
+# Pinned by the same digest, because TestEveryPinnedImageAgreesOnOneDigest
+# refuses a tree where the same image appears at two digests.
+# A machine with no Docker can run a native Postgres 17 with initdb -U
+# supabase_admin and the same role setup.
+supabase-db:
+    @docker rm -f af-supabase-fixture > /dev/null 2>&1 || true
+    docker run -d --name af-supabase-fixture -p 55434:5432 \
+      -e POSTGRES_USER=supabase_admin -e POSTGRES_PASSWORD=test -e POSTGRES_DB=postgres postgres:17-alpine@sha256:18cfe3ef5e6815560c98237d6216d1e5119702fb0f3894c8785dd58b8bbe5d73
+    @echo "waiting for supabase fixture postgres"
+    @for i in $(seq 1 90); do \
+      docker exec af-supabase-fixture psql -U supabase_admin -d postgres -tAc 'select 1' > /dev/null 2>&1 && break; \
+      sleep 1; \
+    done
+    @docker exec af-supabase-fixture psql -U supabase_admin -d postgres -tAc 'select 1' > /dev/null 2>&1 \
+      || { echo "the supabase fixture postgres never accepted a query"; exit 1; }
+    @echo "up on 55434; export AF_SUPABASE_FIXTURE_URL=postgres://supabase_admin:test@127.0.0.1:55434/postgres"
+
+# Remove it again.
+supabase-db-down:
+    @docker rm -f af-supabase-fixture > /dev/null 2>&1 || true
+    @echo "removed"
+
 # The object storage the golden store round trip suites need.
 #
 # THE FAILURE THIS RECIPE AND ITS CI TWIN EXIST FOR. engine/internal/golden
