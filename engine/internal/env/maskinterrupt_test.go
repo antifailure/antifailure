@@ -22,15 +22,17 @@ import (
 // maskInterruptStall makes the second customer's rewrite sleep, which is inside
 // the one chunk a table of two rows is masked in.
 const maskInterruptStall = `
-CREATE FUNCTION stall_on_second_customer() RETURNS trigger LANGUAGE plpgsql AS $$
+/* A trigger would be suspended by the masking run, so the stall is a stored
+   generated column, which the database recomputes on every UPDATE of the row. */
+CREATE FUNCTION stall_on_second_customer(n bigint, mail text) RETURNS integer LANGUAGE plpgsql IMMUTABLE AS $$
 BEGIN
-  IF NEW.id = 2 THEN
+  /* Only once the row's email has been rewritten, so the setup is not slowed. */
+  IF n = 2 AND mail <> 'grace@example.com' THEN
     PERFORM pg_sleep(60);
   END IF;
-  RETURN NEW;
+  RETURN 0;
 END $$;
-CREATE TRIGGER stall BEFORE UPDATE ON customers
-  FOR EACH ROW EXECUTE FUNCTION stall_on_second_customer();
+ALTER TABLE customers ADD COLUMN stall integer GENERATED ALWAYS AS (stall_on_second_customer(id, email)) STORED;
 `
 
 func TestMaskDatabase_AnInterruptedRunIsReportedAsInterrupted(t *testing.T) {
