@@ -105,12 +105,11 @@ func setOf(words string) map[string]bool {
 // carriedPlatformTables in the Supabase provider), so every other table of the
 // auth, storage and realtime schemas holds only what the branch itself made.
 //
-// net and supabase_functions are in the provider's managed schemas, so the
-// copy never writes to them. The before and after comparison of the left
-// alone tables is what catches a copy that did.
+// pg_net and the functions schema are not in this list on purpose: they carry
+// request headers and webhook payloads, and nothing here vouches for them.
 func supabaseUncarried(t Table) bool {
 	switch t.Schema {
-	case "storage", "realtime", "net", "supabase_functions":
+	case "storage", "realtime":
 		return true
 	case "auth":
 		return t.Name != "users" && t.Name != "identities"

@@ -232,12 +232,9 @@ func TestSupabase_PlatformTablesTheGoldenDoesNotCopyAreLeftAlone(t *testing.T) {
 		require.Equal(t, masking.PreserveTransform, a.Transform, c)
 		require.Contains(t, a.Why, "does not copy production's rows", c)
 	}
-	// Carried tables and application tables keep their treatment. The pg_net
-	// queue is left alone too since the provider's copy never writes to the net
-	// schema and the before and after comparison catches a copy that did
-	// (seventh Posthouse proof, P5-5: plan and apply disagreed about it).
+	// Carried tables, other schemas and the pg_net queue keep their treatment.
 	require.Equal(t, "email", byCol["users.email"].Transform)
-	require.Equal(t, masking.PreserveTransform, byCol["http_request_queue.headers"].Transform, "pg_net is in the provider's managed schemas")
+	require.NotEqual(t, masking.PreserveTransform, byCol["http_request_queue.headers"].Transform, "pg_net is not vouched for")
 	require.Equal(t, "email", byCol["profiles.email"].Transform)
 
 	// A rule somebody wrote for one of them still applies.
