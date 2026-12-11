@@ -257,6 +257,7 @@ af cron run tick --expect-status 200 --expect-body ok
 | `--branch` | - | Branch to fire in, defaulting to the checked out one. |
 | `--expect-body` | - | Assert that the start of the response contains this text. |
 | `--expect-status` | `0` | Assert this exact status instead of any 2xx. |
+| `--timeout` | `0s` | How long to wait for the route to answer, defaulting to the cron's health_timeout, or 5 minutes. |
 
 ### `af doctor`
 

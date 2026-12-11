@@ -178,7 +178,7 @@
           "type": "string",
           "pattern": "^[0-9]+(ms|s|m)$",
           "default": "180s",
-          "description": "How long to wait for readiness before failing with AF-RUN-004."
+          "description": "How long to wait for readiness before failing with AF-RUN-004. On a cron service that calls a path, nothing is started, so it is how long af cron run waits for the route to answer (5m when absent)."
         },
         "env": {
           "type": "array",

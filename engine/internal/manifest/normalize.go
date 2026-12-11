@@ -232,7 +232,11 @@ func normalizeService(s *schema.Service) {
 			s.HealthPath = "/" + s.HealthPath
 		}
 	}
-	if s.HealthTimeout == "" {
+	// Not for a scheduled route: nothing is started for it, so there is no
+	// readiness to wait for, and on one health_timeout means how long a fire
+	// waits for the route's answer (Service.CronTimeout). A default written in
+	// here would make "the manifest says nothing" indistinguishable from "180s".
+	if s.HealthTimeout == "" && !s.IsHTTPCron() {
 		s.HealthTimeout = DefaultHealthTimeout
 	}
 	// replicas is read now, and it is still not defaulted here. Zero means

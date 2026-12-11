@@ -206,7 +206,9 @@ func (v *validator) services(m *schema.Manifest) {
 		v.resources(base, s)
 		v.replicas(base, s)
 
-		if _, err := ParseDuration(s.HealthTimeout); err != nil {
+		// Empty is allowed on a scheduled route, which has no default (see
+		// normalize): CronTimeout supplies one.
+		if _, err := ParseDuration(s.HealthTimeout); err != nil && (s.HealthTimeout != "" || !s.IsHTTPCron()) {
 			v.add(base+".health_timeout",
 				fmt.Sprintf("The health timeout %q is not a duration.", s.HealthTimeout),
 				"Use a number with a unit, for example 180s or 3m.")

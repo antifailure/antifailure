@@ -692,7 +692,7 @@ type Delivery struct {
 func (r *Runtime) Deliver(
 	ctx context.Context, envID, service, path string, body []byte, headers map[string]string,
 ) (Delivery, error) {
-	return r.Request(ctx, envID, service, http.MethodPost, path, body, headers)
+	return r.Request(ctx, envID, service, http.MethodPost, path, body, headers, 0)
 }
 
 // Request sends one HTTP request to a service inside the environment, by the
@@ -703,6 +703,7 @@ func (r *Runtime) Deliver(
 // about whether the schedule works.
 func (r *Runtime) Request(
 	ctx context.Context, envID, service, method, path string, body []byte, headers map[string]string,
+	timeout time.Duration,
 ) (Delivery, error) {
 	env, err := r.Status(ctx, envID)
 	if err != nil {
@@ -735,7 +736,10 @@ func (r *Runtime) Request(
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	resp, err := airgap.Client(airgap.SiteWebhookDelivery, 60*time.Second).Do(req)
+	if timeout <= 0 {
+		timeout = 60 * time.Second
+	}
+	resp, err := airgap.Client(airgap.SiteWebhookDelivery, timeout).Do(req)
 	if err != nil {
 		return Delivery{}, aferrors.Wrap(err, aferrors.AFNET012,
 			"service", target.Name, "detail", err.Error())

@@ -201,6 +201,8 @@ type CronJob struct {
 	Service string `json:"service,omitempty"`
 	// Reason is why it cannot be fired, empty when it can.
 	Reason string `json:"reason,omitempty"`
+	// Timeout is how long a fire waits for the answer, from the manifest.
+	Timeout time.Duration `json:"-"`
 }
 
 // Fireable reports whether the route can be fired.
@@ -222,7 +224,7 @@ func (o *Orchestrator) Crons() []CronJob {
 		if s.Kind != schema.ServiceCron {
 			continue
 		}
-		job := CronJob{Name: s.Name, Schedule: s.Schedule}
+		job := CronJob{Name: s.Name, Schedule: s.Schedule, Timeout: s.CronTimeout()}
 		switch {
 		case !s.IsHTTPCron():
 			job.Reason = "it runs a command, and only a route that calls a path can be fired"
@@ -239,17 +241,21 @@ func (o *Orchestrator) Crons() []CronJob {
 	return out
 }
 
-// FireCron calls one scheduled route now, the way the platform would.
+// FireCron calls one scheduled route now, the way the platform would. A timeout
+// of zero means the one the manifest gives the cron.
 //
 // The request carries `Authorization: Bearer` and the environment's own cron
 // secret, and the user agent Vercel sends, so a route that checks either one
 // takes the same branch it takes in production. The answer comes back as it
 // was: a 401 is a finding about the route, not a failure of this call, and the
 // caller decides what to assert.
-func (o *Orchestrator) FireCron(ctx context.Context, name string) (CronRun, error) {
+func (o *Orchestrator) FireCron(ctx context.Context, name string, timeout time.Duration) (CronRun, error) {
 	job, err := o.cronJob(name)
 	if err != nil {
 		return CronRun{Job: job}, err
+	}
+	if timeout > 0 {
+		job.Timeout = timeout
 	}
 	rt, err := o.sidecarRuntime(ctx)
 	if err != nil {
@@ -268,7 +274,7 @@ func (o *Orchestrator) FireCron(ctx context.Context, name string) (CronRun, erro
 // address is the real one; a test supplies its own.
 type cronRequester interface {
 	Request(ctx context.Context, envID, service, method, path string, body []byte,
-		headers map[string]string) (local.Delivery, error)
+		headers map[string]string, timeout time.Duration) (local.Delivery, error)
 }
 
 // cronJob finds a fireable job by name, or says which names exist.
@@ -309,7 +315,7 @@ func (o *Orchestrator) fireWith(ctx context.Context, job CronJob, requester cron
 		body = []byte("{}")
 		headers["Content-Type"] = "application/json"
 	}
-	d, err := requester.Request(ctx, o.envID, job.Service, job.Method, job.Path, body, headers)
+	d, err := requester.Request(ctx, o.envID, job.Service, job.Method, job.Path, body, headers, job.Timeout)
 	if err != nil {
 		return CronRun{Job: job}, aferrors.Wrap(err, aferrors.AFRUN054, "service", job.Name,
 			"detail", err.Error())

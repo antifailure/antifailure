@@ -2,6 +2,7 @@ package schema_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -53,4 +54,16 @@ func TestManifest_CronTarget(t *testing.T) {
 			require.Equal(t, c.want, got.Name)
 		})
 	}
+}
+
+// A fire of a scheduled route gave up after a fixed 60 seconds while the route
+// it calls may run 300 (fourth Posthouse proof, P4-10).
+func TestService_CronTimeout(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, schema.DefaultCronTimeout, schema.Service{Kind: schema.ServiceCron}.CronTimeout())
+	require.Equal(t, 5*time.Minute, schema.DefaultCronTimeout)
+	require.Equal(t, 90*time.Second, schema.Service{HealthTimeout: "90s"}.CronTimeout())
+	require.Equal(t, schema.DefaultCronTimeout, schema.Service{HealthTimeout: "soon"}.CronTimeout(),
+		"a value that is not a duration falls back rather than failing a fire")
+	require.Equal(t, schema.DefaultCronTimeout, schema.Service{HealthTimeout: "0s"}.CronTimeout())
 }

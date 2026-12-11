@@ -69,11 +69,14 @@ type fakeRequester struct {
 	got    []recordedRequest
 	answer local.Delivery
 	err    error
+	// timeouts is what each request was told to wait.
+	timeouts []time.Duration
 }
 
 func (f *fakeRequester) Request(_ context.Context, envID, service, method, path string, body []byte,
-	headers map[string]string,
+	headers map[string]string, timeout time.Duration,
 ) (local.Delivery, error) {
+	f.timeouts = append(f.timeouts, timeout)
 	f.got = append(f.got, recordedRequest{envID, service, method, path, body, headers})
 	if f.err != nil {
 		return local.Delivery{}, f.err
@@ -359,4 +362,23 @@ services:
 	require.NoError(t, err)
 	require.Len(t, specs, 1)
 	require.Equal(t, "web", specs[0].Name)
+}
+
+// The fire waits as long as the manifest says the route may run, five minutes
+// when it says nothing, and a flag overrides both (P4-10).
+func TestFireWith_WaitsAsLongAsTheManifestSays(t *testing.T) {
+	t.Parallel()
+	body := strings.Replace(cronManifest, "    health_path: /api/cron/tick\n", "    health_path: /api/cron/tick\n    health_timeout: 120s\n", 1)
+	o := cronOrchestrator(t, body, nil)
+	tick, err := o.cronJob("tick")
+	require.NoError(t, err)
+	require.Equal(t, 120*time.Second, tick.Timeout)
+	sync, err := o.cronJob("sync")
+	require.NoError(t, err)
+	require.Equal(t, 5*time.Minute, sync.Timeout, "no declaration: the default")
+
+	rq := &fakeRequester{answer: local.Delivery{Status: 200}}
+	_, err = o.fireWith(context.Background(), tick, rq)
+	require.NoError(t, err)
+	require.Equal(t, []time.Duration{120 * time.Second}, rq.timeouts, "the request was told how long to wait")
 }

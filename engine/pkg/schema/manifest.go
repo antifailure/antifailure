@@ -9,7 +9,10 @@
 // YAML tag, because the manifest is written as YAML and transmitted as JSON.
 package schema
 
-import "strings"
+import (
+	"strings"
+	"time"
+)
 
 // ManifestVersion is the schema version this build understands.
 const ManifestVersion = 1
@@ -113,6 +116,23 @@ type Service struct {
 // pipeline was untested while the environment reported it ready.
 func (s Service) IsHTTPCron() bool {
 	return s.Kind == ServiceCron && s.Command == "" && s.HealthPath != ""
+}
+
+// DefaultCronTimeout is how long a fired scheduled route may take to answer when
+// the manifest says nothing: five minutes, the default maximum duration of a
+// Vercel function.
+const DefaultCronTimeout = 5 * time.Minute
+
+// CronTimeout is how long a fire of this cron waits for the route's answer. It
+// is health_timeout when the cron declares one (for a route that calls a path
+// the key says how long the route may run, as it says how long a service may
+// take to become ready), and DefaultCronTimeout otherwise. A fire used to give
+// up after a fixed 60 seconds, while the route it called is allowed 300.
+func (s Service) CronTimeout() time.Duration {
+	if d, err := time.ParseDuration(s.HealthTimeout); err == nil && d > 0 {
+		return d
+	}
+	return DefaultCronTimeout
 }
 
 // CronMethod is the method an HTTP cron is called with.

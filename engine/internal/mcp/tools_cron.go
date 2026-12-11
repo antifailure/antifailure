@@ -204,5 +204,5 @@ func (f *orchestratorFactory) fireCron(ctx context.Context, name string) (env.Cr
 	if err != nil {
 		return env.CronRun{}, err
 	}
-	return o.FireCron(ctx, name)
+	return o.FireCron(ctx, name, 0)
 }

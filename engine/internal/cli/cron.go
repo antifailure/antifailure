@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -80,6 +81,7 @@ func newCronListCommand(e *Env) *cobra.Command {
 func newCronRunCommand(e *Env) *cobra.Command {
 	var branch, expectBody string
 	var expectStatus int
+	var timeout time.Duration
 	cmd := &cobra.Command{
 		Use:   "run <name>",
 		Short: "Fire one scheduled route now",
@@ -96,7 +98,7 @@ start of the response contains a string.`),
 			if err != nil {
 				return err
 			}
-			run, err := o.FireCron(cmd.Context(), args[0])
+			run, err := o.FireCron(cmd.Context(), args[0], timeout)
 			if err != nil {
 				return err
 			}
@@ -127,6 +129,8 @@ start of the response contains a string.`),
 	}
 	cmd.Flags().StringVar(&branch, "branch", "", "Branch to fire in, defaulting to the checked out one")
 	cmd.Flags().IntVar(&expectStatus, "expect-status", 0, "Assert this exact status instead of any 2xx")
+	cmd.Flags().DurationVar(&timeout, "timeout", 0,
+		"How long to wait for the route to answer, defaulting to the cron's health_timeout, or 5 minutes")
 	cmd.Flags().StringVar(&expectBody, "expect-body", "", "Assert that the start of the response contains this text")
 	return cmd
 }
