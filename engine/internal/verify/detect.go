@@ -87,7 +87,7 @@ func Detectors() []Detector {
 		},
 		{
 			Name:     "payment-card",
-			Describe: "A sequence of 13 to 19 digits, written together or in the groups a card is written in, that passes the Luhn check and starts with a real issuer prefix.",
+			Describe: "A sequence of 13 to 19 digits that passes the Luhn check and starts with a real issuer prefix.",
 			Severity: SeverityHigh,
 			Match:    matchPaymentCard,
 		},
@@ -291,57 +291,46 @@ func matchPaymentCard(s string) bool {
 	// key whose leading groups happened to be digits and passed the Luhn check
 	// failed a golden's verification about one run in fifty with "still holds
 	// payment-card" on an id column, and nothing the owner of the data could do
-	// would stop it. What keeps one out is the grouping: digits joined by hyphens
-	// count only in the groupings a card is written in (see cardGrouping), and
-	// the 8 4 4 of a UUID is none of them.
+	// would stop it. Only a token that has a UUID's whole shape is set aside:
+	// this is the last line that catches unmasked data, so every other grouping
+	// of digits (8 8, 6 10, 4 12, a mix of separators) is still read as a card.
+	s = withoutUUIDs(s)
 	for _, run := range digitRuns(s, 13, 19) {
-		if strings.HasPrefix(run.digits, maskedCardPrefix) {
-			continue
-		}
-		if !cardGrouping(run.groups) {
+		if strings.HasPrefix(run, maskedCardPrefix) {
 			continue
 		}
 		hasPrefix := false
 		for _, p := range cardPrefixes {
-			if strings.HasPrefix(run.digits, p) {
+			if strings.HasPrefix(run, p) {
 				hasPrefix = true
 				break
 			}
 		}
-		if hasPrefix && luhnValid(run.digits) {
+		if hasPrefix && luhnValid(run) {
 			return true
 		}
 	}
 	return false
 }
 
-// cardGrouping reports whether the groups of digits a run was written in are
-// ones a card number is written in: all together, in fours with a short last
-// group (4 4 4 4, 4 4 4 4 3 for nineteen digits), or the American Express
-// 4 6 5 and Diners 4 6 4 layouts. Digits joined by hyphens in any other
-// grouping are some other kind of token, such as the 8 4 4 4 12 of a UUID
-// that is part of a longer string.
-func cardGrouping(groups []int) bool {
-	if len(groups) <= 1 {
-		return true
-	}
-	if len(groups) == 3 && groups[0] == 4 && groups[1] == 6 && (groups[2] == 5 || groups[2] == 4) {
-		return true
-	}
-	for i, g := range groups {
-		if i < len(groups)-1 && g != 4 {
-			return false
-		}
-		if i == len(groups)-1 && (g < 1 || g > 4) {
-			return false
-		}
-	}
-	return true
-}
+// uuidRe is a UUID in its written form (8 4 4 4 12 hex digits with hyphens),
+// whether braced, quoted or after a urn:uuid: prefix, with the character on either
+// side that shows it is a whole token and not the tail of a longer one. Go has
+// no lookbehind, so the neighbours are part of the match and are put back as a
+// separator.
+var uuidRe = regexp.MustCompile(`(?i)(?:^|[^0-9a-z-])[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:$|[^0-9a-z-])`)
 
-type cardRun struct {
-	digits string
-	groups []int
+// withoutUUIDs replaces every UUID-shaped token with a separator. Repeated,
+// because two UUIDs one character apart share the character between them.
+func withoutUUIDs(s string) string {
+	for i := 0; i < 8; i++ {
+		next := uuidRe.ReplaceAllString(s, " | ")
+		if next == s {
+			break
+		}
+		s = next
+	}
+	return s
 }
 
 // digitRuns extracts maximal digit sequences, ignoring the spaces and dashes a
@@ -361,30 +350,24 @@ type cardRun struct {
 // it, with no space, punctuation, or quote between them. That is not how
 // anybody writes a card number, and the scan for values known to be in the
 // source catches it anyway.
-func digitRuns(s string, minLen, maxLen int) []cardRun {
+func digitRuns(s string, minLen, maxLen int) []string {
 	rs := []rune(s)
-	var out []cardRun
+	var out []string
 	var cur strings.Builder
-	var groups []int
-	group := 0
 	// Where the current run starts and ends in rs, so its neighbours can be
 	// looked at. A run's own contents cannot say whether it is a token or a
 	// number; only what is on either side of it can.
 	first, last := -1, -1
 
 	flush := func() {
-		if group > 0 {
-			groups = append(groups, group)
-		}
 		if first >= 0 && cur.Len() >= minLen && cur.Len() <= maxLen {
 			gluedBefore := first > 0 && unicode.IsLetter(rs[first-1])
 			gluedAfter := last+1 < len(rs) && unicode.IsLetter(rs[last+1])
 			if !gluedBefore && !gluedAfter {
-				out = append(out, cardRun{digits: cur.String(), groups: append([]int(nil), groups...)})
+				out = append(out, cur.String())
 			}
 		}
 		cur.Reset()
-		groups, group = nil, 0
 		first, last = -1, -1
 	}
 
@@ -396,16 +379,11 @@ func digitRuns(s string, minLen, maxLen int) []cardRun {
 			}
 			last = i
 			cur.WriteRune(r)
-			group++
 		case r == ' ' || r == '-':
 			// A separator inside a number is skipped rather than ending the
 			// run, which is how "4111 1111 1111 1111" is seen as one number.
 			// It does not move `last`, so a card followed by a space and then
 			// a word is still a card rather than something glued to a letter.
-			if group > 0 {
-				groups = append(groups, group)
-				group = 0
-			}
 		default:
 			flush()
 		}

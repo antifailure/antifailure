@@ -31,7 +31,19 @@ func TestPaymentCard_AUUIDIsNeverACard(t *testing.T) {
 		require.False(t, card.Match("account "+u+" was renamed"), "inside a sentence: "+u)
 		require.False(t, card.Match("{"+u+"}"), "braced: "+u)
 		require.False(t, card.Match(`"`+u+`","`+u+`"`), "in a list: "+u)
+		require.False(t, card.Match("urn:uuid:"+u), "urn: "+u)
 	}
+}
+
+// Two UUIDs one character apart share the character between them, so the
+// second has to be found after the first is set aside.
+func TestPaymentCard_UUIDsOneCharacterApartAreBothSetAside(t *testing.T) {
+	t.Parallel()
+	card := detector(t, "payment-card")
+	a, b := remappedUUIDsThatLookedLikeCards[0], remappedUUIDsThatLookedLikeCards[1]
+	require.False(t, card.Match(a+" "+b))
+	require.False(t, card.Match(a+","+b))
+	require.False(t, card.Match(a+" "+b+" "+remappedUUIDsThatLookedLikeCards[2]))
 }
 
 // uuid typed columns are not read at all, which is the other half: nothing in
@@ -62,18 +74,48 @@ func TestPaymentCard_RealCardsAreStillFound(t *testing.T) {
 	}
 }
 
-// Digits joined into some other grouping are some other kind of token.
-func TestPaymentCard_OddGroupingsAreNotCards(t *testing.T) {
+// The verifier is the last line that catches unmasked data, so it errs toward
+// finding: a card written in any grouping, with any mix of separators, alone or
+// in a sentence, is still a card. Only a token with a UUID's whole shape is set
+// aside.
+func TestPaymentCard_EveryGroupingIsStillFound(t *testing.T) {
 	t.Parallel()
 	card := detector(t, "payment-card")
 	for _, v := range []string{
-		"41111111-1111-1111",         // 8 4 4
-		"4111-1111111111-1111",       // 4 10 4
-		"4111 111 111 111 111 1",     // short groups in the middle
-		"order 4111-11111-111-11111", // nothing a card is written in
+		"41111111 11111111",       // 8 8
+		"41111111-11111111",       // 8 8, hyphen
+		"411111 1111111111",       // 6 10
+		"4111-111111111111",       // 4 12
+		"4111 11111111 1111",      // uneven
+		"4111-1111 1111-1111",     // mixed separators
+		"41 11 11 11 11 11 11 11", // pairs
+		"4 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1",
+		"3782 822463 10005",
+		"3782-82246310005",
+	} {
+		require.True(t, card.Match(v), "alone: "+v)
+		require.True(t, card.Match("card on file: "+v+", thanks"), "in a sentence: "+v)
+		require.True(t, card.Match("ref 8f3c1a2e-0b7d-4c55-9a10-6d2e4b7f1c33 paid with "+v), "beside a uuid: "+v)
+	}
+}
+
+// Digit runs are not UUIDs, and only a whole UUID shape is set aside.
+func TestPaymentCard_AnAllDigitUUIDIsNotACardAndAPartialOneIsStillRead(t *testing.T) {
+	t.Parallel()
+	card := detector(t, "payment-card")
+	// Every group digits, the first 16 digits a Luhn valid Visa number.
+	allDigits := "41111111-1111-1111-1111-111111111111"
+	for _, v := range []string{
+		allDigits, "{" + allDigits + "}", "urn:uuid:" + allDigits, strings.ToUpper(allDigits),
+		"id " + allDigits + " done", allDigits + "," + allDigits,
 	} {
 		require.False(t, card.Match(v), v)
 	}
+	// A truncated one is not a UUID, so a card number in it is still found.
+	require.True(t, card.Match("41111111-1111-1111"), "digits that are not a whole UUID")
+	// A longer hex token that merely contains a UUID's shape is not set aside
+	// on the strength of that shape alone.
+	require.False(t, card.Match("a"+allDigits), "glued to a letter it is part of a token")
 }
 
 // Whatever key remaps it, a UUID is never a card. Random UUIDs, and UUIDs
