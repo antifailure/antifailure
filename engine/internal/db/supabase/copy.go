@@ -416,7 +416,13 @@ func connString(d Detail) secrets.Value {
 // obtained - the IPv4 lookup, the IPv6 route probe, the pooler configuration
 // or a primary pooler entry - returns connString(d) exactly as today, so this
 // is never worse than it was.
+//
+// The connOverride check must come first because the probes do a DNS lookup
+// and a UDP dial, and a test must make neither.
 func (p *Provider) directConn(ctx context.Context, d Detail) secrets.Value {
+	if p.connOverride != nil {
+		return p.connOverride(d)
+	}
 	if p.ipv4Available(ctx, d.DBHost) || p.ipv6Routed() {
 		return connString(d)
 	}

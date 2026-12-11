@@ -96,6 +96,9 @@ type Provider struct {
 	// restoreStage is an optional override for the restore stage. It is set in
 	// tests to simulate failures and retries without hitting a real database.
 	restoreStage func(ctx context.Context, source, target secrets.Value) error
+	// connOverride is a test only hook that replaces the connection string
+	// built from a branch's Detail. It is set from Options.ConnOverride in New.
+	connOverride func(d Detail) secrets.Value
 }
 
 // Options configure a provider.
@@ -124,6 +127,12 @@ type Options struct {
 	// PollInterval and PollTimeout bound waiting for a branch to come up.
 	PollInterval time.Duration
 	PollTimeout  time.Duration
+	// ConnOverride is a test only hook that replaces the connection string
+	// built from a branch's Detail so a test can aim the provider at a local
+	// Postgres. Nothing in the manifest, the environment or
+	// env.newDatabaseProvider sets it, and TestConnOverrideIsSetOnlyByTests
+	// enforces that.
+	ConnOverride func(d Detail) secrets.Value
 }
 
 // New builds a provider.
@@ -157,6 +166,7 @@ func New(opts Options) (*Provider, error) {
 		engine:       engine,
 		region:       opts.Region,
 		instanceSize: opts.InstanceSize,
+		connOverride: opts.ConnOverride,
 	}, nil
 }
 
