@@ -3427,7 +3427,7 @@ func (o *Orchestrator) WaitForMessage(
 	}
 	defer rt.close()
 
-	return rt.WaitForMessage(ctx, o.envID, func(m local.Message) bool {
+	match := func(m local.Message) bool {
 		if to != "" {
 			matched := false
 			for _, r := range m.To {
@@ -3444,7 +3444,35 @@ func (o *Orchestrator) WaitForMessage(
 			return false
 		}
 		return true
-	}, timeout)
+	}
+
+	// A persona that signs in by a mailed code on a branch whose own mailer
+	// cannot send: read the capture and the codes the engine makes itself, as
+	// `af inbox list` does, until one matches.
+	if _, emailed := o.emailedPersona(to); emailed {
+		deadline := o.opts.Clock.Now().Add(timeout)
+		for {
+			msgs, err := o.PersonaMail(ctx, 200)
+			if err != nil {
+				return local.Message{}, err
+			}
+			for _, m := range msgs {
+				if match(m) {
+					return m, nil
+				}
+			}
+			if !o.opts.Clock.Now().Before(deadline) {
+				return local.Message{}, aferrors.Coded(aferrors.AFNET011,
+					"match", "the filter", "timeout", timeout.Round(time.Second).String())
+			}
+			select {
+			case <-ctx.Done():
+				return local.Message{}, ctx.Err()
+			case <-o.opts.Clock.After(500 * time.Millisecond):
+			}
+		}
+	}
+	return rt.WaitForMessage(ctx, o.envID, match, timeout)
 }
 
 // DeliverWebhook sends a signed event into the environment.

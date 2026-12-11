@@ -147,6 +147,12 @@ type ColumnInfo struct {
 	// one, because the update would fail halfway through and leave the table
 	// half masked.
 	Unique bool
+	// UniquePartial reports that a unique index with a WHERE clause covers this
+	// column alone. It is kept apart from Unique because such an index leaves
+	// some values out by design: GoTrue's token columns are unique only where
+	// the value is not empty, so writing the empty string to all of them is
+	// fine there and would not be under a full index.
+	UniquePartial bool
 	// ForeignKey names the column this one references, as schema.table.column,
 	// when it does. Two columns joined by a foreign key have to mask
 	// identically or the join breaks, and this is how the planner knows.
@@ -333,7 +339,7 @@ ORDER BY ns.nspname, cl.relname, con.contype, k.ord`
 // readUnique marks columns covered by a single column unique constraint.
 func readUnique(ctx context.Context, conn *pgx.Conn, tables map[string]*Table) error {
 	const query = `
-SELECT ns.nspname, cl.relname, att.attname
+SELECT ns.nspname, cl.relname, att.attname, idx.indpred IS NOT NULL
 FROM pg_index idx
 JOIN pg_class cl ON cl.oid = idx.indrelid
 JOIN pg_namespace ns ON ns.oid = cl.relnamespace
@@ -349,7 +355,8 @@ WHERE idx.indisunique AND array_length(idx.indkey::int[], 1) = 1
 
 	for rows.Next() {
 		var schema, table, column string
-		if err := rows.Scan(&schema, &table, &column); err != nil {
+		var partial bool
+		if err := rows.Scan(&schema, &table, &column, &partial); err != nil {
 			return fmt.Errorf("masking: reading unique constraints: %w", err)
 		}
 		t, ok := tables[schema+"."+table]
@@ -358,7 +365,11 @@ WHERE idx.indisunique AND array_length(idx.indkey::int[], 1) = 1
 		}
 		for i := range t.Columns {
 			if t.Columns[i].Name == column {
-				t.Columns[i].Unique = true
+				if partial {
+					t.Columns[i].UniquePartial = true
+				} else {
+					t.Columns[i].Unique = true
+				}
 			}
 		}
 	}

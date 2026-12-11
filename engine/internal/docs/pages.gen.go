@@ -13830,6 +13830,28 @@ Everything except ` + "`" + `none` + "`" + ` and ` + "`" + `password` + "`" + ` 
 that was really emailed is a link the agent cannot read, and a real address
 receiving it is a person getting mail from a pull request.
 
+### Sign in by an emailed code on a Supabase branch
+
+Supabase's own mailer cannot send from a branch, so the mail an application asks
+Supabase Auth for never arrives anywhere, and the egress capture never sees it
+because it was not sent through the application. When a persona signs in with
+` + "`" + `email_code` + "`" + ` or ` + "`" + `magic_link` + "`" + ` and the database is a Supabase branch, ` + "`" + `af inbox
+list` + "`" + ` and ` + "`" + `af inbox wait` + "`" + ` make the code themselves: they ask the branch's auth
+admin API (` + "`" + `generate_link` + "`" + `, with the branch's own service role key, never
+production's) for the code and link the mail would have carried, and show it in
+the inbox as a message from ` + "`" + `supabase-auth` + "`" + `. Nothing is mailed. The same code is
+shown for 30 seconds, because the runner reads the inbox repeatedly during one
+sign in and a new code on every read would replace the one it is about to type.
+
+Two limits. A code made this way is numbered one above everything the inbox
+holds, and a capture that arrives later counts on from its own sequence, so an
+application that also sends its own mail during the same run can have one
+capture missed. And this was written against a fake GoTrue: a real branch run is
+still to be proven.
+
+` + "`" + `af init` + "`" + ` writes ` + "`" + `login: email_code` + "`" + ` for the personas when the source calls
+` + "`" + `signInWithOtp` + "`" + ` with an email and never ` + "`" + `signInWithPassword` + "`" + `.
+
 A persona set to ` + "`" + `none` + "`" + ` has no account, so nothing is created for it and your
 application does not need anywhere to put one. That is the shape an API with no
 sign in has, and until it was actually run, such a manifest was refused with
@@ -29318,6 +29340,7 @@ before anything runs.
 | ` + "`" + `domain` + "`" + ` | yes | Replaces a domain name with a unique synthetic one under example.test, which is reserved and can never resolve. It keeps the shape a domain check expects: lower case, dotted, no leading or trailing hyphen. |
 | ` + "`" + `email` + "`" + ` | yes | Replaces an address with a unique synthetic one at example.test, which is reserved and can never receive mail. |
 | ` + "`" + `empty_json` + "`" + ` | no | Replaces a JSON value with an empty one of the same kind, an object or an array. This is what empties a JSON column that cannot hold null, which nullify cannot do. |
+| ` + "`" + `empty_string` + "`" + ` | no | Sets the column to an empty string. For a string column an application reads as never null, where nullify would break the reader and a hash would keep a value that is not needed. |
 | ` + "`" + `first_name` + "`" + ` | no | Replaces a given name with a synthetic one. |
 | ` + "`" + `free_text` + "`" + ` | no | Replaces prose with synthetic prose of a similar length, so a layout built for three paragraphs still gets three paragraphs. |
 | ` + "`" + `hash_hex` + "`" + ` | yes | Replaces a value with a keyed hash of the same length. Equality is preserved and nothing else is. |

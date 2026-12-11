@@ -48,7 +48,15 @@ CREATE TABLE auth.users (
   created_at         timestamptz,
   updated_at         timestamptz,
   is_sso_user        boolean NOT NULL DEFAULT false,
-  is_anonymous       boolean NOT NULL DEFAULT false
+  is_anonymous       boolean NOT NULL DEFAULT false,
+  confirmation_token         varchar(255),
+  recovery_token             varchar(255),
+  email_change_token_new     varchar(255),
+  email_change_token_current varchar(255),
+  email_change               varchar(255),
+  phone_change               text,
+  phone_change_token         varchar(255),
+  reauthentication_token     varchar(255)
 );
 CREATE UNIQUE INDEX users_email_partial_key ON auth.users (email) WHERE is_sso_user = false;
 
@@ -531,4 +539,54 @@ func TestTheGenericSchemeProvisionsAnApplicationThatOwnsItsUsers(t *testing.T) {
 	// A bigserial key, not a uuid. The adapter has to leave it to the
 	// sequence rather than inventing one.
 	require.NotEmpty(t, got.Accounts[0].Subject)
+}
+
+// GoTrue scans eight string columns of auth.users into a Go string, so a null in
+// any of them makes every lookup of the user fail with "Database error finding
+// user" and the user list answer 500 (fifth Posthouse proof). The columns are
+// nullable in the schema, which is exactly why the adapter has to write them.
+func TestSupabaseAdapterWritesEmptyStringsForGoTrueStringColumns(t *testing.T) {
+	conn, done := requireDatabase(t)
+	defer done()
+	freshSupabase(t, conn)
+	ctx := context.Background()
+	d := personas.NewDeriver("env-abc", personas.PasswordPolicy{})
+	a := personas.NewSQLAdapter(conn, personas.SchemeSupabase, "Antifailure")
+
+	check := func(when string) {
+		var nulls int
+		require.NoError(t, conn.QueryRow(ctx, `SELECT count(*) FROM auth.users WHERE email = 'owner@example.test'
+			AND (confirmation_token IS NULL OR recovery_token IS NULL OR email_change_token_new IS NULL
+			  OR email_change_token_current IS NULL OR email_change IS NULL OR phone_change IS NULL
+			  OR phone_change_token IS NULL OR reauthentication_token IS NULL)`).Scan(&nulls))
+		require.Zero(t, nulls, "%s: a persona row holds a null in a column GoTrue reads as a string", when)
+	}
+	_, err := personas.Provision(ctx, a, d, []schema.Persona{owner()})
+	require.NoError(t, err)
+	check("on creation")
+
+	// A reconciled row, such as a masked real user that already holds the
+	// address with nulls from an older masking draft, is repaired too.
+	_, err = conn.Exec(ctx, `UPDATE auth.users SET email_change = NULL, phone_change = NULL, recovery_token = NULL`)
+	require.NoError(t, err)
+	_, err = personas.Provision(ctx, a, d, []schema.Persona{owner()})
+	require.NoError(t, err)
+	check("on reconcile")
+}
+
+// A schema without the columns (older GoTrue, a fork) is not an error.
+func TestSupabaseAdapterSkipsGoTrueStringColumnsTheTableLacks(t *testing.T) {
+	conn, done := requireDatabase(t)
+	defer done()
+	freshSupabase(t, conn)
+	ctx := context.Background()
+	for _, c := range []string{"confirmation_token", "recovery_token", "email_change_token_new",
+		"email_change_token_current", "email_change", "phone_change", "phone_change_token", "reauthentication_token"} {
+		_, err := conn.Exec(ctx, "ALTER TABLE auth.users DROP COLUMN "+c)
+		require.NoError(t, err)
+	}
+	d := personas.NewDeriver("env-abc", personas.PasswordPolicy{})
+	a := personas.NewSQLAdapter(conn, personas.SchemeSupabase, "Antifailure")
+	_, err := personas.Provision(ctx, a, d, []schema.Persona{owner()})
+	require.NoError(t, err)
 }

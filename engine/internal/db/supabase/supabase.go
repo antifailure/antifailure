@@ -961,6 +961,33 @@ func (p *Provider) ServiceEnv(ctx context.Context, b provider.Branch) (provider.
 	return env, nil
 }
 
+// AuthAdmin is where a branch's auth admin API is and the key that opens it.
+//
+// It is for minting a persona's sign in code when the branch cannot send mail.
+// The key is the branch project's own service role key, read for the branch's
+// reference, and a branch that resolves to production is refused for the same
+// reason ServiceEnv refuses it: this key bypasses row level security.
+func (p *Provider) AuthAdmin(ctx context.Context, b provider.Branch) (string, secrets.Value, error) {
+	detail, err := p.client.GetDetail(ctx, b.ProviderRef)
+	if err != nil {
+		return "", secrets.Value{}, err
+	}
+	if !validRef(detail.Ref) || detail.Ref == p.client.ProjectRef {
+		return "", secrets.Value{}, fmt.Errorf(
+			"db.supabase: branch %s has no project of its own to mint a sign in code from", b.ProviderRef)
+	}
+	keys, err := p.client.GetAPIKeys(ctx, detail.Ref)
+	if err != nil {
+		return "", secrets.Value{}, err
+	}
+	key := keys.private(false)
+	if key.IsZero() {
+		return "", secrets.Value{}, fmt.Errorf(
+			"db.supabase: branch project %s lists no service role key", detail.Ref)
+	}
+	return "https://" + detail.Ref + ".supabase.co", key, nil
+}
+
 // publicName reports whether a framework compiles a variable into the bundle
 // it sends to a browser.
 func publicName(name string) bool {

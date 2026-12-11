@@ -218,7 +218,7 @@ func readMessages(cmd *cobra.Command, env *Env, branch string, limit int) ([]loc
 	if err != nil {
 		return nil, err
 	}
-	return o.Messages(cmd.Context(), limit)
+	return o.PersonaMail(cmd.Context(), limit)
 }
 
 func filterTo(msgs []local.Message, to string) []local.Message {

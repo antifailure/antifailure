@@ -44,6 +44,20 @@ var SchemeSupabase = Scheme{
 			"instance_id":       "'00000000-0000-0000-0000-000000000000'::uuid",
 			"raw_app_meta_data": `'{"provider":"email","providers":["email"]}'::jsonb`,
 		},
+		IfPresent: map[string]string{
+			// GoTrue scans these eight into a Go string, so a null makes every
+			// lookup of the user fail with "Database error finding user" and
+			// the user list answer 500 (fifth Posthouse proof). Supabase's own
+			// signup writes the empty string.
+			"confirmation_token":         "''",
+			"recovery_token":             "''",
+			"email_change_token_new":     "''",
+			"email_change_token_current": "''",
+			"email_change":               "''",
+			"phone_change":               "''",
+			"phone_change_token":         "''",
+			"reauthentication_token":     "''",
+		},
 		JSON:       "raw_user_meta_data",
 		Timestamps: []string{"created_at", "updated_at"},
 	},

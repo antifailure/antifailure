@@ -268,6 +268,7 @@ func init() {
 	register(dateShiftTransform{})
 	register(numericNoiseTransform{})
 	register(nullifyTransform{})
+	register(emptyStringTransform{})
 	register(emptyJSONTransform{})
 	register(hashHexTransform{})
 	register(freeTextTransform{})
@@ -909,6 +910,33 @@ func (nullifyTransform) PreservesUniqueness() bool { return false }
 
 func (nullifyTransform) Apply(_ *Key, _ Column, _ *string) (*string, error) {
 	return nil, nil
+}
+
+// emptyStringTransform writes an empty string, and keeps a null as null.
+//
+// A null stays null like every other transform, and a column that held one was
+// already unreadable to the application in production. GoTrue
+// scans auth.users.email_change, phone_change and six token columns into a Go
+// string, so a null in any of them makes every lookup of that user fail with
+// "Database error finding user" and the hosted user list answer 500 (fifth
+// Posthouse proof). Supabase writes ” there for a user with nothing pending,
+// so ” is the honest value for a copy, where nullify was the defect and a hash
+// keeps a token-shaped value that was never needed.
+type emptyStringTransform struct{}
+
+func (emptyStringTransform) Name() string { return "empty_string" }
+
+func (emptyStringTransform) Describe() string {
+	return "Sets the column to an empty string. For a string column an application reads as never null, where nullify would break the reader and a hash would keep a value that is not needed."
+}
+
+func (emptyStringTransform) PreservesUniqueness() bool { return false }
+
+func (emptyStringTransform) Apply(_ *Key, _ Column, in *string) (*string, error) {
+	if nullOK(in) {
+		return nil, nil
+	}
+	return str(""), nil
 }
 
 // emptyJSONTransform empties a JSON column without removing it.

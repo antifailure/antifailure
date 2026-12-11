@@ -96,6 +96,11 @@ type Table struct {
 	// confirmation timestamps and the metadata defaults that a framework
 	// would otherwise set itself.
 	Fixed map[string]string
+	// IfPresent are Fixed columns written only when the table has them. A
+	// schema older than the column, or a fork that dropped it, would fail the
+	// whole insert on a name it does not know, and the column's absence means
+	// nothing reads it.
+	IfPresent map[string]string
 	// Attributes maps a persona attribute name to a column. An attribute
 	// with no mapping goes to JSON when the scheme has a JSON column, and is
 	// reported as unsupported when it does not, rather than dropped.
@@ -300,6 +305,14 @@ func (a *SQLAdapter) insert(ctx context.Context, p schema.Persona, hash string) 
 		cols = append(cols, pgx.Identifier{col}.Sanitize())
 		vals = append(vals, t.Fixed[col])
 	}
+	present, err := a.presentFixed(ctx, t)
+	if err != nil {
+		return "", err
+	}
+	for _, col := range sortedKeys(present) {
+		cols = append(cols, pgx.Identifier{col}.Sanitize())
+		vals = append(vals, present[col])
+	}
 	for _, col := range t.Timestamps {
 		cols = append(cols, pgx.Identifier{col}.Sanitize())
 		vals = append(vals, "now()")
@@ -349,6 +362,13 @@ func (a *SQLAdapter) update(ctx context.Context, id string, p schema.Persona, ha
 	}
 	for _, col := range sortedKeys(t.Fixed) {
 		sets = append(sets, fmt.Sprintf("%s = %s", pgx.Identifier{col}.Sanitize(), t.Fixed[col]))
+	}
+	present, err := a.presentFixed(ctx, t)
+	if err != nil {
+		return err
+	}
+	for _, col := range sortedKeys(present) {
+		sets = append(sets, fmt.Sprintf("%s = %s", pgx.Identifier{col}.Sanitize(), present[col]))
 	}
 	for _, col := range t.Timestamps {
 		if strings.Contains(col, "updated") {
@@ -536,6 +556,35 @@ func (a *SQLAdapter) TruncateSessions(ctx context.Context) ([]string, error) {
 		emptied = append(emptied, name)
 	}
 	return emptied, nil
+}
+
+// presentFixed is the IfPresent columns the table actually has.
+func (a *SQLAdapter) presentFixed(ctx context.Context, t Table) (map[string]string, error) {
+	if len(t.IfPresent) == 0 {
+		return nil, nil
+	}
+	schemaName := t.Schema
+	if schemaName == "" {
+		schemaName = "public"
+	}
+	rows, err := a.conn.Query(ctx,
+		`SELECT column_name FROM information_schema.columns WHERE table_schema = $1 AND table_name = $2`,
+		schemaName, t.Name)
+	if err != nil {
+		return nil, fmt.Errorf("reading the columns of %s: %w", t.Name, err)
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, fmt.Errorf("reading the columns of %s: %w", t.Name, err)
+		}
+		if v, ok := t.IfPresent[name]; ok {
+			out[name] = v
+		}
+	}
+	return out, rows.Err()
 }
 
 // tableExists reports whether a table is in the database.

@@ -658,7 +658,7 @@ func checkFeasible(a Assignment) Assignment {
 		a.Problem = "there is no transform called " + a.Transform
 		return a
 	}
-	if a.Column.Unique && !t.PreservesUniqueness() {
+	if uniqueBlocks(a.Column, a.Transform, t) {
 		a.Problem = fmt.Sprintf(
 			"%s does not preserve uniqueness and this column has a unique constraint, "+
 				"so the update would fail partway through and leave the table half masked",
@@ -962,9 +962,9 @@ func adaptToShape(a Assignment, cc ColumnInfo, fromBuiltin bool) Assignment {
 
 	// d. Uniqueness: if the column is unique and the transform does not
 	// preserve uniqueness.
-	if a.Transform != "" && a.Column.Unique {
+	if a.Transform != "" && (a.Column.Unique || a.Column.UniquePartial) {
 		t, ok := Lookup(a.Transform)
-		if ok && !t.PreservesUniqueness() {
+		if ok && uniqueBlocks(a.Column, a.Transform, t) {
 			// For matched built-in columns on text-like types (looksSensitive
 			// and not JSON), first try hash_hex which preserves uniqueness.
 			// Only when no transform fits (non-text types like inet) set Problem.
@@ -1204,4 +1204,21 @@ func typeMismatch(a Assignment) string {
 	}
 	return fmt.Sprintf("%s writes text and this column is %s, which cannot hold it, so the run would fail partway through; use %s",
 		a.Transform, typ, use)
+}
+
+// uniqueBlocks reports whether a unique index forbids the transform on a column:
+// the transform maps distinct values to one, and an index covers the column.
+//
+// A partial index counts too, with one exception. empty_string collides on
+// purpose, and the partial indexes it is meant for (GoTrue's token columns) are
+// written to leave the empty string out, which is the only reason they can be
+// unique at all while most rows hold nothing.
+func uniqueBlocks(c ColumnInfo, transform string, t Transform) bool {
+	if t.PreservesUniqueness() {
+		return false
+	}
+	if c.Unique {
+		return true
+	}
+	return c.UniquePartial && transform != "empty_string"
 }

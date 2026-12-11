@@ -1733,7 +1733,7 @@ func (f *orchestratorFactory) messages(ctx context.Context, limit int) ([]local.
 	if err != nil {
 		return nil, err
 	}
-	return o.Messages(ctx, limit)
+	return o.PersonaMail(ctx, limit)
 }
 
 // waitForMessage blocks for at most timeout and reports not finding one as an

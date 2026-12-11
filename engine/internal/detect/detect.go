@@ -398,6 +398,7 @@ func DefaultAnalyzers() []Analyzer {
 		&ThirdPartyAnalyzer{},
 		&AuthAnalyzer{},
 		&SignInAnalyzer{},
+		&EmailCodeAnalyzer{},
 		&ScheduleAnalyzer{},
 		&InfraAnalyzer{},
 	}

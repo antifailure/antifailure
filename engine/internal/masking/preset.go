@@ -1,5 +1,10 @@
 package masking
 
+// goTrueStringWhy is the reason for the eight auth.users columns GoTrue reads
+// into a Go string. A null in any of them breaks every lookup of the user, and a
+// token or a pending change that was real must not survive, so each is empty.
+const goTrueStringWhy = "A pending change or a token, which must not survive into a copy. Empty rather than null, because GoTrue reads it as a string and a null makes every lookup of the user fail."
+
 // SupabaseRules returns the built in rules for Supabase's own schemas.
 //
 // These rules mask personal data while keeping the columns that sign in and
@@ -16,14 +21,14 @@ func SupabaseRules() []Rule {
 		{Table: "auth.users", Column: "encrypted_password", Transform: "nullify", Why: "A password hash must not survive into a copy."},
 		{Table: "auth.users", Column: "raw_user_meta_data", Transform: "empty_json", Why: "The profile a user typed."},
 		{Table: "auth.users", Column: "raw_app_meta_data", Transform: "preserve", Why: "The providers GoTrue reads to sign someone in."},
-		{Table: "auth.users", Column: "confirmation_token", Transform: "hash_hex", Why: "Grants access if it escapes."},
-		{Table: "auth.users", Column: "recovery_token", Transform: "hash_hex", Why: "Grants access if it escapes."},
-		{Table: "auth.users", Column: "email_change_token_new", Transform: "hash_hex", Why: "Grants access if it escapes."},
-		{Table: "auth.users", Column: "email_change_token_current", Transform: "hash_hex", Why: "Grants access if it escapes."},
-		{Table: "auth.users", Column: "phone_change_token", Transform: "hash_hex", Why: "Grants access if it escapes."},
-		{Table: "auth.users", Column: "reauthentication_token", Transform: "hash_hex", Why: "Grants access if it escapes."},
-		{Table: "auth.users", Column: "email_change", Transform: "nullify", Why: "A pending email change must not survive into a copy."},
-		{Table: "auth.users", Column: "phone_change", Transform: "nullify", Why: "A pending phone change must not survive into a copy."},
+		{Table: "auth.users", Column: "confirmation_token", Transform: "empty_string", Why: goTrueStringWhy},
+		{Table: "auth.users", Column: "recovery_token", Transform: "empty_string", Why: goTrueStringWhy},
+		{Table: "auth.users", Column: "email_change_token_new", Transform: "empty_string", Why: goTrueStringWhy},
+		{Table: "auth.users", Column: "email_change_token_current", Transform: "empty_string", Why: goTrueStringWhy},
+		{Table: "auth.users", Column: "phone_change_token", Transform: "empty_string", Why: goTrueStringWhy},
+		{Table: "auth.users", Column: "reauthentication_token", Transform: "empty_string", Why: goTrueStringWhy},
+		{Table: "auth.users", Column: "email_change", Transform: "empty_string", Why: goTrueStringWhy},
+		{Table: "auth.users", Column: "phone_change", Transform: "empty_string", Why: goTrueStringWhy},
 
 		// auth.identities
 		{Table: "auth.identities", Column: "identity_data", Transform: "empty_json", Why: "The profile a user typed."},

@@ -1102,6 +1102,13 @@ func defaultPersonas(findings []Finding) []schema.Persona {
 		rendersPages(findings) {
 		login = schema.LoginPassword
 	}
+	// An application that signs in only by a mailed code has no password form,
+	// so a password persona there waits for a field that does not exist. The
+	// code is read from the environment's inbox, which is how the runner
+	// finishes it.
+	if len(OfKind(findings, KindEmailCodeSignIn)) > 0 && len(OfKind(findings, KindPasswordSignIn)) == 0 {
+		login = schema.LoginEmailCode
+	}
 	return []schema.Persona{
 		{Name: "owner", Email: "owner@example.test", Role: "admin", Login: login},
 		{Name: "member", Email: "member@example.test", Role: "member", Login: login},
