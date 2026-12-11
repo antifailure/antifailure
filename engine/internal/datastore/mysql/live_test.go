@@ -186,25 +186,19 @@ func seedShop(t *testing.T, db *sql.DB, accounts int) {
 		// Enough rows that the accounts table, whose key is remapped, spans
 		// more than one of masking's twenty thousand row chunks.
 		//
-		// The keys are derived from the row number and not from UUID(): random
-		// keys remapped by a fixed key made the masked column look like a card
-		// number to the verifier in about one run in fifty (a run of digits
-		// across the hyphens that passes the Luhn check), which failed this
-		// test on a commit that did not touch it. With these keys none of the
-		// 25000 remapped values, nor the originals, is card shaped, and the
-		// run is the same every time.
+		// The keys are random on purpose (UUID()), so every run remaps different
+		// values. A fixed seed hid a verifier defect: about one run in fifty
+		// produced a remapped key the payment-card detector read as a card.
+		// Random keys are what let this test find a defect of that shape.
 		`SET SESSION cte_max_recursion_depth = 100000`,
 		fmt.Sprintf(`INSERT INTO accounts (id, email, first_name, last_name, city, avatar, profile,
 			status, legacy_on, seen_at)
-			WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < %d),
-			h (i, x) AS (SELECT i, MD5(CONCAT('shop-', i)) FROM n)
-			SELECT CONCAT(SUBSTR(x, 1, 8), '-', SUBSTR(x, 9, 4), '-4', SUBSTR(x, 14, 3), '-8',
-					SUBSTR(x, 18, 3), '-', SUBSTR(x, 21, 12)),
-				CONCAT('person', i, '@acme-customers.com'), 'Ana', CONCAT('Real', i),
+			WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < %d)
+			SELECT UUID(), CONCAT('person', i, '@acme-customers.com'), 'Ana', CONCAT('Real', i),
 				'Zürich', UNHEX('FF00FE01C3'), JSON_OBJECT('theme', 'dark', 'n', i),
 				IF(i %% 7 = 0, 'closed', 'active'), '0000-00-00',
 				'2024-03-10 01:30:00.125'
-			FROM h`, accounts),
+			FROM n`, accounts),
 		`INSERT INTO payments (account_id, amount_cents)
 			SELECT id, 1999 FROM accounts ORDER BY email LIMIT 500`,
 	)
