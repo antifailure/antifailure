@@ -40,15 +40,16 @@ func TestPlan_ReferencedColumnsAreFoundAtPlanTimeAllAtOnce(t *testing.T) {
 	tables, err := masking.ReadCatalog(context.Background(), conn)
 	require.NoError(t, err)
 
+	// A default that recognised the column as personal data (email) or that
+	// would empty unrecognised text (handle) is never turned into a keep: it is
+	// refused, for every such column at once, with the constraints named.
 	byCol := assignmentsFor(t, tables, nil)
-	for _, c := range []string{"people.email", "people.handle"} {
+	for c, fk := range map[string]string{"people.email": "orders_person_email_fkey", "people.handle": "logins_handle_fk"} {
 		a := byCol[c]
-		require.Equal(t, masking.PreserveTransform, a.Transform, c)
-		require.Empty(t, a.Problem, c)
-		require.Contains(t, a.Why, "ON UPDATE CASCADE", c)
+		require.NotEqual(t, masking.PreserveTransform, a.Transform, c)
+		require.Contains(t, a.Problem, fk, c)
+		require.Contains(t, a.Problem, "never kept for you", c)
 	}
-	require.Contains(t, byCol["people.email"].Why, "orders_person_email_fkey")
-	require.Contains(t, byCol["people.handle"].Why, "logins_handle_fk")
 
 	byCol = assignmentsFor(t, tables, []masking.Rule{
 		{Table: "people", Column: "email", Transform: "email", Why: "decided"},
@@ -71,6 +72,18 @@ func TestPlan_ReferencedColumnsAreFoundAtPlanTimeAllAtOnce(t *testing.T) {
 	joined := masking.DescribeProblems(plan.Problems)
 	require.Contains(t, joined, "people.email")
 	require.Contains(t, joined, "people.handle")
+}
+
+func assignmentsCarried(t *testing.T, tables []masking.Table, rules []masking.Rule, carried []string) map[string]masking.Assignment {
+	t.Helper()
+	rs, err := masking.NewRuleSet(rules)
+	require.NoError(t, err)
+	rs = rs.WithCarriedTables(carried)
+	out := map[string]masking.Assignment{}
+	for _, a := range rs.Assign(tables) {
+		out[a.Table.Name+"."+a.Column.Name] = a
+	}
+	return out
 }
 
 func assignmentsList(t *testing.T, tables []masking.Table, rules []masking.Rule) []masking.Assignment {
@@ -147,12 +160,14 @@ func TestPlan_ATableWhoseTriggersCannotBeSwitchedOffIsSaidAtPlanTime(t *testing.
 	require.False(t, audit.TriggersControllable)
 	require.False(t, audit.ReplicaAllowed)
 
-	// Default decision: kept, with the owner and the way out in the reason.
+	// A default decision is refused too, not turned into a keep: the column
+	// would ship unmasked and out of every list.
 	byCol := assignmentsFor(t, tables, nil)
 	a := byCol["audit.who"]
-	require.Equal(t, masking.PreserveTransform, a.Transform)
-	require.Contains(t, a.Why, "af_plan_owner")
-	require.Contains(t, a.Why, "audit_guard")
+	require.NotEqual(t, masking.PreserveTransform, a.Transform)
+	require.False(t, a.Matched && a.Transform == masking.PreserveTransform)
+	require.Contains(t, a.Problem, "af_plan_owner")
+	require.Contains(t, a.Problem, "audit_guard")
 
 	// A rule somebody wrote is refused up front, naming the way out.
 	byCol = assignmentsFor(t, tables, []masking.Rule{{Table: "audit", Column: "who", Transform: "email", Why: "decided"}})
@@ -202,13 +217,16 @@ func TestSupabase_PlatformTablesTheGoldenDoesNotCopyAreLeftAlone(t *testing.T) {
 		{Schema: "auth", Name: "users", Columns: []masking.ColumnInfo{text("email")}},
 		{Schema: "auth", Name: "identities", Columns: []masking.ColumnInfo{text("provider")}},
 		{Schema: "auth", Name: "sessions", Columns: []masking.ColumnInfo{text("user_agent")}},
+		{Schema: "auth", Name: "refresh_tokens", Columns: []masking.ColumnInfo{text("token")}},
 		{Schema: "storage", Name: "buckets", Columns: []masking.ColumnInfo{{Name: "allowed_mime_types", Type: "ARRAY", SQLType: "text[]", Nullable: true}}},
 		{Schema: "storage", Name: "objects", Columns: []masking.ColumnInfo{text("name"), text("owner_id")}},
 		{Schema: "realtime", Name: "subscription", Columns: []masking.ColumnInfo{text("claims_role")}},
 		{Schema: "net", Name: "http_request_queue", Columns: []masking.ColumnInfo{text("headers")}},
 		{Schema: "public", Name: "profiles", Columns: []masking.ColumnInfo{text("email")}},
 	}
-	byCol := assignmentsFor(t, tables, nil)
+	carried := []string{"auth.users", "auth.identities"}
+	byCol := assignmentsCarried(t, tables, nil, carried)
+	require.Equal(t, masking.PreserveTransform, byCol["refresh_tokens.token"].Transform)
 	for _, c := range []string{"sessions.user_agent", "buckets.allowed_mime_types", "objects.name", "objects.owner_id", "subscription.claims_role"} {
 		a := byCol[c]
 		require.Equal(t, masking.PreserveTransform, a.Transform, c)
@@ -220,10 +238,56 @@ func TestSupabase_PlatformTablesTheGoldenDoesNotCopyAreLeftAlone(t *testing.T) {
 	require.Equal(t, "email", byCol["profiles.email"].Transform)
 
 	// A rule somebody wrote for one of them still applies.
-	byCol = assignmentsFor(t, tables, []masking.Rule{{Table: "storage.objects", Column: "name", Transform: "free_text", Why: "decided"}})
+	byCol = assignmentsCarried(t, tables, []masking.Rule{{Table: "storage.objects", Column: "name", Transform: "free_text", Why: "decided"}}, carried)
 	require.Equal(t, "free_text", byCol["objects.name"].Transform)
 
 	// Not a Supabase catalog: no special treatment.
 	other := []masking.Table{{Schema: "storage", Name: "objects", Columns: []masking.ColumnInfo{text("name")}}}
-	require.NotEqual(t, masking.PreserveTransform, assignmentsFor(t, other, nil)["objects.name"].Transform)
+	require.NotEqual(t, masking.PreserveTransform, assignmentsCarried(t, other, nil, carried)["objects.name"].Transform)
+
+	// A table the provider says it copied is not left alone, whatever its name.
+	byCol = assignmentsCarried(t, tables, nil, []string{"auth.users", "auth.identities", "storage.objects"})
+	require.NotEqual(t, masking.PreserveTransform, byCol["objects.owner_id"].Transform, "a copied table keeps its rules")
+	require.NotContains(t, byCol["objects.name"].Why, "does not copy production's rows")
+
+	// Nobody said which tables the copy brought rows into: nothing is assumed
+	// from the names, so auth.refresh_tokens' token is masked as the preset says
+	// and storage.objects' columns are not skipped.
+	byCol = assignmentsFor(t, tables, nil)
+	require.Equal(t, "hash_hex", byCol["refresh_tokens.token"].Transform, "a token in a table nobody said was empty is masked")
+	require.NotEqual(t, masking.PreserveTransform, byCol["objects.owner_id"].Transform)
+	require.Empty(t, func() *masking.RuleSet { rs, _ := masking.NewRuleSet(nil); return rs }().LeftAloneTables(tables), "no list, nothing left alone")
+
+}
+
+// The plan read the source as a role that holds no privilege on Supabase's net
+// and supabase_functions tables, and information_schema shows a role only the
+// tables it has a privilege on, so the plan and the run (reading the branch as
+// its owner) disagreed about which columns existed. The catalog is read from
+// pg_catalog, which shows every table.
+func TestCatalog_ShowsATableTheRoleHasNoPrivilegeOn(t *testing.T) {
+	conn, done := openLiveDatabase(t, `
+CREATE ROLE af_blind NOLOGIN;
+CREATE TABLE hidden_things (id integer PRIMARY KEY, secret text);
+GRANT USAGE ON SCHEMA public TO af_blind;`)
+	defer done()
+	ctx := context.Background()
+	defer func() {
+		_, _ = conn.Exec(ctx, "RESET ROLE")
+		_, _ = conn.Exec(ctx, "DROP OWNED BY af_blind")
+		_, _ = conn.Exec(ctx, "DROP ROLE IF EXISTS af_blind")
+	}()
+	_, err := conn.Exec(ctx, "SET ROLE af_blind")
+	require.NoError(t, err)
+	tables, err := masking.ReadCatalog(ctx, conn)
+	require.NoError(t, err)
+	var found []string
+	for _, tb := range tables {
+		if tb.Name == "hidden_things" {
+			for _, c := range tb.Columns {
+				found = append(found, c.Name+":"+c.Type)
+			}
+		}
+	}
+	require.Equal(t, []string{"id:integer", "secret:text"}, found)
 }

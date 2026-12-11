@@ -77,6 +77,12 @@ var managedSchemas = []string{
 // login as a real customer.
 var carriedPlatformTables = []string{"auth.users", "auth.identities"}
 
+// CarriedPlatformTables names the platform tables whose rows a golden made by
+// this provider holds, as schema.table. It is what the masking plan is told
+// about which platform tables hold none of production's rows: a fact about the
+// copy, stated here where the copy is made, never guessed from a name.
+func CarriedPlatformTables() []string { return append([]string(nil), carriedPlatformTables...) }
+
 // archiveKindsTheTargetAlreadyHas are table of contents entry kinds that must
 // not be replayed into a Supabase branch.
 //

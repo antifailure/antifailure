@@ -129,7 +129,7 @@ func TestOnlyTheNamedMigrationLedgersAreKept(t *testing.T) {
 	}
 	var data = [][2]string{
 		{"net", "http_request_queue"}, {"net", "_http_response"}, {"supabase_functions", "hooks"},
-		{"supabase_migrations", "something_else"}, {"supabase_functions", "migrations_archive"},
+		{"supabase_migrations", "something_else"}, {"auth", "sessions"}, {"storage", "objects"}, {"realtime", "messages"}, {"supabase_functions", "migrations_archive"},
 	}
 	var tables = supabaseShape()
 	for _, l := range append(append([][2]string{}, ledgers...), data...) {
@@ -138,13 +138,7 @@ func TestOnlyTheNamedMigrationLedgersAreKept(t *testing.T) {
 	for _, l := range ledgers {
 		a := assignIn(t, nil, nil, tables, l[0], l[1], "payload")
 		require.Equal(t, masking.PreserveTransform, a.Transform, l[0]+"."+l[1])
-		if l[0] == "supabase_migrations" || l[0] == "supabase_functions" {
-			require.Contains(t, a.Why, "migration ledger")
-		} else {
-			// auth, storage and realtime hold no production rows at all, so the
-			// whole schema is left alone and says that instead.
-			require.Contains(t, a.Why, "does not copy production's rows")
-		}
+		require.Contains(t, a.Why, "migration ledger")
 	}
 	for _, d := range data {
 		a := assignIn(t, nil, nil, tables, d[0], d[1], "payload")

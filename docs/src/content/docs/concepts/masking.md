@@ -433,15 +433,18 @@ the catalog, for every column at once, when you run `af mask plan` or `af mask
 init`:
 
 - **A column other tables' foreign keys point at.** Rewriting it needs `ON UPDATE
-  CASCADE`, so a column a default would rewrite is kept as it is, with the
-  constraint named. A rule you wrote for it is refused, with every constraint
-  listed and both ways out: keep the column, or make each constraint cascade on
-  the source.
+  CASCADE`. A column something recognised as personal data or a secret, or text
+  nothing recognised that the default would empty, is refused with every
+  constraint listed and the ways out: make each constraint cascade on the
+  source, exclude the rows, or write a `preserve` rule of your own. Nothing
+  recognised is ever kept for you, because that would ship it unmasked and out
+  of every list. A surrogate key (an integer or uuid nothing recognised) is
+  left as it is and listed as copied unchanged.
 - **A table whose triggers cannot be switched off.** The run disables a table's
   UPDATE triggers for the chunk it writes, which needs the table's owner or a
   role that can act as it, or failing that `session_replication_role`. A column
-  a default would rewrite on such a table is kept, with the owner and the
-  triggers named; a rule you wrote is refused with the ways out that exist.
+  that would be rewritten on such a table is refused with the owner and the
+  triggers named and the ways out that exist, by the same rule.
 - **A list of text.** It gets what a text column gets: each element is replaced
   (`each:free_text`, or `each:email`, `each:url` and the others when its name
   says what it holds). It is no longer copied because a list "cannot be emptied
@@ -452,9 +455,13 @@ init`:
   unique.
 
 On a Supabase project the tables of the `auth` (except `users` and `identities`),
-`storage` and `realtime` schemas are left alone, with the reason: the golden does
-not copy production's rows into them, so there is nothing of production's to
-mask, and their triggers belong to roles nobody can act as.
+`storage` and `realtime` schemas are left alone, with the reason, when the
+provider that made the copy says it brought none of production's rows into them
+(a Supabase golden carries the rows of `auth.users` and `auth.identities` only).
+That is told by the provider and never guessed from a name: with nobody saying
+so, every preset rule and default applies to them. The run also checks, before
+it writes anything, that each such table is empty on the candidate, and stops,
+naming the table, if one holds rows.
 
 ## Triggers, foreign keys and speed
 

@@ -19,6 +19,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/antifailure/antifailure/engine/internal/db/pgcopy"
+	supabasedb "github.com/antifailure/antifailure/engine/internal/db/supabase"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/events"
 	"github.com/antifailure/antifailure/engine/internal/golden"
@@ -29,6 +30,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/verify"
 	"github.com/antifailure/antifailure/engine/pkg/extension"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
+	"github.com/antifailure/antifailure/engine/pkg/schema"
 	"github.com/antifailure/antifailure/engine/pkg/secret"
 )
 
@@ -135,7 +137,18 @@ func (o *Orchestrator) rules() (*masking.RuleSet, string, error) {
 	if err != nil {
 		return nil, "", aferrors.Wrap(err, aferrors.AFMSK010, "detail", err.Error())
 	}
-	return rs, rulesHash(declared), nil
+	return o.withProviderFacts(rs), rulesHash(declared), nil
+}
+
+// withProviderFacts tells a rule set what the database provider says about the
+// copy it makes. Only Supabase says anything: its goldens carry the rows of
+// auth.users and auth.identities and no other platform table's. With any other
+// provider nothing is assumed and every rule applies to every table.
+func (o *Orchestrator) withProviderFacts(rs *masking.RuleSet) *masking.RuleSet {
+	if m := o.opts.Manifest; m != nil && m.Database != nil && m.Database.Provider == schema.DBSupabase {
+		return rs.WithCarriedTables(supabasedb.CarriedPlatformTables())
+	}
+	return rs
 }
 
 // rulesHash identifies a rule set, so a golden records what it was masked with
@@ -773,6 +786,14 @@ func (o *Orchestrator) maskDatabase(
 		events.F("tables", len(plan.Tables)), events.F("columns", columns),
 		events.F("unclassified", len(plan.Unclassified)), events.F("percent", 0))
 
+	// A table left alone for holding none of production's rows has to be empty
+	// on the candidate, or the claim is false and its columns would ship.
+	// Checked before anything is written, and fail closed: a table that cannot
+	// be read is not known to be empty.
+	if err := leftAloneTablesAreEmpty(ctx, conn, rules.LeftAloneTables(tables)); err != nil {
+		return 0, 0, err
+	}
+
 	if len(plan.Unclassified) > 0 {
 		// Reported, not refused. Refusing would make the first run of a real
 		// schema impossible; saying nothing would let the columns ship.
@@ -1060,6 +1081,7 @@ func (o *Orchestrator) MaskDraft(ctx context.Context) (*DraftResult, error) {
 	if err != nil {
 		return nil, aferrors.Wrap(err, aferrors.AFMSK010, "detail", err.Error())
 	}
+	rules = o.withProviderFacts(rules)
 	conn, closeConn, source, err := o.connectForPlan(ctx)
 	if err != nil {
 		return nil, err
@@ -1562,4 +1584,25 @@ func (o *Orchestrator) VerifyGolden(ctx context.Context, version string) (verify
 		Now:     func() time.Time { return o.opts.Clock.Now() },
 		Unruled: unruled,
 	})
+}
+
+// leftAloneTablesAreEmpty refuses a run when a table the rules leave alone, on
+// the claim that the copy brought none of production's rows into it, holds any.
+func leftAloneTablesAreEmpty(ctx context.Context, conn *pgx.Conn, tables []masking.Table) error {
+	for _, t := range tables {
+		var has bool
+		q := "SELECT EXISTS (SELECT 1 FROM " + pgx.Identifier{t.Schema, t.Name}.Sanitize() + ")"
+		if err := conn.QueryRow(ctx, q).Scan(&has); err != nil {
+			return aferrors.Coded(aferrors.AFMSK010, "detail", fmt.Sprintf(
+				"%s is left alone because the copy brings none of production's rows into it, and it could not be "+
+					"read to confirm that, so nothing was written", t))
+		}
+		if has {
+			return aferrors.Coded(aferrors.AFMSK010, "detail", fmt.Sprintf(
+				"%s is left alone because the copy brings none of production's rows into it, and it holds rows, "+
+					"so its columns would ship unmasked; nothing was written. Give its columns rules of your own "+
+					"or find out how the rows got there", t))
+		}
+	}
+	return nil
 }

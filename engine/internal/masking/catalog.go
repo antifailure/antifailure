@@ -211,16 +211,30 @@ func ReadCatalog(ctx context.Context, conn *pgx.Conn) ([]Table, error) {
 	// relispartition is the only reliable way to tell. A name convention is
 	// not: a partition may be called anything.
 	const query = `
-SELECT c.table_schema, c.table_name, c.column_name, c.data_type,
+-- Read from pg_catalog and not from information_schema, which shows a role only
+-- the tables it has a privilege on. The plan reads the source as a role that
+-- does not own Supabase's net and supabase_functions tables, the run reads the
+-- branch as one that does, and the two disagreed about which columns existed
+-- (fifth Posthouse proof). data_type reproduces information_schema's own
+-- expression, so every classification below it is unchanged.
+SELECT ns.nspname, cl.relname, att.attname,
+       CASE WHEN ty.typtype = 'd' THEN
+              CASE WHEN bt.typelem <> 0 AND bt.typlen = -1 THEN 'ARRAY'
+                   WHEN nbt.nspname = 'pg_catalog' THEN format_type(ty.typbasetype, NULL)
+                   ELSE 'USER-DEFINED' END
+            ELSE
+              CASE WHEN ty.typelem <> 0 AND ty.typlen = -1 THEN 'ARRAY'
+                   WHEN nty.nspname = 'pg_catalog' THEN format_type(att.atttypid, NULL)
+                   ELSE 'USER-DEFINED' END
+       END AS data_type,
        format_type(att.atttypid, att.atttypmod) AS sql_type,
        format_type(att.atttypid, NULL) AS bare_type,
-       c.is_nullable = 'YES' AS nullable,
-       c.is_generated <> 'NEVER' OR c.identity_generation IS NOT NULL AS generated,
-       c.ordinal_position,
+       NOT att.attnotnull AS nullable,
+       att.attgenerated <> '' OR att.attidentity <> '' AS generated,
+       att.attnum,
        -- An enum, or an array of one: a fixed list of names, not free text.
-       COALESCE((SELECT t.typtype = 'e' OR (t.typtype = 'b' AND t.typelem <> 0 AND
-                  EXISTS (SELECT 1 FROM pg_type e WHERE e.oid = t.typelem AND e.typtype = 'e'))
-                 FROM pg_type t WHERE t.oid = att.atttypid), false) AS is_enum,
+       (ty.typtype = 'e' OR (ty.typtype = 'b' AND ty.typelem <> 0 AND
+          EXISTS (SELECT 1 FROM pg_type e WHERE e.oid = ty.typelem AND e.typtype = 'e'))) AS is_enum,
        -- A partitioned parent holds no rows of its own and carries no access
        -- method, and masking addresses one through the parent, so reading
        -- relam off the parent alone would report "" for a tree whose leaves
@@ -239,18 +253,19 @@ SELECT c.table_schema, c.table_name, c.column_name, c.data_type,
            LIMIT 1
          ) END,
          am.amname, '') AS access_method
-FROM information_schema.columns c
-JOIN information_schema.tables t
-  ON t.table_schema = c.table_schema AND t.table_name = c.table_name
-JOIN pg_namespace ns ON ns.nspname = c.table_schema
-JOIN pg_class cl ON cl.relname = c.table_name AND cl.relnamespace = ns.oid
+FROM pg_class cl
+JOIN pg_namespace ns ON ns.oid = cl.relnamespace
+JOIN pg_attribute att ON att.attrelid = cl.oid AND att.attnum > 0 AND NOT att.attisdropped
+JOIN pg_type ty ON ty.oid = att.atttypid
+JOIN pg_namespace nty ON nty.oid = ty.typnamespace
+LEFT JOIN pg_type bt ON bt.oid = ty.typbasetype AND ty.typtype = 'd'
+LEFT JOIN pg_namespace nbt ON nbt.oid = bt.typnamespace
 LEFT JOIN pg_am am ON am.oid = cl.relam
-JOIN pg_attribute att ON att.attrelid = cl.oid AND att.attname = c.column_name
-WHERE t.table_type = 'BASE TABLE'
+WHERE cl.relkind IN ('r', 'p')
   AND NOT cl.relispartition
-  AND c.table_schema NOT IN ('pg_catalog', 'information_schema')
-  AND c.table_schema NOT LIKE 'pg_toast%'
-ORDER BY c.table_schema, c.table_name, c.ordinal_position`
+  AND ns.nspname NOT IN ('pg_catalog', 'information_schema')
+  AND ns.nspname NOT LIKE 'pg_toast%'
+ORDER BY ns.nspname, cl.relname, att.attnum`
 
 	rows, err := conn.Query(ctx, query)
 	if err != nil {

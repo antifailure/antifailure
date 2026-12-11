@@ -147,6 +147,49 @@ type RuleSet struct {
 	rules    []Rule
 	prober   CheckProber
 	probeKey *Key
+	// carried are the tables whose rows the provider that made the copy says it
+	// copied from production, as schema.table. Nil means nobody said, and then
+	// nothing is assumed about which platform tables are empty.
+	carried map[string]bool
+}
+
+// WithCarriedTables says which platform tables' rows the copy brought across.
+//
+// A Supabase golden copies the rows of auth.users and auth.identities and no
+// others; every other table of the auth, storage and realtime schemas holds
+// only what the branch itself made, so there is nothing of production's in it
+// to mask. That is a fact about the copy, told by the provider that made it,
+// and it is never inferred from a table's name: with no list, every rule and
+// default applies to every table. The run also checks the left alone tables are
+// empty before it writes anything.
+func (rs *RuleSet) WithCarriedTables(tables []string) *RuleSet {
+	cp := *rs
+	cp.carried = map[string]bool{}
+	for _, t := range tables {
+		cp.carried[t] = true
+	}
+	return &cp
+}
+
+// leavesAlone reports whether a Supabase platform table is known to hold none of
+// production's rows, from what the provider said it copied.
+func (rs *RuleSet) leavesAlone(t Table) bool {
+	return rs.carried != nil && supabaseUncarried(t) && !rs.carried[t.String()]
+}
+
+// LeftAloneTables names the tables of a catalog this rule set leaves alone for
+// holding none of production's rows, so a run can confirm they are empty.
+func (rs *RuleSet) LeftAloneTables(tables []Table) []Table {
+	if !detectSupabase(tables) {
+		return nil
+	}
+	var out []Table
+	for _, t := range tables {
+		if rs.leavesAlone(t) {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 // NewRuleSet compiles a set of rules.
@@ -430,7 +473,7 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 			// storage.objects and realtime.subscription and then fail on
 			// triggers owned by roles nobody can act as (fifth Posthouse proof).
 			// A rule somebody wrote still applies.
-			leaveAlone := supabase && supabaseUncarried(t)
+			leaveAlone := supabase && rs.leavesAlone(t)
 
 			best := -1
 			for i, r := range rs.rules {
@@ -1306,19 +1349,15 @@ func adaptToReferences(a Assignment) Assignment {
 		names[i] = fmt.Sprintf("%s on %s (%s)", ref.Constraint, ref.Child, strings.Join(ref.ChildColumns, ", "))
 	}
 	list := strings.Join(names, "; ")
-	if a.FromDefault || a.Unmatched {
-		a.Transform, a.Link = PreserveTransform, ""
-		a.Unmatched = false
-		a.Suggest = ""
-		a.Why = "Other tables' foreign keys point at this column without ON UPDATE CASCADE (" + list +
-			"), so the database would refuse to rewrite it and the rows pointing at it would keep the real value. " +
-			"It is a key, kept as it is, and what holds personal data around it is masked by its own rules."
-		a.Matched = true
-		return a
+	if keepableSurrogate(a) {
+		return keepAsListed(a, "Other tables' foreign keys point at this surrogate key without ON UPDATE CASCADE ("+list+
+			"), so the database would refuse to rewrite it and the rows pointing at it would keep the real value. "+
+			"A surrogate key carries no personal data; it is copied unchanged and listed as such.")
 	}
 	a.Problem = fmt.Sprintf("%s is rewritten by %s, and these foreign keys reference it without ON UPDATE CASCADE: %s. "+
-		"The database refuses that update, so the run would stop partway. Either keep the column with a preserve rule, "+
-		"or make each constraint ON UPDATE CASCADE on the source so the rows pointing at it follow the new value",
+		"The database refuses that update, so the run would stop partway. A column something recognised as personal data "+
+		"or a secret is never kept for you. Either make each constraint ON UPDATE CASCADE on the source so the rows pointing "+
+		"at it follow the new value, exclude the rows, or decide the column is safe with a preserve rule of your own",
 		a.Table.Name+"."+a.Column.Name, a.Transform, list)
 	return a
 }
@@ -1356,17 +1395,11 @@ func adaptToTriggers(a Assignment) Assignment {
 	why := fmt.Sprintf("%s has triggers that fire on UPDATE (%s) and belongs to the role %s, which this role cannot act as, "+
 		"so the run cannot switch the triggers off to rewrite it",
 		t.Schema+"."+t.Name, strings.Join(t.UpdateTriggers, ", "), t.Owner)
-	if a.FromDefault || a.Unmatched {
-		a.Transform, a.Link = PreserveTransform, ""
-		a.Unmatched = false
-		a.Suggest = ""
-		a.Why = why + ", so the column is kept as it is. If it holds personal data, run masking as a role that can act as " +
-			t.Owner + " or exclude the table's rows from the copy."
-		a.Matched = true
-		return a
+	if keepableSurrogate(a) {
+		return keepAsListed(a, why+". It is a surrogate key and carries no personal data, so it is copied unchanged and listed as such.")
 	}
-	a.Problem = why + ". Either keep the column with a preserve rule, run masking as a role that is a member of " +
-		t.Owner + ", or exclude the table's rows from the copy; on a hosted platform's own tables only the first and last are possible"
+	a.Problem = why + ". A column something recognised as personal data or a secret is never kept for you. Either run masking as a " +
+		"role that is a member of " + t.Owner + ", exclude the table's rows from the copy, or decide the column is safe with a preserve rule of your own"
 	return a
 }
 
@@ -1403,4 +1436,31 @@ func unrecognisedDefault(a *Assignment, c, cc ColumnInfo) bool {
 		return true
 	}
 	return false
+}
+
+// keepableSurrogate reports whether a rewrite that cannot be carried out may be
+// quietly dropped: only when nothing recognised the column (no rule matched it)
+// and its type is a surrogate key's, which holds no personal data on its own.
+// Anything a rule recognised as personal data or a secret, and any unrecognised
+// text, is refused instead, because keeping it ships it unmasked.
+func keepableSurrogate(a Assignment) bool {
+	if a.Matched {
+		return false
+	}
+	switch strings.ToLower(a.Column.Type) {
+	case "smallint", "integer", "bigint", "smallserial", "serial", "bigserial", "uuid":
+		return true
+	}
+	return false
+}
+
+// keepAsListed leaves a column unrewritten and unmatched, so it still appears in
+// the copied-unchanged list, the verifier's sample and the attestation, with the
+// reason.
+func keepAsListed(a Assignment, why string) Assignment {
+	a.Transform, a.Link, a.Suggest = "", "", ""
+	a.Unmatched = true
+	a.Matched = false
+	a.Why = why
+	return a
 }
