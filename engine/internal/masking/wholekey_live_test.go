@@ -164,7 +164,7 @@ func requireEveryContactMaskedExactlyOnce(t *testing.T, conn *pgx.Conn) {
 
 // ORDERING: the run fails partway through a chunk, and a second run resumes.
 //
-// A trigger refuses the rewrite of one row in the middle of the second chunk.
+// A generated column refuses the rewrite of one row in the middle of the second chunk.
 // That chunk's transaction rolls back with the rows before it, the checkpoint
 // still names the end of the first chunk, and a resumed run has to read the
 // second chunk again from inside the tenant and mask every row exactly once.
@@ -173,15 +173,17 @@ func TestApply_ResumesAfterAFailureInsideAChunk(t *testing.T) {
 	defer done()
 	ctx := context.Background()
 	_, err := conn.Exec(ctx, compositeSchema+`
-CREATE FUNCTION refuse_one_contact() RETURNS trigger LANGUAGE plpgsql AS $$
+/* A stored generated column is recomputed on every UPDATE of the row and is not
+   a trigger, so masking leaves it running. It refuses only once the row's email
+   has been rewritten, so building the schema is not refused. */
+CREATE FUNCTION refuse_one_contact(t integer, n integer, mail text) RETURNS integer LANGUAGE plpgsql IMMUTABLE AS $$
 BEGIN
-  IF current_setting('masking_test.refuse', true) = 'on' AND NEW.tenant_id = 1 AND NEW.id = 5 THEN
+  IF current_setting('masking_test.refuse', true) = 'on' AND t = 1 AND n = 5 AND mail NOT LIKE '%@realcorp%' THEN
     RAISE EXCEPTION 'refused contact 1/5 on purpose';
   END IF;
-  RETURN NEW;
+  RETURN 0;
 END $$;
-CREATE TRIGGER refuse_one_contact BEFORE UPDATE ON tenant_contacts
-  FOR EACH ROW EXECUTE FUNCTION refuse_one_contact();
+ALTER TABLE tenant_contacts ADD COLUMN refusal integer GENERATED ALWAYS AS (refuse_one_contact(tenant_id, id, email)) STORED;
 SET masking_test.refuse = 'on';`)
 	require.NoError(t, err)
 

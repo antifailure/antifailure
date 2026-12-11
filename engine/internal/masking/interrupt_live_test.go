@@ -31,27 +31,29 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/masking"
 )
 
-// stallSchema holds twelve contacts and a trigger that sleeps on the seventh.
+// stallSchema holds twelve contacts and a generated column that sleeps on the seventh.
 // With a chunk of three, rows one to six commit in two chunks and the third chunk
 // stalls on its first row.
 const stallSchema = `
 DROP TABLE IF EXISTS stall_contacts;
-DROP FUNCTION IF EXISTS stall_on_seven();
+DROP FUNCTION IF EXISTS stall_on_seven(integer, text);
 CREATE TABLE stall_contacts (
   id    integer PRIMARY KEY,
   email text NOT NULL
 );
 INSERT INTO stall_contacts (id, email)
   SELECT i, 'person' || i || '@realcorp.com' FROM generate_series(1, 12) i;
-CREATE FUNCTION stall_on_seven() RETURNS trigger LANGUAGE plpgsql AS $$
+/* A stored generated column, recomputed on every UPDATE of the row, is what
+   stalls: masking disables the table's triggers, and this is not one. It sleeps
+   only once the row's email has been rewritten, so building the table does not. */
+CREATE FUNCTION stall_on_seven(n integer, mail text) RETURNS integer LANGUAGE plpgsql IMMUTABLE AS $$
 BEGIN
-  IF NEW.id = 7 THEN
+  IF n = 7 AND mail NOT LIKE '%@realcorp%' THEN
     PERFORM pg_sleep(60);
   END IF;
-  RETURN NEW;
+  RETURN 0;
 END $$;
-CREATE TRIGGER stall BEFORE UPDATE ON stall_contacts
-  FOR EACH ROW EXECUTE FUNCTION stall_on_seven();
+ALTER TABLE stall_contacts ADD COLUMN stall integer GENERATED ALWAYS AS (stall_on_seven(id, email)) STORED;
 `
 
 func stallPlan(t *testing.T, conn *pgx.Conn) masking.Plan {
@@ -185,7 +187,7 @@ func TestApply_AnInterruptedRunSaysSoAndWhetherItResumes(t *testing.T) {
 			"a run whose progress was recorded did not say the next run carries on")
 
 		ctx := context.Background()
-		_, err = base.Exec(ctx, `DROP TRIGGER stall ON stall_contacts`)
+		_, err = base.Exec(ctx, `ALTER TABLE stall_contacts DROP COLUMN stall`)
 		require.NoError(t, err)
 		exec, err := masking.NewExecutor(masking.ExecutorOptions{
 			Key: testKey(t), Clock: clock.New(), Checkpoints: checkpoints,

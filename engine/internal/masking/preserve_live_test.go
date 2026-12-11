@@ -4,8 +4,9 @@ package masking_test
 //
 // A comparison of values before and after cannot see the defect, because the old
 // statement set a preserved column to the value it already held. Two instruments
-// that can see it are used instead. An UPDATE OF trigger fires when a listed
-// column is in a statement's SET list whether or not its value changes, and a
+// that can see it are used instead. A role with no right to update a column makes
+// any statement that names the column fail with 42501, whether or not its value
+// changes (a trigger would do the same, but masking disables triggers), and a
 // row's xmin changes whenever a new version of the row is written, even when
 // every byte of it is the same.
 
@@ -34,19 +35,19 @@ CREATE TABLE preserve_currencies (
   code  text PRIMARY KEY,
   label text NOT NULL
 );
-CREATE TABLE preserve_writes (
-  tbl  text NOT NULL,
-  cols text NOT NULL
-);
-CREATE FUNCTION note_preserved_write() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-  INSERT INTO preserve_writes VALUES (TG_TABLE_NAME, TG_ARGV[0]);
-  RETURN NULL;
+/* The role that owns both tables has no right to update the preserved columns,
+   which no trigger can stand in for and masking cannot switch off: an UPDATE
+   that names one of them fails with 42501. The first table may be written only
+   in email, the second not at all. */
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'af_preserve_owner') THEN
+    CREATE ROLE af_preserve_owner NOLOGIN;
+  END IF;
 END $$;
-CREATE TRIGGER people_preserved AFTER UPDATE OF id, theme ON preserve_people
-  FOR EACH ROW EXECUTE FUNCTION note_preserved_write('id or theme');
-CREATE TRIGGER currencies_written AFTER UPDATE ON preserve_currencies
-  FOR EACH ROW EXECUTE FUNCTION note_preserved_write('any column');
+ALTER TABLE preserve_people OWNER TO af_preserve_owner;
+ALTER TABLE preserve_currencies OWNER TO af_preserve_owner;
+REVOKE UPDATE ON preserve_people, preserve_currencies FROM af_preserve_owner;
+GRANT UPDATE (email) ON preserve_people TO af_preserve_owner;
 INSERT INTO preserve_people (id, email, theme)
   SELECT i, 'person' || i || '@realcorp.com', CASE WHEN i % 2 = 0 THEN 'dark' ELSE 'light' END
   FROM generate_series(1, 25) i;
@@ -100,11 +101,16 @@ func TestApply_NothingIsWrittenForAPreservedColumn(t *testing.T) {
 
 	exec, err := masking.NewExecutor(masking.ExecutorOptions{Key: testKey(t), Clock: clock.New()})
 	require.NoError(t, err)
-	res, err := exec.Apply(ctx, conn, plan)
+	defer func() {
+		_, _ = conn.Exec(ctx, `DROP OWNED BY af_preserve_owner`)
+		_, _ = conn.Exec(ctx, `DROP ROLE IF EXISTS af_preserve_owner`)
+	}()
+	_, err = conn.Exec(ctx, `SET ROLE af_preserve_owner`)
 	require.NoError(t, err)
-
-	require.Zero(t, queryOne(t, conn, `SELECT count(*) FROM preserve_writes`),
-		"an UPDATE named a preserved column, or touched a table whose every column is preserved")
+	res, err := exec.Apply(ctx, conn, plan)
+	_, resetErr := conn.Exec(ctx, `RESET ROLE`)
+	require.NoError(t, resetErr)
+	require.NoError(t, err, "an UPDATE named a preserved column, or touched a table whose every column is preserved (42501)")
 	require.Equal(t, 1, res.Tables, "a table whose every column is preserved was counted as rewritten")
 	require.Equal(t, currenciesBefore, queryText(t, conn, currencies),
 		"a row of the table whose every column is preserved has a new version, so it was written")

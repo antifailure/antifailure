@@ -118,6 +118,11 @@ func TestGoldenIDsFromThisHelperDoNotCollideWithinASecond(t *testing.T) {
 
 func requireDatabase(t *testing.T) (*pgx.Conn, func()) {
 	t.Helper()
+	if os.Getenv("AF_MASKING_TEST_PG") != "" {
+		// A scratch Postgres stands in for the Docker one, so these live tests
+		// run on a machine with no Docker.
+		return openLiveDatabase(t, schema)
+	}
 	return openDatabase(t, schema, func(string, string) {})
 }
 
