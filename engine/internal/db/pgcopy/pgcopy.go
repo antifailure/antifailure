@@ -426,31 +426,11 @@ func copyThroughPipe(ctx context.Context, source, target secrets.Value, opts Cop
 		append(restoreArgs(), "--dbname="+target.Reveal())...)
 	restore.Env = []string{"PGCONNECT_TIMEOUT=30"}
 
-	pipe, err := dump.StdoutPipe()
-	if err != nil {
-		return fmt.Errorf("pgcopy: pipe the dump: %w", err)
-	}
-	restore.Stdin = pipe
-
-	var dumpErr, restoreErr strings.Builder
-	dump.Stderr = &dumpErr
-	restore.Stderr = &restoreErr
-
-	if err := dump.Start(); err != nil {
-		return fmt.Errorf("pgcopy: start pg_dump: %w", err)
-	}
-	if err := restore.Start(); err != nil {
-		_ = dump.Process.Kill()
-		return fmt.Errorf("pgcopy: start pg_restore: %w", err)
-	}
-	if err := dump.Wait(); err != nil {
-		_ = restore.Process.Kill()
-		return transcriptError(ctx, source, "pg_dump", dumpErr.String())
-	}
-	if err := restore.Wait(); err != nil {
-		return transcriptError(ctx, source, "pg_restore", restoreErr.String())
-	}
-	return nil
+	// runPipeline waits for both sides of the pipe and reports whichever
+	// fails first. Waiting for the dump first hangs when pg_restore exits
+	// early, because the parent keeps the read end of the dump's stdout pipe
+	// open and pg_dump blocks in write() forever with nobody reading it.
+	return runPipeline(ctx, source, dump, restore)
 }
 
 // dumpArgs builds pg_dump's flags, which are the same however the copy is
@@ -643,31 +623,11 @@ func CopyTableData(ctx context.Context, source, target secrets.Value, tables []s
 		append(restoreArgs(), "--data-only", "--dbname="+target.Reveal())...)
 	restore.Env = []string{"PGCONNECT_TIMEOUT=30"}
 
-	pipe, err := dump.StdoutPipe()
-	if err != nil {
-		return fmt.Errorf("pgcopy: pipe the dump: %w", err)
-	}
-	restore.Stdin = pipe
-
-	var dumpErr, restoreErr strings.Builder
-	dump.Stderr = &dumpErr
-	restore.Stderr = &restoreErr
-
-	if err := dump.Start(); err != nil {
-		return fmt.Errorf("pgcopy: start pg_dump: %w", err)
-	}
-	if err := restore.Start(); err != nil {
-		_ = dump.Process.Kill()
-		return fmt.Errorf("pgcopy: start pg_restore: %w", err)
-	}
-	if err := dump.Wait(); err != nil {
-		_ = restore.Process.Kill()
-		return transcriptError(ctx, source, "pg_dump", dumpErr.String())
-	}
-	if err := restore.Wait(); err != nil {
-		return transcriptError(ctx, source, "pg_restore", restoreErr.String())
-	}
-	return nil
+	// runPipeline waits for both sides of the pipe and reports whichever
+	// fails first. Waiting for the dump first hangs when pg_restore exits
+	// early, because the parent keeps the read end of the dump's stdout pipe
+	// open and pg_dump blocks in write() forever with nobody reading it.
+	return runPipeline(ctx, source, dump, restore)
 }
 
 // tablesThatExist narrows a list of schema qualified names to the ones the
