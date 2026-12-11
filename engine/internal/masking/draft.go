@@ -31,9 +31,11 @@ import (
 // column is accepted by checkFeasible because nothing is written.
 //
 // An assignment with a Problem (from a matched built in rule that cannot
-// safely run) gets NO rule, so the drafted file never contains an automatic
-// preserve for a recognised column and `af mask plan` on that file still
-// refuses it until the person writes a rule.
+// safely run, or an unmatched constrained column no candidate transform
+// satisfies) gets NO rule, so the drafted file never contains an automatic
+// preserve for such a column and `af mask plan` on that file still refuses
+// it until the person writes a rule. An unmatched constrained column no
+// candidate satisfies is "needs your decision" with no rule.
 //
 // Structural columns, the numbers, times and identifiers, get no rule. Assign
 // never asks about them, so a rule would be noise.
@@ -145,16 +147,6 @@ func unmatchedRule(a Assignment) Rule {
 	cc := canonical(a.Table, c)
 	r := Rule{Table: a.Table.String(), Column: c.Name}
 	const because = "Nothing recognised this column, so it is emptied until somebody says otherwise."
-	// If the assignment was adapted because of a CHECK constraint, the draft
-	// preserves that decision with a clear reason.
-	if a.CheckNote != "" {
-		return Rule{
-			Table:     a.Table.String(),
-			Column:    c.Name,
-			Transform: PreserveTransform,
-			Why:       fmt.Sprintf("Constrained by the CHECK %s, so no built in transform is safe to run on it and it is copied unchanged. Decide whether that is fine.", a.CheckNote),
-		}
-	}
 	// Match Assign's adaptToShape logic for unmatched columns.
 	// Priority: JSON -> uniqueness (for sensitive) -> NOT NULL sensitive -> nullable non-unique -> non-sensitive.
 	switch {

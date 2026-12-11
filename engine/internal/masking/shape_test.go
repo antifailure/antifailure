@@ -407,13 +407,15 @@ func TestBuiltInRulesAlwaysLeaveARunnablePlan(t *testing.T) {
 	// Unmatched columns that should NOT have Problems:
 	// - handle: unmatched, nullable text unique -> hash_hex (fromBuiltin=false) -> OK
 	// - user_uuid: unmatched, uuid unique -> Unmatched, no Problem
-	// - email_shape: unmatched, NOT NULL with check -> preserve with CheckNote, no Problem
 	// - status: unmatched, enumerated check -> preserve, no Problem
 	// - kind: unmatched, enumerated check -> preserve, no Problem
 	// - bio: unmatched, nullable with check -> nullify, no Problem
 	//
-	// Expected Problems: NONE (all matched unique text get hash_hex; unmatched unique inet/uuid copied unchanged)
-	expectedProblemCols := map[string]bool{}
+	// Unmatched columns that SHOULD have Problems (no prober available):
+	// - email_shape: unmatched, NOT NULL with non-enumerating check -> Problem
+	//
+	// Expected Problems: email_shape only
+	expectedProblemCols := map[string]bool{"email_shape": true}
 	require.Len(t, plan.Problems, len(expectedProblemCols))
 	for _, prob := range plan.Problems {
 		require.True(t, expectedProblemCols[prob.Column.Name], "unexpected Problem for %s: %s", prob.Column.Name, prob.Problem)
@@ -426,20 +428,20 @@ func TestBuiltInRulesAlwaysLeaveARunnablePlan(t *testing.T) {
 	assignments2 := rs2.Assign(tables)
 	plan2 := masking.BuildPlan(tables, assignments2, "test")
 
-	// Drafted plan should have the same Problems (none)
+	// Drafted plan should have the same Problems (email_shape)
 	require.Len(t, plan2.Problems, len(expectedProblemCols))
 	for _, prob := range plan2.Problems {
 		require.True(t, expectedProblemCols[prob.Column.Name])
 	}
 
-	// Verify Undecided lists the refused columns (none)
+	// Verify Undecided lists the refused columns (email_shape)
 	undecided := masking.Undecided(assignments)
 	require.Len(t, undecided, len(expectedProblemCols))
 	for _, u := range undecided {
 		require.True(t, expectedProblemCols[u.Column.Name])
 	}
 
-	// Verify no rule is drafted for the refused columns (none)
+	// Verify no rule is drafted for the refused columns (email_shape)
 	for _, r := range rules {
 		require.False(t, expectedProblemCols[r.Column], "drafted file must not contain rule for refused column %s", r.Column)
 	}

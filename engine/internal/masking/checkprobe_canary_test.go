@@ -122,7 +122,6 @@ func assertNoForbiddenInAssignment(t *testing.T, a masking.Assignment, forbidden
 	checkField("Why", a.Why)
 	checkField("Problem", a.Problem)
 	checkField("ProbeFailure", a.ProbeFailure)
-	checkField("CheckNote", a.CheckNote)
 	checkField("Link", a.Link)
 }
 

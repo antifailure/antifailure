@@ -289,11 +289,12 @@ func TestProbe_NoBuiltInOutputSatisfiesTheCheck(t *testing.T) {
 	}
 	require.False(t, found, "DraftRules should not emit a rule for strict_names.name")
 
-	// Undecided should list matched columns with Problems (strict_names.name, clocked.body).
-	// volatile_stamp.note is unmatched (no default rule for "note") so it has no Problem
-	// and is not in Undecided.
+	// Undecided lists the columns with Problems: the two matched columns
+	// (strict_names.name, clocked.body) and volatile_stamp.note, which nothing
+	// recognised and whose volatile check cannot be tested, so it needs a decision
+	// instead of being copied.
 	undecided := masking.Undecided(assignments)
-	require.Len(t, undecided, 2)
+	require.Len(t, undecided, 3)
 	foundStrictNames := false
 	foundClocked := false
 	for _, u := range undecided {
@@ -307,7 +308,7 @@ func TestProbe_NoBuiltInOutputSatisfiesTheCheck(t *testing.T) {
 	require.True(t, foundStrictNames, "strict_names.name should be in Undecided")
 	require.True(t, foundClocked, "clocked.body should be in Undecided")
 
-	// volatile_stamp.note is unmatched with no Problem.
+	// volatile_stamp.note is unmatched with a volatile check -> Problem (check could not be tested).
 	var noteAssign *masking.Assignment
 	for i := range assignments {
 		if assignments[i].Column.Name == "note" && assignments[i].Table.Name == "volatile_stamp" {
@@ -316,9 +317,12 @@ func TestProbe_NoBuiltInOutputSatisfiesTheCheck(t *testing.T) {
 		}
 	}
 	require.NotNil(t, noteAssign, "volatile_stamp.note assignment not found")
-	require.True(t, noteAssign.Unmatched, "note should be unmatched")
-	require.Empty(t, noteAssign.Problem, "unmatched column with volatile check has no Problem")
-	require.NotEmpty(t, noteAssign.CheckNote, "should have CheckNote")
+	require.False(t, noteAssign.Unmatched, "note should not be unmatched (has Problem)")
+	require.NotEmpty(t, noteAssign.Problem, "unmatched column with volatile check now has Problem")
+	require.Contains(t, noteAssign.Problem, "could not be tested")
+	require.Contains(t, noteAssign.Problem, "volatile_note")
+	require.False(t, noteAssign.ChecksProven)
+	require.False(t, noteAssign.ChecksSatisfied)
 }
 
 func TestProbe_MultiColumnCheck(t *testing.T) {
@@ -417,7 +421,7 @@ func TestProbe_VolatileCheckIsRefused(t *testing.T) {
 	require.False(t, bodyAssign.ChecksProven)
 	require.False(t, bodyAssign.ChecksSatisfied)
 
-	// Test volatile_stamp.note (unmatched column with volatile check -> no Problem, CheckNote only)
+	// Test volatile_stamp.note (unmatched column with volatile check -> Problem, not CheckNote)
 	var noteAssign *masking.Assignment
 	for i := range assignments {
 		if assignments[i].Column.Name == "note" && assignments[i].Table.Name == "volatile_stamp" {
@@ -426,9 +430,10 @@ func TestProbe_VolatileCheckIsRefused(t *testing.T) {
 		}
 	}
 	require.NotNil(t, noteAssign, "volatile_stamp.note assignment not found")
-	require.True(t, noteAssign.Unmatched, "note should be unmatched (no default rule for 'note')")
-	require.Empty(t, noteAssign.Problem, "unmatched column with volatile check has no Problem")
-	require.NotEmpty(t, noteAssign.CheckNote, "should have CheckNote naming the constraint")
+	require.False(t, noteAssign.Unmatched, "note should not be unmatched (has Problem)")
+	require.NotEmpty(t, noteAssign.Problem, "unmatched column with volatile check now has Problem")
+	require.Contains(t, noteAssign.Problem, "could not be tested")
+	require.Contains(t, noteAssign.Problem, "volatile_note")
 	require.False(t, noteAssign.ChecksProven)
 	require.False(t, noteAssign.ChecksSatisfied)
 }
@@ -1079,7 +1084,7 @@ INSERT INTO organizations (id, slug) VALUES (1, 'my-org');
 `
 
 // TestProbe_LowercaseSlug verifies that an unmatched column "slug" with a
-// CHECK constraint gets CheckNote and the plan is runnable (copied unchanged).
+// non-enumerating CHECK constraint gets a Problem (no candidate passes).
 func TestProbe_LowercaseSlug(t *testing.T) {
 	ctx := context.Background()
 	conn, done := openLiveDatabase(t, lowercaseSlugDDL)
@@ -1104,17 +1109,28 @@ func TestProbe_LowercaseSlug(t *testing.T) {
 	require.NotNil(t, slugAssign, "organizations.slug assignment not found")
 
 	// The column "slug" is not matched by any default rule (username is matched, not slug).
-	// It is unmatched, NOT NULL, so transform is empty. The CHECK constraint doesn't enumerate,
-	// so it gets CheckNote and is copied unchanged (no transform, no Problem).
-	require.True(t, slugAssign.Unmatched, "column should be unmatched")
-	require.Equal(t, "", slugAssign.Transform, "unmatched NOT NULL column has no transform")
-	require.False(t, slugAssign.ChecksProven, "checks not proven for unmatched column")
-	require.False(t, slugAssign.ChecksSatisfied, "checks not satisfied for unmatched column")
-	require.Empty(t, slugAssign.Problem, "should have no problem")
-	require.NotEmpty(t, slugAssign.CheckNote, "should have CheckNote naming the constraint")
-	require.Contains(t, slugAssign.Why, "copied unchanged")
+	// It is unmatched, NOT NULL, with a non-enumerating CHECK constraint, so it is
+	// no longer copied unchanged: the candidates are tried and free_text, whose
+	// lowercase output fits the slug shape, is proven and used.
+	require.False(t, slugAssign.Unmatched, "column should not be unmatched")
+	// Which candidate wins depends on the random probe key (free_text may or may
+	// not stay lowercase), so either proven candidate is right.
+	require.Contains(t, []string{"free_text", "hash_hex"}, slugAssign.Transform)
+	require.True(t, slugAssign.ChecksProven, "checks proven")
+	require.Empty(t, slugAssign.Problem, "no problem: a candidate passed")
 
-	// Build plan and verify it's runnable (preserve columns are runnable).
+	// The drafted rule carries satisfies_checks, never preserve.
+	var slugRule *masking.Rule
+	for _, r := range masking.DraftRules(tables, assignments) {
+		if r.Table == "public.organizations" && r.Column == "slug" {
+			rr := r
+			slugRule = &rr
+		}
+	}
+	require.NotNil(t, slugRule, "a rule is drafted for organizations.slug")
+	require.Equal(t, slugAssign.Transform, slugRule.Transform)
+	require.True(t, slugRule.SatisfiesChecks)
+
 	orgsTable := findTable(tables, "organizations")
 	plan := masking.BuildPlan([]masking.Table{orgsTable}, filterAssignments(assignments, "organizations"), "test")
 	require.True(t, plan.Runnable(), "plan should be runnable: %v", masking.DescribeProblems(plan.Problems))

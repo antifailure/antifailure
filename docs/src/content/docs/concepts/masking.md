@@ -351,8 +351,10 @@ CHECK constraint, the plan tests the transform on the column's own values
 with a 10 second statement timeout; the values never leave the process and
 are never logged or shown). The test evaluates the constraint the way Postgres
 prints it: single column checks use only the generated values; multi column
-checks read up to 200 real rows to provide values for the other referenced
-columns.
+checks read up to 200 real rows, mask each row's own value, and judge it with that
+row's other columns, so a constraint that ties the column to its neighbors (a key
+row has a 64 character hash and an OAuth row has none) is not tested against rows
+it never meets.
 
 Every probe computation on real values uses a random key generated with
 crypto/rand (32 bytes), created once per call of `RuleSet.Probing`, held in
@@ -391,11 +393,19 @@ or the Supabase preset recognised as personal data is never copied unchanged
 or drafted as preserve automatically. Instead the plan refuses it and names two
 ways out: write a rule with a transform that fits and satisfies_checks: true,
 or write preserve yourself once you have decided its values are not personal
-data. An enumerated check only keeps a column that nothing matched (unmatched
-columns become preserve). A nullable column whose checks do not mention NULL
-falls back to nullify.
+data. An enumerated check only keeps a column that nothing matched, as a category.
 
-When `af mask init` encounters a matched column it cannot safely mask, it prints
+A column that nothing recognised and that sits under a check which does not
+enumerate values is never copied unchanged and never drafted as preserve. It gets
+what an unconstrained unrecognised column gets, chosen by testing the check:
+free_text, hash_hex, each: of those for a list of text, or nullify when it may be
+null, and the first candidate that passes is drafted with `satisfies_checks:
+true`. A column no candidate passes, or one the check cannot be tested for, goes
+under "Needs your decision" with no rule, and `af mask plan` refuses it until you
+write one. A nullable column whose checks do not mention NULL falls back to
+nullify.
+
+When `af mask init` encounters a column it cannot safely mask, it prints
 a "Needs your decision" section listing each column and the reason, writes no
 rule for it, and `af mask plan` refuses the file until you add a rule.
 

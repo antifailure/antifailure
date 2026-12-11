@@ -213,7 +213,22 @@ func TestSupabasePreset_NoRulesFileLeavesARunnablePlan(t *testing.T) {
 	require.NoError(t, err)
 	assignments := rs.Assign(tables)
 	plan := masking.BuildPlan(tables, assignments, "test")
-	require.True(t, plan.Runnable(), "plan should be runnable: %s", masking.DescribeProblems(plan.Problems))
+	// Without a prober, unmatched columns with non-enumerated CHECK constraints get Problems.
+	// The fixture writes the status checks as IN lists, which is not the form
+	// Postgres prints (= ANY (ARRAY[...])), so they are not recognised as
+	// categories here either. paths has no CHECK constraint.
+	require.False(t, plan.Runnable(), "plan should not be runnable without prober: %s", masking.DescribeProblems(plan.Problems))
+	// Verify the expected Problem columns
+	expectedProblemCols := map[string]bool{
+		"public.profiles.status": true,
+		"public.posts.status":    true,
+		"public.posts.accent":    true,
+		"public.posts.prefix":    true,
+	}
+	require.Len(t, plan.Problems, len(expectedProblemCols))
+	for _, p := range plan.Problems {
+		require.True(t, expectedProblemCols[p.Table.String()+"."+p.Column.Name], "unexpected Problem for %s.%s: %s", p.Table, p.Column.Name, p.Problem)
+	}
 }
 
 func TestSupabasePreset_DraftedFileLeavesARunnablePlan(t *testing.T) {
@@ -223,10 +238,23 @@ func TestSupabasePreset_DraftedFileLeavesARunnablePlan(t *testing.T) {
 	assignments := defaults.Assign(tables)
 	rules := masking.DraftRules(tables, assignments)
 
+	// DraftRules skips assignments with Problems, so the drafted file has no rules
+	// for the Problem columns. The drafted plan will still have Problems.
 	rs, err := masking.NewRuleSet(rules)
 	require.NoError(t, err)
 	plan := masking.BuildPlan(tables, rs.Assign(tables), "test")
-	require.True(t, plan.Runnable(), "drafted plan should be runnable: %s", masking.DescribeProblems(plan.Problems))
+	require.False(t, plan.Runnable(), "drafted plan should not be runnable without prober: %s", masking.DescribeProblems(plan.Problems))
+	// The Problems should be the same as without the drafted file (for unmatched checked columns)
+	expectedProblemCols := map[string]bool{
+		"public.profiles.status": true,
+		"public.posts.status":    true,
+		"public.posts.accent":    true,
+		"public.posts.prefix":    true,
+	}
+	require.Len(t, plan.Problems, len(expectedProblemCols))
+	for _, p := range plan.Problems {
+		require.True(t, expectedProblemCols[p.Table.String()+"."+p.Column.Name], "unexpected Problem for %s.%s: %s", p.Table, p.Column.Name, p.Problem)
+	}
 	require.Empty(t, plan.Unclassified, "drafted plan should have no unclassified columns")
 
 	// No drafted rule names a Generated column with a transform other than preserve.
@@ -248,14 +276,14 @@ func TestSupabasePreset_DraftedFileLeavesARunnablePlan(t *testing.T) {
 func TestSupabasePreset_KeepsWhatSignInNeeds(t *testing.T) {
 	tables := supabaseCatalog()
 
-	// No file plan
+	// No file plan - without prober, some columns have Problems
 	rs1, err := masking.NewRuleSet(nil)
 	require.NoError(t, err)
 	assignments1 := rs1.Assign(tables)
 	plan1 := masking.BuildPlan(tables, assignments1, "test")
-	require.True(t, plan1.Runnable())
+	require.False(t, plan1.Runnable(), "plan not runnable without prober: %s", masking.DescribeProblems(plan1.Problems))
 
-	// Drafted file plan
+	// Drafted file plan - same Problems for unmatched checked columns
 	defaults, err := masking.NewRuleSet(nil)
 	require.NoError(t, err)
 	assignments := defaults.Assign(tables)
@@ -264,7 +292,7 @@ func TestSupabasePreset_KeepsWhatSignInNeeds(t *testing.T) {
 	require.NoError(t, err)
 	assignments2 := rs2.Assign(tables)
 	plan2 := masking.BuildPlan(tables, assignments2, "test")
-	require.True(t, plan2.Runnable())
+	require.False(t, plan2.Runnable(), "plan not runnable without prober: %s", masking.DescribeProblems(plan2.Problems))
 
 	checkPreserve := func(assignments []masking.Assignment, table, column string, msg string) {
 		a := findAssignment(assignments, table, column)

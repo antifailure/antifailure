@@ -194,7 +194,12 @@ func TestSupabaseLive_BuiltInRulesApplyWithNoFile(t *testing.T) {
 	tables, err := masking.ReadCatalog(ctx, conn)
 	require.NoError(t, err)
 
-	rs, err := masking.NewRuleSet(nil)
+	// profiles.accent is a color and the only column nothing recognises under a
+	// non enumerating check, so it is no longer copied unchanged: it is a
+	// decision, and the person made it (not personal data, kept).
+	rs, err := masking.NewRuleSet([]masking.Rule{
+		{Table: "profiles", Column: "accent", Transform: "preserve", Why: "a color, not personal data"},
+	})
 	require.NoError(t, err)
 	assignments := rs.Assign(tables)
 	plan := masking.BuildPlan(tables, assignments, "test")
@@ -296,6 +301,9 @@ func TestSupabaseLive_DraftedFileAppliesToo(t *testing.T) {
 	require.NoError(t, err)
 	assignments := defaults.Assign(tables)
 	rules := masking.DraftRules(tables, assignments)
+	// No rule is drafted for profiles.accent (nothing recognised it and no
+	// candidate satisfies its check), so the person decides.
+	rules = append(rules, masking.Rule{Table: "profiles", Column: "accent", Transform: "preserve", Why: "a color, not personal data"})
 
 	// Apply drafted rules
 	rs, err := masking.NewRuleSet(rules)

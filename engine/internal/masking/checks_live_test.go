@@ -102,17 +102,21 @@ func TestApply_TheDraftedRulesViolateNoCheck(t *testing.T) {
 	rs, err := masking.NewRuleSet(rules)
 	require.NoError(t, err)
 	plan := masking.BuildPlan(tables, rs.Assign(tables), "test")
-	// The built in rules now refuse app_orders.email because it is NOT NULL under a check.
-	// Drafted file has no rule for it; plan refuses.
+	// The built in rules refuse app_orders.email because it is NOT NULL under a
+	// check, and nothing recognised app_orders.note, whose check ties it to
+	// another column and cannot be tested without a database (it is no longer
+	// copied unchanged). The drafted file has no rule for either; plan refuses.
 	require.False(t, plan.Runnable(), "plan must not be runnable: %v", masking.DescribeProblems(plan.Problems))
-	require.Len(t, plan.Problems, 1)
+	require.Len(t, plan.Problems, 2)
 	require.Equal(t, "email", plan.Problems[0].Column.Name)
+	require.Equal(t, "note", plan.Problems[1].Column.Name)
 
 	// With an added user rule preserve for it the run applies without a violation
 	// and the email is unchanged.
+	noteDecision := masking.Rule{Table: "app_orders", Column: "note", Transform: "preserve", Why: "decided: not personal data"}
 	rulesWithPreserve := append(rules, masking.Rule{
 		Table: "app_orders", Column: "email", Transform: "preserve", Why: "keep email unchanged",
-	})
+	}, noteDecision)
 	rs2, err := masking.NewRuleSet(rulesWithPreserve)
 	require.NoError(t, err)
 	plan2 := masking.BuildPlan(tables, rs2.Assign(tables), "test")
@@ -149,7 +153,7 @@ FROM generate_series(1, 30) i`)
 
 	rulesWithEmail := append(rules, masking.Rule{
 		Table: "app_orders", Column: "email", Transform: "email", Why: "mask email", SatisfiesChecks: true,
-	})
+	}, noteDecision)
 	rs3, err := masking.NewRuleSet(rulesWithEmail)
 	require.NoError(t, err)
 	plan3 := masking.BuildPlan(tables, rs3.Assign(tables), "test")

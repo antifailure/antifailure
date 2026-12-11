@@ -263,9 +263,6 @@ type Assignment struct {
 	// column's CHECK constraints in the database and every generated value
 	// passed.
 	ChecksProven bool
-	// CheckNote names the constraint that caused the default adaptation, when
-	// one applied.
-	CheckNote string
 	// Suggest names a transform that the built-in rules would use for this
 	// column's elements if it were not an array. When set on an array column,
 	// the draft will emit an each: rule.
@@ -703,7 +700,7 @@ func adaptToChecks(a Assignment, fromBuiltin bool, prober CheckProber, cc Column
 
 	// (c) Transform == "" means nothing matched and there's nothing to
 	// rewrite. The original handling: for unmatched, enumerated -> preserve,
-	// non-enumerated -> CheckNote with "copied unchanged". For matched
+	// non-enumerated -> candidates tried against the check, or a Problem. For matched
 	// (fromBuiltin true), return unchanged - do NOT convert to nullify.
 	// But if a prober is available, try to prove the checks first.
 	if a.Transform == "" {
@@ -729,14 +726,11 @@ func adaptToChecks(a Assignment, fromBuiltin bool, prober CheckProber, cc Column
 			// Matched column with empty transform: return unchanged.
 			return a
 		}
-		// An unmatched column with nothing to rewrite is never probed: there is no
-		// transform to test, and it stays copied unchanged and listed, as before.
-		c := checks[0]
-		a.CheckNote = c.Name
-		a.Why = fmt.Sprintf(
-			"The CHECK constraint %s, %s, constrains this column and no built in transform can promise to satisfy it, so it is copied unchanged. Keep it with preserve once you have decided that is fine, or give it a transform and satisfies_checks: true. The check could not be tested against the database because planning had no database connection.",
-			c.Name, c.Definition)
-		return a
+		// Nothing recognised the column and nothing enumerates it, so it is not
+		// a category. It gets the treatment an unconstrained unmatched column
+		// would: the candidates are tested against the check, and only a column
+		// no candidate satisfies becomes a decision for the person.
+		return decideUnmatchedConstrained(a, cc, checks, prober, probeKey)
 	}
 
 	// Check for enumerated constraints first (for non-empty transform).
@@ -794,7 +788,6 @@ func adaptToChecks(a Assignment, fromBuiltin bool, prober CheckProber, cc Column
 			a.Transform = ""
 			a.Link = ""
 			a.Unmatched = false
-			a.CheckNote = ""
 			a.Problem = fmt.Sprintf("%s.%s matched a built in rule (%s), but the CHECK constraint %s, %s, constrains it and the check could not be tested: %v", a.Table, a.Column.Name, a.Why, c.Name, c.Definition, err)
 			return a
 		}
@@ -827,39 +820,11 @@ func adaptToChecks(a Assignment, fromBuiltin bool, prober CheckProber, cc Column
 			a.Transform = ""
 			a.Link = ""
 			a.Unmatched = false
-			a.CheckNote = ""
 			triedStr := strings.Join(tried, ", ")
 			a.Problem = fmt.Sprintf("%s.%s matched a built in rule (%s), but the CHECK constraint %s, %s, constrains it and no built in transform can promise to satisfy it, so it is not copied unchanged. Write a rule with a transform that fits and satisfies_checks: true, or write preserve yourself once you have decided its values are not personal data. It was tested against generated values from these transforms and none passed: %s.", a.Table, a.Column.Name, a.Why, c.Name, c.Definition, triedStr)
 			return a
 		}
-		// Unmatched column: if the check could not be tested (volatile function,
-		// query error, etc.), set a Problem instead of copying unchanged.
-		c := checks[0]
-		unprovable := false
-		for _, t := range tried {
-			if strings.Contains(t, "could not be tested") {
-				unprovable = true
-				break
-			}
-		}
-		if unprovable {
-			a.Transform = ""
-			a.Link = ""
-			a.Unmatched = false
-			a.CheckNote = ""
-			triedStr := strings.Join(tried, ", ")
-			a.Problem = fmt.Sprintf("the CHECK constraint %s, %s, constrains this column and the check could not be tested: %s", c.Name, c.Definition, triedStr)
-			return a
-		}
-		a.Transform = ""
-		a.Link = ""
-		a.Unmatched = true
-		a.CheckNote = c.Name
-		triedStr := strings.Join(tried, ", ")
-		a.Why = fmt.Sprintf(
-			"The CHECK constraint %s, %s, constrains this column and no built in transform can promise to satisfy it, so it is copied unchanged. Keep it with preserve once you have decided that is fine, or give it a transform and satisfies_checks: true. It was tested against generated values from these transforms and none passed: %s.",
-			c.Name, c.Definition, triedStr)
-		return a
+		return unmatchedProblem(a, checks[0], tried, "")
 	}
 
 	// No prober available.
@@ -869,21 +834,13 @@ func adaptToChecks(a Assignment, fromBuiltin bool, prober CheckProber, cc Column
 		a.Transform = ""
 		a.Link = ""
 		a.Unmatched = false
-		a.CheckNote = ""
 		a.Problem = fmt.Sprintf("%s.%s matched a built in rule (%s), but the CHECK constraint %s, %s, constrains it and no built in transform can promise to satisfy it, so it is not copied unchanged. Write a rule with a transform that fits and satisfies_checks: true, or write preserve yourself once you have decided its values are not personal data. The check could not be tested against the database because planning had no database connection.", a.Table, a.Column.Name, a.Why, c.Name, c.Definition)
 		return a
 	}
 
-	// Unmatched column: existing behavior - make it unmatched and record CheckNote.
-	c := checks[0]
-	a.Transform = ""
-	a.Link = ""
-	a.Unmatched = true
-	a.CheckNote = c.Name
-	a.Why = fmt.Sprintf(
-		"The CHECK constraint %s, %s, constrains this column and no built in transform can promise to satisfy it, so it is copied unchanged. Keep it with preserve once you have decided that is fine, or give it a transform and satisfies_checks: true. The check could not be tested against the database because planning had no database connection.",
-		c.Name, c.Definition)
-	return a
+	// Unmatched column and no database: the check cannot be tested, so there is
+	// no safe default and the column is a decision for the person.
+	return unmatchedProblem(a, checks[0], nil, "the check could not be tested against the database because planning had no database connection")
 }
 
 // checkMentionsNullAny returns true if any of the checks mentions NULL.
@@ -1119,4 +1076,53 @@ func Problems(assignments []Assignment) []Assignment {
 		}
 	}
 	return out
+}
+
+// decideUnmatchedConstrained chooses the transform for a column nothing
+// recognised that carries a CHECK which does not enumerate values.
+//
+// Copying it unchanged was the old answer, and it put free text such as a
+// feedback message or a list of visited paths into a preview environment. The
+// candidates for its type (free_text, hash_hex, each: for a list, nullify when
+// it may be null) are tried against the check instead, and the first that
+// passes is used with the check marked as proven. A column no candidate passes,
+// or that cannot be tested, gets a Problem and no drafted rule.
+func decideUnmatchedConstrained(a Assignment, cc ColumnInfo, checks []Check, prober CheckProber, probeKey *Key) Assignment {
+	if prober == nil {
+		return unmatchedProblem(a, checks[0], nil, "the check could not be tested against the database because planning had no database connection")
+	}
+	winner, tried, err := proveChecks(context.Background(), prober, a, cc, checks, probeKey)
+	if err != nil || winner == "" {
+		return unmatchedProblem(a, checks[0], tried, "")
+	}
+	var names []string
+	for _, c := range checks {
+		names = append(names, c.Name)
+	}
+	a.Transform = winner
+	a.Link = ""
+	a.Unmatched = false
+	a.FromDefault = true
+	a.ChecksProven = true
+	a.Why = "No rule names this column, so it is replaced by " + winner + ". The CHECK constraint " +
+		strings.Join(names, ", ") + " was tested against generated values from the transform and every one passed."
+	return a
+}
+
+// unmatchedProblem refuses an unmatched constrained column that no candidate
+// transform satisfies, with no drafted rule, so it is listed as needing a
+// decision instead of being copied. reason says why it could not be tested when
+// that is the cause; tried lists the candidates and their counts. Nothing from
+// the data is put in the text.
+func unmatchedProblem(a Assignment, c Check, tried []string, reason string) Assignment {
+	a.Transform = ""
+	a.Link = ""
+	a.Unmatched = false
+	what := reason
+	if what == "" {
+		what = "no built in transform passed the check. Tried: " + strings.Join(tried, ", ")
+	}
+	a.Problem = fmt.Sprintf("%s.%s has the CHECK constraint %s, %s. Nothing recognised this column and %s. Write a rule with a transform that fits and satisfies_checks: true, or write preserve once you have decided its values are not personal data.",
+		a.Table, a.Column.Name, c.Name, c.Definition, what)
+	return a
 }

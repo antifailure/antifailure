@@ -420,7 +420,8 @@ func TestRefuse_UserRulePreserveMakesRunnable(t *testing.T) {
 }
 
 // TestRefuse_SupabasePresetNoProblem tests that the five Supabase preset columns
-// still plan with NO Problem.
+// still plan with NO Problem. Other columns (public.profiles, public.posts) may
+// have Problems because they have CHECK constraints and no prober.
 func TestRefuse_SupabasePresetNoProblem(t *testing.T) {
 	tables := supabaseCatalog()
 	rs, err := masking.NewRuleSet(nil)
@@ -428,8 +429,9 @@ func TestRefuse_SupabasePresetNoProblem(t *testing.T) {
 	assignments := rs.Assign(tables)
 	plan := masking.BuildPlan(tables, assignments, "test")
 
-	require.True(t, plan.Runnable(), "Supabase preset should be runnable: %s", masking.DescribeProblems(plan.Problems))
-
+	// The overall plan has Problems from public.profiles/public.posts columns
+	// with CHECK constraints and no prober. But the five preset columns should
+	// have no Problem.
 	// Check the five columns have no Problem
 	colsToCheck := []struct {
 		table  string
@@ -452,6 +454,18 @@ func TestRefuse_SupabasePresetNoProblem(t *testing.T) {
 			}
 		}
 		require.True(t, found, "%s.%s not found in assignments", tc.table, tc.column)
+	}
+
+	// Verify the Problems are only from the expected unmatched checked columns
+	expectedProblemCols := map[string]bool{
+		"public.profiles.status": true,
+		"public.posts.status":    true,
+		"public.posts.accent":    true,
+		"public.posts.prefix":    true,
+		"public.posts.paths":     true,
+	}
+	for _, p := range plan.Problems {
+		require.True(t, expectedProblemCols[p.Table.String()+"."+p.Column.Name], "unexpected Problem for %s.%s: %s", p.Table, p.Column.Name, p.Problem)
 	}
 }
 
@@ -640,8 +654,8 @@ func TestRefuse_AdaptToShapeProblemNotOverwritten(t *testing.T) {
 }
 
 // TestRefuse_UnmatchedNullableByteaWithCheck tests that an unmatched nullable
-// bytea column with a non-enumerated CHECK stays Transform "" Unmatched
-// (copied unchanged, pre-existing behavior) and is NOT turned into nullify.
+// bytea column with a non-enumerated CHECK gets a Problem (no prober to test
+// candidates) and no rule is drafted.
 func TestRefuse_UnmatchedNullableByteaWithCheck(t *testing.T) {
 	table := masking.Table{
 		Schema: "public", Name: "files", PrimaryKey: []string{"id"},
@@ -668,16 +682,12 @@ func TestRefuse_UnmatchedNullableByteaWithCheck(t *testing.T) {
 	}
 	require.NotNil(t, a)
 
-	// bytea is not looksSensitive, so unmatched -> copied unchanged (Transform "",
-	// Unmatched=true). The CHECK should NOT turn it into nullify because
-	// adaptToChecks only nullifies when the column is nullable AND the
-	// transform is not empty (or nullify). For Transform "" unmatched, the
-	// early return for Transform "" handles it: non-enumerated check ->
-	// CheckNote and copied unchanged.
+	// bytea is not looksSensitive, so unmatched with no transform. With a CHECK
+	// constraint and no prober, the column gets a Problem (cannot be tested).
 	require.Equal(t, "", a.Transform)
-	require.True(t, a.Unmatched)
-	require.Empty(t, a.Problem)
-	require.NotEmpty(t, a.CheckNote, "CheckNote should be set")
-	require.Contains(t, a.Why, "copied unchanged")
-	require.True(t, plan.Runnable(), "plan should be runnable: %s", masking.DescribeProblems(plan.Problems))
+	require.False(t, a.Unmatched, "has Problem so not unmatched")
+	require.NotEmpty(t, a.Problem, "should have Problem: no prober to test candidates")
+	require.Contains(t, a.Problem, "token_chk")
+	require.Contains(t, a.Problem, "could not be tested")
+	require.False(t, plan.Runnable(), "plan should not be runnable: %s", masking.DescribeProblems(plan.Problems))
 }

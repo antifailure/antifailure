@@ -361,8 +361,17 @@ func checkCandidates(a Assignment, cc ColumnInfo) []string {
 		add(a.Transform)
 	}
 
+	// 2a. For an array of text a scalar transform writes one string where an
+	// array belongs, so every sample is rejected whatever the check says. The
+	// element wise forms keep the number of elements, which is what a
+	// cardinality or array_length check looks at.
+	if elem, isArray := arrayElementType(a.Column); isArray && textElement(elem) {
+		add("each:free_text")
+		add("each:hash_hex")
+	}
+
 	// 2. For text-like columns (looksSensitive and not JSON).
-	if looksSensitive(cc) && !isJSON(cc) {
+	if looksSensitive(cc) && !isJSON(cc) && !isTextArray(a.Column) {
 		add("free_text")
 		add("hash_hex")
 	}
@@ -521,4 +530,10 @@ func sampleOutputsWithInputs(transform string, a Assignment, inputs []*string, p
 	}
 
 	return outputs, nil
+}
+
+// isTextArray reports whether the column is an array whose elements are text.
+func isTextArray(c ColumnInfo) bool {
+	elem, ok := arrayElementType(c)
+	return ok && textElement(elem)
 }

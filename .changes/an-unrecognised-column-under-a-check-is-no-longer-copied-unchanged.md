@@ -1,0 +1,5 @@
+# fixed
+
+`af mask init` drafted `preserve` for columns nothing recognised just because a CHECK constraint sat on them, including free text.
+
+An unrecognised column under a CHECK that does not list fixed values, such as a feedback message, a memory, a list of visited paths or a key hash, was drafted as `preserve` and copied unchanged into every preview environment. It now gets what an unconstrained unrecognised column gets, chosen by testing the CHECK against the candidates for its type (generated text, a hash, the element wise form for a list of text, or null when it may be null). The first candidate that passes is drafted with `satisfies_checks: true`. A column that no candidate satisfies, or whose check cannot be tested, goes under "Needs your decision" with no rule, and `af mask plan` refuses it until you write one. `preserve` is still drafted for a column whose CHECK lists a fixed set of values, which is a category. A list of text under a `cardinality` or `array_length` check is tried element by element, so the number of elements is kept.

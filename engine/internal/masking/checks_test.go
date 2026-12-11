@@ -110,6 +110,10 @@ func TestPlan_RefusesATransformThatCanViolateACheck(t *testing.T) {
 		},
 	}
 
+	// nick is an unmatched column with a CHECK constraint and no prober,
+	// so it gets a Problem in all subtests where no rule targets it.
+	nickProblem := "public.users.nick has the CHECK constraint nick_not_null, CHECK ((nick IS NOT NULL)). Nothing recognised this column and the check could not be tested against the database because planning had no database connection. Write a rule with a transform that fits and satisfies_checks: true, or write preserve once you have decided its values are not personal data."
+
 	t.Run("free_text on column with length check is refused", func(t *testing.T) {
 		rules, err := masking.NewRuleSet([]masking.Rule{
 			{Table: "users", Column: "bio", Transform: "free_text", Why: "test"},
@@ -117,9 +121,26 @@ func TestPlan_RefusesATransformThatCanViolateACheck(t *testing.T) {
 		require.NoError(t, err)
 		plan := masking.BuildPlan([]masking.Table{table}, rules.Assign([]masking.Table{table}), "test")
 		require.False(t, plan.Runnable())
-		require.Len(t, plan.Problems, 1)
-		require.Contains(t, plan.Problems[0].Problem, "bio_length")
-		require.Contains(t, plan.Problems[0].Problem, "length(bio) > 0")
+		require.Len(t, plan.Problems, 2, "bio (user rule) and nick (unmatched with check) both have Problems")
+		// Find bio problem
+		foundBio := false
+		for _, p := range plan.Problems {
+			if p.Column.Name == "bio" {
+				require.Contains(t, p.Problem, "bio_length")
+				require.Contains(t, p.Problem, "length(bio) > 0")
+				foundBio = true
+			}
+		}
+		require.True(t, foundBio, "bio problem not found")
+		// Find nick problem
+		foundNick := false
+		for _, p := range plan.Problems {
+			if p.Column.Name == "nick" {
+				require.Equal(t, nickProblem, p.Problem)
+				foundNick = true
+			}
+		}
+		require.True(t, foundNick, "nick problem not found")
 	})
 
 	t.Run("free_text with satisfies_checks is allowed", func(t *testing.T) {
@@ -128,7 +149,11 @@ func TestPlan_RefusesATransformThatCanViolateACheck(t *testing.T) {
 		})
 		require.NoError(t, err)
 		plan := masking.BuildPlan([]masking.Table{table}, rules.Assign([]masking.Table{table}), "test")
-		require.True(t, plan.Runnable(), masking.DescribeProblems(plan.Problems))
+		// nick still has a Problem (unmatched with check, no prober)
+		require.False(t, plan.Runnable(), "plan not runnable due to nick: %s", masking.DescribeProblems(plan.Problems))
+		require.Len(t, plan.Problems, 1)
+		require.Equal(t, "nick", plan.Problems[0].Column.Name)
+		require.Equal(t, nickProblem, plan.Problems[0].Problem)
 	})
 
 	t.Run("preserve is always allowed", func(t *testing.T) {
@@ -137,7 +162,10 @@ func TestPlan_RefusesATransformThatCanViolateACheck(t *testing.T) {
 		})
 		require.NoError(t, err)
 		plan := masking.BuildPlan([]masking.Table{table}, rules.Assign([]masking.Table{table}), "test")
-		require.True(t, plan.Runnable(), masking.DescribeProblems(plan.Problems))
+		require.False(t, plan.Runnable(), "plan not runnable due to nick: %s", masking.DescribeProblems(plan.Problems))
+		require.Len(t, plan.Problems, 1)
+		require.Equal(t, "nick", plan.Problems[0].Column.Name)
+		require.Equal(t, nickProblem, plan.Problems[0].Problem)
 	})
 
 	t.Run("nullify on nullable column with length check is allowed", func(t *testing.T) {
@@ -146,7 +174,10 @@ func TestPlan_RefusesATransformThatCanViolateACheck(t *testing.T) {
 		})
 		require.NoError(t, err)
 		plan := masking.BuildPlan([]masking.Table{table}, rules.Assign([]masking.Table{table}), "test")
-		require.True(t, plan.Runnable(), masking.DescribeProblems(plan.Problems))
+		require.False(t, plan.Runnable(), "plan not runnable due to nick: %s", masking.DescribeProblems(plan.Problems))
+		require.Len(t, plan.Problems, 1)
+		require.Equal(t, "nick", plan.Problems[0].Column.Name)
+		require.Equal(t, nickProblem, plan.Problems[0].Problem)
 	})
 
 	t.Run("nullify with IS NOT NULL check is refused", func(t *testing.T) {
@@ -156,6 +187,8 @@ func TestPlan_RefusesATransformThatCanViolateACheck(t *testing.T) {
 		require.NoError(t, err)
 		plan := masking.BuildPlan([]masking.Table{table}, rules.Assign([]masking.Table{table}), "test")
 		require.False(t, plan.Runnable())
+		// nick has a Problem from the user rule (nullify violates IS NOT NULL)
+		// No Problem from adaptToChecks because nick is matched by the user rule
 		require.Len(t, plan.Problems, 1)
 		require.Contains(t, plan.Problems[0].Problem, "nick_not_null")
 		require.Contains(t, plan.Problems[0].Problem, "IS NOT NULL")
