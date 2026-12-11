@@ -177,23 +177,23 @@ func (rs *RuleSet) leavesAlone(t Table) bool {
 	return rs.carried != nil && supabaseUncarried(t) && !rs.carried[t.String()]
 }
 
-// LeftAloneTables names the tables of a catalog this rule set leaves alone for
-// holding none of production's rows, so a run can confirm they are empty.
-func (rs *RuleSet) LeftAloneTables(tables []Table) []Table {
-	if !detectSupabase(tables) {
-		return nil
+// AlsoCarried adds tables the copy turned out to write to, as schema.table, to
+// the ones the provider declared it carries, so their rules apply. With no
+// declared list it does nothing: nobody has said any table is left alone.
+func (rs *RuleSet) AlsoCarried(tables []string) *RuleSet {
+	if rs.carried == nil || len(tables) == 0 {
+		return rs
 	}
-	var out []Table
+	cp := *rs
+	cp.carried = map[string]bool{}
+	for t := range rs.carried {
+		cp.carried[t] = true
+	}
 	for _, t := range tables {
-		if rs.leavesAlone(t) {
-			out = append(out, t)
-		}
+		cp.carried[t] = true
 	}
-	return out
-}
-
-// NewRuleSet compiles a set of rules.
-//
+	return &cp
+} // NewRuleSet compiles a set of rules.
 // A rule that cannot be compiled is refused rather than skipped, because a
 // masking configuration that silently enforces less than it says is the worst
 // possible failure for this particular subsystem.

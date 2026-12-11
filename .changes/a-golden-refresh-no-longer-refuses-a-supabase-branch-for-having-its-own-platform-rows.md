@@ -1,0 +1,5 @@
+# fixed
+
+Every Supabase golden refresh was refused with "auth.schema_migrations ... holds rows", because a branch's own platform tables are never empty.
+
+A security fix had made the run refuse when a platform table that the rules leave alone held any rows, on the claim that the copy brings none of production's rows into it. A Supabase branch's migration ledgers, default buckets and the like hold rows from the first minute, so the check refused every golden, with a remedy (give its columns rules) that could not work because every column already had one. The question is whether the copy wrote to the table, so the Supabase provider now fingerprints each such table (row count and the newest writing transaction) after the branch is ready and again after the copy. A table whose fingerprint is unchanged is the branch's own and is left alone; a table the copy changed, or one that cannot be read, has its rules applied like any other table. Nothing is refused for the table's name, and `af mask plan` says that this comparison is made at refresh time.

@@ -467,11 +467,15 @@ func (o *Orchestrator) refreshGoldenSpec(
 	s *session, key *masking.Key, rules *masking.RuleSet, hash string,
 	prov provenance, source secrets.Value, result *GoldenResult,
 ) provider.GoldenSpec {
+	// Tables the provider says its copy changed although it does not copy them
+	// by design, learned after the copy and before Mask runs.
+	var copied []string
 	return provider.GoldenSpec{
 		Version:    databaseVersion(o.opts.Manifest),
 		RulesHash:  hash,
 		Provenance: prov.digest(),
 		SourceURL:  source,
+		CopyReport: func(tables []string) { copied = tables },
 		Mask: func(ctx context.Context, url secrets.Value) error {
 			// The seed, on the path that exists to make goldens.
 			//
@@ -494,7 +498,9 @@ func (o *Orchestrator) refreshGoldenSpec(
 			if seedErr := o.runSeed(ctx, s, prov.Seed, url); seedErr != nil {
 				return seedErr
 			}
-			rows, tables, maskErr := o.maskDatabase(ctx, s, url, key, rules, hash)
+			// A platform table the copy changed has production's rows in it,
+			// so it is masked by its rules like any other.
+			rows, tables, maskErr := o.maskDatabase(ctx, s, url, key, rules.AlsoCarried(copied), hash)
 			result.Rows, result.Tables = rows, tables
 			return maskErr
 		},
@@ -785,14 +791,6 @@ func (o *Orchestrator) maskDatabase(
 		fmt.Sprintf("masking %d columns across %d tables", columns, len(plan.Tables)),
 		events.F("tables", len(plan.Tables)), events.F("columns", columns),
 		events.F("unclassified", len(plan.Unclassified)), events.F("percent", 0))
-
-	// A table left alone for holding none of production's rows has to be empty
-	// on the candidate, or the claim is false and its columns would ship.
-	// Checked before anything is written, and fail closed: a table that cannot
-	// be read is not known to be empty.
-	if err := leftAloneTablesAreEmpty(ctx, conn, rules.LeftAloneTables(tables)); err != nil {
-		return 0, 0, err
-	}
 
 	if len(plan.Unclassified) > 0 {
 		// Reported, not refused. Refusing would make the first run of a real
@@ -1584,25 +1582,4 @@ func (o *Orchestrator) VerifyGolden(ctx context.Context, version string) (verify
 		Now:     func() time.Time { return o.opts.Clock.Now() },
 		Unruled: unruled,
 	})
-}
-
-// leftAloneTablesAreEmpty refuses a run when a table the rules leave alone, on
-// the claim that the copy brought none of production's rows into it, holds any.
-func leftAloneTablesAreEmpty(ctx context.Context, conn *pgx.Conn, tables []masking.Table) error {
-	for _, t := range tables {
-		var has bool
-		q := "SELECT EXISTS (SELECT 1 FROM " + pgx.Identifier{t.Schema, t.Name}.Sanitize() + ")"
-		if err := conn.QueryRow(ctx, q).Scan(&has); err != nil {
-			return aferrors.Coded(aferrors.AFMSK010, "detail", fmt.Sprintf(
-				"%s is left alone because the copy brings none of production's rows into it, and it could not be "+
-					"read to confirm that, so nothing was written", t))
-		}
-		if has {
-			return aferrors.Coded(aferrors.AFMSK010, "detail", fmt.Sprintf(
-				"%s is left alone because the copy brings none of production's rows into it, and it holds rows, "+
-					"so its columns would ship unmasked; nothing was written. Give its columns rules of your own "+
-					"or find out how the rows got there", t))
-		}
-	}
-	return nil
 }

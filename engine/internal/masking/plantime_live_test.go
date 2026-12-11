@@ -250,13 +250,30 @@ func TestSupabase_PlatformTablesTheGoldenDoesNotCopyAreLeftAlone(t *testing.T) {
 	require.NotEqual(t, masking.PreserveTransform, byCol["objects.owner_id"].Transform, "a copied table keeps its rules")
 	require.NotContains(t, byCol["objects.name"].Why, "does not copy production's rows")
 
+	// A platform table the copy was found to have written to (fingerprints taken
+	// before and after) is added to the carried ones, and its rules apply, with
+	// the preset's rule for a token masked as it says.
+	rsCopied, err := masking.NewRuleSet(nil)
+	require.NoError(t, err)
+	rsCopied = rsCopied.WithCarriedTables(carried).AlsoCarried([]string{"auth.refresh_tokens"})
+	got := map[string]masking.Assignment{}
+	for _, a := range rsCopied.Assign(tables) {
+		got[a.Table.Name+"."+a.Column.Name] = a
+	}
+	require.Equal(t, "hash_hex", got["refresh_tokens.token"].Transform, "production rows reached it, so its rule applies")
+	require.Equal(t, masking.PreserveTransform, got["sessions.user_agent"].Transform, "the other tables stay left alone")
+
+	// With no declared list, AlsoCarried changes nothing: nobody said any table is left alone.
+	none, err := masking.NewRuleSet(nil)
+	require.NoError(t, err)
+	require.Same(t, none, none.AlsoCarried([]string{"auth.sessions"}))
+
 	// Nobody said which tables the copy brought rows into: nothing is assumed
 	// from the names, so auth.refresh_tokens' token is masked as the preset says
 	// and storage.objects' columns are not skipped.
 	byCol = assignmentsFor(t, tables, nil)
 	require.Equal(t, "hash_hex", byCol["refresh_tokens.token"].Transform, "a token in a table nobody said was empty is masked")
 	require.NotEqual(t, masking.PreserveTransform, byCol["objects.owner_id"].Transform)
-	require.Empty(t, func() *masking.RuleSet { rs, _ := masking.NewRuleSet(nil); return rs }().LeftAloneTables(tables), "no list, nothing left alone")
 
 }
 

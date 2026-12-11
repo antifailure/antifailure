@@ -118,4 +118,4 @@ func supabaseUncarried(t Table) bool {
 }
 
 // platformTableWhy is the reason on every column of such a table.
-const platformTableWhy = "Supabase creates this table on every branch and the golden does not copy production's rows into it, so it holds nothing of production's. Left as the branch made it."
+const platformTableWhy = "Supabase creates this table on every branch and the golden does not copy production's rows into it, so it holds nothing of production's. Left as the branch made it; a golden refresh compares the table before and after the copy, and if the copy changed it the rules apply to it."

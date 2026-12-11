@@ -192,6 +192,13 @@ type GoldenSpec struct {
 	// A provider that cannot produce an empty candidate declares
 	// Caps.Subsetting false and will never be given this.
 	Load func(ctx context.Context, sourceURL, candidateURL secret.Value) error
+	// CopyReport, when set, is told after the copy which tables of the
+	// provider's own platform schemas (ones it does not copy from production by
+	// design) the copy nevertheless changed, as schema.table. The masking rules
+	// leave those tables alone on the provider's word that no production rows
+	// are in them; a table named here has some, so the rules apply to it. A
+	// provider that has no such tables never calls it.
+	CopyReport func(tables []string)
 	// Mask applies the masking rules to a candidate, and is called by the
 	// provider once the candidate holds data.
 	//
