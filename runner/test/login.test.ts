@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { signIn, FIELD, CONTROL, type Page, type Persona } from '../src/login.ts';
-import type { InboxSource, Message } from '../src/inbox.ts';
+import type { InboxSource, Message, Match } from '../src/inbox.ts';
+import { EngineOutputError, InboxTimeout } from '../src/inbox.ts';
 
 /** FakePage records what was typed and pressed, and answers with whatever the
  *  test says the application would show. */
@@ -282,4 +283,106 @@ test('a persona with no sign-in path of its own still starts at the workflow sta
   const result = await signIn(page, owner, { baseURL: 'https://app.test', signInPath: '/plan' });
   assert.equal(result.ok, true, result.detail);
   assert.equal(page.visited[0], 'https://app.test/plan');
+});
+
+class FakeInboxWaitForError implements InboxSource {
+  messages: Message[];
+  waitError: Error;
+  listCalls = 0;
+
+  constructor(messages: Message[] = [], waitError: Error) {
+    this.messages = messages;
+    this.waitError = waitError;
+  }
+
+  async list(limit: number): Promise<readonly Message[]> {
+    this.listCalls++;
+    if (this.listCalls === 1) return this.messages;
+    throw this.waitError;
+  }
+}
+
+function linkMessage(seq: number, link: string): Message {
+  return {
+    seq, at: '', provider: 'resend', kind: 'email',
+    to: ['owner@example.test'], subject: 'Your sign in link', link,
+  };
+}
+
+test('signInWithLink with EngineOutputError from waitFor returns blocked with fixed message, no canary', async () => {
+  const page = new FakePage(/welcome back/i);
+  const engineError = new EngineOutputError('The engine returned an inbox listing in a shape the runner does not know.');
+  const inbox = new FakeInboxWaitForError([], engineError);
+  page.onClick = () => {};
+
+  const result = await signIn(page, { ...owner, login: 'magic_link' }, {
+    baseURL: 'https://app.test', inbox, timeoutMs: 1_000,
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.blocked, true);
+  assert.equal(result.detail, 'The engine returned an inbox listing in a shape the runner does not know.');
+  assert.ok(!result.detail.includes('CODE-CANARY'), 'canary must not appear in detail');
+});
+
+test('signInWithLink with InboxTimeout from waitFor returns blocked with timeout message', async () => {
+  const page = new FakePage(/welcome back/i);
+  const timeoutError = new InboxTimeout({ to: 'owner@example.test', hasLink: true }, []);
+  const inbox = new FakeInboxWaitForError([], timeoutError);
+  page.onClick = () => {};
+
+  const result = await signIn(page, { ...owner, login: 'magic_link' }, {
+    baseURL: 'https://app.test', inbox, timeoutMs: 1_000,
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.blocked, true);
+  assert.match(result.detail, /No message matching/);
+});
+
+test('signInWithCode with EngineOutputError from waitFor returns blocked with fixed message, no canary', async () => {
+  const page = new FakePage(/dashboard/i);
+  const engineError = new EngineOutputError('The engine returned an inbox listing in a shape the runner does not know.');
+  const inbox = new FakeInboxWaitForError([], engineError);
+  page.onClick = () => {};
+
+  const result = await signIn(page, { ...owner, login: 'email_code' }, {
+    baseURL: 'https://app.test', inbox, timeoutMs: 1_000,
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.blocked, true);
+  assert.equal(result.detail, 'The engine returned an inbox listing in a shape the runner does not know.');
+  assert.ok(!result.detail.includes('CODE-CANARY'), 'canary must not appear in detail');
+});
+
+test('signInWithCode with InboxTimeout from waitFor returns blocked with timeout message', async () => {
+  const page = new FakePage(/dashboard/i);
+  const timeoutError = new InboxTimeout({ to: 'owner@example.test', hasCode: true }, []);
+  const inbox = new FakeInboxWaitForError([], timeoutError);
+  page.onClick = () => {};
+
+  const result = await signIn(page, { ...owner, login: 'email_code' }, {
+    baseURL: 'https://app.test', inbox, timeoutMs: 1_000,
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.blocked, true);
+  assert.match(result.detail, /No message matching/);
+});
+
+test('signInWithLink with plain Error from waitFor returns blocked with fixed environment message', async () => {
+  const page = new FakePage(/welcome back/i);
+  const plainError = new Error('CODE-CANARY-3');
+  const inbox = new FakeInboxWaitForError([], plainError);
+  page.onClick = () => {};
+
+  const result = await signIn(page, { ...owner, login: 'magic_link' }, {
+    baseURL: 'https://app.test', inbox, timeoutMs: 1_000,
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.blocked, true);
+  assert.equal(result.detail, 'The environment could not make the sign in for owner.');
+  assert.ok(!result.detail.includes('CODE-CANARY-3'), 'canary must not appear in detail');
 });

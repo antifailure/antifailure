@@ -110,6 +110,18 @@ export async function waitFor(
   }
 }
 
+/** EngineOutputError is thrown when the engine's command output cannot be
+ * parsed or has an unexpected shape. Its message is fixed and contains no
+ * part of the engine's output, because that output can hold codes, tokens,
+ * or keys. No cause is attached.
+ */
+export class EngineOutputError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'EngineOutputError';
+  }
+}
+
 /** InboxTimeout says what was waited for and what did arrive.
  *
  * Listing what did arrive is the difference between "no message came" and a
@@ -163,50 +175,75 @@ export class CommandInbox implements InboxSource {
   }
 
   async list(limit: number): Promise<readonly Message[]> {
-    const out = await this.#run(['inbox', 'list', '--limit', String(limit), '-o', 'json']);
-    const parsed: unknown = JSON.parse(out || '[]');
+    let out: string;
+    try {
+      out = await this.#run(['inbox', 'list', '--limit', String(limit), '-o', 'json']);
+    } catch {
+      throw new EngineOutputError('The engine could not be asked for the inbox.');
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(out || '[]');
+    } catch {
+      throw new EngineOutputError('The engine returned an inbox listing in a shape the runner does not know.');
+    }
     return Array.isArray(parsed) ? (parsed as Message[]) : [];
   }
 
   async issue(to: string, since: number, timeoutMs: number): Promise<Message> {
     const timeoutSec = Math.max(1, Math.ceil(timeoutMs / 1000));
     const args = ['inbox', 'wait', '--to', to, '--since', String(since), '--timeout', `${timeoutSec}s`, '-o', 'json'];
-    const out = await this.#run(args);
+    let out: string;
+    try {
+      out = await this.#run(args);
+    } catch {
+      throw new EngineOutputError('The engine could not be asked for a sign in code.');
+    }
     let parsed: unknown;
     try {
       parsed = JSON.parse(out);
     } catch {
-      throw new Error('The engine returned a message in a shape the runner does not know.');
+      throw new EngineOutputError('The engine returned a message in a shape the runner does not know.');
     }
     if (!parsed || typeof parsed !== 'object' || !('seq' in parsed) || typeof (parsed as Record<string, unknown>).seq !== 'number') {
-      throw new Error('The engine returned a message in a shape the runner does not know.');
+      throw new EngineOutputError('The engine returned a message in a shape the runner does not know.');
     }
     return parsed as Message;
   }
 
   async session(persona: string): Promise<SessionBundle> {
-    const out = await this.#run(['personas', 'session', persona, '-o', 'json']);
-    const parsed: unknown = JSON.parse(out);
+    let out: string;
+    try {
+      out = await this.#run(['personas', 'session', persona, '-o', 'json']);
+    } catch {
+      throw new EngineOutputError('The engine could not be asked for a session.');
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(out);
+    } catch {
+      throw new EngineOutputError('The engine returned a session in a shape the runner does not know.');
+    }
     if (!parsed || typeof parsed !== 'object') {
-      throw new Error('The engine returned a session in a shape the runner does not know.');
+      throw new EngineOutputError('The engine returned a session in a shape the runner does not know.');
     }
     const obj = parsed as Record<string, unknown>;
     if (obj.storage !== 'cookie' && obj.storage !== 'local_storage') {
-      throw new Error('The engine returned a session in a shape the runner does not know.');
+      throw new EngineOutputError('The engine returned a session in a shape the runner does not know.');
     }
     if (!Array.isArray(obj.items) || obj.items.length === 0) {
-      throw new Error('The engine returned a session in a shape the runner does not know.');
+      throw new EngineOutputError('The engine returned a session in a shape the runner does not know.');
     }
     for (const item of obj.items) {
       if (!item || typeof item !== 'object') {
-        throw new Error('The engine returned a session in a shape the runner does not know.');
+        throw new EngineOutputError('The engine returned a session in a shape the runner does not know.');
       }
       const itemObj = item as Record<string, unknown>;
       if (itemObj.kind !== 'cookie' && itemObj.kind !== 'local_storage') {
-        throw new Error('The engine returned a session in a shape the runner does not know.');
+        throw new EngineOutputError('The engine returned a session in a shape the runner does not know.');
       }
       if (typeof itemObj.name !== 'string' || typeof itemObj.value !== 'string') {
-        throw new Error('The engine returned a session in a shape the runner does not know.');
+        throw new EngineOutputError('The engine returned a session in a shape the runner does not know.');
       }
     }
     return parsed as SessionBundle;

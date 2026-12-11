@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { signIn, FIELD, CONTROL, type Page, type Persona } from '../src/login.ts';
-import type { InboxSource, Message, SessionBundle } from '../src/inbox.ts';
-import { CommandInbox } from '../src/inbox.ts';
+import type { InboxSource, Message, SessionBundle, Match } from '../src/inbox.ts';
+import { CommandInbox, EngineOutputError, InboxTimeout } from '../src/inbox.ts';
 
 /** FakePage records what was typed and pressed, and answers with whatever the
  *  test says the application would show. */
@@ -138,7 +138,7 @@ test('floor is read before the click: list < click < issue order', async () => {
   assert.equal(since, 1);
 });
 
-test('issue rejecting yields blocked with the error message', async () => {
+test('issue rejecting yields blocked with fixed environment message for plain error', async () => {
   const page = new FakePage(/dashboard/i);
   const inbox = new FakeInboxWithIssue([codeMessage(1, '111111')], new Error('inbox down'));
 
@@ -148,7 +148,7 @@ test('issue rejecting yields blocked with the error message', async () => {
 
   assert.equal(result.ok, false);
   assert.equal(result.blocked, true);
-  assert.equal(result.detail, 'inbox down');
+  assert.equal(result.detail, 'The environment could not make the sign in for owner.');
 });
 
 test('page.fill(code) rejecting yields the never showed a field message', async () => {
@@ -240,4 +240,133 @@ test('CommandInbox.issue throws when seq is a string', async () => {
       return true;
     }
   );
+});
+
+class FakeInboxWithIssueEngineError implements InboxSource {
+  messages: Message[];
+  issueError: Error;
+  listCalls: number[] = [];
+
+  constructor(messages: Message[] = [], issueError: Error) {
+    this.messages = messages;
+    this.issueError = issueError;
+  }
+
+  async list(limit: number): Promise<readonly Message[]> {
+    this.listCalls.push(this.messages.length);
+    return this.messages;
+  }
+
+  async issue(to: string, since: number, timeoutMs: number): Promise<Message> {
+    throw this.issueError;
+  }
+}
+
+test('signInWithCode with EngineOutputError from inbox.issue returns blocked with fixed message, no canary', async () => {
+  const page = new FakePage(/dashboard/i);
+  const engineError = new EngineOutputError('The engine returned a message in a shape the runner does not know.');
+  const inbox = new FakeInboxWithIssueEngineError([codeMessage(1, '111111')], engineError);
+
+  const result = await signIn(page, owner, {
+    baseURL: 'https://app.test', inbox, timeoutMs: 1_000,
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.blocked, true);
+  assert.equal(result.detail, 'The engine returned a message in a shape the runner does not know.');
+  assert.ok(!result.detail.includes('CODE-CANARY'), 'canary must not appear in detail');
+});
+
+test('signInWithCode with InboxTimeout from inbox.issue returns blocked with timeout message', async () => {
+  const page = new FakePage(/dashboard/i);
+  const timeoutError = new InboxTimeout({ to: 'owner@example.test', hasCode: true }, []);
+  const inbox = new FakeInboxWithIssueEngineError([codeMessage(1, '111111')], timeoutError);
+
+  const result = await signIn(page, owner, {
+    baseURL: 'https://app.test', inbox, timeoutMs: 1_000,
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.blocked, true);
+  assert.match(result.detail, /No message matching/);
+});
+
+test('signInWithCode with plain Error from inbox.issue returns blocked with fixed environment message', async () => {
+  const page = new FakePage(/dashboard/i);
+  const plainError = new Error('CODE-CANARY-3');
+  const inbox = new FakeInboxWithIssueEngineError([codeMessage(1, '111111')], plainError);
+
+  const result = await signIn(page, owner, {
+    baseURL: 'https://app.test', inbox, timeoutMs: 1_000,
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.blocked, true);
+  assert.equal(result.detail, 'The environment could not make the sign in for owner.');
+  assert.ok(!result.detail.includes('CODE-CANARY-3'), 'canary must not appear in detail');
+});
+
+test('signInWithLink with EngineOutputError from inbox.issue returns blocked with fixed message, no canary', async () => {
+  const page = new FakePage(/welcome back/i);
+  const engineError = new EngineOutputError('The engine returned a message in a shape the runner does not know.');
+  const inbox = new FakeInboxWithIssueEngineError([{
+    seq: 1, at: '', provider: 'resend', kind: 'email',
+    to: ['owner@example.test'], subject: 'Sign in', link: 'https://app.test/auth?token=spent',
+  }], engineError);
+
+  const result = await signIn(page, { ...owner, login: 'magic_link' }, {
+    baseURL: 'https://app.test', inbox, timeoutMs: 1_000,
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.blocked, true);
+  assert.equal(result.detail, 'The engine returned a message in a shape the runner does not know.');
+  assert.ok(!result.detail.includes('CODE-CANARY'), 'canary must not appear in detail');
+});
+
+test('signInWithLink with InboxTimeout from inbox.issue returns blocked with timeout message', async () => {
+  const page = new FakePage(/welcome back/i);
+  const timeoutError = new InboxTimeout({ to: 'owner@example.test', hasLink: true }, []);
+  const inbox = new FakeInboxWithIssueEngineError([{
+    seq: 1, at: '', provider: 'resend', kind: 'email',
+    to: ['owner@example.test'], subject: 'Sign in', link: 'https://app.test/auth?token=spent',
+  }], timeoutError);
+
+  const result = await signIn(page, { ...owner, login: 'magic_link' }, {
+    baseURL: 'https://app.test', inbox, timeoutMs: 1_000,
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.blocked, true);
+  assert.match(result.detail, /No message matching/);
+});
+
+test('signInWithCode with CommandInbox run throwing canary yields EngineOutputError fixed message', async () => {
+  const page = new FakePage(/dashboard/i);
+  const run = async (): Promise<string> => { throw new Error('af failed: TOKEN-CANARY-ACCESS'); };
+  const inbox = new CommandInbox(run);
+
+  const result = await signIn(page, owner, {
+    baseURL: 'https://app.test', inbox, timeoutMs: 1_000,
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.blocked, true);
+  assert.equal(result.detail, 'The engine could not be asked for a sign in code.');
+  assert.ok(!result.detail.includes('TOKEN-CANARY-ACCESS'), 'canary must not appear in detail');
+});
+
+test('signInWithLink with CommandInbox run throwing canary yields EngineOutputError fixed message', async () => {
+  const page = new FakePage(/welcome back/i);
+  const run = async (): Promise<string> => { throw new Error('af failed: TOKEN-CANARY-ACCESS'); };
+  const inbox = new CommandInbox(run);
+
+  const result = await signIn(page, { ...owner, login: 'magic_link' }, {
+    baseURL: 'https://app.test', inbox, timeoutMs: 1_000,
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.blocked, true);
+  assert.equal(result.detail, 'The engine could not be asked for a sign in code.');
+  assert.ok(!result.detail.includes('TOKEN-CANARY-ACCESS'), 'canary must not appear in detail');
 });

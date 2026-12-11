@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { matches, waitFor, InboxTimeout, type Message, type InboxSource } from '../src/inbox.ts';
+import { matches, waitFor, InboxTimeout, EngineOutputError, type Message, type InboxSource, CommandInbox } from '../src/inbox.ts';
 
 // Partial with undefined allowed, because exactOptionalPropertyTypes makes
 // "absent" and "explicitly undefined" different types and the tests need to
@@ -100,5 +100,101 @@ test('a timeout with nothing captured says so plainly', async () => {
   await assert.rejects(
     () => waitFor(inbox, { hasCode: true }, { timeoutMs: 40, intervalMs: 10 }),
     /Nothing was captured at all/,
+  );
+});
+
+test('CommandInbox.session rejects truncated JSON with EngineOutputError, no canary leaked', async () => {
+  const run = async (): Promise<string> => '{"storage":"cookie","items":[{"kind":"cookie","name":"n","value":"TOKEN-CANARY-ACCESS';
+  const inbox = new CommandInbox(run);
+
+  await assert.rejects(
+    () => inbox.session('owner'),
+    (err: Error) => {
+      assert.ok(err instanceof EngineOutputError, 'must be EngineOutputError');
+      assert.equal(err.message, 'The engine returned a session in a shape the runner does not know.');
+      assert.ok(!err.message.includes('TOKEN-CANARY-ACCESS'), 'canary must not appear in message');
+      assert.ok(err.cause === undefined, 'must not have a cause');
+      return true;
+    },
+  );
+});
+
+test('CommandInbox.issue rejects truncated JSON with EngineOutputError, no canary leaked', async () => {
+  const run = async (): Promise<string> => '{"seq":1,"code":"CODE-CANARY-1';
+  const inbox = new CommandInbox(run);
+
+  await assert.rejects(
+    () => inbox.issue('owner@example.test', 0, 1000),
+    (err: Error) => {
+      assert.ok(err instanceof EngineOutputError, 'must be EngineOutputError');
+      assert.equal(err.message, 'The engine returned a message in a shape the runner does not know.');
+      assert.ok(!err.message.includes('CODE-CANARY-1'), 'canary must not appear in message');
+      assert.ok(err.cause === undefined, 'must not have a cause');
+      return true;
+    },
+  );
+});
+
+test('CommandInbox.list rejects truncated JSON with EngineOutputError, no canary leaked', async () => {
+  const run = async (): Promise<string> => '[{"seq":1,"code":"CODE-CANARY-2';
+  const inbox = new CommandInbox(run);
+
+  await assert.rejects(
+    () => inbox.list(10),
+    (err: Error) => {
+      assert.ok(err instanceof EngineOutputError, 'must be EngineOutputError');
+      assert.equal(err.message, 'The engine returned an inbox listing in a shape the runner does not know.');
+      assert.ok(!err.message.includes('CODE-CANARY-2'), 'canary must not appear in message');
+      assert.ok(err.cause === undefined, 'must not have a cause');
+      return true;
+    },
+  );
+});
+
+test('CommandInbox.session run throwing with canary yields EngineOutputError with fixed text', async () => {
+  const run = async (): Promise<string> => { throw new Error('af failed: TOKEN-CANARY-ACCESS'); };
+  const inbox = new CommandInbox(run);
+
+  await assert.rejects(
+    () => inbox.session('owner'),
+    (err: Error) => {
+      assert.ok(err instanceof EngineOutputError, 'must be EngineOutputError');
+      assert.equal(err.message, 'The engine could not be asked for a session.');
+      assert.ok(!err.message.includes('TOKEN-CANARY-ACCESS'), 'canary must not appear in message');
+      assert.ok(err.cause === undefined, 'must not have a cause');
+      return true;
+    },
+  );
+});
+
+test('CommandInbox.issue run throwing with canary yields EngineOutputError with fixed text', async () => {
+  const run = async (): Promise<string> => { throw new Error('af failed: TOKEN-CANARY-ACCESS'); };
+  const inbox = new CommandInbox(run);
+
+  await assert.rejects(
+    () => inbox.issue('owner@example.test', 0, 1000),
+    (err: Error) => {
+      assert.ok(err instanceof EngineOutputError, 'must be EngineOutputError');
+      assert.equal(err.message, 'The engine could not be asked for a sign in code.');
+      assert.ok(!err.message.includes('TOKEN-CANARY-ACCESS'), 'canary must not appear in message');
+      assert.ok(err.cause === undefined, 'must not have a cause');
+      return true;
+    },
+  );
+});
+
+test('CommandInbox.list run throwing with canary yields EngineOutputError with fixed text', async () => {
+  const run = async (): Promise<string> => { throw new Error('af failed: TOKEN-CANARY-ACCESS'); };
+  const inbox = new CommandInbox(run);
+
+  await assert.rejects(
+    () => inbox.list(10),
+    (err: Error) => {
+      assert.ok(err instanceof EngineOutputError, 'must be EngineOutputError');
+      assert.equal(err.message, 'The engine could not be asked for the inbox.');
+      assert.ok(!err.message.includes('TOKEN-CANARY-ACCESS'), 'canary must not appear in message');
+      assert.ok(err.cause === undefined, 'must not have a cause');
+      return true;
+    },
   );
 });

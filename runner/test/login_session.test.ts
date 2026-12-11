@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { signIn, FIELD, type Page, type Persona } from '../src/login.ts';
-import type { InboxSource, SessionBundle } from '../src/inbox.ts';
-import { CommandInbox } from '../src/inbox.ts';
+import type { InboxSource, SessionBundle, Match, Message } from '../src/inbox.ts';
+import { CommandInbox, EngineOutputError, InboxTimeout } from '../src/inbox.ts';
 
 /** FakePage records what was typed and pressed, and answers with whatever the
  *  test says the application would show. */
@@ -100,21 +100,6 @@ class FakeInboxWithSession implements InboxSource {
   }
 }
 
-interface Message {
-  readonly seq: number;
-  readonly at: string;
-  readonly provider: string;
-  readonly kind: string;
-  readonly from?: string;
-  readonly to?: readonly string[];
-  readonly subject?: string;
-  readonly text?: string;
-  readonly html?: string;
-  readonly links?: readonly string[];
-  readonly link?: string;
-  readonly code?: string;
-}
-
 const owner: Persona = {
   name: 'owner', email: 'owner@example.test', password: 'correct horse', login: 'session',
 };
@@ -172,7 +157,7 @@ test('login session with page without installSession is blocked', async () => {
   assert.equal(result.detail, 'This browser cannot install a session.');
 });
 
-test('login session with inbox.session rejecting is blocked with the message', async () => {
+test('login session with inbox.session rejecting plain error is blocked with fixed environment message', async () => {
   const page = new FakePage(/dashboard/i);
   const inbox = new FakeInboxWithSession(new Error('session unavailable'));
 
@@ -182,7 +167,7 @@ test('login session with inbox.session rejecting is blocked with the message', a
 
   assert.equal(result.ok, false);
   assert.equal(result.blocked, true);
-  assert.equal(result.detail, 'session unavailable');
+  assert.equal(result.detail, 'The environment could not make the sign in for owner.');
 });
 
 test('login none still returns ok with no calls', async () => {
@@ -419,4 +404,80 @@ test('login session successful install detail mentions storage kind not values',
   assert.match(result.detail, /cookie/);
   assert.ok(!result.detail.includes('abc123'), 'cookie value must not appear in detail');
   assert.ok(!result.detail.includes('xyz789'), 'localStorage value must not appear in detail');
+});
+
+class FakeInboxWithSessionEngineError implements InboxSource {
+  sessionError: Error;
+  messages: Message[] = [];
+
+  constructor(sessionError: Error) {
+    this.sessionError = sessionError;
+  }
+
+  async list(limit: number): Promise<readonly Message[]> {
+    return this.messages;
+  }
+
+  async session(persona: string): Promise<SessionBundle> {
+    throw this.sessionError;
+  }
+}
+
+test('login session with EngineOutputError from inbox.session returns blocked with fixed message, no canary', async () => {
+  const page = new FakePage(/dashboard/i);
+  const engineError = new EngineOutputError('The engine returned a session in a shape the runner does not know.');
+  const inbox = new FakeInboxWithSessionEngineError(engineError);
+
+  const result = await signIn(page, owner, {
+    baseURL: 'https://app.test', inbox, timeoutMs: 1_000,
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.blocked, true);
+  assert.equal(result.detail, 'The engine returned a session in a shape the runner does not know.');
+  assert.ok(!result.detail.includes('TOKEN-CANARY'), 'canary must not appear in detail');
+});
+
+test('login session with InboxTimeout from inbox.session returns blocked with timeout message', async () => {
+  const page = new FakePage(/dashboard/i);
+  const timeoutError = new InboxTimeout({ hasCode: true }, []);
+  const inbox = new FakeInboxWithSessionEngineError(timeoutError);
+
+  const result = await signIn(page, owner, {
+    baseURL: 'https://app.test', inbox, timeoutMs: 1_000,
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.blocked, true);
+  assert.match(result.detail, /No message matching/);
+});
+
+test('login session with plain Error from inbox.session returns blocked with fixed environment message', async () => {
+  const page = new FakePage(/dashboard/i);
+  const plainError = new Error('CODE-CANARY-3');
+  const inbox = new FakeInboxWithSessionEngineError(plainError);
+
+  const result = await signIn(page, owner, {
+    baseURL: 'https://app.test', inbox, timeoutMs: 1_000,
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.blocked, true);
+  assert.equal(result.detail, 'The environment could not make the sign in for owner.');
+  assert.ok(!result.detail.includes('CODE-CANARY-3'), 'canary must not appear in detail');
+});
+
+test('login session with CommandInbox run throwing canary yields EngineOutputError fixed message', async () => {
+  const page = new FakePage(/dashboard/i);
+  const run = async (): Promise<string> => { throw new Error('af failed: TOKEN-CANARY-ACCESS'); };
+  const inbox = new CommandInbox(run);
+
+  const result = await signIn(page, owner, {
+    baseURL: 'https://app.test', inbox, timeoutMs: 1_000,
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.blocked, true);
+  assert.equal(result.detail, 'The engine could not be asked for a session.');
+  assert.ok(!result.detail.includes('TOKEN-CANARY-ACCESS'), 'canary must not appear in detail');
 });

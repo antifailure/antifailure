@@ -8,7 +8,7 @@
 // label a screen reader depends on. That second case is a bug worth failing on.
 
 import type { Message, InboxSource, Match, SessionBundle } from './inbox.ts';
-import { waitFor } from './inbox.ts';
+import { waitFor, EngineOutputError, InboxTimeout } from './inbox.ts';
 import { totpCode, secondsIntoWindow, PERIOD } from './totp.ts';
 
 /** How a persona signs in.
@@ -282,10 +282,13 @@ export async function signIn(
     try {
       bundle = await options.inbox.session(persona.name);
     } catch (err) {
+      const detail = err instanceof EngineOutputError || err instanceof InboxTimeout
+        ? err.message
+        : `The environment could not make the sign in for ${persona.name}.`;
       return {
         ok: false,
         blocked: true,
-        detail: err instanceof Error ? err.message : String(err),
+        detail,
       };
     }
     try {
@@ -389,10 +392,10 @@ async function signInWithLink(
       message = await waitFor(inbox, want, { timeoutMs, after: floor });
     }
   } catch (err) {
-    return {
-      ok: false, blocked: true,
-      detail: err instanceof Error ? err.message : String(err),
-    };
+    const detail = err instanceof EngineOutputError || err instanceof InboxTimeout
+      ? err.message
+      : `The environment could not make the sign in for ${persona.name}.`;
+    return { ok: false, blocked: true, detail };
   }
   if (!message.link) {
     return {
@@ -441,7 +444,10 @@ async function signInWithCode(
       message = await waitFor(inbox, { to: recipient, hasCode: true }, { timeoutMs, after: floor });
     }
   } catch (err) {
-    return { ok: false, blocked: true, detail: err instanceof Error ? err.message : String(err) };
+    const detail = err instanceof EngineOutputError || err instanceof InboxTimeout
+      ? err.message
+      : `The environment could not make the sign in for ${persona.name}.`;
+    return { ok: false, blocked: true, detail };
   }
   if (!message.code) {
     return {
