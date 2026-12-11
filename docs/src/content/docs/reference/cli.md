@@ -921,6 +921,11 @@ That order matters. The message has usually been sent before anybody starts
 waiting for it, and a wait that only looks forward is how a test passes on a
 slow machine and fails on a fast one.
 
+For a persona that signs in by a mailed code or link this command returns the
+newest code issued after the wait began or after since. When none has arrived
+it asks the branch auth for one once and waits out the per address cooldown
+within timeout. af inbox list never makes a code.
+
 ```
 af inbox wait [flags]
 ```
@@ -934,6 +939,9 @@ af inbox wait --subject 'Verify your email' --timeout 60s
 | Flag | Default | What it does |
 | --- | --- | --- |
 | `--branch` | - | Branch to read, defaulting to the checked out one. |
+| `--no-mint` | `false` | Only wait for what already arrived, do not mint a code. |
+| `--persona` | - | Wait for a message for this persona by name. |
+| `--since` | `0` | Only messages with sequence greater than this. |
 | `--subject` | - | Wait for a subject containing this text. |
 | `--timeout` | `1m0s` | How long to wait. |
 | `--to` | - | Wait for a message addressed to this recipient. |
@@ -2068,6 +2076,47 @@ af oracle --baseline origin/main --fail-on any
 | `--fail-on` | - | Lowest severity that fails the command: none, minor, major, or critical. |
 | `--keep` | `false` | Leave the baseline environment up, for looking at a difference. |
 | `--report` | - | Write the report here as well as to the terminal. |
+
+### `af personas`
+
+Persona session operations.
+
+Commands for working with persona sessions.
+
+```
+af personas
+```
+
+```
+af personas session owner
+```
+
+Subcommands:
+
+- [`af personas session`](#af-personas-session) Make a signed in session for a persona.
+
+### `af personas session`
+
+Make a signed in session for a persona.
+
+Creates a signed in session for a persona whose login is session.
+
+The session is printed in the form the application's auth library keeps it so a
+browser can install it. The output is a credential and is printed only to
+stdout, never logged. The runner calls this command.
+
+```
+af personas session <name> [flags]
+```
+
+```
+af personas session owner -o json
+```
+
+| Flag | Default | What it does |
+| --- | --- | --- |
+| `--branch` | - | Branch to read, defaulting to the checked out one. |
+| `--timeout` | `1m30s` | How long to wait for the session. |
 
 ### `af provider`
 

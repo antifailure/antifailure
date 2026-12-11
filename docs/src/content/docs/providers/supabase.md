@@ -398,6 +398,38 @@ is not an account that can sign in. A golden carries the rows so that foreign
 keys resolve; creating a persona that can actually log in is the job of the
 Supabase auth adapter, described in [Personas](/docs/guides/personas).
 
+## The branch's auth
+
+A branch is a project of its own, and its auth starts with the parent project's
+settings. That has three consequences for an environment, and Antifailure
+handles each on the environment's own branch only.
+
+**Where links lead.** The branch inherits production's site URL, so a sign in
+link its auth builds points at production. At `af up`, once the environment's
+address is known, the provider sets the branch's `site_url` and
+`uri_allow_list` to that address through `PATCH /v1/projects/{ref}/config/auth`
+and reads the setting back. The call is refused for the production project, for
+the default branch, and for any branch that is not an environment's (a golden
+keeps the config it has), the same way a rename or a delete is. If the branch
+does not keep the setting, `af up` finishes and lists it as degraded. When the
+engine makes a sign in code it also passes the environment's address as
+`redirect_to`, and it withholds any link that leads elsewhere.
+
+**Who the persona is.** `auth.users.role` is the Postgres role in the token, so
+it is always `authenticated`. The persona's own `role:` is written to
+`user_metadata.role`.
+
+**Whether mail can be sent.** It cannot. The branch's mailer answers `500 Error
+sending magic link email`, so an application that asks for a code itself never
+shows its code field. See [Personas](/docs/guides/personas) for the two ways
+through, `login: session` and a branch with SMTP of your own. The Management API
+accepts `smtp_host`, `smtp_port`, `smtp_user`, `smtp_pass`, `smtp_admin_email`
+and `smtp_max_frequency` on that same endpoint, and Supabase documents branch
+secrets for SMTP credentials. Antifailure does not configure a mail server for
+the branch itself, because the server would have to be reachable from Supabase's
+network and nothing the engine runs is, and whether the endpoint accepts SMTP
+settings for a branch project has not been measured.
+
 ## Where the attestation lives
 
 Inside the golden, in a table, so it travels with the data it describes:

@@ -38,7 +38,7 @@ func (g *fakeGoTrue) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"msg":"echoes ` + got["email"].(string) + `"}`))
 		return
 	}
-	_, _ = w.Write([]byte(`{"action_link":"https://branch.example.test/auth/v1/verify?token=abc&type=magiclink","email_otp":"482913","hashed_token":"zzz"}`))
+	_, _ = w.Write([]byte(`{"action_link":"https://branch.example.test/auth/v1/verify?token=abc&type=magiclink&redirect_to=http%3A%2F%2F127.0.0.1%3A46000","email_otp":"482913","hashed_token":"zzz"}`))
 }
 
 type adminProvider struct {
@@ -75,27 +75,27 @@ func TestMintForMakesTheCodeThroughTheBranchAuthAdminAPI(t *testing.T) {
 	g := &fakeGoTrue{t: t, key: "branch-service-key-1"}
 	o, s, ap := mintFixture(t, schema.LoginEmailCode, g)
 
-	msg, ok, err := o.mintFor(context.Background(), s, "customer@example.test")
+	msg, ok, err := o.mintFor(context.Background(), s, "customer@example.test", "http://127.0.0.1:46000")
 	require.NoError(t, err)
 	require.True(t, ok)
 	require.Equal(t, "482913", msg.Code)
 	require.Equal(t, []string{"customer@example.test"}, msg.To)
 	require.Contains(t, msg.Link(), "type=magiclink")
 	require.Equal(t, "branch-ref-1", ap.seen.ProviderRef, "the branch's own reference, from the journal")
-	require.Equal(t, []map[string]any{{"type": "magiclink", "email": "customer@example.test"}}, g.requests)
+	require.Equal(t, []map[string]any{{"type": "magiclink", "email": "customer@example.test", "redirect_to": "http://127.0.0.1:46000"}}, g.requests)
 }
 
 func TestMintForDoesNothingForAPersonaThatDoesNotSignInByMail(t *testing.T) {
 	g := &fakeGoTrue{t: t, key: "k"}
 	o, s, _ := mintFixture(t, schema.LoginPassword, g)
-	_, ok, err := o.mintFor(context.Background(), s, "customer@example.test")
+	_, ok, err := o.mintFor(context.Background(), s, "customer@example.test", "http://127.0.0.1:46000")
 	require.NoError(t, err)
 	require.False(t, ok)
 	require.Empty(t, g.requests, "no request for a persona that signs in with a password")
 
 	// And not for an address that is not a persona's.
 	o2, s2, _ := mintFixture(t, schema.LoginEmailCode, &fakeGoTrue{t: t, key: "k"})
-	_, ok, err = o2.mintFor(context.Background(), s2, "stranger@example.test")
+	_, ok, err = o2.mintFor(context.Background(), s2, "stranger@example.test", "http://127.0.0.1:46000")
 	require.NoError(t, err)
 	require.False(t, ok)
 }
@@ -104,7 +104,7 @@ func TestMintForDoesNothingWhenTheProviderCannotMint(t *testing.T) {
 	g := &fakeGoTrue{t: t, key: "k"}
 	o, s, _ := mintFixture(t, schema.LoginEmailCode, g)
 	s.dbProv = nil
-	_, ok, err := o.mintFor(context.Background(), s, "customer@example.test")
+	_, ok, err := o.mintFor(context.Background(), s, "customer@example.test", "http://127.0.0.1:46000")
 	require.NoError(t, err)
 	require.False(t, ok)
 }
@@ -112,7 +112,7 @@ func TestMintForDoesNothingWhenTheProviderCannotMint(t *testing.T) {
 func TestMintForReportsARefusalWithoutEchoingTheBody(t *testing.T) {
 	g := &fakeGoTrue{t: t, key: "branch-service-key-1", status: http.StatusInternalServerError}
 	o, s, _ := mintFixture(t, schema.LoginMagicLink, g)
-	_, ok, err := o.mintFor(context.Background(), s, "customer@example.test")
+	_, ok, err := o.mintFor(context.Background(), s, "customer@example.test", "http://127.0.0.1:46000")
 	require.Error(t, err)
 	require.False(t, ok)
 	require.Contains(t, err.Error(), "HTTP 500")

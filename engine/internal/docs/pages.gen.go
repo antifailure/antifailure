@@ -13867,7 +13867,7 @@ is reserved for fictional use, for the same reason.
 | ` + "`" + `email_code` + "`" + ` | Waits for the mail, reads the code. |
 | ` + "`" + `sms_code` + "`" + ` | Reads the code from the captured text. |
 | ` + "`" + `totp` + "`" + ` | Types the password, then generates the code from the enrolled secret. |
-| ` + "`" + `session` + "`" + ` | Does not sign in through a form. |
+| ` + "`" + `session` + "`" + ` | Does not use the sign in page: the environment makes the session and the runner installs it (hosted Supabase). |
 
 Everything except ` + "`" + `none` + "`" + ` and ` + "`" + `password` + "`" + ` depends on capture mode: a magic link
 that was really emailed is a link the agent cannot read, and a real address
@@ -13875,25 +13875,83 @@ receiving it is a person getting mail from a pull request.
 
 ### Sign in by an emailed code on a Supabase branch
 
-Supabase's own mailer cannot send from a branch, so the mail an application asks
-Supabase Auth for never arrives anywhere, and the egress capture never sees it
-because it was not sent through the application. When a persona signs in with
-` + "`" + `email_code` + "`" + ` or ` + "`" + `magic_link` + "`" + ` and the database is a Supabase branch, ` + "`" + `af inbox
-list` + "`" + ` and ` + "`" + `af inbox wait` + "`" + ` make the code themselves: they ask the branch's auth
-admin API (` + "`" + `generate_link` + "`" + `, with the branch's own service role key, never
-production's) for the code and link the mail would have carried, and show it in
-the inbox as a message from ` + "`" + `supabase-auth` + "`" + `. Nothing is mailed. The same code is
-shown for 30 seconds, because the runner reads the inbox repeatedly during one
-sign in and a new code on every read would replace the one it is about to type.
+A Supabase branch's auth cannot send mail. When the application asks it for a
+code (` + "`" + `signInWithOtp` + "`" + `) the branch answers ` + "`" + `500 Error sending magic link email` + "`" + `,
+the application turns that into an error, and its page never shows the field the
+code goes in. The egress capture never sees the mail either, because the
+application did not send it. So on a branch the page's own code step cannot be
+driven with the branch's default mailer, and nothing Antifailure does can change
+what the application does with that error. There are two honest ways through.
 
-Two limits. A code made this way is numbered one above everything the inbox
-holds, and a capture that arrives later counts on from its own sequence, so an
-application that also sends its own mail during the same run can have one
-capture missed. And this was written against a fake GoTrue: a real branch run is
-still to be proven.
+**` + "`" + `login: session` + "`" + ` (what ` + "`" + `af init` + "`" + ` drafts for a Supabase project).** The
+environment signs the persona in and the page's sign in is not used. The engine
+asks the branch's auth admin API (` + "`" + `generate_link` + "`" + `, with the branch's own service
+role key, never production's) for a code, verifies it against the branch's own
+` + "`" + `/auth/v1/verify` + "`" + ` with the branch's publishable key (the call the page's
+` + "`" + `verifyOtp` + "`" + ` makes), and the runner installs the resulting session the way the
+application's auth library keeps it: as the ` + "`" + `sb-<ref>-auth-token` + "`" + ` cookie in the
+` + "`" + `@supabase/ssr` + "`" + ` format (chunked past 3180 characters), or as the same key in
+` + "`" + `localStorage` + "`" + ` for ` + "`" + `supabase-js` + "`" + ` alone. The engine reads which from the
+project's ` + "`" + `package.json` + "`" + `; ` + "`" + `session_storage: cookie` + "`" + ` or ` + "`" + `local_storage` + "`" + ` on the
+persona overrides it. The report says the session was installed and that the
+sign in page was not used, so nobody mistakes it for the page flow.
 
-` + "`" + `af init` + "`" + ` writes ` + "`" + `login: email_code` + "`" + ` for the personas when the source calls
-` + "`" + `signInWithOtp` + "`" + ` with an email and never ` + "`" + `signInWithPassword` + "`" + `.
+` + "`" + "`" + "`" + `yaml
+personas:
+  - name: owner
+    email: owner@example.test
+    role: admin
+    login: session
+    session_storage: cookie   # optional; detected from package.json when absent
+` + "`" + "`" + "`" + `
+
+**` + "`" + `login: email_code` + "`" + ` drives the page.** It works when the branch can deliver
+mail, which means giving the branch a working SMTP server of your own (Supabase
+documents branch secrets and the ` + "`" + `[auth.smtp]` + "`" + ` block of ` + "`" + `config.toml` + "`" + `; the
+Management API takes ` + "`" + `smtp_host` + "`" + `, ` + "`" + `smtp_port` + "`" + `, ` + "`" + `smtp_user` + "`" + `, ` + "`" + `smtp_pass` + "`" + ` on
+` + "`" + `PATCH /v1/projects/{ref}/config/auth` + "`" + `). Antifailure does not point a branch at
+an SMTP sink of its own: Supabase's auth would have to reach that sink from
+Supabase's network, and the capture runs on the machine that runs the
+environment, a laptop or a runner with no public mail port, so nothing it hosts
+is reachable from there. Whether Supabase accepts SMTP settings on a branch
+project through that endpoint has not been measured.
+
+#### The inbox contract
+
+* ` + "`" + `af inbox list` + "`" + ` never makes a code. Reading the inbox must not use up GoTrue's
+  60 second per address allowance, because the application's own request for a
+  code is refused for as long as that allowance is spent.
+* ` + "`" + `af inbox wait --persona <name>` + "`" + ` (or ` + "`" + `--to <address>` + "`" + `) returns the newest code
+  for that persona issued after the wait began, or after ` + "`" + `--since <number>` + "`" + `. A
+  code the application's own request or an earlier wait already replaced is
+  never returned. When none has arrived it asks the branch's auth for one, once,
+  and waits out GoTrue's cooldown inside ` + "`" + `--timeout` + "`" + `; if the cooldown is longer
+  than the time left it says how many seconds remain. ` + "`" + `--no-mint` + "`" + ` only waits for
+  what arrives.
+* The runner reads the inbox before it presses the button only to learn where
+  the numbering stood, and asks for the code after the button, so the
+  application's own request always comes first.
+* A code is minted with ` + "`" + `redirect_to` + "`" + ` set to the environment's own address. A
+  link whose redirect leads anywhere else is withheld and only the code is
+  shown. At ` + "`" + `af up` + "`" + ` the branch's site URL and redirect allow list are set to the
+  environment's address, on the environment's own branch only; the call is
+  refused for production and for the default branch.
+* Two waits for one persona at the same time share one code.
+
+A persona's ` + "`" + `role:` + "`" + ` is the application's own word for the role. On Supabase it is
+written to ` + "`" + `user_metadata.role` + "`" + `, and the database role in the token
+(` + "`" + `auth.users.role` + "`" + `) is always ` + "`" + `authenticated` + "`" + `, because the database API runs every query
+as that role and an application role such as ` + "`" + `member` + "`" + ` is not a database role.
+
+Known limits: a code made by the engine is numbered one above everything the
+inbox holds, so a capture that arrives later can share a number with it; and
+all of this was written against fake auth and management servers, so a run on a
+real branch is still to be proven.
+
+` + "`" + `af init` + "`" + ` writes ` + "`" + `login: session` + "`" + ` for the personas when the project has a
+Supabase directory and the source calls ` + "`" + `signInWithOtp` + "`" + ` with an email and never
+` + "`" + `signInWithPassword` + "`" + `, and ` + "`" + `login: email_code` + "`" + ` with the sign in page's ` + "`" + `sign_in_path` + "`" + ` when it
+finds one for the same source without one.
 
 A persona set to ` + "`" + `none` + "`" + ` has no account, so nothing is created for it and your
 application does not need anywhere to put one. That is the shape an API with no
@@ -19091,6 +19149,38 @@ is not an account that can sign in. A golden carries the rows so that foreign
 keys resolve; creating a persona that can actually log in is the job of the
 Supabase auth adapter, described in [Personas](/docs/guides/personas).
 
+## The branch's auth
+
+A branch is a project of its own, and its auth starts with the parent project's
+settings. That has three consequences for an environment, and Antifailure
+handles each on the environment's own branch only.
+
+**Where links lead.** The branch inherits production's site URL, so a sign in
+link its auth builds points at production. At ` + "`" + `af up` + "`" + `, once the environment's
+address is known, the provider sets the branch's ` + "`" + `site_url` + "`" + ` and
+` + "`" + `uri_allow_list` + "`" + ` to that address through ` + "`" + `PATCH /v1/projects/{ref}/config/auth` + "`" + `
+and reads the setting back. The call is refused for the production project, for
+the default branch, and for any branch that is not an environment's (a golden
+keeps the config it has), the same way a rename or a delete is. If the branch
+does not keep the setting, ` + "`" + `af up` + "`" + ` finishes and lists it as degraded. When the
+engine makes a sign in code it also passes the environment's address as
+` + "`" + `redirect_to` + "`" + `, and it withholds any link that leads elsewhere.
+
+**Who the persona is.** ` + "`" + `auth.users.role` + "`" + ` is the Postgres role in the token, so
+it is always ` + "`" + `authenticated` + "`" + `. The persona's own ` + "`" + `role:` + "`" + ` is written to
+` + "`" + `user_metadata.role` + "`" + `.
+
+**Whether mail can be sent.** It cannot. The branch's mailer answers ` + "`" + `500 Error
+sending magic link email` + "`" + `, so an application that asks for a code itself never
+shows its code field. See [Personas](/docs/guides/personas) for the two ways
+through, ` + "`" + `login: session` + "`" + ` and a branch with SMTP of your own. The Management API
+accepts ` + "`" + `smtp_host` + "`" + `, ` + "`" + `smtp_port` + "`" + `, ` + "`" + `smtp_user` + "`" + `, ` + "`" + `smtp_pass` + "`" + `, ` + "`" + `smtp_admin_email` + "`" + `
+and ` + "`" + `smtp_max_frequency` + "`" + ` on that same endpoint, and Supabase documents branch
+secrets for SMTP credentials. Antifailure does not configure a mail server for
+the branch itself, because the server would have to be reachable from Supabase's
+network and nothing the engine runs is, and whether the endpoint accepts SMTP
+settings for a branch project has not been measured.
+
 ## Where the attestation lives
 
 Inside the golden, in a table, so it travels with the data it describes:
@@ -20607,6 +20697,11 @@ That order matters. The message has usually been sent before anybody starts
 waiting for it, and a wait that only looks forward is how a test passes on a
 slow machine and fails on a fast one.
 
+For a persona that signs in by a mailed code or link this command returns the
+newest code issued after the wait began or after since. When none has arrived
+it asks the branch auth for one once and waits out the per address cooldown
+within timeout. af inbox list never makes a code.
+
 ` + "`" + "`" + "`" + `
 af inbox wait [flags]
 ` + "`" + "`" + "`" + `
@@ -20620,6 +20715,9 @@ af inbox wait --subject 'Verify your email' --timeout 60s
 | Flag | Default | What it does |
 | --- | --- | --- |
 | ` + "`" + `--branch` + "`" + ` | - | Branch to read, defaulting to the checked out one. |
+| ` + "`" + `--no-mint` + "`" + ` | ` + "`" + `false` + "`" + ` | Only wait for what already arrived, do not mint a code. |
+| ` + "`" + `--persona` + "`" + ` | - | Wait for a message for this persona by name. |
+| ` + "`" + `--since` + "`" + ` | ` + "`" + `0` + "`" + ` | Only messages with sequence greater than this. |
 | ` + "`" + `--subject` + "`" + ` | - | Wait for a subject containing this text. |
 | ` + "`" + `--timeout` + "`" + ` | ` + "`" + `1m0s` + "`" + ` | How long to wait. |
 | ` + "`" + `--to` + "`" + ` | - | Wait for a message addressed to this recipient. |
@@ -21754,6 +21852,47 @@ af oracle --baseline origin/main --fail-on any
 | ` + "`" + `--fail-on` + "`" + ` | - | Lowest severity that fails the command: none, minor, major, or critical. |
 | ` + "`" + `--keep` + "`" + ` | ` + "`" + `false` + "`" + ` | Leave the baseline environment up, for looking at a difference. |
 | ` + "`" + `--report` + "`" + ` | - | Write the report here as well as to the terminal. |
+
+### ` + "`" + `af personas` + "`" + `
+
+Persona session operations.
+
+Commands for working with persona sessions.
+
+` + "`" + "`" + "`" + `
+af personas
+` + "`" + "`" + "`" + `
+
+` + "`" + "`" + "`" + `
+af personas session owner
+` + "`" + "`" + "`" + `
+
+Subcommands:
+
+- [` + "`" + `af personas session` + "`" + `](#af-personas-session) Make a signed in session for a persona.
+
+### ` + "`" + `af personas session` + "`" + `
+
+Make a signed in session for a persona.
+
+Creates a signed in session for a persona whose login is session.
+
+The session is printed in the form the application's auth library keeps it so a
+browser can install it. The output is a credential and is printed only to
+stdout, never logged. The runner calls this command.
+
+` + "`" + "`" + "`" + `
+af personas session <name> [flags]
+` + "`" + "`" + "`" + `
+
+` + "`" + "`" + "`" + `
+af personas session owner -o json
+` + "`" + "`" + "`" + `
+
+| Flag | Default | What it does |
+| --- | --- | --- |
+| ` + "`" + `--branch` + "`" + ` | - | Branch to read, defaulting to the checked out one. |
+| ` + "`" + `--timeout` + "`" + ` | ` + "`" + `1m30s` + "`" + ` | How long to wait for the session. |
 
 ### ` + "`" + `af provider` + "`" + `
 
@@ -28891,11 +29030,12 @@ One account an agent logs in as. Personas are created or reconciled in the golde
 | --- | --- | --- | --- |
 | ` + "`" + `attributes` + "`" + ` | object | no | Extra columns to set on the persona's row, for a schema with application specific fields. Max properties 50. |
 | ` + "`" + `email` + "`" + ` | string | no | Login address. Defaults to name@example.test, which is a reserved domain that can never receive mail. Max length 254. |
-| ` + "`" + `login` + "`" + ` | ` + "`" + `none` + "`" + `, ` + "`" + `password` + "`" + `, ` + "`" + `magic_link` + "`" + `, ` + "`" + `email_code` + "`" + `, ` + "`" + `sms_code` + "`" + `, ` + "`" + `totp` + "`" + `, ` + "`" + `session` + "`" + ` | no | How this persona signs in. none is for an application with no sign in, or a page that is public: the agent goes straight to start_path. magic_link and email_code read the message from the captured inbox, so they work with no mail provider at all. The runner drives none, password, magic_link, email_code and sms_code today; a persona set to totp or session is reported as blocked with the reason, rather than failing the change. Defaults to ` + "`" + `password` + "`" + `. |
+| ` + "`" + `login` + "`" + ` | ` + "`" + `none` + "`" + `, ` + "`" + `password` + "`" + `, ` + "`" + `magic_link` + "`" + `, ` + "`" + `email_code` + "`" + `, ` + "`" + `sms_code` + "`" + `, ` + "`" + `totp` + "`" + `, ` + "`" + `session` + "`" + ` | no | How this persona signs in. none is for an application with no sign in, or a page that is public: the agent goes straight to start_path. magic_link and email_code read the message from the captured inbox, so they work with no mail provider at all. The runner drives none, password, magic_link, email_code and sms_code today; a persona set to totp is reported as blocked with the reason, rather than failing the change. session is signed in by the environment itself on a hosted Supabase branch: the engine verifies a code it minted and the runner installs the session, without the sign in page. Defaults to ` + "`" + `password` + "`" + `. |
 | ` + "`" + `mfa` + "`" + ` | boolean | no | Whether to enroll a time based one time password secret, which the runner holds so that it can complete a challenge. Defaults to ` + "`" + `false` + "`" + `. |
 | ` + "`" + `name` + "`" + ` | string | **yes** | Max length 40, matches ` + "`" + `^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$` + "`" + `. |
 | ` + "`" + `phone` + "`" + ` | string | no | Number an SMS code is sent to. Defaults to a number in the +1 555 0100 block, which is reserved for fictional use and can never reach a real handset. Only sms_code uses it. Max length 32. |
 | ` + "`" + `role` + "`" + ` | string | no | Application role to provision, for example admin or member. Interpreted by the authentication adapter. Max length 64. |
+| ` + "`" + `session_storage` + "`" + ` | ` + "`" + `cookie` + "`" + `, ` + "`" + `local_storage` + "`" + ` | no | Where the application's auth library keeps the session of a persona whose login is session. cookie is what @supabase/ssr does; local_storage is what supabase-js does in a browser. Omit it and the engine reads it from the project's package.json. |
 | ` + "`" + `sign_in_path` + "`" + ` | string | no | Where this persona's sign-in form lives, when it is not where the workflow starts. The runner looks for a form at the workflow's start path first and then at the usual paths, which finds the wrong form for a persona whose sign-in surface is elsewhere on the same origin, such as an operator portal beside a customer console. Max length 512. |
 | ` + "`" + `tenant` + "`" + ` | string | no | The account boundary this persona belongs to, an identity label only. It is never a credential and does not change how the persona is provisioned or signs in; the security suite's access-probe pass reads it to decide a cross-tenant reach. Absent when the application has no tenant boundary. Max length 128. |
 

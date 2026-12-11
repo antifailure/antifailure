@@ -130,6 +130,8 @@ var commandExamples = map[string]string{
 		"# Blocks until the message arrives, or the timeout runs out.\n" +
 		"af inbox wait --to ada@example.com\n" +
 		"af inbox wait --subject 'Verify your email' --timeout 60s",
+	"af personas":         "af personas session owner",
+	"af personas session": "af personas session owner -o json",
 	"af init": "" +
 		"af init\n" +
 		"af init --non-interactive --answer database.present=yes",

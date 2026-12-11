@@ -667,7 +667,27 @@ const (
 	LoginEmailCode LoginStrategy = "email_code"
 	LoginSMSCode   LoginStrategy = "sms_code"
 	LoginTOTP      LoginStrategy = "totp"
-	LoginSession   LoginStrategy = "session"
+	// LoginSession is a persona the ENVIRONMENT signs in: the engine makes a
+	// session and the runner installs it into the browser, without using the
+	// application's sign in page. For a hosted Supabase branch the session comes
+	// from verifying a code the engine minted against the branch's own
+	// /auth/v1/verify, the call the page's verifyOtp makes. It is the explicit
+	// choice for an application whose own code request cannot work on a branch
+	// (the branch's auth mailer cannot send mail), and it must not be mistaken
+	// for the page flow, which email_code drives.
+	LoginSession LoginStrategy = "session"
+)
+
+// SessionStorage is where the application's auth library keeps the session.
+type SessionStorage string
+
+const (
+	// SessionStorageCookie is the @supabase/ssr style: the session is written
+	// as one or more cookies.
+	SessionStorageCookie SessionStorage = "cookie"
+	// SessionStorageLocal is the supabase-js in the browser style: the session
+	// is written to localStorage.
+	SessionStorageLocal SessionStorage = "local_storage"
 )
 
 // Persona is an account an agent logs in as.
@@ -694,6 +714,11 @@ type Persona struct {
 	// begins at the workflow's start path, which is the wrong one for the
 	// persona that signs in somewhere else.
 	SignInPath string `json:"sign_in_path,omitempty" yaml:"sign_in_path,omitempty"`
+	// SessionStorage is where the application's auth library keeps the session
+	// of a persona whose login is session: cookie (the @supabase/ssr style) or
+	// local_storage (supabase-js in the browser). Empty means the engine reads
+	// it from the project's package.json. Only meaningful with login: session.
+	SessionStorage string `json:"session_storage,omitempty" yaml:"session_storage,omitempty"`
 }
 
 // AuthAdapter names how personas are created.

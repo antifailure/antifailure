@@ -26,6 +26,19 @@ export interface Message {
   readonly code?: string;
 }
 
+/** One item in a session bundle. */
+export interface SessionItem {
+  readonly kind: 'cookie' | 'local_storage';
+  readonly name: string;
+  readonly value: string;
+}
+
+/** A session bundle returned by the environment for a persona that signs in with login: session. */
+export interface SessionBundle {
+  readonly storage: 'cookie' | 'local_storage';
+  readonly items: readonly SessionItem[];
+}
+
 /** What to wait for. */
 export interface Match {
   readonly to?: string;
@@ -39,6 +52,13 @@ export interface Match {
 /** Reads what the environment captured. */
 export interface InboxSource {
   list(limit: number): Promise<readonly Message[]>;
+  /** Returns the newest code for a recipient issued after a sequence number.
+   *  The engine's answer to "give me the newest code for this recipient issued after this sequence number",
+   *  which may make one on demand (once, honoring the cooldown) for a persona that signs in by mail. */
+  issue?(to: string, since: number, timeoutMs: number): Promise<Message>;
+  /** Returns a session bundle for a persona whose login is 'session'.
+   *  Prints a session bundle: JSON {"storage":"cookie"|"local_storage","items":[{"kind":"cookie"|"local_storage","name":"...","value":"..."}]}. */
+  session?(persona: string): Promise<SessionBundle>;
 }
 
 /** matches reports whether a message is the one being waited for. */
@@ -146,5 +166,49 @@ export class CommandInbox implements InboxSource {
     const out = await this.#run(['inbox', 'list', '--limit', String(limit), '-o', 'json']);
     const parsed: unknown = JSON.parse(out || '[]');
     return Array.isArray(parsed) ? (parsed as Message[]) : [];
+  }
+
+  async issue(to: string, since: number, timeoutMs: number): Promise<Message> {
+    const timeoutSec = Math.max(1, Math.ceil(timeoutMs / 1000));
+    const args = ['inbox', 'wait', '--to', to, '--since', String(since), '--timeout', `${timeoutSec}s`, '-o', 'json'];
+    const out = await this.#run(args);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(out);
+    } catch {
+      throw new Error('The engine returned a message in a shape the runner does not know.');
+    }
+    if (!parsed || typeof parsed !== 'object' || !('seq' in parsed) || typeof (parsed as Record<string, unknown>).seq !== 'number') {
+      throw new Error('The engine returned a message in a shape the runner does not know.');
+    }
+    return parsed as Message;
+  }
+
+  async session(persona: string): Promise<SessionBundle> {
+    const out = await this.#run(['personas', 'session', persona, '-o', 'json']);
+    const parsed: unknown = JSON.parse(out);
+    if (!parsed || typeof parsed !== 'object') {
+      throw new Error('The engine returned a session in a shape the runner does not know.');
+    }
+    const obj = parsed as Record<string, unknown>;
+    if (obj.storage !== 'cookie' && obj.storage !== 'local_storage') {
+      throw new Error('The engine returned a session in a shape the runner does not know.');
+    }
+    if (!Array.isArray(obj.items) || obj.items.length === 0) {
+      throw new Error('The engine returned a session in a shape the runner does not know.');
+    }
+    for (const item of obj.items) {
+      if (!item || typeof item !== 'object') {
+        throw new Error('The engine returned a session in a shape the runner does not know.');
+      }
+      const itemObj = item as Record<string, unknown>;
+      if (itemObj.kind !== 'cookie' && itemObj.kind !== 'local_storage') {
+        throw new Error('The engine returned a session in a shape the runner does not know.');
+      }
+      if (typeof itemObj.name !== 'string' || typeof itemObj.value !== 'string') {
+        throw new Error('The engine returned a session in a shape the runner does not know.');
+      }
+    }
+    return parsed as SessionBundle;
   }
 }

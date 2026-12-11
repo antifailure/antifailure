@@ -56,7 +56,7 @@ link should not have to parse HTML to find it.`),
 	}
 	cmd.AddCommand(newInboxListCommand(env))
 	cmd.AddCommand(newInboxGetCommand(env))
-	cmd.AddCommand(newInboxWaitCommand(env))
+	cmd.AddCommand(NewInboxWaitCommand(env))
 	return cmd
 }
 
@@ -170,8 +170,18 @@ func newInboxGetCommand(env *Env) *cobra.Command {
 	return cmd
 }
 
-func newInboxWaitCommand(env *Env) *cobra.Command {
-	var branch, to, subject string
+// ValidateWaitSelector returns an error when both --to and --persona are set.
+func ValidateWaitSelector(to, persona string) error {
+	if to != "" && persona != "" {
+		return fmt.Errorf("use --to or --persona, not both")
+	}
+	return nil
+}
+
+func NewInboxWaitCommand(env *Env) *cobra.Command {
+	var branch, to, subject, persona string
+	var since uint64
+	var noMint bool
 	var timeout time.Duration
 	cmd := &cobra.Command{
 		Use:   "wait",
@@ -181,14 +191,30 @@ Waits for a message, checking what already arrived first.
 
 That order matters. The message has usually been sent before anybody starts
 waiting for it, and a wait that only looks forward is how a test passes on a
-slow machine and fails on a fast one.`),
+slow machine and fails on a fast one.
+
+For a persona that signs in by a mailed code or link this command returns the
+newest code issued after the wait began or after since. When none has arrived
+it asks the branch auth for one once and waits out the per address cooldown
+within timeout. af inbox list never makes a code.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			o, err := orchestrator(env, branch, false)
+			if err := ValidateWaitSelector(to, persona); err != nil {
+				return err
+			}
+			o, manifest, err := orchestratorWithManifest(env, branch)
 			if err != nil {
 				return err
 			}
-			msg, err := o.WaitForMessage(cmd.Context(), to, subject, timeout)
+			target, err := inboxWaitTarget(manifest.Personas, to, persona)
+			if err != nil {
+				return err
+			}
+			var sincePtr *uint64
+			if cmd.Flags().Changed("since") {
+				sincePtr = &since
+			}
+			msg, err := o.WaitForMessageSince(cmd.Context(), target, subject, sincePtr, !noMint, timeout)
 			if err != nil {
 				return err
 			}
@@ -207,7 +233,10 @@ slow machine and fails on a fast one.`),
 		},
 	}
 	cmd.Flags().StringVar(&to, "to", "", "Wait for a message addressed to this recipient")
+	cmd.Flags().StringVar(&persona, "persona", "", "Wait for a message for this persona by name")
 	cmd.Flags().StringVar(&subject, "subject", "", "Wait for a subject containing this text")
+	cmd.Flags().Uint64Var(&since, "since", 0, "Only messages with sequence greater than this")
+	cmd.Flags().BoolVar(&noMint, "no-mint", false, "Only wait for what already arrived, do not mint a code")
 	cmd.Flags().DurationVar(&timeout, "timeout", 60*time.Second, "How long to wait")
 	cmd.Flags().StringVar(&branch, "branch", "", "Branch to read, defaulting to the checked out one")
 	return cmd

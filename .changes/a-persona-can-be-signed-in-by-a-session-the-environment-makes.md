@@ -1,0 +1,5 @@
+# added
+
+`login: session` signs a persona in without the application's sign in page, on a hosted Supabase branch.
+
+A branch's auth cannot send mail, so an application that sends its own code never shows the code field there. For a persona with `login: session` the engine makes a code through the branch's auth admin API, verifies it against the branch's own `/auth/v1/verify` (the call the page's `verifyOtp` makes), and the runner installs the session the way the application's auth library keeps it: the `sb-<ref>-auth-token` cookie in the `@supabase/ssr` format, or the same key in `localStorage` for `supabase-js` alone. The engine reads which from the project's `package.json`; `session_storage: cookie` or `local_storage` on the persona overrides it. The run's report says the session was installed and the sign in page was not used, so it is never mistaken for the page flow. `af personas session <name>` prints the session for the runner; it is a command line only, because a session is a credential.
