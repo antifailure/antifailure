@@ -21,7 +21,7 @@ type userTrigger struct {
 // the rest of the transaction, and returns what puts them back.
 //
 // Masking rewrites rows, and a guard trigger (an append only audit table is the
-// common one) refuses the rewrite: admin_signins raised P0001 "never rewritten"
+// common one) refuses the rewrite: an audit table raised P0001 "never rewritten"
 // and the golden refresh stopped (fourth Posthouse proof, P4-4). The plan cannot
 // see a trigger, and masking is not the application: no business rule is meant
 // to hold for a row while a copy of production is being made safe.
