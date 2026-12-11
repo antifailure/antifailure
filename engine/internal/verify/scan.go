@@ -40,9 +40,8 @@ type Finding struct {
 	Column string `json:"column"`
 	// Detector is what recognised it.
 	Detector string `json:"detector"`
-	// Example is a redacted excerpt, enough to recognise the shape and not
-	// enough to be the value. A report that quoted the data would be a report
-	// that leaks it.
+	// Example is a fixed description of the pattern class, never derived from
+	// the value. A report that quoted the data would be a report that leaks it.
 	Example string `json:"example"`
 	// Rows is how many sampled rows matched.
 	Rows int `json:"rows"`
@@ -58,8 +57,8 @@ func (f Finding) String() string {
 			"rule, and its name says it holds a secret",
 			f.Schema, f.Table, f.Column, f.Example)
 	}
-	return fmt.Sprintf("%s.%s.%s holds %s (%d of the sampled rows, for example %s)",
-		f.Schema, f.Table, f.Column, f.Detector, f.Rows, f.Example)
+	return fmt.Sprintf("%s.%s.%s holds data that %s (%d of the sampled rows)",
+		f.Schema, f.Table, f.Column, f.Example, f.Rows)
 }
 
 // DetectorUnreadSensitive is the finding raised for a column the scanner could
@@ -463,7 +462,6 @@ func scanColumn(
 	ctx context.Context, src Source, c Column, limit int,
 ) ([]Finding, int, int, error) {
 	counts := map[string]int{}
-	examples := map[string]string{}
 	sampled, opaque := 0, 0
 	err := src.Sample(ctx, c, limit, func(row Row) error {
 		if len(row) == 0 {
@@ -484,9 +482,6 @@ func scanColumn(
 		for _, d := range Detectors() {
 			if d.Match(value) {
 				counts[d.Name]++
-				if examples[d.Name] == "" {
-					examples[d.Name] = excerpt(value)
-				}
 			}
 		}
 		return nil
@@ -499,7 +494,7 @@ func scanColumn(
 	for name, n := range counts {
 		out = append(out, Finding{
 			Schema: c.Schema, Table: c.Table, Column: c.Name,
-			Detector: name, Example: examples[name], Rows: n,
+			Detector: name, Example: patternClass(name), Rows: n,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Detector < out[j].Detector })
@@ -524,28 +519,33 @@ func decodeText(raw []byte) (string, bool) {
 	return string(raw), true
 }
 
-// excerpt renders enough of a value to recognise its shape and not enough to
-// be the value.
-//
-// A verification report that quoted the data would be a report that leaks it,
-// and these reports are attached to pull requests.
-func excerpt(s string) string {
-	s = strings.TrimSpace(s)
-	if len(s) <= 4 {
-		return strings.Repeat("*", len(s))
+// patternClass returns a fixed description for a detector name, never derived
+// from a real value.
+func patternClass(detector string) string {
+	switch detector {
+	case "private-key":
+		return "looks like a private key"
+	case "credential":
+		return "looks like a credential"
+	case "provider-identifier":
+		return "looks like a payment provider identifier"
+	case "payment-card":
+		return "looks like a payment card number"
+	case "national-id":
+		return "looks like a national identification number"
+	case "iban":
+		return "looks like a bank account number (IBAN)"
+	case "jwt":
+		return "looks like a signed token"
+	case "email":
+		return "looks like an email address"
+	case "phone":
+		return "looks like a phone number"
+	case "ip-address":
+		return "looks like an IP address"
+	default:
+		return "matches the " + detector + " detector"
 	}
-	keep := 2
-	if len(s) > 12 {
-		keep = 3
-	}
-	return s[:keep] + strings.Repeat("*", min(len(s)-keep*2, 8)) + s[len(s)-keep:]
-}
-
-func min(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
 }
 
 func quoteIdent(s string) string { return `"` + strings.ReplaceAll(s, `"`, `""`) + `"` }

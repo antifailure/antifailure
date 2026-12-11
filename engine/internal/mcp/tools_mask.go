@@ -621,9 +621,9 @@ type maskingVerifyDoc struct {
 	Unruled      []string `json:"unruled,omitempty"`
 	UnruledTotal int      `json:"unruled_total"`
 	Metrics      []Metric `json:"metrics,omitempty"`
-	// ExamplesWithheld is always true. The scanner keeps a redacted excerpt of
-	// each value it recognised, and even a redacted excerpt of real data is
-	// real data.
+	// ExamplesWithheld is always true. The scanner no longer keeps any part of
+	// a value it recognised (it keeps the kind of pattern, as a sentence), and
+	// this result carries neither, so nothing here could be one.
 	ExamplesWithheld bool   `json:"examples_withheld"`
 	EvidenceNote     string `json:"evidence_note,omitempty"`
 }
@@ -682,9 +682,9 @@ func maskingVerification(ctx context.Context, readers maskingReaders) (any, *Fau
 		out.Findings = append(out.Findings, maskingFindingDoc{
 			Table: table, Column: column,
 			Detector: neutralize(f.Detector, 64), Rows: f.Rows,
-			// f.Example is deliberately not carried. It is a redacted excerpt
-			// of a value that still looks real, and an excerpt of real data is
-			// still real data.
+			// f.Example is deliberately not carried. It is a fixed sentence
+			// naming the kind of pattern that matched; the table, column,
+			// detector and count already say that.
 		})
 	}
 	for i, s := range rep.Skipped {
@@ -724,8 +724,8 @@ func maskingVerification(ctx context.Context, readers maskingReaders) (any, *Fau
 		out.Verdict = VerdictPass
 	}
 	out.Summary = maskingVerifySummary(rep, out)
-	out.EvidenceNote = "Run af mask verify for the same scan with the redacted excerpt of " +
-		"each value, which this result withholds."
+	out.EvidenceNote = "Run af mask verify for the same scan with the kind of pattern " +
+		"each finding matched, which this result leaves to the detector name."
 	return out, nil
 }
 
@@ -766,8 +766,8 @@ func maskingVerifySummary(rep verify.Report, doc *maskingVerifyDoc) string {
 	}
 	fmt.Fprintf(&b, "%d %s copied unchanged with no masking rule. ",
 		len(rep.Unruled), plural(len(rep.Unruled), "column was", "columns were"))
-	b.WriteString("The values are not reported, not even the redacted excerpts the " +
-		"scanner keeps, because an excerpt of real data is real data.")
+	b.WriteString("The values are not reported, and neither is any part of one: " +
+		"the scanner keeps only the kind of pattern that matched.")
 	return b.String()
 }
 

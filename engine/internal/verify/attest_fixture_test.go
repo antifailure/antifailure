@@ -60,7 +60,7 @@ func fixedAttestation(t *testing.T) verify.Attestation {
 		SampleSize:  2000,
 		Findings: []verify.Finding{{
 			Schema: "public", Table: "users", Column: "email",
-			Detector: "email", Example: "a***@example.com", Rows: 3,
+			Detector: "email", Example: "looks like an email address", Rows: 3,
 		}},
 		Skipped: []string{"public.events.payload: larger than the sample limit"},
 		Unread: []verify.UnreadColumn{{

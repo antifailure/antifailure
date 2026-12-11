@@ -159,9 +159,9 @@ func TestFinding_ReadsAsASentence(t *testing.T) {
 	t.Parallel()
 	f := verify.Finding{
 		Schema: "public", Table: "customers", Column: "email",
-		Detector: "email", Example: "ad****om", Rows: 200,
+		Detector: "email", Example: "looks like an email address", Rows: 200,
 	}
 	require.Equal(t,
-		"public.customers.email holds email (200 of the sampled rows, for example ad****om)",
+		"public.customers.email holds data that looks like an email address (200 of the sampled rows)",
 		f.String())
 }

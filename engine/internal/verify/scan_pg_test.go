@@ -190,6 +190,7 @@ func TestScan_AUTF8SecretInABytesColumnIsRead(t *testing.T) {
 	found := findingFor(report, "note_blob")
 	require.Len(t, found, 1)
 	require.Equal(t, "credential", found[0].Detector)
+	require.Equal(t, "looks like a credential", found[0].Example)
 	require.Equal(t, 1, found[0].Rows)
 }
 

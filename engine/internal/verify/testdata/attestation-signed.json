@@ -14,7 +14,7 @@
         "table": "users",
         "column": "email",
         "detector": "email",
-        "example": "a***@example.com",
+        "example": "looks like an email address",
         "rows": 3
       }
     ],
@@ -39,5 +39,5 @@
   "rules_hash": "c47a6bd655fef26e",
   "provenance": "gp1-0123456789abcdef0123",
   "public_key": "GX9rI+FshTLGq8g4+s1ep4m+DHaykgM0A5v6iz02jWE=",
-  "signature": "5n2kY93vpEByIutHGGAYZ7bBviavbD6DUefFip1Z3gcgz61MRe33qDeMKWSQjX/8Mjo1WRxrAfb4JuhkWCn5BA=="
+  "signature": "P+AJjDj3b8/xEn5R41YJAH8OG8WcplOwsMKfznjzvYghaqp6QkYIcwf7iQDEmvXt2nTl2xGkYOPDmQlaTOtPDQ=="
 }
