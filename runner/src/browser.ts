@@ -13,6 +13,7 @@ import * as nodePath from 'node:path';
 import type { Page } from './login.ts';
 import type { Snapshot } from './workflow.ts';
 import { FramePump, type LiveSink } from './live.ts';
+import { retryNetworkChange } from './navigate.ts';
 
 /** The same pattern with its anchors taken off.
  *
@@ -561,7 +562,7 @@ export class Session {
     const self = this;
     return {
       async goto(url: string) {
-        const response = await pw.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+        const response = await retryNetworkChange(() => pw.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 }));
         // The status of the document itself, not of every request the page
         // goes on to make. This is what tells a health check answering
         // SELECT 1 apart from the page it fronts answering with a stack
