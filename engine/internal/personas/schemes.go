@@ -25,6 +25,14 @@ package personas
 // and the spec calls this out: persona rows are created confirmed. A persona
 // waiting for a confirmation mail nobody will send is an environment that
 // looks broken.
+//
+// The persona's manifest role (e.g. "member", "admin") is an application level
+// word. Supabase's auth.users.role is the Postgres role the JWT carries, and
+// PostgREST runs SET ROLE <that> for every request. Writing the application
+// role there makes every query fail with "role \"member\" does not exist".
+// Therefore auth.users.role is fixed to 'authenticated' and the application
+// role is written into raw_user_meta_data under the key "role" via
+// AppRoleKey.
 var SchemeSupabase = Scheme{
 	Name: "supabase",
 	Users: Table{
@@ -33,7 +41,10 @@ var SchemeSupabase = Scheme{
 		Email:    "email",
 		Password: "encrypted_password",
 		Phone:    "phone",
-		Role:     "role",
+		// Role is intentionally empty: the database role is fixed to
+		// 'authenticated' via Fixed, and the application role goes into
+		// raw_user_meta_data through AppRoleKey.
+		AppRoleKey: "role",
 		Fixed: map[string]string{
 			// Confirmed on creation, so the persona can sign in at once.
 			"email_confirmed_at": "now()",
@@ -41,6 +52,7 @@ var SchemeSupabase = Scheme{
 			// left out, because a null aud or role makes a token the API
 			// gateway will not accept.
 			"aud":               "'authenticated'",
+			"role":              "'authenticated'",
 			"instance_id":       "'00000000-0000-0000-0000-000000000000'::uuid",
 			"raw_app_meta_data": `'{"provider":"email","providers":["email"]}'::jsonb`,
 		},

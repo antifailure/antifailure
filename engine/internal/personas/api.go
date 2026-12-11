@@ -361,13 +361,12 @@ func (s SupabaseHosted) CreateRequest(
 		"app_metadata":   map[string]any{"provider": "email", "providers": []string{"email"}},
 		"password":       want.Password.Reveal(),
 		"ban_duration":   "none",
-		"role":           p.Role,
 		"phone_confirm":  false,
 		"email_verified": true,
 	}
-	if p.Role == "" {
-		delete(payload, "role")
-	}
+	// The admin API's "role" sets the database role (auth.users.role), which
+	// for Supabase must be 'authenticated'. The persona's application role
+	// travels in user_metadata via metadataFor.
 	return jsonRequest(http.MethodPost, base+"/auth/v1/admin/users", payload)
 }
 
@@ -380,9 +379,9 @@ func (s SupabaseHosted) UpdateRequest(
 		"password":      want.Password.Reveal(),
 		"user_metadata": metadataFor(p),
 	}
-	if p.Role != "" {
-		payload["role"] = p.Role
-	}
+	// The admin API's "role" sets the database role, which must remain
+	// 'authenticated'. The persona's application role travels in
+	// user_metadata via metadataFor.
 	return jsonRequest(http.MethodPut, base+"/auth/v1/admin/users/"+url.PathEscape(id), payload)
 }
 

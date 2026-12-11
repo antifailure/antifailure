@@ -92,6 +92,13 @@ type Table struct {
 	Phone string
 	// Role is the column an application role goes in, when there is one.
 	Role string
+	// AppRoleKey is the key under which the persona's role is written into
+	// the JSON column, for a scheme whose own role column is a database
+	// role (e.g. Supabase's auth.users.role is the Postgres role the JWT
+	// carries). When set and Role is empty, the persona's role is merged
+	// into the JSON object under this key on insert and update. An attribute
+	// with the same name loses to the persona's role field.
+	AppRoleKey string
 	// Fixed are columns set to a literal SQL expression on insert: the
 	// confirmation timestamps and the metadata defaults that a framework
 	// would otherwise set itself.
@@ -290,8 +297,18 @@ func (a *SQLAdapter) insert(ctx context.Context, p schema.Persona, hash string) 
 	for _, k := range SortedAttributes(mapped) {
 		add(t.Attributes[k], mapped[k])
 	}
-	if t.JSON != "" && len(unmapped) > 0 {
-		add(t.JSON, jsonObject(unmapped))
+	// When AppRoleKey is set and Role is empty (database role is fixed via Fixed),
+	// the persona's application role goes into the JSON column under AppRoleKey.
+	// An attribute with the same name loses to the persona's role field.
+	if t.JSON != "" && (len(unmapped) > 0 || (t.Role == "" && t.AppRoleKey != "" && p.Role != "")) {
+		jsonAttrs := make(map[string]string, len(unmapped)+1)
+		for k, v := range unmapped {
+			jsonAttrs[k] = v
+		}
+		if t.Role == "" && t.AppRoleKey != "" && p.Role != "" {
+			jsonAttrs[t.AppRoleKey] = p.Role
+		}
+		add(t.JSON, jsonObject(jsonAttrs))
 	} else if len(unmapped) > 0 {
 		return "", fmt.Errorf(
 			"persona %q sets %s, and the %s scheme has no column or json field for it",
@@ -353,10 +370,20 @@ func (a *SQLAdapter) update(ctx context.Context, id string, p schema.Persona, ha
 	for _, k := range SortedAttributes(mapped) {
 		set(t.Attributes[k], mapped[k])
 	}
-	if t.JSON != "" && len(unmapped) > 0 {
-		// Merged rather than replaced, so reconciling a masked real user does
-		// not discard the application's own metadata on that row.
-		args = append(args, jsonObject(unmapped))
+	// When AppRoleKey is set and Role is empty (database role is fixed via Fixed),
+	// the persona's application role goes into the JSON column under AppRoleKey.
+	// Merged rather than replaced, so reconciling a masked real user does not
+	// discard the application's own metadata on that row. An attribute with the
+	// same name loses to the persona's role field.
+	if t.JSON != "" && (len(unmapped) > 0 || (t.Role == "" && t.AppRoleKey != "" && p.Role != "")) {
+		jsonAttrs := make(map[string]string, len(unmapped)+1)
+		for k, v := range unmapped {
+			jsonAttrs[k] = v
+		}
+		if t.Role == "" && t.AppRoleKey != "" && p.Role != "" {
+			jsonAttrs[t.AppRoleKey] = p.Role
+		}
+		args = append(args, jsonObject(jsonAttrs))
 		sets = append(sets, fmt.Sprintf("%s = coalesce(%s, '{}'::jsonb) || $%d::jsonb",
 			pgx.Identifier{t.JSON}.Sanitize(), pgx.Identifier{t.JSON}.Sanitize(), len(args)))
 	}
