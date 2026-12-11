@@ -177,6 +177,10 @@ type ColumnInfo struct {
 	// the value is not empty, so writing the empty string to all of them is
 	// fine there and would not be under a full index.
 	UniquePartial bool
+	// UniqueNullsCollide reports that a unique index treats two NULLs as equal
+	// (NULLS NOT DISTINCT, and not left out by a predicate), which is the only
+	// way setting every row of the column to NULL can violate it.
+	UniqueNullsCollide bool
 	// ForeignKey names the column this one references, as schema.table.column,
 	// when it does. Two columns joined by a foreign key have to mask
 	// identically or the join breaks, and this is how the planner knows.
@@ -388,7 +392,14 @@ ORDER BY ns.nspname, cl.relname, con.contype, k.ord`
 // readUnique marks columns covered by a single column unique constraint.
 func readUnique(ctx context.Context, conn *pgx.Conn, tables map[string]*Table) error {
 	const query = `
-SELECT ns.nspname, cl.relname, att.attname, idx.indpred IS NOT NULL
+SELECT ns.nspname, cl.relname, att.attname, idx.indpred IS NOT NULL,
+       -- Two NULLs collide only under NULLS NOT DISTINCT (PG 15 and later; read
+       -- through to_jsonb so an older server, which has no such column, answers
+       -- false), and not even then when the index leaves NULL out with a
+       -- predicate that says so.
+       COALESCE((to_jsonb(idx)->>'indnullsnotdistinct')::boolean, false)
+         AND NOT (idx.indpred IS NOT NULL
+                  AND pg_get_expr(idx.indpred, idx.indrelid) ILIKE '%' || att.attname || '%IS NOT NULL%')
 FROM pg_index idx
 JOIN pg_class cl ON cl.oid = idx.indrelid
 JOIN pg_namespace ns ON ns.oid = cl.relnamespace
@@ -404,8 +415,8 @@ WHERE idx.indisunique AND array_length(idx.indkey::int[], 1) = 1
 
 	for rows.Next() {
 		var schema, table, column string
-		var partial bool
-		if err := rows.Scan(&schema, &table, &column, &partial); err != nil {
+		var partial, nullsCollide bool
+		if err := rows.Scan(&schema, &table, &column, &partial, &nullsCollide); err != nil {
 			return fmt.Errorf("masking: reading unique constraints: %w", err)
 		}
 		t, ok := tables[schema+"."+table]
@@ -414,6 +425,9 @@ WHERE idx.indisunique AND array_length(idx.indkey::int[], 1) = 1
 		}
 		for i := range t.Columns {
 			if t.Columns[i].Name == column {
+				if nullsCollide {
+					t.Columns[i].UniqueNullsCollide = true
+				}
 				if partial {
 					t.Columns[i].UniquePartial = true
 				} else {

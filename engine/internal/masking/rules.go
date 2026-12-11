@@ -745,7 +745,7 @@ func checkFeasible(a Assignment) Assignment {
 		a.Problem = "there is no transform called " + a.Transform
 		return a
 	}
-	if uniqueBlocks(a.Column, a.Transform, t) {
+	if uniqueRefuses(a.Column, a.Transform, t) {
 		a.Problem = fmt.Sprintf(
 			"%s does not preserve uniqueness and this column has a unique constraint, "+
 				"so the update would fail partway through and leave the table half masked",
@@ -1463,4 +1463,17 @@ func keepAsListed(a Assignment, why string) Assignment {
 	a.Matched = false
 	a.Why = why
 	return a
+}
+
+// uniqueRefuses is uniqueBlocks for a rule that is being carried out as written.
+// The difference is nullify: Postgres treats NULLs as distinct in a unique
+// index unless it says NULLS NOT DISTINCT, so setting a unique column to NULL
+// cannot collide, and refusing it as "does not preserve uniqueness" refused a
+// rule that works (sixth Posthouse proof, a unique index with a predicate that
+// leaves NULL out). The default adaptation keeps its own choice of a hash.
+func uniqueRefuses(c ColumnInfo, transform string, t Transform) bool {
+	if transform == "nullify" {
+		return c.UniqueNullsCollide
+	}
+	return uniqueBlocks(c, transform, t)
 }
