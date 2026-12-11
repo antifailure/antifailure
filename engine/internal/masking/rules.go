@@ -706,7 +706,6 @@ func adaptToChecks(a Assignment, fromBuiltin bool, prober CheckProber, cc Column
 	// non-enumerated -> CheckNote with "copied unchanged". For matched
 	// (fromBuiltin true), return unchanged - do NOT convert to nullify.
 	// But if a prober is available, try to prove the checks first.
-	// For unmatched array columns with a Suggest, probe the each: variant.
 	if a.Transform == "" {
 		for _, c := range checks {
 			if c.Enumerates(a.Column.Name) {
@@ -730,37 +729,8 @@ func adaptToChecks(a Assignment, fromBuiltin bool, prober CheckProber, cc Column
 			// Matched column with empty transform: return unchanged.
 			return a
 		}
-		// Unmatched column: if it has a Suggest (e.g., from adaptToArray for
-		// text[] columns) and a prober is available, probe the each: variant
-		// of the suggested transform.
-		if a.Suggest != "" && prober != nil {
-			elem, isArray := arrayElementType(a.Column)
-			if isArray && textElement(elem) {
-				// Create a temporary assignment with the each: transform to probe.
-				probeTransform := "each:" + a.Suggest
-				if _, ok := Lookup(probeTransform); ok {
-					ctx := context.Background()
-					probeAssign := a
-					probeAssign.Transform = probeTransform
-					winner, tried, err := proveChecks(ctx, prober, probeAssign, cc, checks, probeKey)
-					if err == nil && winner != "" {
-						a.Transform = winner
-						a.Link = ""
-						a.ChecksProven = true
-						var names []string
-						for _, c := range checks {
-							names = append(names, c.Name)
-						}
-						a.Why = a.Why + " The CHECK constraint " + strings.Join(names, ", ") + " was tested against generated values from the transform and every one passed."
-						return a
-					}
-					// If probe failed or all candidates failed, fall through to
-					// the existing fallback logic below.
-				}
-			}
-		}
-		// An unmatched column with nothing to rewrite (or probe failed) is never
-		// probed further: it stays copied unchanged and listed, as before.
+		// An unmatched column with nothing to rewrite is never probed: there is no
+		// transform to test, and it stays copied unchanged and listed, as before.
 		c := checks[0]
 		a.CheckNote = c.Name
 		a.Why = fmt.Sprintf(
