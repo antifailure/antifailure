@@ -85,9 +85,15 @@ func (f *fakeRequester) Request(_ context.Context, envID, service, method, path 
 
 func TestCronSecretFor_IsPerEnvironmentAndLongEnoughForVercel(t *testing.T) {
 	t.Parallel()
-	a, b := CronSecretFor("env-a"), CronSecretFor("env-b")
+	root := t.TempDir()
+	a, err := CronSecretFor(root, "env-a")
+	require.NoError(t, err)
+	b, err := CronSecretFor(root, "env-b")
+	require.NoError(t, err)
 	require.NotEqual(t, a, b)
-	require.Equal(t, a, CronSecretFor("env-a"), "af up and af cron run must agree without storing anything")
+	repeat, err := CronSecretFor(root, "env-a")
+	require.NoError(t, err)
+	require.Equal(t, a, repeat, "af up and af cron run must agree on the same root")
 	require.GreaterOrEqual(t, len(a), 16, "Vercel asks for at least sixteen characters")
 	require.True(t, strings.HasPrefix(a, "afcron_"))
 }
@@ -95,7 +101,7 @@ func TestCronSecretFor_IsPerEnvironmentAndLongEnoughForVercel(t *testing.T) {
 func TestCronSources_OnlyForAManifestWithAPlatformCron(t *testing.T) {
 	t.Parallel()
 	withCron := cronOrchestrator(t, cronManifest, nil)
-	require.Len(t, CronSources(withCron.opts.Manifest, "e1"), 1)
+	require.Len(t, CronSources(withCron.opts.Manifest, withCron.opts.Root, "e1"), 1)
 
 	without := cronOrchestrator(t, `
 version: 1
@@ -106,7 +112,7 @@ services:
     command: node server.js
     port: 3000
 `, nil)
-	require.Empty(t, CronSources(without.opts.Manifest, "e1"))
+	require.Empty(t, CronSources(without.opts.Manifest, without.opts.Root, "e1"))
 }
 
 // The secret the shell holds under CRON_SECRET is production's on a machine
@@ -123,7 +129,9 @@ func TestSecretChain_AnswersCronSecretWithTheEnvironmentsNotTheShells(t *testing
 	v, _, ok, err := o.secretChain().Lookup(context.Background(), CronSecretEnv)
 	require.NoError(t, err)
 	require.True(t, ok)
-	require.Equal(t, CronSecretFor(o.envID), v.Reveal())
+	secret, err := CronSecretFor(o.opts.Root, o.envID)
+	require.NoError(t, err)
+	require.Equal(t, secret, v.Reveal())
 	require.NotEqual(t, production, v.Reveal())
 }
 
@@ -186,7 +194,9 @@ func TestFireWith_SendsThePlatformsRequest(t *testing.T) {
 	require.Equal(t, "/api/cron/tick", got.path)
 	require.Equal(t, "web", got.service)
 	require.Equal(t, o.envID, got.envID)
-	require.Equal(t, "Bearer "+CronSecretFor(o.envID), got.headers["Authorization"])
+	secret, err := CronSecretFor(o.opts.Root, o.envID)
+	require.NoError(t, err)
+	require.Equal(t, "Bearer "+secret, got.headers["Authorization"])
 	require.Equal(t, "vercel-cron/1.0", got.headers["User-Agent"])
 	require.Empty(t, got.body, "a GET carries no body")
 	require.Equal(t, 200, run.Status)
@@ -284,13 +294,15 @@ services:
     depends_on: [web]
 `, nil)
 	spec := provider.EnvSpec{Services: []provider.ServiceSpec{{Name: "web"}, {Name: "admin"}}}
-	o.injectCronSecret(&spec)
-	require.Equal(t, CronSecretFor(o.envID), spec.Services[0].Env[CronSecretEnv].Reveal())
+	require.NoError(t, o.injectCronSecret(&spec))
+	secret, err := CronSecretFor(o.opts.Root, o.envID)
+	require.NoError(t, err)
+	require.Equal(t, secret, spec.Services[0].Env[CronSecretEnv].Reveal())
 	require.Empty(t, spec.Services[1].Env, "a service no cron calls is not given the secret")
 
 	spec = provider.EnvSpec{Services: []provider.ServiceSpec{{Name: "web",
 		Env: map[string]secrets.Value{CronSecretEnv: secrets.New("declared")}}}}
-	o.injectCronSecret(&spec)
+	require.NoError(t, o.injectCronSecret(&spec))
 	require.Equal(t, "declared", spec.Services[0].Env[CronSecretEnv].Reveal())
 }
 

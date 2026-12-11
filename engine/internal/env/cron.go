@@ -3,10 +3,15 @@ package env
 import (
 	"context"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -33,32 +38,108 @@ import (
 // application checks for exactly that name.
 const CronSecretEnv = "CRON_SECRET"
 
+// cronKeyName is the file the per-installation cron key is kept in, inside the
+// state directory.
+const cronKeyName = "cron.key"
+
+// cronInstallKey returns the random key this installation derives cron secrets
+// with.
+//
+// A constant key made the secret an HMAC over the environment id alone, so
+// anybody who knows or guesses an environment id can compute it and call the
+// environment's cron routes. The key material is random, created once, kept in
+// the project's state directory, and never leaves it: two roots give two keys,
+// and nothing outside this machine can reproduce one.
+//
+// The file holds base64 of 32 bytes. A short or undecodable file is an error
+// that names the path and never its content.
+func cronInstallKey(root string) ([]byte, error) {
+	path := filepath.Join(root, StateDir, cronKeyName)
+
+	// A key already on disk wins: another process may have just created it.
+	if key, err := readCronKeyFile(path); err == nil {
+		return key, nil
+	}
+
+	if err := os.MkdirAll(filepath.Join(root, StateDir), 0o700); err != nil {
+		return nil, fmt.Errorf("making the cron state directory at %s: %w", filepath.Join(root, StateDir), err)
+	}
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return nil, fmt.Errorf("generating the cron key at %s: %w", path, err)
+	}
+	encoded := base64.StdEncoding.EncodeToString(buf)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	switch {
+	case err == nil:
+		if _, writeErr := f.Write([]byte(encoded)); writeErr != nil {
+			_ = f.Close()
+			return nil, fmt.Errorf("writing the cron key at %s: %w", path, writeErr)
+		}
+		if err := f.Close(); err != nil {
+			return nil, fmt.Errorf("closing the cron key at %s: %w", path, err)
+		}
+		return buf, nil
+	case !errors.Is(err, os.ErrExist):
+		return nil, fmt.Errorf("creating the cron key at %s: %w", path, err)
+	}
+	// Another process won the race: read the key it wrote instead.
+	return readCronKeyFile(path)
+}
+
+// readCronKeyFile decodes the cron key file at path. The error names the path
+// and never the content, because the content is the key itself.
+func readCronKeyFile(path string) ([]byte, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	key, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(data)))
+	if err != nil {
+		return nil, fmt.Errorf("the cron key at %s is not base64: %w", path, err)
+	}
+	if len(key) != 32 {
+		return nil, fmt.Errorf("the cron key at %s is %d bytes, want 32", path, len(key))
+	}
+	return key, nil
+}
+
 // CronSecretFor is the secret an environment's scheduled routes are called
 // with.
 //
-// Derived from the environment identifier and nothing else, so af up, af cron
-// run and af explain agree without storing anything, and so no value from
-// production, the shell or a secret store can ever be the one: a route's check
-// passes against this and against nothing that exists outside the environment.
-// Unlike the webhook secrets, a value exported in the shell does NOT win,
-// because CRON_SECRET is exactly the name production's value is exported
-// under on a machine that deploys.
-func CronSecretFor(envID string) string {
-	mac := hmac.New(sha256.New, []byte("antifailure/cron-secret/v1"))
+// It is HMAC-SHA256 over the environment id, keyed with the random key this
+// installation keeps in its state directory. A constant key made the secret
+// computable from the environment id alone, so anyone who knows or guesses an
+// environment id could call the environment's cron routes. The same root and
+// environment id always give the same secret, so af up, af cron run, af explain
+// and the MCP tool agree; a different environment id or a different root gives
+// a different one.
+func CronSecretFor(root, envID string) (string, error) {
+	key, err := cronInstallKey(root)
+	if err != nil {
+		return "", err
+	}
+	mac := hmac.New(sha256.New, key)
 	mac.Write([]byte(envID))
-	return "afcron_" + hex.EncodeToString(mac.Sum(nil))[:32]
+	return "afcron_" + hex.EncodeToString(mac.Sum(nil))[:32], nil
 }
 
 // CronSources returns the source that answers CRON_SECRET for a manifest with
 // a platform cron, and nothing for one without. It goes in front of the chain
 // so a service that declares the name gets the environment's value and never
 // the one the developer's shell holds.
-func CronSources(m *schema.Manifest, envID string) []secrets.Source {
+//
+// The recipe runs lazily: explain must not create a key file just to list
+// sources, and a key error surfaces at lookup as an error instead of being
+// swallowed.
+func CronSources(m *schema.Manifest, root, envID string) []secrets.Source {
 	if m == nil || len(cronTargets(m)) == 0 {
 		return nil
 	}
-	return []secrets.Source{secrets.NewProvidedSource(
-		"the environment's cron secret", map[string]string{CronSecretEnv: CronSecretFor(envID)})}
+	return []secrets.Source{secrets.NewGeneratedSource(
+		"the environment's cron secret", map[string]func() (string, error){
+			CronSecretEnv: func() (string, error) { return CronSecretFor(root, envID) },
+		})}
 }
 
 // cronTargets are the web services some platform cron calls.
@@ -76,8 +157,17 @@ func cronTargets(m *schema.Manifest) map[string]bool {
 }
 
 // injectCronSecret gives the environment's cron secret to every web service a
-// platform cron calls, unless the service already holds a value for the name.
-func (o *Orchestrator) injectCronSecret(spec *provider.EnvSpec) {
+// platform cron calls, unless the service already holds a value for the name,
+// and registers the secret so it is never printed in a log, an event or
+// explain output.
+func (o *Orchestrator) injectCronSecret(spec *provider.EnvSpec) error {
+	if len(cronTargets(o.opts.Manifest)) == 0 {
+		return nil
+	}
+	secret, err := o.cronSecret()
+	if err != nil {
+		return err
+	}
 	for target := range cronTargets(o.opts.Manifest) {
 		for i := range spec.Services {
 			if spec.Services[i].Name != target {
@@ -87,13 +177,18 @@ func (o *Orchestrator) injectCronSecret(spec *provider.EnvSpec) {
 				spec.Services[i].Env = map[string]secrets.Value{}
 			}
 			if _, set := spec.Services[i].Env[CronSecretEnv]; !set {
-				spec.Services[i].Env[CronSecretEnv] = secrets.New(CronSecretFor(o.envID))
+				spec.Services[i].Env[CronSecretEnv] = secrets.New(secret)
 			}
 		}
 	}
-	if len(cronTargets(o.opts.Manifest)) > 0 {
-		o.opts.Redactor.Register(CronSecretFor(o.envID))
-	}
+	o.opts.Redactor.Register(secret)
+	return nil
+}
+
+// cronSecret is this environment's cron secret, derived from the installation
+// key kept in its state directory.
+func (o *Orchestrator) cronSecret() (string, error) {
+	return CronSecretFor(o.opts.Root, o.envID)
 }
 
 // CronJob is one scheduled route, and whether it can be fired.
@@ -200,7 +295,10 @@ func (o *Orchestrator) cronJob(name string) (CronJob, error) {
 
 // fireWith sends the platform's request for a job through a requester.
 func (o *Orchestrator) fireWith(ctx context.Context, job CronJob, requester cronRequester) (CronRun, error) {
-	secret := CronSecretFor(o.envID)
+	secret, err := o.cronSecret()
+	if err != nil {
+		return CronRun{Job: job}, err
+	}
 	o.opts.Redactor.Register(secret)
 	headers := map[string]string{
 		"Authorization": "Bearer " + secret,
@@ -216,7 +314,8 @@ func (o *Orchestrator) fireWith(ctx context.Context, job CronJob, requester cron
 		return CronRun{Job: job}, aferrors.Wrap(err, aferrors.AFRUN054, "service", job.Name,
 			"detail", err.Error())
 	}
-	return CronRun{Job: job, URL: d.URL, Status: d.Status, Body: d.Body,
+	return CronRun{Job: job, URL: d.URL, Status: d.Status,
+		Body:     o.opts.Redactor.String(d.Body),
 		Duration: d.Duration.Round(time.Millisecond).String()}, nil
 }
 

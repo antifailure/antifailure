@@ -158,10 +158,12 @@ af cron run tick --expect-status 200 --expect-body '"ran"'
 
 The request is the platform's: the route's method, and `Authorization: Bearer`
 with the environment's `CRON_SECRET`. That value is made for the environment from
-its identifier, handed to the web service the route belongs to, and is never the
-one in your shell or your secret store, so a route that checks the header takes
-the same branch it takes in production and nothing outside the environment holds
-the value. A route that rejects the header answers 401 and `af cron run` exits
+its identifier and a random key this project keeps in `.antifailure/cron.key`, so
+an environment's identifier alone does not give it away. It is handed to the web
+service the route belongs to and is never the one in your shell or your secret
+store, so a route that checks the header takes the same branch it takes in
+production. It is never printed: not in a log, an error or `af explain`, and a
+response that echoes it is shown with the value hidden. A route that rejects the header answers 401 and `af cron run` exits
 with the response shown. To prove the check works, assert the refusal with
 `--expect-status 401` against a request the route should refuse. Without
 `--expect-status` any 2xx passes. The MCP tools `list_scheduled_routes` and

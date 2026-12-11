@@ -199,7 +199,7 @@ func explainSecrets(ctx context.Context, e *Env, m *schema.Manifest, root string
 	if m.Egress != nil {
 		chain = chain.Prepended(env.EnvironmentSources(m.Egress.Rules, "explain", e.Getenv)...)
 	}
-	chain = chain.Prepended(env.CronSources(m, "explain")...)
+	chain = chain.Prepended(env.CronSources(m, root, "explain")...)
 
 	resolved, err := secrets.Resolve(ctx, chain, secrets.Request{
 		Services: declared, Sandbox: sandbox, EnvID: "explain",

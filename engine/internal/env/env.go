@@ -664,7 +664,7 @@ func (o *Orchestrator) withEnvironmentSources(chain *secrets.Chain) *secrets.Cha
 	if o.opts.Manifest.Egress != nil {
 		sources = EnvironmentSources(o.opts.Manifest.Egress.Rules, o.envID, getenv)
 	}
-	sources = append(sources, CronSources(o.opts.Manifest, o.envID)...)
+	sources = append(sources, CronSources(o.opts.Manifest, o.opts.Root, o.envID)...)
 	if len(sources) == 0 {
 		return chain
 	}
@@ -2219,7 +2219,9 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 	// The services a platform cron calls receive the environment's own cron
 	// secret, so a route that checks the bearer header takes the branch it
 	// takes in production when af cron run sends it.
-	o.injectCronSecret(&spec)
+	if err := o.injectCronSecret(&spec); err != nil {
+		return result, err
+	}
 
 	// Last, after every other source of a service's variables, so that
 	// nothing can put a production value back under a name the branch owns.
