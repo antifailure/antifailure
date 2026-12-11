@@ -2,7 +2,6 @@ package supabase
 
 import (
 	"context"
-	"os"
 	"strings"
 	"testing"
 
@@ -18,10 +17,7 @@ import (
 // golden (sixth Posthouse proof, auth.schema_migrations "holds rows"). What the
 // copy did is read by comparing each table before and after it.
 func TestPlatformFingerprints_AnUntouchedLedgerIsUnchangedAndAWrittenTableIsNamed(t *testing.T) {
-	adminURL := os.Getenv("AF_SUPABASE_TEST_PG")
-	if adminURL == "" {
-		t.Skip("AF_SUPABASE_TEST_PG is not set")
-	}
+	adminURL := requireSupabasePG(t)
 	ctx := context.Background()
 	admin, err := pgx.Connect(ctx, adminURL)
 	require.NoError(t, err)
@@ -92,10 +88,7 @@ func TestChangedPlatformTables_AnUnreadableOrNewOrGoneTableCountsAsChanged(t *te
 // them: the newest writing transaction does not. The same for a partitioned
 // parent, whose leaves are fingerprinted like any other table.
 func TestPlatformFingerprints_RowsReplacedOneForOneAndUpdatedInPlaceAreChanges(t *testing.T) {
-	adminURL := os.Getenv("AF_SUPABASE_TEST_PG")
-	if adminURL == "" {
-		t.Skip("AF_SUPABASE_TEST_PG is not set")
-	}
+	adminURL := requireSupabasePG(t)
 	ctx := context.Background()
 	admin, err := pgx.Connect(ctx, adminURL)
 	require.NoError(t, err)

@@ -2,7 +2,6 @@ package supabase
 
 import (
 	"context"
-	"os"
 	"strings"
 	"testing"
 
@@ -23,10 +22,7 @@ import (
 // It needs a server: set AF_SUPABASE_TEST_PG to a URL that can create databases,
 // as AF_MASKING_TEST_PG does for the masking tests. Without it the test skips.
 func TestEmptyTargetHandlesAnIdentityColumnsSequence(t *testing.T) {
-	adminURL := os.Getenv("AF_SUPABASE_TEST_PG")
-	if adminURL == "" {
-		t.Skip("AF_SUPABASE_TEST_PG is not set")
-	}
+	adminURL := requireSupabasePG(t)
 	ctx := context.Background()
 	admin, err := pgx.Connect(ctx, adminURL)
 	require.NoError(t, err)
