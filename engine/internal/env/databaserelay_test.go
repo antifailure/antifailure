@@ -88,6 +88,11 @@ func TestAFailedBranchKeepsItsOpaqueReferenceForTeardown(t *testing.T) {
 			references = append(references, branch.ProviderRef)
 		}
 	}
-	require.Equal(t, []string{"opaque-partial-resource"}, references)
+	// The teardown itself now passes the journalled reference (it used to pass
+	// none), and the journal replay passes it again, so it can arrive twice.
+	require.NotEmpty(t, references)
+	for _, ref := range references {
+		require.Equal(t, "opaque-partial-resource", ref)
+	}
 	require.Empty(t, database.branches, "the partial branch survived teardown")
 }

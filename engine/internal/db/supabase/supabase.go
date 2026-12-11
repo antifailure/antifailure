@@ -677,9 +677,48 @@ func (p *Provider) Reset(ctx context.Context, b provider.Branch) error {
 // before a create's answer was checked can hold.
 func (p *Provider) Destroy(ctx context.Context, b provider.Branch) error {
 	if b.ProviderRef == "" {
-		return nil
+		// A caller that knows only the environment id (the reaper, a teardown
+		// of an environment recorded before its reference was kept) used to get
+		// nil here, af down said "removed the database branch", and the paid
+		// branch stayed. The branch is named after the environment, so it can be
+		// found; one that is not listed is already gone, which is success.
+		found, ok, err := p.branchOf(ctx, b)
+		if err != nil || !ok {
+			return err
+		}
+		return p.client.DeleteBranch(ctx, found.ID)
 	}
 	return p.client.DeleteBranch(ctx, b.ProviderRef)
+}
+
+// BranchExists reports whether the environment's branch is still listed, found
+// by the provider's reference when there is one and by the environment's name
+// when there is not. A teardown asks it after Destroy so that "removed" is only
+// said when the API no longer lists the branch.
+func (p *Provider) BranchExists(ctx context.Context, b provider.Branch) (bool, error) {
+	_, ok, err := p.branchOf(ctx, b)
+	return ok, err
+}
+
+// branchOf finds the branch a provider.Branch stands for among ours.
+func (p *Provider) branchOf(ctx context.Context, b provider.Branch) (Branch, bool, error) {
+	if b.ProviderRef == "" && b.EnvID == "" {
+		return Branch{}, false, nil
+	}
+	branches, err := p.client.ownBranches(ctx)
+	if err != nil {
+		return Branch{}, false, err
+	}
+	if b.ProviderRef != "" {
+		for _, x := range branches {
+			if x.ID == b.ProviderRef {
+				return x, true, nil
+			}
+		}
+		return Branch{}, false, nil
+	}
+	found, ok := findNamed(branches, PrefixEnv+branchSafe(b.EnvID))
+	return found, ok, nil
 }
 
 // ConnString returns a connection string for a branch, as a secret.

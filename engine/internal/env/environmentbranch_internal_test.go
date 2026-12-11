@@ -10,6 +10,7 @@ import (
 
 	"github.com/antifailure/antifailure/engine/internal/events"
 	"github.com/antifailure/antifailure/engine/internal/journal"
+	"github.com/antifailure/antifailure/engine/pkg/provider"
 )
 
 // The personas step, the SQL loader and the connection helpers asked the
@@ -79,4 +80,42 @@ func TestAFailedPersonasStepIsReportedAsDegradedNotJustPrintedOnce(t *testing.T)
 	require.Len(t, *progress, 1)
 	require.Eventually(t, func() bool { return len(sink.OfType(events.Warning)) == 1 },
 		2*time.Second, 10*time.Millisecond, "a warning event was emitted")
+}
+
+// spyDatabase records what Destroy was asked to remove and answers
+// BranchExists from a flag, standing for a hosted provider.
+type spyDatabase struct {
+	provider.Database
+	destroyed []provider.Branch
+	listed    bool
+}
+
+func (d *spyDatabase) Destroy(_ context.Context, b provider.Branch) error {
+	d.destroyed = append(d.destroyed, b)
+	return nil
+}
+
+func (d *spyDatabase) BranchExists(context.Context, provider.Branch) (bool, error) {
+	return d.listed, nil
+}
+
+// af down printed "removed the database branch" for a Destroy that had been
+// given only the environment id, and the paid Supabase branch survived (P4-11).
+func TestTeardownDestroysTheBranchByItsJournalledReferenceAndChecksItIsGone(t *testing.T) {
+	ctx := context.Background()
+	o, s, _, _ := emptySourceFixture(t, nil)
+	spy := &spyDatabase{Database: s.dbProv}
+	s.dbProv = spy
+	rec, err := s.journal.Intent(ctx, o.envID, spy.Name(), journal.KindDatabaseBranch, o.envID, nil)
+	require.NoError(t, err)
+	require.NoError(t, s.journal.Commit(ctx, rec.ID, "br-777"))
+
+	require.NoError(t, o.destroyDatabase(ctx, s, o.envID))
+	require.Len(t, spy.destroyed, 1)
+	require.Equal(t, "br-777", spy.destroyed[0].ProviderRef, "the reference from the journal, not an empty one")
+
+	spy.listed = true
+	err = o.destroyDatabase(ctx, s, o.envID)
+	require.Error(t, err, "a branch still listed after Destroy is not a removal")
+	require.Contains(t, err.Error(), "still listed")
 }

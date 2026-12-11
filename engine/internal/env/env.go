@@ -3277,7 +3277,7 @@ func (o *Orchestrator) teardown(ctx context.Context, s *session, envID string, f
 	td := &Teardown{EnvID: envID}
 
 	// a. Provider side first: database branch (paid, remote, billed by the hour).
-	if err := s.dbProv.Destroy(ctx, provider.Branch{EnvID: envID}); err != nil {
+	if err := o.destroyDatabase(ctx, s, envID); err != nil {
 		td.Pending = append(td.Pending, provider.PendingResource{
 			Kind: "database", ID: envID, Reason: err.Error(),
 		})
@@ -3775,4 +3775,33 @@ func lastLine(s string) string {
 		}
 	}
 	return "the command produced no output"
+}
+
+// branchChecker is what a database provider offers when it can say whether an
+// environment's branch is still there.
+type branchChecker interface {
+	BranchExists(ctx context.Context, b provider.Branch) (bool, error)
+}
+
+// destroyDatabase removes an environment's database branch by the provider's
+// own reference, from the journal, and checks afterwards where the provider can
+// that the branch is no longer listed. Destroy answers nil for "deleted" and
+// for "never found", and af down printed "removed the database branch" for both,
+// which hid a paid branch that survived (P4-11): a branch that is still listed
+// after Destroy is an error, not a removal.
+func (o *Orchestrator) destroyDatabase(ctx context.Context, s *session, envID string) error {
+	b := o.branchFor(ctx, s, envID)
+	if err := s.dbProv.Destroy(ctx, b); err != nil {
+		return err
+	}
+	if chk, ok := s.dbProv.(branchChecker); ok {
+		exists, err := chk.BranchExists(ctx, b)
+		if err != nil {
+			return fmt.Errorf("the database branch was deleted but could not be confirmed gone: %w", err)
+		}
+		if exists {
+			return fmt.Errorf("the database branch is still listed after it was deleted, so it may still be running and billed")
+		}
+	}
+	return nil
 }

@@ -317,7 +317,13 @@ func (o *Orchestrator) branchURL(ctx context.Context, s *session) (secrets.Value
 // With no record the branch carries no reference, and a provider that needs one
 // refuses with a coded error instead of guessing.
 func (o *Orchestrator) environmentBranch(ctx context.Context, s *session) provider.Branch {
-	b := provider.Branch{EnvID: o.envID}
+	return o.branchFor(ctx, s, o.envID)
+}
+
+// branchFor is environmentBranch for any environment id, which a teardown needs
+// because the reaper removes environments this orchestrator did not create.
+func (o *Orchestrator) branchFor(ctx context.Context, s *session, envID string) provider.Branch {
+	b := provider.Branch{EnvID: envID}
 	j := s.journal
 	if j == nil && s.db != nil {
 		j = journal.New(s.db, o.opts.Clock, nil)
@@ -325,7 +331,7 @@ func (o *Orchestrator) environmentBranch(ctx context.Context, s *session) provid
 	if j == nil || s.dbProv == nil {
 		return b
 	}
-	records, err := j.All(ctx, o.envID)
+	records, err := j.All(ctx, envID)
 	if err != nil {
 		return b
 	}
