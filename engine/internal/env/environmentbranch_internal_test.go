@@ -11,6 +11,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/events"
 	"github.com/antifailure/antifailure/engine/internal/journal"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
+	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
 // The personas step, the SQL loader and the connection helpers asked the
@@ -119,3 +120,27 @@ func TestTeardownDestroysTheBranchByItsJournalledReferenceAndChecksItIsGone(t *t
 	require.Error(t, err, "a branch still listed after Destroy is not a removal")
 	require.Contains(t, err.Error(), "still listed")
 }
+
+// A store's branch is found by its journalled reference too, and one store's
+// record is not another's.
+func TestDatastoreBranchForReadsTheStoresOwnJournalRecord(t *testing.T) {
+	ctx := context.Background()
+	o, s, _, _ := emptySourceFixture(t, nil)
+	h := &datastoreHandle{prov: &spyDatastore{name: "hosted"}, decl: schema.Datastore{Name: "search"}}
+	require.Empty(t, o.datastoreBranchFor(ctx, s, h, o.envID).ProviderRef)
+
+	mine, err := s.journal.Intent(ctx, o.envID, "hosted", journal.KindDatastoreBranch, o.envID+"/search", nil)
+	require.NoError(t, err)
+	require.NoError(t, s.journal.Commit(ctx, mine.ID, "ds-1"))
+	other, err := s.journal.Intent(ctx, o.envID, "hosted", journal.KindDatastoreBranch, o.envID+"/analytics", nil)
+	require.NoError(t, err)
+	require.NoError(t, s.journal.Commit(ctx, other.ID, "ds-2"))
+	require.Equal(t, "ds-1", o.datastoreBranchFor(ctx, s, h, o.envID).ProviderRef)
+}
+
+type spyDatastore struct {
+	provider.Datastore
+	name string
+}
+
+func (d *spyDatastore) Name() string { return d.name }

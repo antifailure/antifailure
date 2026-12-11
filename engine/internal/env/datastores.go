@@ -608,7 +608,7 @@ func (o *Orchestrator) datastoreTeardown(ctx context.Context, s *session, envID 
 		// Bound each store's Destroy so a local Docker-backed store cannot
 		// hold the rest of teardown forever.
 		destroyCtx, cancel := context.WithTimeout(ctx, storeDestroyWait)
-		if err := h.prov.Destroy(destroyCtx, provider.Branch{EnvID: envID}); err != nil {
+		if err := h.prov.Destroy(destroyCtx, o.datastoreBranchFor(ctx, s, h, envID)); err != nil {
 			td.Pending = append(td.Pending, provider.PendingResource{
 				Kind: "datastore/" + h.decl.Name, ID: envID, Reason: err.Error(),
 			})
@@ -710,4 +710,30 @@ func (o *Orchestrator) attachDatastores(
 		out[name] = inside
 	}
 	return out, nil
+}
+
+// datastoreBranchFor is the branch a store made for an environment, with the
+// provider's own reference from the journal, for the same reason branchFor reads
+// one for the database: a hosted provider cannot find a branch by the
+// environment id alone, and Destroy given none answered success.
+func (o *Orchestrator) datastoreBranchFor(ctx context.Context, s *session, h *datastoreHandle, envID string) provider.Branch {
+	b := provider.Branch{EnvID: envID}
+	j := s.journal
+	if j == nil && s.db != nil {
+		j = journal.New(s.db, o.opts.Clock, nil)
+	}
+	if j == nil {
+		return b
+	}
+	records, err := j.All(ctx, envID)
+	if err != nil {
+		return b
+	}
+	for _, rec := range records {
+		if rec.Kind == journal.KindDatastoreBranch && rec.Provider == h.prov.Name() &&
+			rec.IdemKey == envID+"/"+h.decl.Name && rec.State == journal.StateCommitted && rec.ExternalID != "" {
+			b.ProviderRef = rec.ExternalID
+		}
+	}
+	return b
 }
