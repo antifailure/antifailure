@@ -30,8 +30,26 @@ func DebugToken(tok checkToken) (kind tokenKind, text, value string) {
 }
 
 // ProveChecks exposes proveChecks for tests in masking_test.
-func ProveChecks(ctx context.Context, p CheckProber, a Assignment, cc ColumnInfo, checks []Check) (string, []string, error) {
-	return proveChecks(ctx, p, a, cc, checks)
+func ProveChecks(ctx context.Context, p CheckProber, a Assignment, cc ColumnInfo, checks []Check, probeKey *Key) (string, []string, error) {
+	return proveChecks(ctx, p, a, cc, checks, probeKey)
+}
+
+// SetProbeKeyForTest sets a fixed probe key for testing and returns a
+// function to restore the previous override. The production default has no
+// override (probeKeyOverride is nil).
+func SetProbeKeyForTest(k *Key) (restore func()) {
+	prev := probeKeyOverride
+	probeKeyOverride = k
+	return func() { probeKeyOverride = prev }
+}
+
+// ProbeKeyFingerprint returns the fingerprint of the RuleSet's probe key.
+// For tests only.
+func ProbeKeyFingerprint(rs *RuleSet) string {
+	if rs.probeKey == nil {
+		return ""
+	}
+	return rs.probeKey.Fingerprint()
 }
 
 // NewPostgresProberWithTimeout is declared in checkprobe_pg.go and is

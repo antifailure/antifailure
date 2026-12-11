@@ -41,7 +41,7 @@ func TestCheckProbe_BuiltInRuleUsesTheColumnsRealValues(t *testing.T) {
 			// fallback was impossible.
 			return nil, errors.New("admissible should not be called when Sample returns real values")
 		},
-		decide: func(values []*string) (masking.CheckResult, error) {
+		decide: func(values []*string, wantExample bool) (masking.CheckResult, error) {
 			evaluateOutputs = append(evaluateOutputs, values...)
 			return masking.CheckResult{OK: true}, nil
 		},
@@ -112,7 +112,7 @@ func TestCheckProbe_EmptySampleFallsBackToAdmissible(t *testing.T) {
 			s2 := "synthetic two"
 			return []*string{&s1, &s2}, nil
 		},
-		decide: func(values []*string) (masking.CheckResult, error) {
+		decide: func(values []*string, wantExample bool) (masking.CheckResult, error) {
 			return masking.CheckResult{OK: true}, nil
 		},
 	}

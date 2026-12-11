@@ -102,7 +102,7 @@ func (p *postgresProber) Sample(ctx context.Context, t Table, column ColumnInfo,
 	return out, nil
 }
 
-func (p *postgresProber) Evaluate(ctx context.Context, t Table, column ColumnInfo, checks []Check, values []*string) (CheckResult, error) {
+func (p *postgresProber) Evaluate(ctx context.Context, t Table, column ColumnInfo, checks []Check, values []*string, wantExample bool) (CheckResult, error) {
 	tx, err := p.conn.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return CheckResult{}, fmt.Errorf("masking: starting probe transaction: %w", err)
@@ -129,7 +129,7 @@ func (p *postgresProber) Evaluate(ctx context.Context, t Table, column ColumnInf
 
 		isSingleColumn := len(check.Columns) == 1 && check.Columns[0] == column.Name
 		if isSingleColumn {
-			res, err := p.evalSingleColumn(ctx, tx, t, column, check, values)
+			res, err := p.evalSingleColumn(ctx, tx, t, column, check, values, wantExample)
 			if err != nil {
 				return CheckResult{}, err
 			}
@@ -140,7 +140,7 @@ func (p *postgresProber) Evaluate(ctx context.Context, t Table, column ColumnInf
 		}
 
 		// Multi column check.
-		res, err := p.evalMultiColumn(ctx, tx, t, column, check, values)
+		res, err := p.evalMultiColumn(ctx, tx, t, column, check, values, wantExample)
 		if err != nil {
 			return CheckResult{}, err
 		}
@@ -149,7 +149,7 @@ func (p *postgresProber) Evaluate(ctx context.Context, t Table, column ColumnInf
 		}
 	}
 
-	return CheckResult{OK: true}, nil
+	return CheckResult{OK: true, Rejected: 0, Total: len(values)}, nil
 }
 
 // CallShape describes a function call found in a CHECK expression.
@@ -350,7 +350,8 @@ ORDER BY 1`
 // the column's type. An invalid value counts as a check failure (the real
 // UPDATE would fail with "value too long" or similar). On PostgreSQL older than
 // 16, returns an UnprovableError because pg_input_is_valid does not exist.
-func (p *postgresProber) evalSingleColumn(ctx context.Context, tx pgx.Tx, t Table, column ColumnInfo, check Check, values []*string) (CheckResult, error) {
+// wantExample controls whether a failing example is returned.
+func (p *postgresProber) evalSingleColumn(ctx context.Context, tx pgx.Tx, t Table, column ColumnInfo, check Check, values []*string, wantExample bool) (CheckResult, error) {
 	sqlType := column.SQLType
 	if sqlType == "" {
 		return CheckResult{}, &UnprovableError{Reason: "the column SQL type is empty"}
@@ -374,22 +375,30 @@ func (p *postgresProber) evalSingleColumn(ctx context.Context, tx pgx.Tx, t Tabl
 	// - NULL: evaluate check against NULL::<T>
 	// - Invalid for type: count as failure (return the value)
 	// - Valid: cast and evaluate check
+	// Count rejected (by position, so duplicates and nulls count each).
+	// Only return a failing example when wantExample is true.
+	exampleSelect := "NULL"
+	if wantExample {
+		exampleSelect = "(array_agg(v ORDER BY n) FILTER (WHERE bad))[1]"
+	}
 	query := fmt.Sprintf(
-		"SELECT v FROM unnest($1::text[]) AS u(v) WHERE CASE WHEN v IS NULL THEN (SELECT (%s) IS FALSE FROM (SELECT NULL::%s AS %s) z) WHEN NOT pg_input_is_valid(v, '%s') THEN true ELSE (SELECT (%s) IS FALSE FROM (SELECT v::%s AS %s) z) END LIMIT 1",
-		check.Expr, sqlType, colIdent, sqlTypeQuoted, check.Expr, sqlType, colIdent)
+		"WITH checked AS (SELECT v, n, CASE WHEN v IS NULL THEN (SELECT (%s) IS FALSE FROM (SELECT NULL::%s AS %s) z) WHEN NOT pg_input_is_valid(v, '%s') THEN true ELSE (SELECT (%s) IS FALSE FROM (SELECT v::%s AS %s) z) END AS bad FROM unnest($1::text[]) WITH ORDINALITY AS u(v, n)) SELECT count(*) FILTER (WHERE bad), count(*), %s FROM checked",
+		check.Expr, sqlType, colIdent, sqlTypeQuoted, check.Expr, sqlType, colIdent, exampleSelect)
 
+	var rejected, total int
 	var failing sql.NullString
-	err = tx.QueryRow(ctx, query, values).Scan(&failing)
+	err = tx.QueryRow(ctx, query, values).Scan(&rejected, &total, &failing)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return CheckResult{OK: true}, nil
-		}
 		return CheckResult{}, wrapPgError(err, fmt.Sprintf("masking: evaluating single column check %s", check.Name))
 	}
-	if failing.Valid {
-		return CheckResult{OK: false, Failing: &failing.String}, nil
+	if rejected > 0 {
+		var failingPtr *string
+		if wantExample && failing.Valid {
+			failingPtr = &failing.String
+		}
+		return CheckResult{OK: false, Rejected: rejected, Total: total, Failing: failingPtr}, nil
 	}
-	return CheckResult{OK: true}, nil
+	return CheckResult{OK: true, Rejected: 0, Total: total}, nil
 }
 
 // Admissible returns the subset of values that every single column check
@@ -494,7 +503,8 @@ func (p *postgresProber) Admissible(ctx context.Context, t Table, column ColumnI
 // the column's type. An invalid value counts as a check failure. On PostgreSQL
 // older than 16, returns an UnprovableError because pg_input_is_valid does not
 // exist.
-func (p *postgresProber) evalMultiColumn(ctx context.Context, tx pgx.Tx, t Table, column ColumnInfo, check Check, values []*string) (CheckResult, error) {
+// wantExample controls whether a failing example is returned.
+func (p *postgresProber) evalMultiColumn(ctx context.Context, tx pgx.Tx, t Table, column ColumnInfo, check Check, values []*string, wantExample bool) (CheckResult, error) {
 	sqlType := column.SQLType
 	if sqlType == "" {
 		return CheckResult{}, &UnprovableError{Reason: "the column SQL type is empty"}
@@ -519,7 +529,7 @@ func (p *postgresProber) evalMultiColumn(ctx context.Context, tx pgx.Tx, t Table
 	}
 	if count == 0 {
 		// No rows in the table: nothing to mask, nothing to violate.
-		return CheckResult{OK: true}, nil
+		return CheckResult{OK: true, Rejected: 0, Total: len(values)}, nil
 	}
 
 	// Build the list of other referenced columns (excluding the column being masked).
@@ -551,22 +561,28 @@ func (p *postgresProber) evalMultiColumn(ctx context.Context, tx pgx.Tx, t Table
 	// - NULL: evaluate check against NULL::<T>
 	// - Invalid for type: count as failure (return the value)
 	// - Valid: cast and evaluate check
+	// For multi-column: we test each generated value against up to 200 real rows.
+	// Rejected counts how many generated values (by position) had at least one
+	// failing combination. Total is len(values).
+	// A multi column check is judged against real rows of the other columns,
+	// so which generated value fails says something about those rows. No
+	// example is ever returned here, whatever the caller asked for.
+	_ = wantExample
+	const exampleSelect = "NULL"
 	query := fmt.Sprintf(
-		"SELECT g.v FROM (SELECT %s FROM %s LIMIT 200) r CROSS JOIN (SELECT v FROM unnest($1::text[]) AS u(v)) g WHERE CASE WHEN g.v IS NULL THEN (SELECT (%s) IS FALSE FROM (SELECT %s, NULL::%s AS %s) z) WHEN NOT pg_input_is_valid(g.v, '%s') THEN true ELSE (SELECT (%s) IS FALSE FROM (SELECT %s, g.v::%s AS %s) z) END LIMIT 1",
-		otherColsStr, t.Qualified(), check.Expr, otherColsStr, sqlType, colIdent, sqlTypeQuoted, check.Expr, otherColsStr, sqlType, colIdent)
+		"WITH checked AS (SELECT g.v, g.n, CASE WHEN g.v IS NULL THEN (SELECT (%s) IS FALSE FROM (SELECT %s, NULL::%s AS %s) z) WHEN NOT pg_input_is_valid(g.v, '%s') THEN true ELSE (SELECT (%s) IS FALSE FROM (SELECT %s, g.v::%s AS %s) z) END AS bad FROM (SELECT %s FROM %s LIMIT 200) r CROSS JOIN (SELECT v, n FROM unnest($1::text[]) WITH ORDINALITY AS u(v, n)) g) SELECT count(DISTINCT n) FILTER (WHERE bad), count(DISTINCT n), %s FROM checked",
+		check.Expr, otherColsStr, sqlType, colIdent, sqlTypeQuoted, check.Expr, otherColsStr, sqlType, colIdent, otherColsStr, t.Qualified(), exampleSelect)
 
+	var rejected, total int
 	var failing sql.NullString
-	err = tx.QueryRow(ctx, query, values).Scan(&failing)
+	err = tx.QueryRow(ctx, query, values).Scan(&rejected, &total, &failing)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return CheckResult{OK: true}, nil
-		}
 		return CheckResult{}, wrapPgError(err, fmt.Sprintf("masking: evaluating multi column check %s", check.Name))
 	}
-	if failing.Valid {
-		return CheckResult{OK: false, Failing: &failing.String}, nil
+	if rejected > 0 {
+		return CheckResult{OK: false, Rejected: rejected, Total: total}, nil
 	}
-	return CheckResult{OK: true}, nil
+	return CheckResult{OK: true, Rejected: 0, Total: total}, nil
 }
 
 // wrapPgError wraps a *pgconn.PgError without including any value in the message.

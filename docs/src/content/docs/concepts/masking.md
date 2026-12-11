@@ -354,6 +354,12 @@ prints it: single column checks use only the generated values; multi column
 checks read up to 200 real rows to provide values for the other referenced
 columns.
 
+Every probe computation on real values uses a random key generated with
+crypto/rand (32 bytes), created once per call of `RuleSet.Probing`, held in
+memory only, and never written, logged, or derived from anything. A keyed hash
+of a real value under a known key can be reversed by dictionary, so a fresh
+random key is used for every probing run.
+
 For built-in rules, the first transform that passes is kept, trying the matched
 transform first, then free_text, then hash_hex, then nullify (when nullable).
 A check that calls a non-immutable function, a query that fails, or a planner
@@ -365,10 +371,12 @@ For a rule you wrote (not a built-in default), the plan probes exactly that
 transform on the column's real values. If the probe passes, the rule is
 accepted with `ChecksProven` and `ChecksSatisfied` set, and the `Why` is
 unchanged. If the probe fails, the rule is refused with a Problem that names
-the constraint and includes a failing OUTPUT example (truncated to 60
-characters); the transform is NOT substituted. If the probe cannot run (no
-connection, volatile function, timeout, error, or no usable inputs), the
-column is refused with today's message telling you to write
+the constraint and says how many of the sampled values its output rejected.
+No value from your data, and nothing computed from your data, is ever shown or
+written. A failing example is shown only when a made-up (synthetic) input also
+fails the constraint; that example is a function of synthetic data only. If the
+probe cannot run (no connection, volatile function, timeout, error, or no
+usable inputs), the column is refused with a message telling you to write
 `satisfies_checks: true`, and the reason is appended. A rule with
 `satisfies_checks: true` is never probed and never refused.
 

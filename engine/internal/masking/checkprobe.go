@@ -2,16 +2,24 @@ package masking
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 )
+
+// probeKeyOverride is a test-only override for newProbeKey.
+// When set, newProbeKey returns this key instead of generating a random one.
+var probeKeyOverride *Key
 
 // CheckResult is the result of evaluating a CHECK constraint against
 // transformed values.
 type CheckResult struct {
-	OK      bool
-	Failing *string // one transform OUTPUT that made a check false; never an input
+	OK       bool
+	Rejected int     // how many of the provided values (by position) made a check false or could not be stored
+	Total    int     // len(values)
+	Failing  *string // one rejected value, only when wantExample is true; never a real value or derived from one
 }
 
 // CheckProber is an interface for evaluating CHECK constraints against
@@ -24,12 +32,14 @@ type CheckProber interface {
 	// Errors are wrapped without any value in the text.
 	Sample(ctx context.Context, t Table, column ColumnInfo, limit int) ([]*string, error)
 
-	// Evaluate returns a CheckResult for each covering check in checks and
-	// EVERY value (a nil value is SQL NULL) written to column. OK is true
-	// only when every check evaluates to true or null (a CHECK passes on
-	// null). Failing is one transform OUTPUT that made a check false; it is
-	// never an input value. An error means it could not be decided.
-	Evaluate(ctx context.Context, t Table, column ColumnInfo, checks []Check, values []*string) (CheckResult, error)
+	// Evaluate returns a CheckResult for the checks and EVERY value (a nil
+	// value is SQL NULL) written to column. OK is true only when every
+	// check evaluates to true or null (a CHECK passes on null). Rejected is
+	// how many of the values (counted by position, so duplicates and nulls
+	// count each) made a check false or could not be stored. Total is
+	// len(values). Failing is filled ONLY when wantExample is true (one
+	// rejected value). An error means it could not be decided.
+	Evaluate(ctx context.Context, t Table, column ColumnInfo, checks []Check, values []*string, wantExample bool) (CheckResult, error)
 
 	// Admissible returns the subset of values that every SINGLE column check
 	// (len(check.Columns)==1 and equal to the column) evaluates to true or
@@ -57,10 +67,39 @@ func IsUnprovable(err error) bool {
 	return errors.As(err, &u)
 }
 
-// Probing returns a copy of the rule set with the prober set.
+// sqlstateRe matches a SQLSTATE code in an error message.
+var sqlstateRe = regexp.MustCompile(`\(SQLSTATE ([A-Z0-9]{5})\)`)
+
+// extractSQLState returns the SQLSTATE code from an error if present,
+// otherwise returns an empty string.
+func extractSQLState(err error) string {
+	if err == nil {
+		return ""
+	}
+	matches := sqlstateRe.FindStringSubmatch(err.Error())
+	if len(matches) == 2 {
+		return matches[1]
+	}
+	return ""
+}
+
+// probeErrorMessage formats a database probe error according to R4:
+// a fixed sentence plus the SQLSTATE code if available.
+func probeErrorMessage(err error) string {
+	sqlstate := extractSQLState(err)
+	if sqlstate != "" {
+		return fmt.Sprintf("the test query failed (SQLSTATE %s)", sqlstate)
+	}
+	return "the test query failed"
+}
+
+// Probing returns a copy of the rule set with the prober set and a
+// fresh random probe key. The key is generated once per call and held in
+// memory only; it is never written, logged, or derived from anything.
 func (rs *RuleSet) Probing(p CheckProber) *RuleSet {
 	clone := *rs
 	clone.prober = p
+	clone.probeKey = newProbeKey()
 	return &clone
 }
 
@@ -105,7 +144,7 @@ func probeInputs() []*string {
 		"CamelCase",
 		"snake_case",
 		"kebab-case",
-		"email@domain.tld",
+		"email@domain.example",
 		"http://localhost:8080/path",
 	}
 
@@ -156,8 +195,8 @@ func probeInputs() []*string {
 	}
 	// Emails in lower case.
 	emailStrings := []string{
-		"a@b.co", "jane.doe@example.com", "user+tag@sub.domain.org",
-		"test@localhost", "admin@internal.service",
+		"a@b.test", "jane.doe@example.com", "user+tag@sub.example.test",
+		"test@localhost", "admin@internal.example",
 	}
 	// Valid JSON documents (null is excluded).
 	jsonStrings := []string{
@@ -274,10 +313,21 @@ func probeInputs() []*string {
 	return out
 }
 
-// probeKey returns a fixed probe key. This is not a secret: a transform's
-// output shape does not depend on the key.
-func probeKey() *Key {
-	k, _ := NewKeyFromBytes([]byte("antifailure-check-probe-key-000"))
+// newProbeKey returns a fresh random probe key for this probing run.
+// The key is generated once per call and held in memory only; it is never
+// written, logged, or derived from anything. For tests, see
+// SetProbeKeyForTest in export_probe_internal_test.go.
+func newProbeKey() *Key {
+	if probeKeyOverride != nil {
+		return probeKeyOverride
+	}
+	var raw [32]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		// This should never happen; rand.Read only fails on catastrophic
+		// system failure. Panic is acceptable here.
+		panic("masking: crypto/rand failed: " + err.Error())
+	}
+	k, _ := NewKeyFromBytes(raw[:])
 	return k
 }
 
@@ -356,7 +406,9 @@ func checkCandidates(a Assignment, cc ColumnInfo) []string {
 // using the prober. Returns the winning transform, the list of tried
 // candidates (with failure reasons), and an error if something went wrong
 // other than a candidate failing.
-func proveChecks(ctx context.Context, p CheckProber, a Assignment, cc ColumnInfo, checks []Check) (string, []string, error) {
+// probeKey is the random key for this probing run; it is passed explicitly
+// so that no global or fixed key is used.
+func proveChecks(ctx context.Context, p CheckProber, a Assignment, cc ColumnInfo, checks []Check, probeKey *Key) (string, []string, error) {
 	candidates := checkCandidates(a, cc)
 	var tried []string
 
@@ -366,8 +418,9 @@ func proveChecks(ctx context.Context, p CheckProber, a Assignment, cc ColumnInfo
 	realInputs, err := p.Sample(ctx, a.Table, a.Column, 200)
 	if err != nil {
 		// If Sample returns an error, treat all candidates as untestable.
+		sampleReason := "could not be tested: " + probeErrorMessage(err)
 		for _, candidate := range candidates {
-			tried = append(tried, fmt.Sprintf("%s (could not be tested: %v)", candidate, err))
+			tried = append(tried, fmt.Sprintf("%s (%s)", candidate, sampleReason))
 		}
 		return "", tried, err
 	}
@@ -379,8 +432,9 @@ func proveChecks(ctx context.Context, p CheckProber, a Assignment, cc ColumnInfo
 		// Empty table: fall back to synthetic inputs filtered by Admissible.
 		admissibleInputs, err := p.Admissible(ctx, a.Table, a.Column, checks, probeInputs())
 		if err != nil {
+			admissibleReason := "could not be tested: " + probeErrorMessage(err)
 			for _, candidate := range candidates {
-				tried = append(tried, fmt.Sprintf("%s (could not be tested: %v)", candidate, err))
+				tried = append(tried, fmt.Sprintf("%s (%s)", candidate, admissibleReason))
 			}
 			return "", tried, err
 		}
@@ -395,15 +449,24 @@ func proveChecks(ctx context.Context, p CheckProber, a Assignment, cc ColumnInfo
 	}
 
 	for _, candidate := range candidates {
-		outputs, err := sampleOutputsWithInputs(candidate, a, inputs)
+		outputs, err := sampleOutputsWithInputs(candidate, a, inputs, probeKey)
 		if err != nil {
-			tried = append(tried, fmt.Sprintf("%s (could not be tested: %v)", candidate, err))
+			tried = append(tried, fmt.Sprintf("%s (could not be tested: the transform could not run on this column's values)", candidate))
 			continue
 		}
 
-		res, err := p.Evaluate(ctx, a.Table, a.Column, checks, outputs)
+		// On real values (or synthetic fallback for empty table), we do NOT
+		// want a failing example - we only want counts. The example comes
+		// from a separate synthetic step if needed.
+		res, err := p.Evaluate(ctx, a.Table, a.Column, checks, outputs, false)
 		if err != nil {
-			tried = append(tried, fmt.Sprintf("%s (could not be tested: %v)", candidate, err))
+			var evalReason string
+			if IsUnprovable(err) {
+				evalReason = "could not be tested: " + err.Error()
+			} else {
+				evalReason = "could not be tested: " + probeErrorMessage(err)
+			}
+			tried = append(tried, fmt.Sprintf("%s (%s)", candidate, evalReason))
 			continue
 		}
 
@@ -411,24 +474,18 @@ func proveChecks(ctx context.Context, p CheckProber, a Assignment, cc ColumnInfo
 			return candidate, tried, nil
 		}
 
-		// Include the failing output example (truncated to 60 chars).
-		failExample := ""
-		if res.Failing != nil {
-			failExample = *res.Failing
-			if len(failExample) > 60 {
-				failExample = failExample[:57] + "..."
-			}
-			tried = append(tried, fmt.Sprintf("%s (fails, for example %s)", candidate, failExample))
-		} else {
-			tried = append(tried, fmt.Sprintf("%s (fails)", candidate))
-		}
+		// Record the counts for the tried list (used in Problem message).
+		// No failing example here - that comes from the synthetic step.
+		tried = append(tried, fmt.Sprintf("%s (fails: %d of %d sampled values rejected)", candidate, res.Rejected, res.Total))
 	}
 
 	return "", tried, nil
 }
 
-// sampleOutputsWithInputs is like sampleOutputs but uses the provided inputs.
-func sampleOutputsWithInputs(transform string, a Assignment, inputs []*string) ([]*string, error) {
+// sampleOutputsWithInputs is like sampleOutputs but uses the provided inputs
+// and the provided probe key. The key is passed explicitly so that no global
+// or fixed key is used.
+func sampleOutputsWithInputs(transform string, a Assignment, inputs []*string, probeKey *Key) ([]*string, error) {
 	t, ok := Lookup(transform)
 	if !ok {
 		return nil, fmt.Errorf("transform %q does not exist", transform)
@@ -440,13 +497,12 @@ func sampleOutputsWithInputs(transform string, a Assignment, inputs []*string) (
 		Name:   a.Column.Name,
 		Link:   transform,
 	}
-	k := probeKey()
 
 	var outputs []*string
 	seen := map[string]bool{}
 
 	for _, in := range inputs {
-		out, err := t.Apply(k, col, in)
+		out, err := t.Apply(probeKey, col, in)
 		if err != nil {
 			return nil, fmt.Errorf("transform %q: %w", transform, err)
 		}

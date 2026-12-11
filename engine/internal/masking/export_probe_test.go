@@ -141,7 +141,7 @@ func TestProbeInputs_Properties(t *testing.T) {
 		if val == "/" || val == "/a/b/c" {
 			hasPath = true
 		}
-		if val == "a@b.co" || val == "jane.doe@example.com" {
+		if val == "a@b.test" || val == "jane.doe@example.com" {
 			hasEmail = true
 		}
 		if val == "{}" || val == "{\"a\": 1}" {

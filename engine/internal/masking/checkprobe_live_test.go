@@ -773,7 +773,7 @@ func TestProbe_RunsInAReadOnlyTransaction(t *testing.T) {
 	values := masking.ProbeInputs()
 
 	// Call the prober's Evaluate directly.
-	_, err = prober.Evaluate(ctx, notesTable, bodyColumn, checks, values)
+	_, err = prober.Evaluate(ctx, notesTable, bodyColumn, checks, values, false)
 	require.NoError(t, err)
 
 	// Check that no idle in transaction connections remain for this database.
@@ -1256,7 +1256,7 @@ func TestProbe_Varchar5_InputTooLong_Fails(t *testing.T) {
 	tooLong := "abcdefgh" // 8 chars
 	values := []*string{&tooLong}
 
-	res, err := prober.Evaluate(ctx, shortTable, valColumn, checks, values)
+	res, err := prober.Evaluate(ctx, shortTable, valColumn, checks, values, true)
 	require.NoError(t, err)
 	require.False(t, res.OK, "value too long for varchar(5) should fail")
 	require.NotNil(t, res.Failing, "failing example should be set")
@@ -1265,7 +1265,7 @@ func TestProbe_Varchar5_InputTooLong_Fails(t *testing.T) {
 	// Test with a value that fits.
 	fits := "abcde" // 5 chars
 	values2 := []*string{&fits}
-	res2, err := prober.Evaluate(ctx, shortTable, valColumn, checks, values2)
+	res2, err := prober.Evaluate(ctx, shortTable, valColumn, checks, values2, true)
 	require.NoError(t, err)
 	require.True(t, res2.OK, "value fitting varchar(5) should pass")
 }
@@ -1502,7 +1502,7 @@ CREATE TABLE sso_domains (
 
 // TestProbe_EmptyDottedDomain_UserRuleHashHexRefused verifies that for an
 // empty dotted domain table with a USER rule hash_hex, the rule is REFUSED
-// with "rejects" and a failing example (a hash has no dot).
+// with counts and a failing example from synthetic inputs (a hash has no dot).
 func TestProbe_EmptyDottedDomain_UserRuleHashHexRefused(t *testing.T) {
 	ctx := context.Background()
 	conn, done := openLiveDatabase(t, emptyDottedDomainDDL)
@@ -1531,17 +1531,18 @@ func TestProbe_EmptyDottedDomain_UserRuleHashHexRefused(t *testing.T) {
 
 	// The user rule hash_hex should be probed and FAIL because hash_hex
 	// outputs (like "a1b2c3d4...") don't contain a dot, violating the
-	// domain CHECK. The probe should refuse with "rejects" and a failing
-	// example showing a hash output.
+	// domain CHECK. The probe should refuse with counts and a failing
+	// example from synthetic inputs.
 	require.Equal(t, "hash_hex", domainAssign.Transform, "transform should NOT be substituted")
 	require.NotEmpty(t, domainAssign.ProbeFailure, "ProbeFailure should be set")
-	require.Contains(t, domainAssign.ProbeFailure, "rejects", "ProbeFailure should contain 'rejects'")
+	require.Contains(t, domainAssign.ProbeFailure, "reject", "ProbeFailure should contain 'reject'")
 	require.Contains(t, domainAssign.ProbeFailure, "sso_domains_domain_check", "ProbeFailure should contain constraint name")
-	// The failing example should be a hash output (no dot). Extract it from
-	// the ProbeFailure string which has format: "... for example <hash>."
+	require.Contains(t, domainAssign.ProbeFailure, "sampled values", "ProbeFailure should contain counts")
+	// The failing example should be from synthetic input (hash_hex output, no dot).
+	// Extract it from the new format: "... For example, on a synthetic input it writes <hash>."
 	failExample := ""
-	if idx := strings.Index(domainAssign.ProbeFailure, "for example "); idx >= 0 {
-		start := idx + len("for example ")
+	if idx := strings.Index(domainAssign.ProbeFailure, "on a synthetic input it writes "); idx >= 0 {
+		start := idx + len("on a synthetic input it writes ")
 		end := strings.Index(domainAssign.ProbeFailure[start:], ".")
 		if end >= 0 {
 			failExample = domainAssign.ProbeFailure[start : start+end]

@@ -20,7 +20,7 @@ type fakeProber struct {
 	calls          int
 	lastChecks     []masking.Check
 	lastValues     []*string
-	decide         func(values []*string) (masking.CheckResult, error)
+	decide         func(values []*string, wantExample bool) (masking.CheckResult, error)
 	admissible     func(values []*string) ([]*string, error)
 	admissibleCall int
 	sample         func() ([]*string, error)
@@ -35,12 +35,12 @@ func (f *fakeProber) Sample(ctx context.Context, t masking.Table, column masking
 	return []*string{}, nil
 }
 
-func (f *fakeProber) Evaluate(ctx context.Context, t masking.Table, column masking.ColumnInfo, checks []masking.Check, values []*string) (masking.CheckResult, error) {
+func (f *fakeProber) Evaluate(ctx context.Context, t masking.Table, column masking.ColumnInfo, checks []masking.Check, values []*string, wantExample bool) (masking.CheckResult, error) {
 	f.calls++
 	f.lastChecks = checks
 	f.lastValues = values
 	if f.decide != nil {
-		return f.decide(values)
+		return f.decide(values, wantExample)
 	}
 	return masking.CheckResult{OK: true}, nil
 }
@@ -66,7 +66,7 @@ func TestCheckProbe_FreeTextOnNotNullWithLengthCheck_ProvesAndKeepsTransform(t *
 	}
 
 	fake := &fakeProber{
-		decide: func(values []*string) (masking.CheckResult, error) {
+		decide: func(values []*string, wantExample bool) (masking.CheckResult, error) {
 			return masking.CheckResult{OK: true}, nil
 		},
 	}
@@ -131,7 +131,7 @@ func TestCheckProbe_MatchedEmailFailsFallsBackToHashHex(t *testing.T) {
 
 	callSeq := [][]*string{}
 	fake := &fakeProber{
-		decide: func(values []*string) (masking.CheckResult, error) {
+		decide: func(values []*string, wantExample bool) (masking.CheckResult, error) {
 			callSeq = append(callSeq, values)
 			// Fail if any value contains "@", pass otherwise.
 			for _, v := range values {
@@ -174,7 +174,7 @@ func TestCheckProbe_AllCandidatesFail_ProblemWithTriedList(t *testing.T) {
 	}
 
 	fake := &fakeProber{
-		decide: func(values []*string) (masking.CheckResult, error) {
+		decide: func(values []*string, wantExample bool) (masking.CheckResult, error) {
 			return masking.CheckResult{OK: false}, nil
 		},
 	}
@@ -223,7 +223,7 @@ func TestCheckProbe_ProberError_OnNotNull_Problem(t *testing.T) {
 	}
 
 	fake := &fakeProber{
-		decide: func(values []*string) (masking.CheckResult, error) {
+		decide: func(values []*string, wantExample bool) (masking.CheckResult, error) {
 			return masking.CheckResult{}, errors.New("boom")
 		},
 	}
@@ -237,7 +237,7 @@ func TestCheckProbe_ProberError_OnNotNull_Problem(t *testing.T) {
 	a := assignments[1] // body
 	require.NotEmpty(t, a.Problem)
 	require.Contains(t, a.Problem, "could not be tested")
-	require.Contains(t, a.Problem, "boom")
+	require.Contains(t, a.Problem, "the test query failed")
 }
 
 func TestCheckProbe_ProberError_OnNullable_NoNullMention_Nullify(t *testing.T) {
@@ -253,7 +253,7 @@ func TestCheckProbe_ProberError_OnNullable_NoNullMention_Nullify(t *testing.T) {
 	}
 
 	fake := &fakeProber{
-		decide: func(values []*string) (masking.CheckResult, error) {
+		decide: func(values []*string, wantExample bool) (masking.CheckResult, error) {
 			return masking.CheckResult{}, errors.New("boom")
 		},
 	}
@@ -283,7 +283,7 @@ func TestCheckProbe_UnprovableError_Problem(t *testing.T) {
 	}
 
 	fake := &fakeProber{
-		decide: func(values []*string) (masking.CheckResult, error) {
+		decide: func(values []*string, wantExample bool) (masking.CheckResult, error) {
 			return masking.CheckResult{}, &masking.UnprovableError{Reason: "calls now()"}
 		},
 	}
@@ -315,7 +315,7 @@ func TestCheckProbe_MultiColumnCheck(t *testing.T) {
 	}
 
 	fake := &fakeProber{
-		decide: func(values []*string) (masking.CheckResult, error) {
+		decide: func(values []*string, wantExample bool) (masking.CheckResult, error) {
 			return masking.CheckResult{OK: true}, nil
 		},
 	}
@@ -357,7 +357,7 @@ func TestCheckProbe_UserRuleNotProbed(t *testing.T) {
 		sample: func() ([]*string, error) {
 			return []*string{strPtr("real one"), strPtr("real two")}, nil
 		},
-		decide: func(values []*string) (masking.CheckResult, error) {
+		decide: func(values []*string, wantExample bool) (masking.CheckResult, error) {
 			// Probe passes - the transform output should satisfy the check.
 			// The fake's decide asserts the outputs are not equal to the inputs.
 			for _, v := range values {
@@ -397,7 +397,7 @@ func TestCheckProbe_UserRuleNotProbed(t *testing.T) {
 	})
 	require.NoError(t, err)
 	fake2 := &fakeProber{
-		decide: func(values []*string) (masking.CheckResult, error) {
+		decide: func(values []*string, wantExample bool) (masking.CheckResult, error) {
 			return masking.CheckResult{OK: true}, nil
 		},
 	}
@@ -450,7 +450,7 @@ func TestCheckProbe_UnmatchedNotNullEnumerated_Preserve(t *testing.T) {
 	}
 
 	fake := &fakeProber{
-		decide: func(values []*string) (masking.CheckResult, error) {
+		decide: func(values []*string, wantExample bool) (masking.CheckResult, error) {
 			return masking.CheckResult{OK: true}, nil
 		},
 	}
@@ -495,7 +495,7 @@ func TestCheckProbe_UnmatchedNullableWithNullMentioningCheck_ProvesFreeText(t *t
 	}
 
 	fake := &fakeProber{
-		decide: func(values []*string) (masking.CheckResult, error) {
+		decide: func(values []*string, wantExample bool) (masking.CheckResult, error) {
 			// Pass only if at least one value contains a space.
 			for _, v := range values {
 				if v != nil && contains(v, " ") {
@@ -552,7 +552,7 @@ func TestCheckProbe_NullableProbeError_NoNullMention_NullifyFallback(t *testing.
 	}
 
 	fake := &fakeProber{
-		decide: func(values []*string) (masking.CheckResult, error) {
+		decide: func(values []*string, wantExample bool) (masking.CheckResult, error) {
 			return masking.CheckResult{}, errors.New("probe failed")
 		},
 	}
@@ -589,7 +589,7 @@ func TestCheckProbe_NotNullProbeError_ProblemWithTriedList(t *testing.T) {
 	}
 
 	fake := &fakeProber{
-		decide: func(values []*string) (masking.CheckResult, error) {
+		decide: func(values []*string, wantExample bool) (masking.CheckResult, error) {
 			return masking.CheckResult{}, errors.New("probe failed")
 		},
 	}
@@ -605,7 +605,7 @@ func TestCheckProbe_NotNullProbeError_ProblemWithTriedList(t *testing.T) {
 	// Should have a Problem.
 	require.NotEmpty(t, a.Problem)
 	require.Contains(t, a.Problem, "could not be tested")
-	require.Contains(t, a.Problem, "probe failed")
+	require.Contains(t, a.Problem, "the test query failed")
 	require.NotContains(t, a.Problem, "no database connection", "should not say 'no database connection' when prober exists")
 }
 
@@ -764,7 +764,7 @@ func TestCheckProbe_AdmissibleCalledOncePerAssignment(t *testing.T) {
 			}
 			return values, nil
 		},
-		decide: func(values []*string) (masking.CheckResult, error) {
+		decide: func(values []*string, wantExample bool) (masking.CheckResult, error) {
 			// All values should pass.
 			return masking.CheckResult{OK: true}, nil
 		},
@@ -815,7 +815,7 @@ func TestCheckProbe_AdmissibleEmptyFallsBackToFullList(t *testing.T) {
 			// Return empty - nothing is admissible.
 			return []*string{}, nil
 		},
-		decide: func(values []*string) (masking.CheckResult, error) {
+		decide: func(values []*string, wantExample bool) (masking.CheckResult, error) {
 			return masking.CheckResult{OK: true}, nil
 		},
 	}
@@ -853,7 +853,7 @@ func TestCheckProbe_AdmissibleErrorProducesProblem(t *testing.T) {
 		admissible: func(values []*string) ([]*string, error) {
 			return nil, errors.New("admissible failed")
 		},
-		decide: func(values []*string) (masking.CheckResult, error) {
+		decide: func(values []*string, wantExample bool) (masking.CheckResult, error) {
 			return masking.CheckResult{OK: true}, nil
 		},
 	}
@@ -873,8 +873,9 @@ func TestCheckProbe_AdmissibleErrorProducesProblem(t *testing.T) {
 }
 
 // TestCheckProbe_UserRuleRefusedByProbe tests that a user rule is refused
-// when the probe fails, with a Problem containing the constraint name,
-// the failing OUTPUT example, and "rejects". The transform is NOT substituted.
+// when the probe fails. The Problem contains the constraint name, counts
+// (rejected of total sampled values), and a synthetic example (if synthetic
+// inputs also fail). The transform is NOT substituted.
 func TestCheckProbe_UserRuleRefusedByProbe(t *testing.T) {
 	table := masking.Table{
 		Schema: "public", Name: "test", PrimaryKey: []string{"id"},
@@ -887,13 +888,26 @@ func TestCheckProbe_UserRuleRefusedByProbe(t *testing.T) {
 		},
 	}
 
+	// For real values: Evaluate with wantExample=false returns counts
+	// For synthetic: Admissible returns synthetic inputs, Evaluate with wantExample=true returns failing example
 	fake := &fakeProber{
 		sample: func() ([]*string, error) {
 			return []*string{strPtr("real one"), strPtr("real two")}, nil
 		},
-		decide: func(values []*string) (masking.CheckResult, error) {
-			// Probe fails with a specific failing OUTPUT example.
-			return masking.CheckResult{OK: false, Failing: strPtr("BAD-OUT")}, nil
+		decide: func(values []*string, wantExample bool) (masking.CheckResult, error) {
+			// This is called for both real and synthetic evaluations.
+			// When wantExample=true, return a failing example.
+			res := masking.CheckResult{OK: false, Rejected: len(values), Total: len(values)}
+			if wantExample && len(values) > 0 {
+				res.Failing = values[0]
+			}
+			return res, nil
+		},
+		admissible: func(values []*string) ([]*string, error) {
+			// Synthetic inputs that also fail the check
+			s1 := "synth-one"
+			s2 := "synth-two"
+			return []*string{&s1, &s2}, nil
 		},
 	}
 
@@ -909,14 +923,17 @@ func TestCheckProbe_UserRuleRefusedByProbe(t *testing.T) {
 
 	// User rule should be probed.
 	require.Equal(t, 1, fake.sampleCall)
-	require.Equal(t, 1, fake.calls)
+	require.Equal(t, 2, fake.calls, "Evaluate called for real and synthetic steps")
+	require.Equal(t, 1, fake.admissibleCall, "Admissible should be called for synthetic step")
 
-	// Probe failed - rule refused with ProbeFailure.
+	// Probe failed - rule refused with ProbeFailure containing counts.
 	require.Equal(t, "free_text", a.Transform, "transform should NOT be substituted")
 	require.NotEmpty(t, a.ProbeFailure)
 	require.Contains(t, a.ProbeFailure, "body_check", "Problem should contain constraint name")
-	require.Contains(t, a.ProbeFailure, "BAD-OUT", "Problem should contain failing output")
+	require.Contains(t, a.ProbeFailure, "2 of 2 sampled values", "Problem should contain counts")
 	require.Contains(t, a.ProbeFailure, "rejects", "Problem should contain 'rejects'")
+	// Should contain a synthetic example (from synthetic step)
+	require.Contains(t, a.ProbeFailure, "synth", "Problem should contain synthetic example")
 	// Problem should NOT contain any of the Sample inputs.
 	require.NotContains(t, a.ProbeFailure, "real one")
 	require.NotContains(t, a.ProbeFailure, "real two")
@@ -964,7 +981,7 @@ func TestCheckProbe_CannotDecide(t *testing.T) {
 			sample: func() ([]*string, error) {
 				return []*string{strPtr("real")}, nil
 			},
-			decide: func(values []*string) (masking.CheckResult, error) {
+			decide: func(values []*string, wantExample bool) (masking.CheckResult, error) {
 				return masking.CheckResult{}, &masking.UnprovableError{Reason: "calls now()"}
 			},
 		}
@@ -986,7 +1003,7 @@ func TestCheckProbe_CannotDecide(t *testing.T) {
 			sample: func() ([]*string, error) {
 				return nil, errors.New("sample failed")
 			},
-			decide: func(values []*string) (masking.CheckResult, error) {
+			decide: func(values []*string, wantExample bool) (masking.CheckResult, error) {
 				return masking.CheckResult{OK: true}, nil
 			},
 		}
@@ -1008,7 +1025,7 @@ func TestCheckProbe_CannotDecide(t *testing.T) {
 			sample: func() ([]*string, error) {
 				return []*string{strPtr("real")}, nil
 			},
-			decide: func(values []*string) (masking.CheckResult, error) {
+			decide: func(values []*string, wantExample bool) (masking.CheckResult, error) {
 				return masking.CheckResult{}, errors.New("evaluate failed")
 			},
 		}
@@ -1021,7 +1038,7 @@ func TestCheckProbe_CannotDecide(t *testing.T) {
 		a := assignments[1]
 		require.NotEmpty(t, a.Problem)
 		require.Contains(t, a.Problem, "satisfies_checks")
-		require.Contains(t, a.Problem, "evaluate failed")
+		require.Contains(t, a.Problem, "the test query failed")
 	})
 
 	// Subtest: with satisfies_checks: true, no probe at all
@@ -1030,7 +1047,7 @@ func TestCheckProbe_CannotDecide(t *testing.T) {
 			sample: func() ([]*string, error) {
 				return []*string{strPtr("real")}, nil
 			},
-			decide: func(values []*string) (masking.CheckResult, error) {
+			decide: func(values []*string, wantExample bool) (masking.CheckResult, error) {
 				return masking.CheckResult{OK: true}, nil
 			},
 		}
@@ -1070,7 +1087,7 @@ func TestCheckProbe_EmptyTable_BuiltInPassesViaAdmissible(t *testing.T) {
 			// Return some synthetic inputs that pass the check.
 			return []*string{strPtr("x"), strPtr("y")}, nil
 		},
-		decide: func(values []*string) (masking.CheckResult, error) {
+		decide: func(values []*string, wantExample bool) (masking.CheckResult, error) {
 			return masking.CheckResult{OK: true}, nil
 		},
 	}
@@ -1112,7 +1129,7 @@ func TestCheckProbe_EmptyTable_AdmissibleEmpty_DefaultRefused_UserNeedsSatisfies
 		admissible: func(values []*string) ([]*string, error) {
 			return []*string{}, nil // Nothing admissible
 		},
-		decide: func(values []*string) (masking.CheckResult, error) {
+		decide: func(values []*string, wantExample bool) (masking.CheckResult, error) {
 			return masking.CheckResult{OK: true}, nil
 		},
 	}
@@ -1171,7 +1188,7 @@ func TestCheckProbe_NoInputValueInAnyText(t *testing.T) {
 		sample: func() ([]*string, error) {
 			return []*string{strPtr(secretInput)}, nil
 		},
-		decide: func(values []*string) (masking.CheckResult, error) {
+		decide: func(values []*string, wantExample bool) (masking.CheckResult, error) {
 			// date_shift on text column fails.
 			return masking.CheckResult{}, errors.New("transform could not run")
 		},
@@ -1197,7 +1214,7 @@ func TestCheckProbe_NoInputValueInAnyText(t *testing.T) {
 		sample: func() ([]*string, error) {
 			return []*string{strPtr("real")}, nil
 		},
-		decide: func(values []*string) (masking.CheckResult, error) {
+		decide: func(values []*string, wantExample bool) (masking.CheckResult, error) {
 			// Simulate a pgconn-style error.
 			return masking.CheckResult{}, fmt.Errorf("the database refused the test query (SQLSTATE 57014)")
 		},
@@ -1215,7 +1232,8 @@ func TestCheckProbe_NoInputValueInAnyText(t *testing.T) {
 }
 
 // TestCheckProbe_FailingExampleIsOutput tests that the failing example in
-// the Problem is an OUTPUT from the transform, never an input.
+// the Problem is an OUTPUT from the transform, never an input. The example
+// shown is from a synthetic input (not from real data).
 func TestCheckProbe_FailingExampleIsOutput(t *testing.T) {
 	table := masking.Table{
 		Schema: "public", Name: "test", PrimaryKey: []string{"id"},
@@ -1229,22 +1247,30 @@ func TestCheckProbe_FailingExampleIsOutput(t *testing.T) {
 	}
 
 	inputValue := "real-input-value"
-	failingOutput := "THIS-IS-A-FAILING-OUTPUT-FROM-TRANSFORM"
 
 	fake := &fakeProber{
 		sample: func() ([]*string, error) {
 			return []*string{strPtr(inputValue)}, nil
 		},
-		decide: func(values []*string) (masking.CheckResult, error) {
+		decide: func(values []*string, wantExample bool) (masking.CheckResult, error) {
 			// The fake's Evaluate should receive the transform OUTPUTS, not inputs.
 			// Verify the outputs are not equal to the input.
 			for _, v := range values {
 				if v != nil && *v == inputValue {
-					return masking.CheckResult{OK: false, Failing: strPtr(inputValue)}, errors.New("output should not equal input")
+					return masking.CheckResult{OK: false, Rejected: 1, Total: 1}, errors.New("output should not equal input")
 				}
 			}
-			// Return a failing output that is different from input.
-			return masking.CheckResult{OK: false, Failing: strPtr(failingOutput)}, nil
+			// Return counts, and set Failing when wantExample=true (synthetic step)
+			res := masking.CheckResult{OK: false, Rejected: len(values), Total: len(values)}
+			if wantExample && len(values) > 0 {
+				res.Failing = values[0]
+			}
+			return res, nil
+		},
+		admissible: func(values []*string) ([]*string, error) {
+			// Synthetic inputs
+			s1 := "synth-one"
+			return []*string{&s1}, nil
 		},
 	}
 
@@ -1257,10 +1283,13 @@ func TestCheckProbe_FailingExampleIsOutput(t *testing.T) {
 	assignments := rs.Assign([]masking.Table{table})
 	a := assignments[1]
 
-	// The Problem should contain the failing OUTPUT, not the input.
-	require.Contains(t, a.Problem, failingOutput)
+	// The Problem should contain counts and a synthetic example (not the real input).
+	require.Contains(t, a.Problem, "1 of 1 sampled values")
 	require.NotContains(t, a.Problem, inputValue)
 	require.Contains(t, a.Problem, "rejects")
+	// The example should be from synthetic input (we can't predict exact output
+	// but it should not be the real input)
+	require.Contains(t, a.Problem, "synthetic")
 }
 
 // TestCheckProbe_ProbeFailureEachCheckNameOnce tests that the ProbeFailure
@@ -1282,8 +1311,16 @@ func TestCheckProbe_ProbeFailureEachCheckNameOnce(t *testing.T) {
 		sample: func() ([]*string, error) {
 			return []*string{strPtr("Example.COM")}, nil
 		},
-		decide: func(values []*string) (masking.CheckResult, error) {
-			return masking.CheckResult{OK: false, Failing: strPtr("BAD-OUTPUT")}, nil
+		decide: func(values []*string, wantExample bool) (masking.CheckResult, error) {
+			res := masking.CheckResult{OK: false, Rejected: len(values), Total: len(values)}
+			if wantExample && len(values) > 0 {
+				res.Failing = values[0]
+			}
+			return res, nil
+		},
+		admissible: func(values []*string) ([]*string, error) {
+			s1 := "synth-domain"
+			return []*string{&s1}, nil
 		},
 	}
 
@@ -1312,11 +1349,12 @@ func TestCheckProbe_ProbeFailureEachCheckNameOnce(t *testing.T) {
 	// Should contain "reject" with plural agreement (two checks).
 	require.Contains(t, a.ProbeFailure, "reject")
 
-	// Should contain the failing output.
-	require.Contains(t, a.ProbeFailure, "BAD-OUTPUT")
+	// Should contain counts.
+	require.Contains(t, a.ProbeFailure, "1 of 1 sampled values")
 
-	// Should not duplicate check names.
-	// The format should be: "test.domain: the rule's transform hash_hex writes values the CHECK constraint(s) lowercase (CHECK (domain = lower(domain))), shape (CHECK (domain ~ ...)) rejects, for example BAD-OUTPUT. ..."
+	// Should contain a synthetic example (not the real input).
+	require.Contains(t, a.ProbeFailure, "synth")
+	require.NotContains(t, a.ProbeFailure, "Example.COM")
 }
 
 // TestRejectionProblem_OneCheck tests the grammar for a single check:
@@ -1331,13 +1369,14 @@ func TestRejectionProblem_OneCheck(t *testing.T) {
 	}
 	example := "bad-output-value"
 
-	problem := masking.RejectionProblemForTest(tbl, "col", "free_text", checks, &example)
+	problem := masking.RejectionProblemForTest(tbl, "col", "free_text", checks, 1, 5, &example)
 
 	require.Contains(t, problem, "chk_one")
 	require.Contains(t, problem, "col > 0")
 	require.Contains(t, problem, "rejects", "singular check should use 'rejects'")
 	require.Contains(t, problem, "bad-output-value")
 	require.Contains(t, problem, "test.col")
+	require.Contains(t, problem, "1 of 5 sampled values")
 }
 
 // TestRejectionProblem_TwoChecks tests the grammar for two checks:
@@ -1353,7 +1392,7 @@ func TestRejectionProblem_TwoChecks(t *testing.T) {
 	}
 	example := "bad-output-value"
 
-	problem := masking.RejectionProblemForTest(tbl, "col", "free_text", checks, &example)
+	problem := masking.RejectionProblemForTest(tbl, "col", "free_text", checks, 3, 10, &example)
 
 	require.Contains(t, problem, "chk_one")
 	require.Contains(t, problem, "col > 0")
@@ -1362,6 +1401,7 @@ func TestRejectionProblem_TwoChecks(t *testing.T) {
 	require.Contains(t, problem, "reject", "plural checks should use 'reject'")
 	require.Contains(t, problem, "bad-output-value")
 	require.Contains(t, problem, "test.col")
+	require.Contains(t, problem, "3 of 10 sampled values")
 }
 
 // TestTruncateRunes_MultiByte100Chars tests that a 100-character multi-byte

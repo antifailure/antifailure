@@ -140,8 +140,9 @@ func (r Rule) matches(table Table, col ColumnInfo) (int, bool) {
 
 // RuleSet is the rules plus the defaults they sit on top of.
 type RuleSet struct {
-	rules  []Rule
-	prober CheckProber
+	rules    []Rule
+	prober   CheckProber
+	probeKey *Key
 }
 
 // NewRuleSet compiles a set of rules.
@@ -534,7 +535,7 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 			// Only applies when the decision came from a default rule, not a
 			// user rule.
 			if a.FromDefault || a.Unmatched {
-				a = adaptToChecks(a, fromBuiltin, rs.prober, cc)
+				a = adaptToChecks(a, fromBuiltin, rs.prober, cc, rs.probeKey)
 			}
 
 			// Probe user rules on columns with CHECK constraints.
@@ -544,7 +545,7 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 			isUserRule := a.Matched && !a.FromDefault && !a.Unmatched
 			hasChecks := len(t.ChecksOn(c.Name)) > 0
 			if isUserRule && hasChecks && a.Transform != PreserveTransform && !a.ChecksSatisfied {
-				a = probeUserRule(rs.prober, a, t, c)
+				a = probeUserRule(rs.prober, a, t, c, rs.probeKey)
 			}
 
 			// Columns holding the same kind of thing mask identically unless
@@ -676,7 +677,9 @@ func violatedCheck(a Assignment) *Check {
 // generated values. If no prober or none pass, set Problem and leave Transform
 // empty with Unmatched false. When fromBuiltin is false (nothing matched),
 // keep today's behavior exactly, but also try the prober if available.
-func adaptToChecks(a Assignment, fromBuiltin bool, prober CheckProber, cc ColumnInfo) Assignment {
+// probeKey is the random key for this probing run; passed explicitly to avoid
+// any global or fixed key.
+func adaptToChecks(a Assignment, fromBuiltin bool, prober CheckProber, cc ColumnInfo, probeKey *Key) Assignment {
 	// (a) A refusal from adaptToShape must not be overwritten.
 	if a.Problem != "" {
 		return a
@@ -784,7 +787,7 @@ func adaptToChecks(a Assignment, fromBuiltin bool, prober CheckProber, cc Column
 	// If we have a prober, try to prove the checks with generated values.
 	if prober != nil {
 		ctx := context.Background()
-		winner, tried, err := proveChecks(ctx, prober, a, cc, checks)
+		winner, tried, err := proveChecks(ctx, prober, a, cc, checks, probeKey)
 		if err != nil {
 			// An unexpected error from proveChecks (should not happen).
 			c := checks[0]

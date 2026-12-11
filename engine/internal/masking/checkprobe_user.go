@@ -19,11 +19,13 @@ func undecidedProblem(a Assignment, checks []Check, reason string) string {
 }
 
 // rejectionProblem builds the Problem string for a user rule when the probe
-// ran and the CHECK constraint(s) rejected the transform's output. The
-// example is a transform OUTPUT (never an input), already truncated to 60
-// runes with ellipsis if needed. The verb agrees in number: one check uses
-// "rejects", two or more use "reject".
-func rejectionProblem(t Table, column string, transform string, checks []Check, example *string) string {
+// ran and the CHECK constraint(s) rejected the transform's output.
+// rejected is how many of the sampled values produced a rejected output.
+// total is the total number of sampled values. syntheticExample is a failing
+// output from a synthetic input (never from real data), or nil if no synthetic
+// example is available. The verb agrees in number: one check uses "rejects",
+// two or more use "reject".
+func rejectionProblem(t Table, column string, transform string, checks []Check, rejected, total int, syntheticExample *string) string {
 	// Build a string with each check name and its definition, deduplicated.
 	type checkDesc struct {
 		Name       string
@@ -49,12 +51,17 @@ func rejectionProblem(t Table, column string, transform string, checks []Check, 
 	}
 
 	failExample := ""
-	if example != nil {
-		failExample = *example
+	if syntheticExample != nil {
+		failExample = *syntheticExample
 	}
 
-	return fmt.Sprintf("%s.%s: the rule's transform %s writes values the CHECK constraint %s %s, for example %s. Change the transform, or keep the column with preserve.",
-		t, column, transform, constraintStr, verb, failExample)
+	return fmt.Sprintf("%s.%s: the rule's transform %s writes values the CHECK constraint %s %s (%d of %d sampled values).%s Change the transform, or keep the column with preserve.",
+		t, column, transform, constraintStr, verb, rejected, total, func() string {
+			if syntheticExample != nil {
+				return " For example, on a synthetic input it writes " + failExample + "."
+			}
+			return ""
+		}())
 }
 
 // truncateRunes truncates s to at most n runes, appending "..." if truncated.
@@ -72,8 +79,8 @@ func truncateRunes(s string, n int) string {
 }
 
 // RejectionProblemForTest exposes rejectionProblem for testing.
-func RejectionProblemForTest(t Table, column string, transform string, checks []Check, example *string) string {
-	return rejectionProblem(t, column, transform, checks, example)
+func RejectionProblemForTest(t Table, column string, transform string, checks []Check, rejected, total int, syntheticExample *string) string {
+	return rejectionProblem(t, column, transform, checks, rejected, total, syntheticExample)
 }
 
 // TruncateRunesForTest exposes truncateRunes for testing.
@@ -85,7 +92,9 @@ func TruncateRunesForTest(s string, n int) string {
 // constraints. It returns the assignment with ProbeFailure, ChecksProven,
 // ChecksSatisfied set appropriately. The transform is never changed.
 // Early returns keep nesting shallow (max two levels).
-func probeUserRule(prober CheckProber, a Assignment, t Table, c ColumnInfo) Assignment {
+// probeKey is the random key for this probing run; passed explicitly to avoid
+// any global or fixed key.
+func probeUserRule(prober CheckProber, a Assignment, t Table, c ColumnInfo, probeKey *Key) Assignment {
 	checks := t.ChecksOn(c.Name)
 
 	// Special case: user rule with nullify on nullable column with
@@ -133,18 +142,28 @@ func probeUserRule(prober CheckProber, a Assignment, t Table, c ColumnInfo) Assi
 		return a
 	}
 
-	// Run the transform on the inputs.
-	outputs, applyErr := sampleOutputsWithInputs(a.Transform, a, inputs)
+	// Run the transform on the inputs using the probe key.
+	outputs, applyErr := sampleOutputsWithInputs(a.Transform, a, inputs, probeKey)
 	if applyErr != nil {
 		reason := " The check could not be tested against the database: the transform could not run on this column's values."
 		a.ProbeFailure = undecidedProblem(a, checks, reason)
 		return a
 	}
 
-	// Evaluate the outputs against the checks.
-	res, evalErr := prober.Evaluate(ctx, t, c, checks, outputs)
+	// Evaluate the outputs against the checks. For real values (or synthetic
+	// fallback for empty table), we do NOT want a failing example - we only
+	// want counts. The example comes from a separate synthetic step if needed.
+	res, evalErr := prober.Evaluate(ctx, t, c, checks, outputs, false)
 	if evalErr != nil {
-		reason := fmt.Sprintf(" The check could not be tested against the database: %v.", evalErr)
+		// The plan never includes prober error text directly. Only
+		// UnprovableError or the fixed phrase "the test query failed"
+		// plus SQLSTATE is surfaced. Other errors are replaced with a generic message.
+		var reason string
+		if IsUnprovable(evalErr) {
+			reason = fmt.Sprintf(" The check could not be tested against the database: %v.", evalErr)
+		} else {
+			reason = " The check could not be tested against the database: " + probeErrorMessage(evalErr) + "."
+		}
 		a.ProbeFailure = undecidedProblem(a, checks, reason)
 		return a
 	}
@@ -157,15 +176,32 @@ func probeUserRule(prober CheckProber, a Assignment, t Table, c ColumnInfo) Assi
 		return a
 	}
 
-	// Probe failed - set ProbeFailure, do NOT change the transform.
-	failExample := ""
-	if res.Failing != nil {
-		failExample = *res.Failing
-		// Truncate to 60 runes (57 + "...") on a rune boundary.
-		if utf8.RuneCountInString(failExample) > 60 {
-			failExample = truncateRunes(failExample, 57)
+	// Probe failed on real values. Record counts for the problem message.
+	rejected := res.Rejected
+	total := res.Total
+
+	// Now run the synthetic step to get a failing example from synthetic
+	// inputs only. This example may be shown because it is derived only from
+	// synthetic inputs, never from real data.
+	var syntheticExample *string
+	admissibleInputs, admissibleErr := prober.Admissible(ctx, t, c, checks, probeInputs())
+	if admissibleErr == nil && len(admissibleInputs) > 0 {
+		synthOutputs, synthApplyErr := sampleOutputsWithInputs(a.Transform, a, admissibleInputs, probeKey)
+		if synthApplyErr == nil {
+			synthRes, synthEvalErr := prober.Evaluate(ctx, t, c, checks, synthOutputs, true)
+			if synthEvalErr == nil && !synthRes.OK && synthRes.Failing != nil {
+				// Truncate to 60 runes.
+				failEx := *synthRes.Failing
+				if utf8.RuneCountInString(failEx) > 60 {
+					failEx = truncateRunes(failEx, 57)
+				}
+				syntheticExample = &failEx
+			}
 		}
 	}
-	a.ProbeFailure = rejectionProblem(t, c.Name, a.Transform, checks, &failExample)
+	// Any error in the synthetic step is ignored (best effort), never shown.
+
+	// Build the problem message with counts and optional synthetic example.
+	a.ProbeFailure = rejectionProblem(t, c.Name, a.Transform, checks, rejected, total, syntheticExample)
 	return a
 }
