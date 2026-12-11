@@ -466,6 +466,10 @@ func assumedByConstruction(draft *schema.Manifest) map[string]string {
 		// nobody can sign in as. A reader who does have a sign in page needs
 		// to know that line is there and that it is a guess.
 		how := "they sign in with a password"
+		if signsInByEmailedCode(draft.Personas) {
+			how = "they sign in with an emailed code, read from the environment's inbox, because this " +
+				"repository's sign in asks for one (if it also has a password form, change login to password)"
+		}
 		if noPersonaSignsIn(draft.Personas) {
 			how = "they never sign in (login: none), because nothing here declares a users table " +
 				"and nothing renders a page to sign in on"
@@ -479,6 +483,17 @@ func assumedByConstruction(draft *schema.Manifest) map[string]string {
 			plural(n, "workflow", "workflows"))
 	}
 	return out
+}
+
+// signsInByEmailedCode reports whether every drafted persona signs in by a
+// mailed code or link.
+func signsInByEmailedCode(list []schema.Persona) bool {
+	for _, p := range list {
+		if p.Login != schema.LoginEmailCode && p.Login != schema.LoginMagicLink {
+			return false
+		}
+	}
+	return len(list) > 0
 }
 
 // noPersonaSignsIn reports whether every drafted persona skips signing in.

@@ -31,12 +31,15 @@ func TestPersonasSignInByEmailedCodeWhenThatIsTheOnlyWayIn(t *testing.T) {
 			want: schema.LoginEmailCode,
 		},
 		{
+			// Both exist, as in Posthouse: the emailed code is drafted, because
+			// it needs no password to guess and is what such a sign in leads
+			// with. This used to draft a password (sixth Posthouse proof).
 			name: "a mailed code and a password form",
 			extra: map[string]string{
 				"app/api/auth/otp/route.ts":      "await supabase.auth.signInWithOtp({ email })\n",
 				"app/api/auth/password/route.ts": "await supabase.auth.signInWithPassword({ email, password })\n",
 			},
-			want: schema.LoginPassword,
+			want: schema.LoginEmailCode,
 		},
 		{
 			name: "a code sent by sms is not a mailed one",

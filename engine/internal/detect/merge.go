@@ -1102,11 +1102,14 @@ func defaultPersonas(findings []Finding) []schema.Persona {
 		rendersPages(findings) {
 		login = schema.LoginPassword
 	}
-	// An application that signs in only by a mailed code has no password form,
-	// so a password persona there waits for a field that does not exist. The
-	// code is read from the environment's inbox, which is how the runner
-	// finishes it.
-	if len(OfKind(findings, KindEmailCodeSignIn)) > 0 && len(OfKind(findings, KindPasswordSignIn)) == 0 {
+	// An application that signs in by a mailed code gets email_code personas,
+	// whether or not it also has a password form. Both existing is the case
+	// that was drafted wrong (sixth Posthouse proof: production signs in by
+	// emailed code and also has a password form, and the drafted personas typed
+	// a password). The code path is the one the application's own sign in page
+	// leads with when it has both, and it needs no password this tool would have
+	// to guess; the draft says so, and says how to switch.
+	if len(OfKind(findings, KindEmailCodeSignIn)) > 0 {
 		login = schema.LoginEmailCode
 	}
 	return []schema.Persona{
