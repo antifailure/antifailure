@@ -42,6 +42,10 @@ type Rule struct {
 	// preset marks a rule from SupabaseRules, which applies only to a catalog
 	// that is Supabase's.
 	preset bool
+	// placeholder marks a rule drafted by af mask init for a platform table
+	// that the provider says holds no production rows. Such a rule must not
+	// win when the table is later found to have changed during the copy.
+	placeholder bool
 	// Link makes several columns mask identically. Two columns joined by a
 	// foreign key must share one, or the join breaks the moment they are
 	// masked to different values.
@@ -216,6 +220,12 @@ func NewRuleSet(rules []Rule) (*RuleSet, error) {
 	for _, r := range rules {
 		if err := r.compile(); err != nil {
 			return nil, err
+		}
+		// A user rule that is a drafted placeholder for a platform table
+		// (preserve with the platformTableWhy reason) must not win when the
+		// table is later found to have changed during the copy.
+		if r.Transform == PreserveTransform && r.Why == platformTableWhy {
+			r.placeholder = true
 		}
 		out = append(out, r)
 	}
@@ -496,6 +506,14 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 				// The preset describes Supabase's own tables and means nothing for
 				// a database that is not one.
 				if r.preset && !supabase {
+					continue
+				}
+				// A drafted placeholder rule for a platform table must not apply when
+				// the table is not left alone (the copy changed it or there is no baseline).
+				// The built-in and preset rules apply instead, and where no rule can mask
+				// a column the run refuses, naming the table and saying production rows
+				// reached it.
+				if r.placeholder && !leaveAlone {
 					continue
 				}
 				score, ok := r.matches(t, cc)

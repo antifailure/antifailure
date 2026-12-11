@@ -770,6 +770,20 @@ func (o *Orchestrator) maskDatabase(
 	// Decided here, where every caller passes through, and after everything
 	// that writes to the candidate (the copy, and the seed the Mask hooks run
 	// first). A caller that has no baseline exempts nothing.
+
+	// Capture changed platform tables before adjusting rules. A changed platform
+	// table is one the copy wrote to; production rows may have reached it. If
+	// any such table has columns that no rule classified (Unmatched) and the
+	// default could not empty, those columns would be copied unchanged with
+	// production data. We refuse rather than let that happen.
+	var changedTables []string
+	if rules.LeavesTablesAlone() && baseline != nil {
+		after, err := supabasedb.PlatformFingerprints(ctx, url)
+		if err == nil {
+			changedTables = supabasedb.ChangedPlatformTables(baseline, after)
+		}
+	}
+
 	rules = platformRulesAfterCopy(ctx, url, rules, baseline)
 	conn, err := pgx.Connect(ctx, url.Reveal())
 	if err != nil {
@@ -786,6 +800,34 @@ func (o *Orchestrator) maskDatabase(
 		return 0, 0, aferrors.Coded(aferrors.AFMSK010,
 			"detail", masking.DescribeProblems(plan.Problems))
 	}
+
+	// Refuse if a changed platform table has unmatched columns that would be
+	// copied unchanged. These are columns no rule (user, preset, or built in)
+	// classified, and the fail closed default could not empty them. Production
+	// rows reached the table during the copy, so copying them unchanged is not
+	// acceptable. No baseline means no new refusal (the existing behaviour
+	// applies all rules to all tables).
+	if len(changedTables) > 0 {
+		changedSet := make(map[string]bool, len(changedTables))
+		for _, t := range changedTables {
+			changedSet[t] = true
+		}
+		var problematic []masking.Assignment
+		for _, a := range plan.CopiedUnchanged() {
+			if changedSet[a.Table.String()] {
+				problematic = append(problematic, a)
+			}
+		}
+		if len(problematic) > 0 {
+			var details []string
+			for _, a := range problematic {
+				details = append(details, a.Table.String()+"."+a.Column.Name)
+			}
+			return 0, 0, aferrors.Coded(aferrors.AFMSK010,
+				"detail", fmt.Sprintf("production rows reached platform table(s) during the copy and no rule can mask the column(s): %s", strings.Join(details, ", ")))
+		}
+	}
+
 	columns := 0
 	for _, t := range plan.Tables {
 		columns += len(t.Columns)

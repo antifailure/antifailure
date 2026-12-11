@@ -37,11 +37,24 @@ import (
 // it until the person writes a rule. An unmatched constrained column no
 // candidate satisfies is "needs your decision" with no rule.
 //
+// An assignment whose Why is platformTableWhy is a drafted placeholder for a
+// platform table the provider says holds no production rows. It must not be
+// written to the masking file, because a user rule always outranks the
+// defaults, and if production rows later reach that table the placeholder
+// would block the preset and built in rules from applying. The run refuses
+// instead, naming the table and saying production rows reached it.
+//
 // Structural columns, the numbers, times and identifiers, get no rule. Assign
 // never asks about them, so a rule would be noise.
 func DraftRules(tables []Table, assignments []Assignment) []Rule {
 	var rules []Rule
 	for _, a := range assignments {
+		// Skip drafted placeholders for platform tables. A user rule with
+		// this Why would outrank the preset and built in rules when production
+		// rows reach the table, so the placeholder must not be written.
+		if a.Why == platformTableWhy {
+			continue
+		}
 		if a.Column.Generated {
 			// The database computes this column, so it cannot be written to.
 			// A preserve rule records that it was reviewed and is safe, and
