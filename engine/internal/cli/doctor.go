@@ -23,6 +23,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/hostshell"
 	"github.com/antifailure/antifailure/engine/internal/model"
 	"github.com/antifailure/antifailure/engine/internal/privatefs"
+	"github.com/antifailure/antifailure/engine/internal/runnerpath"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
 	"github.com/antifailure/antifailure/engine/internal/state"
 
@@ -329,6 +330,7 @@ var doctorChecks = []doctorCheck{
 	checkProxyEnvironment,
 	checkGit,
 	checkHostShell,
+	checkAgentRunner,
 	checkPostgresClient,
 	checkModelKey,
 	checkWebhookDelivery,
@@ -931,6 +933,49 @@ func checkHostShell(_ context.Context, _ *Env, p Prober) CheckResult {
 	r.Detail = "seed commands run in " + sh
 	r.Remediation = "No action needed."
 	return r
+}
+
+// checkAgentRunner asks whether af test has a runner to drive.
+//
+// The docs said doctor checked it and it did not, so a fresh machine learned of
+// the gap at af test, four steps in, with AF-AGT-004 telling it to run `af
+// runner install`, which fails the same way on a binary built from source
+// (fifth Posthouse proof). A warning and not a failure: only af test and af ci
+// need it, and af up does not.
+func checkAgentRunner(_ context.Context, env *Env, _ Prober) CheckResult {
+	r := CheckResult{Name: "Agent runner"}
+	choice := runnerpath.Choose(env.WorkDir)
+	if choice.Runner.Exists() {
+		r.Status = CheckPass
+		r.Detail = "af test runs workflows with the runner at " + choice.Runner.Dir
+		r.Remediation = "No action needed."
+		return r
+	}
+	r.Status = CheckWarn
+	for _, p := range choice.PassedOver {
+		r.Detail = "the runner at " + p.Dir + " " + p.Why() + ", and no other runner was found"
+		break
+	}
+	if r.Detail == "" {
+		r.Detail = "no runner was found, so af test and af ci cannot drive a workflow"
+	}
+	r.Remediation = runnerInstallRemedy(env.WorkDir)
+	return r
+}
+
+// runnerInstallRemedy says how to get a runner on this machine in a way that
+// works for this binary. A release carries the runner's source beside it and
+// `af runner install` copies that. A binary built from source has none beside
+// it, so the same command fails with the same error; there the source is the
+// runner directory of the antifailure checkout it was built from.
+func runnerInstallRemedy(dir string) string {
+	for _, c := range runnerpath.ToInstallFrom(dir) {
+		if _, err := os.Stat(filepath.Join(c, "src", "main.ts")); err == nil {
+			return "Run 'af runner install'; it copies the runner source at " + c + "."
+		}
+	}
+	return "This binary has no runner source beside it, which is the case for a build from source. " +
+		"Run 'af runner install --from <your antifailure checkout>/runner', or pass --runner <that directory> to af test."
 }
 
 func shellInstallHint(err error) string {

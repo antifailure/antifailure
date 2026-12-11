@@ -643,7 +643,7 @@ var catalog = map[Code]Entry{
 		Code:      AFAGT004,
 		Area:      "AGT",
 		Message:   "The agent runner could not be found: {detail}",
-		NextStep:  "Install it with 'af runner install', or point at a checkout with --runner.",
+		NextStep:  "Install it with 'af runner install' (a binary built from source has no runner beside it: use 'af runner install --from <your antifailure checkout>/runner'), or point at a checkout with --runner.",
 		Docs:      "concepts/agents",
 		Retryable: false,
 		ExitCode:  ExitConfiguration,

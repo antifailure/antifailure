@@ -1,10 +1,13 @@
 package cli
 
 import (
+	"context"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/antifailure/antifailure/engine/internal/env"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -74,4 +77,38 @@ func TestOnlyServices_KeepsTheScheduledRoutesOfWhatItKeeps(t *testing.T) {
 	require.Equal(t, []string{"web", "tick"}, kept,
 		"the cron that calls web stays; the one that calls admin and the worker cron do not")
 	require.Len(t, narrowed.Services, 2)
+}
+
+// The first ever `af up --only web`: no installation key exists yet, and the
+// environment's cron secret has to be made by that very run and reach the web
+// service, the same value `af cron run` derives afterwards. Before the scheduled
+// routes were kept, the narrowed manifest had no cron, so nothing was injected.
+func TestOnlyServices_AFirstEverUpOnlyInjectsTheDerivedCronSecret(t *testing.T) {
+	m := &schema.Manifest{
+		Services: []schema.Service{
+			{Name: "web", Kind: schema.ServiceWeb},
+			{Name: "tick", Kind: schema.ServiceCron, HealthPath: "/api/cron/tick", DependsOn: []string{"web"}},
+		},
+	}
+	root := t.TempDir()
+	narrowed, _, err := onlyServices(m, []string{"web"})
+	require.NoError(t, err)
+
+	sources := env.CronSources(narrowed, root, "env-first")
+	require.Len(t, sources, 1, "the narrowed manifest still has the cron, so it still has the source")
+	v, found, err := sources[0].Lookup(context.Background(), env.CronSecretEnv)
+	require.NoError(t, err)
+	require.True(t, found)
+	first := v.Reveal()
+	require.True(t, strings.HasPrefix(first, "afcron_"))
+
+	// The key made by that first run is the one af cron run reads back.
+	again, err := env.CronSecretFor(root, "env-first")
+	require.NoError(t, err)
+	require.Equal(t, first, again)
+
+	// Without the scheduled route in the narrowed manifest, nothing is derived.
+	bare := *narrowed
+	bare.Services = narrowed.Services[:1]
+	require.Empty(t, env.CronSources(&bare, root, "env-first"))
 }

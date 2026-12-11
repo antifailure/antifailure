@@ -72,7 +72,7 @@ The agent runner produced no readable output: {detail}
 
 The agent runner could not be found: {detail}
 
-**What to do.** Install it with 'af runner install', or point at a checkout with --runner.
+**What to do.** Install it with 'af runner install' (a binary built from source has no runner beside it: use 'af runner install --from <your antifailure checkout>/runner'), or point at a checkout with --runner.
 
 | | |
 | --- | --- |

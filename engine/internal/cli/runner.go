@@ -793,7 +793,8 @@ func runnerSource(e *Env, from string) (string, error) {
 		}
 	}
 	return "", aferrors.Coded(aferrors.AFAGT004,
-		"detail", "no runner source was found; looked in "+strings.Join(candidates, ", "))
+		"detail", "no runner source was found; looked in "+strings.Join(candidates, ", ")+
+			". A binary built from source has none beside it: pass --from <your antifailure checkout>/runner")
 }
 
 // copyTree copies the runner's source, and nothing it can rebuild.

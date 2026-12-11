@@ -758,7 +758,7 @@ func (o *Orchestrator) findRunner(override string) (string, error) {
 		p := choice.PassedOver[0]
 		return "", aferrors.Coded(aferrors.AFAGT004,
 			"detail", "the runner at "+p.Dir+" "+p.Why()+
-				", and no other runner was found; install one with: af runner install")
+				", and no other runner was found; install one with: af runner install (a build from source needs --from <your antifailure checkout>/runner)")
 	}
 	candidates := make([]string, 0, len(choice.Looked))
 	for _, d := range choice.Looked {
