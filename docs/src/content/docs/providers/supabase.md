@@ -355,6 +355,15 @@ Both are real and they differ. Migrations and restores get the direct string on
 port 5432; services get the transaction pooler on 6543, whose user is
 `postgres.<branch-ref>`.
 
+A branch's direct host, `db.<ref>.supabase.co`, can publish only an IPv6
+address. On a machine with no IPv6 route that host cannot be reached at all, so
+when the direct host has no IPv4 address and this machine has no IPv6 route,
+the "direct" string uses the pooler host in session mode instead: port 5432,
+user `postgres.<branch-ref>`, which Supabase serves over IPv4 and which runs the
+same DDL and restores a transaction pooler cannot. Anything that makes that
+choice uncertain, a failed lookup or no primary pooler entry, keeps the direct
+string, so this is never worse than before.
+
 Supabase's pooler endpoint returns a connection string with the literal text
 `[YOUR-PASSWORD]` where the password belongs. This provider assembles the string
 from the pooler's fields and the branch's own password rather than handing that

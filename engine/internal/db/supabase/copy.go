@@ -345,6 +345,49 @@ func connString(d Detail) secrets.Value {
 	return secrets.NewFrom(u.String(), "supabase")
 }
 
+// directConn returns a connection string for a branch, and it is where the
+// IPv6-only direct host failure is handled.
+//
+// A branch's direct host, db.<ref>.supabase.co, publishes only an AAAA record
+// on some projects. On a machine with no IPv6 route every dial dies with
+// "dial tcp [2600:...]:5432: connect: no route to host", which killed every
+// golden refresh and every migration there. Supabase serves IPv4 clients
+// through the pooler host in session mode on port 5432, as user
+// postgres.<ref>, and that host supports DDL and pg_dump restore unlike
+// transaction mode on 6543. So when the direct host has no IPv4 address and
+// this machine has no IPv6 route, the pooler string is returned instead.
+//
+// The two probes are injected fields on Provider so tests can prove every
+// branch without DNS and without dialing anything. Anything that cannot be
+// obtained - the IPv4 lookup, the IPv6 route probe, the pooler configuration
+// or a primary pooler entry - returns connString(d) exactly as today, so this
+// is never worse than it was.
+func (p *Provider) directConn(ctx context.Context, d Detail) secrets.Value {
+	if p.ipv4Available(ctx, d.DBHost) || p.ipv6Routed() {
+		return connString(d)
+	}
+	entries, err := p.client.PoolerConfig(ctx, d.Ref)
+	if err != nil {
+		return connString(d)
+	}
+	pooler, ok := primaryPooler(entries)
+	if !ok {
+		return connString(d)
+	}
+	name := pooler.DBName
+	if name == "" {
+		name = "postgres"
+	}
+	u := &url.URL{
+		Scheme:   "postgres",
+		User:     url.UserPassword(pooler.DBUser, d.DBPass.Reveal()),
+		Host:     fmt.Sprintf("%s:5432", pooler.DBHost),
+		Path:     "/" + name,
+		RawQuery: "sslmode=require",
+	}
+	return secrets.NewFrom(u.String(), "supabase")
+}
+
 // pooledConnString assembles a pooled connection string from the pooler
 // configuration and the branch's password.
 //

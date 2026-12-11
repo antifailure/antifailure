@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"sort"
@@ -84,6 +85,13 @@ type Provider struct {
 	engine       string
 	region       string
 	instanceSize string
+	// hasIPv4 reports whether a host has an IPv4 address. It is injected so
+	// tests can run without DNS, and nil means the default lookup below.
+	hasIPv4 func(ctx context.Context, host string) bool
+	// hasIPv6Route reports whether this machine has an IPv6 route to the
+	// internet. It is injected so tests can run without dialing anything, and
+	// nil means the default probe below.
+	hasIPv6Route func() bool
 }
 
 // Options configure a provider.
@@ -146,6 +154,36 @@ func New(opts Options) (*Provider, error) {
 		region:       opts.Region,
 		instanceSize: opts.InstanceSize,
 	}, nil
+}
+
+// ipv4Available reports whether host has an IPv4 address, using the injected
+// probe when one is set and the default lookup otherwise.
+func (p *Provider) ipv4Available(ctx context.Context, host string) bool {
+	if p.hasIPv4 != nil {
+		return p.hasIPv4(ctx, host)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	ips, err := net.DefaultResolver.LookupIP(ctx, "ip4", host)
+	return err == nil && len(ips) > 0
+}
+
+// ipv6Routed reports whether this machine has an IPv6 route, using the
+// injected probe when one is set and a udp6 dial to a public DNS address
+// otherwise. The dial only proves a route exists; the connection is closed
+// and nothing is sent.
+func (p *Provider) ipv6Routed() bool {
+	if p.hasIPv6Route != nil {
+		return p.hasIPv6Route()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	conn, err := (&net.Dialer{}).DialContext(ctx, "udp6", "[2001:4860:4860::8888]:53")
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
 }
 
 // Name identifies the provider in a manifest.
@@ -243,7 +281,7 @@ func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) 
 	if err != nil {
 		return provider.GoldenVersion{}, err
 	}
-	conn := connString(detail)
+	conn := p.directConn(ctx, detail)
 	if err := p.waitAnswering(ctx, conn); err != nil {
 		return provider.GoldenVersion{}, err
 	}
@@ -619,7 +657,7 @@ func (p *Provider) ConnString(ctx context.Context, b provider.Branch, mode provi
 		return secrets.Value{}, err
 	}
 	if mode != provider.ConnPooled {
-		return connString(detail), nil
+		return p.directConn(ctx, detail), nil
 	}
 	entries, err := p.client.PoolerConfig(ctx, detail.Ref)
 	if err != nil {
@@ -901,7 +939,7 @@ func (p *Provider) branchConn(ctx context.Context, id string) (secrets.Value, er
 	if err != nil {
 		return secrets.Value{}, err
 	}
-	return connString(detail), nil
+	return p.directConn(ctx, detail), nil
 }
 
 func (p *Provider) goldenConn(ctx context.Context, version string) (secrets.Value, error) {
