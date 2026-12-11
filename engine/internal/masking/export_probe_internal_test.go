@@ -52,5 +52,15 @@ func ProbeKeyFingerprint(rs *RuleSet) string {
 	return rs.probeKey.Fingerprint()
 }
 
+// EvaluateTransform exposes evaluateTransform for tests in masking_test.
+func EvaluateTransform(ctx context.Context, p CheckProber, a Assignment, t Table, c ColumnInfo, checks []Check, transform string, inputs []*string, key *Key, wantExample bool) (CheckResult, error) {
+	return evaluateTransform(ctx, p, a, t, c, checks, transform, inputs, key, wantExample)
+}
+
+// SampleOutputsWithInputsForTest exposes sampleOutputsWithInputs for tests in masking_test.
+func SampleOutputsWithInputsForTest(transform string, a Assignment, inputs []*string, key *Key) ([]*string, error) {
+	return sampleOutputsWithInputs(transform, a, inputs, key)
+}
+
 // NewPostgresProberWithTimeout is declared in checkprobe_pg.go and is
 // available to tests in masking_test because it is in the same package.

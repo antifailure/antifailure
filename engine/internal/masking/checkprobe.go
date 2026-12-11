@@ -449,19 +449,12 @@ func proveChecks(ctx context.Context, p CheckProber, a Assignment, cc ColumnInfo
 	}
 
 	for _, candidate := range candidates {
-		outputs, err := sampleOutputsWithInputs(candidate, a, inputs, probeKey)
-		if err != nil {
-			tried = append(tried, fmt.Sprintf("%s (could not be tested: the transform could not run on this column's values)", candidate))
-			continue
-		}
-
-		// On real values (or synthetic fallback for empty table), we do NOT
-		// want a failing example - we only want counts. The example comes
-		// from a separate synthetic step if needed.
-		res, err := p.Evaluate(ctx, a.Table, a.Column, checks, outputs, false)
+		res, err := evaluateTransform(ctx, p, a, a.Table, a.Column, checks, candidate, inputs, probeKey, false)
 		if err != nil {
 			var evalReason string
-			if IsUnprovable(err) {
+			if IsApplyError(err) {
+				evalReason = "could not be tested: the transform could not run on this column's values"
+			} else if IsUnprovable(err) {
 				evalReason = "could not be tested: " + err.Error()
 			} else {
 				evalReason = "could not be tested: " + probeErrorMessage(err)

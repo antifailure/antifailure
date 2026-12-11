@@ -877,6 +877,13 @@ func TestCheckProbe_AdmissibleErrorProducesProblem(t *testing.T) {
 // (rejected of total sampled values), and a synthetic example (if synthetic
 // inputs also fail). The transform is NOT substituted.
 func TestCheckProbe_UserRuleRefusedByProbe(t *testing.T) {
+	// A fixed probe key: with a random one two different real inputs could be
+	// rewritten to the same sentence, which the probe counts once, and the
+	// "2 of 2" below flaked on CI.
+	probeKey, keyErr := masking.NewKeyFromBytes([]byte("a-test-master-key-for-masking-000"))
+	require.NoError(t, keyErr)
+	defer masking.SetProbeKeyForTest(probeKey)()
+
 	table := masking.Table{
 		Schema: "public", Name: "test", PrimaryKey: []string{"id"},
 		Columns: []masking.ColumnInfo{

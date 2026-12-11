@@ -142,27 +142,17 @@ func probeUserRule(prober CheckProber, a Assignment, t Table, c ColumnInfo, prob
 		return a
 	}
 
-	// Run the transform on the inputs using the probe key.
-	outputs, applyErr := sampleOutputsWithInputs(a.Transform, a, inputs, probeKey)
-	if applyErr != nil {
-		reason := " The check could not be tested against the database: the transform could not run on this column's values."
-		a.ProbeFailure = undecidedProblem(a, checks, reason)
-		return a
-	}
-
-	// Evaluate the outputs against the checks. For real values (or synthetic
-	// fallback for empty table), we do NOT want a failing example - we only
-	// want counts. The example comes from a separate synthetic step if needed.
-	res, evalErr := prober.Evaluate(ctx, t, c, checks, outputs, false)
-	if evalErr != nil {
-		// The plan never includes prober error text directly. Only
-		// UnprovableError or the fixed phrase "the test query failed"
-		// plus SQLSTATE is surfaced. Other errors are replaced with a generic message.
+	// Evaluate the transform against the checks using evaluateTransform.
+	// This handles both single and multi-column checks appropriately.
+	res, err := evaluateTransform(ctx, prober, a, t, c, checks, a.Transform, inputs, probeKey, false)
+	if err != nil {
 		var reason string
-		if IsUnprovable(evalErr) {
-			reason = fmt.Sprintf(" The check could not be tested against the database: %v.", evalErr)
+		if IsApplyError(err) {
+			reason = " The check could not be tested against the database: the transform could not run on this column's values."
+		} else if IsUnprovable(err) {
+			reason = fmt.Sprintf(" The check could not be tested against the database: %v.", err)
 		} else {
-			reason = " The check could not be tested against the database: " + probeErrorMessage(evalErr) + "."
+			reason = " The check could not be tested against the database: " + probeErrorMessage(err) + "."
 		}
 		a.ProbeFailure = undecidedProblem(a, checks, reason)
 		return a
