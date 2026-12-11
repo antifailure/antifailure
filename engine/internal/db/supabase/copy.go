@@ -85,20 +85,24 @@ var carriedPlatformTables = []string{"auth.users", "auth.identities"}
 // existence, which no pg_restore flag suppresses.
 var archiveKindsTheTargetAlreadyHas = []string{"EVENT TRIGGER"}
 
-// restore makes target hold exactly what source holds, for the application's
-// own schemas.
+// restoreOnce makes target hold exactly what source holds, for the
+// application's own schemas. It is the inner implementation that assumes
+// the target is ready to receive data. Repeating it is safe because it
+// begins by emptying the target.
 //
-// One function for all three cases, which is the reason to trust it: filling a
-// golden candidate from production, filling an environment branch from a
-// golden, and returning an environment branch to its golden are the same
-// operation with different endpoints, so the conformance suite's reset
-// behaviour exercises the same code the first branch of the day used.
-func (p *Provider) restore(ctx context.Context, source, target secrets.Value) error {
+// WHY: two failures on real runs proved this pattern is necessary. Failure 1
+// (restart, 57P01): a fresh Supabase branch restarts its Postgres after the
+// API says healthy, killing the first restore. Failure 2 (claim_free already
+// exists): Supabase's replay recreated objects AFTER emptyTarget ran. The
+// RetryStage wrapper in restore repeats the whole stage when the server
+// restarts, and emptyAndVerify re-checks emptiness before the first copy so
+// that objects recreated by the replay are removed before pg_restore runs.
+func (p *Provider) restoreOnce(ctx context.Context, source, target secrets.Value) error {
 	excluded, err := p.managedSchemasIn(ctx, source)
 	if err != nil {
 		return err
 	}
-	if err := p.emptyTarget(ctx, target, excluded); err != nil {
+	if err := p.emptyAndVerify(ctx, target, excluded); err != nil {
 		return err
 	}
 	// Rows first, then the application's schemas, because the foreign keys in
@@ -114,6 +118,47 @@ func (p *Provider) restore(ctx context.Context, source, target secrets.Value) er
 		return fmt.Errorf("db.supabase: copy the application schemas: %w", err)
 	}
 	return nil
+}
+
+// restore wraps restoreOnce with pgcopy.RetryStage so that a stage killed by
+// a server restart (SQLSTATE 57P01) is repeated from the beginning. The stage
+// is safe to repeat because restoreOnce begins by emptying the target.
+func (p *Provider) restore(ctx context.Context, source, target secrets.Value) error {
+	stage := p.restoreOnce
+	if p.restoreStage != nil {
+		stage = p.restoreStage
+	}
+	return pgcopy.RetryStage(ctx, "the restore into the branch", pgcopy.DefaultStagePolicy(), p.clock.Sleep, func(ctx context.Context) error {
+		return stage(ctx, source, target)
+	})
+}
+
+// emptyAndVerify runs emptyTarget then re-checks emptiness by asking
+// dropStatements again. If any statement is still listed it runs emptyTarget
+// again, up to 3 rounds. This handles failure 2 (claim_free already exists):
+// Supabase's replay can recreate objects after emptyTarget ran, so we verify
+// the target is actually empty before pg_restore starts.
+func (p *Provider) emptyAndVerify(ctx context.Context, target secrets.Value, managed []string) error {
+	const maxRounds = 3
+	for round := 1; round <= maxRounds; round++ {
+		if err := p.emptyTarget(ctx, target, managed); err != nil {
+			return err
+		}
+		db, err := pgcopy.OpenDB(target)
+		if err != nil {
+			return fmt.Errorf("db.supabase: open the target branch for verification: %w", err)
+		}
+		statements, err := p.dropStatements(ctx, db, managed)
+		_ = db.Close()
+		if err != nil {
+			return err
+		}
+		if len(statements) == 0 {
+			return nil
+		}
+		// Objects appeared after emptying. Loop to empty again.
+	}
+	return fmt.Errorf("db.supabase: the branch kept gaining objects after it was emptied, so something else is still writing to it")
 }
 
 // managedSchemasIn returns the schemas to exclude when copying out of source.

@@ -93,6 +93,9 @@ type Provider struct {
 	// internet. It is injected so tests can run without dialing anything, and
 	// nil means the default probe below.
 	hasIPv6Route func() bool
+	// restoreStage is an optional override for the restore stage. It is set in
+	// tests to simulate failures and retries without hitting a real database.
+	restoreStage func(ctx context.Context, source, target secrets.Value) error
 }
 
 // Options configure a provider.
@@ -311,7 +314,7 @@ func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) 
 		return provider.GoldenVersion{}, err
 	}
 	conn := p.directConn(ctx, detail)
-	if err := p.waitAnswering(ctx, conn); err != nil {
+	if err := p.prepareBranch(ctx, candidate.ID, conn); err != nil {
 		return provider.GoldenVersion{}, err
 	}
 	if err := p.loadSource(ctx, conn, spec); err != nil {
@@ -627,7 +630,7 @@ func (p *Provider) fill(ctx context.Context, b provider.Branch, version string) 
 	if err != nil {
 		return err
 	}
-	if err := p.waitAnswering(ctx, target); err != nil {
+	if err := p.prepareBranch(ctx, b.ProviderRef, target); err != nil {
 		return err
 	}
 	golden, err := p.goldenConn(ctx, version)
@@ -957,6 +960,35 @@ func forbidden(err error) bool {
 
 func (p *Provider) waitAnswering(ctx context.Context, conn secrets.Value) error {
 	err := pgcopy.WaitReady(ctx, conn, readyTimeout, p.clock.Now, p.clock.Sleep)
+	if err == nil || ctx.Err() != nil {
+		return err
+	}
+	return aferrors.Wrap(err, aferrors.AFDB002, "host", "supabase")
+}
+
+// prepareBranch waits for Supabase to finish writing to a branch, then for
+// the database to answer a query, then for the postmaster start time to
+// stabilize. It replaces the two places that called waitAnswering after
+// WaitReady, because both failures happened after the API said healthy:
+//
+//  1. The branch restarts its Postgres after the API says healthy, killing the
+//     first restore (SQLSTATE 57P01). waitAnswering alone did not catch this
+//     because a single successful ping is not proof the database is stable.
+//     WaitSettled with its three consecutive checks does.
+//
+//  2. The application schema restore failed with function "claim_free" already
+//     exists because Supabase's replay recreated objects AFTER emptyTarget ran.
+//     WaitMigrationsDone waits until the status field says the replay has stopped
+//     (MIGRATIONS_PASSED, MIGRATIONS_FAILED, FUNCTIONS_DEPLOYED, or
+//     FUNCTIONS_FAILED), so emptyTarget runs after Supabase has finished writing.
+func (p *Provider) prepareBranch(ctx context.Context, id string, conn secrets.Value) error {
+	if err := p.client.WaitMigrationsDone(ctx, id); err != nil {
+		return err
+	}
+	if err := p.waitAnswering(ctx, conn); err != nil {
+		return err
+	}
+	err := pgcopy.WaitSettled(ctx, conn, pgcopy.DefaultSettlePolicy(), p.clock.Now, p.clock.Sleep)
 	if err == nil || ctx.Err() != nil {
 		return err
 	}

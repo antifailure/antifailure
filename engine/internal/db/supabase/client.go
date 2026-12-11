@@ -998,3 +998,60 @@ func (c *Client) WaitReady(ctx context.Context, id string) (Detail, error) {
 		}
 	}
 }
+
+// WaitMigrationsDone waits until Supabase has stopped writing to a branch.
+//
+// Supabase replays the project's recorded migrations into a new branch in the
+// background after the create answers 201, and the listing's status field is
+// the only signal about that replay: CREATING_PROJECT and RUNNING_MIGRATIONS
+// mean it is still writing, and MIGRATIONS_PASSED, MIGRATIONS_FAILED,
+// FUNCTIONS_DEPLOYED and FUNCTIONS_FAILED mean it has stopped.
+//
+// The field is deprecated and may vanish from the listing, so an empty status
+// never blocks: an absent field is not a reason to wait forever.
+//
+// The wait exists because of what happened without it. On a real run the
+// branch restarts its Postgres after the API says healthy, killing the first
+// restore (SQLSTATE 57P01), and the application schema restore failed with
+// function "claim_free" already exists because Supabase's replay recreated
+// objects after emptyTarget had emptied the target. Waiting here, after
+// WaitReady says the project is healthy, keeps the restore out of the replay's
+// way until Supabase has stopped writing.
+//
+// A branch missing from the listing after having been seen once is gone, not
+// hidden between polls: that is an error. Missing on the first poll keeps
+// polling until the timeout, because listings lag a write.
+func (c *Client) WaitMigrationsDone(ctx context.Context, id string) error {
+	deadline := time.Now().Add(c.pollTimeout())
+	var seen bool
+	var status string
+	for {
+		branches, err := c.ownBranches(ctx)
+		if err != nil {
+			return err
+		}
+		found := false
+		for _, b := range branches {
+			if b.ID != id {
+				continue
+			}
+			found = true
+			seen = true
+			status = b.Status
+			switch b.Status {
+			case "MIGRATIONS_PASSED", "MIGRATIONS_FAILED", "FUNCTIONS_DEPLOYED", "FUNCTIONS_FAILED", "":
+				return nil
+			}
+		}
+		if !found && seen {
+			return fmt.Errorf("supabase: branch %s disappeared while its migrations ran", id)
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("supabase: branch %s was still %s after %s, so Supabase is still writing to it",
+				id, status, c.pollTimeout())
+		}
+		if err := c.sleep(ctx, c.pollInterval()); err != nil {
+			return err
+		}
+	}
+}
