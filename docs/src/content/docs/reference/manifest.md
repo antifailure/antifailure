@@ -52,10 +52,11 @@ what it deliberately does not cover.
 | `path` | string | Directory, for a monorepo. |
 | `command` | string | How to start it. |
 | `port` | int | What it listens on. `PORT` is set for you. |
-| `health_path` | string | Readiness check, default `/`. |
+| `health_path` | string | Readiness check, default `/`. On a `kind: cron` service with no `command` it is the route the schedule calls. |
 | `health_timeout` | duration | Default `180s`. |
 | `migrate` | string | Runs to completion before the service starts, with an elevated connection. See below. |
 | `schedule` | cron | For `kind: cron`. |
+| `method` | string | For a `kind: cron` service that calls a path: `GET`, the default, or `POST`. See [scheduled routes](/docs/guides/webhooks#scheduled-routes). |
 | `replicas` | int | How many instances to run, 1 to 10. Both runtimes start this many behind the one name other services resolve. See below. |
 | `depends_on` | list | Other services that must start first. |
 | `env` | list | Variables this service needs, by name. |

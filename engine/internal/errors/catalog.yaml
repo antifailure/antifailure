@@ -763,6 +763,27 @@ errors:
     docs: guides/local-runtime
     retryable: true
     exit_code: 1
+  - code: AF-RUN-053
+    area: RUN
+    message: "The manifest declares no scheduled route called {service}. The ones it declares are {declared}."
+    next_step: "Name one of those. 'af cron list' shows each with its schedule, method and path."
+    docs: guides/webhooks
+    retryable: false
+    exit_code: 2
+  - code: AF-RUN-054
+    area: RUN
+    message: "The scheduled route {service} could not be fired: {detail}"
+    next_step: "'af cron list' says what each scheduled route calls and why one cannot be fired. A route needs a web service to call, named in its depends_on or the only web service, and that service has to be running: 'af up' brings it up."
+    docs: guides/webhooks
+    retryable: true
+    exit_code: 1
+  - code: AF-RUN-055
+    area: RUN
+    message: "The scheduled route {service} was fired and its answer was not the one asked for: {detail}"
+    next_step: "The response is in the output above. Read the route's own log with 'af logs', and fire it again once the route is fixed."
+    docs: guides/webhooks
+    retryable: false
+    exit_code: 8
   - code: AF-RUN-009
     area: RUN
     message: "No free port was found in the range {range} to publish the environment on."

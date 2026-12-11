@@ -692,6 +692,18 @@ type Delivery struct {
 func (r *Runtime) Deliver(
 	ctx context.Context, envID, service, path string, body []byte, headers map[string]string,
 ) (Delivery, error) {
+	return r.Request(ctx, envID, service, http.MethodPost, path, body, headers)
+}
+
+// Request sends one HTTP request to a service inside the environment, by the
+// same published address a provider's callback takes.
+//
+// Deliver is the POST of it. A platform cron is a GET with a bearer header, and
+// a route that answers 405 to a POST it was never meant to get said nothing
+// about whether the schedule works.
+func (r *Runtime) Request(
+	ctx context.Context, envID, service, method, path string, body []byte, headers map[string]string,
+) (Delivery, error) {
 	env, err := r.Status(ctx, envID)
 	if err != nil {
 		return Delivery{}, err
@@ -715,7 +727,7 @@ func (r *Runtime) Deliver(
 	}
 
 	started := r.clock.Now()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target.URL+path, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, method, target.URL+path, bytes.NewReader(body))
 	if err != nil {
 		return Delivery{}, aferrors.Wrap(err, aferrors.AFNET012,
 			"service", target.Name, "detail", err.Error())

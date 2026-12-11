@@ -151,6 +151,11 @@ func (v *validator) services(m *schema.Manifest) {
 				"Check the spelling, or remove the key to use the repository root.")
 		}
 
+		if s.Method != "" && s.Kind != schema.ServiceCron {
+			v.add(base+".method",
+				fmt.Sprintf("Service %q is not a cron service and declares a method.", s.Name),
+				"A method is the HTTP method a platform cron sends. Remove it, or change kind to cron.")
+		}
 		switch s.Kind {
 		case schema.ServiceWeb:
 			if s.Port == 0 {
@@ -172,6 +177,16 @@ func (v *validator) services(m *schema.Manifest) {
 				v.add(base+".schedule",
 					fmt.Sprintf("The schedule for %q is not valid: %s", s.Name, err),
 					"A cron expression has five fields: minute, hour, day of month, month, day of week.")
+			}
+			if s.Method != "" && s.Method != "GET" && s.Method != "POST" {
+				v.add(base+".method",
+					fmt.Sprintf("The method %q for %q is not GET or POST.", s.Method, s.Name),
+					"A platform cron sends GET, or POST for a Vercel schedule that says so. Use one of them, in capitals.")
+			}
+			if s.IsHTTPCron() && !strings.HasPrefix(s.HealthPath, "/") {
+				v.add(base+".health_path",
+					fmt.Sprintf("The path %q for the cron service %q does not start with a slash.", s.HealthPath, s.Name),
+					"A cron service with no command calls this path on a web service, so it is a path such as /api/cron/tick.")
 			}
 			if s.Command == "" && s.HealthPath == "" {
 				v.add(base+".command",

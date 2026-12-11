@@ -518,26 +518,16 @@ func (a *ScheduleAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error
 
 	// Vercel declares crons as route plus schedule, which maps directly onto a
 	// cron service that calls an endpoint.
-	if b, ok := r.Read("vercel.json"); ok {
-		var doc struct {
-			Crons []struct {
-				Path     string `json:"path"`
-				Schedule string `json:"schedule"`
-			} `json:"crons"`
-		}
-		if json.Unmarshal(b, &doc) == nil {
-			for _, c := range doc.Crons {
-				if c.Path == "" || c.Schedule == "" {
-					continue
-				}
-				out = append(out, Finding{
-					Kind: KindCron, Subject: cronNameFromPath(c.Path),
-					Value: c.Schedule, Confidence: High, Evidence: "vercel.json",
-					Detail: fmt.Sprintf("vercel.json runs %s on the schedule %s.", c.Path, c.Schedule),
-					Extra:  map[string]string{"path": c.Path},
-				})
+	seenCron := map[string]bool{}
+	for _, f := range vercelScheduleFindings(r) {
+		if f.Kind == KindCron {
+			key := f.Extra["path"] + "|" + f.Value + "|" + f.Extra["method"]
+			if seenCron[key] {
+				continue
 			}
+			seenCron[key] = true
 		}
+		out = append(out, f)
 	}
 
 	// A GitHub Actions schedule is usually CI rather than the application, so
@@ -623,4 +613,125 @@ func isSupabaseRef(s string) bool {
 		}
 	}
 	return true
+}
+
+// vercelConfigNames are the files a Vercel project declares its schedules in.
+var vercelConfigNames = []string{"vercel.ts", "vercel.mts", "vercel.js", "vercel.mjs"}
+
+var (
+	tsPathRe     = regexp.MustCompile(`\bpath\s*:\s*['"]([^'"$]+)['"]`)
+	tsScheduleRe = regexp.MustCompile(`\bschedule\s*:\s*['"]([^'"]+)['"]`)
+	tsMethodRe   = regexp.MustCompile(`\brequestMethod\s*:\s*['"]([A-Za-z]+)['"]`)
+	tsObjectRe   = regexp.MustCompile(`\{[^{}]*\}`)
+)
+
+// vercelScheduleFindings reads the schedules a Vercel project declares.
+//
+// Two shapes, both in vercel.json and in the TypeScript or JavaScript config.
+// `crons` is a list of {path, schedule} and Vercel always calls it with GET.
+// `schedules` is keyed by name and a target is a path, a private function or a
+// queue topic; a path target is called with POST unless requestMethod says
+// otherwise. Only a path has an address anything outside Vercel can call, so
+// a function or topic target is reported as a note and is never a service: a
+// cron nobody can fire is not worth a service that claims to be one.
+func vercelScheduleFindings(r *Repo) []Finding {
+	var out []Finding
+	cron := func(file, path, schedule, method string) Finding {
+		extra := map[string]string{"path": path, "dir": dirOf(file)}
+		// GET is what a crons entry means, so it is left unwritten and the
+		// manifest stays what it was.
+		if method != "" && method != "GET" {
+			extra["method"] = method
+		}
+		return Finding{
+			Kind: KindCron, Subject: cronNameFromPath(path),
+			Value: schedule, Confidence: High, Evidence: file,
+			Detail: fmt.Sprintf("%s runs %s on the schedule %s.", file, path, schedule),
+			Extra:  extra,
+		}
+	}
+	private := func(file, name, target string) Finding {
+		return Finding{
+			Kind: KindNote, Subject: "cron-private", Value: name,
+			Confidence: High, Evidence: file,
+			Detail: fmt.Sprintf("%s declares the schedule %s with %s as its target. That target has no public "+
+				"address, so Antifailure cannot fire it, and it is not written as a service.", file, name, target),
+		}
+	}
+
+	if b, ok := r.Read("vercel.json"); ok {
+		var doc struct {
+			Crons []struct {
+				Path     string `json:"path"`
+				Schedule string `json:"schedule"`
+			} `json:"crons"`
+			Schedules map[string]struct {
+				Schedule      string `json:"schedule"`
+				Path          string `json:"path"`
+				RequestMethod string `json:"requestMethod"`
+				Function      string `json:"function"`
+				Topic         string `json:"topic"`
+			} `json:"schedules"`
+		}
+		if json.Unmarshal(b, &doc) == nil {
+			for _, c := range doc.Crons {
+				if c.Path == "" || c.Schedule == "" {
+					continue
+				}
+				out = append(out, cron("vercel.json", c.Path, c.Schedule, "GET"))
+			}
+			names := make([]string, 0, len(doc.Schedules))
+			for name := range doc.Schedules {
+				names = append(names, name)
+			}
+			sort.Strings(names)
+			for _, name := range names {
+				e := doc.Schedules[name]
+				switch {
+				case e.Path != "" && e.Schedule != "":
+					method := strings.ToUpper(e.RequestMethod)
+					if method == "" {
+						method = "POST"
+					}
+					out = append(out, cron("vercel.json", e.Path, e.Schedule, method))
+				case e.Function != "":
+					out = append(out, private("vercel.json", name, "the function "+e.Function))
+				case e.Topic != "":
+					out = append(out, private("vercel.json", name, "the queue topic "+e.Topic))
+				}
+			}
+		}
+	}
+
+	for _, file := range vercelConfigNames {
+		body, ok := r.ReadString(file)
+		if !ok || (!strings.Contains(body, "crons") && !strings.Contains(body, "schedules")) {
+			continue
+		}
+		found := false
+		for _, obj := range tsObjectRe.FindAllString(body, -1) {
+			p, sc := tsPathRe.FindStringSubmatch(obj), tsScheduleRe.FindStringSubmatch(obj)
+			if p == nil || sc == nil {
+				continue
+			}
+			found = true
+			method := "GET"
+			if strings.Contains(body, "schedules") && !strings.Contains(body, "crons") {
+				method = "POST"
+			}
+			if m := tsMethodRe.FindStringSubmatch(obj); m != nil {
+				method = strings.ToUpper(m[1])
+			}
+			out = append(out, cron(file, p[1], sc[1], method))
+		}
+		if !found {
+			out = append(out, Finding{
+				Kind: KindNote, Subject: "cron-private", Value: file,
+				Confidence: Low, Evidence: file,
+				Detail: file + " mentions crons or schedules, but no route and schedule could be read out of it " +
+					"without running it, so none were written as services. Add them to antifailure.yaml by hand.",
+			})
+		}
+	}
+	return out
 }

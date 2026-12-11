@@ -542,6 +542,14 @@ const (
 	// The environment's network could not be created, because Docker has
 	// no address range left to give it: {detail}
 	AFRUN052 Code = "AF-RUN-052"
+	// The manifest declares no scheduled route called {service}. The ones
+	// it declares are {declared}.
+	AFRUN053 Code = "AF-RUN-053"
+	// The scheduled route {service} could not be fired: {detail}
+	AFRUN054 Code = "AF-RUN-054"
+	// The scheduled route {service} was fired and its answer was not the
+	// one asked for: {detail}
+	AFRUN055 Code = "AF-RUN-055"
 
 	// Scheduling
 	// No runtime satisfies the placement requirement {requirement}.
@@ -2400,6 +2408,33 @@ var catalog = map[Code]Entry{
 		Docs:      "guides/local-runtime",
 		Retryable: true,
 		ExitCode:  ExitFailure,
+	},
+	AFRUN053: {
+		Code:      AFRUN053,
+		Area:      "RUN",
+		Message:   "The manifest declares no scheduled route called {service}. The ones it declares are {declared}.",
+		NextStep:  "Name one of those. 'af cron list' shows each with its schedule, method and path.",
+		Docs:      "guides/webhooks",
+		Retryable: false,
+		ExitCode:  ExitUsage,
+	},
+	AFRUN054: {
+		Code:      AFRUN054,
+		Area:      "RUN",
+		Message:   "The scheduled route {service} could not be fired: {detail}",
+		NextStep:  "'af cron list' says what each scheduled route calls and why one cannot be fired. A route needs a web service to call, named in its depends_on or the only web service, and that service has to be running: 'af up' brings it up.",
+		Docs:      "guides/webhooks",
+		Retryable: true,
+		ExitCode:  ExitFailure,
+	},
+	AFRUN055: {
+		Code:      AFRUN055,
+		Area:      "RUN",
+		Message:   "The scheduled route {service} was fired and its answer was not the one asked for: {detail}",
+		NextStep:  "The response is in the output above. Read the route's own log with 'af logs', and fire it again once the route is fixed.",
+		Docs:      "guides/webhooks",
+		Retryable: false,
+		ExitCode:  ExitTestFailure,
 	},
 	AFSCH001: {
 		Code:      AFSCH001,

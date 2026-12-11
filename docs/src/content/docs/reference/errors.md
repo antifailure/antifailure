@@ -2158,6 +2158,42 @@ The environment's network could not be created, because Docker has no address ra
 | Retryable | Yes. The engine retries automatically where it can. |
 | More | [guides/local-runtime](/docs/guides/local-runtime) |
 
+### AF-RUN-053
+
+The manifest declares no scheduled route called {service}. The ones it declares are {declared}.
+
+**What to do.** Name one of those. 'af cron list' shows each with its schedule, method and path.
+
+| | |
+| --- | --- |
+| Exit code | `2` |
+| Retryable | No. Retrying the same operation unchanged will fail the same way. |
+| More | [guides/webhooks](/docs/guides/webhooks) |
+
+### AF-RUN-054
+
+The scheduled route {service} could not be fired: {detail}
+
+**What to do.** 'af cron list' says what each scheduled route calls and why one cannot be fired. A route needs a web service to call, named in its depends_on or the only web service, and that service has to be running: 'af up' brings it up.
+
+| | |
+| --- | --- |
+| Exit code | `1` |
+| Retryable | Yes. The engine retries automatically where it can. |
+| More | [guides/webhooks](/docs/guides/webhooks) |
+
+### AF-RUN-055
+
+The scheduled route {service} was fired and its answer was not the one asked for: {detail}
+
+**What to do.** The response is in the output above. Read the route's own log with 'af logs', and fire it again once the route is fixed.
+
+| | |
+| --- | --- |
+| Exit code | `8` |
+| Retryable | No. Retrying the same operation unchanged will fail the same way. |
+| More | [guides/webhooks](/docs/guides/webhooks) |
+
 ## Scheduling
 
 ### AF-SCH-001

@@ -202,6 +202,12 @@
           "maxLength": 128,
           "description": "Cron expression for a cron service, with an optional CRON_TZ prefix. Evaluated in the declared zone."
         },
+        "method": {
+          "type": "string",
+          "enum": ["GET", "POST"],
+          "default": "GET",
+          "description": "For a cron service that calls an HTTP path: the method the platform sends. Vercel crons send GET; a Vercel schedule with a path sends POST unless it says otherwise."
+        },
         "migrate": {
           "type": "string",
           "maxLength": 1024,

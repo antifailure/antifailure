@@ -596,6 +596,9 @@ func (o *Orchestrator) buildPreviousRelease(
 	}
 	var specs []provider.ServiceSpec
 	for _, svc := range m.Services {
+		if svc.IsHTTPCron() {
+			continue
+		}
 		image, _, err := o.buildOneFrom(ctx, s, tree, svc, ig, platform)
 		if err != nil {
 			return nil, err

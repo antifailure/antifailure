@@ -138,6 +138,8 @@ type candidate struct {
 	build       *schema.Build
 	schedule    string
 	cronPath    string
+	cronMethod  string
+	cronDir     string
 	dependsOn   []string
 	evidence    []string
 	// portConflicts records ports other analyzers proposed, which is what
@@ -225,6 +227,8 @@ func mergeServices(findings []Finding, questions *[]Question) []schema.Service {
 			c.kind = schema.ServiceCron
 			c.schedule = f.Value
 			c.cronPath = f.Extra["path"]
+			c.cronMethod = f.Extra["method"]
+			c.cronDir = f.Extra["dir"]
 			c.evidence = appendUnique(c.evidence, f.Evidence)
 
 		case KindFramework:
@@ -326,6 +330,7 @@ func mergeServices(findings []Finding, questions *[]Question) []schema.Service {
 		}
 		if c.kind == schema.ServiceCron {
 			s.Schedule = c.schedule
+			s.Method = c.cronMethod
 			if c.command == "" && c.cronPath != "" {
 				s.HealthPath = c.cronPath
 			}
@@ -408,7 +413,55 @@ func mergeServices(findings []Finding, questions *[]Question) []schema.Service {
 			*questions = append(*questions, q)
 		}
 	}
+	assignCronTargets(out, byName, questions)
 	return out
+}
+
+// assignCronTargets says which web service each platform cron calls.
+//
+// A cron that calls a path needs a service to call, and the platform's secret
+// is sent to it, so a wrong guess is a secret handed to the wrong service. One
+// web service is unambiguous. With several, the one that lives where the file
+// declaring the schedule lives is the evidence, and without that it is a
+// question rather than the first in the list.
+func assignCronTargets(out []schema.Service, byName map[string]*candidate, questions *[]Question) {
+	var webs []string
+	dirOfWeb := map[string]string{}
+	for _, s := range out {
+		if s.Kind == schema.ServiceWeb {
+			webs = append(webs, s.Name)
+			dirOfWeb[s.Name] = normalizeDir(s.Path)
+		}
+	}
+	for i := range out {
+		if !out[i].IsHTTPCron() || len(out[i].DependsOn) > 0 || len(webs) == 0 {
+			continue
+		}
+		if len(webs) == 1 {
+			out[i].DependsOn = []string{webs[0]}
+			continue
+		}
+		var here []string
+		if c := byName[out[i].Name]; c != nil {
+			for _, w := range webs {
+				if dirOfWeb[w] == normalizeDir(c.cronDir) {
+					here = append(here, w)
+				}
+			}
+		}
+		if len(here) == 1 {
+			out[i].DependsOn = []string{here[0]}
+			continue
+		}
+		*questions = append(*questions, Question{
+			ID:      "cron." + out[i].Name + ".target",
+			Prompt:  fmt.Sprintf("Which web service does the schedule %s call?", out[i].Name),
+			Options: webs,
+			Default: webs[0],
+			Why: fmt.Sprintf("%s is a route called on a schedule and more than one web service could serve it.",
+				out[i].HealthPath),
+		})
+	}
 }
 
 // languageOf names the toolchain a candidate is built with, from the analyzer
@@ -682,6 +735,12 @@ func (c *candidate) absorb(o *candidate) {
 	}
 	if c.cronPath == "" {
 		c.cronPath = o.cronPath
+	}
+	if c.cronMethod == "" {
+		c.cronMethod = o.cronMethod
+	}
+	if c.cronDir == "" {
+		c.cronDir = o.cronDir
 	}
 	for _, d := range o.dependsOn {
 		c.dependsOn = appendUnique(c.dependsOn, d)

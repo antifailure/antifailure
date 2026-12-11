@@ -24,7 +24,7 @@ describes itself, in the files you use to run it.
 | `Dockerfile`, `docker-compose.yml`, `Procfile` | Services, ports, commands, dependencies |
 | Dependency lists | Third party APIs, which become egress rules |
 | Migration directories | The migrate command |
-| Cron and schedule files | Scheduled services |
+| `vercel.json` and `vercel.ts` crons and schedules | Scheduled routes, fired with [`af cron run`](/docs/guides/webhooks#scheduled-routes) |
 | `*.tf` files | The Terraform root modules, which become [`infrastructure.stacks`](/docs/reference/manifest#infrastructure) |
 
 The dependency list is the one that surprises people. A `stripe` dependency

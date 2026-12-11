@@ -124,6 +124,54 @@ af net log --blocked    # only what was refused
 Every delivery is recorded, so a handler that failed can be examined against
 exactly what it received rather than against what you think it received.
 
+## Scheduled routes
+
+A platform cron is the same problem the other way round: the host calls a path of
+your application on a schedule, with a secret header, and in an environment
+nothing has a clock to call it. A pipeline that runs on schedules was never
+exercised, and every test passed over the part of the product that had not run
+once.
+
+`af init` reads `crons` and `schedules` out of `vercel.json` and `vercel.ts`
+and writes each route that has a path as a service of `kind: cron` with a
+`schedule`, a `health_path` that is the route, a `method` when it is not GET,
+and `depends_on` naming the web service that serves it. No container is built or
+started for one. A schedule whose target is a private function or a queue topic
+has no address to call, so it is reported and not written.
+
+```yaml
+services:
+  - name: tick
+    kind: cron
+    schedule: "* * * * *"
+    health_path: /api/cron/tick
+    depends_on: [web]
+```
+
+With the environment up, fire one now:
+
+```sh
+af cron list
+af cron run tick
+af cron run tick --expect-status 200 --expect-body '"ran"'
+```
+
+The request is the platform's: the route's method, and `Authorization: Bearer`
+with the environment's `CRON_SECRET`. That value is made for the environment from
+its identifier, handed to the web service the route belongs to, and is never the
+one in your shell or your secret store, so a route that checks the header takes
+the same branch it takes in production and nothing outside the environment holds
+the value. A route that rejects the header answers 401 and `af cron run` exits
+with the response shown. To prove the check works, assert the refusal with
+`--expect-status 401` against a request the route should refuse. Without
+`--expect-status` any 2xx passes. The MCP tools `list_scheduled_routes` and
+`fire_scheduled_route` do the same for an agent, with the same assertions.
+
+Nothing fires on the clock. The schedule is the record of when the platform
+would, and a run that waited for the minute to turn would make two runs differ.
+A cron that runs a `command` rather than calling a path cannot be fired this way
+yet.
+
 ## Capture and mock modes
 
 `capture` records outbound calls and does not generate events. `mock` answers

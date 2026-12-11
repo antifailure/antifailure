@@ -653,14 +653,18 @@ func (o *Orchestrator) secretChain() *secrets.Chain {
 // twin carried a real 2048 bit RSA key as a literal in a file committed to a
 // public repository, because a literal was the only thing that worked.
 func (o *Orchestrator) withEnvironmentSources(chain *secrets.Chain) *secrets.Chain {
-	if o.opts.Manifest == nil || o.opts.Manifest.Egress == nil {
+	if o.opts.Manifest == nil {
 		return chain
 	}
 	getenv := o.opts.Getenv
 	if getenv == nil {
 		getenv = os.Getenv
 	}
-	sources := EnvironmentSources(o.opts.Manifest.Egress.Rules, o.envID, getenv)
+	var sources []secrets.Source
+	if o.opts.Manifest.Egress != nil {
+		sources = EnvironmentSources(o.opts.Manifest.Egress.Rules, o.envID, getenv)
+	}
+	sources = append(sources, CronSources(o.opts.Manifest, o.envID)...)
 	if len(sources) == 0 {
 		return chain
 	}
@@ -2212,6 +2216,11 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 		o.opts.Redactor.Register(value)
 	}
 
+	// The services a platform cron calls receive the environment's own cron
+	// secret, so a route that checks the bearer header takes the branch it
+	// takes in production when af cron run sends it.
+	o.injectCronSecret(&spec)
+
 	// Last, after every other source of a service's variables, so that
 	// nothing can put a production value back under a name the branch owns.
 	for _, note := range confineToBranch(&spec, platform, o.opts.Redactor.Register) {
@@ -2697,6 +2706,15 @@ func (o *Orchestrator) buildServices(
 	var specs []provider.ServiceSpec
 	built, cached := 0, 0
 	for _, svc := range o.opts.Manifest.Services {
+		if svc.IsHTTPCron() {
+			// A platform cron is a route of a web service and has no process of
+			// its own. It used to be built and started as a second copy of that
+			// service which nothing ever called, so the environment reported
+			// the scheduled part of the pipeline ready while it was untested.
+			o.progress(fmt.Sprintf("%s is a scheduled route, not a process, so nothing is started for it: "+
+				"fire it with af cron run %s", svc.Name, svc.Name))
+			continue
+		}
 		if byDatastore[svc.Name] {
 			o.progress(fmt.Sprintf(
 				"the environment provides %s as a datastore, holding a masked copy of "+

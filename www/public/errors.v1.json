@@ -1917,6 +1917,39 @@
       "planned": false
     },
     {
+      "code": "AF-RUN-053",
+      "area": "RUN",
+      "areaName": "Runtime",
+      "message": "The manifest declares no scheduled route called {service}. The ones it declares are {declared}.",
+      "resolution": "Name one of those. 'af cron list' shows each with its schedule, method and path.",
+      "docs": "https://antifailure.dev/docs/guides/webhooks",
+      "retryable": false,
+      "exitCode": 2,
+      "planned": false
+    },
+    {
+      "code": "AF-RUN-054",
+      "area": "RUN",
+      "areaName": "Runtime",
+      "message": "The scheduled route {service} could not be fired: {detail}",
+      "resolution": "'af cron list' says what each scheduled route calls and why one cannot be fired. A route needs a web service to call, named in its depends_on or the only web service, and that service has to be running: 'af up' brings it up.",
+      "docs": "https://antifailure.dev/docs/guides/webhooks",
+      "retryable": true,
+      "exitCode": 1,
+      "planned": false
+    },
+    {
+      "code": "AF-RUN-055",
+      "area": "RUN",
+      "areaName": "Runtime",
+      "message": "The scheduled route {service} was fired and its answer was not the one asked for: {detail}",
+      "resolution": "The response is in the output above. Read the route's own log with 'af logs', and fire it again once the route is fixed.",
+      "docs": "https://antifailure.dev/docs/guides/webhooks",
+      "retryable": false,
+      "exitCode": 8,
+      "planned": false
+    },
+    {
       "code": "AF-SCH-001",
       "area": "SCH",
       "areaName": "Scheduling",

@@ -504,7 +504,7 @@ var knownKeys = []string{
 	"invariants", "insights", "change", "explore", "fidelity",
 	"load", "policy", "runtime", "github", "infrastructure", "stacks", "workspace", "var_files",
 	"path", "kind", "build", "command", "port", "health_path", "health_timeout",
-	"env", "replicas", "resources", "schedule", "migrate", "depends_on",
+	"env", "replicas", "resources", "schedule", "method", "migrate", "depends_on",
 	"strategy", "dockerfile", "target", "context", "image", "args", "allow_hosts",
 	"required", "sandbox", "value", "from", "scope", "cpu", "memory",
 	"provider", "source_url_env", "url_env", "masking_rules", "golden", "subset", "seed",

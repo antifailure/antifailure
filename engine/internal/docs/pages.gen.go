@@ -498,7 +498,7 @@ describes itself, in the files you use to run it.
 | ` + "`" + `Dockerfile` + "`" + `, ` + "`" + `docker-compose.yml` + "`" + `, ` + "`" + `Procfile` + "`" + ` | Services, ports, commands, dependencies |
 | Dependency lists | Third party APIs, which become egress rules |
 | Migration directories | The migrate command |
-| Cron and schedule files | Scheduled services |
+| ` + "`" + `vercel.json` + "`" + ` and ` + "`" + `vercel.ts` + "`" + ` crons and schedules | Scheduled routes, fired with [` + "`" + `af cron run` + "`" + `](/docs/guides/webhooks#scheduled-routes) |
 | ` + "`" + `*.tf` + "`" + ` files | The Terraform root modules, which become [` + "`" + `infrastructure.stacks` + "`" + `](/docs/reference/manifest#infrastructure) |
 
 The dependency list is the one that surprises people. A ` + "`" + `stripe` + "`" + ` dependency
@@ -15307,6 +15307,54 @@ af net log --blocked    # only what was refused
 Every delivery is recorded, so a handler that failed can be examined against
 exactly what it received rather than against what you think it received.
 
+## Scheduled routes
+
+A platform cron is the same problem the other way round: the host calls a path of
+your application on a schedule, with a secret header, and in an environment
+nothing has a clock to call it. A pipeline that runs on schedules was never
+exercised, and every test passed over the part of the product that had not run
+once.
+
+` + "`" + `af init` + "`" + ` reads ` + "`" + `crons` + "`" + ` and ` + "`" + `schedules` + "`" + ` out of ` + "`" + `vercel.json` + "`" + ` and ` + "`" + `vercel.ts` + "`" + `
+and writes each route that has a path as a service of ` + "`" + `kind: cron` + "`" + ` with a
+` + "`" + `schedule` + "`" + `, a ` + "`" + `health_path` + "`" + ` that is the route, a ` + "`" + `method` + "`" + ` when it is not GET,
+and ` + "`" + `depends_on` + "`" + ` naming the web service that serves it. No container is built or
+started for one. A schedule whose target is a private function or a queue topic
+has no address to call, so it is reported and not written.
+
+` + "`" + "`" + "`" + `yaml
+services:
+  - name: tick
+    kind: cron
+    schedule: "* * * * *"
+    health_path: /api/cron/tick
+    depends_on: [web]
+` + "`" + "`" + "`" + `
+
+With the environment up, fire one now:
+
+` + "`" + "`" + "`" + `sh
+af cron list
+af cron run tick
+af cron run tick --expect-status 200 --expect-body '"ran"'
+` + "`" + "`" + "`" + `
+
+The request is the platform's: the route's method, and ` + "`" + `Authorization: Bearer` + "`" + `
+with the environment's ` + "`" + `CRON_SECRET` + "`" + `. That value is made for the environment from
+its identifier, handed to the web service the route belongs to, and is never the
+one in your shell or your secret store, so a route that checks the header takes
+the same branch it takes in production and nothing outside the environment holds
+the value. A route that rejects the header answers 401 and ` + "`" + `af cron run` + "`" + ` exits
+with the response shown. To prove the check works, assert the refusal with
+` + "`" + `--expect-status 401` + "`" + ` against a request the route should refuse. Without
+` + "`" + `--expect-status` + "`" + ` any 2xx passes. The MCP tools ` + "`" + `list_scheduled_routes` + "`" + ` and
+` + "`" + `fire_scheduled_route` + "`" + ` do the same for an agent, with the same assertions.
+
+Nothing fires on the clock. The schedule is the record of when the platform
+would, and a run that waited for the minute to turn would make two runs differ.
+A cron that runs a ` + "`" + `command` + "`" + ` rather than calling a path cannot be fired this way
+yet.
+
 ## Capture and mock modes
 
 ` + "`" + `capture` + "`" + ` records outbound calls and does not generate events. ` + "`" + `mock` + "`" + ` answers
@@ -18875,6 +18923,15 @@ Both are real and they differ. Migrations and restores get the direct string on
 port 5432; services get the transaction pooler on 6543, whose user is
 ` + "`" + `postgres.<branch-ref>` + "`" + `.
 
+A branch's direct host, ` + "`" + `db.<ref>.supabase.co` + "`" + `, can publish only an IPv6
+address. On a machine with no IPv6 route that host cannot be reached at all, so
+when the direct host has no IPv4 address and this machine has no IPv6 route,
+the "direct" string uses the pooler host in session mode instead: port 5432,
+user ` + "`" + `postgres.<branch-ref>` + "`" + `, which Supabase serves over IPv4 and which runs the
+same DDL and restores a transaction pooler cannot. Anything that makes that
+choice uncertain, a failed lookup or no primary pooler entry, keeps the direct
+string, so this is never worse than before.
+
 Supabase's pooler endpoint returns a connection string with the literal text
 ` + "`" + `[YOUR-PASSWORD]` + "`" + ` where the password belongs. This provider assembles the string
 from the pooler's fields and the branch's own password rather than handing that
@@ -19675,6 +19732,70 @@ af ci --report report.md --report-json report.json --keep
 | ` + "`" + `--runner` + "`" + ` | - | Path to the runner's entry point. |
 | ` + "`" + `--save-baseline` + "`" + ` | - | Save this run's queries and plans, to compare a later branch against. |
 | ` + "`" + `--timeout` + "`" + ` | ` + "`" + `30m0s` + "`" + ` | Give up after this long. |
+
+### ` + "`" + `af cron` + "`" + `
+
+Fire the scheduled routes the platform would call.
+
+A scheduled route is an HTTP path the hosting platform calls on a schedule, such
+as the crons in vercel.json. An environment has no clock to call it, so af cron
+fires one now, with the bearer header the platform sends. The secret is made for
+the environment and is never the value production holds.
+
+` + "`" + "`" + "`" + `
+af cron
+` + "`" + "`" + "`" + `
+
+` + "`" + "`" + "`" + `
+af cron list
+` + "`" + "`" + "`" + `
+
+Subcommands:
+
+- [` + "`" + `af cron list` + "`" + `](#af-cron-list) List the scheduled routes and what each calls.
+- [` + "`" + `af cron run` + "`" + `](#af-cron-run) Fire one scheduled route now.
+
+### ` + "`" + `af cron list` + "`" + `
+
+List the scheduled routes and what each calls.
+
+` + "`" + "`" + "`" + `
+af cron list [flags]
+` + "`" + "`" + "`" + `
+
+` + "`" + "`" + "`" + `
+af cron list
+` + "`" + "`" + "`" + `
+
+| Flag | Default | What it does |
+| --- | --- | --- |
+| ` + "`" + `--branch` + "`" + ` | - | Branch to read, defaulting to the checked out one. |
+
+### ` + "`" + `af cron run` + "`" + `
+
+Fire one scheduled route now.
+
+Calls the route on the web service it belongs to, with the method and the
+bearer header the platform sends. The answer is printed as it came back. With no
+flags a 2xx is a pass and anything else exits with the response shown, so a
+route that rejects the secret fails here the way it would fail in production.
+--expect-status asserts one exact status, and --expect-body asserts that the
+start of the response contains a string.
+
+` + "`" + "`" + "`" + `
+af cron run <name> [flags]
+` + "`" + "`" + "`" + `
+
+` + "`" + "`" + "`" + `
+af cron run tick
+af cron run tick --expect-status 200 --expect-body ok
+` + "`" + "`" + "`" + `
+
+| Flag | Default | What it does |
+| --- | --- | --- |
+| ` + "`" + `--branch` + "`" + ` | - | Branch to fire in, defaulting to the checked out one. |
+| ` + "`" + `--expect-body` + "`" + ` | - | Assert that the start of the response contains this text. |
+| ` + "`" + `--expect-status` + "`" + ` | ` + "`" + `0` + "`" + ` | Assert this exact status instead of any 2xx. |
 
 ### ` + "`" + `af doctor` + "`" + `
 
@@ -25618,6 +25739,42 @@ The environment's network could not be created, because Docker has no address ra
 | Retryable | Yes. The engine retries automatically where it can. |
 | More | [guides/local-runtime](/docs/guides/local-runtime) |
 
+### AF-RUN-053
+
+The manifest declares no scheduled route called {service}. The ones it declares are {declared}.
+
+**What to do.** Name one of those. 'af cron list' shows each with its schedule, method and path.
+
+| | |
+| --- | --- |
+| Exit code | ` + "`" + `2` + "`" + ` |
+| Retryable | No. Retrying the same operation unchanged will fail the same way. |
+| More | [guides/webhooks](/docs/guides/webhooks) |
+
+### AF-RUN-054
+
+The scheduled route {service} could not be fired: {detail}
+
+**What to do.** 'af cron list' says what each scheduled route calls and why one cannot be fired. A route needs a web service to call, named in its depends_on or the only web service, and that service has to be running: 'af up' brings it up.
+
+| | |
+| --- | --- |
+| Exit code | ` + "`" + `1` + "`" + ` |
+| Retryable | Yes. The engine retries automatically where it can. |
+| More | [guides/webhooks](/docs/guides/webhooks) |
+
+### AF-RUN-055
+
+The scheduled route {service} was fired and its answer was not the one asked for: {detail}
+
+**What to do.** The response is in the output above. Read the route's own log with 'af logs', and fire it again once the route is fixed.
+
+| | |
+| --- | --- |
+| Exit code | ` + "`" + `8` + "`" + ` |
+| Retryable | No. Retrying the same operation unchanged will fail the same way. |
+| More | [guides/webhooks](/docs/guides/webhooks) |
+
 ## Scheduling
 
 ### AF-SCH-001
@@ -25962,10 +26119,11 @@ what it deliberately does not cover.
 | ` + "`" + `path` + "`" + ` | string | Directory, for a monorepo. |
 | ` + "`" + `command` + "`" + ` | string | How to start it. |
 | ` + "`" + `port` + "`" + ` | int | What it listens on. ` + "`" + `PORT` + "`" + ` is set for you. |
-| ` + "`" + `health_path` + "`" + ` | string | Readiness check, default ` + "`" + `/` + "`" + `. |
+| ` + "`" + `health_path` + "`" + ` | string | Readiness check, default ` + "`" + `/` + "`" + `. On a ` + "`" + `kind: cron` + "`" + ` service with no ` + "`" + `command` + "`" + ` it is the route the schedule calls. |
 | ` + "`" + `health_timeout` + "`" + ` | duration | Default ` + "`" + `180s` + "`" + `. |
 | ` + "`" + `migrate` + "`" + ` | string | Runs to completion before the service starts, with an elevated connection. See below. |
 | ` + "`" + `schedule` + "`" + ` | cron | For ` + "`" + `kind: cron` + "`" + `. |
+| ` + "`" + `method` + "`" + ` | string | For a ` + "`" + `kind: cron` + "`" + ` service that calls a path: ` + "`" + `GET` + "`" + `, the default, or ` + "`" + `POST` + "`" + `. See [scheduled routes](/docs/guides/webhooks#scheduled-routes). |
 | ` + "`" + `replicas` + "`" + ` | int | How many instances to run, 1 to 10. Both runtimes start this many behind the one name other services resolve. See below. |
 | ` + "`" + `depends_on` + "`" + ` | list | Other services that must start first. |
 | ` + "`" + `env` + "`" + ` | list | Variables this service needs, by name. |
@@ -27748,6 +27906,22 @@ delivery, bounded and labelled as its own words, because a handler that is right
 about ordering answers 200 to a first delivery and to a repeat and says which
 only in the body.
 
+### ` + "`" + `list_scheduled_routes` + "`" + ` and ` + "`" + `fire_scheduled_route` + "`" + `
+
+` + "`" + `list_scheduled_routes` + "`" + ` lists the routes the hosting platform calls on a
+schedule, such as the crons in ` + "`" + `vercel.json` + "`" + `, with each one's schedule, method
+and path and the web service it calls. One that cannot be fired says why.
+
+` + "`" + `fire_scheduled_route` + "`" + ` calls one now, the way the platform would: the route's
+method and path, with the bearer header the platform sends. It has a real
+effect, because a scheduled job runs and does whatever it does. The secret in
+the header is made for the environment and is never production's, and there is
+no argument that carries one. ` + "`" + `expect_status` + "`" + ` asserts one exact status and
+` + "`" + `expect_body` + "`" + ` asserts that the start of the response contains a string; with
+neither, any 2xx passes. The answer is returned as it came, bounded and labelled
+as the application's own words, and a refusal such as a 401 is a finding in the
+result and not a fault. See [scheduled routes](/docs/guides/webhooks#scheduled-routes).
+
 ### ` + "`" + `describe_model_key` + "`" + `, ` + "`" + `verify_model_key` + "`" + ` and ` + "`" + `describe_control_plane_account` + "`" + `
 
 ` + "`" + `describe_model_key` + "`" + ` reports whether the browser driving agents have a model to
@@ -28671,6 +28845,7 @@ One process the environment runs. A service is built from the repository, given 
 | ` + "`" + `health_path` + "`" + ` | string | no | HTTP path that reports readiness. A service is not considered up until this returns a 2xx or 3xx status. Defaults to ` + "`" + `/` + "`" + `. Max length 512. |
 | ` + "`" + `health_timeout` + "`" + ` | string | no | How long to wait for readiness before failing with AF-RUN-004. Defaults to ` + "`" + `180s` + "`" + `. Matches ` + "`" + `^[0-9]+(ms\|s\|m)$` + "`" + `. |
 | ` + "`" + `kind` + "`" + ` | ` + "`" + `web` + "`" + `, ` + "`" + `worker` + "`" + `, ` + "`" + `cron` + "`" + ` | no | What the service is. A web service gets a hostname and a readiness check; a worker gets neither; a cron service is invoked on a schedule instead of run continuously. Defaults to ` + "`" + `web` + "`" + `. |
+| ` + "`" + `method` + "`" + ` | ` + "`" + `GET` + "`" + `, ` + "`" + `POST` + "`" + ` | no | For a cron service that calls an HTTP path: the method the platform sends. Vercel crons send GET; a Vercel schedule with a path sends POST unless it says otherwise. Defaults to ` + "`" + `GET` + "`" + `. |
 | ` + "`" + `migrate` + "`" + ` | string | no | Command that applies pending migrations. Run once against a fresh branch before the services start, and rehearsed with timing and lock analysis when insights are on. Max length 1024. |
 | ` + "`" + `name` + "`" + ` | string | **yes** | Unique within the manifest. Appears in hostnames, logs, and container names. Max length 40, matches ` + "`" + `^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$` + "`" + `. |
 | ` + "`" + `path` + "`" + ` | string | no | Directory containing the service, relative to the repository root. Defaults to the root. A path outside the repository is rejected. Max length 512. |

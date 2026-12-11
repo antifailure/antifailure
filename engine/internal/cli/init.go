@@ -664,6 +664,25 @@ func applyAnswer(m *schema.Manifest, id, answer string) bool {
 			applied = true
 		}
 		return applied
+	case strings.HasPrefix(id, "cron.") && strings.HasSuffix(id, ".target"):
+		name := strings.TrimSuffix(strings.TrimPrefix(id, "cron."), ".target")
+		isWeb := false
+		for _, s := range m.Services {
+			if s.Name == answer && s.Kind == schema.ServiceWeb {
+				isWeb = true
+			}
+		}
+		if !isWeb {
+			return false
+		}
+		applied := false
+		for i := range m.Services {
+			if m.Services[i].Name == name && m.Services[i].IsHTTPCron() {
+				m.Services[i].DependsOn = []string{answer}
+				applied = true
+			}
+		}
+		return applied
 	case id == "database.present":
 		if strings.EqualFold(answer, "no") {
 			m.Database = &schema.Database{Provider: schema.DBDocker, Version: 17}
@@ -681,6 +700,9 @@ func answerIDs(m *schema.Manifest) []string {
 		ids = append(ids, "service."+s.Name+".port", "service."+s.Name+".command")
 		if s.Build != nil && s.Build.Strategy == schema.BuildDockerfile {
 			ids = append(ids, "service."+s.Name+".context")
+		}
+		if s.IsHTTPCron() {
+			ids = append(ids, "cron."+s.Name+".target")
 		}
 	}
 	return ids

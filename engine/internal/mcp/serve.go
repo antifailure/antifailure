@@ -165,6 +165,8 @@ func Serve(ctx context.Context, cfg Config) error {
 	server.Register(newReadMessagesTool(project, orch.messages, orch.waitForMessage))
 	server.Register(newListWebhookEventsTool(project))
 	server.Register(newSendWebhookEventTool(project, orch.deliver))
+	server.Register(newListScheduledRoutesTool(project, orch.crons))
+	server.Register(newFireScheduledRouteTool(project, orch.fireCron))
 	server.Register(newInspectGoldensTool(
 		project, orch.goldens, orch.publishedGoldens, orch.goldenPolicy))
 	server.Register(newPrepareGoldenTool(project, engine, orch.prepare))

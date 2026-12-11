@@ -9,6 +9,8 @@
 // YAML tag, because the manifest is written as YAML and transmitted as JSON.
 package schema
 
+import "strings"
+
 // ManifestVersion is the schema version this build understands.
 const ManifestVersion = 1
 
@@ -93,8 +95,65 @@ type Service struct {
 	Replicas      int         `json:"replicas,omitempty" yaml:"replicas,omitempty"`
 	Resources     *Resources  `json:"resources,omitempty" yaml:"resources,omitempty"`
 	Schedule      string      `json:"schedule,omitempty" yaml:"schedule,omitempty"`
-	Migrate       string      `json:"migrate,omitempty" yaml:"migrate,omitempty"`
-	DependsOn     []string    `json:"depends_on,omitempty" yaml:"depends_on,omitempty"`
+	// Method is the HTTP method a platform cron sends to health_path. Only a
+	// cron service declares it, and empty means GET, which is what Vercel
+	// crons send.
+	Method    string   `json:"method,omitempty" yaml:"method,omitempty"`
+	Migrate   string   `json:"migrate,omitempty" yaml:"migrate,omitempty"`
+	DependsOn []string `json:"depends_on,omitempty" yaml:"depends_on,omitempty"`
+}
+
+// IsHTTPCron reports whether this is a platform cron: a service of kind cron
+// with a path to call and no command to run.
+//
+// Vercel crons are this shape, an HTTP path hit on a schedule. Nothing is built
+// or started for one, because there is no process of its own: the platform
+// calls a route of the web service. It used to be started as a second copy of
+// the web container that nothing ever invoked, so the whole scheduled part of a
+// pipeline was untested while the environment reported it ready.
+func (s Service) IsHTTPCron() bool {
+	return s.Kind == ServiceCron && s.Command == "" && s.HealthPath != ""
+}
+
+// CronMethod is the method an HTTP cron is called with.
+func (s Service) CronMethod() string {
+	if m := strings.ToUpper(strings.TrimSpace(s.Method)); m != "" {
+		return m
+	}
+	return "GET"
+}
+
+// CronTarget is the web service an HTTP cron calls.
+//
+// The one web service the cron names in depends_on, and otherwise the manifest's
+// only web service. A worker named in depends_on is not a target: it receives
+// no traffic. With several web services and no name there is no answer, and
+// guessing would send the platform's secret to the wrong service.
+func (m *Manifest) CronTarget(cron Service) (Service, bool) {
+	var named []Service
+	for _, dep := range cron.DependsOn {
+		for _, s := range m.Services {
+			if s.Name == dep && s.Kind == ServiceWeb {
+				named = append(named, s)
+			}
+		}
+	}
+	if len(named) == 1 {
+		return named[0], true
+	}
+	if len(named) > 1 {
+		return Service{}, false
+	}
+	var webs []Service
+	for _, s := range m.Services {
+		if s.Kind == ServiceWeb {
+			webs = append(webs, s)
+		}
+	}
+	if len(webs) == 1 {
+		return webs[0], true
+	}
+	return Service{}, false
 }
 
 // BuildStrategy is how a service becomes an image.

@@ -729,6 +729,7 @@ const defaultTuning = `{
         "egress.rules[].fixtures",
         "egress.rules[].emulator",
         "services[].schedule",
+        "services[].method",
         "services[].resources",
         "load.thresholds.query_count_increase",
         "load.sql.script",
@@ -862,6 +863,7 @@ const defaultTuning = `{
         "egress.rules[].fixtures",
         "egress.rules[].emulator",
         "services[].schedule",
+        "services[].method",
         "services[].resources",
         "load.thresholds.query_count_increase",
         "load.sql.script",
@@ -935,6 +937,7 @@ const defaultTuning = `{
         "egress.rules[].credential",
         "egress.rules[].rate_limit",
         "services[].schedule",
+        "services[].method",
         "services[].resources",
         "load.thresholds.query_count_increase",
         "load.sql.script",
@@ -1629,7 +1632,7 @@ func TestSchemaConstraintReport(t *testing.T) {
 // or its typed input, and either collision is a manifest the cross field rules
 // refuse, which would make every cell under it measure nothing. Read from this
 // gate's own failure message on this tree, not added to 906.
-const wantConstraints = 911
+const wantConstraints = 913
 
 // wantExceptions is how many constraints schemabounds.go deliberately does not
 // enforce. Every one is a published row that is wrong rather than a gap, and

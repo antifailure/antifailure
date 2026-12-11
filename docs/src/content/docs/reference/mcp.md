@@ -889,6 +889,22 @@ delivery, bounded and labelled as its own words, because a handler that is right
 about ordering answers 200 to a first delivery and to a repeat and says which
 only in the body.
 
+### `list_scheduled_routes` and `fire_scheduled_route`
+
+`list_scheduled_routes` lists the routes the hosting platform calls on a
+schedule, such as the crons in `vercel.json`, with each one's schedule, method
+and path and the web service it calls. One that cannot be fired says why.
+
+`fire_scheduled_route` calls one now, the way the platform would: the route's
+method and path, with the bearer header the platform sends. It has a real
+effect, because a scheduled job runs and does whatever it does. The secret in
+the header is made for the environment and is never production's, and there is
+no argument that carries one. `expect_status` asserts one exact status and
+`expect_body` asserts that the start of the response contains a string; with
+neither, any 2xx passes. The answer is returned as it came, bounded and labelled
+as the application's own words, and a refusal such as a 401 is a finding in the
+result and not a fault. See [scheduled routes](/docs/guides/webhooks#scheduled-routes).
+
 ### `describe_model_key`, `verify_model_key` and `describe_control_plane_account`
 
 `describe_model_key` reports whether the browser driving agents have a model to

@@ -194,6 +194,70 @@ af ci --report report.md --report-json report.json --keep
 | `--save-baseline` | - | Save this run's queries and plans, to compare a later branch against. |
 | `--timeout` | `30m0s` | Give up after this long. |
 
+### `af cron`
+
+Fire the scheduled routes the platform would call.
+
+A scheduled route is an HTTP path the hosting platform calls on a schedule, such
+as the crons in vercel.json. An environment has no clock to call it, so af cron
+fires one now, with the bearer header the platform sends. The secret is made for
+the environment and is never the value production holds.
+
+```
+af cron
+```
+
+```
+af cron list
+```
+
+Subcommands:
+
+- [`af cron list`](#af-cron-list) List the scheduled routes and what each calls.
+- [`af cron run`](#af-cron-run) Fire one scheduled route now.
+
+### `af cron list`
+
+List the scheduled routes and what each calls.
+
+```
+af cron list [flags]
+```
+
+```
+af cron list
+```
+
+| Flag | Default | What it does |
+| --- | --- | --- |
+| `--branch` | - | Branch to read, defaulting to the checked out one. |
+
+### `af cron run`
+
+Fire one scheduled route now.
+
+Calls the route on the web service it belongs to, with the method and the
+bearer header the platform sends. The answer is printed as it came back. With no
+flags a 2xx is a pass and anything else exits with the response shown, so a
+route that rejects the secret fails here the way it would fail in production.
+--expect-status asserts one exact status, and --expect-body asserts that the
+start of the response contains a string.
+
+```
+af cron run <name> [flags]
+```
+
+```
+af cron run tick
+af cron run tick --expect-status 200 --expect-body ok
+```
+
+| Flag | Default | What it does |
+| --- | --- | --- |
+| `--branch` | - | Branch to fire in, defaulting to the checked out one. |
+| `--expect-body` | - | Assert that the start of the response contains this text. |
+| `--expect-status` | `0` | Assert this exact status instead of any 2xx. |
+
 ### `af doctor`
 
 Check that this machine can run Antifailure, and say how to fix what cannot.
