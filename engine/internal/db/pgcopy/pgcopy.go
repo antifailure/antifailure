@@ -533,7 +533,7 @@ func copyThroughArchive(ctx context.Context, source, target secrets.Value, opts 
 	var restoreErr strings.Builder
 	restore.Stderr = &restoreErr
 	if err := restore.Run(); err != nil {
-		return transcriptError(ctx, source, "pg_restore", restoreErr.String())
+		return transcriptError(ctx, source, "pg_restore", scrub(restoreErr.String()))
 	}
 	return nil
 }
@@ -720,7 +720,7 @@ func RestoreFrom(ctx context.Context, target secrets.Value, r io.Reader) error {
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return transcriptError(ctx, secrets.Value{}, "pg_restore", stderr.String())
+		return transcriptError(ctx, secrets.Value{}, "pg_restore", scrub(stderr.String()))
 	}
 	return nil
 }

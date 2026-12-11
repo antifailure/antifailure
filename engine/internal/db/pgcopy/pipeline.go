@@ -107,13 +107,23 @@ func runPipeline(ctx context.Context, source secrets.Value, dump, restore *exec.
 // quotes row data in CONTEXT and DETAIL lines and often in the first line
 // itself, and that data belongs to the source.
 //
-// Only the first non empty line is kept, truncated to 300 characters, and
-// then a SQLSTATE code is appended when one appears anywhere in the stream.
-// This is applied to restore's stderr only; pg_dump's stderr is unchanged.
+// Only one line is kept, truncated to 300 characters: the first that says
+// "error:", which is the headline pg_restore prints, or the first non empty line
+// when none does. A warning can come before it, and the lines after it are the
+// "Command was:" trailer, whose tail is the body of whatever statement failed
+// (a fourth proof run showed a function body where the reason belonged). Then a
+// SQLSTATE code is appended when one appears anywhere in the stream. This is
+// applied to restore's stderr only; pg_dump's stderr is unchanged.
 func scrub(stderr string) string {
 	var first string
 	for _, line := range strings.Split(stderr, "\n") {
-		if strings.TrimSpace(line) != "" {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		if first == "" {
+			first = line
+		}
+		if strings.Contains(strings.ToLower(line), "error:") {
 			first = line
 			break
 		}
