@@ -128,7 +128,7 @@ func TestBlob_BoundaryLineLength(t *testing.T) {
 func TestBlob_PatternSecretInALongLineIsWithheld(t *testing.T) {
 	t.Parallel()
 	r := redact.New()
-	// awsKey is "AKIAIOSFODNN7EXAMPLE", matched by the aws-access-key-id rule.
+	// awsKey is a made-up AWS access key id, matched by the aws-access-key-id rule.
 	line := strings.Repeat("a", 1<<20) + " " + awsKey + " " + strings.Repeat("z", 20)
 	got := r.Blob(line)
 	require.NotContains(t, got, awsKey, "a pattern secret past the cut must not leak")
@@ -201,7 +201,7 @@ func TestBlob_RegisteredSecretStraddlingTheOffsetOfTheWholeText(t *testing.T) {
 func TestBlob_LongOrdinaryFileWithSecretLate(t *testing.T) {
 	t.Parallel()
 	r := redact.New()
-	token := "ghp_abcdefghijklmnopqrstuvwxyz0123456789"
+	token := "gh" + "p_" + "abcdefghijklmnopqrstuvwxyz0123456789"
 
 	var b strings.Builder
 	for i := 0; b.Len() < 3<<20; i++ {

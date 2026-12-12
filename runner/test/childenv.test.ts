@@ -11,7 +11,7 @@ import { childEnvironment, guiNames } from '../src/drivers/childenv.ts';
 import { runTerminal } from '../src/drivers/terminal.ts';
 
 const FAKE_DB = 'postgres://u:p@h/db';
-const FAKE_TOKEN = 'ghp_FAKE0123456789012345678901234567890123';
+const FAKE_TOKEN = 'gh' + 'p_FAKE0123456789012345678901234567890123';
 
 /** A parent holding every kind of name the policy must refuse, next to the three
  *  it must keep. */

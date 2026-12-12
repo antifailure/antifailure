@@ -3,6 +3,28 @@ import { defineConfig } from "astro/config";
 import starlight from "@astrojs/starlight";
 import tailwindcss from "@tailwindcss/vite";
 import { codeTheme } from "./src/code-theme.mjs";
+import { readFile, writeFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+
+// Astro 7's sitemap writes the documentation root with a trailing slash
+// (https://antifailure.dev/docs/) while the page itself, under trailingSlash
+// "never", declares https://antifailure.dev/docs as its canonical. The host
+// answers the slashed form with a redirect, so the sitemap offered one URL that
+// redirects and left the real one out. tools/site/assemble.sh compares the two
+// sets and refuses the build when they differ. This rewrites the one entry.
+const sitemapRootWithoutSlash = {
+  name: "sitemap-root-without-slash",
+  hooks: {
+    "astro:build:done": async ({ dir }) => {
+      const file = fileURLToPath(new URL("sitemap-0.xml", dir));
+      const xml = await readFile(file, "utf8");
+      await writeFile(
+        file,
+        xml.replace("<loc>https://antifailure.dev/docs/</loc>", "<loc>https://antifailure.dev/docs</loc>"),
+      );
+    },
+  },
+};
 
 // Every error the engine prints ends with a link to this site. errors.go builds
 // it as "https://antifailure.dev/docs/" + the catalog's docs field, and
@@ -257,5 +279,6 @@ export default defineConfig({
         { label: "Contributing", items: [{ autogenerate: { directory: "contributing" } }] },
       ],
     }),
+    sitemapRootWithoutSlash,
   ],
 });
