@@ -105,3 +105,142 @@ func TestDoctorCatalogIncludesWebhookDelivery(t *testing.T) {
 	}
 	t.Fatal("checkWebhookDelivery is not in doctorChecks")
 }
+
+// nextProjectWithRoute lays out a Next app that serves POST at each of the
+// given route files, the way the Next App Router writes them, and a package
+// manifest that lists next so the detector counts it as a Next project.
+func nextProjectWithRoute(t *testing.T, routeFiles ...string) string {
+	t.Helper()
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "package.json"), []byte(
+		`{"name":"fixture","dependencies":{"next":"14.2.3"}}`), 0o600))
+	for _, rel := range routeFiles {
+		full := filepath.Join(dir, filepath.FromSlash(rel))
+		require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o755))
+		require.NoError(t, os.WriteFile(full, []byte(
+			"export async function POST(request: Request) {\n  return new Response(\"ok\")\n}\n"), 0o600))
+	}
+	return dir
+}
+
+func TestWebhookRouteState_ASignedPathIsCheckedAgainstTheCode(t *testing.T) {
+	tests := []struct {
+		name        string
+		dir         func(t *testing.T) string
+		webhookPath string
+		cronPath    string
+		wantState   string
+		wantStatus  CheckStatus
+		wantDetail  string
+	}{
+		{
+			name: "the app serves POST at the path the egress rule names",
+			dir: func(t *testing.T) string {
+				return nextProjectWithRoute(t, "app/api/webhooks/stripe/route.ts")
+			},
+			webhookPath: "/api/webhooks/stripe",
+			wantState:   routeFound,
+			wantStatus:  CheckPass,
+			wantDetail:  "delivered to stripe at /api/webhooks/stripe (route found in the code)",
+		},
+		{
+			name: "the app serves the route somewhere else",
+			dir: func(t *testing.T) string {
+				return nextProjectWithRoute(t, "app/api/hooks/stripe/route.ts")
+			},
+			webhookPath: "/api/webhooks/stripe",
+			wantState:   routeMissing,
+			wantStatus:  CheckWarn,
+			wantDetail: "stripe at /api/webhooks/stripe, but no route at that path was found " +
+				"in the code, so a delivery would get a 404",
+		},
+		{
+			name: "a query string on the path does not stop the route being found",
+			dir: func(t *testing.T) string {
+				return nextProjectWithRoute(t, "app/api/webhooks/stripe/route.ts")
+			},
+			webhookPath: "/api/webhooks/stripe?token=not-a-route-part",
+			wantState:   routeFound,
+			wantStatus:  CheckPass,
+			wantDetail:  "delivered to stripe at /api/webhooks/stripe?token=not-a-route-part (route found in the code)",
+		},
+		{
+			name: "an empty directory has no framework to read, so the route is not checked",
+			dir: func(t *testing.T) string {
+				return t.TempDir()
+			},
+			webhookPath: "/api/webhooks/stripe",
+			wantState:   routeUnchecked,
+			wantStatus:  CheckPass,
+			wantDetail: "delivered to stripe at /api/webhooks/stripe (route not checked: " +
+				"no supported framework was found, so the code was not read)",
+		},
+		{
+			name: "a platform cron at the path is not a route the application serves",
+			dir: func(t *testing.T) string {
+				return nextProjectWithRoute(t, "app/api/health/route.ts")
+			},
+			webhookPath: "/api/webhooks/stripe",
+			cronPath:    "/api/webhooks/stripe",
+			wantState:   routeMissing,
+			wantStatus:  CheckWarn,
+			wantDetail:  "but no route at that path was found in the code",
+		},
+		{
+			name: "a catch-all route serves the path even when a cron also names it",
+			dir: func(t *testing.T) string {
+				return nextProjectWithRoute(t, "app/api/webhooks/[...rest]/route.ts")
+			},
+			webhookPath: "/api/webhooks/stripe",
+			cronPath:    "/api/webhooks/stripe",
+			wantState:   routeFound,
+			wantStatus:  CheckPass,
+			wantDetail:  "delivered to stripe at /api/webhooks/stripe (route found in the code)",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			m := &schema.Manifest{Egress: &schema.Egress{Rules: []schema.EgressRule{
+				{Host: "api.stripe.com", Mode: schema.ModeMock, WebhookPath: tc.webhookPath},
+			}}}
+			if tc.cronPath != "" {
+				m.Services = []schema.Service{{Name: "stripe-sync", Kind: schema.ServiceCron, HealthPath: tc.cronPath}}
+			}
+			routing := webhookRoutingOf(m)
+			webhookRouteStates(tc.dir(t), m, routing)
+
+			require.Equal(t, tc.wantState, routing["stripe"].RouteState)
+			r := describeWebhookDelivery(routing)
+			require.Equal(t, tc.wantStatus, r.Status, r.Detail)
+			require.Contains(t, r.Detail, tc.wantDetail)
+		})
+	}
+}
+
+func TestWebhookRouteState_OnlyAskedWhenAProviderHasAPath(t *testing.T) {
+	m := dogfoodLikeManifest()
+	routing := webhookRoutingOf(m)
+	webhookRouteStates(t.TempDir(), m, routing)
+
+	for name, entry := range routing {
+		require.Empty(t, entry.RouteState, "%s was never routed, so its route was not asked about", name)
+	}
+	r := describeWebhookDelivery(routing)
+	require.Equal(t, CheckPass, r.Status)
+	require.Contains(t, r.Detail, "off: no webhook_path in the manifest")
+}
+
+func TestWebhookDelivery_ChecksTheRouteOfTheManifestOnDisk(t *testing.T) {
+	dir := nextProjectWithRoute(t, "app/hooks/stripe/route.ts")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte("FROM scratch\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "antifailure.yaml"), []byte(
+		"version: 1\nname: fixture\nservices:\n  - name: web\n    kind: web\n    path: .\n"+
+			"    port: 3000\n    build:\n      strategy: dockerfile\n      dockerfile: Dockerfile\n"+
+			"egress:\n  default: block\n  rules:\n    - host: api.stripe.com\n      mode: mock\n"+
+			"      webhook_path: /hooks/stripe\n"), 0o600))
+
+	r := checkWebhookDelivery(context.Background(), &Env{WorkDir: dir}, nil)
+
+	require.Equal(t, CheckPass, r.Status, r.Detail)
+	require.Contains(t, r.Detail, "stripe at /hooks/stripe (route found in the code)")
+}

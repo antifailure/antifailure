@@ -25,6 +25,10 @@ type webhookRouting struct {
 	// provider calling the application, and is reported so a captured
 	// outbound rule is not mistaken for a configured inbound one.
 	Outbound bool
+	// RouteState is what the application's code says about Routed: routeFound,
+	// routeMissing or routeUnchecked. It is empty when the route was not asked
+	// about, which is every provider with no webhook_path.
+	RouteState string
 }
 
 // checkWebhookDelivery says, before anything is sent, which providers'
@@ -64,7 +68,9 @@ func checkWebhookDelivery(_ context.Context, env *Env, _ Prober) CheckResult {
 		r.Remediation = "No action needed here; the manifest check above says what to do."
 		return r
 	}
-	return describeWebhookDelivery(webhookRoutingOf(m))
+	routing := webhookRoutingOf(m)
+	webhookRouteStates(env.WorkDir, m, routing)
+	return describeWebhookDelivery(routing)
 }
 
 // webhookRoutingOf reads the manifest for every provider the engine knows.
@@ -104,12 +110,14 @@ func describeWebhookDelivery(routing map[string]webhookRouting) CheckResult {
 	}
 	sort.Strings(names)
 
-	var routed, half, off []string
+	var routed, missing, half, off []string
 	for _, name := range names {
 		entry := routing[name]
 		switch {
+		case entry.Routed != "" && entry.RouteState == routeMissing:
+			missing = append(missing, name+" at "+entry.Routed)
 		case entry.Routed != "":
-			routed = append(routed, name+" at "+entry.Routed)
+			routed = append(routed, routedText(name, entry))
 		case entry.HasSecret:
 			half = append(half, name)
 		case entry.Outbound:
@@ -122,6 +130,11 @@ func describeWebhookDelivery(routing map[string]webhookRouting) CheckResult {
 	var parts []string
 	if len(routed) > 0 {
 		parts = append(parts, "delivered to "+strings.Join(routed, ", "))
+	}
+	for _, m := range missing {
+		r.Status = CheckWarn
+		parts = append(parts, m+", but no route at that path was found in the code, so a "+
+			"delivery would get a 404")
 	}
 	if len(half) > 0 {
 		r.Status = CheckWarn
@@ -146,6 +159,9 @@ func describeWebhookDelivery(routing map[string]webhookRouting) CheckResult {
 	r.Detail = strings.Join(parts, "; ")
 
 	switch {
+	case len(missing) > 0:
+		r.Remediation = "Check webhook_path on the provider's egress rule against the route " +
+			"the application serves."
 	case len(half) > 0:
 		r.Remediation = "Set webhook_path on the provider's egress rule to the route the " +
 			"application receives its events on, so 'af webhook send' and send_webhook_event " +
