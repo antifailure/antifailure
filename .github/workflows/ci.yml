@@ -3597,10 +3597,23 @@ jobs:
             "af ci --report report.md --report-json report.json"
           exit "$status"
 
+  # The product's own run, as a gate on every push to main. The product checks
+  # itself here, and that is the check that says the change works. A pull
+  # request gets the same run from dogfood.yml's own pull_request trigger, so
+  # this call is for pushes only.
+  dogfood:
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/dogfood.yml
+    permissions:
+      contents: read
+      id-token: write
+
   # This one check name is what the publish gate waits on. Every fast-lane job
   # that runs on each push is listed here or reached through a job listed here.
   # mergefields runs only on a pull request, so it is not in this list. A failed,
-  # skipped or cancelled job in the list fails this check.
+  # skipped or cancelled job in the list fails this check. The one exception is
+  # dogfood, which is skipped on a pull request and on the schedule, where its
+  # own run reports instead. On a push it must pass, so a skip there fails.
   blocking-lane:
     name: blocking lane
     runs-on: ubuntu-latest
@@ -3613,14 +3626,16 @@ jobs:
       - credentials
       - authorship
       - action
+      - dogfood
     if: always()
     steps:
       - name: Every blocking job passed
         run: |
-          echo "$NEEDS" | jq -e 'to_entries | all(.value.result == "success")' || {
+          echo "$NEEDS" | jq -e --arg ev "$EVENT" 'to_entries | all(.value.result == "success" or (.key == "dogfood" and .value.result == "skipped" and $ev != "push"))' || {
             echo "One or more blocking jobs failed or were skipped:"
             echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
             exit 1
           }
         env:
           NEEDS: ${{ toJSON(needs) }}
+          EVENT: ${{ github.event_name }}

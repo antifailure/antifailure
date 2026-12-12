@@ -45,10 +45,20 @@ on:
     # for the same runners.
     - cron: '17 4 * * *'
   workflow_dispatch:
+  # ci.yml calls this file on every push to main, so the product's own run is
+  # part of the CI run and one aggregate check can wait on it. A push is not
+  # a trigger here: the push comes in through the call, and the call carries
+  # the caller's event name.
+  workflow_call:
 
+# On main nothing supersedes anything, so every commit gets its own group,
+# the same reasoning ci.yml's group gives. The trailing dogfood keeps this
+# group distinct from the CI workflow's group, because a called workflow that
+# shares its caller's group deadlocks. On a branch a newer push cancels the
+# older run, as it did before.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || 'branch' }}-dogfood
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 # Read, and only read, for everything that runs untrusted code. The two jobs
 # that need more declare it for themselves and nothing else, which is narrower
