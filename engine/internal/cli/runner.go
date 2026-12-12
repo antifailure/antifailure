@@ -146,6 +146,24 @@ func newRunnerInstallCommand(e *Env) *cobra.Command {
 				} else {
 					browser = "chromium"
 					e.Out.Println("  chromium installed")
+
+					// Prove the browser can actually launch.
+					proof := probeBrowser(cmd.Context(), target)
+					switch proof.State {
+					case "failed":
+						e.Out.Printf("  %s chromium was installed but cannot start: %s\n",
+							e.Out.S(StyleWarn, SymbolWarn), proof.Reason)
+						for _, lib := range proof.Missing {
+							e.Out.Printf("    missing: %s\n", lib)
+						}
+						e.Out.Printf("  %s\n", proof.Remedy)
+						return aferrors.Wrap(nil, aferrors.AFAGT004,
+							"detail", "the browser installed but cannot start: "+proof.Reason)
+					case "launched":
+						e.Out.Println("  chromium launches (checked by opening a blank page)")
+					case "unknown":
+						// Say nothing extra, behave as before.
+					}
 				}
 			}
 
@@ -328,9 +346,40 @@ func checkRunner(ctx context.Context, target string) []runnerCheck {
 		})
 	}
 	out = append(out, runnerCheck{label: "runner", symbol: SymbolOK, detail: target, decides: true})
-	out = append(out, dependencyCheck(state))
+	depCheck := dependencyCheck(state)
+	out = append(out, depCheck)
 	out = append(out, nodeCheck(nodeVersion(ctx), state))
 	out = append(out, browserCheck())
+
+	// Prove the browser can actually launch, but only when dependencies are ok.
+	// A missing browser degrades to unverified rather than blocking, so this
+	// check does not decide the verdict.
+	if depCheck.symbol == SymbolOK {
+		proof := probeBrowser(ctx, target)
+		switch proof.State {
+		case "launched":
+			out = append(out, runnerCheck{
+				label:   "browser launch",
+				symbol:  SymbolOK,
+				detail:  "chromium launched headless and opened a blank page",
+				decides: false,
+			})
+		case "failed":
+			missing := ""
+			if len(proof.Missing) > 0 {
+				missing = "; missing: " + strings.Join(proof.Missing, ", ")
+			}
+			out = append(out, runnerCheck{
+				label:   "browser launch",
+				symbol:  SymbolWarn,
+				detail:  proof.Reason + missing,
+				remedy:  proof.Remedy,
+				decides: false,
+			})
+		case "unknown":
+			// Say nothing extra, behave as before.
+		}
+	}
 	return out
 }
 

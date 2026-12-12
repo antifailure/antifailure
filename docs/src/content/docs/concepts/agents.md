@@ -120,6 +120,15 @@ AF-AGT-003 The agent runner produced no readable output: exited with status 1.
 `af runner check` verifies it can start before you need it, and `af doctor`
 includes that check.
 
+Installed is not the same as able to run. `af runner install` finishes by
+launching the browser headless and opening a blank page, and says Ready only
+when that worked. On a fresh Linux host Chromium often installs and then cannot
+start because system libraries are missing; the install then exits non zero,
+names the libraries `ldd` reports as not found, and prints the command that
+installs them for the distribution it finds (`sudo npx playwright install-deps
+chromium` on Debian and Ubuntu). `af runner check` and `af doctor` run the same
+launch.
+
 ## The model
 
 A model reads the page and decides what a person would do next. The key is

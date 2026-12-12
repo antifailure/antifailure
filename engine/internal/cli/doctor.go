@@ -942,13 +942,31 @@ func checkHostShell(_ context.Context, _ *Env, p Prober) CheckResult {
 // runner install`, which fails the same way on a binary built from source
 // (fifth Posthouse proof). A warning and not a failure: only af test and af ci
 // need it, and af up does not.
-func checkAgentRunner(_ context.Context, env *Env, _ Prober) CheckResult {
+func checkAgentRunner(ctx context.Context, env *Env, _ Prober) CheckResult {
 	r := CheckResult{Name: "Agent runner"}
 	choice := runnerpath.Choose(env.WorkDir)
 	if choice.Runner.Exists() {
-		r.Status = CheckPass
-		r.Detail = "af test runs workflows with the runner at " + choice.Runner.Dir
-		r.Remediation = "No action needed."
+		// Prove the browser can actually launch.
+		proof := probeBrowser(ctx, choice.Runner.Dir)
+		switch proof.State {
+		case "launched":
+			r.Status = CheckPass
+			r.Detail = "af test runs workflows with the runner at " + choice.Runner.Dir
+			r.Remediation = "No action needed."
+		case "failed":
+			r.Status = CheckWarn
+			missing := ""
+			if len(proof.Missing) > 0 {
+				missing = "; missing: " + strings.Join(proof.Missing, ", ")
+			}
+			r.Detail = "af test cannot start the browser: " + proof.Reason + missing
+			r.Remediation = proof.Remedy
+		case "unknown":
+			// Unchanged behavior when we cannot prove anything.
+			r.Status = CheckPass
+			r.Detail = "af test runs workflows with the runner at " + choice.Runner.Dir
+			r.Remediation = "No action needed."
+		}
 		return r
 	}
 	r.Status = CheckWarn
