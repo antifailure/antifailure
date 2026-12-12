@@ -4,6 +4,23 @@ description: Starts all database and object storage services needed by engine te
 runs:
   using: composite
   steps:
+    # The fixtures below publish fixed host ports, and every one of them sits
+    # inside Linux's ephemeral range (32768 to 60999), which the kernel also
+    # hands out as the local port of any outgoing connection. The image pulls
+    # and package downloads that run just before a fixture starts are such
+    # connections, so one of them can be holding the very port the next
+    # `docker run -p` binds, and the step fails with "address already in use"
+    # having tested nothing (af-minio on 49000, run 49021824160). Reserving the
+    # ports takes them out of the kernel's automatic choice and leaves an
+    # explicit bind alone. It changes this runner only, for this job.
+    - name: Keep the fixture ports out of the automatic port range
+      shell: bash
+      run: |
+        set -euo pipefail
+        sudo sysctl -w net.ipv4.ip_local_reserved_ports=41000,44443,49000,55432,55433,55434
+        # Proof, not hope: the kernel reports back what it will not hand out.
+        cat /proc/sys/net/ipv4/ip_local_reserved_ports
+
     # The step below starts a Postgres 17, matching `just db` so local and
     # CI agree. The runner ships a 16 client, and pg_dump refuses outright
     # to read a server newer than itself. pgcopy detects that and refuses
