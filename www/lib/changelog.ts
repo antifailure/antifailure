@@ -3,7 +3,9 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 /**
- * The changelog, built from `.changes/` and from nothing else.
+ * The changelog, built from the repository's commits after the cutoff in
+ * `.changes/FROZEN` plus the frozen fragment archive the repository kept in
+ * `.changes/` before commit-based entries began.
  *
  * Those fragments existed for months before anything rendered them. 125 of
  * them, written carefully, specific about what changed and about what is off
@@ -17,7 +19,7 @@ import path from "node:path";
  * date comes from the commit that landed it, which does not exist until after
  * that commit is written, so `just _generated` would have gone red on every
  * pull request that added a fragment and been right to. A gate that fires on
- * correct work is a gate people delete. This reads the real files at build
+ * correct work is a gate people delete. This reads the real history at build
  * time instead, so the page cannot be stale by construction.
  *
  * Everything here runs at build time only, in a Node process, from
@@ -28,7 +30,7 @@ const WWW = process.cwd();
 const REPO = path.join(WWW, "..");
 const DIR = path.join(REPO, ".changes");
 
-/** The four a fragment may open with. tools/changecheck refuses a fifth. */
+/** The four categories a fragment may open with; the only ones this page reads. */
 export type Category = "added" | "fixed" | "changed" | "security";
 const CATEGORIES: Category[] = ["added", "fixed", "changed", "security"];
 
@@ -94,6 +96,11 @@ export type Entry = {
    * nothing downstream can tell it from a real one.
    */
   landed: string | null;
+  /**
+   * The body of a commit entry, rendered as prose under its headline. Fragment
+   * entries carry their body in sections instead and leave this unset.
+   */
+  blocks?: Block[];
 };
 
 /** One category's entries within a release. Empty groups are not built. */
@@ -117,6 +124,8 @@ export type Release = {
    * carries the day it landed, so the chronology is not lost, only demoted.
    */
   groups: Group[];
+  /** The commits in this release, newest first, none of them in an earlier release. */
+  commits: Entry[];
   /** The first and last day anything in this release landed. Null when nothing is dated. */
   span: { from: string; to: string } | null;
   /** How many entries this build could not date. Rendered, never hidden. */
@@ -296,6 +305,48 @@ function parse(body: string): Section[] {
   return sections;
 }
 
+const TRAILER = /^(Signed-off-by|Co-authored-by|Co-Authored-By|Reviewed-by|Changelog-None):/i;
+
+/**
+ * A commit message, split into a headline and body blocks.
+ *
+ * The headline is the subject, rendered as inline spans by the same `spans()`
+ * the fragments use. The body is split into paragraphs on blank lines after
+ * trailer lines are removed; a paragraph whose lines all start with "- "
+ * becomes a bulleted list, anything else a paragraph. Trailer lines
+ * (sign-offs, co-authors, reviews and the Changelog-None opt-out) are dropped
+ * first, so they can never become visible body text.
+ */
+export function parseCommitMessage(subject: string, body: string): {
+  headline: Span[];
+  blocks: Block[];
+} {
+  const headline = spans(subject);
+  const blocks: Block[] = [];
+  if (!body || !body.trim()) return { headline, blocks: [] };
+
+  const lines = body.split("\n").filter((line) => !TRAILER.test(line));
+  let current: string[] = [];
+  const flush = () => {
+    if (current.length === 0) return;
+    if (current.every((line) => line.startsWith("- "))) {
+      blocks.push({ kind: "ul", items: current.map((line) => spans(line.slice(2))) });
+    } else {
+      blocks.push({ kind: "p", spans: spans(current.join(" ")) });
+    }
+    current = [];
+  };
+  for (const line of lines) {
+    if (line.trim() === "") {
+      flush();
+      continue;
+    }
+    current.push(line);
+  }
+  flush();
+  return { headline, blocks };
+}
+
 /* -------------------------------------------------------------------------
  * Dates and releases, from git
  * ---------------------------------------------------------------------- */
@@ -423,6 +474,94 @@ function tags(): Tag[] {
   return out;
 }
 
+/**
+ * The cutoff in `.changes/FROZEN`: the SHA from which commit-based entries
+ * begin, and the day that commit landed on main.
+ *
+ * Returns null when the file is missing or still holds the
+ * CUTOFF_SHA_PLACEHOLDER text: then there is no cutoff, the commit list is
+ * empty, and no git calls are made for commits.
+ */
+export function frozenCutoff(): { sha: string; date: string } | null {
+  let content: string;
+  try {
+    content = readFileSync(path.join(DIR, "FROZEN"), "utf8");
+  } catch {
+    return null;
+  }
+  const sha = content.trim();
+  if (sha === "CUTOFF_SHA_PLACEHOLDER") return null;
+  let date: string;
+  try {
+    date = git(["log", "-1", "--format=%aI", sha]).trim();
+  } catch {
+    unavailable(`the changelog cutoff ${sha} is not in this history`);
+    return null;
+  }
+  return { sha, date };
+}
+
+/**
+ * Every commit reachable from HEAD on first parents after the cutoff, as
+ * changelog entries: one per commit, newest first, each carrying its subject
+ * as the headline and its body as blocks. Commits whose subject starts with
+ * "Merge " and whose body is empty are skipped.
+ */
+function readCommits(sha: string): Entry[] {
+  if (git(["rev-parse", "--is-shallow-repository"]).trim() === "true") {
+    unavailable(
+      "this is a shallow checkout, so commit dates cannot be read and every commit would land under one undated heading",
+    );
+    return [];
+  }
+  let ancestor: boolean;
+  try {
+    git(["merge-base", "--is-ancestor", sha, "HEAD"]);
+    ancestor = true;
+  } catch {
+    ancestor = false;
+  }
+  if (!ancestor) {
+    unavailable(`the changelog cutoff ${sha} is not an ancestor of HEAD`);
+    return [];
+  }
+
+  let out: string;
+  try {
+    out = git([
+      "log",
+      "--first-parent",
+      `--format=%H%x1f%aI%x1f%s%x1f%b%x1e`,
+      `${sha}..HEAD`,
+    ]);
+  } catch {
+    unavailable("git could not be asked");
+    return [];
+  }
+
+  const entries: Entry[] = [];
+  for (const record of out.split("\x1e")) {
+    const line = record.trim();
+    if (!line) continue;
+    const fields = line.split("\x1f");
+    const commitSha = fields[0];
+    const when = fields[1];
+    const subject = fields[2] ?? "";
+    const body = fields[3] ?? "";
+    if (subject.startsWith("Merge ") && !body.trim()) continue;
+    const { headline, blocks } = parseCommitMessage(subject, body);
+    entries.push({
+      slug: `c-${commitSha.slice(0, 8)}`,
+      headline,
+      categories: [],
+      sections: [],
+      landed: when,
+      blocks,
+    });
+  }
+  return entries;
+}
+
 /* -------------------------------------------------------------------------
  * Assembly
  * ---------------------------------------------------------------------- */
@@ -444,7 +583,7 @@ function isPublic(file: string): boolean {
  *
  * Every public fragment opens its first section with a paragraph, so the
  * fallback below has never run. It is here because a fragment opening with a
- * bullet list is valid to `tools/changecheck` and would otherwise render a row
+ * bullet list is a valid fragment and would otherwise render a row
  * with no line on it at all, which is worse than a row headed by its own file
  * name.
  */
@@ -531,8 +670,10 @@ function landedSpan(entries: Entry[]): { from: string; to: string } | null {
  * is in a release when that release's own tree carries the file.
  */
 export function releases(): Release[] {
+  const cutoff = frozenCutoff();
   const dates = landingDates();
   const entries = readEntries(dates);
+  const allCommits = cutoff ? readCommits(cutoff.sha) : [];
 
   const claimed = new Set<string>();
   const out: Release[] = [];
@@ -541,26 +682,42 @@ export function releases(): Release[] {
     const mine = entries.filter(
       (entry) => !claimed.has(entry.slug) && tag.fragments.has(`.changes/${entry.slug}.md`),
     );
-    for (const entry of mine) claimed.add(entry.slug);
+    const commitSlugs = cutoff
+      ? new Set(
+          git(["rev-list", "--first-parent", `${cutoff.sha}..${tag.name}`])
+            .split("\n")
+            .map((sha) => sha.trim())
+            .filter(Boolean)
+            .map((sha) => `c-${sha.slice(0, 8)}`),
+        )
+      : new Set<string>();
+    const commits = allCommits.filter(
+      (commit) => !claimed.has(commit.slug) && commitSlugs.has(commit.slug),
+    );
+    const releaseEntries = [...mine, ...commits];
+    for (const entry of releaseEntries) claimed.add(entry.slug);
     out.push({
       tag: tag.name,
       date: tag.date,
       groups: groupByCategory(mine),
-      span: landedSpan(mine),
-      undated: mine.filter((entry) => !entry.landed).length,
+      commits,
+      span: landedSpan(releaseEntries),
+      undated: releaseEntries.filter((entry) => !entry.landed).length,
       emptyBecause:
-        mine.length > 0 ? null : tag.hasDir ? "every entry was internal" : "predates the convention",
+        releaseEntries.length > 0 ? null : tag.hasDir ? "every entry was internal" : "predates the convention",
     });
   }
   out.reverse();
 
   const unreleased = entries.filter((entry) => !claimed.has(entry.slug));
+  const unreleasedCommits = allCommits.filter((commit) => !claimed.has(commit.slug));
   out.unshift({
     tag: null,
     date: null,
     groups: groupByCategory(unreleased),
-    span: landedSpan(unreleased),
-    undated: unreleased.filter((entry) => !entry.landed).length,
+    commits: unreleasedCommits,
+    span: landedSpan([...unreleased, ...unreleasedCommits]),
+    undated: [...unreleased, ...unreleasedCommits].filter((entry) => !entry.landed).length,
     emptyBecause: null,
   });
   return out;
@@ -568,7 +725,7 @@ export function releases(): Release[] {
 
 /** How many public entries a release carries, for the count beside its name. */
 export function entryCount(release: Release): number {
-  return release.groups.reduce((total, group) => total + group.entries.length, 0);
+  return release.groups.reduce((total, group) => total + group.entries.length, 0) + release.commits.length;
 }
 
 /**
@@ -639,7 +796,19 @@ export function formatSpan(from: string, to: string): string {
 
 /** The most recent day anything landed, for the sitemap's lastmod. */
 export function changelogModified(): Date | null {
-  const all = [...landingDates().values()].sort();
-  const newest = all[all.length - 1];
-  return newest ? new Date(newest) : null;
+  const fragmentDates = [...landingDates().values()].sort();
+  const newestFragment = fragmentDates[fragmentDates.length - 1];
+  const cutoff = frozenCutoff();
+  let newestCommit: string | null = null;
+  if (cutoff) {
+    const commitDates = readCommits(cutoff.sha)
+      .map((entry) => entry.landed)
+      .filter((landed): landed is string => landed !== null)
+      .sort();
+    newestCommit = commitDates[commitDates.length - 1] ?? null;
+  }
+  const newest = [newestFragment, newestCommit]
+    .filter((d): d is string => d !== null)
+    .sort();
+  return newest.length > 0 ? new Date(newest[newest.length - 1]) : null;
 }

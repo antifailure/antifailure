@@ -33229,12 +33229,14 @@ file. The v1.0.0 section carried a commit count that had drifted by 40 percent
 before anybody looked. Either re-count it against the commit you are tagging or
 take it out.
 
-Nothing reads the fragments under ` + "`" + `.changes/` + "`" + `, so they are the raw material and
-not the notes. Gather them into the changelog section by hand:
+The published changelog is generated from commits, so the notes can start from
+the same history. Every commit on the main branch since the cutoff recorded in
+` + "`" + `.changes/FROZEN` + "`" + ` is an entry, and the fragments under ` + "`" + `.changes/` + "`" + ` are the
+frozen archive of everything before it. Gather the subjects since the previous
+tag, then write the section by hand:
 
 ` + "`" + "`" + "`" + `sh
-head -n 1 .changes/*.md | grep -v '^==>' | sort | uniq -c
-cat .changes/*.md
+git log --first-parent --format='%s' <previous-tag>..HEAD
 ` + "`" + "`" + "`" + `
 
 **5. Nothing in the release path has moved since it was last exercised.**

@@ -76,8 +76,8 @@ function sourcesFor(routePath: string): string[] {
     // Controls.tsx as well, because this list is written by hand and a file
     // added to a route after somebody wrote its line here is exactly what it
     // fails to notice. It is a fallback either way: contentLastModified
-    // answers /changelog from the fragments and never reaches this unless git
-    // cannot date them.
+    // answers /changelog from the fragments and the commits after the cutoff,
+    // and never reaches this unless git cannot date them.
     candidates.push(
       "app/changelog/page.tsx",
       "app/changelog/Controls.tsx",
@@ -183,11 +183,11 @@ export function contentLastModified(routePath: string): Date {
   // /blog/what-staging-misses-about-migrations. Before this branch existed
   // these three routes fell through to the build clock, which is the exact
   // thing this module was written to stop, and check:seo caught it.
-  // The changelog's content is the fragments, not the page that renders them,
-  // and the newest fragment is the only thing about it that has changed. Asking
-  // git when app/changelog/page.tsx last moved would stamp the page with the
-  // date of a styling edit and say nothing changed on a day forty entries
-  // landed.
+  // The changelog's content is the fragments and the commits after the cutoff,
+  // not the page that renders them, and the newest of either is the only thing
+  // about it that has changed. Asking git when app/changelog/page.tsx last
+  // moved would stamp the page with the date of a styling edit and say nothing
+  // changed on a day forty entries landed.
   if (routePath === "/changelog") {
     const newest = changelogModified();
     if (newest) return newest;

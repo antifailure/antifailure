@@ -203,8 +203,8 @@ jobs:
       # does, AND ".dockerignore excludes ee from the image build context, so
       # the published control plane image is built from a context that does not
       # contain it", which nothing did. Grepping the tree for the second: the
-      # only readers of that filename are changecheck's changelog classifier and
-      # the engine's own handling of a USER's ignore file. editioncheck does not
+      # only reader of that filename is the engine's own handling of a USER's
+      # ignore file. editioncheck does not
       # look at it, the grep for enterprise imports does not, and the strings
       # check reads the Go binary and never the image. So the boundary held
       # because the line was there and for no other reason, and deleting the

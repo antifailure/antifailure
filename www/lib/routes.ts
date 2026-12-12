@@ -138,7 +138,7 @@ export const ROUTES: readonly Route[] = [
     description:
       "Every change to the engine, the control plane and the site, written when it was made and dated by the commit that landed it.",
     summary:
-      "What has changed and when, newest first, built from the repository's own changelog fragments.",
+      "What has changed and when, newest first, built from the repository's commits and the earlier changelog fragments.",
     section: "company",
     indexable: true,
     priority: 0.6,

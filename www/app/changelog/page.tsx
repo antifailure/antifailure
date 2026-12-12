@@ -12,6 +12,7 @@ import {
   formatDay,
   formatShortDay,
   formatSpan,
+  frozenCutoff,
   groupAnchor,
   releases,
 } from "@/lib/changelog";
@@ -110,6 +111,7 @@ export default function ChangelogPage() {
  * answers a question asked after reading rather than before it.
  */
 function Provenance() {
+  const cutoff = frozenCutoff();
   return (
     <section className="mt-20 border-t border-black/12 pt-8 max-md:mt-14 max-md:pt-6">
       <h2 className="font-mono text-[11px] font-medium uppercase tracking-[0.14em] text-gray-new-20">
@@ -121,10 +123,15 @@ function Provenance() {
           brought it there. Nothing on this page is typed by hand or backfilled.
         </p>
         <p className="mt-4">
-          Changes with nothing a user of Antifailure could observe are recorded in the repository
-          and left off this page: a lockfile drift, a test that was measuring nothing, a build
-          artifact that needed ignoring. Every change to anything you can see is here, and CI
-          refuses one that arrives without an entry.
+          {cutoff === null ? (
+            "Every entry here comes from the changelog fragments the repository kept before commit-based entries began."
+          ) : (
+            <>
+              Entries from before the cutoff date ({formatDay(cutoff.date.slice(0, 10))}) come from
+              the changelog fragments the repository kept before commit-based entries began;
+              everything after it is a commit, newest first.
+            </>
+          )}
         </p>
       </div>
     </section>
@@ -215,9 +222,43 @@ function ReleaseSection({ release }: { release: Release }) {
         </nav>
       ) : null}
 
+      {release.commits.length > 0 && (
+        <CommitGroup key="commits" release={release} commits={release.commits} />
+      )}
       {release.groups.map((group) => (
         <CategoryGroup key={group.category} release={release} group={group} />
       ))}
+    </section>
+  );
+}
+
+function CommitGroup({ release, commits }: { release: Release; commits: Entry[] }) {
+  const anchor = `${(release.tag ?? "unreleased").replace(/[^a-zA-Z0-9]+/g, "-")}-commits`;
+
+  return (
+    <section data-group className="mt-16 max-md:mt-12">
+      <div className="grid grid-cols-[180px_minmax(0,1fr)] gap-x-16 border-t border-black/12 pt-8 max-xl:grid-cols-[150px_minmax(0,1fr)] max-xl:gap-x-10 max-lg:grid-cols-1 max-lg:gap-x-0 max-md:pt-6">
+        <div className="self-start lg:sticky lg:top-24">
+          <h3
+            id={anchor}
+            className="scroll-mt-24 text-[20px] leading-snug tracking-extra-tight text-black capitalize max-xl:scroll-mt-20 max-lg:text-[18px]"
+          >
+            Changes
+          </h3>
+          <p className="mt-2 font-mono text-[11px] uppercase tracking-[0.12em] text-gray-new-40">
+            <span data-group-count>{commits.length}</span> entries
+          </p>
+          <p className="mt-3 max-w-[280px] text-[14px] leading-6 tracking-extra-tight text-gray-new-40 max-lg:hidden">
+            Every commit that lands on the main branch, newest first.
+          </p>
+        </div>
+
+        <div className="min-w-0 max-w-[1040px] max-lg:mt-6">
+          {commits.map((entry) => (
+            <EntryRow key={entry.slug} entry={entry} />
+          ))}
+        </div>
+      </div>
     </section>
   );
 }
@@ -373,6 +414,9 @@ function EntryRow({ entry }: { entry: Entry }) {
                 <Prose key={blockIndex} block={block} first={blockIndex === 0} />
               ))}
             </div>
+          ))}
+          {entry.blocks?.map((block, blockIndex) => (
+            <Prose key={blockIndex} block={block} first={false} />
           ))}
 
           <p className="mt-6">
