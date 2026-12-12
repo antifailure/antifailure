@@ -6,6 +6,10 @@ on:
   push:
     branches: [main]
   pull_request:
+    # ready_for_review is not one of GitHub's default types. Without it, marking
+    # a draft ready starts no run on the same sha, and the failing verdict a
+    # draft gets from the blocking lane would stand until somebody pushed.
+    types: [opened, synchronize, reopened, ready_for_review]
 
 # A second push cancels the first run on a BRANCH, because the answer about the
 # older commit stopped mattering the moment the newer one arrived. On main
@@ -110,10 +114,14 @@ jobs:
 
       - uses: ./.github/actions/engine-services
 
-      # Go build cache: the key moves once a day so the cache is rewritten at
-      # most once a day per job, branches only read main's cache, and the go
-      # build cache is content addressed so an older cache is always safe to
-      # restore.
+      # Go build cache. The key carries the commit, so every green run on main
+      # saves the build and test cache it finished with, and a branch or the
+      # next push restores the newest one through restore-keys. Go's test cache
+      # lives inside it and is keyed on each package's inputs, which is what lets
+      # an unchanged package skip its tests. The cost is one cache entry per
+      # shard per push. GitHub evicts the oldest entries when the repository
+      # passes its 10 GB limit, and restore-keys tolerates that because any
+      # recent entry works.
       - id: day
         shell: bash
         run: echo "day=$(date -u +%F)" >> $GITHUB_OUTPUT
@@ -123,7 +131,7 @@ jobs:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: gocache-engine-test-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('engine/go.sum', 'tools/go.sum', 'go.work.sum') }}-${{ steps.day.outputs.day }}
+          key: gocache-engine-test-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('engine/go.sum', 'tools/go.sum', 'go.work.sum') }}-${{ github.sha }}
           restore-keys: |
             gocache-engine-test-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('engine/go.sum', 'tools/go.sum', 'go.work.sum') }}-
             gocache-engine-test-${{ matrix.shard }}-${{ runner.os }}-
@@ -302,14 +310,14 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
-      # Save Go build cache at the end of the job (only on main, only on cache miss)
+      # Save Go build cache at the end of the job (only on main, after a green run)
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: github.ref == 'refs/heads/main' && steps.gocache.outputs.cache-hit != 'true' && success()
+        if: github.ref == 'refs/heads/main' && success()
         with:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: gocache-engine-test-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('engine/go.sum', 'tools/go.sum', 'go.work.sum') }}-${{ steps.day.outputs.day }}
+          key: gocache-engine-test-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('engine/go.sum', 'tools/go.sum', 'go.work.sum') }}-${{ github.sha }}
 
   # Four static stages share this job, one checkout and one Go cache between
   # them. Each step keeps the name it had, so a failure still says which stage
@@ -3158,12 +3166,12 @@ jobs:
       - edition-boundary
       - enterprise
       - documents
-    # A draft pull request is not asked for a verdict: the control plane starts
-    # no check for a draft, so the product's own run skips it, and a lane that
-    # ran anyway would be red on every draft for a reason nobody can act on. A
-    # draft cannot be merged, so skipping the lane here lets nothing through.
-    # Every other event runs the lane and every needed job must be a success.
-    if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    # Never skipped, because a skipped required check counts as passing. A
+    # draft pull request gets a failing verdict instead: the control plane
+    # starts no check for a draft, so the product's own run is skipped and this
+    # lane reports it. Leaving draft starts a full run on the same sha (see the
+    # pull_request types above), and that run is the verdict that counts.
+    if: always()
     steps:
       - name: Every blocking job passed
         run: |
