@@ -21,6 +21,9 @@ func TestCredentialName_Hardened(t *testing.T) {
 		// connection strings: suffix plus a database word or token
 		"PRODUCTION_DATABASE_URL", "SUPABASE_DB_URL", "APP_PG_URL", "DIRECT_URL",
 		"DATABASE_URL", "MYAPP_DB_DSN", "REDIS_URI", "MONGO_URL", "POSTGRES_URL",
+		// engine names: the database word is a substring, not a whole token
+		"MYSQL_URL", "MYSQL_DSN", "MARIADB_URL", "MSSQL_URL", "POSTGRESQL_URI",
+		"COCKROACH_URL", "CLICKHOUSE_URL",
 	} {
 		require.True(t, CredentialName(name), "%s is a credential", name)
 	}
@@ -60,4 +63,25 @@ func TestAllowedEnv_RefusesCredentials(t *testing.T) {
 	got := AllowedEnv(parent, nil, nil)
 	require.Equal(t, []string{"PATH=/bin", "NODE_ENV=dev"}, got,
 		"no credential may pass through AllowedEnv")
+}
+
+// TestCredentialName_NotAConnectionString keeps ordinary URL and DSN names
+// passing, so the database words do not swallow them.
+func TestCredentialName_NotAConnectionString(t *testing.T) {
+	for _, name := range []string{"API_URL", "REDIRECT_URL", "FEEDBACK_URL", "SENTRY_DSN"} {
+		require.False(t, CredentialName(name), "%s is not a credential", name)
+	}
+}
+
+// TestAllowedEnv_RefusesDeclaredCredential covers the declared path. A check
+// that names a credential gets nothing for it, even when the parent holds it,
+// and a declared ordinary name still arrives with its value.
+func TestAllowedEnv_RefusesDeclaredCredential(t *testing.T) {
+	parent := []string{
+		"DATABASE_URL=postgres://localhost:5432/db",
+		"FOO_BAR_BAZ=baz-value",
+	}
+	got := AllowedEnv(parent, []string{"DATABASE_URL", "FOO_BAR_BAZ"}, nil)
+	require.Equal(t, []string{"FOO_BAR_BAZ=baz-value"}, got,
+		"a declared credential must not pass, and a declared ordinary name must")
 }

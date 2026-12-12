@@ -139,3 +139,82 @@ func TestBlob_EmptyInput(t *testing.T) {
 	t.Parallel()
 	require.Equal(t, "", redact.New().Blob(""))
 }
+
+// A key name on one line and its value on the next is one credential. Each
+// line alone is harmless, so a line by line pass leaves the value in place,
+// while the rule over the whole text matches it, because the assignment rule
+// allows whitespace, newlines included, between the colon and the value.
+func TestBlob_KeyAndValueOnAdjacentLines(t *testing.T) {
+	t.Parallel()
+	r := redact.New()
+	key := "deploy_api_secret:"
+	value := "Zk9x2Lmq7Rv4Tp8Wn3Yb"
+	input := key + "\n" + value + "\n"
+
+	require.NotContains(t, r.String(input), value, "String over both lines redacts the value")
+	require.Equal(t, value, r.String(value), "the value line alone is not a credential")
+
+	got := r.Blob(input)
+	require.NotContains(t, got, value, "Blob must match the rule across the newline")
+	require.Equal(t, key+"\n"+redact.Marker+"\n", got)
+}
+
+// A PEM private key is a block that spans many lines. Its body must go too,
+// not only the BEGIN and END lines.
+func TestBlob_PEMPrivateKeyBlockSpansLines(t *testing.T) {
+	t.Parallel()
+	r := redact.New()
+	pem := "-----BEGIN RSA PRIVATE KEY-----\n" +
+		"MIIEpAIBAAKCAQEAu1SU1LfVLPHCozMxH2Mo4lgOEePzNm0tRgeLezV6ffAt0gun\n" +
+		"Vbc1dq8K3tlQhWe8ZoTm8p1x3nQ9\n" +
+		"-----END RSA PRIVATE KEY-----\n"
+
+	got := r.Blob(pem)
+	require.Equal(t, redact.Marker+"\n", got)
+	require.NotContains(t, got, "MIIEpAIB", "the key body must not survive")
+	require.NotContains(t, got, "BEGIN", "the header must not survive")
+}
+
+// A registered secret that straddles byte 1<<20 of the whole text, on a short
+// line, is removed by the exact pass, which runs over the whole text.
+func TestBlob_RegisteredSecretStraddlingTheOffsetOfTheWholeText(t *testing.T) {
+	t.Parallel()
+	r := redact.New()
+	secret := fortyCharSecret()
+	require.True(t, r.Register(secret))
+
+	// The newline sits just before the secret, so the secret is its own line,
+	// short enough to be scanned, and its middle is exactly at 1<<20.
+	input := strings.Repeat("a", (1<<20)-21) + "\n" + secret + "\ntail\n"
+	require.Equal(t, 1<<20, strings.Index(input, secret)+20)
+
+	got := r.Blob(input)
+	require.NotContains(t, got, secret)
+	require.NotContains(t, got, secret[:8], "the fragment before the cut must not survive")
+	require.NotContains(t, got, secret[len(secret)-8:], "the fragment after the cut must not survive")
+	require.True(t, strings.HasSuffix(got, "\ntail\n"))
+}
+
+// An ordinary file of short lines, three mebibytes in all, is processed in one
+// pass. A token written near its end is removed, and the lines before it are
+// kept as they were, which shows the file was scanned and not withheld.
+func TestBlob_LongOrdinaryFileWithSecretLate(t *testing.T) {
+	t.Parallel()
+	r := redact.New()
+	token := "ghp_abcdefghijklmnopqrstuvwxyz0123456789"
+
+	var b strings.Builder
+	for i := 0; b.Len() < 3<<20; i++ {
+		fmt.Fprintf(&b, "step %d: copied the ordinary file\n", i)
+	}
+	b.WriteString("export GH=" + token + "\n")
+	b.WriteString("done\n")
+	input := b.String()
+	require.Greater(t, len(input), 3<<20)
+
+	got := r.Blob(input)
+	require.NotContains(t, got, token, "the late secret must be removed")
+	require.Contains(t, got, "step 0: copied the ordinary file\n", "early lines are scanned, not withheld")
+	require.NotContains(t, got, "withheld", "no line here is past the 1 MiB window")
+	require.True(t, strings.HasSuffix(got, "export GH="+redact.Marker+"\ndone\n"))
+}

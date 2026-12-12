@@ -345,6 +345,15 @@ func (r *Redactor) String(s string) string {
 		}
 	}
 
+	return r.applyRules(s)
+}
+
+// applyRules runs the pattern rules over the whole of s, with no length limit.
+// String calls it after its own truncation and exact pass, and Blob calls it
+// over text of any size. It never splits s into lines, so a rule whose match
+// spans a newline, such as a key name on one line and its value on the next,
+// or a PEM block, is matched as it is written.
+func (r *Redactor) applyRules(s string) string {
 	for _, i := range r.alwaysRun {
 		s = applyRule(r.rules[i], s)
 	}
@@ -354,7 +363,7 @@ func (r *Redactor) String(s string) string {
 	// One pass finds every rule whose prefilter literal is present. A line that
 	// looks nothing like a credential runs zero regexps.
 	//
-	// The pass repeats while the line keeps changing, because a replacement
+	// The pass repeats while the text keeps changing, because a replacement
 	// can expose a credential that a previous rule's window straddled. It
 	// converges because the marker matches no rule, and maxPasses is a hard
 	// stop so that no pattern set, including one a user adds, can turn a log

@@ -62,7 +62,7 @@ const credentialSuffixes = [
 const connectionStringSuffixes = ['_URL', '_URI', '_DSN'];
 
 /** connectionStringWords name a database inside a connection string name. */
-const connectionStringWords = ['DATABASE', 'POSTGRES', 'REDIS', 'MONGO'];
+const connectionStringWords = ['DATABASE', 'POSTGRES', 'REDIS', 'MONGO', 'MYSQL', 'MSSQL', 'MARIADB', 'COCKROACH', 'CLICKHOUSE', 'ELASTIC'];
 
 /** connectionStringTokens are whole underscore-separated tokens that name a
  *  database or a direct connection. */

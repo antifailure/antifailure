@@ -64,7 +64,12 @@ var credentialSuffixes = []string{
 var connectionStringSuffixes = []string{"_URL", "_URI", "_DSN"}
 
 // connectionStringWords name a database inside a connection string name.
-var connectionStringWords = []string{"DATABASE", "POSTGRES", "REDIS", "MONGO"}
+// They match as substrings, so POSTGRESQL is caught by POSTGRES, and MYSQL,
+// MSSQL, MARIADB, COCKROACH, CLICKHOUSE and ELASTIC name their own databases.
+// A bare SQL is not listed: it would refuse SQLITE, a local file that the
+// runner's tests expect to pass. Keep this list equal to connectionStringWords
+// in the runner.
+var connectionStringWords = []string{"DATABASE", "POSTGRES", "REDIS", "MONGO", "MYSQL", "MSSQL", "MARIADB", "COCKROACH", "CLICKHOUSE", "ELASTIC"}
 
 // connectionStringTokens are whole underscore-separated tokens that name a
 // database or a direct connection.
@@ -155,6 +160,12 @@ func AllowedEnv(parent, declared, injected []string) []string {
 	}
 	out = append(out, injected...)
 	for _, name := range declared {
+		// A declared name is refused when it is a credential, even though the
+		// parent holds it. The inherited path above already refuses credentials;
+		// this keeps a check from being handed one by name.
+		if CredentialName(name) {
+			continue
+		}
 		if value, ok := values[name]; ok {
 			out = append(out, name+"="+value)
 		}
