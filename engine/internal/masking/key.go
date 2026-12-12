@@ -29,6 +29,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"sync"
 
 	"golang.org/x/crypto/hkdf"
 
@@ -50,6 +51,10 @@ type Key struct {
 	// masking run derives the same column's key once per chunk over millions
 	// of rows.
 	cache map[string][]byte
+	// mu guards cache: a key is shared by every transform call, and the tests
+	// and any caller that masks tables from more than one goroutine reach Sub
+	// at the same time.
+	mu sync.RWMutex
 }
 
 // NewKey returns a Key from the project secret.
@@ -113,7 +118,10 @@ func (c Column) String() string {
 // Sub returns the subkey for a column, deriving it if needed.
 func (k *Key) Sub(c Column) []byte {
 	id := c.String()
-	if v, ok := k.cache[id]; ok {
+	k.mu.RLock()
+	v, ok := k.cache[id]
+	k.mu.RUnlock()
+	if ok {
 		return v
 	}
 	out := make([]byte, KeyLen)
@@ -124,7 +132,15 @@ func (k *Key) Sub(c Column) []byte {
 		// be a corrupted runtime rather than a condition to handle.
 		panic("masking: HKDF failed, which cannot happen for a 32 byte output: " + err.Error())
 	}
-	k.cache[id] = out
+	k.mu.Lock()
+	// Two callers can derive the same subkey at once; the value is identical, so
+	// whichever stores first wins and both return equal bytes.
+	if v, ok := k.cache[id]; ok {
+		out = v
+	} else {
+		k.cache[id] = out
+	}
+	k.mu.Unlock()
 	return out
 }
 
