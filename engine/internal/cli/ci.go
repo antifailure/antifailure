@@ -746,6 +746,7 @@ func reportInvariants(in []env.InvariantResult) []report.Invariant {
 		out = append(out, report.Invariant{
 			Name: i.Name, Description: i.Description, Held: i.Held,
 			Columns: i.Columns, Rows: i.Rows, More: i.More, Error: i.Error,
+			Attempts: i.Attempts, Waited: i.Waited(), TimedOut: i.TimedOut,
 		})
 	}
 	return out

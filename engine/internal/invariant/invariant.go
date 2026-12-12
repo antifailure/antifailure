@@ -107,11 +107,21 @@ type Result struct {
 	Rows [][]string
 	// More is true when the statement returned more rows than were kept.
 	More bool
-	// Duration is how long the statement took.
+	// Duration is how long the statement took. For a polled invariant it is the
+	// last evaluation's time, because that is the evidence the rows came from.
 	Duration time.Duration
 	// Err is why this invariant produced no verdict. AF-AGT-010 for a timeout,
 	// AF-AGT-011 for a write attempt, and the underlying error otherwise.
 	Err error
+	// Attempts is how many times the statement was evaluated. Zero means the
+	// invariant was not polled, which is every invariant without a timeout.
+	Attempts int
+	// Waited is the time from the first evaluation to the verdict. Zero when
+	// the invariant was not polled.
+	Waited time.Duration
+	// TimedOut is true when polling ended because the timeout passed while the
+	// invariant still returned rows. Such a result is also Violated.
+	TimedOut bool
 }
 
 // Ran reports whether this invariant produced a verdict either way.
@@ -192,7 +202,7 @@ func Run(ctx context.Context, conn Conn, invs []schema.Invariant, o Options) Sum
 			})
 			continue
 		}
-		out.Results = append(out.Results, one(ctx, conn, inv, o))
+		out.Results = append(out.Results, check(ctx, conn, inv, o))
 	}
 	return out
 }

@@ -193,6 +193,31 @@ type Invariant struct {
 	Rows        [][]string
 	More        bool
 	Error       string
+	// Attempts is how many checks a polled invariant needed. Zero or one means
+	// a single check, which is every invariant without a timeout.
+	Attempts int
+	// Waited is the time from the first check to the verdict, for a polled
+	// invariant.
+	Waited time.Duration
+	// TimedOut is true when a polled invariant still returned rows at the
+	// timeout.
+	TimedOut bool
+}
+
+// Polled reports whether this invariant needed more than one check. Only then
+// does the report say so, so a run whose invariants were all checked once reads
+// exactly as it always did.
+func (i Invariant) Polled() bool { return i.Attempts > 1 }
+
+// FormatWait renders a polling duration for a person to read. Milliseconds
+// under a second, and tenths of a second above it, so a check that took 2.43
+// seconds reads "2.4s" and a timeout of 30 seconds reads "30s", not a
+// nanosecond count.
+func FormatWait(d time.Duration) string {
+	if d < time.Second {
+		return d.Round(time.Millisecond).String()
+	}
+	return d.Round(100 * time.Millisecond).String()
 }
 
 // Violated reports whether this invariant was shown to be broken.
@@ -571,21 +596,55 @@ func (r Run) invariantSection() string {
 	if violated == 0 && blocked == 0 {
 		fmt.Fprintf(&b, "Invariants: %s held.\n\n",
 			plural(len(r.Invariants), "invariant", "invariants"))
+		b.WriteString(polledHeldSentences(r.Invariants))
 		return b.String()
 	}
 
 	for _, i := range r.Invariants {
 		switch {
 		case i.Error != "":
-			fmt.Fprintf(&b, "Invariant `%s` could not be checked: %s Nothing here counts against the change.\n\n",
-				i.Name, oneLine(i.Error))
+			fmt.Fprintf(&b, "Invariant `%s` could not be checked%s: %s Nothing here counts against the change.\n\n",
+				i.Name, checksNote(i), oneLine(i.Error))
 		case i.Violated():
-			fmt.Fprintf(&b, "**Invariant `%s` does not hold.**", i.Name)
+			if i.TimedOut {
+				// Says how long it was asked for and how often, so a reader can
+				// tell a check that was given a fair chance from one that was
+				// read once and found wrong.
+				fmt.Fprintf(&b, "**Invariant `%s` does not hold after %s (%d checks).**",
+					i.Name, FormatWait(i.Waited), i.Attempts)
+			} else {
+				fmt.Fprintf(&b, "**Invariant `%s` does not hold.**", i.Name)
+			}
 			if i.Description != "" {
 				fmt.Fprintf(&b, " %s", i.Description)
 			}
 			b.WriteString("\n\n")
 			b.WriteString(evidenceTable(i))
+		}
+	}
+	b.WriteString(polledHeldSentences(r.Invariants))
+	return b.String()
+}
+
+// checksNote names how many checks an invariant that could not be run had
+// made, when it had made more than one. Empty otherwise, so the line for an
+// invariant checked once is unchanged.
+func checksNote(i Invariant) string {
+	if i.Polled() {
+		return fmt.Sprintf(" (after %d checks)", i.Attempts)
+	}
+	return ""
+}
+
+// polledHeldSentences says, for each invariant that held only after waiting,
+// that it did and how long it took. An invariant that held on its first check
+// is not mentioned, because there was nothing to wait for.
+func polledHeldSentences(in []Invariant) string {
+	var b strings.Builder
+	for _, i := range in {
+		if i.Error == "" && i.Held && i.Polled() {
+			fmt.Fprintf(&b, "Invariant `%s` held after %d checks in %s.\n\n",
+				i.Name, i.Attempts, FormatWait(i.Waited))
 		}
 	}
 	return b.String()

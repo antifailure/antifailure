@@ -1034,10 +1034,43 @@ type Budget struct {
 }
 
 // Invariant is a read only statement that must return no rows.
+//
+// Without Timeout the statement is asked once, after every workflow has run,
+// which is the right question for data a workflow writes synchronously. A
+// background worker that claims a job after the workflow returns is different:
+// the rows are right a moment later and wrong a moment earlier, and one check
+// at the end would report a correct system as broken. Timeout turns the
+// invariant eventual.
+//
+// Wait and Timeout are Go duration strings, with d for days as the manifest
+// spells them elsewhere. Absent Timeout keeps the original behavior exactly:
+// one evaluation, no pause, and no polling fields in any output. With Timeout
+// set the statement is evaluated, and if it still returns rows it is evaluated
+// again after Wait (default 1s) until it returns none or Timeout has passed
+// since the first evaluation. The last evaluation is always made at the
+// Timeout boundary, so a result that appears in time is seen, and a result
+// that never appears is reported with the rows of that last evaluation.
+//
+// A SQL error on a poll is a failure of the invariant and polling stops at
+// once. The exception is a connection class error (a broken or refused
+// connection, or a SQLSTATE beginning 08, 57P01 or 57P03), which is retried
+// until the timeout, so a database restarting mid-wait does not make a true
+// invariant look broken. A statement timeout and a write attempt are never
+// retried.
+//
+// The statement must be a pure read of data that something else will change.
+// It is evaluated repeatedly, so a statement that has side effects, or that
+// reads a value which never changes, would make the wait meaningless or
+// misleading.
 type Invariant struct {
 	Name        string `json:"name" yaml:"name"`
 	SQL         string `json:"sql" yaml:"sql"`
 	Description string `json:"description,omitempty" yaml:"description,omitempty"`
+	// Wait is the pause between evaluations when Timeout is set. Default 1s.
+	Wait string `json:"wait,omitempty" yaml:"wait,omitempty"`
+	// Timeout is how long, from the first evaluation, the invariant may take
+	// to hold. Setting it makes the invariant eventual; see the type comment.
+	Timeout string `json:"timeout,omitempty" yaml:"timeout,omitempty"`
 }
 
 // Insights configures the Postgres native checks.

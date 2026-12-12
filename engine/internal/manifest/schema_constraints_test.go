@@ -691,6 +691,8 @@ const defaultTuning = `{
         "egress.rules[].mode": "sandbox",
         "explore.goals[].name": "explore-goal",
         "invariants[].sql": "SELECT id FROM orders WHERE id IS NULL",
+        "invariants[].timeout": "30s",
+        "invariants[].wait": "500ms",
         "load.source": "otel",
         "load.sql.source": "statement_statistics",
         "load.traffic.max_age": "336h",
@@ -762,6 +764,8 @@ const defaultTuning = `{
         "egress.rules[].mode": "mock",
         "explore.goals[].name": "explore-goal",
         "invariants[].sql": "SELECT id FROM orders WHERE id IS NULL",
+        "invariants[].timeout": "30s",
+        "invariants[].wait": "500ms",
         "load.source": "otel",
         "load.sql.source": "declared",
         "load.sql.script": "db/workload.yaml",
@@ -825,6 +829,8 @@ const defaultTuning = `{
         "egress.rules[].mode": "sandbox",
         "explore.goals[].name": "explore-goal",
         "invariants[].sql": "SELECT id FROM orders WHERE id IS NULL",
+        "invariants[].timeout": "30s",
+        "invariants[].wait": "500ms",
         "load.source": "otel",
         "load.sql.source": "statement_statistics",
         "load.traffic.max_age": "336h",
@@ -899,6 +905,8 @@ const defaultTuning = `{
         "load.traffic.max_age": "336h",
         "explore.goals[].name": "explore-goal",
         "invariants[].sql": "SELECT id FROM orders WHERE id IS NULL",
+        "invariants[].timeout": "30s",
+        "invariants[].wait": "500ms",
         "load.source": "otel",
         "load.sql.source": "statement_statistics",
         "load.unsafe_routes": [
@@ -1632,7 +1640,11 @@ func TestSchemaConstraintReport(t *testing.T) {
 // or its typed input, and either collision is a manifest the cross field rules
 // refuse, which would make every cell under it measure nothing. Read from this
 // gate's own failure message on this tree, not added to 906.
-const wantConstraints = 915
+// 919 is 915 plus the four constraints the eventual invariant fields add, a
+// type and a maxLength on each of invariants[].wait and invariants[].timeout.
+// Their values are pinned in every base as overrides, so the duration rules
+// the validator applies are the ones the gate measures against.
+const wantConstraints = 919
 
 // wantExceptions is how many constraints schemabounds.go deliberately does not
 // enforce. Every one is a published row that is wrong rather than a gap, and

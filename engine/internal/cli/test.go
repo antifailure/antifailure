@@ -188,13 +188,24 @@ func printInvariants(e *Env, report *env.TestReport) {
 	for _, inv := range report.Invariants {
 		switch {
 		case inv.Error != "":
-			e.Out.Status(e.Out.S(StyleAccent, SymbolSkip), inv.Name, "could not be checked")
+			text := "could not be checked"
+			if inv.Attempts > 1 {
+				text = fmt.Sprintf("could not be checked (after %d checks)", inv.Attempts)
+			}
+			e.Out.Status(e.Out.S(StyleAccent, SymbolSkip), inv.Name, text)
 			e.Out.Printf("      %s\n", e.Out.Wrap(inv.Error, 6))
+		case inv.Held && inv.Attempts > 1:
+			e.Out.Status(e.Out.S(StyleGood, SymbolOK), inv.Name,
+				fmt.Sprintf("held after %d checks in %s", inv.Attempts, inv.WaitedText()))
 		case inv.Held:
 			e.Out.Status(e.Out.S(StyleGood, SymbolOK), inv.Name,
 				fmt.Sprintf("held in %s", (time.Duration(inv.DurationMs)*time.Millisecond).Round(time.Millisecond)))
 		default:
-			e.Out.Status(e.Out.S(StyleBad, SymbolFail), inv.Name, "does not hold")
+			text := "does not hold"
+			if inv.TimedOut {
+				text = fmt.Sprintf("does not hold after %s (%d checks)", inv.WaitedText(), inv.Attempts)
+			}
+			e.Out.Status(e.Out.S(StyleBad, SymbolFail), inv.Name, text)
 			if inv.Description != "" {
 				e.Out.Printf("      %s\n", e.Out.Wrap(inv.Description, 6))
 			}
