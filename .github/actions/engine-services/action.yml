@@ -20,6 +20,9 @@ runs:
         sudo sysctl -w net.ipv4.ip_local_reserved_ports=41000,44443,49000,55432,55433,55434
         # Proof, not hope: the kernel reports back what it will not hand out.
         cat /proc/sys/net/ipv4/ip_local_reserved_ports
+        # Name whoever already holds one of them, so a collision that predates
+        # this step is reported as that and not as a bare docker error later.
+        ss -tanpH 2>/dev/null | awk '$4 ~ /:(41000|44443|49000|55432|55433|55434)$/' || true
 
     # The step below starts a Postgres 17, matching `just db` so local and
     # CI agree. The runner ships a 16 client, and pg_dump refuses outright

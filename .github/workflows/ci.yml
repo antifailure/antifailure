@@ -90,6 +90,15 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4, 5]
     steps:
+      # FIRST, BEFORE THE CHECKOUT, because the checkout, the cache restores and
+      # every image pull are outgoing connections and any of them can be given a
+      # fixture port as its local port. The same reservation is repeated in the
+      # engine-services action and only reports there; here it does the work.
+      # Run 49026137920, engine tests 2/5: reserved by the action, still "address
+      # already in use" on 55432, because the holder was opened before it ran.
+      - name: Keep the fixture ports out of the automatic port range
+        shell: bash
+        run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=41000,44443,49000,55432,55433,55434
       # Full history, for the same reason the secrets job takes it. `just
       # test-tools` below runs claimcheck's own tests, and two of them resolve
       # the control plane image tag the self-hosting pages pin back to the
@@ -841,6 +850,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
+      # FIRST, BEFORE THE CHECKOUT, because the checkout, the cache restores and
+      # every image pull are outgoing connections and any of them can be given a
+      # fixture port as its local port. The same reservation is repeated in the
+      # engine-services action and only reports there; here it does the work.
+      # Run 49026137920, engine tests 2/5: reserved by the action, still "address
+      # already in use" on 55432, because the holder was opened before it ran.
+      - name: Keep the fixture ports out of the automatic port range
+        shell: bash
+        run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=41000,44443,49000,55432,55433,55434
       # Full history, for the same reason the secrets job takes it. `just
       # test-tools` below runs claimcheck's own tests, and two of them resolve
       # the control plane image tag the self-hosting pages pin back to the
