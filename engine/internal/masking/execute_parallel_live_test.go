@@ -21,33 +21,52 @@ import (
 
 // parallelDDL is a Supabase shaped fixture with several independent tables, a
 // cascade pair, a deferred group, a child with an unrewritten key to a hub, a
-// table with a user UPDATE trigger, and evTables tables of rows each.
+// table with a user UPDATE trigger, and evTables tables of rows each. The seven
+// fixed tables are at full size; the measure test uses it as it is.
 func parallelDDL(evTables, rows int) string {
+	return parallelDDLScaled(evTables, rows, 1)
+}
+
+// parallelDDLSmall is parallelDDL with the seven fixed tables at a tenth of their
+// size, so a row-for-row run costs a fraction of a second. Same tables, same keys,
+// same units.
+func parallelDDLSmall(evTables, rows int) string {
+	return parallelDDLScaled(evTables, rows, 10)
+}
+
+// parallelFixedRows is the row total of the seven fixed tables that
+// parallelDDLScaled builds with the same divisor.
+func parallelFixedRows(div int) int {
+	return 2000/div + 4000/div + 2000/div + 4000/div + 50/div + 2000/div + 500/div
+}
+
+// parallelDDLScaled builds the fixture with the fixed tables divided by div.
+func parallelDDLScaled(evTables, rows, div int) string {
 	var b strings.Builder
-	b.WriteString(`
+	fmt.Fprintf(&b, `
 CREATE TABLE profiles (id integer PRIMARY KEY, ref uuid UNIQUE NOT NULL, display text);
 CREATE TABLE profile_notes (id integer PRIMARY KEY,
   profile_ref uuid NOT NULL REFERENCES profiles(ref) ON UPDATE CASCADE, body text);
-INSERT INTO profiles SELECT g, md5('profile-' || g)::uuid, 'Profile ' || g FROM generate_series(1, 2000) g;
-INSERT INTO profile_notes SELECT g, md5('profile-' || ((g - 1) % 2000 + 1))::uuid, 'note ' || g FROM generate_series(1, 4000) g;
+INSERT INTO profiles SELECT g, md5('profile-' || g)::uuid, 'Profile ' || g FROM generate_series(1, %[1]d) g;
+INSERT INTO profile_notes SELECT g, md5('profile-' || ((g - 1) %% %[1]d + 1))::uuid, 'note ' || g FROM generate_series(1, %[2]d) g;
 
 CREATE TABLE ledger_accounts (id integer PRIMARY KEY, ref uuid UNIQUE NOT NULL);
 CREATE TABLE ledger_entries (id integer PRIMARY KEY,
   account_ref uuid REFERENCES ledger_accounts(ref), amount text);
-INSERT INTO ledger_accounts SELECT g, md5('account-' || g)::uuid FROM generate_series(1, 2000) g;
-INSERT INTO ledger_entries SELECT g, md5('account-' || ((g - 1) % 2000 + 1))::uuid, '12.50' FROM generate_series(1, 4000) g;
+INSERT INTO ledger_accounts SELECT g, md5('account-' || g)::uuid FROM generate_series(1, %[3]d) g;
+INSERT INTO ledger_entries SELECT g, md5('account-' || ((g - 1) %% %[3]d + 1))::uuid, '12.50' FROM generate_series(1, %[4]d) g;
 
 CREATE TABLE hub_sites (id integer PRIMARY KEY, label text);
 CREATE TABLE site_visits (id integer PRIMARY KEY, site_id integer REFERENCES hub_sites(id), note text);
-INSERT INTO hub_sites SELECT g, 'Site ' || g FROM generate_series(1, 50) g;
-INSERT INTO site_visits SELECT g, (g - 1) % 50 + 1, 'visit ' || g FROM generate_series(1, 2000) g;
+INSERT INTO hub_sites SELECT g, 'Site ' || g FROM generate_series(1, %[5]d) g;
+INSERT INTO site_visits SELECT g, (g - 1) %% %[5]d + 1, 'visit ' || g FROM generate_series(1, %[6]d) g;
 
 CREATE TABLE audit_rows (id integer PRIMARY KEY, note text);
-INSERT INTO audit_rows SELECT g, 'audit ' || g FROM generate_series(1, 500) g;
+INSERT INTO audit_rows SELECT g, 'audit ' || g FROM generate_series(1, %[7]d) g;
 CREATE FUNCTION audit_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN RAISE EXCEPTION 'audit rows are append only'; END $$;
 CREATE TRIGGER audit_guard BEFORE UPDATE ON audit_rows FOR EACH ROW EXECUTE FUNCTION audit_guard();
-`)
+`, 2000/div, 4000/div, 2000/div, 4000/div, 50/div, 2000/div, 500/div)
 	for i := 0; i < evTables; i++ {
 		fmt.Fprintf(&b, "CREATE TABLE ev_%d (id integer PRIMARY KEY, owner uuid, memo text);\n", i)
 		fmt.Fprintf(&b, "INSERT INTO ev_%d SELECT g, md5('owner-%d-' || g)::uuid, 'memo ' || g FROM generate_series(1, %d) g;\n",
@@ -123,7 +142,7 @@ func connectTo(conn *pgx.Conn, opened *atomic.Int32) func(context.Context) (*pgx
 // exactly as the other, and every linked pair still joins.
 func TestParallelMaskingIsRowForRowIdenticalToSerial(t *testing.T) {
 	const evTables = 6
-	ddl := parallelDDL(evTables, 3500)
+	ddl := parallelDDLSmall(evTables, 300)
 	rules := parallelRules(evTables)
 	names := parallelTables(evTables)
 
@@ -141,8 +160,8 @@ func TestParallelMaskingIsRowForRowIdenticalToSerial(t *testing.T) {
 
 	require.Equal(t, serialRes.Rows, parRes.Rows)
 	require.Equal(t, serialRes.Tables, parRes.Tables)
-	// Every row of every rewritten table: the seven fixed tables hold 14550 rows.
-	require.EqualValues(t, 14550+evTables*3500, parRes.Rows, "every row of every rewritten table")
+	// Every row of every rewritten table: the seven fixed tables hold parallelFixedRows rows.
+	require.EqualValues(t, parallelFixedRows(10)+evTables*300, parRes.Rows, "every row of every rewritten table")
 
 	require.Equal(t, dumpTables(t, serial, names), dumpTables(t, parallel, names),
 		"every table is row for row identical to the serial run")
@@ -251,7 +270,7 @@ INSERT INTO audit_rows SELECT g, 'audit ' || g FROM generate_series(1, 500) g;`)
 
 	t.Run("checkpoints are kept", func(t *testing.T) {
 		const evTables = 4
-		conn, _ := openLiveDatabase(t, parallelDDL(evTables, 300))
+		conn, _ := openLiveDatabase(t, parallelDDLSmall(evTables, 100))
 		cp := &recordingCheckpoints{}
 		var opened atomic.Int32
 		res, err := deferredApply(t, conn, parallelRules(evTables), masking.ExecutorOptions{
@@ -265,7 +284,7 @@ INSERT INTO audit_rows SELECT g, 'audit ' || g FROM generate_series(1, 500) g;`)
 
 	t.Run("parallel of one", func(t *testing.T) {
 		const evTables = 4
-		conn, _ := openLiveDatabase(t, parallelDDL(evTables, 300))
+		conn, _ := openLiveDatabase(t, parallelDDLSmall(evTables, 100))
 		var opened atomic.Int32
 		_, err := deferredApply(t, conn, parallelRules(evTables), masking.ExecutorOptions{
 			AllowDeferredKeys: true, Parallel: 1, Connect: connectTo(conn, &opened),
@@ -276,7 +295,7 @@ INSERT INTO audit_rows SELECT g, 'audit ' || g FROM generate_series(1, 500) g;`)
 
 	t.Run("no connect", func(t *testing.T) {
 		const evTables = 4
-		conn, _ := openLiveDatabase(t, parallelDDL(evTables, 300))
+		conn, _ := openLiveDatabase(t, parallelDDLSmall(evTables, 100))
 		res, err := deferredApply(t, conn, parallelRules(evTables), masking.ExecutorOptions{
 			AllowDeferredKeys: true, Parallel: 4,
 		})
@@ -301,7 +320,7 @@ func (c *recordingCheckpoints) Clear(context.Context) error { return nil }
 // caller is safe under -race even with workers reporting at once.
 func TestParallelMaskingSerializesProgress(t *testing.T) {
 	const evTables = 12
-	conn, _ := openLiveDatabase(t, parallelDDL(evTables, 100))
+	conn, _ := openLiveDatabase(t, parallelDDLSmall(evTables, 100))
 	finished := 0
 	var opened atomic.Int32
 	res, err := deferredApply(t, conn, parallelRules(evTables), masking.ExecutorOptions{
