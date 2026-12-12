@@ -16,6 +16,7 @@ import type { SessionBundle } from './inbox.ts';
 import { applySessionBundle } from './sessionstore.ts';
 import { FramePump, type LiveSink } from './live.ts';
 import { retryNetworkChange } from './navigate.ts';
+import { ReachedLog } from './observe.ts';
 
 /** The same pattern with its anchors taken off.
  *
@@ -345,9 +346,9 @@ export class Session {
   #evidenceBytes = 0;
   /** Every same-origin request that reached the server, deduped by method and
    *  path, so the injection family can fuzz a POST or fetch route and not only
-   *  a GET navigation. #reachedSeen is the dedup key set. */
-  readonly #reached: { method: string; path: string }[] = [];
-  readonly #reachedSeen = new Set<string>();
+   *  a GET navigation. markSignedIn clears it, so what a sign in reached is never
+   *  in the list a workflow reports. */
+  readonly #reached = new ReachedLog(MAX_REACHED);
   /** The origin of the first document this page navigated to, so a third party
    *  the page pulls in (analytics, a font CDN) is never captured as evidence or
    *  fuzzed as a route. Undefined until the first navigation. */
@@ -627,11 +628,7 @@ export class Session {
       const path = pathWithQuery(resp.url());
       if (path !== undefined) {
         const method = resp.request().method();
-        const key = `${method} ${path}`;
-        if (!this.#reachedSeen.has(key) && this.#reached.length < MAX_REACHED) {
-          this.#reachedSeen.add(key);
-          this.#reached.push({ method, path });
-        }
+        this.#reached.add(method, path);
       }
 
       // The body, for a leak family to scan. Text-like only, bounded per body
@@ -669,7 +666,19 @@ export class Session {
    *  GET navigation. The path carries its query for the engine to reduce to
    *  parameter names; no value leaves in a route. */
   reached(): readonly { method: string; path: string }[] {
-    return this.#reached;
+    return this.#reached.list();
+  }
+
+  /** markSignedIn forgets every request the session reached so far, so what
+   *  comes after is reported and the sign in leg is not. Called once a sign in
+   *  has ended, whether it worked or not.
+   *
+   *  It clears rather than remembering a position in the list. A request the
+   *  sign in made and the page after it made again is deduplicated to its first
+   *  hit, which sits inside the sign in leg, so a position into the list would
+   *  slice away a request the workflow really made after signing in. */
+  markSignedIn(): void {
+    this.#reached.clear();
   }
 
   /** reach performs a GET of url within this session's own context, carrying

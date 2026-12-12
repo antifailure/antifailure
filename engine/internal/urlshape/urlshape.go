@@ -45,6 +45,19 @@ func ReduceAll(in []string) []string {
 	return out
 }
 
+// ScrubAll applies ScrubText to each string, in order. A nil input stays nil,
+// so an absent list stays absent, and no string is dropped.
+func ScrubAll(in []string) []string {
+	if in == nil {
+		return nil
+	}
+	out := make([]string, len(in))
+	for i, s := range in {
+		out[i] = ScrubText(s)
+	}
+	return out
+}
+
 // Reduce returns the shape of a URL or path that a report may keep. Input that
 // cannot be read as a URL reduces to the empty string, which records nothing.
 func Reduce(raw string) string {
@@ -109,6 +122,22 @@ func Reduce(raw string) string {
 		query = "?" + strings.Join(names, "&")
 	}
 	return origin + path + query
+}
+
+// urlToken is a URL-looking token in free text: an absolute http or https
+// address, or a path that starts with a slash. A token ends at a space, a quote
+// or an angle bracket. It must match the pattern in runner/src/observe.ts
+// scrubReported, which the scrub golden table holds the two to.
+var urlToken = regexp.MustCompile(`https?://[^\s"'<>]+|/[^\s"'<>]*`)
+
+// ScrubText reduces every URL-looking token inside free text with Reduce, and
+// leaves the rest of the text as it is. It is what a report applies to the
+// prose a runner wrote (a step, a detail, a reproduction line, a failed request)
+// where an address can sit inside a sentence. It removes no secret: the engine
+// has none, so the runner's scrub is the one that removes a value a sign in
+// minted, and this one reduces what is left to the shape a report may keep.
+func ScrubText(text string) string {
+	return urlToken.ReplaceAllStringFunc(text, Reduce)
 }
 
 var (

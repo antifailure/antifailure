@@ -1,0 +1,43 @@
+// scrubReported is the one scrub every reported string goes through. The golden
+// table is the same table engine/internal/urlshape ScrubText is held to, read
+// here from the engine's testdata so the two cannot drift apart.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { scrubReported } from '../src/observe.ts';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const golden = JSON.parse(
+  readFileSync(join(here, '..', '..', 'engine', 'internal', 'urlshape', 'testdata', 'scrub.golden.json'), 'utf8'),
+) as { in: string; out: string; why: string }[];
+
+test('scrubReported matches the shared golden table the engine is held to', () => {
+  assert.ok(golden.length > 0);
+  for (const row of golden) {
+    assert.equal(scrubReported(row.in, []), row.out, `${JSON.stringify(row.in)}: ${row.why}`);
+  }
+});
+
+test('every secret is removed in its raw form, its encoded form and any letter case', () => {
+  // A plus and an at sign are encoded by encodeURIComponent, so the encoded form
+  // of the address is a different string from the address itself.
+  const text = 'Signed in as ada+1@x.test with key SECRET-key, then ada%2B1%40x.test and secret-KEY again';
+  const out = scrubReported(text, ['SECRET-key', 'ada+1@x.test']);
+  assert.ok(!/secret-key/i.test(out), out);
+  assert.ok(!out.includes('ada+1@x.test'), out);
+  assert.ok(!out.includes('ada%2B1%40x.test'), out);
+  assert.equal(out, 'Signed in as [redacted] with key [redacted], then [redacted] and [redacted] again');
+});
+
+test('a secret shorter than the minimum is not removed, because it would match words by accident', () => {
+  assert.equal(scrubReported('ab and abc and abcd', ['ab', 'abc', 'abcd']), 'ab and abc and [redacted]');
+});
+
+test('a secret inside an address is reduced by the address rule, not left in the text', () => {
+  assert.equal(
+    scrubReported('The last address was https://x.test/auth/confirm?token=Zx9Qw3Lp7Rt2Mv8Nb5Kc4', ['Zx9Qw3Lp7Rt2Mv8Nb5Kc4']),
+    'The last address was https://x.test/auth/confirm?token=',
+  );
+});

@@ -148,6 +148,83 @@ export function identityValues(identity: object): string[] {
   return Object.values(identity).filter((v): v is string => typeof v === 'string' && v !== '');
 }
 
+/** A URL-looking token in free text: an absolute http or https address, or a
+ *  path that starts with a slash. A path is matched with or without a query,
+ *  because a minted segment in a bare path ("/v/<token>") is as much a value as
+ *  one in a query. A token ends at a space, a quote or an angle bracket, so a
+ *  URL inside a sentence is found without taking the sentence with it.
+ *  engine/internal/urlshape ScrubText matches the same shape, and the scrub
+ *  golden table holds the two to it. */
+const URL_TOKEN = /https?:\/\/[^\s"'<>]+|\/[^\s"'<>]*/g;
+
+/** The replacement for a secret found in free text. Named, not blank, so a
+ *  reader can see that something was removed and where. */
+const SECRET_MARK = '[redacted]';
+
+/** scrubReported is the one function every piece of free text a result reports
+ *  passes through: a step, a detail, a reproduction line, a failed request, an
+ *  exploration's missing note. A URL-looking token is reduced exactly as a
+ *  recorded address is, so a query value, a fragment and a minted path segment
+ *  leave, and every secret is then removed from what is left, matched case
+ *  insensitively in its raw and its encoded form. Secrets shorter than the
+ *  minimum are not removed, for the same reason reduceURL does not match them.
+ *
+ *  It is applied at the point a result is finalised, not where the text is
+ *  written, because a secret can be minted after the text was written: a sign in
+ *  adds its code and its link once it has them. Navigation keeps the raw address;
+ *  only what is reported goes through here. */
+export function scrubReported(text: string, secrets: readonly string[]): string {
+  const withoutURLs = text.replace(URL_TOKEN, (token) => reduceURL(token, secrets));
+  let out = withoutURLs;
+  for (const secret of secrets) {
+    if (secret.length < MIN_SECRET) continue;
+    for (const form of new Set([secret, encodeURIComponent(secret)])) {
+      out = out.replace(new RegExp(escapeRegExp(form), 'gi'), SECRET_MARK);
+    }
+  }
+  return out;
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** ReachedLog is the requests a browser session reached the application with,
+ *  each method and path once, in first seen order, and at most cap of them.
+ *
+ *  It is its own class so a session and the fakes that stand in for one share a
+ *  single implementation of the rule that matters: clear forgets what was seen,
+ *  dedup set included. A request that is made again after a clear is recorded
+ *  again. An index into the list cannot express that, because a request that
+ *  repeats an earlier one is never appended, so the index of its first hit is
+ *  the wrong place to start counting from after a sign in. */
+export class ReachedLog {
+  readonly #cap: number;
+  readonly #items: ObservedRequest[] = [];
+  readonly #seen = new Set<string>();
+
+  constructor(cap: number) {
+    this.#cap = cap;
+  }
+
+  add(method: string, path: string): void {
+    const key = `${method} ${path}`;
+    if (this.#seen.has(key) || this.#items.length >= this.#cap) return;
+    this.#seen.add(key);
+    this.#items.push({ method, path });
+  }
+
+  /** clear forgets every request so far, and the dedup keys with them. */
+  clear(): void {
+    this.#items.length = 0;
+    this.#seen.clear();
+  }
+
+  list(): ObservedRequest[] {
+    return this.#items.map((r) => ({ method: r.method, path: r.path }));
+  }
+}
+
 /** Observation collects the visits and requests of one run. Give it the
  *  identity the run typed so every value is redacted as it is recorded, and the
  *  secrets the run holds so every token is reduced out of an address. Without an

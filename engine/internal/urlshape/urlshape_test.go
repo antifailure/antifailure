@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -47,4 +48,31 @@ func TestReduceNeverKeepsAValueOrAFragment(t *testing.T) {
 
 func TestReduceKeepsARelativePathRelative(t *testing.T) {
 	require.Equal(t, "/v/:token", Reduce("/v/Zm9vYmFyYmF6cXV4MTIz"))
+}
+
+// scrubGolden reads the text table the runner's scrubReported is held to too.
+type scrubPair struct {
+	In  string `json:"in"`
+	Out string `json:"out"`
+	Why string `json:"why"`
+}
+
+// The same table the runner's scrubReported is held to. A row that moves on one
+// side and not the other fails one of the two suites.
+func TestScrubTextMatchesTheSharedGolden(t *testing.T) {
+	body, err := os.ReadFile("testdata/scrub.golden.json")
+	require.NoError(t, err)
+	var pairs []scrubPair
+	require.NoError(t, json.Unmarshal(body, &pairs))
+	require.NotEmpty(t, pairs)
+	for _, pair := range pairs {
+		require.Equal(t, pair.Out, ScrubText(pair.In), "input %q (%s)", pair.In, pair.Why)
+	}
+}
+
+// A value inside a sentence is removed, whatever the sentence around it says.
+func TestScrubTextNeverKeepsAValueInsideASentence(t *testing.T) {
+	got := ScrubText("Signed in: the last address was https://x.test/v/Zx9Qw3Lp7Rt2Mv8Nb5Kc4?token=Zx9Qw3Lp7Rt2Mv8Nb5Kc4#access_token=Zx9Qw3Lp7Rt2Mv8Nb5Kc4 ok")
+	require.NotContains(t, got, "Zx9Qw3Lp7Rt2Mv8Nb5Kc4")
+	require.True(t, strings.HasSuffix(got, " ok"), "the words after the address were lost: %q", got)
 }

@@ -65,6 +65,7 @@ class FakeSession implements SessionLike {
   reached(): { method: string; path: string }[] {
     return [];
   }
+  markSignedIn(): void {}
   async close(name: string): Promise<Evidence> {
     this.closedAs.push(name);
     this.#events.push(`end:${this.agent}`);

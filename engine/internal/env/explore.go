@@ -169,6 +169,7 @@ func decodeExplorationReport(out []byte) (*explore.Report, error) {
 		// no fragment, and no value a sign in carried.
 		x.Visited = urlshape.ReduceAll(x.Visited)
 		x.Requests = reduceExploredRequests(x.Requests)
+		scrubExploration(&x)
 		result.Explorations = append(result.Explorations, x)
 	}
 	return result, nil
@@ -405,4 +406,26 @@ func (o *Orchestrator) invokeRunner(
 			"detail", strings.TrimSpace(o.opts.Redactor.String(stderr.String())))
 	}
 	return stdout.Bytes(), nil
+}
+
+// scrubExploration reduces every address an exploration reports and scrubs
+// every free text field it carries, so an address a sign in left in a journey,
+// a finding, a step or a missing note never reaches a stored report. The
+// addresses are reduced, and the text is scrubbed with the same rules the
+// runner applies, so the one shape a report may keep is the same on both sides.
+func scrubExploration(x *explore.Exploration) {
+	x.Focus = urlshape.ScrubText(x.Focus)
+	x.Outcome.Detail = urlshape.ScrubText(x.Outcome.Detail)
+	x.Outcome.Reproduction = urlshape.ScrubAll(x.Outcome.Reproduction)
+	x.Steps = urlshape.ScrubAll(x.Steps)
+	x.Missing = urlshape.ScrubAll(x.Missing)
+	x.Evidence.Failed = urlshape.ScrubAll(x.Evidence.Failed)
+	for i := range x.Journey {
+		x.Journey[i].URL = urlshape.Reduce(x.Journey[i].URL)
+	}
+	for i := range x.Findings {
+		x.Findings[i].URL = urlshape.Reduce(x.Findings[i].URL)
+		x.Findings[i].Detail = urlshape.ScrubText(x.Findings[i].Detail)
+		x.Findings[i].Fix = urlshape.ScrubText(x.Findings[i].Fix)
+	}
 }

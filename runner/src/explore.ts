@@ -26,6 +26,10 @@
 // an unexplored corner reads as unexplored rather than as clean.
 
 import { DEFAULT_VIEWPORT, Session } from './browser.ts';
+// The surface an exploration reads and drives. A test passes a fake that
+// implements these, so the scrub and the sign in leg are proven on the real
+// exploration code rather than on a copy of it.
+type ExploreSession = Pick<Session, 'page' | 'snapshot' | 'close' | 'reached' | 'markSignedIn'>;
 import { signIn, credentialsOf, type Persona } from './login.ts';
 import type { InboxSource } from './inbox.ts';
 import { systemClock, type Clock } from './clock.ts';
@@ -36,7 +40,7 @@ import {
 } from './workflow.ts';
 import { classify, type Attempt, type Cause, type Outcome } from './verdict.ts';
 import { nullSink, type LiveSink } from './live.ts';
-import { identityValues, reduceURL, redactTyped } from './observe.ts';
+import { identityValues, reduceURL, redactTyped, scrubReported } from './observe.ts';
 
 /** What an exploration is asked to pursue. */
 export interface Goal {
@@ -800,6 +804,9 @@ export interface ExploreJob {
   /** live streams each goal's state, steps, and frames to a watcher. Defaults
    *  to a no-op sink, so an unwatched exploration is unchanged. */
   readonly live?: LiveSink;
+  /** open starts one goal's browser session. Session.open by default. A test
+   *  passes a fake here, so no browser is needed to prove what is reported. */
+  readonly open?: (options: Parameters<typeof Session.open>[0]) => Promise<ExploreSession>;
 }
 
 /** The agent a goal shows up as in a live view: the goal name is the id, and
@@ -836,13 +843,11 @@ async function exploreOne(job: ExploreJob, goal: Goal): Promise<Exploration> {
   let pursuit: Pursuit | undefined;
   let evidence: Exploration['evidence'] = { console: [], failed: [], dom: [], responses: [] };
   let attempt: Attempt;
-  let session: Session | undefined;
+  let session: ExploreSession | undefined;
   let signedInAs = '';
-  // The values the sign in holds, which no address the exploration reports may
-  // carry, and the length of the request list when the sign in ended, so the
-  // sign in leg is never reported as something the exploration reached.
+  // The values the sign in holds, which no address or free text the exploration
+  // reports may carry. Every reported string is scrubbed by them at the end.
   const secrets: string[] = [];
-  let signedInAt = 0;
   // The window actually opened, which is what the result reports. A viewport
   // the engine sent that is not a size is refused below rather than quietly
   // replaced with the default, because a run asked for a phone that walked a
@@ -856,7 +861,8 @@ async function exploreOne(job: ExploreJob, goal: Goal): Promise<Exploration> {
       );
     }
     sink.agent(desc, 'connecting');
-    session = await Session.open({
+    const open = job.open ?? Session.open;
+    session = await open({
       artifacts: job.artifacts,
       ...(job.headless === undefined ? {} : { headless: job.headless }),
       live: { sink, agent: desc.id },
@@ -883,10 +889,14 @@ async function exploreOne(job: ExploreJob, goal: Goal): Promise<Exploration> {
         ...(goal.startPath ? { signInPath: goal.startPath } : {}),
         ...(job.inbox ? { inbox: job.inbox } : {}),
       });
-      signIns.push(`Sign in as ${persona.name}: ${login.detail}`);
       secrets.push(...(login.secrets ?? []));
+      signIns.push(`Sign in as ${persona.name}: ${scrubReported(login.detail, secrets)}`);
       signedInAs = persona.name;
-      signedInAt = session.reached().length;
+      // Everything the session reached so far is the sign in leg, and it is
+      // cleared here rather than skipped by position: a request the sign in made
+      // and the page after it made again is deduplicated to its first hit, so a
+      // position into the list would slice away a request made after signing in.
+      session.markSignedIn();
       // A sign in that did not work is the environment's problem or the
       // application's, and either way the exploration has nothing to explore.
       // Reporting it as an exploration that found no friction would be the
@@ -904,7 +914,10 @@ async function exploreOne(job: ExploreJob, goal: Goal): Promise<Exploration> {
         click: (control) => page.click(anchor(control)),
       },
       clock,
-      (text, url) => sink.step(desc.id, { text, url }),
+      (text, url) => sink.step(desc.id, {
+        text: scrubReported(text, secrets),
+        url: reduceURL(url, secrets),
+      }),
       secrets,
     );
     attempt = {
@@ -929,7 +942,21 @@ async function exploreOne(job: ExploreJob, goal: Goal): Promise<Exploration> {
 
   const outcome = classify([attempt]);
   sink.agent(desc, 'ended', outcome.verdict);
-  const journey = pursuit?.journey ?? [];
+  // A goal's journey is kept for navigation with its raw addresses. What is
+  // reported has each address reduced by the explorer that knows what it typed,
+  // so a value the run put in a path never crosses the boundary.
+  const journey: readonly Move[] = (pursuit?.journey ?? []).map((m) =>
+    m.kind === 'goto' && pursuit ? { ...m, url: pursuit.explorer.redact(m.url) } : m,
+  );
+  // Every free text field is scrubbed here, in one place, by everything the
+  // sign in held or minted. The finding URLs were already reduced by the
+  // explorer, so only the text fields need the scrub.
+  const scrub = (text: string) => scrubReported(text, secrets);
+  const finalOutcome = {
+    ...outcome,
+    detail: scrub(outcome.detail),
+    attempts: outcome.attempts.map((a) => ({ ...a, detail: scrub(a.detail) })),
+  };
   return {
     name: goal.name,
     goal: goal.goal,
@@ -941,27 +968,31 @@ async function exploreOne(job: ExploreJob, goal: Goal): Promise<Exploration> {
     viewport,
     ...(goal.focus ? { focus: goal.focus } : {}),
     outcome: {
-      ...outcome,
-      reproduction: reproduction(goal, journey, outcome.cause),
+      ...finalOutcome,
+      reproduction: reproduction(goal, journey, finalOutcome.cause).map(scrub),
     },
     reached: pursuit?.explorer.reached ?? false,
-    steps: [...signIns, ...(pursuit?.steps ?? [])],
+    steps: [...signIns, ...(pursuit?.steps ?? [])].map(scrub),
     journey,
-    findings: pursuit?.explorer.findings ?? [],
+    findings: (pursuit?.explorer.findings ?? []).map((f) => ({
+      ...f,
+      detail: scrub(f.detail),
+      fix: scrub(f.fix),
+    })),
     visited: pursuit?.explorer.visited ?? [],
     // An exploration that never started explored nothing, and saying so is the
     // difference between "no friction here" and "nobody looked".
-    missing: pursuit
+    missing: (pursuit
       ? pursuit.explorer.missing
-      : [`Nothing was explored: ${attempt.detail}`],
-    evidence,
-    // The reached requests, redacted through the explorer that knows exactly
-    // what it typed, so a value the run put in a path never crosses the
-    // boundary. Empty when nothing was explored, which observedRoutes reads as
-    // simply no request source to add, never as a block. redact is available
-    // only when an explorer ran, so a failed exploration emits an empty list.
+      : [`Nothing was explored: ${attempt.detail}`]).map(scrub),
+    evidence: { ...evidence, failed: evidence.failed.map(scrub) },
+    // The requests the session reached after the sign in, with the sign in leg
+    // cleared by markSignedIn. Empty when nothing was explored, which
+    // observedRoutes reads as simply no request source to add, never as a
+    // block. redact is available only when an explorer ran, so a failed
+    // exploration emits an empty list.
     requests: pursuit
-      ? (session?.reached() ?? []).slice(signedInAt).map(
+      ? (session?.reached() ?? []).map(
         (r) => ({ method: r.method, path: pursuit.explorer.redact(r.path) }),
       )
       : [],

@@ -137,6 +137,7 @@ class FakeSession {
   reached(): { method: string; path: string }[] {
     return this.#navigated ? this.#requests : [];
   }
+  markSignedIn(): void {}
   async close(): Promise<Evidence> {
     return { console: [], failed: [], dom: [], responses: [] };
   }

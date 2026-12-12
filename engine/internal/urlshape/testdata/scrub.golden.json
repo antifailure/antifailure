@@ -1,0 +1,57 @@
+[
+  {
+    "in": "Open /v/Zx9Qw3Lp7Rt2Mv8Nb5Kc4",
+    "out": "Open /v/:token",
+    "why": "a minted segment in a bare path, with no query, is still a token in prose"
+  },
+  {
+    "in": "Open /dashboard?tab=orders now",
+    "out": "Open /dashboard?tab= now",
+    "why": "a relative path with a query keeps its name and loses its value"
+  },
+  {
+    "in": "No address in this sentence at all.",
+    "out": "No address in this sentence at all.",
+    "why": "text with no token is unchanged"
+  },
+  {
+    "in": "Signed in as member: The last address was https://x.test/auth/confirm?token=Zx9Qw3Lp7Rt2Mv8Nb5Kc4&type=magiclink#access_token=abc",
+    "out": "Signed in as member: The last address was https://x.test/auth/confirm?token=&type=",
+    "why": "an absolute address inside a sentence: the token value and the fragment leave"
+  },
+  {
+    "in": "Open https://x.test/v/Zx9Qw3Lp7Rt2Mv8Nb5Kc4 please",
+    "out": "Open https://x.test/v/:token please",
+    "why": "a token ends at the space, so the words after it survive"
+  },
+  {
+    "in": "Opened \"https://x.test/a?b=1\" then",
+    "out": "Opened \"https://x.test/a?b=\" then",
+    "why": "a token ends at a quote"
+  },
+  {
+    "in": "Press /search?q=chairs&page=2&q=shoes",
+    "out": "Press /search?q=&page=",
+    "why": "a repeated name is kept once, in first seen order"
+  },
+  {
+    "in": "Path /api/orders/1 stays",
+    "out": "Path /api/orders/1 stays",
+    "why": "an ordinary path with no minted segment is kept"
+  },
+  {
+    "in": "Fill email: ada@x.test",
+    "out": "Fill email: ada@x.test",
+    "why": "an address that is not a URL is not a token"
+  },
+  {
+    "in": "Go to https://x.test/a?token=abc and https://x.test/b?token=def",
+    "out": "Go to https://x.test/a?token= and https://x.test/b?token=",
+    "why": "two absolute addresses in one sentence are each reduced"
+  },
+  {
+    "in": "",
+    "out": "",
+    "why": "empty text stays empty"
+  }
+]

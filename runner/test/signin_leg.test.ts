@@ -13,6 +13,7 @@ import type { Evidence, Session } from '../src/browser.ts';
 import type { Page, Persona } from '../src/login.ts';
 import type { Snapshot } from '../src/workflow.ts';
 import type { InboxSource, Message } from '../src/inbox.ts';
+import { ReachedLog } from '../src/observe.ts';
 
 // Shaped like a minted value, so a segment that carries it reads as a token.
 const SENTINEL = 'Zx9Qw3Lp7Rt2Mv8Nb5Kc4';
@@ -25,7 +26,7 @@ interface Reach { method: string; url: string }
 // when the application redirects it, which is where a token in an address
 // most often lands.
 class RecordingSession {
-  readonly #reached: { method: string; path: string }[] = [];
+  readonly #reached = new ReachedLog(1_000);
   #url = '';
   readonly #alsoReach: Reach[];
   readonly #landsOn: string | undefined;
@@ -35,7 +36,7 @@ class RecordingSession {
   }
   #record(method: string, url: string): void {
     const u = new URL(url);
-    this.#reached.push({ method, path: u.pathname + u.search });
+    this.#reached.add(method, u.pathname + u.search);
   }
   page(): Page {
     const session = this;
@@ -67,7 +68,10 @@ class RecordingSession {
     };
   }
   reached(): { method: string; path: string }[] {
-    return [...this.#reached];
+    return this.#reached.list();
+  }
+  markSignedIn(): void {
+    this.#reached.clear();
   }
   async close(): Promise<Evidence> {
     return { console: [], failed: [], dom: [], responses: [] };

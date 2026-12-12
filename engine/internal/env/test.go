@@ -879,6 +879,14 @@ func decodeTestReport(stdout []byte) (*TestReport, error) {
 		r := &report.Results[i]
 		r.Visited = urlshape.ReduceAll(r.Visited)
 		r.Requests = reduceObservedRequests(r.Requests)
+		// The free text a runner wrote can hold an address a sign in left in a
+		// sentence: a step, the outcome's detail and reproduction, and a failed
+		// request. Each is scrubbed here, so one side of the boundary missing an
+		// address never lets it into a stored report.
+		r.Steps = urlshape.ScrubAll(r.Steps)
+		r.Outcome.Detail = urlshape.ScrubText(r.Outcome.Detail)
+		r.Outcome.Reproduction = urlshape.ScrubAll(r.Outcome.Reproduction)
+		r.Evidence.Failed = urlshape.ScrubAll(r.Evidence.Failed)
 	}
 	return &report, nil
 }
