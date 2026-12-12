@@ -9,6 +9,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/env"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/explore"
+	"github.com/antifailure/antifailure/engine/internal/phasetime"
 	"github.com/antifailure/antifailure/engine/internal/report"
 )
 
@@ -324,7 +325,10 @@ type workflowsDoc struct {
 	Unverified int            `json:"unverified"`
 	Invariants []invariantDoc `json:"invariants,omitempty"`
 	Notes      []string       `json:"notes,omitempty"`
-	Note       string         `json:"note"`
+	// Phases is where the time went during the run: the status check, the
+	// personas, the agents, the invariants and the evidence upload.
+	Phases []phasetime.Timing `json:"phases,omitempty"`
+	Note   string             `json:"note"`
 }
 
 // describeWorkflows renders the run, withholding what came from the browser
@@ -347,6 +351,7 @@ func firstOf(failed []string) string {
 
 func describeWorkflows(rep *env.TestReport) *workflowsDoc {
 	doc := &workflowsDoc{
+		Phases: boundedPhases(rep.Phases),
 		Total:  len(rep.Results),
 		Passed: rep.Passed, Failed: rep.Failed, Flaky: rep.Flaky,
 		Blocked: rep.Blocked, Unverified: rep.Unverified,

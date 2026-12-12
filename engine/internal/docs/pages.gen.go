@@ -27943,6 +27943,12 @@ that came up with no egress sidecar is ` + "`" + `INCONCLUSIVE` + "`" + ` rather
 because without one there is no route out at all and anything driven against it
 is measuring something else.
 
+The result carries ` + "`" + `phases` + "`" + `, where the time went: one entry per step of the
+bring-up, in the order they started, each with its ` + "`" + `phase` + "`" + ` name, its ` + "`" + `start` + "`" + ` and
+` + "`" + `seconds` + "`" + ` from the beginning, whether it ` + "`" + `failed` + "`" + `, and a short ` + "`" + `detail` + "`" + ` such as
+the images built and cached. The summary names the three slowest. ` + "`" + `af up` + "`" + ` prints
+the same table under "Where the time went".
+
 ` + "`" + `teardown_environment` + "`" + ` **destroys** that environment and everything the journal
 records it creating. It is the one local tool that destroys anything, so it is
 not marked read only and its description says so in its first word. It requires
@@ -28132,6 +28138,10 @@ browser could not complete, usually because the egress policy refused them.
 ` + "`" + `af test` + "`" + ` has always printed that line under a workflow, and a passing verdict
 here used to omit it, so a page that half loaded read as whole to an agent
 and as suspect to a person looking at the same run.
+
+The result carries ` + "`" + `phases` + "`" + ` in the same shape as ` + "`" + `start_environment` + "`" + `'s, one
+entry per step of the run, so a slow run says which step took the time, as
+` + "`" + `af test` + "`" + ` does.
 
 ### ` + "`" + `explore_for_friction` + "`" + `
 

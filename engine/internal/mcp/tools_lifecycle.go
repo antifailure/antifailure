@@ -3,9 +3,11 @@ package mcp
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/antifailure/antifailure/engine/internal/env"
+	"github.com/antifailure/antifailure/engine/internal/phasetime"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 )
@@ -471,6 +473,10 @@ type environmentDoc struct {
 	Cached   int    `json:"images_cached,omitempty"`
 	Personas int    `json:"personas_provisioned,omitempty"`
 	Duration string `json:"duration,omitempty"`
+	// Phases is where the time went, one entry per phase of af up, in the
+	// order they started. Present only on a result from bringing one up,
+	// where it is what says which step of a slow start took the time.
+	Phases []phasetime.Timing `json:"phases,omitempty"`
 }
 
 type serviceDoc struct {
@@ -579,6 +585,7 @@ func describeEnvironment(res *env.Result, fromUp bool) *environmentDoc {
 		if res.Duration > 0 {
 			doc.Duration = res.Duration.String()
 		}
+		doc.Phases = boundedPhases(res.Phases)
 	}
 	services := res.Services
 	if len(services) > maxServicesReported {
@@ -608,6 +615,46 @@ func describeEnvironment(res *env.Result, fromUp bool) *environmentDoc {
 		doc.Services = []serviceDoc{}
 	}
 	return doc
+}
+
+// phaseSummaryCount is how many of the slowest phases the summary names. Three
+// is enough to point at the step that took the time without turning the
+// summary into the whole table, which the detail already carries.
+const phaseSummaryCount = 3
+
+// boundedPhases copies phase timings for a caller. The copy keeps the caller's
+// slice from being shared with the result it came from, and each detail is
+// bounded and neutralised because the runner wrote it, not this engine. Phase
+// names are engine constants and pass through as they are. Empty input gives
+// nil so the omitempty field is left out rather than written as an empty list.
+func boundedPhases(ts []phasetime.Timing) []phasetime.Timing {
+	if len(ts) == 0 {
+		return nil
+	}
+	out := make([]phasetime.Timing, len(ts))
+	for i, t := range ts {
+		t.Detail = neutralize(t.Detail, 100)
+		out[i] = t
+	}
+	return out
+}
+
+// slowestPhases names the phases that took longest, slowest first. The sort is
+// stable so two phases of equal length keep the order they started in.
+func slowestPhases(ts []phasetime.Timing, n int) string {
+	sorted := make([]phasetime.Timing, len(ts))
+	copy(sorted, ts)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		return sorted[i].Seconds > sorted[j].Seconds
+	})
+	if len(sorted) > n {
+		sorted = sorted[:n]
+	}
+	parts := make([]string, 0, len(sorted))
+	for _, t := range sorted {
+		parts = append(parts, fmt.Sprintf("%s %.1fs", t.Phase, t.Seconds))
+	}
+	return strings.Join(parts, ", ")
 }
 
 func environmentMetrics(res *env.Result) []Metric {
@@ -643,6 +690,9 @@ func environmentSummary(res *env.Result, native string) string {
 		"The environment is up with %d of %d services ready, %d images built and %d "+
 			"already cached, in %s. ",
 		ready, len(res.Services), res.Built, res.Cached, res.Duration.Round(1e9))
+	if len(res.Phases) > 0 {
+		fmt.Fprintf(&b, "Time: %s. ", slowestPhases(res.Phases, phaseSummaryCount))
+	}
 	if res.Golden != "" {
 		b.WriteString("The database is a branch of the masked golden. ")
 	}
