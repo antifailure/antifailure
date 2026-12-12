@@ -1186,9 +1186,15 @@ func TestProbeBrowser_RealScriptReportsExecutableWhenLaunchFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	fakeExe := filepath.Join(tmpDir, "chromium-1248", "chrome-linux", "chrome")
+	// A JSON string is a valid JavaScript string, so a Windows path with
+	// backslashes survives into the stub.
+	quotedExe, err := json.Marshal(fakeExe)
+	if err != nil {
+		t.Fatal(err)
+	}
 	stubContent := `export const chromium = {
   launch: async () => { throw new Error("browserType.launch: Target page, context or browser has been closed"); },
-  executablePath: () => "` + fakeExe + `",
+  executablePath: () => ` + string(quotedExe) + `,
 };`
 	if err := os.WriteFile(filepath.Join(playwrightDir, "index.mjs"), []byte(stubContent), 0644); err != nil {
 		t.Fatal(err)
