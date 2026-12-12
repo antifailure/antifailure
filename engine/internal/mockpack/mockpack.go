@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"mime"
 	"mime/multipart"
 	"net/http"
@@ -96,7 +97,9 @@ type Route struct {
 	List string `json:"list,omitempty"`
 	// When narrows a route to requests that carry the named values. A key is a
 	// request body field as flatten names it ("stream", "response_format.type",
-	// JSON booleans as "true" or "false"), "query.NAME" for a URL query
+	// JSON booleans as "true" or "false"), "host" for the host the request came
+	// in on (so a body field named host is never read for this key), "query.NAME"
+	// for a URL query
 	// parameter, "header.NAME" for a request header (case-insensitive, first
 	// value), or "param.NAME" for a value the body or the query may carry, the
 	// body field first. A value is "*" for present and non-empty, "prefix:X"
@@ -131,6 +134,12 @@ type Route struct {
 	// A discarded upload cannot be remembered, so Discard cannot be combined
 	// with a store, load, merge or list.
 	Discard bool `json:"discard,omitempty"`
+	// Literal answers with Body or Text exactly as written. No placeholder is
+	// filled, no capture is substituted, no {json:...} scalar is rewritten and
+	// the response headers are copied as they are. A recorded provider response
+	// can contain brace text that is data, such as {id} in a message about a
+	// template, and substitution would rewrite it on the way out.
+	Literal bool `json:"literal,omitempty"`
 
 	// binary is BodyBase64 decoded, set by Parse so that a bad pack is refused
 	// once rather than failing on every request it answers.
@@ -244,6 +253,27 @@ func checkRoute(pack string, i int, r *Route) error {
 		}
 		return fmt.Errorf("%s answers with %s, which is not a JSON object, so it cannot also %s",
 			where, rawKind, named[0])
+	}
+	// A literal route is answered as written, so anything that fills, stores
+	// or decodes its body would be ignored or would change what the author
+	// wrote. Refusing the combination says so at load rather than at request.
+	if r.Literal {
+		if len(named) > 0 {
+			return fmt.Errorf("%s is literal, so it is answered as written, and it cannot also %s",
+				where, named[0])
+		}
+		if r.BodyBase64 != "" {
+			return fmt.Errorf("%s is literal and names body_base64, which is decoded rather than answered as written",
+				where)
+		}
+		if r.Discard {
+			return fmt.Errorf("%s is literal and discards its upload, and a literal answer is never remembered",
+				where)
+		}
+		if len(r.Body) == 0 && r.Text == "" {
+			return fmt.Errorf("%s is literal but has neither a body nor text, so there is nothing to answer as written",
+				where)
+		}
 	}
 	if r.BodyBase64 != "" {
 		decoded, err := base64.StdEncoding.DecodeString(r.BodyBase64)
@@ -388,10 +418,14 @@ type requestValues struct {
 	fields map[string]string
 	query  url.Values
 	header http.Header
+	host   string
 }
 
 func newRequestValues(req Request) requestValues {
-	return requestValues{fields: fieldsOf(req.Body), query: req.Query, header: req.Header}
+	return requestValues{
+		fields: fieldsOf(req.Body), query: req.Query, header: req.Header,
+		host: strings.ToLower(strings.TrimSuffix(req.Host, ".")),
+	}
 }
 
 // Answer returns the response for a request with no query, and whether any
@@ -479,6 +513,9 @@ func (e *Engine) respond(p Pack, m Match, rv requestValues) Response {
 	minted := map[string]string{}
 
 	switch {
+	case r.Literal:
+		resp.Body = literalBody(r)
+
 	case r.Load != "":
 		id := m.Captures["id"]
 		if stored, ok := e.store[r.Load][id]; ok {
@@ -539,6 +576,14 @@ func rawDefaultType(r Route) string {
 	return "text/plain; charset=utf-8"
 }
 
+// literalBody returns a literal route's answer exactly as the pack wrote it.
+func literalBody(r Route) []byte {
+	if r.Text != "" {
+		return []byte(r.Text)
+	}
+	return r.Body
+}
+
 // raw returns a text or binary body. Binary is never substituted, because a
 // placeholder written into bytes that are not text would change them.
 func (e *Engine) raw(r Route, m Match, rv requestValues, minted map[string]string) []byte {
@@ -562,6 +607,9 @@ func (e *Engine) raw(r Route, m Match, rv requestValues, minted map[string]strin
 // from the request body can contain a newline, and a header with one in it
 // would let the request write headers of its own into the response.
 func (e *Engine) headers(r Route, m Match, rv requestValues, minted map[string]string) map[string]string {
+	if r.Literal {
+		return maps.Clone(r.Headers)
+	}
 	if len(r.Headers) == 0 {
 		return nil
 	}
@@ -1288,6 +1336,11 @@ func blankUncaptured(s string, m Match) string {
 func conditionHolds(key, want string, rv requestValues) bool {
 	var have []string
 	switch {
+	case key == "host":
+		// One pack can serve a path on two of its hosts with different
+		// answers, as fal does for a synchronous run and a queued submit.
+		// Without this a route could not say which host it answers.
+		have = []string{rv.host}
 	case strings.HasPrefix(key, "query."):
 		have = rv.query[strings.TrimPrefix(key, "query.")]
 	case strings.HasPrefix(key, "header."):

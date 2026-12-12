@@ -712,6 +712,43 @@ var thirdParties = []ThirdParty{
 		EnvHints: []string{"AZURE_APPCONFIG_ENDPOINT", "APP_CONFIGURATION_CONNECTION_STRING"},
 		Cloud:    "azure", Tokens: []string{"app-configuration", "appconfiguration", "appconfig"},
 	},
+	{
+		Name: "ElevenLabs",
+		Hosts: []string{
+			"api.elevenlabs.io", "api.us.elevenlabs.io", "api.eu.residency.elevenlabs.io",
+			"api.in.residency.elevenlabs.io", "api.sg.residency.elevenlabs.io",
+		},
+		Mode:     "mock",
+		Why:      "Speech calls are mocked so that a preview run costs nothing and returns the same audio every time.",
+		Packages: []string{"elevenlabs", "@elevenlabs/elevenlabs-js"},
+		EnvHints: []string{"ELEVENLABS_API_KEY"},
+	},
+	{
+		Name: "Replicate", Hosts: []string{"api.replicate.com", "replicate.delivery", "*.replicate.delivery"},
+		Mode:     "mock",
+		Why:      "Model runs are mocked so that a preview run costs nothing and returns the same output every time.",
+		Packages: []string{"replicate"},
+		EnvHints: []string{"REPLICATE_API_TOKEN"},
+	},
+	{
+		Name: "fal", Hosts: []string{"queue.fal.run", "fal.run", "v3.fal.media", "fal.media"},
+		Mode:     "mock",
+		Why:      "Model runs are mocked so that a preview run costs nothing and returns the same output every time.",
+		Packages: []string{"@fal-ai/client", "@fal-ai/serverless-client", "fal-client"},
+		EnvHints: []string{"FAL_KEY", "FAL_KEY_ID"},
+	},
+	{
+		Name: "Azure AI Speech",
+		Hosts: []string{
+			"*.tts.speech.microsoft.com", "*.stt.speech.microsoft.com",
+			"*.api.cognitive.microsoft.com", "*.cognitiveservices.azure.com",
+		},
+		Mode:     "mock",
+		Why:      "Speech calls are mocked so that a preview run costs nothing and returns the same audio every time.",
+		Packages: []string{"microsoft-cognitiveservices-speech-sdk", "azure-cognitiveservices-speech"},
+		EnvHints: []string{"AZURE_SPEECH_KEY", "AZURE_SPEECH_REGION", "SPEECH_KEY", "SPEECH_REGION"},
+		Cloud:    "azure", Tokens: []string{"speech", "cognitiveservices-speech"},
+	},
 }
 
 // Analyze reports each third party the repository depends on.

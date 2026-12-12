@@ -284,6 +284,7 @@ func TestStateful_SeparatesAMockFromCannedAnswers(t *testing.T) {
 	expectStateful := map[string]bool{
 		"stripe": true, "openai": false, "anthropic": false,
 		"tiktok": false, "instagram": false, "youtube": false, "x": false, "linkedin": false,
+		"elevenlabs": false, "replicate": false, "fal": false, "azure-speech": false,
 	}
 	for _, p := range packs {
 		want, known := expectStateful[p.Name]
