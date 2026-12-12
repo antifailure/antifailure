@@ -61,7 +61,7 @@ func codeOfTest(t *testing.T, err error) aferrors.Code {
 // USAGE on, a sequence in a schema it can enter, and a table with row level
 // security. The mixed case names are deliberate: an unquoted name in the
 // output sends the reader to grant on a schema that does not exist.
-const privilegeTestDatabaseURL = "postgres://postgres:test@127.0.0.1:55432/antifailure"
+const privilegeTestDatabaseURL = "postgres://postgres:test@127.0.0.1:15432/antifailure"
 
 func TestPrivilegeProblems_FindsEveryShapeAgainstARealCatalogue(t *testing.T) {
 	admin := privilegeTestDatabaseURL

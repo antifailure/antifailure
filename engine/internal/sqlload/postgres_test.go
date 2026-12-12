@@ -38,7 +38,7 @@ import (
 // starts. AF_TEST_DATABASE_URL overrides it. Both spellings are the ones
 // engine/internal/insights already uses, because two conventions for one server
 // is one too many.
-const testDatabaseURL = "postgres://postgres:test@127.0.0.1:55432/antifailure"
+const testDatabaseURL = "postgres://postgres:test@127.0.0.1:15432/antifailure"
 
 var shared struct {
 	url  string

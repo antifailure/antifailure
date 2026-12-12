@@ -33,7 +33,7 @@ import (
 // fidelity suite does. AF_REQUIRE_DATABASE turns the skip into a failure so
 // that a package cannot report ok having examined nothing.
 
-const seedGoldenTestDatabaseURL = "postgres://postgres:test@127.0.0.1:55432/antifailure"
+const seedGoldenTestDatabaseURL = "postgres://postgres:test@127.0.0.1:15432/antifailure"
 
 // seedCandidate builds an empty database standing in for the golden candidate,
 // and returns its URL.

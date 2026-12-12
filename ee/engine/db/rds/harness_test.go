@@ -32,7 +32,7 @@ import (
 
 // defaultPostgresURL is the scratch server every other database suite in this
 // repository looks for.
-const defaultPostgresURL = "postgres://postgres:test@127.0.0.1:55432/antifailure"
+const defaultPostgresURL = "postgres://postgres:test@127.0.0.1:15432/antifailure"
 
 // sourceInstance is what a manifest would put in database.project.
 const sourceInstance = "acme-production"

@@ -400,7 +400,7 @@ func signInEndToEndWith(
 		//
 		//	npm --prefix runner install
 		//	npx --prefix runner playwright install chromium
-		//	docker run -d --name af-cp-test -p 55432:5432 \
+		//	docker run -d --name af-cp-test -p 15432:5432 \
 		//	  -e POSTGRES_PASSWORD=test -e POSTGRES_DB=antifailure postgres:17-alpine
 		//
 		// install rather than ci, and that is not a slip: runner/.gitignore

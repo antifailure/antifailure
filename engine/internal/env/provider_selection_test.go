@@ -302,7 +302,7 @@ func pgurlTestServer(t *testing.T) string {
 		url = os.Getenv("AF_TEST_DATABASE_URL")
 	}
 	if url == "" {
-		url = "postgres://postgres:test@127.0.0.1:55432/antifailure"
+		url = "postgres://postgres:test@127.0.0.1:15432/antifailure"
 	}
 	db, err := sql.Open("pgx", url)
 	if err == nil {

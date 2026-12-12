@@ -90,15 +90,6 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4, 5]
     steps:
-      # FIRST, BEFORE THE CHECKOUT, because the checkout, the cache restores and
-      # every image pull are outgoing connections and any of them can be given a
-      # fixture port as its local port. The same reservation is repeated in the
-      # engine-services action and only reports there; here it does the work.
-      # Run 49026137920, engine tests 2/5: reserved by the action, still "address
-      # already in use" on 55432, because the holder was opened before it ran.
-      - name: Keep the fixture ports out of the automatic port range
-        shell: bash
-        run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=41000,44443,49000,55432,55433,55434
       # Full history, for the same reason the secrets job takes it. `just
       # test-tools` below runs claimcheck's own tests, and two of them resolve
       # the control plane image tag the self-hosting pages pin back to the
@@ -150,15 +141,15 @@ jobs:
           # Docker is available on this runner, so the provider and runtime
           # suites run for real rather than skipping.
           GOTOOLCHAIN: local
-          AF_TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:55432/antifailure
+          AF_TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:15432/antifailure
           # The other server, for the copy tests that need a target with none
           # of the source's roles. Under AF_REQUIRE_DATABASE its absence is a
           # failure, not a skip.
-          AF_TEST_TARGET_CLUSTER_URL: postgres://postgres:test@127.0.0.1:55433/antifailure
+          AF_TEST_TARGET_CLUSTER_URL: postgres://postgres:test@127.0.0.1:15433/antifailure
           # The Supabase shaped cluster for the branch golden refresh test.
           # Under AF_REQUIRE_DATABASE its absence fails the test instead of
           # skipping it.
-          AF_SUPABASE_FIXTURE_URL: postgres://supabase_admin:test@127.0.0.1:55434/postgres
+          AF_SUPABASE_FIXTURE_URL: postgres://supabase_admin:test@127.0.0.1:15434/postgres
           # And if that Postgres is not there, say so loudly rather than
           # skipping every test that needed it.
           AF_REQUIRE_DATABASE: '1'
@@ -850,15 +841,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      # FIRST, BEFORE THE CHECKOUT, because the checkout, the cache restores and
-      # every image pull are outgoing connections and any of them can be given a
-      # fixture port as its local port. The same reservation is repeated in the
-      # engine-services action and only reports there; here it does the work.
-      # Run 49026137920, engine tests 2/5: reserved by the action, still "address
-      # already in use" on 55432, because the holder was opened before it ran.
-      - name: Keep the fixture ports out of the automatic port range
-        shell: bash
-        run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=41000,44443,49000,55432,55433,55434
       # Full history, for the same reason the secrets job takes it. `just
       # test-tools` below runs claimcheck's own tests, and two of them resolve
       # the control plane image tag the self-hosting pages pin back to the
@@ -931,9 +913,9 @@ jobs:
           fi
         env:
           GOTOOLCHAIN: local
-          AF_TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:55432/antifailure
-          AF_TEST_TARGET_CLUSTER_URL: postgres://postgres:test@127.0.0.1:55433/antifailure
-          AF_SUPABASE_FIXTURE_URL: postgres://supabase_admin:test@127.0.0.1:55434/postgres
+          AF_TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:15432/antifailure
+          AF_TEST_TARGET_CLUSTER_URL: postgres://postgres:test@127.0.0.1:15433/antifailure
+          AF_SUPABASE_FIXTURE_URL: postgres://supabase_admin:test@127.0.0.1:15434/postgres
           AF_REQUIRE_DATABASE: '1'
           AF_REQUIRE_DOCKER: '1'
           AF_REQUIRE_RUNNER: '1'

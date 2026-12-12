@@ -4,25 +4,24 @@ description: Starts all database and object storage services needed by engine te
 runs:
   using: composite
   steps:
-    # The fixtures below publish fixed host ports, and every one of them sits
-    # inside Linux's ephemeral range (32768 to 60999), which the kernel also
-    # hands out as the local port of any outgoing connection. The image pulls
-    # and package downloads that run just before a fixture starts are such
-    # connections, so one of them can be holding the very port the next
-    # `docker run -p` binds, and the step fails with "address already in use"
-    # having tested nothing (af-minio on 49000, run 49021824160). Reserving the
-    # ports takes them out of the kernel's automatic choice and leaves an
-    # explicit bind alone. It changes this runner only, for this job.
-    - name: Keep the fixture ports out of the automatic port range
+    # THE FIXTURE PORTS ARE BELOW LINUX'S OUTGOING PORT RANGE ON PURPOSE. The
+    # kernel gives every outgoing connection a local port from 32768 to 60999,
+    # and the fixtures used to publish ports inside it (49000, 41000, 44443,
+    # 55432 to 55434). An image pull or download made just before a
+    # `docker run -p` could hold the very port it then bound, and the step
+    # failed with "address already in use" having tested nothing: af-minio on
+    # run 49021824160, af-cp-test on run 49026137920. Reserving the ports with
+    # sysctl did not close it, because the holder was opened before the
+    # reservation (the runner's own connections, the checkout). Ports under
+    # 32768 are never chosen for an outgoing connection, which removes the race.
+    # The ports are 15432 to 15434 (Postgres), 19000 (MinIO), 11000 (Azurite)
+    # and 14453 (fake-gcs-server). This step only lists who already holds one,
+    # so a collision with a real listener is named rather than mysterious.
+    - name: Who holds the fixture ports before the fixtures start
       shell: bash
       run: |
-        set -euo pipefail
-        sudo sysctl -w net.ipv4.ip_local_reserved_ports=41000,44443,49000,55432,55433,55434
-        # Proof, not hope: the kernel reports back what it will not hand out.
-        cat /proc/sys/net/ipv4/ip_local_reserved_ports
-        # Name whoever already holds one of them, so a collision that predates
-        # this step is reported as that and not as a bare docker error later.
-        ss -tanpH 2>/dev/null | awk '$4 ~ /:(41000|44443|49000|55432|55433|55434)$/' || true
+        cat /proc/sys/net/ipv4/ip_local_port_range
+        sudo ss -H -tanp | awk '$4 ~ /:(11000|14453|19000|15432|15433|15434)$/' || true
 
     # The step below starts a Postgres 17, matching `just db` so local and
     # CI agree. The runner ships a 16 client, and pg_dump refuses outright
@@ -144,7 +143,7 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        docker run -d --name af-cp-test -p 55432:5432 \
+        docker run -d --name af-cp-test -p 15432:5432 \
           -e POSTGRES_PASSWORD=test -e POSTGRES_DB=antifailure postgres:17-alpine@sha256:18cfe3ef5e6815560c98237d6216d1e5119702fb0f3894c8785dd58b8bbe5d73 \
           -c shared_preload_libraries=pg_stat_statements \
           -c pg_stat_statements.track=all
@@ -188,7 +187,7 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        docker run -d --name af-cp-target -p 55433:5432 \
+        docker run -d --name af-cp-target -p 15433:5432 \
           -e POSTGRES_PASSWORD=test -e POSTGRES_DB=antifailure postgres:17-alpine@sha256:18cfe3ef5e6815560c98237d6216d1e5119702fb0f3894c8785dd58b8bbe5d73
         ready=0
         for _ in $(seq 1 90); do
@@ -216,7 +215,7 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        docker run -d --name af-supabase-fixture -p 55434:5432 \
+        docker run -d --name af-supabase-fixture -p 15434:5432 \
           -e POSTGRES_USER=supabase_admin -e POSTGRES_PASSWORD=test -e POSTGRES_DB=postgres postgres:17-alpine@sha256:18cfe3ef5e6815560c98237d6216d1e5119702fb0f3894c8785dd58b8bbe5d73
         ready=0
         for _ in $(seq 1 90); do
@@ -396,11 +395,11 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        docker run -d --name af-minio -p 49000:9000 \
+        docker run -d --name af-minio -p 19000:9000 \
           -e MINIO_ROOT_USER=aftestaccess -e MINIO_ROOT_PASSWORD=aftestsecret123 \
           ghcr.io/antifailure/minio:2025.7.23-debian-12-r5@sha256:6dabb4a2088c9a79908de3bc05f4586c23ad2182c8908e7e3acbf61c1467fb20 \
           server /bitnami/minio/data
-        docker run -d --name af-azurite -p 41000:10000 \
+        docker run -d --name af-azurite -p 11000:10000 \
           mcr.microsoft.com/azure-storage/azurite:3.37.0@sha256:830430c1da1a2d537e08f3e6764dd1f5ae00cf0346bcaf625b968ec3f0971fd5 \
           azurite-blob --blobHost 0.0.0.0
         # NO TAG IN FRONT OF THIS ONE, which breaks the form the other two
@@ -411,7 +410,7 @@ runs:
         # have made the repository run TWO fake-gcs-servers, which is exactly
         # what TestEveryPinnedImageAgreesOnOneDigest refuses. One image, one
         # digest, across all four sites.
-        docker run -d --name af-fakegcs -p 44443:4443 \
+        docker run -d --name af-fakegcs -p 14453:4443 \
           fsouza/fake-gcs-server@sha256:797ce226d62f947c009dc40246b30cfb456b8473d8241407f9d6f2c04e4d69ef \
           -scheme http -backend memory
         # No `-f` on any of these. The wait is for a RESPONSE and not for a
@@ -425,9 +424,9 @@ runs:
           done
           docker logs "$1"; echo "$1 never answered at $2"; return 1
         }
-        wait_for af-minio http://127.0.0.1:49000/minio/health/live
-        wait_for af-azurite "http://127.0.0.1:41000/devstoreaccount1?comp=list"
-        wait_for af-fakegcs "http://127.0.0.1:44443/storage/v1/b?project=af"
+        wait_for af-minio http://127.0.0.1:19000/minio/health/live
+        wait_for af-azurite "http://127.0.0.1:11000/devstoreaccount1?comp=list"
+        wait_for af-fakegcs "http://127.0.0.1:14453/storage/v1/b?project=af"
         # The bucket, because the store deliberately does not create one: a
         # product that quietly creates buckets is a product that quietly
         # creates bills, and store_test.go says so at both the S3 and the GCS
@@ -439,7 +438,7 @@ runs:
         docker exec af-minio mc mb --ignore-existing af/afgoldens > /dev/null
         # Proof rather than hope: the bucket the suite will address, read back.
         docker exec af-minio mc ls af/afgoldens > /dev/null
-        echo "minio on 49000 with bucket afgoldens, azurite on 41000, fake-gcs-server on 44443"
+        echo "minio on 19000 with bucket afgoldens, azurite on 11000, fake-gcs-server on 14453"
 
     # Recorded so the step after the suites can name the goldens they left.
     # A golden outlives af down by design, so a test that makes one has to

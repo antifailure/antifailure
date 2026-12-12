@@ -173,7 +173,7 @@ func baseURL() string {
 	if dsn := os.Getenv("AF_TEST_DATABASE_URL"); dsn != "" {
 		return dsn
 	}
-	return "postgres://postgres:test@127.0.0.1:55432/antifailure"
+	return "postgres://postgres:test@127.0.0.1:15432/antifailure"
 }
 
 func startControlPlane() (*controlPlane, error) {

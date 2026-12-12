@@ -80,7 +80,7 @@ func requireSupabaseFixture(t *testing.T) string {
 	t.Helper()
 	urlStr := os.Getenv(supabaseFixtureEnv)
 	if urlStr == "" {
-		msg := "AF_SUPABASE_FIXTURE_URL is not set; start a throwaway cluster with: docker run --rm -d -e POSTGRES_USER=supabase_admin -e POSTGRES_PASSWORD=test -p 55434:5432 postgres:17-alpine; URL is postgres://supabase_admin:test@127.0.0.1:55434/postgres"
+		msg := "AF_SUPABASE_FIXTURE_URL is not set; start a throwaway cluster with: docker run --rm -d -e POSTGRES_USER=supabase_admin -e POSTGRES_PASSWORD=test -p 15434:5432 postgres:17-alpine; URL is postgres://supabase_admin:test@127.0.0.1:15434/postgres"
 		if os.Getenv("AF_REQUIRE_DATABASE") != "" {
 			t.Fatalf("%s (required by AF_REQUIRE_DATABASE)", msg)
 		}

@@ -26,7 +26,7 @@ import (
 // scratch server every other Postgres suite here uses. A machine with no
 // server skips, which is why AF_REQUIRE_DATABASE exists: a skip prints nothing
 // and the package reports ok having examined nothing.
-const volumeTestDatabaseURL = "postgres://postgres:test@127.0.0.1:55432/antifailure"
+const volumeTestDatabaseURL = "postgres://postgres:test@127.0.0.1:15432/antifailure"
 
 func volumeConn(t *testing.T) *pgx.Conn {
 	t.Helper()

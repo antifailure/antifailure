@@ -34,7 +34,7 @@ import (
 //
 // The databases this file creates are all prefixed af_oracle_, so two suites
 // on one server cannot collide.
-const testDatabaseURL = "postgres://postgres:test@127.0.0.1:55432/antifailure"
+const testDatabaseURL = "postgres://postgres:test@127.0.0.1:15432/antifailure"
 
 func maintenanceURL() string {
 	if u := os.Getenv("AF_TEST_DATABASE_URL"); u != "" {

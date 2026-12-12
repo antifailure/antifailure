@@ -68,9 +68,9 @@ const (
 const notInjected = "THE FAULT WAS NOT INJECTED"
 
 // defaultPostgresURL is the scratch server `just db` starts and the one CI
-// starts, on 55432, which is where every other Postgres suite in this
+// starts, on 15432, which is where every other Postgres suite in this
 // repository looks.
-const defaultPostgresURL = "postgres://postgres:test@127.0.0.1:55432/antifailure"
+const defaultPostgresURL = "postgres://postgres:test@127.0.0.1:15432/antifailure"
 
 func postgresURL() string {
 	if u := os.Getenv("AF_TEST_DATABASE_URL"); u != "" {

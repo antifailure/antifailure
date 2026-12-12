@@ -19,7 +19,7 @@ import type { Batch, Clock, Sink } from '../src/index.ts'
 import { PermanentError } from '../src/index.ts'
 
 export const adminUrl =
-  process.env.AF_TEST_DATABASE_URL ?? 'postgres://postgres:test@127.0.0.1:55432/antifailure'
+  process.env.AF_TEST_DATABASE_URL ?? 'postgres://postgres:test@127.0.0.1:15432/antifailure'
 
 export async function available(): Promise<boolean> {
   // Retried, and fatal when a database was named explicitly, which is the rule

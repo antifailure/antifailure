@@ -9,7 +9,7 @@
 // bug in the restore.
 //
 // So this suite brings its own. It used to bring one for the machine, named
-// af-dr-test on port 55433, and that turned out to be the same mistake one
+// af-dr-test on port 15433, and that turned out to be the same mistake one
 // level up.
 //
 // WHY A CONTAINER PER CHECKOUT AND NOT PER MACHINE

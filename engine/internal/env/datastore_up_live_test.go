@@ -352,7 +352,7 @@ func TestUpLive_AnEnvironmentHoldsAMaskedPostgresAndAMaskedClickHouse(t *testing
 // from, holding three people whose addresses a detector recognises.
 func productionPostgres(t *testing.T) string {
 	t.Helper()
-	admin := "postgres://postgres:test@127.0.0.1:55432/antifailure"
+	admin := "postgres://postgres:test@127.0.0.1:15432/antifailure"
 	if u := os.Getenv("AF_TEST_SEED_DATABASE_URL"); u != "" {
 		admin = u
 	}

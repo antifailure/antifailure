@@ -287,8 +287,8 @@ setup:
 
     echo
     printf '  %-12s' "test db"
-    if nc -z 127.0.0.1 55432 > /dev/null 2>&1; then
-      echo "up on 55432"
+    if nc -z 127.0.0.1 15432 > /dev/null 2>&1; then
+      echo "up on 15432"
     else
       echo "down           run: just db"
       missing=$((missing+1))
@@ -369,7 +369,7 @@ merge pr *args:
 # above the af-cp-test container.
 db:
     @docker rm -f af-cp-test > /dev/null 2>&1 || true
-    docker run -d --name af-cp-test -p 55432:5432 \
+    docker run -d --name af-cp-test -p 15432:5432 \
       -e POSTGRES_PASSWORD=test -e POSTGRES_DB=antifailure postgres:17-alpine@sha256:18cfe3ef5e6815560c98237d6216d1e5119702fb0f3894c8785dd58b8bbe5d73 \
       -c shared_preload_libraries=pg_stat_statements \
       -c pg_stat_statements.track=all
@@ -380,9 +380,9 @@ db:
     done
     @docker exec af-cp-test psql -U postgres -d antifailure -tAc 'select 1' > /dev/null 2>&1 \
       || { echo "postgres never accepted a query"; exit 1; }
-    @echo "up on 55432"
+    @echo "up on 15432"
     @docker rm -f af-cp-target > /dev/null 2>&1 || true
-    docker run -d --name af-cp-target -p 55433:5432 \
+    docker run -d --name af-cp-target -p 15433:5432 \
       -e POSTGRES_PASSWORD=test -e POSTGRES_DB=antifailure postgres:17-alpine@sha256:18cfe3ef5e6815560c98237d6216d1e5119702fb0f3894c8785dd58b8bbe5d73
     @for i in $(seq 1 90); do \
       docker exec af-cp-target psql -U postgres -d antifailure -tAc 'select 1' > /dev/null 2>&1 && break; \
@@ -390,7 +390,7 @@ db:
     done
     @docker exec af-cp-target psql -U postgres -d antifailure -tAc 'select 1' > /dev/null 2>&1 \
       || { echo "the second postgres never accepted a query"; exit 1; }
-    @echo "up on 55433, the second cluster the copy tests need; export AF_TEST_TARGET_CLUSTER_URL=postgres://postgres:test@127.0.0.1:55433/antifailure"
+    @echo "up on 15433, the second cluster the copy tests need; export AF_TEST_TARGET_CLUSTER_URL=postgres://postgres:test@127.0.0.1:15433/antifailure"
 
 # Remove them again.
 db-down:
@@ -410,7 +410,7 @@ db-down:
 # supabase_admin and the same role setup.
 supabase-db:
     @docker rm -f af-supabase-fixture > /dev/null 2>&1 || true
-    docker run -d --name af-supabase-fixture -p 55434:5432 \
+    docker run -d --name af-supabase-fixture -p 15434:5432 \
       -e POSTGRES_USER=supabase_admin -e POSTGRES_PASSWORD=test -e POSTGRES_DB=postgres postgres:17-alpine@sha256:18cfe3ef5e6815560c98237d6216d1e5119702fb0f3894c8785dd58b8bbe5d73
     @echo "waiting for supabase fixture postgres"
     @for i in $(seq 1 90); do \
@@ -419,7 +419,7 @@ supabase-db:
     done
     @docker exec af-supabase-fixture psql -U supabase_admin -d postgres -tAc 'select 1' > /dev/null 2>&1 \
       || { echo "the supabase fixture postgres never accepted a query"; exit 1; }
-    @echo "up on 55434; export AF_SUPABASE_FIXTURE_URL=postgres://supabase_admin:test@127.0.0.1:55434/postgres"
+    @echo "up on 15434; export AF_SUPABASE_FIXTURE_URL=postgres://supabase_admin:test@127.0.0.1:15434/postgres"
 
 # Remove it again.
 supabase-db-down:
@@ -513,17 +513,17 @@ stores:
     # takes the entrypoint's other branch, `exec minio "$@"`, and skips the
     # setup phase. The directory is the image's own because it runs as uid 1001
     # and cannot write one at the root. ci.yml says all of this at length.
-    docker run -d --name af-minio -p 49000:9000 \
+    docker run -d --name af-minio -p 19000:9000 \
       -e MINIO_ROOT_USER=aftestaccess -e MINIO_ROOT_PASSWORD=aftestsecret123 \
       ghcr.io/antifailure/minio:2025.7.23-debian-12-r5@sha256:6dabb4a2088c9a79908de3bc05f4586c23ad2182c8908e7e3acbf61c1467fb20 \
       server /bitnami/minio/data > /dev/null
     # No `-f`, because the wait is for a RESPONSE rather than for a 200, which
     # is also what the suite's own reachability probe asks for.
     for _ in $(seq 1 60); do
-      curl -s -o /dev/null http://127.0.0.1:49000/minio/health/live && break
+      curl -s -o /dev/null http://127.0.0.1:19000/minio/health/live && break
       sleep 1
     done
-    curl -s -o /dev/null http://127.0.0.1:49000/minio/health/live \
+    curl -s -o /dev/null http://127.0.0.1:19000/minio/health/live \
       || { docker logs af-minio; echo "minio never answered"; exit 1; }
     # The bucket, because the store deliberately does not create one: a product
     # that quietly creates buckets is a product that quietly creates bills, and
@@ -534,18 +534,18 @@ stores:
     docker exec af-minio mc mb --ignore-existing af/afgoldens > /dev/null
     # Proof rather than hope: the bucket the suite will address, read back.
     docker exec af-minio mc ls af/afgoldens > /dev/null
-    echo "minio up on 49000, bucket afgoldens"
+    echo "minio up on 19000, bucket afgoldens"
 
-    docker run -d --name af-azurite -p 41000:10000 \
+    docker run -d --name af-azurite -p 11000:10000 \
       mcr.microsoft.com/azure-storage/azurite:3.37.0@sha256:830430c1da1a2d537e08f3e6764dd1f5ae00cf0346bcaf625b968ec3f0971fd5 \
       azurite-blob --blobHost 0.0.0.0 > /dev/null
     for _ in $(seq 1 60); do
-      curl -s -o /dev/null "http://127.0.0.1:41000/devstoreaccount1?comp=list" && break
+      curl -s -o /dev/null "http://127.0.0.1:11000/devstoreaccount1?comp=list" && break
       sleep 1
     done
-    curl -s -o /dev/null "http://127.0.0.1:41000/devstoreaccount1?comp=list" \
+    curl -s -o /dev/null "http://127.0.0.1:11000/devstoreaccount1?comp=list" \
       || { docker logs af-azurite; echo "azurite never answered"; exit 1; }
-    echo "azurite up on 41000"
+    echo "azurite up on 11000"
 
     # fake-gcs-server rather than an official emulator because Google ships
     # none for Cloud Storage, which TestGCSStore says at length and names as a
@@ -557,16 +557,16 @@ stores:
     # than a numbered release. Naming a version here would have made the
     # repository run two different fake-gcs-servers, which is what
     # TestEveryPinnedImageAgreesOnOneDigest refuses.
-    docker run -d --name af-fakegcs -p 44443:4443 \
+    docker run -d --name af-fakegcs -p 14453:4443 \
       fsouza/fake-gcs-server@sha256:797ce226d62f947c009dc40246b30cfb456b8473d8241407f9d6f2c04e4d69ef \
       -scheme http -backend memory > /dev/null
     for _ in $(seq 1 60); do
-      curl -s -o /dev/null "http://127.0.0.1:44443/storage/v1/b?project=af" && break
+      curl -s -o /dev/null "http://127.0.0.1:14453/storage/v1/b?project=af" && break
       sleep 1
     done
-    curl -s -o /dev/null "http://127.0.0.1:44443/storage/v1/b?project=af" \
+    curl -s -o /dev/null "http://127.0.0.1:14453/storage/v1/b?project=af" \
       || { docker logs af-fakegcs; echo "fake-gcs-server never answered"; exit 1; }
-    echo "fake-gcs-server up on 44443"
+    echo "fake-gcs-server up on 14453"
     echo "the three golden stores are up; export AF_REQUIRE_OBJECT_STORE=1 to make an absent one fail rather than skip"
 
 # Remove them again.
@@ -1476,14 +1476,14 @@ walkthrough:
 drill: _reports
     #!/usr/bin/env bash
     set -euo pipefail
-    url="postgres://postgres:test@127.0.0.1:55434/antifailure"
+    url="postgres://postgres:test@127.0.0.1:15434/antifailure"
     cleanup() { docker rm -f af-drill-test > /dev/null 2>&1 || true; }
     trap cleanup EXIT
     cleanup
     # Pinned by digest, because the tag moves and nothing updates it. The
     # reasoning and the refresh procedure are in .github/workflows/ci.yml,
     # above the af-cp-test container.
-    docker run -d --name af-drill-test -p 55434:5432 \
+    docker run -d --name af-drill-test -p 15434:5432 \
       -e POSTGRES_PASSWORD=test -e POSTGRES_DB=antifailure postgres:17-alpine@sha256:18cfe3ef5e6815560c98237d6216d1e5119702fb0f3894c8785dd58b8bbe5d73 > /dev/null
     # A real query against the target database rather than pg_isready. The
     # image runs initdb against a temporary server and pg_isready answers on

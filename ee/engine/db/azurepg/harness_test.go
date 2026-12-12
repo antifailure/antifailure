@@ -32,7 +32,7 @@ import (
 	"github.com/antifailure/antifailure/engine/pkg/secret"
 )
 
-const defaultPostgresURL = "postgres://postgres:test@127.0.0.1:55432/antifailure"
+const defaultPostgresURL = "postgres://postgres:test@127.0.0.1:15432/antifailure"
 
 const (
 	sourceServer      = "acme-production"

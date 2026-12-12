@@ -143,13 +143,13 @@ func requireDatabase(t *testing.T) (*pgx.Conn, func()) {
 		}
 	}
 
-	const server = "postgres://postgres:test@127.0.0.1:55432/"
+	const server = "postgres://postgres:test@127.0.0.1:15432/"
 	const ours = "antifailure_personas"
 
 	admin, err := pgx.Connect(ctx, server+"postgres?sslmode=disable")
 	if err != nil {
 		cancel()
-		t.Skipf("skipped: no Postgres at 127.0.0.1:55432: %v", err)
+		t.Skipf("skipped: no Postgres at 127.0.0.1:15432: %v", err)
 	}
 	// Not IF NOT EXISTS, which CREATE DATABASE does not support. An "already
 	// exists" error is the expected result on every run after the first.

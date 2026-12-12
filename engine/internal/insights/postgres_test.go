@@ -69,7 +69,7 @@ type testDB struct {
 // that is different for a database the Docker provider made. Standing up a
 // provider and committing a golden image per test would spend minutes on
 // machinery none of the assertions are about.
-const testDatabaseURL = "postgres://postgres:test@127.0.0.1:55432/antifailure"
+const testDatabaseURL = "postgres://postgres:test@127.0.0.1:15432/antifailure"
 
 // templateDB holds the schema once. Every test copies it with CREATE DATABASE
 // ... TEMPLATE, which Postgres does by copying the files, so the rows, the

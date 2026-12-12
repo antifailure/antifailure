@@ -24,7 +24,7 @@ import (
 // One convention rather than a new one, deliberately: a suite pointed at a
 // port nothing in CI starts skips silently on every run while the job goes
 // green, and this repository has been bitten by exactly that before.
-const testAdminURL = "postgres://postgres:test@127.0.0.1:55432/antifailure"
+const testAdminURL = "postgres://postgres:test@127.0.0.1:15432/antifailure"
 
 // TestConformance runs the shared suite against a real Postgres.
 //

@@ -24,7 +24,7 @@ import (
 // These tests need a real server rather than a real provider. What they prove
 // is what Postgres does with a READ ONLY transaction and a statement_timeout,
 // and none of that differs for a database the Docker provider made.
-const testDatabaseURL = "postgres://postgres:test@127.0.0.1:55432/antifailure"
+const testDatabaseURL = "postgres://postgres:test@127.0.0.1:15432/antifailure"
 
 var shared struct {
 	url  string

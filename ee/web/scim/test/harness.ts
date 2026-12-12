@@ -9,7 +9,7 @@ import { clearExtensions, createServer, registerExtension, FakeClock } from '@an
 import { scimExtension } from '../src/index.ts'
 
 export const adminUrl =
-  process.env.AF_TEST_DATABASE_URL ?? 'postgres://postgres:test@127.0.0.1:55432/antifailure'
+  process.env.AF_TEST_DATABASE_URL ?? 'postgres://postgres:test@127.0.0.1:15432/antifailure'
 
 export const BASE_URL = 'https://antifailure.test'
 

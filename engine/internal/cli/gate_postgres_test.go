@@ -33,7 +33,7 @@ import (
 
 // gateTestDatabaseURL is the Postgres the project's tests share, the one
 // `just db` starts. AF_TEST_DATABASE_URL overrides it.
-const gateTestDatabaseURL = "postgres://postgres:test@127.0.0.1:55432/antifailure"
+const gateTestDatabaseURL = "postgres://postgres:test@127.0.0.1:15432/antifailure"
 
 // gateShaped is a table big enough that a lock on it means something. The lint
 // rules and the lock sampler both ask the database how many rows there are,

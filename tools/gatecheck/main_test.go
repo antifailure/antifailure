@@ -1838,7 +1838,7 @@ var matrixEntry = regexp.MustCompile(`^-?\s*([A-Za-z0-9_.-]+):\s*(\S+)`)
 // taggedImage reports whether tok, as it appears in a shell command, names a
 // container image by tag. It is deliberately narrow: the tokens that surround
 // a real `docker run` are ports, environment assignments and flags, and a
-// check that reads `-p 55432:5432` as an image called 55432 is a check that
+// check that reads `-p 15432:5432` as an image called 15432 is a check that
 // gets ignored and then deleted.
 func taggedImage(tok string) bool {
 	tok = strings.Trim(tok, `"'`)
@@ -2837,7 +2837,7 @@ func TestTheMirrorPinCheckSaysNo(t *testing.T) {
 	repo := "ghcr.io/${{ github.repository_owner }}/minio"
 	tag := "2025.7.23-debian-12-r5"
 	consumer := func(name, dig string) string {
-		return "          docker run -d --name af-minio -p 49000:9000 \\\n" +
+		return "          docker run -d --name af-minio -p 19000:9000 \\\n" +
 			"            " + name + "@" + dig + " \\\n" +
 			"            server /bitnami/minio/data\n"
 	}
@@ -2977,7 +2977,7 @@ func TestTheImagePinCheckRefusesAMovingTag(t *testing.T) {
 	}{
 		{"ci.yml", "    services:\n      postgres:\n        image: postgres:17-alpine\n"},
 		{"cp.yml", "                  - name: pg\n                    image: postgres:17-alpine\n"},
-		{"ci.yml", "          docker run -d --name af-cp-test -p 55432:5432 \\\n" +
+		{"ci.yml", "          docker run -d --name af-cp-test -p 15432:5432 \\\n" +
 			"            -e POSTGRES_PASSWORD=test -e POSTGRES_DB=antifailure postgres:17-alpine \\\n" +
 			"            -c shared_preload_libraries=pg_stat_statements\n"},
 		{"keycloak-up.sh", "IMAGE=\"${AF_KEYCLOAK_IMAGE:-quay.io/keycloak/keycloak:26.0}\"\n"},
@@ -2998,7 +2998,7 @@ func TestTheImagePinCheckRefusesAMovingTag(t *testing.T) {
 	}{
 		{"ci.yml", "    services:\n      postgres:\n        image: " + pg + "\n"},
 		{"cp.yml", "                  - name: pg\n                    image: " + pg + "\n"},
-		{"ci.yml", "          docker run -d --name af-cp-test -p 55432:5432 \\\n" +
+		{"ci.yml", "          docker run -d --name af-cp-test -p 15432:5432 \\\n" +
 			"            -e POSTGRES_PASSWORD=test -e POSTGRES_DB=antifailure " + pg + " \\\n" +
 			"            -c shared_preload_libraries=pg_stat_statements\n"},
 		{"keycloak-up.sh", "IMAGE=\"${AF_KEYCLOAK_IMAGE:-" + kc + "}\"\n"},
@@ -3018,7 +3018,7 @@ func TestAPortMappingIsNotAContainerImage(t *testing.T) {
 	// looks like a word, a database URL has a colon three times, and an image
 	// held in a variable cannot be read at all. A check that fires on any of
 	// these is a check that gets switched off.
-	body := "          docker run -d --name af-cp-target -p 55433:5432 \\\n" +
+	body := "          docker run -d --name af-cp-target -p 15433:5432 \\\n" +
 		"            -e POSTGRES_PASSWORD=test -e POSTGRES_DB=antifailure \\\n" +
 		"            -e URL=postgres://postgres:test@127.0.0.1:5432/antifailure \\\n" +
 		"            \"$IMAGE\" -c pg_stat_statements.track=all\n"

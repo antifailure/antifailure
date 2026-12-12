@@ -147,7 +147,7 @@ func testDatabaseURL(t *testing.T) secrets.Value {
 	// silently reports success when you point it at nothing.
 	raw, named := os.LookupEnv("AF_TEST_DATABASE_URL")
 	if !named {
-		raw = "postgres://postgres:test@127.0.0.1:55432/antifailure?sslmode=disable"
+		raw = "postgres://postgres:test@127.0.0.1:15432/antifailure?sslmode=disable"
 	}
 
 	conn := secrets.New(raw)

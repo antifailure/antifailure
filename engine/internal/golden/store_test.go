@@ -244,7 +244,7 @@ func TestOpenStore_SaysWhatIsMissingFromARemoteURL(t *testing.T) {
 // ci.yml. An emulator that answers 200 to a request signed with 64 zeroes
 // would leave every assertion below passing and the signing unexamined.
 func TestS3Store(t *testing.T) {
-	endpoint := envOr("AF_TEST_S3_ENDPOINT", "http://127.0.0.1:49000")
+	endpoint := envOr("AF_TEST_S3_ENDPOINT", "http://127.0.0.1:19000")
 	access := envOr("AF_TEST_S3_ACCESS_KEY", "aftestaccess")
 	bucket := envOr("AF_TEST_S3_BUCKET", "afgoldens")
 	secret := envOr("AF_TEST_S3_SECRET_KEY", "aftestsecret123")
@@ -252,7 +252,7 @@ func TestS3Store(t *testing.T) {
 		storeOrSkip(t, "no S3 compatible server at %s. Start one with `just stores`, "+
 			"which also creates the %s bucket. The store deliberately creates no "+
 			"bucket of its own, so a server started by hand needs one made in it: "+
-			"docker run -d --name af-minio -p 49000:9000 "+
+			"docker run -d --name af-minio -p 19000:9000 "+
 			"-e MINIO_ROOT_USER=%s -e MINIO_ROOT_PASSWORD=<secret> "+
 			"ghcr.io/antifailure/minio server /bitnami/minio/data. Name `server` and that "+
 			"directory: the default command makes this image start, stop and restart "+
@@ -288,11 +288,11 @@ func TestS3Store(t *testing.T) {
 // shared access signature, so the URL handling and the query preservation are
 // exercised the way a container URL from the portal would be.
 func TestAzureStore(t *testing.T) {
-	endpoint := envOr("AF_TEST_AZURITE", "http://127.0.0.1:41000")
+	endpoint := envOr("AF_TEST_AZURITE", "http://127.0.0.1:11000")
 	account := "devstoreaccount1"
 	if !reachable(endpoint + "/" + account + "?comp=list") {
 		storeOrSkip(t, "no Azurite at %s. Start one with `just stores`, or by hand: "+
-			"docker run -d --name af-azurite -p 41000:10000 "+
+			"docker run -d --name af-azurite -p 11000:10000 "+
 			"mcr.microsoft.com/azure-storage/azurite azurite-blob --blobHost 0.0.0.0", endpoint)
 	}
 
@@ -327,12 +327,12 @@ func TestAzureStore(t *testing.T) {
 // paths are covered by TestGCSStore_TokenPaths against a server this test
 // stands up, which is the closest a machine with no Google account can get.
 func TestGCSStore(t *testing.T) {
-	endpoint := envOr("AF_TEST_GCS_ENDPOINT", "http://127.0.0.1:44443")
+	endpoint := envOr("AF_TEST_GCS_ENDPOINT", "http://127.0.0.1:14453")
 	bucket := envOr("AF_TEST_GCS_BUCKET", "afgoldens")
 	if !reachable(endpoint + "/storage/v1/b?project=af") {
 		storeOrSkip(t, "no Cloud Storage compatible server at %s. Start one with "+
 			"`just stores`, which pins the digest CI uses, or by hand: docker run -d "+
-			"--name af-fakegcs -p 44443:4443 fsouza/fake-gcs-server "+
+			"--name af-fakegcs -p 14453:4443 fsouza/fake-gcs-server "+
 			"-scheme http -backend memory", endpoint)
 	}
 	require.NoError(t, makeGCSBucket(endpoint, bucket))
@@ -384,7 +384,7 @@ func TestGCSStore_TheObjectNameIsOnePathSegment(t *testing.T) {
 // so that the round trip test is known to be capable of catching it rather
 // than assumed to be.
 func TestGCSStore_ReadsWithoutAltMediaWouldReturnMetadata(t *testing.T) {
-	endpoint := envOr("AF_TEST_GCS_ENDPOINT", "http://127.0.0.1:44443")
+	endpoint := envOr("AF_TEST_GCS_ENDPOINT", "http://127.0.0.1:14453")
 	bucket := envOr("AF_TEST_GCS_BUCKET", "afgoldens")
 	if !reachable(endpoint + "/storage/v1/b?project=af") {
 		storeOrSkip(t, "no Cloud Storage compatible server at %s", endpoint)
