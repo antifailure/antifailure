@@ -126,6 +126,29 @@ func requireDatabase(t *testing.T) (*pgx.Conn, func()) {
 	return openDatabase(t, schema, func(string, string) {})
 }
 
+// dockerTestSlots caps how many Docker-backed database tests run at once. Each
+// one starts its own Postgres container, so an uncapped run would start a
+// container per test at the same moment.
+var dockerTestSlots = make(chan struct{}, 4)
+
+// runInParallel lets a Docker-backed test run beside the others while holding
+// one of dockerTestSlots until the test ends.
+//
+// t.Parallel panics when the test already called it or used t.Setenv. The
+// recover is there so such a test stays serial instead of failing; the slot is
+// still taken, so it runs in order with the others as before. Benchmarks and
+// other testing.TB values are not *testing.T and skip t.Parallel altogether.
+func runInParallel(t testing.TB) {
+	if tt, ok := t.(*testing.T); ok {
+		func() {
+			defer func() { _ = recover() }()
+			tt.Parallel()
+		}()
+	}
+	dockerTestSlots <- struct{}{}
+	t.Cleanup(func() { <-dockerTestSlots })
+}
+
 // openDatabase makes a golden, branches it, connects and loads ddl, and
 // releases all of it on every way out.
 //
@@ -145,6 +168,10 @@ func openDatabase(t testing.TB, ddl string, made func(kind, id string)) (*pgx.Co
 	if os.Getenv("AF_SKIP_DOCKER") != "" {
 		t.Skip("skipped: AF_SKIP_DOCKER is set")
 	}
+	// Waits for one of the Docker slots before any container starts. Cleanups
+	// run newest first, so the slot is given back after the containers are
+	// destroyed.
+	runInParallel(t)
 	// A name and a port derived from the test, not fixed for the package.
 	//
 	// Every test here used to share one container name and one starting port,
