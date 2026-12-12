@@ -37,7 +37,8 @@ when you change something those gates cover, or let the nightly run do it.
 
 What blocks a push is the blocking lane, a CI job named `blocking lane` that runs
 on every push and every pull request. It passes only when all of these pass:
-the engine tests in shards, the engine static checks, the engine live checks, the
+the engine tests in shards, the engine static checks, the engine lint and gate
+tests, the engine live checks, the
 control plane, the runner, www, the check that no credentials are in the tree,
 the check that commits are attributed to their author, the action, which must
 run the way a customer's workflow runs it, and the product's own Dogfood run.

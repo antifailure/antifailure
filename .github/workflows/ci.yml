@@ -314,9 +314,12 @@ jobs:
             ~/go/pkg/mod
           key: gocache-engine-test-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('engine/go.sum', 'tools/go.sum', 'go.work.sum') }}-${{ github.sha }}
 
-  # Four static stages share this job, one checkout and one Go cache between
-  # them. Each step keeps the name it had, so a failure still says which stage
-  # failed.
+  # The static stages are split over two jobs that run side by side, so neither
+  # is the second longest job of the run. This one holds the generators, the
+  # drift check and every small check script; `engine lint and gate tests` below
+  # holds vet, lint of the two modules, format and the tools' own tests. Each
+  # step keeps the name it had, so a failure still says which stage failed. Both
+  # are needed by `blocking lane`.
   engine-static:
     name: engine static checks
     runs-on: ubuntu-latest
@@ -713,6 +716,57 @@ jobs:
         # having never started a second one.
         run: go run ./tools/fieldsweep -root . -ambiguous
 
+      # Save Go build cache at the end of the job (only on main, only on cache miss)
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.ref == 'refs/heads/main' && steps.gocache.outputs.cache-hit != 'true' && success()
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: gocache-engine-static-${{ runner.os }}-${{ hashFiles('engine/go.sum', 'tools/go.sum', 'go.work.sum') }}-${{ steps.day.outputs.day }}
+
+  engine-lint:
+    name: engine lint and gate tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # Full history, for the same reason the secrets job takes it. `just
+      # test-tools` below runs claimcheck's own tests, and two of them resolve
+      # the control plane image tag the self-hosting pages pin back to the
+      # commit it was built from. That commit is reachable from main and a
+      # depth-1 checkout cannot see it, so the tests failed here while the
+      # claimcheck binary passed in the job that had the history. They fail
+      # rather than skip on purpose: a check that cannot find its answer and
+      # reports green is the false green this repository has produced twice.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history, for the claimcheck tests described above.
+          fetch-depth: 0
+          # The tags, which a checkout does not fetch by default.
+          fetch-tags: true
+
+      - uses: ./.github/actions/engine-env
+
+      # Go build cache: the key moves once a day so the cache is rewritten at
+      # most once a day per job, branches only read main's cache, and the go
+      # build cache is content addressed so an older cache is always safe to
+      # restore.
+      - id: day
+        shell: bash
+        run: echo "day=$(date -u +%F)" >> $GITHUB_OUTPUT
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: gocache
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: gocache-engine-lint-${{ runner.os }}-${{ hashFiles('engine/go.sum', 'tools/go.sum', 'go.work.sum') }}-${{ steps.day.outputs.day }}
+          restore-keys: |
+            gocache-engine-lint-${{ runner.os }}-${{ hashFiles('engine/go.sum', 'tools/go.sum', 'go.work.sum') }}-
+            gocache-engine-lint-${{ runner.os }}-
+            gocache-engine-static-${{ runner.os }}-${{ hashFiles('engine/go.sum', 'tools/go.sum', 'go.work.sum') }}-
+            gocache-engine-static-${{ runner.os }}-
+
       - name: Vet
         run: cd engine && go vet ./...
 
@@ -772,7 +826,7 @@ jobs:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: gocache-engine-static-${{ runner.os }}-${{ hashFiles('engine/go.sum', 'tools/go.sum', 'go.work.sum') }}-${{ steps.day.outputs.day }}
+          key: gocache-engine-lint-${{ runner.os }}-${{ hashFiles('engine/go.sum', 'tools/go.sum', 'go.work.sum') }}-${{ steps.day.outputs.day }}
 
   engine-live:
     name: engine live checks
@@ -1019,6 +1073,7 @@ jobs:
     needs:
       - engine-tests
       - engine-static
+      - engine-lint
       - engine-live
     if: always()
     steps:
