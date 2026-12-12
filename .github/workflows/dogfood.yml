@@ -494,14 +494,26 @@ jobs:
 
       - name: The build cache the last run left
         # Restored before the check, so a service whose inputs did not change
-        # comes from the cache rather than being built again. The key moves
-        # with the two inputs that change most often, and restore-keys falls
-        # back to the newest cache when they do.
+        # comes from the cache rather than being built again.
+        #
+        # The key ends in the run id on purpose. An exact key hit is never
+        # saved again, so a key made only of the lockfile and the Dockerfile
+        # froze the cache at whatever the first run for those two files built:
+        # every later change to console/ or the API source rebuilt the same
+        # layers on every run, and the layers each run built were thrown away.
+        # With a key that is new every run, the post step saves what this run
+        # built, and restore-keys picks the newest one of the same inputs, then
+        # the newest of any. Measured on the build box with this Dockerfile: 71 s
+        # cold, 25 s with every layer cached, 47 s when only console/ changed.
+        # Each save is about 370 MB, and GitHub evicts the least recently used
+        # entries first, so older af-build entries are what go.
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: ${{ runner.temp }}/af-build-cache
-          key: af-build-${{ runner.os }}-${{ hashFiles('web/package-lock.json', 'deploy/docker/control-plane.Dockerfile') }}
-          restore-keys: af-build-${{ runner.os }}-
+          key: af-build-${{ runner.os }}-${{ hashFiles('web/package-lock.json', 'deploy/docker/control-plane.Dockerfile') }}-${{ github.run_id }}
+          restore-keys: |
+            af-build-${{ runner.os }}-${{ hashFiles('web/package-lock.json', 'deploy/docker/control-plane.Dockerfile') }}-
+            af-build-${{ runner.os }}-
 
       - name: The whole check, the way a customer runs it
         # tools/dogfood runs `af ci` and nothing else of substance. What it

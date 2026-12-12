@@ -542,6 +542,14 @@ and read it and write a fresh copy on each run. Write to a new directory, then
 swap it in only when the run produced one. `mode=max` adds to the cache on every
 write, so without the swap it grows without bound.
 
+End the cache key with the run id. `actions/cache` saves only when the exact key
+was not found, so a key made of the Dockerfile alone is saved once and never
+again: every layer that changed since then is rebuilt on every run. With the run
+id in the key each run saves what it built, and `restore-keys` restores the
+newest entry for the same Dockerfile, then the newest of any. Each entry is as
+large as the cache directory, and GitHub removes the least recently used
+entries first.
+
 ```yaml
 - uses: docker/setup-buildx-action@v4
   with:
@@ -550,8 +558,10 @@ write, so without the swap it grows without bound.
 - uses: actions/cache@v5
   with:
     path: ${{ runner.temp }}/af-build-cache
-    key: af-build-${{ runner.os }}-${{ hashFiles('Dockerfile') }}
-    restore-keys: af-build-${{ runner.os }}-
+    key: af-build-${{ runner.os }}-${{ hashFiles('Dockerfile') }}-${{ github.run_id }}
+    restore-keys: |
+      af-build-${{ runner.os }}-${{ hashFiles('Dockerfile') }}-
+      af-build-${{ runner.os }}-
 - name: Build with the cache
   env:
     AF_BUILDX_BUILDER: af-cache
