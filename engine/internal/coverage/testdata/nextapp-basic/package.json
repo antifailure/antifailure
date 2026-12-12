@@ -1,0 +1,4 @@
+{
+  "name": "basic",
+  "dependencies": { "next": "14.2.3", "react": "18.3.1" }
+}

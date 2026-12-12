@@ -1,0 +1,28 @@
+openapi: 3.0.3
+info:
+  title: Users
+  version: 1.0.0
+paths:
+  /users:
+    parameters: []
+    get:
+      summary: List users
+      responses:
+        "200":
+          description: ok
+    post:
+      summary: Create a user
+      responses:
+        "201":
+          description: created
+  /users/{id}:
+    get:
+      summary: Read a user
+      responses:
+        "200":
+          description: ok
+    delete:
+      summary: Delete a user
+      responses:
+        "204":
+          description: deleted
