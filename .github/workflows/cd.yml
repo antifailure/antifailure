@@ -13,6 +13,25 @@
 # origin answers on that commit. If that check fails, the previous revision gets
 # the traffic back. The rollback lives in deploy/cd/deploy.sh (its step 6).
 #
+# ORDERING. Runs for two commits can finish in either order, and production can
+# be unreachable while a run decides. Each row below is a case. The ordering
+# decision is deploy/cd/fresh-check.sh, and deploy/cd/fresh-check_test.sh builds
+# a throwaway repository for every row.
+#
+#   ORDER OR STATE                        WHAT HAPPENS
+#   A then B (B is newer)                 A deploys. B proceeds, ahead of live A.
+#   B finishes before A                   B deploys. A is superseded by live B and skips.
+#   the same commit, twice                proceeds as a redeploy.
+#   readyz unreachable                    the serving revision names the commit: the
+#                                         revision suffix carries its first eight
+#                                         characters. If that also fails, the run
+#                                         proceeds only when its sha is the head of main.
+#                                         A manual run may proceed with force.
+#   live commit not on main's line        refused, red.
+#   publishing on hold                    refused, red, for every run. The hold is the
+#                                         line `hold:` in .github/publish-hold.txt.
+#   a newer commit gated by approval      plan fails red, and nothing is built.
+#
 # Each deploy is two steps in a fixed order: the CONFIGURATION, then the IMAGE.
 # deploy/cd/apply-config.sh plans the environment's tfvars targeted at the
 # container app alone, refuses anything that is not an env or secret reference
@@ -75,6 +94,11 @@ on:
         required: false
         default: ''
         type: string
+      force:
+        description: 'Manual runs only: deploy when production cannot say what it serves and the sha is not the head of main.'
+        required: false
+        default: false
+        type: boolean
 
 # One run at a time for everything on main, and never cancel one in flight.
 #
@@ -193,6 +217,39 @@ jobs:
         with:
           go-version-file: tools/go.mod
           cache-dependency-path: tools/go.sum
+
+      # PUBLISHING HOLD. A file on main, .github/publish-hold.txt, holds every
+      # deploy while it has a line starting with `hold:`. It is read from main's
+      # head, so a hold is put in place by a commit and lifted by one. A 404 means
+      # no hold. Any other failure to read it stops the run, because a hold we
+      # cannot see is not a reason to deploy.
+      - name: Deploys are not on hold
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -uo pipefail
+          err="$(mktemp)"
+          if content="$(gh api "repos/$REPO/contents/.github/publish-hold.txt?ref=main" --jq .content 2>"$err")"; then
+            holdline="$(printf '%s' "$content" | base64 -d | grep -m1 '^hold:' || true)"
+            if [ -n "$holdline" ]; then
+              reason="${holdline#hold:}"
+              reason="${reason# }"
+              {
+                echo "### deploys"
+                echo
+                echo "Deploys are on hold: $reason"
+              } >> "$GITHUB_STEP_SUMMARY"
+              echo "::error title=Deploys are on hold::${reason}"
+              exit 1
+            fi
+            echo "no hold on main"
+          elif grep -q 'HTTP 404' "$err"; then
+            echo "no publish hold file on main"
+          else
+            echo "::error title=Could not read the publish hold::$(tr '\n' ' ' < "$err")"
+            exit 1
+          fi
 
       # THE PRODUCTION ENVIRONMENT'S APPROVAL RULE.
       #
@@ -420,9 +477,11 @@ jobs:
       contents: read
       id-token: write
     steps:
+      # Full history, so the ordering decision can read main's ancestry.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.plan.outputs.sha }}
+          fetch-depth: 0
 
       - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
@@ -430,62 +489,84 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
-      # A NEWER COMMIT IS NOT ALREADY LIVE.
+      # A NEWER COMMIT IS NOT ALREADY LIVE, AND THIS CHECK FAILS CLOSED.
       #
-      # readyz reports the commit the production origin serves, which is the
-      # AF_COMMIT the image was built with (the "commit" field that
-      # deploy/cd/health-gate.sh reads). Compared against this commit with the
-      # compare API, the answer decides the run:
+      # deploy/cd/fresh-check.sh decides, by git ancestry in the full history of
+      # main (this job's checkout is fetch-depth 0). The live commit comes from:
       #
-      #   ahead      this commit is newer than the live one: deploy it
-      #   identical  this commit is already live: a redeploy, which is harmless
-      #   behind    a newer commit is live: deploy nothing, skip what follows
-      #   diverged   the two are not on one line of main: refuse
+      #   1. readyz, up to five tries with waits of 5, 10, 20 and 30 seconds
+      #   2. the serving revision's name: deploy.sh puts the first eight characters
+      #      of the commit in the revision suffix (c<sha8>-<HHMMSS>), and this job
+      #      is already logged into the Container App
       #
-      # If readyz does not answer or names no commit, the run goes on. The health
-      # gate in deploy.sh is the real check, and a deploy is never blocked by a
-      # status page that is down.
+      # If neither names a commit, the run proceeds only when its sha is the head
+      # of main. A manual run may proceed with force. Everything else is refused
+      # and goes red with the reason.
       - name: A newer commit is not already live
         id: fresh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          FORCE: ${{ inputs.force || 'false' }}
         run: |
           set -uo pipefail
-          # Not curl -f: a 503 from a not-yet-ready origin still names its commit,
-          # and a commit named in the body is what this step needs.
-          body="$(curl -sS -m 10 "${PRODUCTION_URL}/readyz" 2>/dev/null || true)"
-          live="$(printf '%s' "$body" | sed -n 's/.*"commit"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')"
-          if ! grep -Eq '^[0-9a-f]{7,40}$' <<< "$live"; then
-            echo "production names no commit (readyz did not answer or reports none). Going on; the health gate decides."
-            exit 0
+          live=""
+          delays=(5 10 20 30)
+          for attempt in 1 2 3 4 5; do
+            body="$(curl -sS -m 10 "${PRODUCTION_URL}/readyz" 2>/dev/null || true)"
+            live="$(printf '%s' "$body" | sed -n 's/.*"commit"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')"
+            if [ -n "$live" ]; then
+              echo "readyz names commit $live"
+              break
+            fi
+            echo "attempt $attempt: readyz named no commit"
+            if [ "$attempt" -lt 5 ]; then
+              sleep "${delays[$((attempt - 1))]}"
+            fi
+          done
+
+          if [ -z "$live" ]; then
+            rev="$(az containerapp ingress traffic show -n "${PRODUCTION_APP}" -g "${PRODUCTION_RESOURCE_GROUP}" \
+              --query "[?weight>\`0\`] | [0].revisionName" -o tsv 2>/dev/null || true)"
+            live="$(printf '%s' "$rev" | sed -n 's/.*-c\([0-9a-f]\{8\}\)-[0-9]\{6\}$/\1/p')"
+            if [ -n "$live" ]; then
+              echo "readyz named no commit; the serving revision $rev names $live"
+            else
+              echo "readyz named no commit, and the serving revision ('${rev:-none}') names none"
+            fi
           fi
-          status="$(gh api "repos/$REPO/compare/${live}...${SHA}" --jq .status)" || {
-            echo "::error::Could not compare the live commit $live with $SHA."
-            exit 1
-          }
-          case "$status" in
-            ahead)
-              echo "$SHA is ahead of the live commit $live. Deploying it."
+
+          main_head=""
+          if [ -z "$live" ]; then
+            main_head="$(gh api "repos/$REPO/commits/main" --jq .sha 2>/dev/null || true)"
+          fi
+
+          if verdict="$(deploy/cd/fresh-check.sh decide "$SHA" "$live" "$main_head" "$EVENT" "$FORCE")"; then
+            rc=0
+          else
+            rc=$?
+          fi
+          echo "$verdict"
+          case "$rc" in
+            0)
+              echo "deploying $SHA"
               ;;
-            identical)
-              echo "$SHA is already live. Deploying it again, which is a redeploy."
-              ;;
-            behind)
-              echo "$live is live and is newer than $SHA. Nothing is deployed."
+            10)
               echo "skip=true" >> "$GITHUB_OUTPUT"
               {
                 echo "### production"
                 echo
-                echo "Skipped. $live is live and is newer than $SHA, so this run would have moved production backwards."
+                echo "Skipped. $verdict"
               } >> "$GITHUB_STEP_SUMMARY"
               ;;
-            diverged)
-              echo "::error::The live commit $live and $SHA have diverged on main. Refusing to deploy over it."
-              exit 1
-              ;;
             *)
-              echo "::error::Unexpected compare status '$status' for $live...$SHA."
+              {
+                echo "### production"
+                echo
+                echo "Not deployed. $verdict"
+              } >> "$GITHUB_STEP_SUMMARY"
+              echo "::error title=Production was not deployed::$verdict"
               exit 1
               ;;
           esac
