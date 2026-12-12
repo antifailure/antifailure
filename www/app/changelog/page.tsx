@@ -4,17 +4,14 @@ import { PageHero, PageShell } from "@/components/pages/kit";
 import {
   type Block,
   type Category,
+  type Day,
   type Entry,
   type Group,
-  type Release,
   type Span,
-  entryCount,
+  changelogView,
   formatDay,
   formatShortDay,
-  formatSpan,
   frozenCutoff,
-  groupAnchor,
-  releases,
 } from "@/lib/changelog";
 import { pageMetadata } from "@/lib/seo";
 import { ChangelogControls } from "./Controls";
@@ -24,19 +21,13 @@ export const metadata = pageMetadata("/changelog");
 /**
  * The changelog.
  *
- * Two readers, and they want opposite things. One wants to know what a release
- * means and will read a few hundred words; the other is looking for one change
- * and wants it in seconds. The page used to serve neither. Every entry was open
- * on one list, so v1.0.0 rendered as two hundred entries in a column 136,766
- * pixels tall on a desktop and 264,772 on a phone, one entry fully on screen in
- * the whole of it, and no way to see the shape of the release at all.
- *
- * So: a release states its size and its dates and links to its categories,
- * every entry is one scannable line headed by its author's own opening
- * sentence, and opening one is a `details` element. The first reader gets a
- * release they can take in without scrolling; the second gets two hundred
- * headlines to run an eye down, eight of them on a screen, four category
- * jumps, and a search that reads the entries the page is not showing.
+ * Two readers, and they want different things. One wants to know what changed
+ * lately and will scan a few days; the other is looking for one change and
+ * wants it in seconds. So the page is a plain list grouped by the day each
+ * change landed, newest first. A day heading says when, every entry is one
+ * scannable line headed by its author's own opening sentence, and opening one
+ * is a `details` element. The fragments written before commits became the
+ * changelog sit under their own heading at the foot, grouped by category.
  *
  * Collapsed is not hidden. The prose is in the HTML, which is what a crawler,
  * an answer engine and the markdown twin all read, and what the search here
@@ -48,8 +39,7 @@ export const metadata = pageMetadata("/changelog");
  * Separation is a hairline and space.
  */
 export default function ChangelogPage() {
-  const all = releases();
-  const total = all.reduce((n, release) => n + entryCount(release), 0);
+  const { days, archive, total } = changelogView();
 
   return (
     <PageShell>
@@ -74,11 +64,8 @@ export default function ChangelogPage() {
             </p>
           ) : (
             <>
-              {/* The search comes before the releases and the provenance note
-                  comes after all of them. Both were the other way round, which
-                  put two paragraphs about how the page is built between a
-                  reader and the release they came for, and left nothing but
-                  preamble on the first screen. How the dates are read is worth
+              {/* The search comes before the changes and the provenance note
+                  comes after all of them. How the dates are read is worth
                   saying and it is not what anybody opened this page to find
                   out. */}
               {/* The space the search takes is reserved here rather than
@@ -91,9 +78,14 @@ export default function ChangelogPage() {
               <div className="min-h-[69px] max-md:min-h-[124px]">
                 <ChangelogControls total={total} />
               </div>
-              {all.map((release) => (
-                <ReleaseSection key={release.tag ?? "unreleased"} release={release} />
-              ))}
+              {days.length > 0 && (
+                <section data-section>
+                  {days.map((day, index) => (
+                    <DayGroup key={day.day ?? "undated"} day={day} first={index === 0} />
+                  ))}
+                </section>
+              )}
+              {archive.length > 0 && <ArchiveSection groups={archive} />}
               <Provenance />
             </>
           )}
@@ -124,12 +116,13 @@ function Provenance() {
         </p>
         <p className="mt-4">
           {cutoff === null ? (
-            "Every entry here comes from the changelog fragments the repository kept before commit-based entries began."
+            "Every entry here comes from the changelog fragments the repository kept before commit-based entries began. Every change that passes its checks on the main branch ships, so there are no versions."
           ) : (
             <>
               Entries from before the cutoff date ({formatDay(cutoff.date.slice(0, 10))}) come from
-              the changelog fragments the repository kept before commit-based entries began;
-              everything after it is a commit, newest first.
+              the changelog fragments the repository kept before commit-based entries began, and sit
+              under Earlier changes; everything after it is a commit, newest first. Every change that
+              passes its checks on the main branch ships, so there are no versions.
             </>
           )}
         </p>
@@ -138,150 +131,94 @@ function Provenance() {
   );
 }
 
-/**
- * The id of a release's commit group heading. The chip that jumps to it and
- * the heading itself both read it from here, so they cannot drift apart.
- */
-function commitsAnchor(release: Release): string {
-  return `${(release.tag ?? "unreleased").replace(/[^a-zA-Z0-9]+/g, "-")}-commits`;
+/** The id of an archive category heading, and of the chip that jumps to it. */
+function archiveAnchor(category: Category): string {
+  return `earlier-${category}`;
 }
 
 /**
- * Every category chip and the changes chip. [&[hidden]]:hidden, because
- * `hidden` is an attribute selector in the browser's own stylesheet and
- * inline-flex is a class in this one, so the class wins and a chip hidden from
- * script goes on showing. The entries and the sections carry no display class,
- * which is why only the chips need it said.
+ * Every category chip, with [&[hidden]]:hidden, because `hidden` is an attribute
+ * selector in the browser's own stylesheet and inline-flex is a class in this
+ * one, so the class wins and a chip hidden from script goes on showing. The
+ * entries and the sections carry no display class, which is why only the chips
+ * need it said.
  */
 const CHIP_CLASS =
   "inline-flex min-h-11 items-center gap-x-2.5 rounded-full border border-black/15 bg-white px-4 font-mono text-[11px] font-medium uppercase tracking-[0.14em] text-gray-new-20 transition-colors [&[hidden]]:hidden hover:border-black/40 hover:text-black focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-black/60";
 
-function ReleaseSection({ release }: { release: Release }) {
-  const count = entryCount(release);
-  const name = release.tag ?? "Unreleased";
-
+/**
+ * The fragment archive: every entry written before commits became the
+ * changelog, grouped by category. Its chips reach this section and nothing
+ * else.
+ */
+function ArchiveSection({ groups }: { groups: Group[] }) {
   return (
-    <section
-      data-release
-      className="mt-20 border-t border-black/12 pt-10 first-of-type:mt-14 max-md:mt-14 max-md:pt-8"
-    >
-      <div className="flex flex-wrap items-baseline gap-x-6 gap-y-2">
-        <h2 className="text-[36px] leading-dense tracking-tighter text-black max-lg:text-[30px] max-md:text-[26px]">
-          {name}
-        </h2>
-        <p className="font-mono text-[12px] uppercase tracking-[0.12em] text-gray-new-40">
-          {release.date ? (
-            <>
-              Released <time dateTime={release.date}>{formatDay(release.date.slice(0, 10))}</time>
-            </>
-          ) : (
-            "Not released yet"
-          )}
-          {count > 0 ? (
-            <>
-              {" · "}
-              <span data-release-count>{count}</span> entries
-            </>
-          ) : null}
-          {release.span ? ` · landed ${formatSpan(release.span.from, release.span.to)}` : null}
-        </p>
-      </div>
+    <section data-section className="mt-20 border-t border-black/12 pt-10 max-md:mt-14 max-md:pt-8">
+      <h2 className="text-[36px] leading-dense tracking-tighter text-black max-lg:text-[30px] max-md:text-[26px]">
+        Earlier changes
+      </h2>
+      <p className="mt-6 max-w-[720px] text-[17px] leading-7 tracking-extra-tight text-gray-new-40 max-md:text-[16px]">
+        Before commits became the changelog, each entry was a written note. They keep the dates they
+        landed.
+      </p>
 
-      {release.emptyBecause ? (
-        <p className="mt-6 max-w-[720px] text-[17px] leading-7 tracking-extra-tight text-gray-new-40 max-md:text-[16px]">
-          {release.emptyBecause === "predates the convention"
-            ? "This release predates the published changelog."
-            : "This release contains internal changes. See the repository for details."}
-        </p>
-      ) : null}
+      <nav aria-label="Earlier changes by category" className="mt-8 flex flex-wrap gap-2">
+        {groups.map((group) => (
+          <a
+            key={group.category}
+            href={`#${archiveAnchor(group.category)}`}
+            data-chip={archiveAnchor(group.category)}
+            // Named, because the two spans inside concatenate with no space
+            // when a screen reader computes a name from them, and "added49"
+            // is not a thing anybody says. Controls.tsx rewrites this along
+            // with the number beside it, so a search narrowing the page
+            // narrows what this announces too.
+            aria-label={`${group.category}, ${group.entries.length} entries`}
+            className={CHIP_CLASS}
+          >
+            <span className={group.category === "security" ? "text-[#C43D3D]" : undefined}>
+              {group.category}
+            </span>
+            <span className="text-gray-new-50" data-chip-count>
+              {group.entries.length}
+            </span>
+          </a>
+        ))}
+      </nav>
 
-      {release.undated > 0 ? (
-        <p className="mt-6 max-w-[720px] text-[17px] leading-7 tracking-extra-tight text-gray-new-40 max-md:text-[16px]">
-          {release.undated === 1 ? "One entry here carries" : `${release.undated} entries here carry`}{" "}
-          no date. This build could not read the commit that landed them, so the day is left blank
-          rather than guessed.
-        </p>
-      ) : null}
-
-      {/* The shape of the release, before any of it. Four numbers say whether
-          this was a release of new work or of repairs, and whether there is a
-          security entry in it, which is the one question a reader who is not
-          upgrading yet still wants answered. They are links rather than
-          filters: an index that scrolls needs no JavaScript, and the search
-          above is the control that does something an index cannot. */}
-      {release.groups.length > 0 || release.commits.length > 0 ? (
-        <nav aria-label={`${name} by category`} className="mt-8 flex flex-wrap gap-2">
-          {/* Changes comes first because its group is the first one on the page. */}
-          {release.commits.length > 0 && (
-            <a
-              href={`#${commitsAnchor(release)}`}
-              data-chip={commitsAnchor(release)}
-              aria-label={`changes, ${release.commits.length} entries`}
-              className={CHIP_CLASS}
-            >
-              <span>changes</span>
-              <span className="text-gray-new-50" data-chip-count>
-                {release.commits.length}
-              </span>
-            </a>
-          )}
-          {release.groups.map((group) => (
-            <a
-              key={group.category}
-              href={`#${groupAnchor(release, group.category)}`}
-              data-chip={groupAnchor(release, group.category)}
-              // Named, because the two spans inside concatenate with no space
-              // when a screen reader computes a name from them, and "added49"
-              // is not a thing anybody says. Controls.tsx rewrites this along
-              // with the number beside it, so a search narrowing the page
-              // narrows what this announces too.
-              aria-label={`${group.category}, ${group.entries.length} entries`}
-              className={CHIP_CLASS}
-            >
-              <span className={group.category === "security" ? "text-[#C43D3D]" : undefined}>
-                {group.category}
-              </span>
-              <span className="text-gray-new-50" data-chip-count>
-                {group.entries.length}
-              </span>
-            </a>
-          ))}
-        </nav>
-      ) : null}
-
-      {release.commits.length > 0 && (
-        <CommitGroup key="commits" release={release} commits={release.commits} />
-      )}
-      {release.groups.map((group) => (
-        <CategoryGroup key={group.category} release={release} group={group} />
+      {groups.map((group) => (
+        <CategoryGroup key={group.category} group={group} />
       ))}
     </section>
   );
 }
 
-function CommitGroup({ release, commits }: { release: Release; commits: Entry[] }) {
-  const anchor = commitsAnchor(release);
+/**
+ * One day's changes. The day heading holds its own column on a wide screen and
+ * stays there while its entries scroll past, because the label you lose first
+ * in a long list is the one you need most.
+ */
+function DayGroup({ day, first }: { day: Day; first: boolean }) {
+  const count = day.entries.length;
 
   return (
-    <section data-group className="mt-16 max-md:mt-12">
+    <section data-group className={first ? "mt-14" : "mt-16 max-md:mt-12"}>
       <div className="grid grid-cols-[180px_minmax(0,1fr)] gap-x-16 border-t border-black/12 pt-8 max-xl:grid-cols-[150px_minmax(0,1fr)] max-xl:gap-x-10 max-lg:grid-cols-1 max-lg:gap-x-0 max-md:pt-6">
         <div className="self-start lg:sticky lg:top-24">
           <h3
-            id={anchor}
+            id={day.day === null ? "undated" : `day-${day.day}`}
             className="scroll-mt-24 text-[20px] leading-snug tracking-extra-tight text-black capitalize max-xl:scroll-mt-20 max-lg:text-[18px]"
           >
-            Changes
+            {day.day === null ? "Undated" : formatDay(day.day)}
           </h3>
           <p className="mt-2 font-mono text-[11px] uppercase tracking-[0.12em] text-gray-new-40">
-            <span data-group-count>{commits.length}</span> entries
-          </p>
-          <p className="mt-3 max-w-[280px] text-[14px] leading-6 tracking-extra-tight text-gray-new-40 max-lg:hidden">
-            Changes to the product and the site, newest first.
+            <span data-group-count>{count}</span>{" "}
+            <span data-group-noun>{count === 1 ? "change" : "changes"}</span>
           </p>
         </div>
 
         <div className="min-w-0 max-w-[1040px] max-lg:mt-6">
-          {commits.map((entry) => (
+          {day.entries.map((entry) => (
             <EntryRow key={entry.slug} entry={entry} />
           ))}
         </div>
@@ -290,14 +227,14 @@ function CommitGroup({ release, commits }: { release: Release; commits: Entry[] 
   );
 }
 
-function CategoryGroup({ release, group }: { release: Release; group: Group }) {
-  const anchor = groupAnchor(release, group.category);
+function CategoryGroup({ group }: { group: Group }) {
+  const anchor = archiveAnchor(group.category);
 
   return (
     <section data-group className="mt-16 max-md:mt-12">
       {/* The heading holds its own column on a wide screen and stays there
-          while its entries scroll past, for the reason the day used to: the
-          label you lose first in a long list is the one you need most. */}
+          while its entries scroll past, for the same reason the day headings
+          do. */}
       <div className="grid grid-cols-[180px_minmax(0,1fr)] gap-x-16 border-t border-black/12 pt-8 max-xl:grid-cols-[150px_minmax(0,1fr)] max-xl:gap-x-10 max-lg:grid-cols-1 max-lg:gap-x-0 max-md:pt-6">
         <div className="self-start lg:sticky lg:top-24">
           <h3

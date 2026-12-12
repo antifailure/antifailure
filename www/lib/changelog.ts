@@ -34,6 +34,10 @@ import {
  *
  * Everything here runs at build time only, in a Node process, from
  * app/changelog/page.tsx.
+ *
+ * There are no releases. Every change that passes its checks on main ships,
+ * so the page is one list grouped by the day each change landed, with the
+ * fragment archive grouped by category beneath it.
  */
 
 const WWW = process.cwd();
@@ -119,42 +123,8 @@ export type Entry = {
   source?: { sha: string; short: string; url: string };
 };
 
-/** One category's entries within a release. Empty groups are not built. */
+/** One category's entries. Empty groups are not built. */
 export type Group = { category: Category; entries: Entry[] };
-
-export type Release = {
-  /** A tag name, or null for the entries no tag contains yet. */
-  tag: string | null;
-  /** ISO date the tag was cut. Null for unreleased. */
-  date: string | null;
-  /**
-   * Entries grouped by category, in CATEGORY_ORDER, newest first within a
-   * group.
-   *
-   * This page grouped by day first, and the day is the right axis for a
-   * project with a release every fortnight. It is the wrong one for a release
-   * that carries two hundred entries landed over one week: it produced seven
-   * headings with thirty entries under each, which is the same wall with
-   * dates on it. The question a reader of a release actually asks is what kind of
-   * change it is, and whether there is a security entry in it. Every row still
-   * carries the day it landed, so the chronology is not lost, only demoted.
-   */
-  groups: Group[];
-  /** The commits in this release, newest first, none of them in an earlier release. */
-  commits: Entry[];
-  /** The first and last day anything in this release landed. Null when nothing is dated. */
-  span: { from: string; to: string } | null;
-  /** How many entries this build could not date. Rendered, never hidden. */
-  undated: number;
-  /**
-   * Why a release has no public entries, when it has none. Two different
-   * things look identical on the page and are not: a release cut before
-   * fragments existed, and a release every one of whose fragments was
-   * internal. Saying which is the difference between an empty section and a
-   * dishonest one.
-   */
-  emptyBecause: "predates the convention" | "every entry was internal" | null;
-};
 
 /* -------------------------------------------------------------------------
  * Parsing
@@ -481,7 +451,7 @@ export function parseCommitMessage(subject: string, body: string): {
 }
 
 /* -------------------------------------------------------------------------
- * Dates and releases, from git
+ * Dates, from git
  * ---------------------------------------------------------------------- */
 
 const STRICT = process.env.CI === "true" || process.env.CI === "1";
@@ -576,35 +546,6 @@ function landingDates(): Map<string, string> {
   }
   if (dates.size === 0) unavailable("no commit in this history touches .changes");
   return dates;
-}
-
-type Tag = { name: string; date: string; fragments: Set<string>; hasDir: boolean };
-
-/** Every release tag, oldest first, with the fragments its tree carries. */
-function tags(): Tag[] {
-  let names: string[];
-  try {
-    names = git(["tag", "--list", "v*", "--sort=version:refname"])
-      .split("\n")
-      .map((n) => n.trim())
-      .filter(Boolean);
-  } catch {
-    return [];
-  }
-  const out: Tag[] = [];
-  for (const name of names) {
-    try {
-      const date = git(["log", "-1", "--format=%aI", name]).trim();
-      const listed = git(["ls-tree", "-r", "--name-only", name, "--", ".changes"])
-        .split("\n")
-        .map((f) => f.trim())
-        .filter(Boolean);
-      out.push({ name, date, fragments: new Set(listed), hasDir: listed.length > 0 });
-    } catch {
-      // A tag that cannot be read is left out rather than guessed at.
-    }
-  }
-  return out;
 }
 
 /**
@@ -799,97 +740,51 @@ function groupByCategory(entries: Entry[]): Group[] {
   return groups;
 }
 
-function landedSpan(entries: Entry[]): { from: string; to: string } | null {
-  const days = entries
-    .map((entry) => entry.landed)
-    .filter((landed): landed is string => landed !== null)
-    .map((landed) => landed.slice(0, 10))
-    .sort();
-  if (days.length === 0) return null;
-  return { from: days[0], to: days[days.length - 1] };
-}
+/** One day's entries, newest first. `day` is null for the entries this build could not date. */
+export type Day = { day: string | null; entries: Entry[] };
 
 /**
- * The releases, newest first, with the unreleased entries at the top.
+ * Consecutive entries grouped by the day they landed.
  *
- * As of the first build of this page every one of the 125 fragments is
- * unreleased. `v0.1.0` and `v0.1.1` were both cut on 26 August 2026 and
- * neither tree contains a `.changes` directory at all, so the convention began
- * after both of them. That is why the two render as empty sections saying so,
- * rather than being filled in with work that plausibly shipped in them. An
- * accurate unreleased section beats a version history that is fiction, and
- * nothing here is allowed to guess which release an entry belongs to: an entry
- * is in a release when that release's own tree carries the file.
+ * The day is the first ten characters of the landed date, which is the same
+ * date the row shows beside the entry, so a heading and the rows under it
+ * cannot disagree. Order is kept as given. Entries this build could not date
+ * are gathered into one final group rather than scattered down the list: an
+ * admitted gap, and easy to see where it is.
  */
-export function releases(): Release[] {
-  const cutoff = frozenCutoff();
-  const dates = landingDates();
-  const entries = readEntries(dates);
-  const allCommits = cutoff ? readCommits(cutoff.sha) : [];
-
-  const claimed = new Set<string>();
-  const out: Release[] = [];
-
-  for (const tag of tags()) {
-    const mine = entries.filter(
-      (entry) => !claimed.has(entry.slug) && tag.fragments.has(`.changes/${entry.slug}.md`),
-    );
-    const commitSlugs = cutoff
-      ? new Set(
-          git(["rev-list", "--first-parent", `${cutoff.sha}..${tag.name}`])
-            .split("\n")
-            .map((sha) => sha.trim())
-            .filter(Boolean)
-            .map((sha) => `c-${sha.slice(0, 8)}`),
-        )
-      : new Set<string>();
-    const commits = allCommits.filter(
-      (commit) => !claimed.has(commit.slug) && commitSlugs.has(commit.slug),
-    );
-    const releaseEntries = [...mine, ...commits];
-    for (const entry of releaseEntries) claimed.add(entry.slug);
-    out.push({
-      tag: tag.name,
-      date: tag.date,
-      groups: groupByCategory(mine),
-      commits,
-      span: landedSpan(releaseEntries),
-      undated: releaseEntries.filter((entry) => !entry.landed).length,
-      emptyBecause:
-        releaseEntries.length > 0 ? null : tag.hasDir ? "every entry was internal" : "predates the convention",
-    });
+export function groupByDay(entries: Entry[]): Day[] {
+  const days: Day[] = [];
+  const undated: Entry[] = [];
+  for (const entry of entries) {
+    if (entry.landed === null) {
+      undated.push(entry);
+      continue;
+    }
+    const day = entry.landed.slice(0, 10);
+    const last = days[days.length - 1];
+    if (last && last.day === day) last.entries.push(entry);
+    else days.push({ day, entries: [entry] });
   }
-  out.reverse();
-
-  const unreleased = entries.filter((entry) => !claimed.has(entry.slug));
-  const unreleasedCommits = allCommits.filter((commit) => !claimed.has(commit.slug));
-  out.unshift({
-    tag: null,
-    date: null,
-    groups: groupByCategory(unreleased),
-    commits: unreleasedCommits,
-    span: landedSpan([...unreleased, ...unreleasedCommits]),
-    undated: [...unreleased, ...unreleasedCommits].filter((entry) => !entry.landed).length,
-    emptyBecause: null,
-  });
-  return out;
-}
-
-/** How many public entries a release carries, for the count beside its name. */
-export function entryCount(release: Release): number {
-  return release.groups.reduce((total, group) => total + group.entries.length, 0) + release.commits.length;
+  if (undated.length > 0) days.push({ day: null, entries: undated });
+  return days;
 }
 
 /**
- * The id a category heading answers to, as `v1-0-0-security`.
+ * Everything the changelog page shows, read once.
  *
- * A tag carries dots, which are legal in an id and are an attribute selector
- * away from being a class in every stylesheet and a mistake in every
- * `querySelector` that forgets to escape them. The page reaches these from
- * JavaScript, so they are spelled without.
+ * The commits after the cutoff, grouped by day, and every fragment in the
+ * archive, grouped by category. A fragment keeps the day it landed. No release
+ * tag is consulted anywhere.
  */
-export function groupAnchor(release: Release, category: Category): string {
-  return `${(release.tag ?? "unreleased").replace(/[^a-zA-Z0-9]+/g, "-")}-${category}`;
+export function changelogView(): { days: Day[]; archive: Group[]; total: number } {
+  const cutoff = frozenCutoff();
+  const commits = cutoff ? readCommits(cutoff.sha) : [];
+  const fragments = readEntries(landingDates());
+  return {
+    days: groupByDay(commits),
+    archive: groupByCategory(fragments),
+    total: commits.length + fragments.length,
+  };
 }
 
 /**
@@ -922,28 +817,6 @@ export function formatShortDay(date: string): string {
     day: "numeric",
     timeZone: "UTC",
   });
-}
-
-/**
- * The days a release's work landed between, written the way a person says it.
- *
- * The repeated half of the two dates comes off: "26 to 29 August 2026" rather
- * than "26 August 2026 to 29 August 2026", which is the same fact with eleven
- * words in it. Both dates are still in the markup, on the entries themselves.
- */
-export function formatSpan(from: string, to: string): string {
-  if (from === to) return formatDay(from);
-  const [fromYear, fromMonth] = from.split("-");
-  const [toYear, toMonth] = to.split("-");
-  const day = (date: string) => String(Number(date.slice(8, 10)));
-  if (fromYear === toYear && fromMonth === toMonth) {
-    return `${day(from)} to ${formatDay(to)}`;
-  }
-  if (fromYear === toYear) {
-    const head = formatDay(from).replace(new RegExp(` ${fromYear}$`), "");
-    return `${head} to ${formatDay(to)}`;
-  }
-  return `${formatDay(from)} to ${formatDay(to)}`;
 }
 
 /** The most recent day anything landed, for the sitemap's lastmod. */

@@ -21,7 +21,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
  * anything here.
  *
  * There are no category filters, and there were. They filtered to exactly what
- * the category links in each release already scroll to, in a second row of
+ * the category links on the page already scroll to, in a second row of
  * pills carrying the same four words and the same four numbers as the first.
  * Two controls that look alike and do different things is worse than one, so
  * the categories stay a server rendered index that works with JavaScript off,
@@ -89,6 +89,9 @@ export function ChangelogControls({ total }: { total: number }) {
       group.hidden = count === 0;
       const badge = group.querySelector("[data-group-count]");
       if (badge) badge.textContent = String(count);
+      // A day heading says "1 change" and "2 changes"; the noun follows the number on screen.
+      const noun = group.querySelector("[data-group-noun]");
+      if (noun) noun.textContent = count === 1 ? "change" : "changes";
 
       const anchor = group.querySelector("h3")?.id;
       const chip = anchor ? document.querySelector<HTMLElement>(`[data-chip="${anchor}"]`) : null;
@@ -101,16 +104,12 @@ export function ChangelogControls({ total }: { total: number }) {
       }
     }
 
-    // A release whose every entry is filtered out is hidden with them, rather
-    // than left as a heading over nothing. The two that predate the convention
-    // carry no entries at all and hide as soon as anything is being searched
-    // for, because they cannot be the answer to it.
-    for (const release of document.querySelectorAll<HTMLElement>("[data-release]")) {
-      const inside = [...release.querySelectorAll<HTMLElement>("[data-entry]")];
+    // A section whose every entry is filtered out is hidden with them, rather
+    // than left as a heading over nothing.
+    for (const section of document.querySelectorAll<HTMLElement>("[data-section]")) {
+      const inside = [...section.querySelectorAll<HTMLElement>("[data-entry]")];
       const count = inside.filter((entry) => !entry.hidden).length;
-      release.hidden = needle !== "" && count === 0;
-      const badge = release.querySelector("[data-release-count]");
-      if (badge) badge.textContent = String(count);
+      section.hidden = needle !== "" && count === 0;
     }
 
     setShown(visible);
@@ -163,7 +162,7 @@ export function ChangelogControls({ total }: { total: number }) {
         </button>
       </div>
 
-      {/* Empty until a search narrows something, because the release below
+      {/* Empty until a search narrows something, because the day headings below
           already says how many entries there are and printing the same number
           twice in four inches teaches a reader to stop reading both. The
           element stays in the tree either way, and takes no room while it is

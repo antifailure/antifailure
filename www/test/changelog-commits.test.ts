@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseCommitMessage, type Span } from "../lib/changelog";
+import { groupByDay, parseCommitMessage, type Entry, type Span } from "../lib/changelog";
 import {
   chipIdentifiers,
   endHeadline,
@@ -745,4 +745,67 @@ test("security: a body with a trailer, an email and a javascript link still come
   assert.ok(!serialized.includes("Reported-by"), "no review trailer survives");
   assert.ok(!serialized.includes("javascript:"), "no javascript URL survives");
   assert.ok(words(spans).includes("Fixed the export."), "the product sentence survives");
+});
+
+/* -------------------------------------------------------------------------
+ * groupByDay
+ * ---------------------------------------------------------------------- */
+
+/** A minimal entry: only the fields groupByDay reads are meaningful. */
+function dayEntry(slug: string, landed: string | null): Entry {
+  return { slug, headline: [{ kind: "text", text: slug }], categories: ["added"], sections: [], landed };
+}
+
+test("groupByDay: no entries gives no groups", () => {
+  assert.deepEqual(groupByDay([]), []);
+});
+
+test("groupByDay: consecutive entries on one day share a group, and order is kept", () => {
+  const a = dayEntry("a", "2026-12-10T12:00:00Z");
+  const b = dayEntry("b", "2026-12-10T09:00:00Z");
+  const c = dayEntry("c", "2026-12-09T18:00:00Z");
+  assert.deepEqual(groupByDay([a, b, c]), [
+    { day: "2026-12-10", entries: [a, b] },
+    { day: "2026-12-09", entries: [c] },
+  ]);
+});
+
+test("groupByDay: two entries a day apart give two groups", () => {
+  const a = dayEntry("a", "2026-12-10T12:00:00Z");
+  const b = dayEntry("b", "2026-12-09T12:00:00Z");
+  assert.deepEqual(groupByDay([a, b]), [
+    { day: "2026-12-10", entries: [a] },
+    { day: "2026-12-09", entries: [b] },
+  ]);
+});
+
+test("groupByDay: an entry at 23:59 and one at 00:01 UTC the next day split into two days", () => {
+  const late = dayEntry("late", "2026-12-10T23:59:00Z");
+  const early = dayEntry("early", "2026-12-11T00:01:00Z");
+  assert.deepEqual(groupByDay([early, late]), [
+    { day: "2026-12-11", entries: [early] },
+    { day: "2026-12-10", entries: [late] },
+  ]);
+  const offset = dayEntry("offset", "2026-12-10T23:59:00+00:00");
+  assert.deepEqual(groupByDay([dayEntry("next", "2026-12-11T00:01:00+00:00"), offset]).map((g) => g.day), [
+    "2026-12-11",
+    "2026-12-10",
+  ]);
+});
+
+test("groupByDay: an undated entry goes in a final day-null group, wherever it sits", () => {
+  const a = dayEntry("a", "2026-12-10T12:00:00Z");
+  const undated = dayEntry("undated", null);
+  const b = dayEntry("b", "2026-12-09T12:00:00Z");
+  assert.deepEqual(groupByDay([a, undated, b]), [
+    { day: "2026-12-10", entries: [a] },
+    { day: "2026-12-09", entries: [b] },
+    { day: null, entries: [undated] },
+  ]);
+});
+
+test("groupByDay: every undated entry shares one final group", () => {
+  const one = dayEntry("one", null);
+  const two = dayEntry("two", null);
+  assert.deepEqual(groupByDay([one, two]), [{ day: null, entries: [one, two] }]);
 });
