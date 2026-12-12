@@ -161,7 +161,7 @@ func draftFixture(t *testing.T, conn *pgx.Conn) fixtureDraft {
 	require.NoError(t, err)
 	rs, err := masking.NewRuleSet(nil)
 	require.NoError(t, err)
-	assignments := rs.Probing(masking.NewPostgresProber(conn)).Assign(tables)
+	assignments := rs.WithDeferredKeys().Probing(masking.NewPostgresProber(conn)).Assign(tables)
 	refused, err := masking.DraftRefusals(tables, assignments, func(rs *masking.RuleSet) (*masking.RuleSet, error) {
 		return rs, nil
 	}, masking.NewPostgresProber(conn))
@@ -205,7 +205,7 @@ func assignWith(t *testing.T, conn *pgx.Conn, tables []masking.Table, rules []ma
 	t.Helper()
 	rs, err := masking.NewRuleSet(rules)
 	require.NoError(t, err)
-	return rs.Probing(masking.NewPostgresProber(conn)).Assign(tables)
+	return rs.WithDeferredKeys().Probing(masking.NewPostgresProber(conn)).Assign(tables)
 }
 
 // columnKey names a column the way the plan and DraftRules do.
@@ -303,13 +303,14 @@ func TestSetupFixture_QuestionsAsked(t *testing.T) {
 
 	// What init lists: the built in rules' own decisions plus the drafted rules
 	// the plan will refuse. maker_accounts.id is open because its CHECK ties it
-	// to provider. mcp_oauth_codes.hash is open because the draft keeps its
-	// hash_hex rule and the plan refuses that rule, since mcp_oauth_tokens refers
-	// to the key without ON UPDATE CASCADE.
+	// to provider. mcp_oauth_codes.hash is no longer open: its key is referenced
+	// by mcp_oauth_tokens.code_hash without ON UPDATE CASCADE, but the draft writes
+	// no rule for that child, so the child takes the parent's hash_hex and the
+	// pair is masked together (WithDeferredKeys).
 	undecided := append(undecidedNames(draft.assignments), refusedNames(draft.refused)...)
 	sort.Strings(undecided)
 	t.Logf("undecided columns after init: %d %v", len(undecided), undecided)
-	require.Equal(t, []string{"public.maker_accounts.id", "public.mcp_oauth_codes.hash"}, undecided)
+	require.Equal(t, []string{"public.maker_accounts.id"}, undecided)
 
 	reloaded := writeAndLoadRules(t, draft.tables, draft.rules)
 	after := assignWith(t, conn, draft.tables, reloaded)

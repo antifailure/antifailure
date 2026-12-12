@@ -51,7 +51,7 @@ func TestSupabaseBranchGolden_PlanTimeProblemsThenFirstRunVerifies(t *testing.T)
 		{Table: "storage.buckets", Column: "allowed_mime_types", Transform: "nullify", Why: "a person's rule"},
 	})
 
-	// Step 2: MaskPlan should show two problems. public.run_tokens.run_token is a
+	// Step 2: MaskPlan should show one problem. public.run_tokens.run_token is a
 	// uuid column, so the masking auto-choice picks uuid_remap for it and it is
 	// no longer a question.
 	plan, err := r.o.MaskPlan(ctx)
@@ -60,11 +60,14 @@ func TestSupabaseBranchGolden_PlanTimeProblemsThenFirstRunVerifies(t *testing.T)
 	require.False(t, plan.Plan.Runnable(), "plan must not be runnable with its problems")
 	problemsDesc := masking.DescribeProblems(plan.Plan.Problems)
 	require.NotContains(t, problemsDesc, "public.run_tokens.run_token", "a uuid column is chosen for automatically, so it is no plan problem")
-	require.Contains(t, problemsDesc, "public.workspaces.handle", "plan problems must mention handle")
-	require.Contains(t, problemsDesc, "workspace_members_workspace_handle_fkey", "plan problems must mention the FK name")
+	// The handle and the key that references it are no longer questions: both
+	// columns get the same keyed transform and link, and the golden refresh
+	// masks them together in one transaction.
+	require.NotContains(t, problemsDesc, "public.workspaces.handle", "a referenced key the refresh can mask with its child is no plan problem")
+	require.NotContains(t, problemsDesc, "workspace_members_workspace_handle_fkey", "nor is the key that references it")
 	require.Contains(t, problemsDesc, "storage.buckets.allowed_mime_types", "plan problems must mention allowed_mime_types")
 	require.Contains(t, problemsDesc, "supabase_storage_admin", "plan problems must mention supabase_storage_admin")
-	require.Len(t, plan.Plan.Problems, 2, "exactly two plan problems expected, got %d: %s", len(plan.Plan.Problems), problemsDesc)
+	require.Len(t, plan.Plan.Problems, 1, "exactly one plan problem expected, got %d: %s", len(plan.Plan.Problems), problemsDesc)
 
 	// Step 3: Write the supabase decisions; plan is now runnable
 	r.WriteMaskingRules(supabaseDecisions())

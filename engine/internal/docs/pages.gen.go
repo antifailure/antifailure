@@ -3839,11 +3839,21 @@ That needs the table's owner. A role that is not the owner falls back to
 neither stops with an error that names the triggers, instead of the trigger's own
 message.
 
-Foreign keys stay enforced. A rewritten column that other tables reference is only
+Foreign keys stay enforced. A rewritten column that other tables reference is
 allowed when the constraint is ` + "`" + `ON UPDATE CASCADE` + "`" + `: the database then rewrites the
-child rows too, including tables outside the plan. Without the cascade the run is
-refused before anything is written, with the constraint named, because the
-alternative leaves the children holding the real value. The replica role is never
+child rows too, including tables outside the plan. A constraint with no cascade
+(` + "`" + `ON UPDATE NO ACTION` + "`" + `) is also allowed, in one case: the referenced column and
+every column that references it are rewritten with the same transform and the same
+link, so they get the same new value. Antifailure then rewrites the parent and its
+children in one transaction, lets the database check the key just before that
+transaction commits, and puts the constraint back exactly as it was. If any child
+is left with a value that has no parent, nothing is written. This applies only to the
+copy being filled, a golden or an environment's branch, and never to a source
+database.
+Any other constraint without a cascade (` + "`" + `RESTRICT` + "`" + `, ` + "`" + `SET NULL` + "`" + `, a key over several
+columns, a child with a different rule) is refused before anything is written, with
+the constraint named, because the alternative leaves the children holding the real
+value. The replica role is never
 used for a table that a cascade starts from. After the last table every foreign
 key in the database, single column or composite, with a rewritten column on either
 side, is read from the catalog and checked for child rows with no parent. The error

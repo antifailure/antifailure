@@ -71,6 +71,17 @@ type Executor struct {
 	noReplica map[string]string
 	// childSideRewrite names the tables with a rewritten foreign key column.
 	childSideRewrite map[string]bool
+	// allowDeferred is ExecutorOptions.AllowDeferredKeys.
+	allowDeferred bool
+	// deferredKeys are the foreign keys masked together with their tables, in one
+	// transaction (execute_deferred.go). deferredTables names those tables, which
+	// never take the replica role and are never checkpointed.
+	deferredKeys   []foreignKey
+	deferredTables map[string]bool
+	// beforeKeyCheck is a test seam: when set, applyDeferredGroup calls it on the
+	// group's transaction right before SET CONSTRAINTS ALL IMMEDIATE, so a test can
+	// break a row and watch the foreign key refuse it. Production code never sets it.
+	beforeKeyCheck func(ctx context.Context, tx pgx.Tx) error
 }
 
 // ExecutorOptions configure an executor.
@@ -79,6 +90,17 @@ type ExecutorOptions struct {
 	Clock       clock.Clock
 	Checkpoints Checkpointer
 	Progress    func(Progress)
+	// AllowDeferredKeys lets a foreign key whose parent and child are rewritten by
+	// the same keyed transform with the same Link be masked in one transaction, with
+	// the key deferred until just before that transaction commits. Off by default:
+	// a plan that needs it is refused with the usual message.
+	//
+	// Set only where the plan was made with WithDeferredKeys, so the plan that is
+	// read and the plan that runs agree (the env test checks each call site). Only
+	// the golden refresh and MaskApply set it, and both write a copy af created: an
+	// executor is only ever given the target connection, so nothing it writes is a
+	// source or a production database.
+	AllowDeferredKeys bool
 }
 
 // NewExecutor returns an executor for a key.
@@ -92,6 +114,7 @@ func NewExecutor(opts ExecutorOptions) (*Executor, error) {
 	return &Executor{
 		key: opts.Key, clock: opts.Clock,
 		checkpoints: opts.Checkpoints, report: opts.Progress,
+		allowDeferred: opts.AllowDeferredKeys,
 	}, nil
 }
 
@@ -131,7 +154,29 @@ func (e *Executor) Apply(ctx context.Context, conn *pgx.Conn, plan Plan) (Result
 		return Result{Refused: true}, err
 	}
 
+	// Deferred groups go first. Each is one transaction, so it is whole or not
+	// written at all, and it takes no checkpoint, so a resumed run never sees it as
+	// partly done.
+	for _, g := range e.deferredGroups(plan) {
+		rows, err := e.applyDeferredGroup(ctx, conn, g)
+		if err != nil {
+			res.Duration = e.clock.Since(started)
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return res, &InterruptedError{
+					Table: g.tables[0].Table.String(), Rows: res.Rows,
+					Resumable: false, cause: ctxErr, store: err,
+				}
+			}
+			return res, err
+		}
+		res.Rows += rows
+		res.Tables += len(g.tables)
+	}
+
 	for _, tp := range plan.Tables {
+		if e.deferredTables[tp.Table.String()] {
+			continue
+		}
 		rows, resumed, err := e.applyTable(ctx, conn, tp)
 		res.Rows += rows
 		res.Resumed = res.Resumed || resumed

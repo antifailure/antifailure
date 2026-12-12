@@ -91,6 +91,10 @@ type Table struct {
 	// only possible when the constraint is ON UPDATE CASCADE, and the plan needs
 	// to know that before the run, not on the table where it fails.
 	ReferencedBy []Reference
+	// References are the foreign keys this table holds, whatever table they point
+	// at. The planner needs both lists: a key whose parent is not in the catalog is
+	// still a key this table's rewritten column takes part in.
+	References []Reference
 	// UpdateTriggers are the names of the triggers that fire on UPDATE of this
 	// table and are enabled, which a rewrite would run. The masking run disables
 	// them for the chunk it is writing, and that needs more than a write
@@ -559,7 +563,9 @@ type Reference struct {
 	// columns on that side.
 	Child        string
 	ChildColumns []string
-	// ParentColumns are the referenced columns of this table.
+	// Parent is the table it references, as schema.table. ParentColumns are the
+	// referenced columns on that table.
+	Parent        string
 	ParentColumns []string
 	// OnUpdate is the constraint's update action: a no action, r restrict,
 	// c cascade, n set null, d set default.
@@ -584,8 +590,14 @@ func readReferences(ctx context.Context, conn *pgx.Conn, tables map[string]*Tabl
 		}
 		t.ReferencedBy = append(t.ReferencedBy, Reference{
 			Constraint: f.name, Child: f.child(), ChildColumns: f.childCols,
-			ParentColumns: f.parentCols, OnUpdate: f.onUpdate, OnDelete: f.onDelete,
+			Parent: f.parent(), ParentColumns: f.parentCols, OnUpdate: f.onUpdate, OnDelete: f.onDelete,
 		})
+		if c, ok := tables[f.child()]; ok {
+			c.References = append(c.References, Reference{
+				Constraint: f.name, Child: f.child(), ChildColumns: f.childCols,
+				Parent: f.parent(), ParentColumns: f.parentCols, OnUpdate: f.onUpdate, OnDelete: f.onDelete,
+			})
+		}
 	}
 	return nil
 }

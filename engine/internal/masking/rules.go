@@ -155,6 +155,9 @@ type RuleSet struct {
 	// copied from production, as schema.table. Nil means nobody said, and then
 	// nothing is assumed about which platform tables are empty.
 	carried map[string]bool
+	// deferKeys plans the foreign keys the executor masks together with their
+	// tables (WithDeferredKeys). Off by default.
+	deferKeys bool
 }
 
 // WithCarriedTables says which platform tables' rows the copy brought across.
@@ -347,6 +350,9 @@ type Assignment struct {
 	// It contains a detailed message with the constraint name and a failing
 	// output example. When set, checkFeasible uses this as the Problem.
 	ProbeFailure string
+	// refusal is set when adaptToReferences refused the column, so the post pass
+	// that WithDeferredKeys turns on can tell that refusal from every other one.
+	refusal *referenceRefusal
 }
 
 // Masked reports whether a rule decided this column, including a decision that
@@ -734,6 +740,15 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 			}
 			out = append(out, a)
 		}
+	}
+	// Once every column has its decision, a default child takes its parent's Link
+	// (always). With WithDeferredKeys a default child also takes its parent's
+	// transform, and a referenced column the executor can mask with its keys is let
+	// through. All of these need the whole set.
+	out = alignDefaultChildLinks(out)
+	if rs.deferKeys {
+		out = adoptParentTransforms(out)
+		out = deferReferenceProblems(out)
 	}
 	return out
 }
@@ -1460,6 +1475,7 @@ func adaptToReferences(a Assignment) Assignment {
 		"or a secret is never kept for you. Either make each constraint ON UPDATE CASCADE on the source so the rows pointing "+
 		"at it follow the new value, exclude the rows, or decide the column is safe with a preserve rule of your own",
 		a.Table.Name+"."+a.Column.Name, a.Transform, list)
+	a.refusal = &referenceRefusal{problem: a.Problem, refs: blocking}
 	return a
 }
 

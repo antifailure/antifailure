@@ -57,6 +57,9 @@ func assignDrafted(tables []Table, first []Assignment, configure func(*RuleSet) 
 			return nil, err
 		}
 	}
+	// The plan that init previews is the one the golden refresh runs, so the
+	// second pass plans deferred keys the same way (WithDeferredKeys).
+	rs = rs.WithDeferredKeys()
 	if prober != nil {
 		rs = rs.Probing(prober)
 	}

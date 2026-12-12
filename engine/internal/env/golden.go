@@ -795,7 +795,8 @@ func (o *Orchestrator) maskDatabase(
 	if err != nil {
 		return 0, 0, aferrors.Wrap(err, aferrors.AFMSK010, "detail", err.Error())
 	}
-	plan := masking.BuildPlan(tables, rules.Probing(masking.NewPostgresProber(conn)).Assign(tables), hash)
+	// Deferred keys on: the refresh runs this plan on the copy it fills, and the executor below has AllowDeferredKeys on.
+	plan := masking.BuildPlan(tables, rules.WithDeferredKeys().Probing(masking.NewPostgresProber(conn)).Assign(tables), hash)
 	if !plan.Runnable() {
 		return 0, 0, aferrors.Coded(aferrors.AFMSK010,
 			"detail", masking.DescribeProblems(plan.Problems))
@@ -874,6 +875,10 @@ func (o *Orchestrator) maskDatabase(
 	finished := 0
 	exec, err := masking.NewExecutor(masking.ExecutorOptions{
 		Key: key, Clock: o.opts.Clock,
+		// The golden copy is the only database this executor writes, and the
+		// refresh is filling it. Only here, and not on MaskApply, which writes a
+		// branch.
+		AllowDeferredKeys: true,
 		Progress: func(p masking.Progress) {
 			if !p.Finished {
 				return
@@ -1031,7 +1036,8 @@ func (o *Orchestrator) unruledColumns(ctx context.Context, conn *pgx.Conn) ([]st
 	if err != nil {
 		return nil, aferrors.Wrap(err, aferrors.AFMSK010, "detail", err.Error())
 	}
-	return masking.BuildPlan(tables, rules.Probing(masking.NewPostgresProber(conn)).Assign(tables), hash).CopiedUnchangedNames(), nil
+	// Deferred keys on: this reports what the refresh copied unchanged, so it must read the same plan the refresh runs.
+	return masking.BuildPlan(tables, rules.WithDeferredKeys().Probing(masking.NewPostgresProber(conn)).Assign(tables), hash).CopiedUnchangedNames(), nil
 }
 
 // describeSkip splits one of verify.Scan's skipped lines into the fields the
@@ -1096,7 +1102,8 @@ func (o *Orchestrator) MaskPlan(ctx context.Context) (*PlanResult, error) {
 		return nil, aferrors.Wrap(err, aferrors.AFMSK010, "detail", err.Error())
 	}
 	return &PlanResult{
-		Plan:      masking.BuildPlan(tables, rules.Probing(masking.NewPostgresProber(conn)).Assign(tables), hash),
+		// Deferred keys on: the plan the person reads is the plan MaskApply runs.
+		Plan:      masking.BuildPlan(tables, rules.WithDeferredKeys().Probing(masking.NewPostgresProber(conn)).Assign(tables), hash),
 		RulesHash: hash,
 		Source:    source,
 	}, nil
@@ -1139,7 +1146,8 @@ func (o *Orchestrator) MaskDraft(ctx context.Context) (*DraftResult, error) {
 	if err != nil {
 		return nil, aferrors.Wrap(err, aferrors.AFMSK010, "detail", err.Error())
 	}
-	assignments := rules.Probing(masking.NewPostgresProber(conn)).Assign(tables)
+	// Deferred keys on: init shows the decisions and refusals the plan will make.
+	assignments := rules.WithDeferredKeys().Probing(masking.NewPostgresProber(conn)).Assign(tables)
 	refused, err := masking.DraftRefusals(tables, assignments, func(rs *masking.RuleSet) (*masking.RuleSet, error) {
 		return o.withProviderFacts(rs), nil
 	}, masking.NewPostgresProber(conn))
@@ -1226,14 +1234,20 @@ func (o *Orchestrator) MaskApply(ctx context.Context) (masking.Result, error) {
 	if err != nil {
 		return masking.Result{}, aferrors.Wrap(err, aferrors.AFMSK010, "detail", err.Error())
 	}
-	plan := masking.BuildPlan(tables, rules.Probing(masking.NewPostgresProber(conn)).Assign(tables), hash)
+	// Deferred keys on: this writes the environment's branch, a copy af created, and
+	// the executor below has AllowDeferredKeys on, so the plan the person read and
+	// the plan that runs are the same plan. See the matching note on the executor.
+	plan := masking.BuildPlan(tables, rules.WithDeferredKeys().Probing(masking.NewPostgresProber(conn)).Assign(tables), hash)
 	if !plan.Runnable() {
 		return masking.Result{Refused: true}, aferrors.Coded(aferrors.AFMSK010,
 			"detail", masking.DescribeProblems(plan.Problems))
 	}
 
+	// AllowDeferredKeys matches the planner option above: the branch is a copy af
+	// created, so keys the plan defers run in one transaction on it.
 	exec, err := masking.NewExecutor(masking.ExecutorOptions{
 		Key: key, Clock: o.opts.Clock,
+		AllowDeferredKeys: true,
 		Progress: func(p masking.Progress) {
 			if p.Finished {
 				o.progress(fmt.Sprintf("masked %s (%d rows)", p.Table, p.Rows))
@@ -1567,7 +1581,9 @@ func (o *Orchestrator) MaskPreview(ctx context.Context, table string, rows int) 
 	if err != nil {
 		return nil, aferrors.Wrap(err, aferrors.AFMSK010, "detail", err.Error())
 	}
-	plan := masking.BuildPlan(tables, rules.Probing(masking.NewPostgresProber(conn)).Assign(tables), hash)
+	// Deferred keys on, so the preview shows the values apply writes: the plan that
+	// preview reads is the one MaskApply runs.
+	plan := masking.BuildPlan(tables, rules.WithDeferredKeys().Probing(masking.NewPostgresProber(conn)).Assign(tables), hash)
 
 	for _, tp := range plan.Tables {
 		if table != "" && tp.Table.Name != table && tp.Table.String() != table {

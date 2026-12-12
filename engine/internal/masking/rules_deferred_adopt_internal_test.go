@@ -1,0 +1,97 @@
+package masking
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+// A default child adopts the transform and Link of the column it references when
+// that column is rewritten, with deferred keys on. text columns are used because
+// the defaults keep an unmatched uuid that a key points at, so they would not
+// decide a transform for it.
+
+// The default child takes the parent's transform and Link with the option on, and
+// the pair is cleared. With the option off it keeps its default and the refusal
+// stays.
+func TestDefaultChildAdoptsTheParentsTransformOnlyWithTheOption(t *testing.T) {
+	tables := dpKeyTablesOf("text", "a", []string{"ref"}, []string{"parent_ref"})
+	rules := []Rule{dpRule("parents", "ref", "hash_hex", "customer")}
+
+	off := dpAssign(t, tables, rules, false)
+	child := dpFind(t, off, "public.kids.parent_ref")
+	require.Equal(t, "nullify", child.Transform, "option off: the child keeps its default")
+	require.Equal(t, []string{"public.parents.ref"}, dpRefused(off), "option off: refused")
+
+	on := dpAssign(t, tables, rules, true)
+	child = dpFind(t, on, "public.kids.parent_ref")
+	require.Equal(t, "hash_hex", child.Transform, "option on: the child adopts the parent's transform")
+	require.Equal(t, "customer", child.Link, "option on: and the parent's Link")
+	require.True(t, child.Rewrites())
+	require.Empty(t, dpRefused(on), "option on: the pair is cleared")
+}
+
+// A user rule on the child is never changed, so the pair stays refused.
+func TestUserRuleChildIsNotChanged(t *testing.T) {
+	tables := dpKeyTablesOf("text", "a", []string{"ref"}, []string{"parent_ref"})
+	rules := []Rule{
+		dpRule("parents", "ref", "hash_hex", "customer"),
+		dpRule("kids", "parent_ref", "nullify", "customer"),
+	}
+	on := dpAssign(t, tables, rules, true)
+	child := dpFind(t, on, "public.kids.parent_ref")
+	require.Equal(t, "nullify", child.Transform)
+	require.Equal(t, "customer", child.Link)
+	require.Equal(t, []string{"public.parents.ref"}, dpRefused(on))
+}
+
+// A parent that is preserved, or not rewritten at all, changes nothing about its
+// child: the child keeps its default and nothing is refused.
+func TestPreservedOrUnrewrittenParentChangesNothing(t *testing.T) {
+	tables := dpKeyTablesOf("text", "a", []string{"ref"}, []string{"parent_ref"})
+	for name, rules := range map[string][]Rule{
+		"preserved parent":                       {dpRule("parents", "ref", "preserve", "")},
+		"parent with no rule and a default kept": {},
+	} {
+		on := dpAssign(t, tables, rules, true)
+		child := dpFind(t, on, "public.kids.parent_ref")
+		require.Equal(t, "nullify", child.Transform, name)
+		require.Equal(t, "nullify", child.Link, name, "its own default link")
+		require.Empty(t, dpRefused(on), name)
+	}
+}
+
+// A child that another key references without cascade is not adopted: the
+// transform change would have to be deferred for that key too.
+func TestChildReferencedByAnotherKeyKeepsItsDefault(t *testing.T) {
+	tables := dpKeyTablesOf("text", "a", []string{"ref"}, []string{"parent_ref"})
+	kids := &tables[1]
+	kids.ReferencedBy = []Reference{{Constraint: "grandkids_kid_fk", Child: "public.grandkids", ChildColumns: []string{"kid_ref"},
+		Parent: "public.kids", ParentColumns: []string{"parent_ref"}, OnUpdate: "a", OnDelete: "a"}}
+	grand := Table{Schema: "public", Name: "grandkids", Columns: []ColumnInfo{{Name: "kid_ref", Type: "text", SQLType: "text", Nullable: true}},
+		References: []Reference{kids.ReferencedBy[0]}}
+	tables = append(tables, grand)
+	rules := []Rule{dpRule("parents", "ref", "hash_hex", "customer"), dpRule("grandkids", "kid_ref", "preserve", "")}
+	on := dpAssign(t, tables, rules, true)
+	child := dpFind(t, on, "public.kids.parent_ref")
+	require.Equal(t, "nullify", child.Transform, "referenced by another key: keeps its default")
+	require.Contains(t, dpRefused(on), "public.parents.ref")
+}
+
+// The draft writes no rule for a default child of a column it rewrites, so that the
+// planner can give it the parent's transform. The parent's own rule is still there.
+func TestDraftLeavesADefaultChildOfARewrittenParentToThePlanner(t *testing.T) {
+	tables := dpKeyTablesOf("text", "a", []string{"ref"}, []string{"parent_ref"})
+	// NOT NULL, so the default for the parent is a rewrite and not a refusal.
+	tables[0].Columns[0].Nullable = false
+	rs, err := NewRuleSet(nil)
+	require.NoError(t, err)
+	first := rs.Assign(tables)
+	rules := DraftRules(tables, first)
+	var names []string
+	for _, r := range rules {
+		names = append(names, r.Table+"."+r.Column)
+	}
+	require.Contains(t, names, "public.parents.ref", "the parent keeps its drafted rule")
+	require.NotContains(t, names, "public.kids.parent_ref", "the child is left to the planner")
+}

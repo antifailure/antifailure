@@ -118,6 +118,8 @@ func touches(rewritten map[string]map[string]bool, table string, cols []string) 
 func (e *Executor) prepareForeignKeys(ctx context.Context, conn *pgx.Conn, plan Plan) error {
 	e.noReplica = map[string]string{}
 	e.childSideRewrite = map[string]bool{}
+	e.deferredKeys = nil
+	e.deferredTables = map[string]bool{}
 	rewritten := rewrittenColumns(plan)
 	if len(rewritten) == 0 {
 		return nil
@@ -126,15 +128,23 @@ func (e *Executor) prepareForeignKeys(ctx context.Context, conn *pgx.Conn, plan 
 	if err != nil {
 		return err
 	}
+	deferrable := map[string]bool{}
+	if e.allowDeferred {
+		deferrable = deferrableKeys(plan, fks)
+	}
 	for _, f := range fks {
 		if touches(rewritten, f.parent(), f.parentCols) {
-			if f.onUpdate != "c" {
+			switch {
+			case f.onUpdate == "c":
+				e.noReplica[f.parent()] = f.name
+			case deferrable[f.key()]:
+				// Masked with its child in one transaction; see execute_deferred.go.
+			default:
 				return fmt.Errorf("masking: %s is rewritten and the foreign key %s on %s (%s) references it with no ON UPDATE CASCADE, "+
 					"so the database would refuse the update, and with foreign keys switched off the child rows would keep the real value; "+
 					"stop rewriting the referenced column, or make the constraint ON UPDATE CASCADE on the copy",
 					f.parent(), f.name, f.child(), strings.Join(f.childCols, ", "))
 			}
-			e.noReplica[f.parent()] = f.name
 		}
 		if touches(rewritten, f.child(), f.childCols) {
 			e.childSideRewrite[f.child()] = true
@@ -143,6 +153,13 @@ func (e *Executor) prepareForeignKeys(ctx context.Context, conn *pgx.Conn, plan 
 			if _, set := e.noReplica[f.parent()]; !set && rewritten[f.parent()] != nil {
 				e.noReplica[f.parent()] = f.name
 			}
+		}
+	}
+	for _, f := range fks {
+		if deferrable[f.key()] {
+			e.deferredKeys = append(e.deferredKeys, f)
+			e.deferredTables[f.child()] = true
+			e.deferredTables[f.parent()] = true
 		}
 	}
 	return nil
@@ -224,8 +241,11 @@ func (e *Executor) suspendTriggers(ctx context.Context, tx pgx.Tx, tp TablePlan)
 
 	// A column that must take a value no parent has yet (a foreign key column
 	// being rewritten) cannot be written with the key enforced.
+	// A table masked with its keys in one transaction never takes the replica role
+	// (execute_deferred.go, condition 7).
+	grouped := e.deferredTables[table]
 	replica := false
-	if e.childSideRewrite[table] && e.noReplica[table] == "" {
+	if e.childSideRewrite[table] && e.noReplica[table] == "" && !grouped {
 		replica = trySetReplica(ctx, tx)
 	}
 
@@ -281,12 +301,17 @@ func (e *Executor) suspendTriggers(ctx context.Context, tx pgx.Tx, tp TablePlan)
 	for i, t := range live {
 		names[i] = t.name
 	}
+	if grouped {
+		return noop, fmt.Errorf("masking: %s has triggers that fire on UPDATE (%s) and this role may not disable them (%s); "+
+			"a table masked with its keys in one transaction is never run under session_replication_role = replica, "+
+			"so run masking as the table's owner", tp.Table, strings.Join(names, ", "), sqlState(disableErr))
+	}
 	if constraint := e.noReplica[table]; constraint != "" {
 		return noop, fmt.Errorf("masking: %s has triggers that fire on UPDATE (%s), this role may not disable them (%s), and "+
 			"session_replication_role = replica is not used for it because the constraint %s cascades from it and replica mode would stop the cascade; "+
 			"run masking as the table's owner", tp.Table, strings.Join(names, ", "), sqlState(disableErr), constraint)
 	}
-	if !replica && trySetReplica(ctx, tx) {
+	if !replica && !grouped && trySetReplica(ctx, tx) {
 		return noop, nil
 	}
 	return noop, fmt.Errorf("masking: %s has triggers that fire on UPDATE (%s) and this role may neither disable them "+

@@ -48,11 +48,18 @@ import (
 // never asks about them, so a rule would be noise.
 func DraftRules(tables []Table, assignments []Assignment) []Rule {
 	var rules []Rule
+	leftToPlanner := deferredChildren(assignments)
 	for _, a := range assignments {
 		// Skip drafted placeholders for platform tables. A user rule with
 		// this Why would outrank the preset and built in rules when production
 		// rows reach the table, so the placeholder must not be written.
 		if a.Why == platformTableWhy {
+			continue
+		}
+		// A default child of a column this draft rewrites is left to the planner,
+		// which gives it the parent's transform (WithDeferredKeys). A rule written
+		// here would be a user rule, and a user rule on the child is never changed.
+		if leftToPlanner[a.Table.String()+"."+a.Column.Name] {
 			continue
 		}
 		if a.Column.Generated {
@@ -294,4 +301,44 @@ func isASCIIDigit(c byte) bool { return c >= '0' && c <= '9' }
 // in it still reads back as the same string.
 func yamlString(s string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
+}
+
+// deferredChildren names the default-decided child columns, as schema.table.column,
+// that reference a column this draft rewrites without ON UPDATE CASCADE. The
+// planner gives each one the parent's transform, so the draft writes no rule for
+// it. A column the draft refuses is not rewritten, so its children stay default.
+func deferredChildren(assignments []Assignment) map[string]bool {
+	rewritten := map[string]bool{}
+	for _, a := range assignments {
+		if t := draftTransform(a); t != "" && t != PreserveTransform {
+			rewritten[a.Table.String()+"."+a.Column.Name] = true
+		}
+	}
+	out := map[string]bool{}
+	for _, a := range assignments {
+		if a.userRule() || a.Problem != "" || a.Column.Generated {
+			continue
+		}
+		for _, ref := range a.Table.References {
+			if ref.OnUpdate != "a" || len(ref.ChildColumns) != 1 || len(ref.ParentColumns) != 1 || ref.ChildColumns[0] != a.Column.Name {
+				continue
+			}
+			if rewritten[ref.Parent+"."+ref.ParentColumns[0]] {
+				out[a.Table.String()+"."+a.Column.Name] = true
+			}
+		}
+	}
+	return out
+}
+
+// draftTransform is the transform the drafted rule for a column will carry, or
+// empty when the draft writes no rewrite for it.
+func draftTransform(a Assignment) string {
+	if a.Problem != "" || a.Column.Generated {
+		return ""
+	}
+	if a.Unmatched {
+		return unmatchedRule(a).Transform
+	}
+	return a.Transform
 }
