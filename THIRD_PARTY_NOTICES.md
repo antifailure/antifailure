@@ -698,6 +698,12 @@ engine starts the containers from.
   - `gcr.io/cloud-spanner-emulator/emulator` pinned at
   sha256:4987860c9f8ecf1fffbbcdac115cb88cb9d1a42bd966c235a9ab843aea34fbd1
   - https://github.com/GoogleCloudPlatform/cloud-spanner-emulator/blob/master/LICENSE
+- Supabase Storage (emulated by Antifailure), MIT License
+  Copyright (c) 2026 Antifailure
+  - Answers for Supabase as `supabase-storage`
+  - `` pinned at
+  
+  - https://github.com/antifailure/antifailure/blob/main/LICENSE
 
 ### Node packages
 

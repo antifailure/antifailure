@@ -15036,7 +15036,7 @@ Related: [workflows](/docs/guides/workflows), [the inbox](/docs/guides/inbox),
 title: A pipeline with a worker, storage and third parties
 description: Running a web app, a background worker, object storage, model APIs and social platforms in one environment where every outbound call gets an answer and none reaches a real service.
 sidebar:
-  order: 31
+  order: 41
 ---
 
 Many applications are not one web service. A web app writes a job row to
@@ -16077,7 +16077,7 @@ The code contains no character that is easy to misread: no ` + "`" + `O` + "`" +
 title: Supabase Storage
 description: How an environment with a Docker database answers an application's Supabase Storage calls, and what it leaves out.
 sidebar:
-  order: 32
+  order: 42
 ---
 
 An application that keeps files in Supabase Storage builds
