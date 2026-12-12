@@ -483,6 +483,142 @@ func dirtyRows() []row {
 	t5 := sentinel("T5")
 	rows = append(rows, wrapped("T5", "bold-json-api-key-inner-i", `<b>x</b> {"api_key": <i>`+t5+`</i> more}`, t5)...)
 
+	// U. wrapped dirty rows with JSON-in-XML and form-like in XML.
+	u1 := sentinel("U1")
+	rows = append(rows, wrapped("U1", "xml-json-password-inner-i", `<r>{"password": <i>"`+u1+`"</i>}</r>`, u1)...)
+	u2 := sentinel("U2")
+	rows = append(rows, wrapped("U2", "xml-bold-json-password-inner-i", `<r><b>x</b> {"password": <i>"`+u2+`"</i>}</r>`, u2)...)
+	u3 := sentinel("U3")
+	rows = append(rows, wrapped("U3", "xml-bold-form-password-inner-i", `<r><b>x</b> {password: <i>`+u3+`</i>}</r>`, u3)...)
+	u4 := sentinel("U4")
+	rows = append(rows, wrapped("U4", "xml-bold-json-api-key-inner-i", `<r><b>x</b> {"api_key": <i>`+u4+`</i> more}</r>`, u4)...)
+
+	// V. wrapped dirty rows with CDATA and comments splitting credential names.
+	v1 := sentinel("V1")
+	rows = append(rows, wrapped("V1", "bold-cdata-word", `<b>x</b> pass<![CDATA[word]]>: <i>`+v1+`</i>`, v1)...)
+	v2 := sentinel("V2")
+	rows = append(rows, wrapped("V2", "bold-comment-gt", `<b>x</b> password<!-- > -->: <i>`+v2+`</i>`, v2)...)
+	v3 := sentinel("V3")
+	rows = append(rows, wrapped("V3", "bold-json-comment-gt", `<b>x</b> {"password": <i><!-- > -->"`+v3+`"</i>}`, v3)...)
+	v4 := sentinel("V4")
+	rows = append(rows, wrapped("V4", "bold-comment-a-gt-b-word", `<b>x</b> pass<!-- a > b -->word: <i>`+v4+`</i>`, v4)...)
+
+	// V5. wrapped (+ V5r only kindXML raw): payload `<r><b>x</b> {"password"<!-- > -->: <i>"` + S + `"</i>}</r>`
+	v5 := sentinel("V5")
+	rows = append(rows, wrapped("V5", "bold-json-comment-gt-inner-i", `<r><b>x</b> {"password"<!-- > -->: <i>"`+v5+`"</i>}</r>`, v5)...)
+
+	// V5r. only kindXML raw
+	rows = append(rows, only("V5r", "bold-json-comment-gt-inner-i-raw", kindXML, `<r><b>x</b> {"password"<!-- > -->: <i>"`+v5+`"</i>}</r>`, v5))
+
+	// V6. wrapped (no raw variant): payload `<b>x</b> {"password"<!-- > -->: <i>"` + S + `"</i>}`
+	v6 := sentinel("V6")
+	rows = append(rows, wrapped("V6", "bold-json-comment-gt-inner-i-no-root", `<b>x</b> {"password"<!-- > -->: <i>"`+v6+`"</i>}`, v6)...)
+
+	// V7. wrapped (+V7r): `<r><b>x</b> {password<![CDATA[: ]]><i>` + S + `</i>}</r>`
+	v7 := sentinel("V7")
+	rows = append(rows, wrapped("V7", "bold-json-cdata-colon-inner-i", `<r><b>x</b> {password<![CDATA[: ]]><i>`+v7+`</i>}</r>`, v7)...)
+
+	// V7r. only kindXML raw
+	rows = append(rows, only("V7r", "bold-json-cdata-colon-inner-i-raw", kindXML, `<r><b>x</b> {password<![CDATA[: ]]><i>`+v7+`</i>}</r>`, v7))
+
+	// U raw XML variants (only kindXML, raw is the payload itself).
+	rows = append(rows, only("U1r", "xml-json-password-inner-i-raw", kindXML, `<r>{"password": <i>"`+u1+`"</i>}</r>`, u1))
+	rows = append(rows, only("U2r", "xml-bold-json-password-inner-i-raw", kindXML, `<r><b>x</b> {"password": <i>"`+u2+`"</i>}</r>`, u2))
+	rows = append(rows, only("U3r", "xml-bold-form-password-inner-i-raw", kindXML, `<r><b>x</b> {password: <i>`+u3+`</i>}</r>`, u3))
+	rows = append(rows, only("U4r", "xml-bold-json-api-key-inner-i-raw", kindXML, `<r><b>x</b> {"api_key": <i>`+u4+`</i> more}</r>`, u4))
+
+	// W1. payload `note {"password": <i>"` + S + `"</i>}` (text before a JSON opener, value in the next tag)
+	// W1b. the same wrapped in a root: `<r>note {"password": <i>"` + S + `"</i>}</r>`
+	w1 := sentinel("W1")
+	rows = append(rows, wrapped("W1", "text-before-json-opener-inner-i", `note {"password": <i>"`+w1+`"</i>}`, w1)...)
+	rows = append(rows, only("W1r", "text-before-json-opener-inner-i-raw", kindXML, `<r>note {"password": <i>"`+w1+`"</i>}</r>`, w1))
+
+	// W2. payload `<b>x</b> before {"password": <i>"` + S + `"</i>}`
+	// W2b. `<r><b>x</b> before {"password": <i>"` + S + `"</i>}</r>`
+	w2 := sentinel("W2")
+	rows = append(rows, wrapped("W2", "bold-before-json-inner-i", `<b>x</b> before {"password": <i>"`+w2+`"</i>}`, w2)...)
+	rows = append(rows, only("W2r", "bold-before-json-inner-i-raw", kindXML, `<r><b>x</b> before {"password": <i>"`+w2+`"</i>}</r>`, w2))
+
+	// W3. token split after its prefix: k := keyShaped("W3"); payload `<b>x</b> ` + k[:6] + `<i>` + k[6:] + `</i>`
+	// W3b. `<r><b>x</b> ` + k[:6] + `<i>` + k[6:] + `</i></r>` (sentinel is the whole k)
+	w3 := keyShaped("W3")
+	rows = append(rows, wrapped("W3", "bold-token-split-inner-i", `<b>x</b> `+w3[:6]+`<i>`+w3[6:]+`</i>`, w3)...)
+	rows = append(rows, only("W3r", "bold-token-split-inner-i-raw", kindXML, `<r><b>x</b> `+w3[:6]+`<i>`+w3[6:]+`</i></r>`, w3))
+
+	// W4. name and value in sibling elements: `<r><a>{"password":</a><b>"` + S + `"</b><c>}</c></r>` (also as the only kindXML raw)
+	// W4b. `<r><a>password: </a><b>` + S + `</b></r>` wrapped and raw.
+	w4 := sentinel("W4")
+	rows = append(rows, wrapped("W4", "sibling-name-value-json", `<r><a>{"password":</a><b>"`+w4+`"</b><c>}</c></r>`, w4)...)
+	rows = append(rows, only("W4r", "sibling-name-value-json-raw", kindXML, `<r><a>{"password":</a><b>"`+w4+`"</b><c>}</c></r>`, w4))
+
+	w4b := sentinel("W4b")
+	rows = append(rows, wrapped("W4b", "sibling-name-value-colon", `<r><a>password: </a><b>`+w4b+`</b></r>`, w4b)...)
+	rows = append(rows, only("W4br", "sibling-name-value-colon-raw", kindXML, `<r><a>password: </a><b>`+w4b+`</b></r>`, w4b))
+
+	// X1. payload `<r><a>{"pass</a><b>word": "` + S + `"}</b></r>`
+	x1 := sentinel("X1")
+	rows = append(rows, wrapped("X1", "xml-split-password-brace", `<r><a>{"pass</a><b>word": "`+x1+`"}</b></r>`, x1)...)
+	rows = append(rows, only("X1r", "xml-split-password-brace-raw", kindXML, `<r><a>{"pass</a><b>word": "`+x1+`"}</b></r>`, x1))
+
+	// X2. payload `<r><a>{"k":"Bearer</a><b>` + S + `</b>"}</r>`
+	x2 := sentinel("X2")
+	rows = append(rows, wrapped("X2", "xml-split-bearer", `<r><a>{"k":"Bearer</a><b>`+x2+`</b>"}</r>`, x2)...)
+	rows = append(rows, only("X2r", "xml-split-bearer-raw", kindXML, `<r><a>{"k":"Bearer</a><b>`+x2+`</b>"}</r>`, x2))
+
+	// X3. payload `<b>x</b> {"pass<i>word": "` + S + `"}</i>` (fragment, depth zero)
+	x3 := sentinel("X3")
+	rows = append(rows, wrapped("X3", "fragment-pass-i-word", `<b>x</b> {"pass<i>word": "`+x3+`"}</i>`, x3)...)
+	rows = append(rows, only("X3r", "fragment-pass-i-word-raw", kindXML, `<r><b>x</b> {"pass<i>word": "`+x3+`"}</i></r>`, x3))
+
+	// Y1. payload `<r><a>{"email":"a@b.example.test","password":</a><b>"` + S + `"</b><c>}</c></r>`
+	// (build the email at runtime: "a" + "@" + "b.example.test")
+	y1 := sentinel("Y1")
+	email := "a" + "@" + "b.example.test"
+	y1payload := `<r><a>{"email":"` + email + `","password":</a><b>"` + y1 + `"</b><c>}</c></r>`
+	rows = append(rows, wrapped("Y1", "sibling-email-password-json", y1payload, y1)...)
+	rows = append(rows, only("Y1r", "sibling-email-password-json-raw", kindXML, y1payload, y1))
+
+	// Y2. payload `<r><key>password: </key><b>` + S + `</b></r>` (secret-named element holds the credential NAME)
+	y2 := sentinel("Y2")
+	y2payload := `<r><key>password: </key><b>` + y2 + `</b></r>`
+	rows = append(rows, wrapped("Y2", "sibling-key-name", y2payload, y2)...)
+	rows = append(rows, only("Y2r", "sibling-key-name-raw", kindXML, y2payload, y2))
+
+	// Y3. payload `<r><email>password: </email><b>` + S + `</b></r>` (personal-named element holds the NAME)
+	y3 := sentinel("Y3")
+	y3payload := `<r><email>password: </email><b>` + y3 + `</b></r>`
+	rows = append(rows, wrapped("Y3", "sibling-email-name", y3payload, y3)...)
+	rows = append(rows, only("Y3r", "sibling-email-name-raw", kindXML, y3payload, y3))
+
+	// Y4. payload `<r><a>{"password":</a>"` + S + `"</r>` (value is text after the close tag)
+	y4 := sentinel("Y4")
+	y4payload := `<r><a>{"password":</a>"` + y4 + `"</r>`
+	rows = append(rows, wrapped("Y4", "sibling-password-value-after-tag", y4payload, y4)...)
+	rows = append(rows, only("Y4r", "sibling-password-value-after-tag-raw", kindXML, y4payload, y4))
+
+	// Y5. payload `<r>note <a>{"password":</a> <b>"` + S + `"</b></r>`
+	y5 := sentinel("Y5")
+	y5payload := `<r>note <a>{"password":</a> <b>"` + y5 + `"</b></r>`
+	rows = append(rows, wrapped("Y5", "note-sibling-password-value", y5payload, y5)...)
+	rows = append(rows, only("Y5r", "note-sibling-password-value-raw", kindXML, y5payload, y5))
+
+	// Z1. payload built in a loop: 300 elements `<e>` + email_i + `</e>` where
+	// email_i is built at runtime as fmt.Sprintf("u%d@b.example.test", i), all
+	// inside `<r>...</r>`, followed at the end by the pair `<a>{"password":</a><b>"`
+	// + S + `"</b>`; i.e. `<r>` + 300 email elements + `<a>{"password":</a><b>"S"</b></r>`.
+	// Wrapped (six kinds) and a raw top-level XML variant only.
+	z1 := sentinel("Z1")
+	var z1b strings.Builder
+	z1b.WriteString("<r>")
+	for i := 0; i < 300; i++ {
+		email := fmt.Sprintf("u%d@b.example.test", i)
+		fmt.Fprintf(&z1b, "<e>%s</e>", email)
+	}
+	fmt.Fprintf(&z1b, `<a>{"password":</a><b>"%s"</b></r>`, z1)
+	z1payload := z1b.String()
+	rows = append(rows, wrapped("Z1", "many-emails-then-sibling-password", z1payload, z1)...)
+	rows = append(rows, only("Z1r", "many-emails-then-sibling-password-raw", kindXML, z1payload, z1))
+
 	return rows
 }
 

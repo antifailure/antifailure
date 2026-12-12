@@ -139,3 +139,30 @@ func TestFragment_WordNeverAppearsInOutputThatLackedIt(t *testing.T) {
 		})
 	}
 }
+
+// TestFragment_EmailInOneElementIsCleanedInPlace verifies that an email address
+// inside a single element is cleaned in place, and surrounding elements are preserved.
+func TestFragment_EmailInOneElementIsCleanedInPlace(t *testing.T) {
+	t.Parallel()
+
+	// Build the email at runtime to avoid a literal credential in the source.
+	email := "mail " + "a" + "@" + "b.example.test"
+
+	// Case 1: application/xml - wrapped in a root element
+	xmlBody := `<r><p>` + email + `</p><p>x</p></r>`
+	cleanXML, _ := mockpack.Sanitize("application/xml", []byte(xmlBody))
+	require.NotNil(t, cleanXML, "sanitize returned nil for application/xml")
+	outXML := string(cleanXML)
+	require.NotContains(t, outXML, "a@b.example.test", "real email address was not removed in XML")
+	require.Contains(t, outXML, "user@example.test", "placeholder email missing in XML")
+	require.Contains(t, outXML, "<p>x</p>", "clean element <p>x</p> was not preserved in XML")
+
+	// Case 2: text/plain - fragment without a root
+	textBody := `<p>` + email + `</p><p>x</p>`
+	cleanText, _ := mockpack.Sanitize("text/plain", []byte(textBody))
+	require.NotNil(t, cleanText, "sanitize returned nil for text/plain")
+	outText := string(cleanText)
+	require.NotContains(t, outText, "a@b.example.test", "real email address was not removed in text/plain")
+	require.Contains(t, outText, "user@example.test", "placeholder email missing in text/plain")
+	require.Contains(t, outText, "<p>x</p>", "clean element <p>x</p> was not preserved in text/plain")
+}

@@ -275,16 +275,23 @@ func (s *sanitizer) now() time.Time {
 	return time.Now()
 }
 
-// leaks reports whether a string still holds a credential or personal shape. It
-// is read-only, and a value that already reads as a placeholder is not a leak,
-// so sanitized output is not flagged when it is checked again. A credential
-// name whose value does not start with the placeholder is a leak, and so is a
-// URL with userinfo or a sensitive parameter, and a value-rule match that is
-// not its own replacement.
-func leaks(s string) bool {
+// leakCount returns how many leak findings s holds. Each finding is one of:
+//   - a URL match changed by probe.urlText;
+//   - each value-rule match that is not skipped and not its own replacement;
+//   - each credentialValues span that the current code treats as a leak
+//     (placeholderTail / first-token / REDACTED-plus-words conditions);
+//   - plus len(secretElementSpans(s)).
+//
+// If limit > 0, returns early as soon as the count reaches limit.
+// limit == 0 counts all findings.
+func leakCount(s string, limit int) int {
+	count := 0
 	probe := &sanitizer{}
 	if urlPattern.ReplaceAllStringFunc(s, probe.urlText) != s {
-		return true
+		count++
+		if limit > 0 && count >= limit {
+			return count
+		}
 	}
 	for _, rule := range valueRules {
 		for _, m := range rule.re.FindAllString(s, -1) {
@@ -292,7 +299,10 @@ func leaks(s string) bool {
 				continue
 			}
 			if m != rule.replacement {
-				return true
+				count++
+				if limit > 0 && count >= limit {
+					return count
+				}
 			}
 		}
 	}
@@ -306,20 +316,40 @@ func leaks(s string) bool {
 		}
 		first := firstToken(skipped)
 		if first != "" && first != secretPlaceholder {
-			return true
+			count++
+			if limit > 0 && count >= limit {
+				return count
+			}
 		}
 		// The placeholder followed by more words on the same value, such as
 		// REDACTED hunter2, is not ours: the sanitizer replaces a value to the end
 		// of its line, so it never leaves words after the placeholder.
 		if first == secretPlaceholder {
 			if rest := skipped[len(first):]; rest != "" && isSpaceByte(rest[0]) && strings.TrimSpace(rest) != "" {
-				return true
+				count++
+				if limit > 0 && count >= limit {
+					return count
+				}
 			}
 		}
 	}
 	// A named element whose text is a credential or a personal value is a leak,
 	// the same as elementValues would replace it.
-	return len(secretElementSpans(s)) > 0
+	count += len(secretElementSpans(s))
+	if limit > 0 && count >= limit {
+		return count
+	}
+	return count
+}
+
+// leaks reports whether a string still holds a credential or personal shape. It
+// is read-only, and a value that already reads as a placeholder is not a leak,
+// so sanitized output is not flagged when it is checked again. A credential
+// name whose value does not start with the placeholder is a leak, and so is a
+// URL with userinfo or a sensitive parameter, and a value-rule match that is
+// not its own replacement.
+func leaks(s string) bool {
+	return leakCount(s, 1) > 0
 }
 
 // firstToken returns the part of a value before the first quote, separator or
@@ -510,6 +540,45 @@ func xmlCharData(doc string) (joined, spaced string, ok bool) {
 		}
 	}
 	return strings.Join(parts, ""), strings.Join(parts, " "), true
+}
+
+// crossBoundaryLeak reports whether the original pre-redaction character data,
+// when joined or spaced, reads as a credential or personal value even after
+// the walk has cleaned each run individually. A name and a value that sit in
+// different runs, separated by markup, read as one credential in the joined or
+// spaced text even when the walk erased the name run; rows W1..W4.
+// A leak that exists only across runs (a name and its value in different runs
+// separated by markup, even when the walk erased the name run) makes the
+// joined or spaced text hold more findings than the runs hold separately;
+// leaks held by one run are cleaned in place and do not fail the value
+// (rows W, X, Y; in place: TestFragment_EmailInOneElementIsCleanedInPlace).
+// Counts are uncapped so many self-contained leaks cannot make equal capped
+// counts read as no cross-run leak; out of time counts as a leak.
+func (s *sanitizer) crossBoundaryLeak(runs []string) bool {
+	if len(runs) == 0 {
+		return false
+	}
+	// own is the total leak count across all runs individually.
+	own := 0
+	for _, r := range runs {
+		if !s.tick() {
+			return true
+		}
+		own += leakCount(r, 0)
+	}
+	// The sanitizer's own placeholders are removed first. Otherwise a placeholder
+	// that sits against other text, such as Test followed by user@example.test,
+	// would read as one new value that no part of the document holds.
+	placeholders := strings.NewReplacer(secretPlaceholder, "", placeholderEmail, "", placeholderPhone, "")
+	if !s.tick() {
+		return true
+	}
+	joined := placeholders.Replace(strings.Join(runs, ""))
+	if !s.tick() {
+		return true
+	}
+	spaced := placeholders.Replace(strings.Join(runs, " "))
+	return leakCount(joined, 0) > own || leakCount(spaced, 0) > own
 }
 
 // xmlSplitLeaks reports whether an XML document, as written, still holds a
@@ -1561,26 +1630,36 @@ func (s *sanitizer) xmlWalk(body []byte, fragment bool) ([]byte, bool) {
 	// text belongs to.
 	var pending strings.Builder
 	hasPending := false
-	// splitChecked guards the one-time raw-body split-leak check in fragment
-	// mode. It is set after the first non-blank depth-zero run is seen.
+	// origRuns keeps the original pre-redaction character data of each run that
+	// is sanitized with s.nested (the default case and fragment depth-zero branch).
+	// After the walk ends, crossBoundaryLeak checks whether the joined or spaced
+	// runs still read as a credential.
+	var origRuns []string
+	// splitChecked guards the fragment-mode raw check at depth zero: it runs once
+	// per walk, before the first run at depth zero is sanitized.
 	splitChecked := false
 	flush := func() bool {
 		if !hasPending {
 			return true
 		}
-		text := pending.String()
+		run := pending.String()
 		pending.Reset()
 		hasPending = false
+		// Record every non-blank run once, right after the run text is read and
+		// before the switch that branches on level.secret / level.personal /
+		// default / depth-zero fragment. Secret-named and personal-named runs are
+		// recorded too, because they may hold a credential name whose value sits
+		// in the next run (rows Y2, Y3).
+		if strings.TrimSpace(run) != "" {
+			origRuns = append(origRuns, run)
+		}
 		var level xmlLevel
 		if len(stack) > 0 {
 			level = stack[len(stack)-1]
 		}
-		if len(stack) == 0 && strings.TrimSpace(text) != "" {
+		if len(stack) == 0 && strings.TrimSpace(run) != "" {
 			if fragment {
-				// Check 1 (T1/T2/T5): the first time the fragment walk meets
-				// non-blank text at depth zero, check the RAW input once for a
-				// credential split across markup. If the raw body leaks when tags
-				// are removed, fail the walk so the caller replaces the whole value.
+				// raw tag-pattern check of the whole fragment (rows T1,T2,T5)
 				if !splitChecked {
 					splitChecked = true
 					if splitLeaks(string(body), s.encodedHit) {
@@ -1589,7 +1668,7 @@ func (s *sanitizer) xmlWalk(body []byte, fragment bool) ([]byte, bool) {
 				}
 				// In fragment mode, text outside any element is sanitized as a
 				// normal text run and does not cause a failure.
-				text = s.nested(text)
+				text := s.nested(run)
 				return enc.EncodeToken(xml.CharData(text)) == nil
 			}
 			// Text outside the root is not kept in place. A body with elements
@@ -1599,24 +1678,30 @@ func (s *sanitizer) xmlWalk(body []byte, fragment bool) ([]byte, bool) {
 		}
 		switch {
 		case level.secret:
-			if strings.TrimSpace(text) != "" {
+			if strings.TrimSpace(run) != "" {
 				s.report.Secrets++
-				text = secretPlaceholder
+				run = secretPlaceholder
 			}
 		case level.personal != "":
-			if strings.TrimSpace(text) != "" {
+			if strings.TrimSpace(run) != "" {
 				s.report.Personal++
-				text = level.personal
+				run = level.personal
 			}
 		default:
-			text = s.nested(text)
+			text := s.nested(run)
+			run = text
 		}
-		return enc.EncodeToken(xml.CharData(text)) == nil
+		return enc.EncodeToken(xml.CharData(run)) == nil
 	}
 	for {
 		tok, err := dec.Token()
 		if errors.Is(err, io.EOF) {
 			if !flush() {
+				return nil, false
+			}
+			// After the final flush, check whether the original runs, joined or
+			// spaced, still leak a credential split across markup boundaries.
+			if s.crossBoundaryLeak(origRuns) {
 				return nil, false
 			}
 			break
