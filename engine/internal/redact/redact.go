@@ -86,15 +86,13 @@ type Rule struct {
 	//
 	// An empty Require means the pattern always runs.
 	Require []string
-	// RejectKeyValue stops a match that spans a newline from using a captured
-	// value that is itself a key. In "secrets:\n  db_password: VALUE", the key
-	// "secrets" reaches across the newline and captures "db_password" as its
-	// value, which would hide the key and leave VALUE in place. A capture that
-	// is an identifier followed by a colon or equals sign, or that ends in one,
-	// is left alone, and the scan resumes at its start so the pair it begins
-	// is still found. Matches on one line are never affected.
-	RejectKeyValue bool
 }
+
+// secretKeywords are the words that name a credential in a key, such as
+// db_password or access_token. They are the secret-assignment rule's Require
+// list, and the key test in applyGroupRejectingKeys reads the same list.
+var secretKeywords = []string{"secret", "passwd", "password", "token", "apikey", "api_key", "api-key",
+	"access_key", "access-key", "private_key", "private-key", "credential", "client_id", "client-id"}
 
 // DefaultRules returns the built in pattern rules.
 //
@@ -186,9 +184,7 @@ func DefaultRules() []Rule {
 		// character value and is left alone, and "the password is required"
 		// has no assignment at all.
 		{Name: "secret-assignment", Group: 1,
-			Require: []string{"secret", "passwd", "password", "token", "apikey", "api_key", "api-key",
-				"access_key", "access-key", "private_key", "private-key", "credential", "client_id", "client-id"},
-			RejectKeyValue: true,
+			Require: secretKeywords,
 			Pattern: regexp.MustCompile(
 				`(?i)[A-Za-z0-9_.-]*(?:secret|passwd|password|token|apikey|api[_-]key|` +
 					`access[_-]key|private[_-]key|credential|client[_-]id)[A-Za-z0-9_.-]*` +
@@ -413,55 +409,127 @@ func applyRule(rule Rule, s string) string {
 	if rule.Group == 0 {
 		return rule.Pattern.ReplaceAllString(s, Marker)
 	}
-	if rule.RejectKeyValue {
-		return applyGroupRejectingKeys(rule, s)
-	}
-	// Replace only the credential group, preserving the surrounding context,
-	// by rebuilding from submatch indexes. ReplaceAllStringFunc alone cannot
-	// do this because it does not expose group positions.
-	locs := rule.Pattern.FindAllStringSubmatchIndex(s, -1)
-	if len(locs) == 0 {
-		return s
-	}
-	var b strings.Builder
-	b.Grow(len(s))
-	last := 0
-	for _, loc := range locs {
-		gi := 2 * rule.Group
-		if gi+1 >= len(loc) || loc[gi] < 0 {
-			continue
-		}
-		b.WriteString(s[last:loc[gi]])
-		b.WriteString(Marker)
-		last = loc[gi+1]
-	}
-	b.WriteString(s[last:])
-	return b.String()
+	// Every grouped rule goes through the key test, because any of them can
+	// cross a newline (a key on one line, its value on the next). Matches on
+	// one line take the same path and are replaced exactly as before.
+	return applyGroupRejectingKeys(rule, s)
 }
 
-// keyShapedValue matches a captured value that is a key: an identifier and one
-// separator, with the separator as the last character the capture took.
-var keyShapedValue = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.-]*[:=]$`)
-
-// isKeyShapedValue reports whether the capture s[vs:ve] is a key rather than a
-// credential: it is key shaped itself, or the text after it, past optional
-// spaces and tabs, is a colon or an equals sign.
+// isKeyShapedValue reports whether the capture s[vs:ve] of a match that spans a
+// newline is a key that begins another pair, so the match must not replace it.
+// A credential is replaced; a key is left alone and the scan resumes at it.
+//
+// The identifier is the capture's text before its first colon or equals sign,
+// or the whole capture when it has none. The identifier names a key only when
+// it contains a secret keyword.
+//
+//   - A capture that ends in a separator, with nothing after it on its line,
+//     is a key only when its identifier names a secret. Otherwise it is a
+//     value: a padded value such as "abc123==" is redacted.
+//   - Any other capture is a key when its identifier names a secret and a
+//     value follows the separator, on the same line or on a later one. A
+//     capture with no separator inside it is a key only when a separator
+//     follows it in the text, as in "client_secret:" before its value.
 func isKeyShapedValue(s string, vs, ve int) bool {
-	if keyShapedValue.MatchString(s[vs:ve]) {
-		return true
+	capture := s[vs:ve]
+	sep := strings.IndexAny(capture, ":=")
+	ident := capture
+	if sep >= 0 {
+		ident = capture[:sep]
 	}
-	j := ve
-	for j < len(s) && (s[j] == ' ' || s[j] == '\t') {
+	if n := len(capture); n > 0 && (capture[n-1] == ':' || capture[n-1] == '=') && restOfLineBlank(s, ve) {
+		return hasSecretKeyword(ident)
+	}
+	// "tail" is the part of the capture after its separator and "from" is where
+	// the rest of the text is read. Nothing is concatenated: the rest of the text
+	// can be megabytes long and this runs once per cross-line match.
+	var tail string
+	from := ve
+	if sep >= 0 {
+		tail = capture[sep+1:]
+	} else {
+		j := ve
+		for j < len(s) && (s[j] == ' ' || s[j] == '\t') {
+			j++
+		}
+		if j >= len(s) || (s[j] != ':' && s[j] != '=') {
+			return false
+		}
+		from = j + 1
+	}
+	return hasSecretKeyword(ident) && (strings.TrimLeft(tail, " \t\r\n") != "" || hasNonSpaceAfter(s, from))
+}
+
+// hasNonSpaceAfter reports whether s holds a character other than space, tab,
+// carriage return or newline at or after i. It stops at the first one.
+func hasNonSpaceAfter(s string, i int) bool {
+	for ; i < len(s); i++ {
+		switch s[i] {
+		case ' ', '\t', '\r', '\n':
+		default:
+			return true
+		}
+	}
+	return false
+}
+
+// hasSecretKeyword reports whether ident contains one of the secret keywords,
+// ignoring case.
+func hasSecretKeyword(ident string) bool {
+	lower := strings.ToLower(ident)
+	for _, kw := range secretKeywords {
+		if strings.Contains(lower, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+// restOfLineBlank reports whether s holds only spaces, tabs, or a carriage
+// return from index i to the end of its line.
+func restOfLineBlank(s string, i int) bool {
+	for i < len(s) && (s[i] == ' ' || s[i] == '\t' || s[i] == '\r') {
+		i++
+	}
+	return i >= len(s) || s[i] == '\n'
+}
+
+// extendOverSeparatedValue returns the end of a credential that follows the
+// capture ending at ve, joined to it by a separator, as in "id:secret". The
+// capture is the id; the secret after the separator is part of the same
+// credential and is replaced with it. It returns ve when no such value follows
+// on the same line.
+func extendOverSeparatedValue(s string, ve int) int {
+	if ve >= len(s) || (s[ve] != ':' && s[ve] != '=') {
+		return ve
+	}
+	j := ve + 1
+	for j < len(s) && isCredentialByte(s[j]) {
 		j++
 	}
-	return j < len(s) && (s[j] == ':' || s[j] == '=')
+	if j == ve+1 {
+		return ve
+	}
+	return j
 }
 
-// applyGroupRejectingKeys is applyRule for a rule with RejectKeyValue set. It
-// finds matches the way FindAllStringSubmatchIndex does, except that a match
-// spanning a newline whose captured value is a key is skipped, and the scan
-// resumes at the start of that value rather than after it, so the key it
-// names is still matched against the value after it.
+// isCredentialByte reports whether c can appear in a credential captured by the
+// secret assignment rule.
+func isCredentialByte(c byte) bool {
+	switch {
+	case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		return true
+	}
+	return strings.IndexByte("/+_.=~-", c) >= 0
+}
+
+// applyGroupRejectingKeys replaces the captured group of every match of a
+// grouped rule. It finds matches as FindAllStringSubmatchIndex does, with one
+// change: a match spanning a newline whose capture is a key that begins another
+// pair is skipped, and the scan resumes at the start of that capture, so the
+// pair it begins is still matched. A value that is followed by a separator and
+// a credential on the same line, as in "id:secret", is replaced whole. Matches
+// on one line are replaced exactly as before.
 func applyGroupRejectingKeys(rule Rule, s string) string {
 	gi := 2 * rule.Group
 	var b strings.Builder
@@ -488,9 +556,15 @@ func applyGroupRejectingKeys(rule Rule, s string) string {
 			continue
 		}
 		vs, ve := loc[gi], loc[gi+1]
-		if strings.Contains(s[start:end], "\n") && isKeyShapedValue(s, vs, ve) {
-			pos = vs
-			continue
+		if strings.Contains(s[start:end], "\n") {
+			if isKeyShapedValue(s, vs, ve) {
+				pos = vs
+				continue
+			}
+			ve = extendOverSeparatedValue(s, ve)
+			if ve > pos {
+				pos = ve
+			}
 		}
 		b.WriteString(s[last:vs])
 		b.WriteString(Marker)

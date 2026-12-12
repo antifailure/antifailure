@@ -278,3 +278,62 @@ func TestBlob_PEMBlockBetweenOrdinaryLines(t *testing.T) {
 	require.NotContains(t, got, "MIIEpAIB", "the key body must not survive")
 	require.NotContains(t, got, "BEGIN", "the header must not survive")
 }
+
+// A padded base64 value on the line after a secret key ends in "=". The
+// padding must not make the value look like a key, so it is removed.
+func TestBlob_PaddedBase64OnTheLineAfterASecretKeyIsRemoved(t *testing.T) {
+	t.Parallel()
+	r := redact.New()
+	value := "Zk9x2Lmq" + "7Rv4Tp8Wn3Yb" + "="
+	input := "api_token:\n" + value + "\n"
+
+	got := r.Blob(input)
+	require.NotContains(t, got, value, "the padded value must not survive")
+	require.NotContains(t, got, "Zk9x2Lmq", "a fragment of the padded value must not survive")
+	require.Equal(t, "api_token:\n"+redact.Marker+"\n", got)
+}
+
+// An id:secret pair on the line after a secret key. The id has no secret
+// keyword, so it is a credential, and the secret after its colon goes with it.
+func TestBlob_IdColonSecretOnTheLineAfterASecretKeyIsRemoved(t *testing.T) {
+	t.Parallel()
+	r := redact.New()
+	id := "idq" + "7rtb" + "n4kz" + "9"
+	value := "Zk9x2Lmq" + "7Rv4Tp8Wn3Yb"
+	input := "client_secret:\n" + id + ":" + value + "\n"
+
+	got := r.Blob(input)
+	require.NotContains(t, got, value, "the secret after the colon must not survive")
+	require.Equal(t, "client_secret:\n"+redact.Marker+"\n", got)
+}
+
+// A key whose value is another key, which in turn has its value on the line
+// after. The middle key must not hide the pair it begins, and both key names
+// stay readable.
+func TestBlob_ChainedKeysRemoveTheValueAndKeepBothNames(t *testing.T) {
+	t.Parallel()
+	r := redact.New()
+	value := "Zk9x2Lmq" + "7Rv4Tp8Wn3Yb"
+	input := "api_key:\nclient_secret:\n" + value + "\n"
+
+	got := r.Blob(input)
+	require.NotContains(t, got, value)
+	require.Equal(t, "api_key:\nclient_secret:\n"+redact.Marker+"\n", got)
+	require.Contains(t, got, "api_key:")
+	require.Contains(t, got, "client_secret:")
+}
+
+// The libpq form: password= on one line, a second key on the next, and the
+// value after that. The second key must not hide the value.
+func TestBlob_PasswordEqualsChainedToTokenRemovesTheValue(t *testing.T) {
+	t.Parallel()
+	r := redact.New()
+	value := "Zk9x2Lmq" + "7Rv4Tp8Wn3Yb"
+	input := "password=\ntoken=\n" + value + "\n"
+
+	got := r.Blob(input)
+	require.NotContains(t, got, value)
+	require.Equal(t, "password=\ntoken=\n"+redact.Marker+"\n", got)
+	require.Contains(t, got, "password=")
+	require.Contains(t, got, "token=")
+}
