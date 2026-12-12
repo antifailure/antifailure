@@ -51,18 +51,20 @@ func TestSupabaseBranchGolden_PlanTimeProblemsThenFirstRunVerifies(t *testing.T)
 		{Table: "storage.buckets", Column: "allowed_mime_types", Transform: "nullify", Why: "a person's rule"},
 	})
 
-	// Step 2: MaskPlan should show three problems
+	// Step 2: MaskPlan should show two problems. public.run_tokens.run_token is a
+	// uuid column, so the masking auto-choice picks uuid_remap for it and it is
+	// no longer a question.
 	plan, err := r.o.MaskPlan(ctx)
 	require.NoError(t, err, "MaskPlan must not error")
 
-	require.False(t, plan.Plan.Runnable(), "plan must not be runnable with three problems")
+	require.False(t, plan.Plan.Runnable(), "plan must not be runnable with its problems")
 	problemsDesc := masking.DescribeProblems(plan.Plan.Problems)
-	require.Contains(t, problemsDesc, "public.run_tokens.run_token", "plan problems must mention run_token")
+	require.NotContains(t, problemsDesc, "public.run_tokens.run_token", "a uuid column is chosen for automatically, so it is no plan problem")
 	require.Contains(t, problemsDesc, "public.workspaces.handle", "plan problems must mention handle")
 	require.Contains(t, problemsDesc, "workspace_members_workspace_handle_fkey", "plan problems must mention the FK name")
 	require.Contains(t, problemsDesc, "storage.buckets.allowed_mime_types", "plan problems must mention allowed_mime_types")
 	require.Contains(t, problemsDesc, "supabase_storage_admin", "plan problems must mention supabase_storage_admin")
-	require.Len(t, plan.Plan.Problems, 3, "exactly three plan problems expected, got %d: %s", len(plan.Plan.Problems), problemsDesc)
+	require.Len(t, plan.Plan.Problems, 2, "exactly two plan problems expected, got %d: %s", len(plan.Plan.Problems), problemsDesc)
 
 	// Step 3: Write the supabase decisions; plan is now runnable
 	r.WriteMaskingRules(supabaseDecisions())

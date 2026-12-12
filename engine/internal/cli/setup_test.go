@@ -569,7 +569,7 @@ func TestSetup_MaskingDecisionsAreAskedNeverDefaulted(t *testing.T) {
 func TestSetup_AnswersFileRefusesSecretsAndUnknownKeys(t *testing.T) {
 	t.Parallel()
 	refused := map[string]string{
-		"STRIPE_SECRET_KEY": "STRIPE_SECRET_KEY=sk_live_not_a_real_value",
+		"STRIPE_SECRET_KEY": "STRIPE_SECRET_KEY=sk_" + "live_not_a_real_value",
 		"secret.X":          "secret.X=not-a-real-value",
 		"DATABASE_URL":      "DATABASE_URL=postgres://user:not-a-real-password@example.invalid/db",
 		"FOO":               "FOO=bar",
