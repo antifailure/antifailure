@@ -724,19 +724,23 @@ identical to. A licence is read from the text a package ships, and a
 package that ships no licence text is attributed from its declaration and
 says so.
 
-### npm packages (124)
+### npm packages (128)
 
-- `@hono/node-server` 2.1.6, MIT
+- `@hono/node-server` 2.1.11, MIT
 - `@hono/trpc-server` 0.4.2, MIT (declared, no licence file shipped)
-- `@modelcontextprotocol/sdk` 1.32.1, MIT
+- `@modelcontextprotocol/sdk` 1.32.2, MIT
 - `@opentelemetry/api` 1.9.1, Apache-2.0
 - `@opentelemetry/api-logs` 0.221.0, Apache-2.0
+- `@opentelemetry/api-logs` 0.222.0, Apache-2.0
 - `@opentelemetry/context-async-hooks` 2.10.0, Apache-2.0
 - `@opentelemetry/core` 2.10.0, Apache-2.0
+- `@opentelemetry/core` 2.11.0, Apache-2.0
 - `@opentelemetry/exporter-logs-otlp-proto` 0.221.0, Apache-2.0
 - `@opentelemetry/exporter-trace-otlp-proto` 0.221.0, Apache-2.0
 - `@opentelemetry/instrumentation` 0.221.0, Apache-2.0
+- `@opentelemetry/instrumentation` 0.222.0, Apache-2.0
 - `@opentelemetry/instrumentation-http` 0.221.0, Apache-2.0
+- `@opentelemetry/instrumentation-http` 0.222.0, Apache-2.0
 - `@opentelemetry/instrumentation-undici` 0.31.0, Apache-2.0
 - `@opentelemetry/otlp-exporter-base` 0.221.0, Apache-2.0
 - `@opentelemetry/otlp-transformer` 0.221.0, Apache-2.0
@@ -745,9 +749,9 @@ says so.
 - `@opentelemetry/sdk-metrics` 2.10.0, Apache-2.0
 - `@opentelemetry/sdk-trace` 2.10.0, Apache-2.0
 - `@opentelemetry/semantic-conventions` 1.45.0, Apache-2.0
-- `@posthog/core` 1.59.1, Apache-2.0 AND MIT
-- `@posthog/types` 1.416.0, Apache-2.0 AND MIT
-- `@trpc/server` 11.19.0, MIT
+- `@posthog/core` 1.73.1, Apache-2.0 AND MIT
+- `@posthog/types` 1.428.2, Apache-2.0 AND MIT
+- `@trpc/server` 11.36.13, MIT
 - `accepts` 2.0.0, MIT
 - `agentrail-core` 0.4.1, Apache-2.0
 - `agentrail-node` 0.4.1, Apache-2.0
@@ -793,7 +797,7 @@ says so.
 - `gopd` 1.2.0, MIT
 - `has-symbols` 1.1.0, MIT
 - `hasown` 2.0.4, MIT
-- `hono` 4.13.16, MIT
+- `hono` 4.13.24, MIT
 - `http-errors` 2.0.1, MIT
 - `iconv-lite` 0.7.3, MIT
 - `import-in-the-middle` 3.6.0, Apache-2.0
@@ -821,8 +825,8 @@ says so.
 - `path-key` 3.1.1, MIT
 - `path-to-regexp` 8.4.2, MIT
 - `pkce-challenge` 5.0.1, MIT
-- `postgres` 3.4.9, Unlicense (declared, no licence file shipped)
-- `posthog-node` 5.56.1, Apache-2.0 AND MIT
+- `postgres` 3.4.11, Unlicense (declared, no licence file shipped)
+- `posthog-node` 5.74.0, Apache-2.0 AND MIT
 - `proxy-addr` 2.0.8, MIT
 - `qs` 6.16.1, BSD-3-Clause
 - `range-parser` 1.3.0, MIT
@@ -854,27 +858,27 @@ says so.
 ### The console export (42)
 
 - `@swc/helpers` 0.5.23, Apache-2.0
-- `@tiptap/core` 3.32.0, MIT
-- `@tiptap/extension-blockquote` 3.32.0, MIT
-- `@tiptap/extension-bold` 3.32.0, MIT
-- `@tiptap/extension-code` 3.32.0, MIT
-- `@tiptap/extension-code-block` 3.32.0, MIT
-- `@tiptap/extension-document` 3.32.0, MIT
-- `@tiptap/extension-hard-break` 3.32.0, MIT
-- `@tiptap/extension-heading` 3.32.0, MIT
-- `@tiptap/extension-horizontal-rule` 3.32.0, MIT
-- `@tiptap/extension-italic` 3.32.0, MIT
-- `@tiptap/extension-link` 3.32.0, MIT
-- `@tiptap/extension-list` 3.32.0, MIT
-- `@tiptap/extension-paragraph` 3.32.0, MIT
-- `@tiptap/extension-strike` 3.32.0, MIT
-- `@tiptap/extension-text` 3.32.0, MIT
-- `@tiptap/extension-underline` 3.32.0, MIT
-- `@tiptap/extensions` 3.32.0, MIT
-- `@tiptap/react` 3.32.0, MIT
-- `@tiptap/starter-kit` 3.32.0, MIT
-- `geist` 1.8.1, OFL-1.1
-- `linkifyjs` 4.3.3, MIT
+- `@tiptap/core` 3.35.2, MIT
+- `@tiptap/extension-blockquote` 3.35.2, MIT
+- `@tiptap/extension-bold` 3.35.2, MIT
+- `@tiptap/extension-code` 3.35.2, MIT
+- `@tiptap/extension-code-block` 3.35.2, MIT
+- `@tiptap/extension-document` 3.35.2, MIT
+- `@tiptap/extension-hard-break` 3.35.2, MIT
+- `@tiptap/extension-heading` 3.35.2, MIT
+- `@tiptap/extension-horizontal-rule` 3.35.2, MIT
+- `@tiptap/extension-italic` 3.35.2, MIT
+- `@tiptap/extension-link` 3.35.2, MIT
+- `@tiptap/extension-list` 3.35.2, MIT
+- `@tiptap/extension-paragraph` 3.35.2, MIT
+- `@tiptap/extension-strike` 3.35.2, MIT
+- `@tiptap/extension-text` 3.35.2, MIT
+- `@tiptap/extension-underline` 3.35.2, MIT
+- `@tiptap/extensions` 3.35.2, MIT
+- `@tiptap/react` 3.35.2, MIT
+- `@tiptap/starter-kit` 3.35.2, MIT
+- `geist` 1.10.0, OFL-1.1
+- `linkifyjs` 4.4.0, MIT
 - `next` 16.4.6, MIT
 - `next/dist/compiled/process` vendored in next 16.4.6, MIT
 - `next/dist/compiled/react` vendored in next 16.4.6, MIT
@@ -885,13 +889,13 @@ says so.
 - `prosemirror-commands` 1.7.2, MIT
 - `prosemirror-dropcursor` 1.8.4, MIT
 - `prosemirror-gapcursor` 1.4.1, MIT
-- `prosemirror-history` 1.5.1, MIT
+- `prosemirror-history` 1.5.3, MIT
 - `prosemirror-keymap` 1.2.3, MIT
-- `prosemirror-model` 1.25.12, MIT
-- `prosemirror-schema-list` 1.5.1, MIT
+- `prosemirror-model` 1.25.13, MIT
+- `prosemirror-schema-list` 1.6.1, MIT
 - `prosemirror-state` 1.4.4, MIT
-- `prosemirror-transform` 1.12.2, MIT
-- `prosemirror-view` 1.42.6, MIT
+- `prosemirror-transform` 1.12.8, MIT
+- `prosemirror-view` 1.44.3, MIT
 - `rope-sequence` 1.3.4, MIT
 - `use-sync-external-store` 1.7.0, MIT
 - `w3c-keyname` 2.2.8, MIT
