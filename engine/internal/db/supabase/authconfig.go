@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
@@ -149,12 +150,16 @@ func (c *Client) PatchAuthSite(ctx context.Context, branchID, siteURL string) er
 		"smtp_user": "",
 		"smtp_pass": "",
 	}
+	// The field names in these lines come from the maps the requests send, so
+	// the log cannot drift from what is actually sent.
+	c.say("branch auth: clearing the mail provider (fields %s)", fieldNames(mailBody))
 	if err := c.do(ctx, http.MethodPatch, path, mailBody, nil); err != nil {
 		return aferrors.Coded(aferrors.AFDB050, "reason", "the mail settings were refused")
 	}
 
 	// 5b. Read back and verify the cleared state.
 	var cfg AuthConfigResponse
+	c.say("branch auth: reading the settings back to check the mail provider is cleared")
 	if err := c.do(ctx, http.MethodGet, path, nil, &cfg); err != nil {
 		return aferrors.Coded(aferrors.AFDB050, "reason", "the mail settings could not be read back")
 	}
@@ -168,11 +173,13 @@ func (c *Client) PatchAuthSite(ctx context.Context, branchID, siteURL string) er
 		"site_url":       siteURL,
 		"uri_allow_list": allow,
 	}
+	c.say("branch auth: setting the sign in site address (fields %s)", fieldNames(siteBody))
 	if err := c.do(ctx, http.MethodPatch, path, siteBody, nil); err != nil {
 		return err
 	}
 
 	// Read back and verify site_url.
+	c.say("branch auth: reading the settings back to check the site address")
 	if err := c.do(ctx, http.MethodGet, path, nil, &cfg); err != nil {
 		return err
 	}
@@ -182,7 +189,20 @@ func (c *Client) PatchAuthSite(ctx context.Context, branchID, siteURL string) er
 		return errors.New("the branch's auth did not keep the site URL")
 	}
 
+	c.say("branch auth: configured")
 	return nil
+}
+
+// fieldNames lists the keys of a request body in sorted order, comma separated.
+// Only the names are returned, never the values, so a progress line can say
+// which settings a request touches without printing any of them.
+func fieldNames(body map[string]any) string {
+	names := make([]string, 0, len(body))
+	for k := range body {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	return strings.Join(names, ", ")
 }
 
 // checkMailCleared verifies the read-back of the mail PATCH. It returns an

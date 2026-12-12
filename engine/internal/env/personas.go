@@ -80,6 +80,10 @@ func (o *Orchestrator) provisionPersonas(
 	if err != nil {
 		return nil, err
 	}
+	// One line before the accounts are written, counts only. Each account is
+	// created or updated through the auth admin API, and the names, emails and
+	// ids stay out of the log.
+	o.progress(fmt.Sprintf("personas: creating %d accounts", len(list)))
 	result, err := personas.Provision(ctx, adapter, deriver, list)
 	if err != nil {
 		return nil, err

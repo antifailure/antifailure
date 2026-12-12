@@ -84,6 +84,21 @@ type Client struct {
 	// read catching up with a write, and if it has not happened in a minute
 	// then something else is wrong and waiting longer will not fix it.
 	VisibleTimeout time.Duration
+	// progress receives one plain line per auth request the client is about
+	// to make, so a slow or stuck af up says what it is waiting on. Nil is
+	// allowed and silent: a client built by a test or by any caller that does
+	// not report progress must work without it. Lines name the purpose and the
+	// field names only, never a value, URL, id, key or response body.
+	progress func(string)
+}
+
+// say publishes one progress line when a reporter is attached. It is nil safe
+// so that the request path never has to check whether anyone is listening.
+func (c *Client) say(format string, args ...any) {
+	if c.progress == nil {
+		return
+	}
+	c.progress(fmt.Sprintf(format, args...))
 }
 
 // Branch is the subset of Supabase's branch object this provider uses.

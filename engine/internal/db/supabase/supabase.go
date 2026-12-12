@@ -170,6 +170,16 @@ func New(opts Options) (*Provider, error) {
 	}, nil
 }
 
+// ReportProgressTo is provider.ProgressReporting. The engine calls it once after
+// opening the provider, and the client then reports each branch auth request
+// before it is sent. There was no progress mechanism on this provider before,
+// so this is the only one.
+func (p *Provider) ReportProgressTo(report func(line string)) {
+	p.client.progress = report
+}
+
+var _ provider.ProgressReporting = (*Provider)(nil)
+
 // ipv4Available reports whether host has an IPv4 address, using the injected
 // probe when one is set and the default lookup otherwise.
 //
