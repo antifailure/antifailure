@@ -264,6 +264,9 @@ func Parse(data []byte, displayPath, root string) (*schema.Manifest, error) {
 		return nil, &Errors{Path: displayPath, Problems: problems}
 	}
 	m.Version = version
+	// Recorded before normalize, which fills defaults in: ChecksOnly reads the
+	// keys the author wrote, not the sections normalization gave values to.
+	m.SetDeclaredKeys(topLevelKeys(&doc))
 
 	normalize(&m, root)
 	if problems := validate(&m, &doc, root); len(problems) > 0 {
@@ -564,6 +567,12 @@ var knownKeys = []string{
 	"migration_lock", "warn_ms", "fail_ms", "migration_failed", "migration_rewrite",
 	"migration_lint", "plan_regression", "load_regression", "egress_surprise",
 	"workflows_unverified", "coverage", "level", "min_ratio",
+	// The plain command block. name, description, command, args, cwd, service
+	// and timeout are already above, because a terminal workflow and a service
+	// spell them the same way. These are the four that appear nowhere else:
+	// the list itself, what counts as a pass, what the result depends on, and
+	// the policy key for a failing one.
+	"checks", "expect_exit", "inputs", "check_failed",
 	"masking", "cleanup", "review", "security",
 	"p95_increase", "error_rate", "query_count_increase", "require",
 	"ttl", "max_ttl", "idle_sleep", "domain", "namespace_prefix", "kubeconfig_context",
@@ -712,4 +721,21 @@ func confine(p string) (string, bool) {
 		return "", true
 	}
 	return clean, true
+}
+
+// topLevelKeys is the key of every entry in the document's root mapping, in the
+// order written. A document that is not a mapping has none.
+func topLevelKeys(doc *yaml.Node) []string {
+	root := doc
+	if root.Kind == yaml.DocumentNode && len(root.Content) > 0 {
+		root = root.Content[0]
+	}
+	if root.Kind != yaml.MappingNode {
+		return nil
+	}
+	keys := make([]string, 0, len(root.Content)/2)
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		keys = append(keys, root.Content[i].Value)
+	}
+	return keys
 }

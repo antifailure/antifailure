@@ -1,0 +1,164 @@
+package env
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"time"
+
+	"github.com/antifailure/antifailure/engine/internal/check"
+	"github.com/antifailure/antifailure/engine/internal/runtime/local"
+	"github.com/antifailure/antifailure/engine/pkg/schema"
+)
+
+// CheckResult is one check's outcome in the shape the JSON report carries. It is
+// the env side counterpart of InvariantResult, so the JSON reads the same way for
+// every kind of verdict.
+type CheckResult struct {
+	Name        string `json:"name"`
+	Verdict     string `json:"verdict"`
+	Detail      string `json:"detail,omitempty"`
+	Command     string `json:"command"`
+	Service     string `json:"service,omitempty"`
+	DurationMs  int64  `json:"durationMs"`
+	ExitCode    int    `json:"exitCode"`
+	Output      string `json:"output,omitempty"`
+	Cached      bool   `json:"cached,omitempty"`
+	CachedAt    string `json:"cachedAt,omitempty"`
+	CachedSHA   string `json:"cachedSha,omitempty"`
+	ImageDigest string `json:"imageDigest,omitempty"`
+}
+
+// CheckResultsOf converts the runner's results into the JSON shape. It is
+// exported because the CLI needs both shapes: the JSON report and the verdict
+// rendering that reads the same results.
+func CheckResultsOf(results []check.Result) []CheckResult {
+	out := make([]CheckResult, 0, len(results))
+	for _, r := range results {
+		c := CheckResult{
+			Name: r.Name, Verdict: r.Verdict, Detail: r.Detail, Command: r.Command,
+			Service: r.Service, DurationMs: r.Duration.Milliseconds(), ExitCode: r.ExitCode,
+			Output: r.Output, Cached: r.Cached, CachedSHA: r.CachedSHA, ImageDigest: r.ImageDigest,
+		}
+		if !r.CachedAt.IsZero() {
+			c.CachedAt = r.CachedAt.UTC().Format(time.RFC3339)
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// MarkNoCache asks every check this orchestrator runs to execute again, even
+// when an earlier run's inputs were identical. Called by af test and af ci when
+// --no-cache is given, before RunChecks. Until the cache lands it only reaches
+// the runner, which is what the test for this asserts.
+func (o *Orchestrator) MarkNoCache() { o.noCache = true }
+
+// RunChecks runs the manifest's checks, in declared order, and returns what each
+// reported.
+//
+// only is the --only selection, which names workflows and checks in one list.
+// Empty runs every check. A non empty list runs just the checks it names, so a
+// list that names only workflows runs no checks at all.
+//
+// Nothing here brings an environment up. A check that names a service runs in
+// that service's container when one is running, and a check that names none runs
+// on the host, so a project whose only checks are commands on the host never
+// touches Docker.
+func (o *Orchestrator) RunChecks(ctx context.Context, only []string) ([]check.Result, error) {
+	if _, err := os.Stat(o.opts.Root); err != nil {
+		return nil, fmt.Errorf("checks: the repository root cannot be read: %w", err)
+	}
+	specs := selectChecks(o.opts.Manifest.Checks, only)
+	if len(specs) == 0 {
+		return nil, nil
+	}
+	return o.checkRunner().Run(ctx, specs), nil
+}
+
+// selectChecks turns the manifest's checks into the specs to run, keeping their
+// declared order. With no selection every check is kept; with one, only the
+// checks whose names it lists are.
+func selectChecks(checks []schema.Check, only []string) []check.Spec {
+	want := map[string]bool{}
+	for _, n := range only {
+		want[n] = true
+	}
+	var specs []check.Spec
+	for _, c := range checks {
+		if len(only) > 0 && !want[c.Name] {
+			continue
+		}
+		specs = append(specs, check.FromSchema(c))
+	}
+	return specs
+}
+
+// checkRunner is the runner for this orchestrator's repository and environment.
+// Redaction is the orchestrator's own, so a check's output is scrubbed by the
+// same rules as every log and artifact the run writes.
+func (o *Orchestrator) checkRunner() *check.Runner {
+	return &check.Runner{
+		Root:    o.opts.Root,
+		Clock:   o.opts.Clock,
+		Redact:  o.opts.Redactor.String,
+		Service: serviceExecer{o: o},
+		NoCache: o.noCache,
+	}
+}
+
+// serviceExecer runs a service check in the service's container. It is the
+// environment's half of the contract the check package defines, and it is the
+// only place a check touches Docker.
+type serviceExecer struct{ o *Orchestrator }
+
+// Exec finds the service's running container and runs argv in it. Only the
+// local runtime can do this today; any other runtime is a blocked check that
+// says which runtime the environment is on.
+func (s serviceExecer) Exec(
+	ctx context.Context, service string, argv []string, cwd string, timeout time.Duration,
+) (check.ExecResult, error) {
+	rt, err := s.o.newRuntime(ctx)
+	if err != nil {
+		return check.ExecResult{}, err
+	}
+	defer func() { _ = rt.Close() }()
+
+	lr, ok := rt.(*local.Runtime)
+	if !ok {
+		return check.ExecResult{}, fmt.Errorf(
+			"service checks run in the local runtime; this environment uses %s", s.o.runtimeKind())
+	}
+	running, err := rt.Status(ctx, s.o.envID)
+	if err != nil {
+		return check.ExecResult{}, err
+	}
+	containerID := ""
+	for _, svc := range running.Services {
+		if svc.Name == service {
+			containerID = svc.ContainerID
+			break
+		}
+	}
+	if containerID == "" {
+		return check.ExecResult{}, fmt.Errorf("service %q is not running in this environment", service)
+	}
+
+	var out check.Output
+	oc, err := lr.ExecInContainer(ctx, containerID, argv, cwd, timeout, &out)
+	if err != nil {
+		return check.ExecResult{}, err
+	}
+	return check.ExecResult{
+		ExitCode: oc.ExitCode, Output: out.String(), ImageDigest: oc.ImageID, TimedOut: oc.TimedOut,
+	}, nil
+}
+
+// runtimeKind names the runtime this environment runs on, the way newRuntime
+// chooses it, for the message a blocked service check shows.
+func (o *Orchestrator) runtimeKind() string {
+	if m := o.opts.Manifest; m != nil && m.Runtime != nil && m.Runtime.Provider != "" {
+		return string(m.Runtime.Provider)
+	}
+	return string(schema.RuntimeLocal)
+}

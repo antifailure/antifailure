@@ -39,6 +39,7 @@ const (
 	ruleCleanup          = "cleanup"
 
 	ruleWorkflowsUnverified = "workflows_unverified"
+	ruleCheckFailed         = "check_failed"
 )
 
 // migrationFindings delegates to the deterministic evaluator.
@@ -124,6 +125,19 @@ func workflowsUnverifiedFinding(run report.Run, p report.Policy) *report.Finding
 		}
 	}
 	if len(run.Workflows) == 0 {
+		// A manifest that declares checks and no workflows has nothing verified
+		// only when every check was blocked: a check that passed or failed is a
+		// verdict, and NothingVerified reads it as one. So this names the checks,
+		// the first blocked reason among them, and says nothing was checked.
+		if run.Declared == 0 && len(run.Checks) > 0 {
+			return &report.Finding{
+				Rule: ruleWorkflowsUnverified, Level: p.WorkflowsUnverified,
+				Count: len(run.Checks), Where: "the checks",
+				Title:  "No check could be run, so nothing about the change was checked.",
+				Detail: fmt.Sprintf("Every check was blocked, so this run says nothing about whether the change is sound. The first one said: %s.", firstBlockedDetail(run.Checks)),
+				Fix:    "Read the check rows for what stopped each one, usually a program that is not installed on the machine running the check. If the project is not meant to have checks yet, set policy.workflows_unverified to warn so the choice is recorded.",
+			}
+		}
 		title = "No workflows ran, so nothing about the application was checked."
 		switch {
 		case run.Declared > 0:
@@ -148,6 +162,75 @@ func workflowsUnverifiedFinding(run report.Run, p report.Policy) *report.Finding
 		Title: title, Detail: detail,
 		Fix: fix,
 	}
+}
+
+// firstBlockedDetail is the reason the first blocked check gave, for the detail
+// of a run in which no check could be run. A blocked check that recorded no
+// reason says so, rather than leaving an empty sentence.
+func firstBlockedDetail(checks []report.Check) string {
+	for _, c := range checks {
+		if c.Verdict == report.VerdictBlocked {
+			if c.Detail == "" {
+				return "no reason was recorded"
+			}
+			return c.Detail
+		}
+	}
+	return "no reason was recorded"
+}
+
+// checkFailedFinding is the finding a failing plain command produces, at the
+// level the policy gives check_failed. It is nil when no check failed or when
+// the policy turns the rule off.
+//
+// A check that could not start is blocked and is not in this finding. It is a
+// gap in the machine running the check, and a missing binary says nothing about
+// the code under review, the same reason a blocked workflow is never counted
+// against the application. A check that ran past its timeout is a failure and
+// is in this finding.
+//
+// The finding says the first failing check by name and carries its output,
+// because the output is what somebody needs to reproduce the failure, and the
+// count in the title says how many more there are without making the reader
+// hunt for them.
+func checkFailedFinding(run report.Run, p report.Policy) *report.Finding {
+	if p.CheckFailed == report.LevelIgnore {
+		return nil
+	}
+	var failing []report.Check
+	for _, c := range run.Checks {
+		if c.Verdict == report.VerdictFail {
+			failing = append(failing, c)
+		}
+	}
+	if len(failing) == 0 {
+		return nil
+	}
+	first := failing[0]
+	detail := fmt.Sprintf("The check %q exited with a status other than the one it expects.", first.Name)
+	if first.Detail != "" {
+		detail += " " + first.Detail
+	}
+	return &report.Finding{
+		Rule: ruleCheckFailed, Level: p.CheckFailed,
+		Count: len(failing), Where: first.Name,
+		Title:  fmt.Sprintf("%s failed.", plural(len(failing), "check", "checks")),
+		Detail: detail,
+		Fix: "Read the check's output above. Run the same command locally with the same " +
+			"arguments; set policy.check_failed to warn only to record that a failing check is accepted.",
+	}
+}
+
+// checkFindings is every finding the run's checks produce, for the run's
+// finish step to add to the run's findings before the verdict is read. That
+// step is where the check runner is wired in, so a check that fails is judged
+// by the same arithmetic as a migration or a masking finding and not by a
+// separate verdict path.
+func checkFindings(run report.Run, p report.Policy) []report.Finding {
+	if f := checkFailedFinding(run, p); f != nil {
+		return []report.Finding{*f}
+	}
+	return nil
 }
 
 // maskingFinding is the environment's own branch reading back with something
@@ -231,6 +314,11 @@ func gateError(f report.Finding) error {
 		return aferrors.Coded(aferrors.AFRUN030, "count", strconv.Itoa(f.Count))
 	case ruleLoadRegression:
 		return aferrors.Coded(aferrors.AFLOD011, "count", strconv.Itoa(f.Count))
+	case ruleCheckFailed:
+		// A plain command that failed is its own catalog entry, so the exit names
+		// the check and not the migration or security subsystem a generic code
+		// would point at.
+		return aferrors.Coded(aferrors.AFAGT026, "check", f.Where, "detail", f.Detail)
 	case ruleWorkflowsUnverified:
 		if f.Title == budgetStoppedTitle {
 			return aferrors.Coded(aferrors.AFAGT024, "workflow", f.Where, "detail", f.Detail)

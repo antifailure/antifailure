@@ -1,0 +1,228 @@
+---
+title: Antifailure for a CLI or library
+description: Running the tests, type checker and linter of a project that has no server, with checks in the same verdict as everything else.
+sidebar:
+  order: 31
+---
+
+Most of what Antifailure does needs a running application: a database to
+branch, services to start, a page to drive. A command line tool or a library
+has none of that. Its proof is a test suite, a type checker and a linter, and
+until now those had to be wrapped in a terminal workflow that judged their
+printed text.
+
+`checks` is the direct answer. Each entry is one command, and its exit status
+decides whether it passed. A project with nothing but checks brings no
+environment up, so there is no Docker, no database and nothing to tear down.
+
+## A Go library
+
+```yaml
+version: 1
+name: mathx
+
+checks:
+  - name: unit-tests
+    description: Every package's tests pass.
+    command: go
+    args: ["test", "./..."]
+    inputs: ["*.go", "*/*.go", "go.mod", "go.sum"]
+
+  - name: vet
+    description: The standard static checks report nothing.
+    command: go
+    args: ["vet", "./..."]
+    inputs: ["*.go", "*/*.go", "go.mod", "go.sum"]
+```
+
+`command` is the program and `args` are its arguments, one per entry. Nothing
+is passed through a shell, so a pipe, a redirect or `&&` will not work. If a
+check needs one, put the steps in a script and name the script as the command.
+
+The `inputs` lines are explained in the cache section below. They tell
+Antifailure which files a check's result depends on, and they are optional.
+
+## A Node package
+
+```yaml
+version: 1
+name: slugify-kit
+
+checks:
+  - name: unit-tests
+    description: The test suite passes.
+    command: npm
+    args: ["test"]
+    inputs: ["src/*.ts", "test/*.ts", "package.json", "package-lock.json"]
+
+  - name: types
+    description: The type checker accepts every file.
+    command: npx
+    args: ["tsc", "--noEmit"]
+    inputs: ["src/*.ts", "tsconfig.json", "package.json"]
+```
+
+A check runs the one program it names, and nothing before it. The packages a
+test needs have to be installed by the time it runs, so either install them in
+the workflow before `af ci` or put the install in a script that the check runs.
+
+## What `af ci` does with checks only
+
+With checks and nothing else, `af ci`:
+
+1. Reads the manifest and checks it the same way it does for any project.
+2. Does not bring an environment up. No container is started, no database is
+   branched, and there is nothing to tear down afterwards.
+3. Runs each check in the order it is declared, one at a time, in the
+   directory that holds the manifest, or in `cwd` when a check sets one.
+4. Writes one report with every check's verdict and exits.
+
+Each check ends in one of three verdicts:
+
+| Verdict | What it means | Counts against the change? |
+| --- | --- | --- |
+| `pass` | The command exited with its `expect_exit`, which is `0` unless set. | No. |
+| `fail` | The command exited with another status, or it ran past its `timeout`. | Yes. The run fails with AF-AGT-026, exit code 8. |
+| `blocked` | The command could not start, so nothing was learned about the change. | No. It is reported, and it counts for nothing either way. |
+
+`policy.check_failed` decides what a `fail` does to the pull request. It
+defaults to `fail`. Set it to `warn` to record a failing check without blocking
+the merge:
+
+```yaml
+policy:
+  check_failed: warn
+```
+
+Run one check by name with the `--only` flag, for example `af test --only unit-tests`.
+
+## A CLI with screens or prompts
+
+Some command line tools take over the terminal. They draw menus, read single
+keystrokes, or ask questions and wait. A check cannot drive those, because a
+check only looks at the exit status. Keep the checks for everything the tool
+does without a screen, and add a [terminal workflow](/docs/guides/terminal) for
+the screens:
+
+```yaml
+checks:
+  - name: unit-tests
+    command: go
+    args: ["test", "./..."]
+    inputs: ["*.go", "*/*.go", "go.mod", "go.sum"]
+
+terminal_workflows:
+  - name: menu-opens
+    description: >
+      Start the tool. The main menu should appear with the list of commands.
+    command: ./bin/mytool
+    screen:
+      rows: 24
+      cols: 80
+    input: ["<down>", "<enter>"]
+    expect:
+      - '"Choose a command"'
+```
+
+One thing changes when a manifest has a terminal workflow. A manifest with
+any workflow, terminal workflow or service is no longer checks only, so `af ci`
+brings the environment up for it as it does for any other project. Keep the
+terminal workflows out of the manifest that holds the library's checks if
+those checks should stay environment free.
+
+## Reading the report
+
+A passing run looks like this:
+
+```
+  checks
+  pass  unit-tests      go test ./...           4.1s
+  pass  vet             go vet ./...            1.7s
+
+  2 passed, 0 failed, 0 blocked
+```
+
+A failing check names the command it ran and the status it got:
+
+```
+  checks
+  fail  unit-tests      go test ./...           4.1s
+      exit status 1, expected 0
+
+  1 passed, 1 failed, 0 blocked
+```
+
+The sample above is the shape of the output, not a recording. The exact layout
+can change between releases.
+
+Run the same command with the same arguments yourself to see the same failure.
+A check is a command that you could run by hand, and that is the reason it is
+trustworthy.
+
+## Adopting it in GitHub Actions
+
+A project with only checks uses the same workflow file as any other project.
+Add the file the [GitHub guide](/docs/guides/github) describes. Nothing about the
+checks changes the workflow.
+
+## The result cache
+
+A check that declares `inputs` is cached. Antifailure keys the result on:
+
+- the contents of every file that matches an input, and the paths of those
+  files,
+- the `command`, `args`, `cwd`, `service` and `expect_exit`,
+- and, for a check that runs in a service, the digest of that service's image.
+
+When the key has not changed since a passing run, the check is not run again.
+The report says so and when the earlier run happened:
+
+```
+  pass  unit-tests      passed (cached: ran 3h ago on a1b2c3d, inputs unchanged)
+```
+
+Only passes are cached. A failing check runs every time, so a fix is seen at
+once. Pass `--no-cache` to force every check to run.
+
+Three rules for `inputs`:
+
+- Each entry is a glob relative to the directory that holds the manifest.
+  `*` matches within one directory, so `**` does not reach into subdirectories.
+  List each directory depth your code uses, as the Go example does with `*.go`
+  and `*/*.go`.
+- A glob that matches no files blocks the check. A check with nothing to
+  watch cannot say whether anything changed.
+- A check with no `inputs` is never cached, so it runs every time.
+
+**Declare `inputs` only on checks whose result depends on nothing outside
+those files.** The cache cannot see a database, the network, the clock,
+environment variables, or any file that is not in `inputs`. A test that reads
+a database, calls an API, or depends on the current time gives a different
+answer on a later run with the same key, and the cache will keep the old
+answer. Declare inputs on pure checks: unit tests of source code, a type checker,
+and a linter run over source. Leave them off anything else.
+
+## Troubleshooting
+
+**`check could not start: command not found`**
+
+The program named in `command` is not on the `PATH` of the machine running
+`af ci`. The check is `blocked`, which means it counts for nothing. Install the
+program, or give its full path. A check runs the program directly, so `npm`
+must be installed for a Node check, and `go` for a Go one.
+
+**`inputs matched no files`**
+
+A glob in `inputs` matched nothing, so the check was blocked rather than run.
+Usually the path is wrong, or the directory layout is one level deeper than the
+glob expects. Check each entry against the directory that holds the manifest.
+
+**`check timed out`**
+
+The command ran past its `timeout`, which is ten minutes unless set. The check
+is `fail`, because a command that hangs is a finding. If the suite is honestly
+slower than that, raise `timeout`, up to two hours. A check that needs longer
+than that is a job, not a check.
+
+Related: [terminal workflows](/docs/guides/terminal), [GitHub](/docs/guides/github),
+[the manifest reference](/docs/reference/manifest), [the CLI reference](/docs/reference/cli).

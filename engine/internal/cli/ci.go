@@ -52,7 +52,7 @@ import (
 
 func newCICommand(e *Env) *cobra.Command {
 	var branch, output, jsonOutput, docsBase, runner, baseline, saveBaseline string
-	var skipTeardown, withLoad, withLoadDuringAgents bool
+	var skipTeardown, withLoad, withLoadDuringAgents, noCache bool
 	var timeout time.Duration
 	cmd := &cobra.Command{
 		Use:   "ci",
@@ -135,6 +135,9 @@ change.`),
 			// still tears it down at once; this only changes when the BACKSTOP
 			// fires. Set before Up, because Up is what stamps the lifetime.
 			o.MarkEphemeral(ciRunTTL(timeout, m))
+			if noCache {
+				o.MarkNoCache()
+			}
 			// github.comment, which nothing read until now. Resolved once
 			// here rather than at each of the three places a report is
 			// written, so the two exits from this command cannot disagree
@@ -294,6 +297,7 @@ change.`),
 				// other family: from here a lost commit rides Verdict, the
 				// exit code and the pull request comment.
 				run.Findings = append(run.Findings, chaosResults...)
+				run.Findings = append(run.Findings, checkFindings(run, gate)...)
 				run.Duration = e.Clock.Since(started).Round(time.Second).String()
 				phases := rec.Timings()
 				run.Phases = phases
@@ -304,6 +308,16 @@ change.`),
 				if e.Out.Format != FormatJSON {
 					renderPhases(e, phases)
 				}
+			}
+
+			// A checks-only project has no environment to bring up, so none is: the
+			// checks run on the host and the report is written with nothing to tear
+			// down. Set before finish, so the teardown it would otherwise run is a no op.
+			if m.ChecksOnly() {
+				tornDown = true
+				run.Checks = runCIChecks(ctx, e, o, &run)
+				finish()
+				return ciExit(run)
 			}
 
 			e.Out.Section("Bringing up " + o.EnvID())
@@ -407,6 +421,7 @@ change.`),
 				run.Notes = append(run.Notes, test.Notes...)
 				run.Invariants = append(run.Invariants, reportInvariants(test.Invariants)...)
 			}
+			run.Checks = append(run.Checks, runCIChecks(ctx, e, o, &run)...)
 
 			// Joined here, after the agents have returned and before anything
 			// else reads or writes the run. Waiting is unconditional: the load is
@@ -518,6 +533,8 @@ change.`),
 	cmd.Flags().StringVar(&jsonOutput, "report-json", "",
 		"Write the same report here as JSON, for a program to read")
 	cmd.Flags().BoolVar(&skipTeardown, "keep", false, "Leave the environment up, for debugging a failure")
+	cmd.Flags().BoolVar(&noCache, "no-cache", false,
+		"Run every check again, even when nothing it reads has changed since its last run")
 	cmd.Flags().BoolVar(&withLoad, "load", false,
 		"Generate load even when the manifest's load block is off")
 	cmd.Flags().BoolVar(&withLoadDuringAgents, "load-during-agents", false,

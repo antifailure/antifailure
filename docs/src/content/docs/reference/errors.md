@@ -224,6 +224,18 @@ The agent runner's browser cannot start: {detail}
 | Retryable | No. Retrying the same operation unchanged will fail the same way. |
 | More | [concepts/agents](/docs/concepts/agents) |
 
+### AF-AGT-026
+
+Check {check} failed: {detail}
+
+**What to do.** Run the same command with the same arguments yourself and read its output. A failing check is evidence about the change, so fix the code or the expectation; 'policy.check_failed: warn' records an accepted failure.
+
+| | |
+| --- | --- |
+| Exit code | `8` |
+| Retryable | No. Retrying the same operation unchanged will fail the same way. |
+| More | [guides/cli-or-library](/docs/guides/cli-or-library) |
+
 ## Build
 
 ### AF-BLD-001

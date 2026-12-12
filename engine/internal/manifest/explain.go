@@ -329,6 +329,23 @@ func Explain(m *schema.Manifest, width int) string {
 		b.WriteString("\n")
 	}
 
+	if len(m.Checks) > 0 {
+		b.WriteString("Checks\n")
+		for _, c := range m.Checks {
+			// The invocation, the timeout the check will be stopped at, and where
+			// it runs, because a reader deciding whether a check proves what its
+			// name says needs to know what ran and in which container.
+			invocation := strings.TrimSpace(c.Command + " " + strings.Join(c.Args, " "))
+			where := "on the host"
+			if c.Service != "" {
+				where = "in service " + c.Service
+			}
+			fmt.Fprintf(&b, "  %-24s %s, %s, up to %s\n",
+				c.Name, value(invocation, 27, width), where, c.EffectiveTimeout())
+		}
+		b.WriteString("\n")
+	}
+
 	if len(m.Invariants) > 0 {
 		b.WriteString("Invariants\n")
 		for _, inv := range m.Invariants {
@@ -733,6 +750,7 @@ func failingPolicies(p *schema.Policy) string {
 		{"load_regression", p.LoadRegression},
 		{"egress_surprise", p.EgressSurprise},
 		{"workflows_unverified", p.WorkflowsUnverified},
+		{"check_failed", p.CheckFailed},
 		{"masking", p.Masking},
 		{"cleanup", p.Cleanup},
 		{"review", p.Review},

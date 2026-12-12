@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"gopkg.in/yaml.v3"
 
@@ -41,6 +42,7 @@ func validate(m *schema.Manifest, doc *yaml.Node, root string) []Problem {
 	v.auth(m)
 	v.workflows(m)
 	v.terminalWorkflows(m)
+	v.checks(m)
 	v.desktop(m)
 	v.mobile(m)
 	v.diversity(m)
@@ -123,6 +125,12 @@ func (v *validator) dirIsAFile(p string) bool {
 
 func (v *validator) services(m *schema.Manifest) {
 	if len(m.Services) == 0 {
+		// A checks-only project has no process to run, so no service is the
+		// right shape for it. Every other manifest still needs one: nothing else
+		// it declares can be exercised without a running application.
+		if m.ChecksOnly() {
+			return
+		}
 		v.add("services",
 			"The manifest declares no services.",
 			"Run 'af init' to detect them, or add at least one service by hand.")
@@ -1793,6 +1801,133 @@ func foldSpace(s string) string {
 // run was dead. The bounds pass refuses a missing kind, an unknown kind and a
 // missing path straight from the published schema; what is here is the pair of
 // facts neither half can see alone.
+// checkCommandForbidden is every character that would make a command an
+// unintended line of shell. A command names an executable and the arguments go
+// in args, so a metacharacter here is a pipeline somebody pasted into the wrong
+// field: refused, because running it as a program named "npm" followed by a
+// literal "|" would fail in a way that reads as the tool being broken.
+const checkCommandForbidden = "|&;<>$`(){}*?!\\\"'~"
+
+// maxCheckTimeout bounds a check's timeout. The ceiling is the one an eventual
+// invariant has, for the same reason: a check that holds a run for longer than
+// a person waits for a verdict is a check that gets turned off rather than
+// fixed.
+const maxCheckTimeout = 2 * time.Hour
+
+// checks validates what the schema cannot say about a check: that its name is
+// unique across every kind of workflow, that its command is one executable and
+// not a command line, that it runs inside the repository, that a service it
+// names can run it, and that its timeout and inputs mean what they say.
+//
+// Names are one namespace with the workflows because --only selects across
+// every list, and a report prints a verdict against a name. Two entries that
+// share one would be a run that cannot be read and an --only that runs a thing
+// the author did not mean.
+func (v *validator) checks(m *schema.Manifest) {
+	taken := map[string]bool{}
+	for _, w := range m.Workflows {
+		taken[w.Name] = true
+	}
+	for _, w := range m.TerminalWorkflows {
+		taken[w.Name] = true
+	}
+	seen := map[string]bool{}
+	for i := range m.Checks {
+		c := &m.Checks[i]
+		base := fmt.Sprintf("checks[%d]", i)
+
+		switch {
+		case seen[c.Name]:
+			v.add(base+".name",
+				fmt.Sprintf("Two checks are both named %q.", c.Name),
+				"Give each check its own name. The name is what --only selects and what the report prints.")
+		case taken[c.Name]:
+			v.add(base+".name",
+				fmt.Sprintf("The check %q has the same name as a workflow.", c.Name),
+				"Names are shared between checks, workflows and terminal_workflows, because a name is what --only selects and what the report prints. Rename one of them.")
+		}
+		seen[c.Name] = true
+
+		if strings.ContainsAny(c.Command, checkCommandForbidden) || strings.IndexFunc(c.Command, unicode.IsSpace) >= 0 {
+			v.add(base+".command",
+				fmt.Sprintf("The command of check %q is a command line, not a program.", c.Name),
+				"Put the arguments in args, one per entry. A shell is never involved, so pipes, redirects and && are not available; wrap them in a script and name the script as the command.")
+		}
+
+		if c.Cwd != "" {
+			if _, ok := confine(c.Cwd); !ok || hasParentSegment(c.Cwd) {
+				v.add(base+".cwd",
+					fmt.Sprintf("The working directory %q of check %q is outside the repository.", c.Cwd, c.Name),
+					"Give a path relative to the directory holding the manifest, without a .. segment. A check runs inside the repository it is declared in.")
+			}
+		}
+
+		if c.Service != "" {
+			if svc, ok := checkServiceNamed(m, c.Service); !ok {
+				v.add(base+".service",
+					fmt.Sprintf("Check %q runs in service %q, which the manifest does not declare.", c.Name, c.Service),
+					"Declared services: "+strings.Join(declaredServiceNames(m), ", ")+".")
+			} else if svc.Kind == schema.ServiceCron {
+				v.add(base+".service",
+					fmt.Sprintf("Check %q runs in service %q, which is a cron and has no container to run anything in.", c.Name, c.Service),
+					"Name a web or worker service, or leave service out and the check runs on the host.")
+			}
+		}
+
+		if c.Timeout != "" {
+			d, err := ParseDuration(c.Timeout)
+			switch {
+			case err != nil:
+				v.add(base+".timeout",
+					fmt.Sprintf("The timeout %q of check %q is not a duration.", c.Timeout, c.Name),
+					"Write it the way the rest of the manifest does, for example 90s, 15m or 1h.")
+			case d <= 0 || d > maxCheckTimeout:
+				v.add(base+".timeout",
+					fmt.Sprintf("The timeout %q of check %q must be above zero and at most two hours.", c.Timeout, c.Name),
+					"A check that needs longer than two hours is a job, not a check. Split it, or leave timeout out for the default of ten minutes.")
+			}
+		}
+
+		for j, g := range c.Inputs {
+			field := fmt.Sprintf("%s.inputs[%d]", base, j)
+			if strings.HasPrefix(g, "/") || filepath.IsAbs(g) || hasParentSegment(g) {
+				v.add(field,
+					fmt.Sprintf("The input %q of check %q is not inside the repository.", g, c.Name),
+					"Write each input as a glob relative to the directory holding the manifest, without a leading slash and without a .. segment.")
+				continue
+			}
+			if _, err := path.Match(g, ""); err != nil {
+				v.add(field,
+					fmt.Sprintf("The input %q of check %q is not a valid glob.", g, c.Name),
+					"Use the shell's filename pattern syntax: * matches within one directory, and ? and [...] match one character.")
+			}
+		}
+	}
+}
+
+// checkServiceNamed finds the service a check runs in, by name.
+func checkServiceNamed(m *schema.Manifest, name string) (schema.Service, bool) {
+	for _, s := range m.Services {
+		if s.Name == name {
+			return s, true
+		}
+	}
+	return schema.Service{}, false
+}
+
+// declaredServiceNames lists the services a manifest declares, in order, for a
+// message that has to say what would have been right.
+func declaredServiceNames(m *schema.Manifest) []string {
+	if len(m.Services) == 0 {
+		return []string{"none"}
+	}
+	out := make([]string, 0, len(m.Services))
+	for _, s := range m.Services {
+		out = append(out, s.Name)
+	}
+	return out
+}
+
 func (v *validator) desktop(m *schema.Manifest) {
 	drives := false
 	for i := range m.Workflows {
@@ -2786,6 +2921,7 @@ func (v *validator) policy(m *schema.Manifest) {
 		"load_regression":      p.LoadRegression,
 		"egress_surprise":      p.EgressSurprise,
 		"workflows_unverified": p.WorkflowsUnverified,
+		"check_failed":         p.CheckFailed,
 		"masking":              p.Masking,
 		"cleanup":              p.Cleanup,
 		"review":               p.Review,

@@ -134,6 +134,10 @@ type InitReport struct {
 	// NoTerminal reports that questions took their defaults because there
 	// was no terminal to ask them on and --non-interactive was not passed.
 	NoTerminal bool `json:"no_terminal,omitempty"`
+	// Checks are the commands the repository runs to prove itself, and
+	// whether the drafted manifest carries each one. A check that is not
+	// carried says why.
+	Checks []detect.ProposedCheck `json:"checks,omitempty"`
 }
 
 // InitDatastore is one store detection found beside the primary database.
@@ -258,7 +262,9 @@ func runInit(ctx context.Context, env *Env, opts initOptions) error {
 		return err
 	}
 
-	if len(res.Draft.Services) == 0 {
+	// A repository with checks and no service is still a manifest: its checks
+	// run on this machine and no environment is brought up for them.
+	if len(res.Draft.Services) == 0 && len(res.Draft.Checks) == 0 {
 		return aferrors.Coded(aferrors.AFDET001, "path", env.WorkDir)
 	}
 
@@ -360,10 +366,11 @@ func runInit(ctx context.Context, env *Env, opts initOptions) error {
 	}
 	report := InitReport{
 		ManifestPath: manifestPath, Created: true, Services: names,
-		EgressRules: len(res.Draft.Egress.Rules), Questions: res.Questions,
+		EgressRules: len(egressRulesOf(res.Draft)), Questions: res.Questions,
 		UnassignedImages: res.UnassignedImages,
 		Datastores:       initDatastores(res.Datastores),
 		Emulators:        res.Emulators,
+		Checks:           res.Checks,
 		CloudGaps:        cloudGaps(res.Findings),
 		Assumed:          assumed, Findings: len(res.Findings), Partial: res.Partial,
 		Written: []string{manifestPath}, Workflow: "none", NoTerminal: noTerminal,
@@ -399,13 +406,29 @@ func runInit(ctx context.Context, env *Env, opts initOptions) error {
 	// its production variable, and the variable has to hold something in
 	// this shell, so most first runs land on the second sentence and are
 	// told the two things that would change that.
-	report.MaskingRules, extra = initMaskingRules(ctx, env, res.Draft, extra)
+	// Masking rules are for the columns of a database, and a checks-only manifest
+	// has none, so the summary does not report a missing database source for it.
+	if res.Draft.ChecksOnly() {
+		report.MaskingRules = "not needed, because the manifest declares no database"
+	} else {
+		report.MaskingRules, extra = initMaskingRules(ctx, env, res.Draft, extra)
+	}
 
 	if env.Out.Format == FormatJSON {
 		return env.Out.JSON(report)
 	}
 	renderInitSummary(env, res, assumed, report, extra)
 	return nil
+}
+
+// egressRulesOf is the draft's egress rules. A checks-only draft has no egress
+// block, so reading Rules through the pointer would be a nil dereference; it
+// has no rules to report instead.
+func egressRulesOf(m *schema.Manifest) []schema.EgressRule {
+	if m.Egress == nil {
+		return nil
+	}
+	return m.Egress.Rules
 }
 
 // initExtra is one more line under Written, with the style it is said in.
@@ -767,28 +790,52 @@ func answerIDs(m *schema.Manifest) []string {
 }
 
 func renderInitSummary(env *Env, res *detect.Result, assumed map[string]string, report InitReport, extra []initExtra) {
-	env.Out.Section("Detected")
-	rows := make([][]string, 0, len(res.Draft.Services))
-	for _, s := range res.Draft.Services {
-		port := ""
-		if s.Port != 0 {
-			port = strconv.Itoa(s.Port)
+	if len(res.Draft.Services) > 0 {
+		env.Out.Section("Detected")
+		rows := make([][]string, 0, len(res.Draft.Services))
+		for _, s := range res.Draft.Services {
+			port := ""
+			if s.Port != 0 {
+				port = strconv.Itoa(s.Port)
+			}
+			where := s.Path
+			if where == "" {
+				where = "."
+			}
+			command := s.Command
+			// A prebuilt image runs what it was built to run, so an empty command
+			// is not a missing one, and the image is what the reader needs to see.
+			if command == "" && s.Build != nil && s.Build.Strategy == schema.BuildImage {
+				command = "image " + s.Build.Image
+			}
+			rows = append(rows, []string{s.Name, string(s.Kind), port, where, command})
 		}
-		where := s.Path
-		if where == "" {
-			where = "."
-		}
-		command := s.Command
-		// A prebuilt image runs what it was built to run, so an empty command
-		// is not a missing one, and the image is what the reader needs to see.
-		if command == "" && s.Build != nil && s.Build.Strategy == schema.BuildImage {
-			command = "image " + s.Build.Image
-		}
-		rows = append(rows, []string{s.Name, string(s.Kind), port, where, command})
+		env.Out.Table([]Column{
+			Col("SERVICE"), Col("KIND"), Num("PORT"), Col("PATH"), Flex("COMMAND"),
+		}, rows)
 	}
-	env.Out.Table([]Column{
-		Col("SERVICE"), Col("KIND"), Num("PORT"), Col("PATH"), Flex("COMMAND"),
-	}, rows)
+	if len(res.Checks) > 0 {
+		env.Out.Section("Checks")
+		rows := make([][]string, 0, len(res.Checks))
+		for _, c := range res.Checks {
+			where := c.Cwd
+			if where == "" {
+				where = "."
+			}
+			rows = append(rows, []string{c.Name, c.CommandLine(), where, c.Reason})
+		}
+		env.Out.Table([]Column{
+			Col("CHECK"), Flex("COMMAND"), Col("DIR"),
+		}, rows)
+		// The reason is a sentence, so it is printed whole under the table rather
+		// than cut to fit a column.
+		for _, c := range res.Checks {
+			env.Out.Note(StyleDim, c.Name+": "+c.Reason)
+			if !c.Drafted {
+				env.Out.Note(StyleWarn, c.Name+" is "+c.Note+".")
+			}
+		}
+	}
 	if len(res.UnassignedImages) > 0 {
 		env.Out.Section("Images without a detected service")
 		for _, dockerfile := range res.UnassignedImages {
@@ -803,16 +850,16 @@ func renderInitSummary(env *Env, res *detect.Result, assumed map[string]string, 
 	// reader who knows the application calls Supabase and sees no rule for it
 	// will otherwise add one, and the one they add is the wildcard.
 	scopes := policy.ManifestScopes(res.Draft)
-	if len(res.Draft.Egress.Rules) == 0 && len(scopes) > 0 {
+	if len(egressRulesOf(res.Draft)) == 0 && len(scopes) > 0 {
 		env.Out.Section("Network policy")
 		for _, sc := range scopes {
 			env.Out.Note(StyleDim, scopeNote(sc))
 		}
 	}
-	if len(res.Draft.Egress.Rules) > 0 {
+	if len(egressRulesOf(res.Draft)) > 0 {
 		env.Out.Section("Network policy")
-		ruleRows := make([][]string, 0, len(res.Draft.Egress.Rules))
-		for _, r := range res.Draft.Egress.Rules {
+		ruleRows := make([][]string, 0, len(egressRulesOf(res.Draft)))
+		for _, r := range egressRulesOf(res.Draft) {
 			ruleRows = append(ruleRows, []string{r.Host, string(r.Mode), r.Note})
 		}
 		env.Out.Table([]Column{Col("HOST"), Col("MODE"), Flex("WHY")}, ruleRows)
@@ -822,7 +869,7 @@ func renderInitSummary(env *Env, res *detect.Result, assumed map[string]string, 
 		// this one. The sentence is kept where it is true and replaced by the
 		// rule's own caution where it is not.
 		var cautions []string
-		for _, r := range res.Draft.Egress.Rules {
+		for _, r := range egressRulesOf(res.Draft) {
 			if c := manifest.EgressCaution(r.Host, r.Mode); c != "" {
 				cautions = append(cautions, c)
 			}
@@ -930,6 +977,12 @@ func renderInitSummary(env *Env, res *detect.Result, assumed map[string]string, 
 		env.Out.Hint("Then bring an environment up with", "af up")
 		return
 	}
+	// A checks-only manifest has nothing to bring up, so the next command is the
+	// one that runs its checks.
+	if res.Draft.ChecksOnly() {
+		env.Out.Hint("Read it, edit anything that looks wrong, then run", "af test")
+		return
+	}
 	env.Out.Hint("Read it, edit anything that looks wrong, then run", "af up")
 }
 
@@ -1020,6 +1073,21 @@ func renderManifestWithNotes(m *schema.Manifest, notes []string) ([]byte, error)
 	// Marked where they appear, not only in the summary the command prints
 	// once. The manifest is committed and read later by people who never ran
 	// af init, and for them the printed summary does not exist.
+	// Said above the checks block for the reader who never ran the command: what
+	// a command is in this file, why it is argv and not a line, and what the
+	// optional fields do. Each drafted check is read from a file in the repository.
+	checkNote := []string{
+		"Read out of this repository's own files: a package.json script, a go.mod with",
+		"tests, a pytest configuration. Each check is one command, given as argv: the",
+		"program in 'command' and its arguments in 'args', one per entry, passed exactly",
+		"as written. Nothing runs through a shell, so pipes and && are not available.",
+		"A check passes when it exits with expect_exit (zero unless set) and fails with",
+		"any other status. Without 'service' a check runs on the machine that runs it,",
+		"not in a container. 'cwd' is the directory it runs in, relative to this file.",
+		"'inputs' is optional: globs of the files a result depends on. Declare them only",
+		"for a check that depends on nothing else, and a later run whose inputs are",
+		"unchanged can reuse the recorded result.",
+	}
 	personaNote := []string{
 		"Starting points, not detected. Nothing in a repository says who its users are,",
 		"so these two are written for every project: an admin and an ordinary member.",
@@ -1088,6 +1156,9 @@ func renderManifestWithNotes(m *schema.Manifest, notes []string) ([]byte, error)
 	}
 	body = noteBefore(body, "personas", personaNote)
 	body = noteBefore(body, "workflows", workflowNote)
+	if len(m.Checks) > 0 {
+		body = noteBefore(body, "checks", checkNote)
+	}
 	b.WriteString(body)
 
 	if m.Database != nil && m.Database.SourceURLEnv == "" {

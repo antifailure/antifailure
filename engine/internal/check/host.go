@@ -1,0 +1,117 @@
+package check
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// killGrace is how long a host check's output may stay open after its process
+// has exited before the wait gives up on it. A child that daemonised and kept
+// the pipe is the case it exists for; without it the wait would hang on a pipe
+// nothing will ever close.
+const killGrace = 5 * time.Second
+
+// runOnHost runs argv on the machine the engine is on. The command is never
+// handed to a shell: exec.Command takes the program and its arguments as a list,
+// so an argument containing a space, a quote or a semicolon arrives as exactly
+// one argument and nothing in it is interpreted.
+func (r *Runner) runOnHost(ctx context.Context, s Spec) outcome {
+	dir, err := resolveCwd(r.Root, s.Cwd)
+	if err != nil {
+		return outcome{blocked: err.Error()}
+	}
+
+	// The timeout is the check's own, and it is applied here rather than left to
+	// the caller so that a check stopped by its timeout is told apart from one
+	// the caller stopped: the first is a failure of the check, the second is a
+	// gap in the run.
+	cctx, cancel := context.WithTimeout(ctx, s.Timeout)
+	defer cancel()
+
+	var out Output
+	cmd := exec.CommandContext(cctx, s.Command, s.Args...)
+	cmd.Dir = dir
+	cmd.Env = r.environ()
+	// Stdin is left nil, which os/exec connects to the null device. A check that
+	// waits for input would otherwise hang until its timeout, and a prompt that
+	// nobody can answer is a hang, not a finding.
+	cmd.Stdin = nil
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	cmd.WaitDelay = killGrace
+	configureProcessGroup(cmd)
+
+	if err := cmd.Start(); err != nil {
+		if errors.Is(err, exec.ErrNotFound) {
+			return outcome{blocked: fmt.Sprintf("command not found on PATH: %s", s.Command)}
+		}
+		return outcome{blocked: fmt.Sprintf("could not start %s: %v", s.Command, err)}
+	}
+	waitErr := cmd.Wait()
+
+	// The caller's context is checked first. When it ended the run, the process
+	// was killed by it, and an exit status read from a killed process is not a
+	// finding about the change.
+	if ctx.Err() != nil {
+		return outcome{blocked: "was not run: " + ctx.Err().Error(), output: out.String()}
+	}
+	if cctx.Err() != nil {
+		return outcome{timedOut: true, output: out.String()}
+	}
+	if cmd.ProcessState == nil {
+		return outcome{blocked: fmt.Sprintf("could not read the exit status of %s: %v", s.Command, waitErr)}
+	}
+	return outcome{exitCode: cmd.ProcessState.ExitCode(), output: out.String()}
+}
+
+// resolveCwd turns a check's working directory into a real path inside the
+// repository, or says why it cannot. Two escapes are refused: a path that
+// leaves the root once cleaned (../), and a path that stays inside by its name
+// but resolves outside through a symlink. The second is checked after the
+// symlinks are followed, because checking the name alone would let a link
+// planted in the repository point a check at the rest of the disk.
+func resolveCwd(root, cwd string) (string, error) {
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", fmt.Errorf("the repository root cannot be read: %w", err)
+	}
+	if filepath.IsAbs(cwd) {
+		return "", errOutsideRoot
+	}
+	dir := root
+	if cwd != "" {
+		dir = filepath.Join(root, filepath.FromSlash(cwd))
+	}
+	if !within(root, dir) {
+		return "", errOutsideRoot
+	}
+	resolved, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return "", errNoDirectory
+	}
+	if !within(realRoot, resolved) {
+		return "", errOutsideRoot
+	}
+	info, err := os.Stat(resolved)
+	if err != nil || !info.IsDir() {
+		return "", errNoDirectory
+	}
+	return resolved, nil
+}
+
+// within reports whether p is base or lies beneath it, judged on the cleaned
+// paths. A relative path that climbs out of base starts with "..", which is
+// what this refuses.
+func within(base, p string) bool {
+	rel, err := filepath.Rel(filepath.Clean(base), filepath.Clean(p))
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}

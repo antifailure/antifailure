@@ -21,7 +21,6 @@
     },
     "services": {
       "type": "array",
-      "minItems": 1,
       "maxItems": 50,
       "items": {
         "$ref": "#/$defs/service"
@@ -68,6 +67,14 @@
         "$ref": "#/$defs/terminal_workflow"
       },
       "description": "What the agents do at a command line. Written the same way a browser workflow is, as a goal and what proves it happened, and run in the same `af test` against the same environment, so a terminal result is counted and reported exactly like a browser one."
+    },
+    "checks": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+        "$ref": "#/$defs/check"
+      },
+      "description": "Plain commands whose exit status counts toward the verdict: a unit test suite, a type checker, a linter. Each runs as a process, never through a shell, and passes when it exits with the status it expects. A project with only these has nothing to start, so no environment is brought up for it. Names are one namespace with workflows and terminal_workflows, because the name is what --only selects and what the report prints."
     },
     "desktop": {
       "$ref": "#/$defs/desktop_application"
@@ -1175,6 +1182,79 @@
         }
       }
     },
+    "check": {
+      "title": "Check",
+      "description": "One command the verdict counts. The command is argv[0] and is run directly, never through a shell, so pipes, redirects and && are not available: put them in a script and name the script. A check that exits with expect_exit passes; any other status fails. A check that runs past its timeout fails. A check that cannot start is blocked and is never counted as a failure of the change.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "command"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$",
+          "maxLength": 64,
+          "description": "What the report calls the check and what --only selects. Unique across checks, workflows and terminal_workflows together."
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 512,
+          "description": "What the check proves, in words a reader of the report can use. Optional, because the command is usually description enough."
+        },
+        "command": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "pattern": "^[^\\s|&;<>$`(){}*?!\\\\\"'~]+$",
+          "description": "The program to run, as argv[0]. A single word with no whitespace and no shell metacharacter, because it names an executable rather than a command line. Resolved against the PATH the engine runs with, so ./node_modules/.bin/tsc and go both work. The arguments go in args."
+        },
+        "args": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "description": "The arguments, one per entry, passed to the program exactly as written. A space inside an entry stays inside that argument, and nothing is expanded behind your back."
+        },
+        "cwd": {
+          "type": "string",
+          "maxLength": 512,
+          "description": "Where the command runs, relative to the directory holding the manifest. It may not be absolute and may not climb out with a .. segment. Empty is the manifest's own directory."
+        },
+        "service": {
+          "type": "string",
+          "pattern": "^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$",
+          "maxLength": 40,
+          "description": "Runs the command inside this service's container instead of on the host, for a check that needs the toolchain the image was built with. Must name a web or worker service, because a cron has no container of its own to run anything in."
+        },
+        "timeout": {
+          "type": "string",
+          "maxLength": 16,
+          "description": "How long the command may run before it is stopped and the check fails, as a duration such as 90s or 15m, at most 2h. Default 10m."
+        },
+        "expect_exit": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255,
+          "default": 0,
+          "description": "The exit status that means the check passed. Zero unless the program is one that reports success some other way."
+        },
+        "inputs": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "description": "Globs, relative to the manifest directory, of the files the result depends on. Declaring them makes the result cacheable: a later run whose inputs are unchanged reuses the recorded result, and the report says so. Do not declare them for a check whose result depends on a database or a network, because its inputs are then not the whole of what it depends on and a cached pass would be a stale one."
+        }
+      }
+    },
     "invariant": {
       "title": "Invariant",
       "description": "One read only statement that must hold after every workflow. Invariants are the assertions a test cannot make from the outside, checked against the database rather than the interface.",
@@ -2129,6 +2209,16 @@
               "description": "The smallest share of routes the run must exercise, from 0 to 1. A ratio equal to the minimum passes. Zero, the default, means no minimum, and nothing is raised whatever level says."
             }
           }
+        },
+        "check_failed": {
+          "type": "string",
+          "enum": [
+            "ignore",
+            "warn",
+            "fail"
+          ],
+          "default": "fail",
+          "description": "A check that exited with a status other than its expect_exit. A check that could not start is blocked and is never counted here. One that timed out is a failure and is counted. Defaults to fail, so a declared check that fails stops the merge."
         },
         "review": {
           "type": "string",

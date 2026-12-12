@@ -78,6 +78,14 @@ type Policy struct {
 	// a broken application. All of them blocked is a different claim, and
 	// exiting zero on it says "tested, fine" about a run that tested nothing.
 	WorkflowsUnverified Level
+	// CheckFailed is a plain command that exited with a status other than the
+	// one it expects. It is a level of its own rather than a reuse of
+	// WorkflowsUnverified because the two answer different questions: a check
+	// that fails is a finding about the change, where a run in which nothing
+	// reached a verdict is a finding about the run. A check that
+	// could not start is blocked and never reaches this level; one that timed
+	// out fails and does.
+	CheckFailed Level
 	// Review is what a static code reviewer finding does to the check. It
 	// defaults to warn, not fail, because the reviewer is an LLM reading a diff
 	// and its findings are probabilistic: a warn advises without blocking a
@@ -145,6 +153,11 @@ func Configure(in *schema.Policy) Policy {
 		// warn and have that choice recorded in its manifest, which is better
 		// than the silent pass it used to get for free.
 		WorkflowsUnverified: LevelFail,
+		// Fail by default, because a command the project wrote to prove a
+		// thing, and which then fails, is the clearest evidence the run has.
+		// A project that wants a failing check recorded and not enforced sets
+		// this to warn.
+		CheckFailed: LevelFail,
 		// Advisory by default: an LLM review must not fail a build on its own
 		// account, so a project raises this deliberately when it trusts it.
 		Review: LevelWarn,
@@ -187,6 +200,7 @@ func Configure(in *schema.Policy) Policy {
 	set(&p.Masking, in.Masking)
 	set(&p.Cleanup, in.Cleanup)
 	set(&p.WorkflowsUnverified, in.WorkflowsUnverified)
+	set(&p.CheckFailed, in.CheckFailed)
 	set(&p.Review, in.Review)
 	if in.Coverage != nil {
 		set(&p.Coverage, in.Coverage.Level)

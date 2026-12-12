@@ -96,6 +96,10 @@ const (
 	KindPackageMgr Kind = "package_manager"
 	KindWorkspace  Kind = "workspace"
 	KindNote       Kind = "note"
+	// KindCheck is a command the repository already runs to prove itself: a
+	// test script, a type checker, go test. It is merged by Merge into the
+	// draft's checks, or left out with the reason stated.
+	KindCheck Kind = "check"
 )
 
 // Finding is one observation about the repository.
@@ -340,6 +344,11 @@ type Result struct {
 	// to, and it is the thing this product replaces, so it is reported rather
 	// than quietly consumed.
 	Emulators []DetectedEmulator
+	// Checks are the commands the repository runs to prove itself, and what
+	// became of each: drafted, or left out with the reason. Every check
+	// detection found is here, so the summary can name the ones the draft
+	// does not carry.
+	Checks []ProposedCheck
 	// UnassignedImages names Dockerfiles whose runtime was not established by
 	// a command, port, framework or Compose declaration. Their base image may
 	// inherit a process, so omission must be visible rather than called unused.
@@ -401,6 +410,7 @@ func DefaultAnalyzers() []Analyzer {
 		&EmailCodeAnalyzer{},
 		&ScheduleAnalyzer{},
 		&InfraAnalyzer{},
+		&CheckAnalyzer{},
 	}
 }
 
@@ -473,6 +483,7 @@ func Run(ctx context.Context, fsys fs.FS, root string, opts Options) (*Result, e
 	var proposals Proposals
 	res.Draft, res.Questions, proposals = Merge(res.Findings, root)
 	res.Datastores, res.Emulators = proposals.Datastores, proposals.Emulators
+	res.Checks = proposals.Checks
 	assigned := map[string]bool{}
 	for _, svc := range res.Draft.Services {
 		if svc.Build != nil {

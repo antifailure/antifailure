@@ -29,6 +29,12 @@ type Run struct {
 	Commit      string
 	Golden      string
 	Workflows   []Workflow
+	// Checks are the plain commands the manifest declared and the run executed
+	// or answered from cache. They sit beside Workflows rather than inside it
+	// because a check is judged by its exit status and not by an agent's
+	// account of a screen, and the verdict arithmetic has to treat the two
+	// differently: see Verdict and NothingVerified.
+	Checks      []Check
 	Exploration *Exploration
 	// AccessProbe holds the observations the security access-probe pass made:
 	// each persona's reach of each declared object, and whether the object's
@@ -193,6 +199,41 @@ type Workflow struct {
 	// nothing.
 	Visited  []string          `json:"visited,omitempty"`
 	Requests []explore.Request `json:"requests,omitempty"`
+}
+
+// Check is the outcome of one plain command the manifest declared.
+//
+// Verdict is pass, fail or blocked, with the same meanings as a workflow's. A
+// failing check never fails a run by itself: the policy's check_failed level
+// decides that, through a finding, exactly as the policy decides every other
+// class of failure. A blocked check is a gap in the tooling and is never counted
+// against the change, which is why it is kept apart from fail.
+//
+// A cached check is always a pass. The command was not run again because
+// nothing it reads has changed, and Cached, CachedAgo and CachedSHA say so
+// rather than presenting an old answer as a new one.
+type Check struct {
+	Name    string
+	Verdict string
+	// Detail says why the check did not pass: the output of a failure, or the
+	// reason it could not be started or was stopped.
+	Detail string
+	// Command is the display form of argv, for the report. It is never run
+	// from this string, because the runner executes argv and a string that
+	// has been joined back together is not the same command.
+	Command string
+	// Service is the service whose container ran the check, empty for the host.
+	Service    string
+	DurationMs int64
+	// ExitCode is the status the command exited with, when it exited.
+	ExitCode int
+	// Cached reports that the result was reused from an earlier run whose
+	// inputs were identical.
+	Cached bool
+	// CachedAgo says how long ago the reused run happened, in words.
+	CachedAgo string
+	// CachedSHA is the commit that run was made at.
+	CachedSHA string
 }
 
 // Invariant is what the data said after the workflows ran.
@@ -463,6 +504,19 @@ type Scan struct {
 // Warn sits under flaky rather than over it only because flaky already has a
 // headline of its own; the findings section lists everything worst first
 // whichever word wins here, so nothing is hidden by the order.
+//
+// Checks follow the same arithmetic as workflows with one difference at the
+// top. A failing check is not in the switch at all: its policy level becomes a
+// finding, and fail or warn is counted from the findings like every other
+// class. A blocked check sits with the blocked workflows, so it turns the run
+// blocked only after fail, flaky and warn have been ruled out, exactly as a
+// blocked workflow does.
+//
+// A run that declares no workflows has nothing for the no-workflows rule to
+// say blocked about when its checks reached a verdict, so the checks stand in
+// for the workflows there. When the manifest does declare workflows, the checks
+// change nothing: a dead environment is still a blocked run whatever the checks
+// said.
 func (r Run) Verdict() string {
 	counts := map[string]int{}
 	for _, w := range r.Workflows {
@@ -478,15 +532,39 @@ func (r Run) Verdict() string {
 		return VerdictFlaky
 	case warn > 0:
 		return VerdictWarn
-	case counts[VerdictBlocked] > 0:
+	case counts[VerdictBlocked] > 0, r.checksWith(VerdictBlocked) > 0:
 		return VerdictBlocked
 	case counts[VerdictUnverified] > 0:
 		return VerdictUnverified
-	case len(r.Workflows) == 0:
+	case len(r.Workflows) == 0 && !r.checksStandIn():
 		return VerdictBlocked
 	default:
 		return VerdictPass
 	}
+}
+
+// checksWith counts the checks whose verdict is the one given. Read through
+// read, so a word this engine does not know is counted as blocked, the same
+// rule every workflow verdict follows.
+func (r Run) checksWith(verdict string) int {
+	n := 0
+	for _, c := range r.Checks {
+		if read(c.Verdict) == verdict {
+			n++
+		}
+	}
+	return n
+}
+
+// checksStandIn reports that the run's checks are what verified the
+// application: the manifest declares no workflows, and at least one check
+// reached a verdict about the change, a pass or a fail.
+//
+// Declared is the gate. With workflows declared the checks never stand in for
+// them, because a run whose environment died before the workflows ran has
+// nothing to say about the application however many checks passed.
+func (r Run) checksStandIn() bool {
+	return r.Declared == 0 && (r.checksWith(VerdictPass) > 0 || r.checksWith(VerdictFail) > 0)
 }
 
 // NothingVerified reports that no workflow reached a verdict about the
@@ -507,6 +585,13 @@ func (r Run) NothingVerified() bool {
 		case VerdictPass, VerdictFail, VerdictFlaky:
 			return false
 		}
+	}
+	// A check that passed or failed is a verdict about the application when
+	// the manifest declares no workflows to be that verdict instead. Without
+	// this a project with only a unit suite would be told, on a green run,
+	// that nothing was verified.
+	if r.checksStandIn() {
+		return false
 	}
 	return true
 }
@@ -530,11 +615,7 @@ func (r Run) Headline() string {
 	}
 	switch verdict {
 	case VerdictPass:
-		if len(r.Invariants) > 0 {
-			return fmt.Sprintf("All %d workflows passed, and %s held.",
-				len(r.Workflows), plural(len(r.Invariants), "invariant", "invariants"))
-		}
-		return fmt.Sprintf("All %d workflows passed.", len(r.Workflows))
+		return r.passHeadline()
 	case VerdictFail:
 		// The invariant is named first when the workflows are all green,
 		// because "3 workflows passed" above a failing run is the comment
@@ -562,7 +643,7 @@ func (r Run) Headline() string {
 	case VerdictWarn:
 		// The count rather than the first title, because a warning headline
 		// naming one of four findings reads as though there were one.
-		if len(r.Workflows) == 0 {
+		if len(r.Workflows) == 0 && !r.checksStandIn() {
 			return fmt.Sprintf("No workflows ran, and %s to look at.",
 				plural(warns, "finding", "findings"))
 		}
@@ -571,6 +652,14 @@ func (r Run) Headline() string {
 	case VerdictBlocked:
 		if r.Exploration.Incomplete() {
 			return "Configured exploration could not be completed. Nothing here counts against the change."
+		}
+		// Only checks are blocked, and the manifest declares no workflows the
+		// run could have been waiting on. When it does declare some, the
+		// workflows are the story and the check is not, so that case falls
+		// through to "Nothing ran." below.
+		if counts[VerdictBlocked] == 0 && r.checksWith(VerdictBlocked) > 0 &&
+			(len(r.Workflows) > 0 || r.Declared == 0) {
+			return r.checksBlockedHeadline()
 		}
 		if len(r.Workflows) == 0 {
 			return "Nothing ran."
@@ -581,6 +670,62 @@ func (r Run) Headline() string {
 		return fmt.Sprintf("%s ran without proving anything either way.",
 			plural(counts[VerdictUnverified], "workflow", "workflows"))
 	}
+}
+
+// passHeadline is the first line of a run that passed. Its clauses are built
+// from what the run verified: the workflows, the checks that passed, and the
+// invariants that held. A run with workflows and invariants and no checks reads
+// exactly as it always did, because the clauses it has are the ones it always
+// had.
+func (r Run) passHeadline() string {
+	passed := r.checksWith(VerdictPass)
+	var lead string
+	var rest []string
+	if len(r.Workflows) > 0 {
+		lead = fmt.Sprintf("All %d workflows passed", len(r.Workflows))
+		if passed > 0 {
+			rest = append(rest, fmt.Sprintf("%s passed", plural(passed, "check", "checks")))
+		}
+	} else {
+		// Checks alone verified the application, which is what the stand in
+		// rule above exists for. A single check is not "All 1 checks".
+		failed := r.checksWith(VerdictFail)
+		switch {
+		case passed == 0 && failed > 0:
+			// Every check failed and the policy ignores the rule, so the verdict is
+			// a pass and the headline must not claim the checks passed.
+			lead = fmt.Sprintf("%s failed, and policy.check_failed does not count them", plural(failed, "check", "checks"))
+		case passed == 1:
+			lead = "The check passed"
+		default:
+			lead = fmt.Sprintf("All %d checks passed", passed)
+		}
+	}
+	if n := len(r.Invariants); n > 0 {
+		rest = append(rest, fmt.Sprintf("%s held", plural(n, "invariant", "invariants")))
+	}
+	switch len(rest) {
+	case 0:
+		return lead + "."
+	case 1:
+		return lead + ", and " + rest[0] + "."
+	default:
+		return lead + ", " + strings.Join(rest[:len(rest)-1], ", ") + ", and " + rest[len(rest)-1] + "."
+	}
+}
+
+// checksBlockedHeadline is the first line of a run whose only blocked results
+// are checks. It says so, and says what the passing checks did, because a
+// check that could not be run is a gap in the tooling and must not read as a
+// result about the change.
+func (r Run) checksBlockedHeadline() string {
+	blocked := r.checksWith(VerdictBlocked)
+	if passed := r.checksWith(VerdictPass); passed > 0 && len(r.Workflows) == 0 {
+		return fmt.Sprintf("%s passed, and %s could not be run. Nothing here counts against the change.",
+			plural(passed, "check", "checks"), plural(blocked, "check", "checks"))
+	}
+	return fmt.Sprintf("%s could not be run. Nothing here counts against the change.",
+		plural(blocked, "check", "checks"))
 }
 
 // InvariantsViolated counts the invariants shown to be broken.
@@ -796,6 +941,9 @@ func (r Run) Markdown() string {
 		b.WriteString("\n</details>\n\n")
 	}
 
+	// After the workflows and before the findings, so the reader sees what
+	// ran and what it said before the policy's account of what that means.
+	b.WriteString(r.checksSection())
 	b.WriteString(r.findingSection())
 	b.WriteString(r.Exploration.markdown())
 
@@ -963,6 +1111,89 @@ func (r Run) Markdown() string {
 	return b.String()
 }
 
+// checksSection is the table of plain commands the run judged, and below it
+// the output of every check that did not pass. The output is in the comment
+// because a failure a reader has to reproduce from a link is one they will not
+// reproduce. Empty when the manifest declares no checks.
+func (r Run) checksSection() string {
+	if len(r.Checks) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("| Check | Result | Duration |\n| --- | --- | --- |\n")
+	for _, c := range r.Checks {
+		fmt.Fprintf(&b, "| `%s` | %s | %s |\n", c.Name, checkSymbol(c), checkTiming(c))
+	}
+	b.WriteString("\n")
+	for _, c := range r.Checks {
+		if c.Verdict == VerdictPass || c.Detail == "" {
+			continue
+		}
+		// The command is shown so the reader can run exactly what ran. Its
+		// backticks are replaced because they would close the code span.
+		fmt.Fprintf(&b, "**Check `%s` %s.** Ran `%s`.\n\n",
+			c.Name, checkOutcome(c), strings.ReplaceAll(flatten(c.Command), "`", "'"))
+		fence := "```"
+		if strings.Contains(c.Detail, fence) {
+			fence = "````"
+		}
+		fmt.Fprintf(&b, "%s\n%s\n%s\n\n", fence, capDetail(c.Detail), fence)
+	}
+	return b.String()
+}
+
+// checkSymbol is the word beside a check. Cached is a word of its own for a
+// pass that was reused, because a reader comparing two runs should be able to
+// see which one did not run the command at all.
+func checkSymbol(c Check) string {
+	if read(c.Verdict) == VerdictPass && c.Cached {
+		return "cached"
+	}
+	return symbol(c.Verdict)
+}
+
+// checkTiming is how long a check took, or where its answer came from when it
+// was reused.
+func checkTiming(c Check) string {
+	if c.Cached {
+		if c.CachedAgo == "" {
+			return "reused"
+		}
+		if c.CachedSHA != "" {
+			return fmt.Sprintf("reused from %s at %s", c.CachedAgo, short(c.CachedSHA))
+		}
+		return "reused from " + c.CachedAgo
+	}
+	if c.DurationMs <= 0 {
+		return ""
+	}
+	return duration(float64(c.DurationMs))
+}
+
+// checkOutcome is the phrase that says how a check that did not pass ended.
+func checkOutcome(c Check) string {
+	switch read(c.Verdict) {
+	case VerdictFail:
+		return "failed"
+	case VerdictBlocked:
+		return "could not be run"
+	default:
+		return "did not pass"
+	}
+}
+
+// capDetail keeps a check's output to a size a comment can carry. The cap is
+// the prose one: enough of a failure's output to show what failed, and a stop
+// so a runaway test log does not bury the rest of the report.
+func capDetail(s string) string {
+	s = strings.TrimSpace(s)
+	const max = 2000
+	if len(s) <= max {
+		return s
+	}
+	return s[:max-1] + "…"
+}
+
 func rank(verdict string) int {
 	switch read(verdict) {
 	case VerdictFail:
@@ -1043,6 +1274,20 @@ func (r Run) Comment() string { return Marker + "\n" + r.Markdown() }
 // list is a line the reader pays for and learns nothing from. A failing
 // finding is bold and a warning is not, so the two are told apart at a glance
 // rather than by reading the level.
+// findingHeading titles the findings block. The database and network heading is
+// about what the change did to data and to what it reached, which is what the
+// environment's findings are. A run whose findings are all about its checks, or
+// about a workflow that never ran in a checks-only project, is not about the
+// database or the network, and the heading would say something false about it.
+func findingHeading(shown []Finding) string {
+	for _, f := range shown {
+		if f.Rule != "check_failed" && f.Rule != "workflows_unverified" {
+			return "**What this change does to the database and the network**"
+		}
+	}
+	return "**Findings**"
+}
+
 func (r Run) findingSection() string {
 	shown := make([]Finding, 0, len(r.Findings))
 	for _, f := range r.Findings {
@@ -1061,7 +1306,7 @@ func (r Run) findingSection() string {
 	})
 
 	var b strings.Builder
-	b.WriteString("**What this change does to the database and the network**\n\n")
+	b.WriteString(findingHeading(shown) + "\n\n")
 	for _, f := range shown {
 		title := f.Title
 		if f.Level == LevelFail {

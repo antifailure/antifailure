@@ -40,6 +40,8 @@ const (
 	AFAGT024 Code = "AF-AGT-024"
 	// The agent runner's browser cannot start: {detail}
 	AFAGT025 Code = "AF-AGT-025"
+	// Check {check} failed: {detail}
+	AFAGT026 Code = "AF-AGT-026"
 
 	// Build
 	// The build for service {service} failed after {duration}.
@@ -763,6 +765,15 @@ var catalog = map[Code]Entry{
 		Docs:      "concepts/agents",
 		Retryable: false,
 		ExitCode:  ExitConfiguration,
+	},
+	AFAGT026: {
+		Code:      AFAGT026,
+		Area:      "AGT",
+		Message:   "Check {check} failed: {detail}",
+		NextStep:  "Run the same command with the same arguments yourself and read its output. A failing check is evidence about the change, so fix the code or the expectation; 'policy.check_failed: warn' records an accepted failure.",
+		Docs:      "guides/cli-or-library",
+		Retryable: false,
+		ExitCode:  ExitTestFailure,
 	},
 	AFBLD001: {
 		Code:      AFBLD001,

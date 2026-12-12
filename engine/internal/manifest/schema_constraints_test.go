@@ -681,6 +681,8 @@ const defaultTuning = `{
       "name": "source",
       "why": "a web service built from an image, a golden from production, egress in sandbox mode",
       "overrides": {
+        "checks[].name": "unit-suite",
+        "checks[].timeout": "90s",
         "database.provider": "docker",
         "chaos.faults[].kind": "process_kill",
         "database.golden.schedule": "0 3 * * *",
@@ -755,6 +757,8 @@ const defaultTuning = `{
       "name": "seed",
       "why": "the other side of every mutually exclusive pair: a seeded database, a cron service, an egress rule in mock mode, a derived datastore, a variable read from the environment",
       "overrides": {
+        "checks[].name": "unit-suite",
+        "checks[].timeout": "90s",
         "database.provider": "docker",
         "chaos.faults[].kind": "disk_fill",
         "chaos.faults[].max_fill_bytes": 1073741824,
@@ -799,6 +803,7 @@ const defaultTuning = `{
       "prune": [
         "chaos.faults[].delay",
         "chaos.faults[].jitter",
+        "checks[].service",
         "chaos.faults[].service",
         "chaos.faults[].process",
         "database.source_url_env",
@@ -822,6 +827,8 @@ const defaultTuning = `{
       "name": "topics",
       "why": "the third side the other two cannot carry: a topics_only broker, whose topics key is refused on every other stance. It also carries the network_delay fault, the one kind that takes a delay, pinned to durations the validator accepts",
       "overrides": {
+        "checks[].name": "unit-suite",
+        "checks[].timeout": "90s",
         "database.provider": "docker",
         "chaos.faults[].kind": "network_delay",
         "chaos.faults[].delay": "300ms",
@@ -897,6 +904,8 @@ const defaultTuning = `{
       "name": "emulate",
       "why": "the third side of the egress mode pair: a rule answered by an emulator inside the environment, which is the only mode that may carry an emulator and may carry neither a credential nor a rate limit. It is also the phone base: one manifest drives one surface, and a declared application that no workflow drives is refused in both directions, so the desktop block and the mobile block can never both be accepted in one document. This base drives ios and prunes desktop, and every other base prunes mobile, so each block is measured where it is driven",
       "overrides": {
+        "checks[].name": "unit-suite",
+        "checks[].timeout": "90s",
         "database.provider": "docker",
         "chaos.faults[].kind": "container_kill",
         "chaos.faults[].target": "service",
@@ -1664,7 +1673,11 @@ func TestSchemaConstraintReport(t *testing.T) {
 // the validator refuses a delay on those, and measured in the topics base, which
 // pins network_delay with durations the validator accepts, so a generated value
 // cannot land outside the range the engine can apply and refuse the base.
-const wantConstraints = 931
+
+// 967 is 931 plus the 37 the plain command block adds, less the one row
+// services.minItems withdrew: the checks list, the check definition and its
+// fields, and the check_failed policy key.
+const wantConstraints = 967
 
 // wantExceptions is how many constraints schemabounds.go deliberately does not
 // enforce. Every one is a published row that is wrong rather than a gap, and

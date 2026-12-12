@@ -62,6 +62,10 @@ type TestReport struct {
 	// Invariants is what the data said after the workflows ran. Filled by the
 	// engine rather than by the runner, which never sees the database.
 	Invariants []InvariantResult `json:"invariants,omitempty"`
+	// Checks are the plain commands the manifest declared, filled by the caller
+	// that ran them with RunChecks rather than by Test, which is also what lets a
+	// checks-only project skip Test entirely. See ChecksFailed.
+	Checks []CheckResult `json:"checks,omitempty"`
 	// Notes say what the run noticed that belongs to no single workflow.
 	// Filled by the engine, which is the only half that sees the environment.
 	Notes []string `json:"notes,omitempty"`
@@ -122,6 +126,29 @@ type Usage struct {
 	Calls           int64  `json:"calls"`
 	UnreportedCalls int64  `json:"unreportedCalls"`
 	Source          string `json:"source"`
+}
+
+// ChecksFailed counts the checks that exited with a status other than the one
+// they expect. Whether that fails the run is the policy's decision, made by the
+// gate from the same results, so this is a count and not a verdict.
+func (r TestReport) ChecksFailed() int {
+	return countCheckVerdict(r.Checks, "fail")
+}
+
+// ChecksBlocked counts the checks that could not be run at all. They say
+// nothing about the change, so they are reported and never counted against it.
+func (r TestReport) ChecksBlocked() int {
+	return countCheckVerdict(r.Checks, "blocked")
+}
+
+func countCheckVerdict(checks []CheckResult, verdict string) int {
+	n := 0
+	for _, c := range checks {
+		if c.Verdict == verdict {
+			n++
+		}
+	}
+	return n
 }
 
 // WorkflowResult is one workflow's outcome.
@@ -200,7 +227,17 @@ func (r TestReport) AnyFailed() bool {
 // unverified are statements about us. A run made only of the second kind, or of
 // no workflows at all, has tested nothing.
 func (r TestReport) NothingVerified() bool {
-	return r.Passed+r.Failed+r.Flaky == 0
+	if r.Passed+r.Failed+r.Flaky != 0 {
+		return false
+	}
+	// A manifest with no workflows is verified by its checks, when one of them
+	// reached a verdict about the change. Without this a project whose only
+	// verification is a unit suite would be told, on a green run, that nothing
+	// was verified. A blocked check does not count: it is not a verdict.
+	if len(r.Results) == 0 && countCheckVerdict(r.Checks, "pass")+countCheckVerdict(r.Checks, "fail") > 0 {
+		return false
+	}
+	return true
 }
 
 // jobDocument is what the runner reads.
@@ -381,6 +418,12 @@ type personaDoc struct {
 
 // Test runs the manifest's workflows against the running environment.
 func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport, error) {
+	// A manifest with checks or invariants and nothing to drive has no use for
+	// the environment, the runner or a browser: return before they are asked for.
+	if len(o.workflowDocs(opts.Only))+len(o.terminalDocs(opts.Only)) == 0 && o.declaresChecksOrInvariants() {
+		return &TestReport{Invariants: o.invariantResults(ctx)}, nil
+	}
+
 	// The phases start before the reporting session exists, so their events
 	// are held and delivered once it opens; see queuedEmitter.
 	held := &queuedEmitter{}
@@ -517,23 +560,16 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 	// check could not be made, and the error is not returned, for the reason
 	// above; the run carries on either way.
 	_ = rec.Run("invariants", func() error {
-		invs, invErr := o.RunInvariants(ctx)
-		if invErr != nil {
-			for _, inv := range o.opts.Manifest.Invariants {
-				invs = append(invs, InvariantResult{
-					Name:        inv.Name,
-					Description: inv.Description,
-					Error:       o.opts.Redactor.String(invErr.Error()),
-				})
-			}
-		}
-		report.Invariants = invs
+		report.Invariants = o.invariantResults(ctx)
 
 		// Last, because it reads the log of what the workflows made the
 		// application do. See markSynthesized: this is the only place the fact
 		// that a response was invented can reach a verdict.
 		o.markSynthesized(ctx, report)
-		return invErr
+		if n := report.InvariantsBlocked(); n > 0 {
+			return fmt.Errorf("%d invariants could not be checked", n)
+		}
+		return nil
 	})
 	// Only publish the answer the caller receives. The runner's pass can
 	// become unverified after the proxy log is read, and a completed run must
@@ -549,6 +585,31 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 	})
 	report.Phases = rec.Timings()
 	return report, nil
+}
+
+// declaresChecksOrInvariants reports whether the manifest asks for anything
+// that Test can answer without workflows: checks, which the caller runs, or
+// invariants, which Test asks of the data.
+func (o *Orchestrator) declaresChecksOrInvariants() bool {
+	return len(o.opts.Manifest.Checks) > 0 || len(o.opts.Manifest.Invariants) > 0
+}
+
+// invariantResults asks the manifest's invariants of the data. A failure to ask
+// does not fail the run: each invariant that could not be asked is reported as
+// blocked, because the workflows (or the checks) already produced their own
+// answer and throwing it away would be the more expensive mistake.
+func (o *Orchestrator) invariantResults(ctx context.Context) []InvariantResult {
+	invs, invErr := o.RunInvariants(ctx)
+	if invErr != nil {
+		for _, inv := range o.opts.Manifest.Invariants {
+			invs = append(invs, InvariantResult{
+				Name:        inv.Name,
+				Description: inv.Description,
+				Error:       o.opts.Redactor.String(invErr.Error()),
+			})
+		}
+	}
+	return invs
 }
 
 // markSynthesized downgrades a workflow that touched a response a model

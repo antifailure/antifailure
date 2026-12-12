@@ -220,6 +220,9 @@ type Orchestrator struct {
 	// is what af up, the oracle's baseline and every long-lived environment
 	// want.
 	ephemeralTTL time.Duration
+	// noCache is set by MarkNoCache for a run that must execute every check again
+	// rather than answer from an earlier run. See RunChecks.
+	noCache bool
 	// buildWith replaces the container builder, and is set only by tests. See
 	// runBuild.
 	buildWith func(context.Context, build.Request) (build.Result, error)

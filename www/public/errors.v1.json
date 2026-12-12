@@ -179,6 +179,17 @@
       "planned": false
     },
     {
+      "code": "AF-AGT-026",
+      "area": "AGT",
+      "areaName": "Agents",
+      "message": "Check {check} failed: {detail}",
+      "resolution": "Run the same command with the same arguments yourself and read its output. A failing check is evidence about the change, so fix the code or the expectation; 'policy.check_failed: warn' records an accepted failure.",
+      "docs": "https://antifailure.dev/docs/guides/cli-or-library",
+      "retryable": false,
+      "exitCode": 8,
+      "planned": false
+    },
+    {
       "code": "AF-BLD-001",
       "area": "BLD",
       "areaName": "Build",

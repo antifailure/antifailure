@@ -16,6 +16,7 @@ This page is generated from `schemas/manifest.v1.json`. Edit the schema, then ru
 | `auth` | [auth](#auth) | no | How personas come to exist. |
 | `change` | [Change](#change) | no | How a pull request's diff is classified. |
 | `chaos` | [Chaos](#chaos) | no | Faults a rehearsal may inject into the environment, and the recovery it proves afterwards. |
+| `checks` | list of [Check](#check) | no | Plain commands whose exit status counts toward the verdict: a unit test suite, a type checker, a linter. Each runs as a process, never through a shell, and passes when it exits with the status it expects. A project with only these has nothing to start, so no environment is brought up for it. Names are one namespace with workflows and terminal_workflows, because the name is what --only selects and what the report prints. Max items 200. |
 | `database` | [Database](#database) | no | Where the environment's Postgres comes from, and how the production copy is made safe before anyone can branch from it. |
 | `datastores` | list of [Datastore](#datastore) | no | Every store the environment holds, and what is done about each one's contents. The database: block above normalizes into the entry named primary, so a manifest that declares only database: already has this list and does not have to write it. A stance is declared rather than defaulted, because an empty ClickHouse nobody chose looks exactly like an empty ClickHouse somebody decided on. Max items 25. |
 | `desktop` | [Desktop application](#desktop-application) | no | Which application the desktop workflows drive, declared once because a manifest describes one product. |
@@ -35,7 +36,7 @@ This page is generated from `schemas/manifest.v1.json`. Edit the schema, then ru
 | `policy` | [Policy](#policy) | no | What each class of finding does to the pull request check. |
 | `runtime` | [Runtime](#runtime) | no | Where and how long the environment runs. |
 | `security` | [Security](#security) | no | Fixtures the dynamic security suite needs and the engine cannot infer from a diff. |
-| `services` | list of [Service](#service) | no | Every process the environment runs: web servers, API servers, background workers, and scheduled jobs. Min items 1, max items 50. |
+| `services` | list of [Service](#service) | no | Every process the environment runs: web servers, API servers, background workers, and scheduled jobs. Max items 50. |
 | `terminal_workflows` | list of [Terminal workflow](#terminal-workflow) | no | What the agents do at a command line. Written the same way a browser workflow is, as a goal and what proves it happened, and run in the same `af test` against the same environment, so a terminal result is counted and reported exactly like a browser one. Max items 200. |
 | `version` | `1` | no | The manifest schema version. Increment only for a breaking change; the engine refuses a version it does not understand rather than guessing. |
 | `workflows` | list of [Workflow](#workflow) | no | What the agents do, written as sentences. A workflow is a goal, not a script: the runner decides the actions and verifies the outcome. Max items 200. |
@@ -138,6 +139,22 @@ Faults a rehearsal may inject into the environment, and the recovery it proves a
 | `crash_recovery` | [Crash recovery](#crash-recovery) | no | The durability proof run around a fault: concurrent writers commit to a schema of the engine's own while the fault lands, and afterwards every commit the client was told was committed must still be there and nothing may be there that no client ever wrote. |
 | `enabled` | boolean | no | Whether faults are injected. Off is today's behavior: the environment is built, tested and torn down with nothing broken on purpose. Defaults to `false`. |
 | `faults` | list of [Fault](#fault) | no | The faults to inject, in the order they are written. Each one is applied, held for its own duration, and then undone before the next begins, so a report says which fault a finding came from rather than which combination. Max items 20. |
+
+## Check
+
+One command the verdict counts. The command is argv[0] and is run directly, never through a shell, so pipes, redirects and && are not available: put them in a script and name the script. A check that exits with expect_exit passes; any other status fails. A check that runs past its timeout fails. A check that cannot start is blocked and is never counted as a failure of the change.
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `args` | list of string | no | The arguments, one per entry, passed to the program exactly as written. A space inside an entry stays inside that argument, and nothing is expanded behind your back. Max items 100. |
+| `command` | string | **yes** | The program to run, as argv[0]. A single word with no whitespace and no shell metacharacter, because it names an executable rather than a command line. Resolved against the PATH the engine runs with, so ./node_modules/.bin/tsc and go both work. The arguments go in args. Min length 1, max length 512, matches `^[^\s\|&;<>$`(){}*?!\\"'~]+$`. |
+| `cwd` | string | no | Where the command runs, relative to the directory holding the manifest. It may not be absolute and may not climb out with a .. segment. Empty is the manifest's own directory. Max length 512. |
+| `description` | string | no | What the check proves, in words a reader of the report can use. Optional, because the command is usually description enough. Max length 512. |
+| `expect_exit` | integer | no | The exit status that means the check passed. Zero unless the program is one that reports success some other way. Defaults to `0`. Minimum 0, maximum 255. |
+| `inputs` | list of string | no | Globs, relative to the manifest directory, of the files the result depends on. Declaring them makes the result cacheable: a later run whose inputs are unchanged reuses the recorded result, and the report says so. Do not declare them for a check whose result depends on a database or a network, because its inputs are then not the whole of what it depends on and a cached pass would be a stale one. Max items 50. |
+| `name` | string | **yes** | What the report calls the check and what --only selects. Unique across checks, workflows and terminal_workflows together. Max length 64, matches `^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$`. |
+| `service` | string | no | Runs the command inside this service's container instead of on the host, for a check that needs the toolchain the image was built with. Must name a web or worker service, because a cron has no container of its own to run anything in. Max length 40, matches `^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$`. |
+| `timeout` | string | no | How long the command may run before it is stopped and the check fails, as a duration such as 90s or 15m, at most 2h. Default 10m. Max length 16. |
 
 ## Crash recovery
 
@@ -554,6 +571,7 @@ What each class of finding does to the pull request check. A finding at 'fail' f
 | --- | --- | --- | --- |
 | `chaos_failure` | `ignore`, `warn`, `fail` | no | A fault whose recovery was wrong: a transaction the client was told was committed that is gone after recovery, a row present that no client ever wrote, a replay that stopped short of what the client saw flushed, or a heap and an index that no longer agree. It defaults to fail, unlike almost everything else here, because none of those is a matter of taste: a commit that returned success and is not there is a durability failure whatever the project's appetite. Defaults to `fail`. |
 | `chaos_unverified` | `ignore`, `warn`, `fail` | no | A fault run that could not establish what it set out to: it was declared as a crash and nothing crashed, the write ahead log carries no replay, the control file could not be read, or the amcheck extension is not installed so a damaged index would not have been seen. It is a separate key from chaos_failure because a check that found a problem and a check that could not look are different facts, and reporting the second as the first is how a project learns to ignore both. Defaults to `warn`. |
+| `check_failed` | `ignore`, `warn`, `fail` | no | A check that exited with a status other than its expect_exit. A check that could not start is blocked and is never counted here. One that timed out is a failure and is counted. Defaults to fail, so a declared check that fails stops the merge. Defaults to `fail`. |
 | `cleanup` | `ignore`, `warn`, `fail` | no | Teardown left a resource behind. The journal remembers what is left, so 'af down' can finish the job. Defaults to `fail`. |
 | `coverage` | object | no | How the route coverage report counts against the check. It only ever raises a finding when min_ratio is set and the share of routes the run exercised is below it. Without min_ratio the report is shown and nothing fails. |
 | `egress_surprise` | `ignore`, `warn`, `fail` | no | The environment tried to reach a host the manifest does not mention. The request was refused either way; this decides whether the attempt stops the merge. Defaults to `fail`. |

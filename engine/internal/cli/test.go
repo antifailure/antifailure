@@ -30,15 +30,16 @@ type TestJSON struct {
 	Phases []phasetime.Timing `json:"phases"`
 	// Usage is what the model calls in this run cost, summed across every
 	// workflow result. Absent when no result carried usage.
-	Usage    *env.Usage       `json:"usage,omitempty"`
-	Coverage *coverage.Report `json:"coverage,omitempty"`
+	Usage    *env.Usage        `json:"usage,omitempty"`
+	Coverage *coverage.Report  `json:"coverage,omitempty"`
+	Checks   []env.CheckResult `json:"checks,omitempty"`
 }
 
 func newTestCommand(e *Env) *cobra.Command {
 	var branch, runner string
 	var only []string
 	var attempts, concurrency int
-	var headed bool
+	var headed, noCache bool
 	cmd := &cobra.Command{
 		Use:   "test",
 		Short: "Run the manifest's workflows against the environment",
@@ -56,6 +57,12 @@ crashed, a page that never loaded, or a persona with no password is not
 evidence about the application, and charging it to the application is how
 people learn to ignore the results. Only a real failure exits non zero.
 
+The manifest's checks run after the workflows, each one a plain command judged
+by its exit status. A check that fails fails the run only when policy.check_failed
+is fail; a check that cannot start is blocked and counts against nothing. A
+manifest with checks and no workflows runs no browser at all, and needs no
+environment, when it declares nothing else that needs one.
+
 A run that reports to a control plane uploads each workflow's video, trace and
 screenshot once it finishes, if the organization has turned on artifact
 storage, and the run's page in the console shows them. AF_ARTIFACTS=local keeps
@@ -69,43 +76,55 @@ them on this machine whatever the organization decided.`),
 			if err != nil {
 				return err
 			}
-			e.Out.Section("Running workflows")
+			if noCache {
+				o.MarkNoCache()
+			}
+
+			// A checks-only project has no environment to drive and nothing to
+			// bring up, so Test is not called at all: calling it would ask the
+			// environment for a URL that a project with no service never has.
 			started := e.Clock.Now()
-			report, err := o.Test(cmd.Context(), env.TestOptions{
-				Only: only, Attempts: attempts, Headed: headed, RunnerPath: runner,
-				Concurrency: concurrency,
-			})
-			if err != nil {
-				return err
+			rep := &env.TestReport{}
+			if !m.ChecksOnly() {
+				e.Out.Section("Running workflows")
+				rep, err = o.Test(cmd.Context(), env.TestOptions{
+					Only: only, Attempts: attempts, Headed: headed, RunnerPath: runner,
+					Concurrency: concurrency,
+				})
+				if err != nil {
+					return err
+				}
 			}
 			// Coverage never fails the command: it is a report about the run, and
 			// the run's verdict is decided by the workflows alone.
-			cov := testCoverage(e, m, report.Results, started)
+			cov := testCoverage(e, m, rep.Results, started)
+			checks, err := o.RunChecks(cmd.Context(), only)
+			if err != nil {
+				return err
+			}
+			rep.Checks = env.CheckResultsOf(checks)
+			checksOnly := m.ChecksOnly()
+			warning, failure := checksVerdict(m, checks, e.Clock.Now())
 
 			if e.Out.Format == FormatJSON {
 				if err := e.Out.JSON(TestJSON{
-					Passed: report.Passed, Failed: report.Failed, Flaky: report.Flaky,
-					Blocked: report.Blocked, Unverified: report.Unverified,
-					Duration:   report.Duration.Round(time.Millisecond).String(),
-					Results:    report.Results,
-					Invariants: report.Invariants,
-					Phases:     phasesOrEmpty(report.Phases),
-					Usage:      report.Usage,
+					Passed: rep.Passed, Failed: rep.Failed, Flaky: rep.Flaky,
+					Blocked: rep.Blocked, Unverified: rep.Unverified,
+					Duration:   rep.Duration.Round(time.Millisecond).String(),
+					Results:    rep.Results,
+					Invariants: rep.Invariants,
+					Checks:     rep.Checks,
+					Phases:     phasesOrEmpty(rep.Phases),
+					Usage:      rep.Usage,
 					Coverage:   cov,
 				}); err != nil {
 					return err
 				}
-				if report.AnyFailed() {
-					return silent(failure(report))
-				}
-				if report.NothingVerified() {
-					return silent(nothingVerified(report))
-				}
-				return nil
+				return testVerdict(rep, failure, checksOnly)
 			}
 
 			e.Out.Println("")
-			for _, r := range report.Results {
+			for _, r := range rep.Results {
 				symbol, style := verdictStyle(e, r.Outcome.Verdict)
 				// The personality that drove this run, when several agents
 				// with different behavioral lenses drove one workflow, so a
@@ -136,40 +155,47 @@ them on this machine whatever the organization decided.`),
 				}
 			}
 
-			printInvariants(e, report)
+			printInvariants(e, rep)
 
 			// What the run noticed that belongs to no single workflow. A
 			// note nobody prints is a note nobody has.
-			for _, n := range report.Notes {
+			for _, n := range rep.Notes {
 				e.Out.Printf("  %s %s\n", e.Out.S(StyleWarn, SymbolWarn), e.Out.Wrap(n, 4))
 			}
 
+			if len(checks) > 0 {
+				e.Out.Section("Checks")
+				printCheckRows(e, checks, e.Clock.Now())
+			}
+			if warning != "" {
+				e.Out.Printf("  %s %s\n", e.Out.S(StyleWarn, SymbolWarn), warning)
+			}
+
 			e.Out.Println("")
-			e.Out.Printf("  %d passed, %d failed, %d flaky, %d blocked, %d unverified, in %s\n",
-				report.Passed, report.Failed, report.Flaky, report.Blocked,
-				report.Unverified, report.Duration.Round(time.Second))
-			if report.Usage != nil {
-				e.Out.Printf("  %s\n", formatUsage(report.Usage))
+			if !checksOnly {
+				e.Out.Printf("  %d passed, %d failed, %d flaky, %d blocked, %d unverified, in %s\n",
+					rep.Passed, rep.Failed, rep.Flaky, rep.Blocked,
+					rep.Unverified, rep.Duration.Round(time.Second))
+			}
+			if rep.Usage != nil {
+				e.Out.Printf("  %s\n", formatUsage(rep.Usage))
+			}
+			if len(checks) > 0 {
+				printChecksSummary(e, checks)
 			}
 			if text := cov.Text(10); text != "" {
 				e.Out.Println("")
 				e.Out.Raw(text)
 			}
-			if report.Blocked > 0 || report.Unverified > 0 {
+			if rep.Blocked > 0 || rep.Unverified > 0 {
 				e.Out.Println(e.Out.Wrap(
 					"  Blocked is the runner or the environment failing to carry a workflow "+
 						"through. Unverified is a workflow that ran and proved nothing either "+
 						"way. Neither counts against the application, and a run made only of "+
 						"them has not tested it.", 2))
 			}
-			renderPhases(e, report.Phases)
-			if report.AnyFailed() {
-				return silent(failure(report))
-			}
-			if report.NothingVerified() {
-				return silent(nothingVerified(report))
-			}
-			return nil
+			renderPhases(e, rep.Phases)
+			return testVerdict(rep, failure, checksOnly)
 		},
 	}
 	cmd.Flags().StringArrayVar(&only, "only", nil,
@@ -179,6 +205,8 @@ them on this machine whatever the organization decided.`),
 		"At most this many workflows marked independent run at once. 0 uses the runner's "+
 			"default: the smaller of 4 and the CPU count, or AF_CONCURRENCY when that is set")
 	cmd.Flags().BoolVar(&headed, "headed", false, "Show the browser rather than running it hidden")
+	cmd.Flags().BoolVar(&noCache, "no-cache", false,
+		"Run every check again, even when nothing it reads has changed since its last run")
 	cmd.Flags().StringVar(&runner, "runner", "", "Path to the runner's entry point")
 	cmd.Flags().StringVar(&branch, "branch", "", "Branch to run against, defaulting to the checked out one")
 	return cmd
@@ -227,6 +255,26 @@ func groupDigits(n int64) string {
 		b.WriteRune(c)
 	}
 	return b.String()
+}
+
+// testVerdict is the exit status of af test once everything it ran is printed.
+//
+// Order matters. A failed workflow or invariant is the strongest statement, then
+// a failing check the policy fails on, and only then the run that verified
+// nothing. A checks-only project that verified nothing is not an error: its
+// blocked checks already said so, and nothing about the change was tested that
+// could have failed.
+func testVerdict(rep *env.TestReport, checkFailure error, checksOnly bool) error {
+	if rep.AnyFailed() {
+		return silent(failure(rep))
+	}
+	if checkFailure != nil {
+		return checkFailure
+	}
+	if !checksOnly && rep.NothingVerified() {
+		return silent(nothingVerified(rep))
+	}
+	return nil
 }
 
 func verdictStyle(e *Env, verdict string) (string, string) {

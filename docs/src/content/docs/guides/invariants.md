@@ -51,6 +51,79 @@ $ af invariants
 A violated invariant fails the run, and the pull request comment says so on its
 first line rather than reporting that every workflow passed.
 
+## Waiting for a background worker
+
+Some data changes after the workflows return. A web request can enqueue a job
+that a worker picks up a moment later, so a check made the instant the workflows
+finish can see the job still waiting and report a correct system as broken. Add
+`timeout` to make the invariant eventual, and the statement is asked again until
+it holds or the time runs out:
+
+```yaml
+invariants:
+  - name: every-job-finishes
+    description: Every queued job has a result within a minute.
+    sql: SELECT id, status FROM jobs WHERE status <> 'done'
+    wait: 1s
+    timeout: 60s
+```
+
+Without `timeout` the invariant is asked once, as shown above. With it:
+
+- The statement is asked first. If it returns no rows, the invariant holds and
+  the run moves on.
+- If it still returns rows, it is asked again after `wait`. The default `wait`
+  is `1s`, the shortest allowed is `100ms`, and it must be shorter than
+  `timeout`.
+- Polling stops as soon as a check returns no rows. The last check is always
+  made at the `timeout`, so a row that appears just in time is seen.
+- `timeout` is measured from the first check, and it can be at most `30m`.
+
+A SQL error ends the wait at once, and that error is the invariant's failure.
+The one exception is a lost or refused connection, or a database that is
+restarting (SQLSTATE classes `08`, `57P01` and `57P03`). Those are retried until
+the timeout, so a database that restarts mid-wait does not make a true invariant
+look broken. A statement that runs past its own limit (AF-AGT-010) and a write
+attempt (AF-AGT-011) are never retried.
+
+Cancelling the run stops the polling. The invariant is reported as not run to
+completion. It is never reported as violated, because nothing was shown to be
+wrong.
+
+The report says what happened. A worker that finishes in time reads:
+
+```
+  invariants
+  ok    every-job-finishes           held after 3 checks in 2.4s
+```
+
+A worker that is not running reads:
+
+```
+  invariants
+  fail  every-job-finishes           does not hold after 60s (61 checks)
+      Every queued job has a result within a minute.
+      id  status
+      17  queued
+```
+
+The rows shown are the rows of the last check only. Earlier checks are not kept,
+so the rows answer "what was still stuck at the end", which is the question that
+matters.
+
+Two rules keep an eventual invariant honest:
+
+- **The statement must be a pure read of something that will change.** It runs
+  many times. A statement with side effects is a write attempt, and one that
+  reads a value that never changes waits the full timeout and then reports the
+  same thing it would have reported at once.
+- **The timeout is part of the run's cost.** A run in which the invariant never
+  holds waits for the whole timeout before it fails. Set the timeout to the
+  longest delay the system is allowed to have, and no longer.
+
+For a worker you write yourself, [Testing a background worker](/docs/guides/background-workers)
+walks through a complete example.
+
 ## Return the rows, not a count
 
 ```

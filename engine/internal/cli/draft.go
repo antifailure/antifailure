@@ -47,6 +47,9 @@ type draft struct {
 // report's "Not measured" lines.
 func (d *draft) notes() []string {
 	var out []string
+	if d.Manifest != nil && d.Manifest.ChecksOnly() {
+		out = append(out, "drafted checks, no environment will be brought up: the manifest declares no services, so the checks run on this machine")
+	}
 	for _, id := range SortedKeys(d.Assumed) {
 		out = append(out, "the drafted manifest assumed "+id+": "+d.Assumed[id])
 	}
@@ -68,7 +71,7 @@ func draftManifest(ctx context.Context, e *Env, root string) (*draft, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(res.Draft.Services) == 0 {
+	if len(res.Draft.Services) == 0 && len(res.Draft.Checks) == 0 {
 		return nil, aferrors.Coded(aferrors.AFDET001, "path", root)
 	}
 	d := &draft{Manifest: res.Draft, Root: root, Assumed: assumedByConstruction(res.Draft)}
@@ -105,7 +108,7 @@ func draftManifest(ctx context.Context, e *Env, root string) (*draft, error) {
 	if len(dropped) > 0 {
 		dropServices(res.Draft, dropped)
 	}
-	if len(res.Draft.Services) == 0 {
+	if len(res.Draft.Services) == 0 && len(res.Draft.Checks) == 0 {
 		return nil, aferrors.Coded(aferrors.AFDET001, "path", root)
 	}
 	sort.Strings(d.Dropped)

@@ -1,0 +1,53 @@
+package cli_test
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/antifailure/antifailure/engine/internal/manifest"
+)
+
+// af init in a Go module with tests and no service writes a checks-only
+// manifest. The file it writes parses, validates and reports itself as
+// checks-only, and its check carries the argv a person would type, without a
+// shell.
+func TestInit_GoOnlyModuleWritesAChecksBlockThatParses(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.test/lib\n\ngo 1.24\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "lib.go"), []byte("package lib\n\nfunc One() int { return 1 }\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "lib_test.go"), []byte("package lib\n\nimport \"testing\"\n\nfunc TestOne(t *testing.T) {}\n"), 0o600))
+
+	got := runCLI(t, dir, nil, "init", "--non-interactive")
+	require.Zero(t, got.code, got.stderr)
+
+	// The summary lists the check under its own heading, as a person types it,
+	// and says that no environment is brought up for it.
+	require.Contains(t, got.stdout, "Checks")
+	require.Contains(t, got.stdout, "go test ./...")
+	require.Contains(t, got.stdout, "af test")
+	require.NotContains(t, got.stdout, "af up", "a checks-only draft has nothing to bring up")
+	require.NotContains(t, got.stdout, "database", "a checks-only draft has no database to be missing")
+
+	path := filepath.Join(dir, manifest.FileName)
+	body, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Contains(t, string(body), "checks:\n", "the drafted check is written as a checks block")
+	require.Contains(t, string(body), "argv", "the block says the command is argv, not a shell line")
+	require.NotContains(t, string(body), "services:", "a checks-only file declares no services")
+
+	m, err := manifest.Parse(body, path, dir)
+	require.NoError(t, err, "the file af init wrote must validate")
+	require.True(t, m.ChecksOnly())
+	require.Len(t, m.Checks, 1)
+	require.Equal(t, "go", m.Checks[0].Command)
+	require.Equal(t, []string{"test", "./..."}, m.Checks[0].Args)
+	require.False(t, strings.Contains(m.Checks[0].Command, " "), "the command is one program, never a line")
+
+	explained := runCLI(t, dir, nil, "explain")
+	require.Zero(t, explained.code, explained.stderr)
+}

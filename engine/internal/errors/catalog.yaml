@@ -1055,6 +1055,13 @@ errors:
     docs: concepts/agents
     retryable: false
     exit_code: 3
+  - code: AF-AGT-026
+    area: AGT
+    message: "Check {check} failed: {detail}"
+    next_step: "Run the same command with the same arguments yourself and read its output. A failing check is evidence about the change, so fix the code or the expectation; 'policy.check_failed: warn' records an accepted failure."
+    docs: guides/cli-or-library
+    retryable: false
+    exit_code: 8
   - code: AF-AGT-010
     area: AGT
     message: "Invariant {invariant} did not finish within {timeout}."

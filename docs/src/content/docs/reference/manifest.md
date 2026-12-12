@@ -31,6 +31,7 @@ what it deliberately does not cover.
 | `personas` | list | Users the agents sign in as. |
 | `workflows` | list | What the agents do. |
 | `terminal_workflows` | list | What the agents do at a command line. |
+| `checks` | list | Plain commands, such as a unit suite, a type checker or a linter, whose exit status counts toward the verdict. A project with only checks brings no environment up. |
 | `desktop` | block | The application the workflows driving the desktop surface are driven in. |
 | `invariants` | list | Statements about the data that must stay true. |
 | `insights` | block | The Postgres native checks. |
@@ -291,6 +292,37 @@ A `workflows` entry names what it drives with
 [`surface`](/docs/guides/workflows), one of `web`, `terminal`, `desktop`, `ios`
 or `android`, defaulting to `web`. All five may be written; a build refuses the
 ones it carries no driver for, by name.
+
+## `checks`
+
+Plain commands whose exit status counts toward the verdict: a unit suite, a
+type checker, a linter. Each one runs as a program, never through a shell, and
+passes when it exits with its `expect_exit`. Checks run in `af test` and
+`af ci` after the workflows, one at a time, in the order they are declared. A
+manifest with only checks brings no environment up.
+
+| Key | Type | Notes |
+| --- | --- | --- |
+| `name` | string | Required. Unique across `checks`, `workflows` and `terminal_workflows`, because `--only` selects by it. |
+| `description` | string | What the check proves, in words a reader of the report can use. |
+| `command` | string | Required. The program, with no arguments in it. A command line is refused. |
+| `args` | list | Its arguments, one per entry, passed as written. |
+| `cwd` | string | Where it runs, relative to the manifest, without a `..` segment. |
+| `service` | string | A web or worker service whose container runs the command. Local Docker runtime only. |
+| `timeout` | string | Above zero and at most `2h`. Default `10m`. A check that runs past it is `fail`. |
+| `expect_exit` | integer | The status that counts as a pass. Default `0`. |
+| `inputs` | list | Globs, relative to the manifest, of the files the result depends on. Declaring them makes the result cacheable. A glob that matches nothing blocks the check. |
+
+The guide, [Antifailure for a CLI or library](/docs/guides/cli-or-library),
+covers the verdicts, the cache and the rules for `inputs`. The guide
+[Testing a background worker](/docs/guides/background-workers) shows a check
+that runs inside a worker's container.
+
+### `check_failed`
+
+The [`policy`](#policy) key that decides what a failing check does. It defaults
+to `fail`, and takes `ignore`, `warn` or `fail`. A check that timed out or could
+not start is `blocked` and never reaches this key.
 
 ## `desktop`
 
@@ -628,6 +660,7 @@ refused at the line rather than treated as the weakest one.
 | `cleanup` | `fail` | Teardown left a resource behind. |
 | `workflows_unverified` | `fail` | No workflow reached a verdict about the application, because every one was blocked or unverified or because none was declared. |
 | `coverage` | `level: warn`, no `min_ratio` | How the route coverage report counts against the check. It only ever raises a finding when `min_ratio` is set and the share of routes the run exercised is below it. Without `min_ratio` the report is shown and nothing fails. |
+| `check_failed` | `fail` | A check exited with a status other than its `expect_exit`. A check that could not start is blocked and is never counted here. One that timed out is a failure and is counted. |
 | `review` | `warn` | The static code reviewer flagged a correctness defect in the change's added lines. Advisory by default because the reviewer is model backed; runs only when a model key is configured. |
 | `chaos_failure` | `fail` | A fault's recovery was wrong: a commit the client was told was committed is gone, a row is present that no client wrote, a replay stopped short, a heap and an index disagree, or one of this project's own `invariants` held before the fault and does not hold after the recovery. |
 | `chaos_unverified` | `warn` | A fault run could not establish what it set out to: nothing crashed, no replay is recorded, the control file would not parse, `amcheck` is absent, an invariant could not be asked, or an invariant was already violated before the fault so nothing after it is attributable to the fault. A separate key because a check that found a problem and a check that could not look are different facts. |

@@ -34,6 +34,17 @@ type Manifest struct {
 	// schema's terminal_workflow description for why that is a list and not
 	// a conditional.
 	TerminalWorkflows []TerminalWorkflow `json:"terminal_workflows,omitempty" yaml:"terminal_workflows,omitempty"`
+	// Checks are plain commands whose exit status the verdict counts: a unit
+	// test suite, a type checker, a linter. They exist beside the workflows
+	// because a project with nothing but those commands has no browser flow
+	// and no terminal flow to declare, and before this the only way to put
+	// the command in the verdict was a terminal workflow that judged its
+	// printed text.
+	Checks []Check `json:"checks,omitempty" yaml:"checks,omitempty"`
+	// declared is the set of top-level keys the file wrote, set by the parser
+	// through SetDeclaredKeys. Unexported so that nothing outside the parser can
+	// make a manifest look as though it declared a section it did not.
+	declared map[string]bool
 	// Desktop is which application the workflows driving SurfaceDesktop are
 	// driven in. Declared once rather than per workflow, because a manifest
 	// describes one product, and required by a manifest that names the
@@ -966,6 +977,155 @@ const (
 // budget and one that writes this duration down behave identically.
 const DefaultTerminalDuration = "30s"
 
+// Check is one command the verdict counts, run as a process and judged by its
+// exit status.
+//
+// Command is argv[0], and it is never handed to a shell. A shell would let a
+// manifest reach anything the machine can run and make the run's outcome depend
+// on the shell's quoting, so the arguments are a list written one per entry and
+// passed as written, and the validator refuses any shell metacharacter in
+// Command so that a line which looks like a pipeline is caught at load time
+// rather than run as a program named "npm" followed by a literal pipe.
+//
+// A check that exits with the status it expects passes, and one that exits with
+// any other status fails. A check that runs past its timeout fails too: the
+// command started and did not finish, which is evidence about the code (a
+// deadlock, a loop) as much as a wrong status is. A check that cannot be
+// started is never counted as a failure of the change: it is blocked, the same
+// as a workflow the runner could not carry through, because a missing binary
+// says something about the machine and nothing about the code under review.
+//
+// Service runs the command inside that service's container instead of on the
+// host, for a check that needs the toolchain the image was built with. Inputs
+// declares the files the result depends on; a check that declares them can be
+// answered from the last run that had the same inputs. A check whose result
+// depends on a database or a network has more inputs than any glob can name,
+// so it must not declare inputs at all: a cached answer for it would be a
+// stale one that nobody could see was stale.
+type Check struct {
+	// Name is what the report calls the check and what --only selects. It is
+	// one namespace with the workflows, so it cannot repeat any workflow name.
+	Name string `json:"name" yaml:"name"`
+	// Description says what the check proves, in words a reader of the report
+	// can use. Optional, because the command is usually its own description.
+	Description string `json:"description,omitempty" yaml:"description,omitempty"`
+	// Command is the program to run. Argv[0], never a command line.
+	Command string `json:"command" yaml:"command"`
+	// Args are passed to Command as written, one per entry.
+	Args []string `json:"args,omitempty" yaml:"args,omitempty"`
+	// Cwd is where the command runs, relative to the directory holding the
+	// manifest. Empty is that directory.
+	Cwd string `json:"cwd,omitempty" yaml:"cwd,omitempty"`
+	// Service names the service whose container runs the command. Empty runs
+	// it on the host. The name must be a declared web or worker service: a
+	// cron service has no container of its own to run anything in.
+	Service string `json:"service,omitempty" yaml:"service,omitempty"`
+	// Timeout is how long the command may run before it is stopped and the
+	// check fails. A Go duration no longer than two hours. Empty is
+	// DefaultCheckTimeout.
+	Timeout string `json:"timeout,omitempty" yaml:"timeout,omitempty"`
+	// ExpectExit is the exit status that means the check passed. Zero, which
+	// is what every well behaved test runner exits with on success, unless the
+	// manifest says otherwise.
+	ExpectExit int `json:"expect_exit,omitempty" yaml:"expect_exit,omitempty"`
+	// Inputs are globs, relative to the manifest directory, of the files whose
+	// contents the result depends on. Declaring them is what makes the result
+	// cacheable: a later run whose inputs hash the same is answered from the
+	// recorded result, and the report says so.
+	Inputs []string `json:"inputs,omitempty" yaml:"inputs,omitempty"`
+}
+
+// DefaultCheckTimeout is how long a check may run when its manifest names no
+// timeout. Ten minutes is long enough for a full test suite on a laptop and
+// short enough that a check hung on a prompt is reported within a coffee break
+// rather than an afternoon.
+const DefaultCheckTimeout = 10 * time.Minute
+
+// EffectiveTimeout is the timeout a check runs with: the one it names, or
+// DefaultCheckTimeout when it names none.
+//
+// A timeout that does not parse is not reached here, because the validator
+// refuses it at load time. The fallback is there so a Check built in code
+// rather than read from a manifest behaves like one that was not given a value,
+// rather than running with a zero timeout that stops it before it starts.
+func (c Check) EffectiveTimeout() time.Duration {
+	if c.Timeout == "" {
+		return DefaultCheckTimeout
+	}
+	d, err := time.ParseDuration(c.Timeout)
+	if err != nil || d <= 0 {
+		return DefaultCheckTimeout
+	}
+	return d
+}
+
+// checkOnlyBlockers are the top-level keys of a manifest that need an
+// environment to be brought up or a browser to be driven. A manifest that
+// declares any of them is not checks-only, whatever else it declares, because
+// the checks would then sit beside something that has to run first.
+var checkOnlyBlockers = []string{
+	"services", "workflows", "terminal_workflows", "invariants", "datastores",
+	"database", "chaos", "load", "insights", "oracle", "explore", "fidelity",
+	"security", "change", "diversity", "personas", "auth", "egress",
+}
+
+// SetDeclaredKeys records the top-level keys the manifest file wrote, before any
+// default has been filled in. The parser calls it. It is needed because
+// normalization gives a section a default value when the author wrote nothing
+// for it, so a section that is present on the struct is not the same thing as
+// one that was declared, and ChecksOnly has to tell them apart.
+func (m *Manifest) SetDeclaredKeys(keys []string) {
+	m.declared = make(map[string]bool, len(keys))
+	for _, k := range keys {
+		m.declared[k] = true
+	}
+}
+
+// ChecksOnly reports whether the manifest declares checks and nothing that
+// needs an environment to be brought up.
+//
+// A project with only checks, a unit suite and a linter, has nothing to build,
+// start or migrate, so bringing an environment up for it would spend minutes
+// proving nothing. The runner asks this before it starts anything.
+//
+// For a parsed manifest the answer is read from the keys the file declared. The
+// struct cannot be asked, because normalization has already given the database,
+// the insights and the fidelity block their defaults, so every parsed manifest
+// would look like it declared them. A manifest built in code has no declared
+// keys, and for that one the sections themselves are read, which is the same
+// answer for a value that was never defaulted.
+func (m *Manifest) ChecksOnly() bool {
+	if len(m.Checks) == 0 {
+		return false
+	}
+	if m.declared != nil {
+		for _, k := range checkOnlyBlockers {
+			if m.declared[k] {
+				return false
+			}
+		}
+		return true
+	}
+	return len(m.Services) == 0 &&
+		len(m.Workflows) == 0 &&
+		len(m.TerminalWorkflows) == 0 &&
+		len(m.Invariants) == 0 &&
+		len(m.Datastores) == 0 &&
+		m.Database == nil &&
+		m.Chaos == nil &&
+		m.Load == nil &&
+		m.Insights == nil &&
+		m.Oracle == nil &&
+		m.Explore == nil &&
+		m.Fidelity == nil &&
+		m.Security == nil &&
+		m.Change == nil &&
+		m.Diversity == nil &&
+		len(m.Personas) == 0 &&
+		m.Auth == nil &&
+		m.Egress == nil
+}
+
 // DesktopApplication is which application the desktop workflows drive.
 //
 // It is the piece without which SurfaceDesktop is a name and nothing else. A
@@ -1769,6 +1929,15 @@ type Policy struct {
 	// nothing fails, so a project adopting coverage is never failed by it on
 	// the day it turns on.
 	Coverage *CoveragePolicy `json:"coverage,omitempty" yaml:"coverage,omitempty"`
+	// CheckFailed is a check that exited with a status other than the one it
+	// expects. Its own level, not WorkflowsUnverified, because a check is a
+	// command the project wrote to prove something, and a failing one is a
+	// finding about the change, where a workflow that reached no verdict is a
+	// finding about the run. A check that could not start is
+	// blocked and is never counted here; one that timed out fails. Defaults to fail, because a project
+	// that declares a check and sees it fail should not merge on the strength
+	// of the check having been declared.
+	CheckFailed PolicyLevel `json:"check_failed,omitempty" yaml:"check_failed,omitempty"`
 	// Review is a finding from the static code reviewer, the LLM-backed lane
 	// that reads the change's added lines for correctness defects. It defaults
 	// to warn rather than fail, because the reviewer is probabilistic and must

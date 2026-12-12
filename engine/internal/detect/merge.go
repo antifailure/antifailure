@@ -54,6 +54,15 @@ func Merge(findings []Finding, root string) (*schema.Manifest, []Question, Propo
 	m.Workflows = suggestedWorkflows(findings)
 	m.Infrastructure = mergeInfrastructure(findings)
 
+	// Checks come after the services, because whether a draft carries them
+	// depends on whether it has a web service. A draft with checks and no
+	// services is checks-only, and then nothing that needs an environment may
+	// stay in it.
+	m.Checks, proposals.Checks = mergeChecks(findings, services)
+	if len(m.Services) == 0 && len(m.Checks) > 0 {
+		questions = clearEnvironment(m, questions)
+	}
+
 	// Sorted so that two runs over the same tree produce byte identical YAML.
 	sort.SliceStable(m.Services, func(i, j int) bool {
 		// Web services first, since they are what a reader looks for.
@@ -82,6 +91,8 @@ type Proposals struct {
 	// Emulators are the cloud emulators the repository runs in its own
 	// compose file, and the rules each one produced.
 	Emulators []DetectedEmulator
+	// Checks are every check detection found, and whether the draft carries it.
+	Checks []ProposedCheck
 }
 
 // hasPostgresFinding reports whether anything in the repository said Postgres.
