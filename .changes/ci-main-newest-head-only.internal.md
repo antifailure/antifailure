@@ -29,3 +29,8 @@ unrelated history, the checks fail closed. A cancelled commit also stops
 waiting once it is itself older than the grace, so a chain of old cancelled
 commits under a tip that keeps being replaced is refused rather than waiting
 forever.
+
+`tools/mainverdict` also treats a commit with no CI run of its own as judged when a
+newer commit completed `success`. A push of several commits starts one run, for
+its head, and the head contains the rest. A no-run commit at the tip, or with no
+successful commit above it, still refuses once it is older than the grace.

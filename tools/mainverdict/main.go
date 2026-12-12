@@ -22,7 +22,8 @@
 // newer commit in the window completed `success`, since that run checked
 // everything the cancelled one would have. It still refuses at the tip, where
 // nothing newer exists, and when only a failure or nothing completed lies above
-// it. While a newer commit is still running inside the grace it waits, but only
+// it. A commit with no run of its own is judged the same way, since a push of
+// several commits starts one run for its head. While a newer commit is still running inside the grace it waits, but only
 // while the cancelled commit is itself inside the grace, so a chain of old
 // cancelled commits under a tip that keeps being replaced refuses.
 // `skipped`, `timed_out` and the rest never borrow a newer commit's verdict.
@@ -327,8 +328,15 @@ func decide(commits []commit, runs []run, workflow string, grace time.Duration, 
 				f.Answer, f.Why = refuse, noVerdict["cancelled"]
 			}
 		} else {
-			// All other cases: unchanged logic.
+			// All other cases: unchanged logic, except a commit with no run at
+			// all. A multi-commit push starts one run, for its head, so the
+			// commits beneath the head carry none. A newer commit that
+			// completed success contains them by ancestry, so it judged them.
 			switch {
+			case len(rs) == 0 && newestSuccessSHA != "":
+				f.Answer, f.Why = pass, fmt.Sprintf(
+					"no CI run on this commit of its own (it arrived in a push whose run belongs to its head), but a newer commit %s completed successfully and contains it.",
+					newestSuccessSHA[:min(8, len(newestSuccessSHA))])
 			case len(rs) == 0 && unreachable(c):
 				f.Answer, f.Why = couldNotLook, fmt.Sprintf(
 					"no run for this commit on the page that was read, and the page does not "+

@@ -180,7 +180,8 @@ func TestACommitPastTheEdgeOfThePageIsUnreadRatherThanClean(t *testing.T) {
 		commitAt("aaaaaaaa", 1*time.Hour),
 		commitAt("bbbbbbbb", 9*time.Hour),
 	}
-	runs := []run{runFor("aaaaaaaa", "completed", "success")}
+	// A failure above, not a success: a success would judge the commit beneath it.
+	runs := []run{runFor("aaaaaaaa", "completed", "failure")}
 	got, findings, why := decide(commits, runs, ciWorkflow, defaultGrace, now, true)
 	if got != couldNotLook {
 		t.Fatalf("a commit past the edge of the page answered %s, which claims to know: %s", got, why)
@@ -200,7 +201,7 @@ func TestAnUntruncatedPageTurnsTheSameGapIntoARefusal(t *testing.T) {
 		commitAt("aaaaaaaa", 1*time.Hour),
 		commitAt("bbbbbbbb", 9*time.Hour),
 	}
-	runs := []run{runFor("aaaaaaaa", "completed", "success")}
+	runs := []run{runFor("aaaaaaaa", "completed", "failure")}
 	got, _, why := decide(commits, runs, ciWorkflow, defaultGrace, now, false)
 	if got != refuse {
 		t.Fatalf("a complete page with a commit missing its run answered %s: %s", got, why)
@@ -800,5 +801,66 @@ func TestThreeCancelledChainOlderThanGraceUnderYoungInProgressRefuses(t *testing
 				t.Errorf("cancelled commit %s should mention PENDING cause: %s", f.SHA, f.Why)
 			}
 		}
+	}
+}
+
+// A PUSH OF SEVERAL COMMITS STARTS ONE RUN, FOR ITS HEAD. The commits beneath
+// the head carry no run of their own, and the head contains them by ancestry.
+func TestACommitWithNoRunIsJudgedByAGreenDescendant(t *testing.T) {
+	commits := []commit{
+		commitAt("cccccccc", 5*time.Hour),
+		commitAt("bbbbbbbb", 5*time.Hour+time.Minute),
+		commitAt("aaaaaaaa", 5*time.Hour+2*time.Minute),
+	}
+	runs := []run{runFor("cccccccc", "completed", "success")}
+	got, findings, why := decide(commits, runs, ciWorkflow, defaultGrace, now, false)
+	if got != pass {
+		t.Fatalf("a three commit push whose head is green answered %s: %s", got, why)
+	}
+	for _, f := range findings[1:] {
+		if f.Answer != pass || !strings.Contains(f.Why, "cccccccc") {
+			t.Errorf("%s: %s %q, want pass naming the head", f.SHA, f.Answer, f.Why)
+		}
+	}
+}
+
+// The same push with a red head: nothing completed success above the two, so
+// they stay unjudged.
+func TestACommitWithNoRunUnderARedHeadIsAHole(t *testing.T) {
+	commits := []commit{
+		commitAt("cccccccc", 5*time.Hour),
+		commitAt("bbbbbbbb", 5*time.Hour+time.Minute),
+		commitAt("aaaaaaaa", 5*time.Hour+2*time.Minute),
+	}
+	runs := []run{runFor("cccccccc", "completed", "failure")}
+	got, findings, why := decide(commits, runs, ciWorkflow, defaultGrace, now, false)
+	if got != refuse || findings[1].Answer != refuse || findings[2].Answer != refuse {
+		t.Fatalf("a red head judged the commits beneath it: %s %s", got, why)
+	}
+}
+
+// A commit at the tip has nothing above it, so it cannot be judged by anything.
+func TestANoRunTipPastTheGraceIsAHole(t *testing.T) {
+	commits := []commit{
+		commitAt("bbbbbbbb", 4*time.Hour),
+		commitAt("aaaaaaaa", 5*time.Hour),
+	}
+	runs := []run{runFor("aaaaaaaa", "completed", "success")}
+	got, findings, why := decide(commits, runs, ciWorkflow, defaultGrace, now, false)
+	if got != refuse || findings[0].Answer != refuse {
+		t.Fatalf("a no run tip answered %s: %s", got, why)
+	}
+}
+
+// A green commit BELOW a no-run commit judges nothing above it.
+func TestAGreenAncestorDoesNotJudgeANoRunCommitAboveIt(t *testing.T) {
+	commits := []commit{
+		commitAt("bbbbbbbb", 4*time.Hour),
+		commitAt("aaaaaaaa", 5*time.Hour),
+	}
+	runs := []run{runFor("aaaaaaaa", "completed", "success")}
+	_, findings, _ := decide(commits, runs, ciWorkflow, defaultGrace, now, false)
+	if findings[0].Answer == pass {
+		t.Fatal("an older green commit judged a newer one")
 	}
 }
