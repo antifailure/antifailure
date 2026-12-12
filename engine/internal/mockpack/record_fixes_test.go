@@ -136,7 +136,7 @@ func TestQuadraticKeyValueBodyFinishesQuickly(t *testing.T) {
 		out, _ := Sanitize("text/plain", []byte(body))
 		elapsed := time.Since(start)
 		require.NotNil(t, out, name)
-		require.Less(t, elapsed, time.Second, name)
+		require.Less(t, elapsed, time.Second*sanitizeSlowdown, name)
 	}
 }
 

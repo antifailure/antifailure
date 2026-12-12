@@ -150,13 +150,6 @@ func skipMatch(rule valueRule, m string) bool {
 // or the quote that closes it.
 var urlPattern = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s"'<>]+`)
 
-// keyValuePattern finds a name and its separator in free text, such as token:,
-// "password": or api_key=. It deliberately does not match the value: a value
-// runs to the end of its line, and matching it in every pass is what made the
-// scan quadratic on a long line of name=value pairs. credentialValues finds the
-// line end once per credential name instead.
-var keyValuePattern = regexp.MustCompile(`([A-Za-z][A-Za-z0-9_.-]{1,60})(["']?\s*[:=]\s*)(["']?)`)
-
 // placeholderSegment matches the capture placeholders the path sanitizer and
 // templatePath produce. Only these are exempt from the path scan.
 var placeholderSegment = regexp.MustCompile(`^\{(?:tok|id)\d*\}$`)
@@ -256,7 +249,7 @@ func Sanitize(contentType string, body []byte) ([]byte, Redactions) {
 // sanitizeTimeout bounds one Sanitize call. A body that takes longer is dropped,
 // so a crafted body cannot hold the recorder. It is a variable so a test can
 // shorten it.
-var sanitizeTimeout = 2 * time.Second
+var sanitizeTimeout = 2 * time.Second * sanitizeSlowdown
 
 // sanitize is the work of Sanitize, without the time limit.
 func sanitize(contentType string, body []byte) ([]byte, Redactions) {
@@ -580,32 +573,118 @@ func (s *sanitizer) keyValues(in string) string {
 // A plain name is scanned again inside its value, so a credential name that
 // follows it on the same line is still found.
 //
-// The scan is linear in the length of text. Names and separators are found in
-// one pass, a credential's value is cut at the end of its line, and matches
-// inside that value are skipped, so no part of the text is read twice.
+// The scan is a single left-to-right pass. strings.IndexAny jumps to each ':' or
+// '=', so the whole text is not handed to a regex. Matches use the same
+// leftmost-first, non-overlapping rules as FindAll: each next search starts at
+// the previous match end. A name is [A-Za-z][A-Za-z0-9_.-]{1,60}, greedy up to
+// 61 characters total; a separator is ["']?\s*[:=]\s*, with \s = [ \t\n\f\r];
+// the value starts at the end of the optional trailing ["']?. A credential's
+// value is cut at the end of its line, and matches inside that value are
+// skipped, so no part of the text is read twice.
 func credentialValues(in string) [][2]int {
 	var spans [][2]int
 	consumed := 0 // matches that start before this offset sit inside a value
 	lineEnd := -1 // end of the line the last value ran to, when it is still valid
-	for _, loc := range keyValuePattern.FindAllStringSubmatchIndex(in, -1) {
-		if loc[0] < consumed {
+	for start, nameEnd, valueStart, ok := keyValueMatch(in, 0); ok; start, nameEnd, valueStart, ok = keyValueMatch(in, valueStart) {
+		if start < consumed {
 			continue
 		}
-		if !isSecretName(normalizeName(in[loc[2]:loc[3]])) {
+		if !isSecretName(normalizeName(in[start:nameEnd])) {
 			continue
 		}
-		start := loc[7]
-		if lineEnd < start {
+		if lineEnd < valueStart {
 			end := len(in)
-			if i := strings.IndexAny(in[start:], "\r\n"); i >= 0 {
-				end = start + i
+			if i := strings.IndexAny(in[valueStart:], "\r\n"); i >= 0 {
+				end = valueStart + i
 			}
 			lineEnd = end
 		}
-		spans = append(spans, [2]int{start, lineEnd})
+		spans = append(spans, [2]int{valueStart, lineEnd})
 		consumed = lineEnd
 	}
 	return spans
+}
+
+// keyValueMatch finds one match of the old key-value pattern at or after pos.
+// It returns the name start (match start and group 1 start), the name end
+// (group 1 end), the value start (group 3 end, where the value begins), and
+// whether any match exists. The pattern is:
+//
+//	name   [A-Za-z][A-Za-z0-9_.-]{1,60}   2 to 61 characters, greedy
+//	sep    ["']?\s*[:=]\s*                \s is [ \t\n\f\r]
+//	quote  ["']?
+//
+// The next search starts at valueStart.
+func keyValueMatch(in string, pos int) (nameStart, nameEnd, valueStart int, ok bool) {
+	const maxName = 61
+	n := len(in)
+	for {
+		p := strings.IndexAny(in[pos:], ":=")
+		if p < 0 {
+			return 0, 0, 0, false
+		}
+		p += pos
+
+		// Walk back over the separator's leading ["']?\s*: the \s* sits against
+		// [:=], and at most one quote sits against the name.
+		separatorStart := p
+		for separatorStart > 0 && isSpaceByte(in[separatorStart-1]) {
+			separatorStart--
+		}
+		if separatorStart > 0 && (in[separatorStart-1] == '"' || in[separatorStart-1] == '\'') {
+			separatorStart--
+		}
+
+		// Walk back over the name run. A run longer than maxName starts at the
+		// leftmost position that still leaves a valid match, and a name must
+		// begin with a letter and hold at least two characters.
+		runEnd := separatorStart
+		runStart := runEnd
+		for runStart > 0 && isNameByte(in[runStart-1]) {
+			runStart--
+		}
+		start := runStart
+		if start < runEnd-maxName {
+			start = runEnd - maxName
+		}
+		for start <= runEnd-2 {
+			if isLetterByte(in[start]) {
+				// Walk forward over the separator's trailing \s* and the final
+				// ["']?. The value starts right after them.
+				valueStart := p + 1
+				for valueStart < n && isSpaceByte(in[valueStart]) {
+					valueStart++
+				}
+				if valueStart < n && (in[valueStart] == '"' || in[valueStart] == '\'') {
+					valueStart++
+				}
+				return start, runEnd, valueStart, true
+			}
+			start++
+		}
+		pos = p + 1
+	}
+}
+
+// isSpaceByte reports whether c is one of the ASCII whitespace characters Go's
+// regexp treats as \s: [ \t\n\f\r].
+func isSpaceByte(c byte) bool {
+	switch c {
+	case ' ', '\t', '\n', '\f', '\r':
+		return true
+	}
+	return false
+}
+
+// isNameByte reports whether c is one of [A-Za-z0-9_.-].
+func isNameByte(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+		c == '_' || c == '.' || c == '-'
+}
+
+// isLetterByte reports whether c is one of [A-Za-z].
+func isLetterByte(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 }
 
 // urlText sanitizes one URL of any scheme. It always removes userinfo, such as

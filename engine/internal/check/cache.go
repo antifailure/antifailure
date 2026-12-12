@@ -22,7 +22,7 @@ import (
 )
 
 // cacheFormat tags the key. It is the first thing hashed, so a change to what
-// the key covers, made in a later version of this code, produces a different
+// the key covers, made by a new release, produces a different
 // key for the same inputs and an old entry can never be mistaken for a hit.
 const cacheFormat = "antifailure-check-cache-v1"
 
