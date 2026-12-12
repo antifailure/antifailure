@@ -25,6 +25,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/golden"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
 	"github.com/antifailure/antifailure/engine/internal/masking"
+	"github.com/antifailure/antifailure/engine/internal/phasetime"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
 	"github.com/antifailure/antifailure/engine/internal/subset"
 	"github.com/antifailure/antifailure/engine/internal/verify"
@@ -196,6 +197,10 @@ type GoldenResult struct {
 	// can be branched here, and failing the whole refresh would throw away the
 	// part that read production.
 	PublishError string
+	// Phases is where the time went: one entry per stage of the refresh, named
+	// golden/<stage>. It is set on a failed refresh too, so the stage it
+	// reached is still reported.
+	Phases []phasetime.Timing `json:"phases,omitempty"`
 }
 
 // subsetConfig turns the manifest's subset block into the subsetter's config,
@@ -341,6 +346,9 @@ func (o *Orchestrator) refreshWithin(ctx context.Context, s *session) (*GoldenRe
 	}
 
 	result := &GoldenResult{}
+	rec := phasetime.New(o.opts.Clock, o.phaseEmitter(s, "af golden refresh"))
+	ctx = phasetime.WithStages(ctx, rec, "golden")
+	defer func() { result.Phases = rec.Timings() }()
 	started := o.opts.Clock.Now()
 	source, err := o.sourceURL(ctx)
 	if err != nil {
@@ -496,15 +504,29 @@ func (o *Orchestrator) refreshGoldenSpec(
 			// a seed may not name one: the validator refuses the two keys
 			// together. seedGoldenSpec puts it here for that reason, and this
 			// is the same call, so the two paths now seed identically.
-			if seedErr := o.runSeed(ctx, s, prov.Seed, url); seedErr != nil {
+			if seedErr := phasetime.Stage(ctx, "seed", func() error {
+				return o.runSeed(ctx, s, prov.Seed, url)
+			}); seedErr != nil {
 				return seedErr
 			}
-			rows, tables, maskErr := o.maskDatabase(ctx, s, url, key, rules, hash, baseline)
+			var rows int64
+			var tables int
+			maskErr := phasetime.StageDetail(ctx, "mask", func() (string, error) {
+				var err error
+				rows, tables, err = o.maskDatabase(ctx, s, url, key, rules, hash, baseline)
+				return fmt.Sprintf("%d rows", rows), err
+			})
 			result.Rows, result.Tables = rows, tables
 			return maskErr
 		},
 		Verify: func(ctx context.Context, url secrets.Value) (string, error) {
-			report, att, verifyErr := o.verifyDatabase(ctx, s, url, hash, prov.digest())
+			var report verify.Report
+			var att string
+			verifyErr := phasetime.Stage(ctx, "verify", func() error {
+				var err error
+				report, att, err = o.verifyDatabase(ctx, s, url, hash, prov.digest())
+				return err
+			})
 			result.Report = report
 			result.Attestation = att
 			if verifyErr != nil {

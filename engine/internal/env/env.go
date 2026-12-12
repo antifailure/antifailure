@@ -47,6 +47,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/masking"
 	"github.com/antifailure/antifailure/engine/internal/mockpack"
 	"github.com/antifailure/antifailure/engine/internal/model"
+	"github.com/antifailure/antifailure/engine/internal/personas"
 	"github.com/antifailure/antifailure/engine/internal/phasetime"
 	"github.com/antifailure/antifailure/engine/internal/policy"
 	"github.com/antifailure/antifailure/engine/internal/redact"
@@ -2398,7 +2399,10 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 	// failure is not a phase failure: it only records a degraded note, and af
 	// up still succeeds because the environment is browsable.
 	err = rec.Run("personas", func() error {
-		if aerr := o.applyAuthSite(ctx, s, result, env.URL()); aerr != nil {
+		pctx := phasetime.WithStages(ctx, rec, "personas")
+		if aerr := phasetime.Stage(pctx, "auth-site", func() error {
+			return o.applyAuthSite(ctx, s, result, env.URL())
+		}); aerr != nil {
 			return aerr
 		}
 
@@ -2413,7 +2417,13 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 		// be browsed; what is missing is the accounts, and that is worth saying
 		// loudly rather than tearing down everything that did work. af test, where
 		// a missing persona genuinely blocks the agents, still treats it as fatal.
-		if provisioned, perr := o.provisionPersonas(ctx, s); perr != nil {
+		var provisioned *personas.Result
+		perr := phasetime.Stage(pctx, "provision", func() error {
+			var err error
+			provisioned, err = o.provisionPersonas(ctx, s)
+			return err
+		})
+		if perr != nil {
 			o.recordPersonaFailure(s, result, perr)
 			return nil
 		} else if provisioned != nil {
@@ -2485,7 +2495,8 @@ func (o *Orchestrator) prepareDatabases(
 ) error {
 	err := rec.Run("database", func() error {
 		var dberr error
-		p.golden, p.branch, p.dbURL, p.migrateURL, p.emptySource, dberr = o.database(ctx, s)
+		dbctx := phasetime.WithStages(ctx, rec, "database")
+		p.golden, p.branch, p.dbURL, p.migrateURL, p.emptySource, dberr = o.database(dbctx, s)
 		return dberr
 	})
 	if err != nil {

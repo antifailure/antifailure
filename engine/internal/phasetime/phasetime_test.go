@@ -1,8 +1,10 @@
 package phasetime_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -366,4 +368,113 @@ func TestRun_ConcurrentPhasesUnderRaceDetector(t *testing.T) {
 	}
 	ts := rec.Timings()
 	require.Len(t, ts, 50)
+}
+
+func TestStage_RecordsSubPhasesUnderTheParentInStartOrder(t *testing.T) {
+	clk := clock.NewFake(epoch)
+	events := &eventRecorder{}
+	rec := phasetime.New(clk, events.handle)
+	ctx := phasetime.WithStages(context.Background(), rec, "database")
+
+	require.NoError(t, phasetime.Stage(ctx, "create", func() error {
+		clk.Advance(2 * time.Second)
+		return nil
+	}))
+	require.NoError(t, phasetime.StageDetail(ctx, "restore", func() (string, error) {
+		clk.Advance(3 * time.Second)
+		return "12 tables", nil
+	}))
+
+	ts := rec.Timings()
+	require.Len(t, ts, 2)
+	require.Equal(t, "database/create", ts[0].Phase)
+	require.Equal(t, 0.0, ts[0].Start)
+	require.Equal(t, 2.0, ts[0].Seconds)
+	require.Equal(t, "database/restore", ts[1].Phase)
+	require.Equal(t, 2.0, ts[1].Start)
+	require.Equal(t, 3.0, ts[1].Seconds)
+	require.Equal(t, "12 tables", ts[1].Detail)
+
+	got := events.events()
+	require.Len(t, got, 4)
+	require.Equal(t, "database/create", got[0].Phase)
+	require.Equal(t, "started", got[0].Kind)
+	require.Equal(t, "database/create", got[1].Phase)
+	require.Equal(t, "finished", got[1].Kind)
+}
+
+func TestStage_NilRecorderPassesThroughWithoutRecording(t *testing.T) {
+	ctx := phasetime.WithStages(context.Background(), nil, "database")
+	require.Equal(t, context.Background(), ctx)
+
+	calls := 0
+	require.NoError(t, phasetime.Stage(ctx, "create", func() error {
+		calls++
+		return nil
+	}))
+	boom := errors.New("boom")
+	require.Equal(t, boom, phasetime.Stage(ctx, "restore", func() error {
+		calls++
+		return boom
+	}))
+	require.NoError(t, phasetime.StageDetail(ctx, "rows", func() (string, error) {
+		calls++
+		return "detail", nil
+	}))
+	require.Equal(t, 3, calls)
+}
+
+func TestStage_ErrorIsReturnedUnchangedAndMarksTheStageFailed(t *testing.T) {
+	clk := clock.NewFake(epoch)
+	rec := phasetime.New(clk, nil)
+	ctx := phasetime.WithStages(context.Background(), rec, "golden")
+
+	boom := errors.New("boom")
+	err := phasetime.Stage(ctx, "verify", func() error { return boom })
+	require.Equal(t, boom, err)
+
+	ts := rec.Timings()
+	require.Len(t, ts, 1)
+	require.Equal(t, "golden/verify", ts[0].Phase)
+	require.True(t, ts[0].Failed)
+}
+
+func TestStage_ConcurrentStagesUnderRaceDetector(t *testing.T) {
+	clk := clock.NewFake(epoch)
+	rec := phasetime.New(clk, nil)
+	ctx := phasetime.WithStages(context.Background(), rec, "golden")
+
+	var wg sync.WaitGroup
+	for i := 0; i < 20; i++ {
+		name := fmt.Sprintf("mask/table_%d", i)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_ = phasetime.Stage(ctx, name, func() error { return nil })
+		}()
+	}
+	wg.Wait()
+	require.Len(t, rec.Timings(), 20)
+}
+
+func TestTable_SubPhasesPrintButDoNotCountInOverlap(t *testing.T) {
+	// The parent runs 0 to 4 and its stage sits inside it. Nothing overlaps at
+	// the top level, so no overlap line is printed, even though the stage's
+	// seconds would make the sum exceed the wall time if they were counted.
+	ts := []phasetime.Timing{
+		{Phase: "database", Start: 0.0, Seconds: 4.0},
+		{Phase: "database/restore", Start: 1.0, Seconds: 3.0},
+	}
+	out := phasetime.Table(ts)
+	require.NotContains(t, out, "overlap saved")
+	require.Contains(t, out, "database/restore")
+	require.Contains(t, out, "database  ")
+	first := strings.Index(out, "database  ")
+	second := strings.Index(out, "database/restore")
+	require.Less(t, first, second, "sub phases print in start order")
+}
+
+func TestIsSubPhase(t *testing.T) {
+	require.True(t, phasetime.IsSubPhase("database/create"))
+	require.False(t, phasetime.IsSubPhase("database"))
 }

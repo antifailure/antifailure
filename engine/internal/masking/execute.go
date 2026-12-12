@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/antifailure/antifailure/engine/internal/clock"
+	"github.com/antifailure/antifailure/engine/internal/phasetime"
 )
 
 // The executor reads a chunk, computes the masked values in Go, and writes
@@ -138,6 +140,25 @@ type Result struct {
 	CopiedUnchanged []string
 }
 
+// deferredGroupStage names the timing stage of a deferred group by its first
+// table, with the number of further tables in the group after a plus sign.
+// Identifiers only: no row value reaches a phase name.
+func deferredGroupStage(g deferredGroup) string {
+	if len(g.tables) == 0 {
+		return "mask/deferred"
+	}
+	name := "mask/" + g.tables[0].Table.String()
+	if n := len(g.tables) - 1; n > 0 {
+		name += "+" + strconv.Itoa(n)
+	}
+	return name
+}
+
+// rowsDetail is the short note a masking stage carries on its timing.
+func rowsDetail(rows int64) string {
+	return strconv.FormatInt(rows, 10) + " rows"
+}
+
 // Apply runs a plan against a database.
 //
 // A plan with unresolved problems is refused. Running one partly is worse than
@@ -158,7 +179,12 @@ func (e *Executor) Apply(ctx context.Context, conn *pgx.Conn, plan Plan) (Result
 	// written at all, and it takes no checkpoint, so a resumed run never sees it as
 	// partly done.
 	for _, g := range e.deferredGroups(plan) {
-		rows, err := e.applyDeferredGroup(ctx, conn, g)
+		var rows int64
+		err := phasetime.StageDetail(ctx, deferredGroupStage(g), func() (string, error) {
+			var err error
+			rows, err = e.applyDeferredGroup(ctx, conn, g)
+			return rowsDetail(rows), err
+		})
 		if err != nil {
 			res.Duration = e.clock.Since(started)
 			if ctxErr := ctx.Err(); ctxErr != nil {
@@ -177,7 +203,13 @@ func (e *Executor) Apply(ctx context.Context, conn *pgx.Conn, plan Plan) (Result
 		if e.deferredTables[tp.Table.String()] {
 			continue
 		}
-		rows, resumed, err := e.applyTable(ctx, conn, tp)
+		var rows int64
+		var resumed bool
+		err := phasetime.StageDetail(ctx, "mask/"+tp.Table.String(), func() (string, error) {
+			var err error
+			rows, resumed, err = e.applyTable(ctx, conn, tp)
+			return rowsDetail(rows), err
+		})
 		res.Rows += rows
 		res.Resumed = res.Resumed || resumed
 		if err != nil {

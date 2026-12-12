@@ -639,11 +639,18 @@ func boundedPhases(ts []phasetime.Timing) []phasetime.Timing {
 	return out
 }
 
-// slowestPhases names the phases that took longest, slowest first. The sort is
-// stable so two phases of equal length keep the order they started in.
+// slowestPhases names the top level phases that took longest, slowest first.
+// The sort is stable so two phases of equal length keep the order they started
+// in. Sub phases are left out.
 func slowestPhases(ts []phasetime.Timing, n int) string {
-	sorted := make([]phasetime.Timing, len(ts))
-	copy(sorted, ts)
+	// A sub phase is inside its parent, so it is never the slowest top level
+	// phase on its own account.
+	sorted := make([]phasetime.Timing, 0, len(ts))
+	for _, t := range ts {
+		if !phasetime.IsSubPhase(t.Phase) {
+			sorted = append(sorted, t)
+		}
+	}
 	sort.SliceStable(sorted, func(i, j int) bool {
 		return sorted[i].Seconds > sorted[j].Seconds
 	})

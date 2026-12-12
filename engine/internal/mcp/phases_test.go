@@ -170,3 +170,20 @@ func TestPhases_SummaryTiesKeepTheOrderTheyStarted(t *testing.T) {
 	require.Contains(t, summary, "Time: first 5.0s, second 5.0s, third 5.0s. ")
 	require.NotContains(t, summary, "fourth")
 }
+
+func TestSlowestPhases_LeavesSubPhasesOut(t *testing.T) {
+	t.Parallel()
+	ts := []phasetime.Timing{
+		{Phase: "database", Start: 0, Seconds: 30},
+		{Phase: "database/restore", Start: 1, Seconds: 90},
+		{Phase: "build", Start: 0, Seconds: 40},
+		{Phase: "golden/mask/public.users", Start: 2, Seconds: 80},
+	}
+	require.Equal(t, "build 40.0s, database 30.0s", slowestPhases(ts, 2))
+}
+
+func TestSlowestPhases_OnlySubPhasesNamesNothing(t *testing.T) {
+	t.Parallel()
+	ts := []phasetime.Timing{{Phase: "database/restore", Start: 1, Seconds: 90}}
+	require.Equal(t, "", slowestPhases(ts, 3))
+}

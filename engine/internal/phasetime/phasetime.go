@@ -18,6 +18,7 @@
 package phasetime
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"strings"
@@ -169,7 +170,9 @@ func (r *Recorder) Elapsed() float64 {
 // phase, start, seconds, a percentage of total wall time and, when phases
 // overlap in time, a final line "overlap saved Ns" where N is (sum of all
 // phase seconds) minus (wall time from the earliest start to the latest end),
-// only printed when N >= 0.05. Columns are right aligned for numbers with one
+// only printed when N >= 0.05. Sub phases (see IsSubPhase) are printed in
+// start order under their full "parent/name" but are not counted in N, since
+// they already sit inside their parent's seconds. Columns are right aligned for numbers with one
 // decimal place. Failed phases get the suffix " (failed)" on the name. A
 // detail, when present, follows the numbers in parentheses. Output must be
 // byte stable for the same input (no timestamps, no ANSI). Returns "" for no
@@ -215,8 +218,13 @@ func Table(ts []Timing) string {
 		fmt.Fprintf(&b, "%-*s  %6.1f  %6.1f  %5.1f%s\n", maxName, names[i], t.Start, t.Seconds, percent, detail)
 	}
 
+	// A sub phase sits inside its parent, so its seconds are already in the
+	// parent's and must not be counted again as overlap.
 	saved := 0.0
 	for _, t := range order {
+		if IsSubPhase(t.Phase) {
+			continue
+		}
 		saved += t.Seconds
 	}
 	saved -= wall
@@ -225,6 +233,54 @@ func Table(ts []Timing) string {
 	}
 
 	return b.String()
+}
+
+// IsSubPhase reports whether a phase name is a stage inside a parent phase. By
+// convention a name containing a slash is a sub phase of the part before the
+// first slash: "database/create" is a stage of "database". Top level readers
+// such as af ci's event batch and slowest phase summary leave sub phases out.
+func IsSubPhase(name string) bool {
+	return strings.Contains(name, "/")
+}
+
+// stageScope is what WithStages puts on a context: the recorder that keeps the
+// stages and the parent phase they belong to.
+type stageScope struct {
+	rec    *Recorder
+	parent string
+}
+
+// stageKey is the context key for a stageScope. It is unexported so that only
+// WithStages can set it.
+type stageKey struct{}
+
+// WithStages returns a context whose Stage calls record sub phases named
+// parent + "/" + name on r. A nil recorder returns ctx unchanged, so a caller
+// that has no recorder pays nothing and Stage runs its function directly.
+func WithStages(ctx context.Context, r *Recorder, parent string) context.Context {
+	if r == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, stageKey{}, stageScope{rec: r, parent: parent})
+}
+
+// Stage runs fn as a sub phase of the parent that ctx was given by WithStages,
+// recording it as parent + "/" + name. The error from fn is returned unchanged
+// and a failure marks the stage Failed. Without a recorder on ctx, Stage only
+// calls fn. Safe for concurrent use, as the recorder is.
+func Stage(ctx context.Context, name string, fn func() error) error {
+	return StageDetail(ctx, name, func() (string, error) { return "", fn() })
+}
+
+// StageDetail is Stage for a function that also returns a short Detail, such
+// as a row count, which is stored on the timing.
+func StageDetail(ctx context.Context, name string, fn func() (string, error)) error {
+	sc, ok := ctx.Value(stageKey{}).(stageScope)
+	if !ok {
+		_, err := fn()
+		return err
+	}
+	return sc.rec.RunDetail(sc.parent+"/"+name, fn)
 }
 
 // Wall returns seconds from the earliest Start to the latest Start+Seconds, 0

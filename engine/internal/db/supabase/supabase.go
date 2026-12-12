@@ -17,6 +17,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/clock"
 	"github.com/antifailure/antifailure/engine/internal/db/pgcopy"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/phasetime"
 	"github.com/antifailure/antifailure/engine/internal/policy"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
 	"github.com/antifailure/antifailure/engine/internal/supabasenames"
@@ -297,18 +298,20 @@ func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) 
 	version := provider.NewGoldenVersionID(p.clock.Now(), spec.RulesHash)
 	created := p.clock.Now().UTC()
 
-	candidate, err := p.client.CreateBranch(ctx, CreateBranchRequest{
-		Name:           PrefixCandidate + version,
-		Region:         p.region,
-		InstanceSize:   p.instanceSize,
-		PostgresEngine: p.engine,
-		// Written at create, not at publish. Both facts are known before the
-		// branch exists, and an annotation that has to be added afterwards is
-		// one more call that can fail between verifying a golden and being able
-		// to say which rules produced it.
-		Annotation: annotation{
-			Rules: spec.RulesHash, Provenance: spec.Provenance, CreatedAt: created,
-		},
+	candidate, err := stageValue(ctx, "create", func() (Branch, error) {
+		return p.client.CreateBranch(ctx, CreateBranchRequest{
+			Name:           PrefixCandidate + version,
+			Region:         p.region,
+			InstanceSize:   p.instanceSize,
+			PostgresEngine: p.engine,
+			// Written at create, not at publish. Both facts are known before the
+			// branch exists, and an annotation that has to be added afterwards is
+			// one more call that can fail between verifying a golden and being able
+			// to say which rules produced it.
+			Annotation: annotation{
+				Rules: spec.RulesHash, Provenance: spec.Provenance, CreatedAt: created,
+			},
+		})
 	})
 	if err != nil {
 		// Returned before the cleanup below is registered, and for AF-DB-047
@@ -330,7 +333,9 @@ func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) 
 		}
 	}()
 
-	detail, err := p.client.WaitReady(ctx, candidate.ID)
+	detail, err := stageValue(ctx, "wait-healthy", func() (Detail, error) {
+		return p.client.WaitReady(ctx, candidate.ID)
+	})
 	if err != nil {
 		return provider.GoldenVersion{}, err
 	}
@@ -351,7 +356,9 @@ func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) 
 		}
 		spec.Baseline(baseline)
 	}
-	if err := p.loadSource(ctx, conn, spec); err != nil {
+	if err := phasetime.Stage(ctx, "load", func() error {
+		return p.loadSource(ctx, conn, spec)
+	}); err != nil {
 		return provider.GoldenVersion{}, err
 	}
 
@@ -374,33 +381,38 @@ func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) 
 
 	// The publish. Everything above can fail and leave nothing branchable;
 	// after this the version exists.
-	if err := p.client.Rename(ctx, candidate.ID, PrefixGolden+version); err != nil {
-		return provider.GoldenVersion{}, fmt.Errorf("db.supabase: publish the golden: %w", err)
-	}
-	// Set before the wait below, not after. The rename is what publishes, so
-	// from here the golden exists and the deferred cleanup must not remove it,
-	// whatever happens next.
-	published = true
+	// The publish and the wait for the listing to agree, as one stage.
+	var gv provider.GoldenVersion
+	err = phasetime.Stage(ctx, "publish", func() error {
+		if err := p.client.Rename(ctx, candidate.ID, PrefixGolden+version); err != nil {
+			return fmt.Errorf("db.supabase: publish the golden: %w", err)
+		}
+		// Set before the wait below, not after. The rename is what publishes, so
+		// from here the golden exists and the deferred cleanup must not remove it,
+		// whatever happens next.
+		published = true
 
-	gv := provider.GoldenVersion{
-		ID:          version,
-		CreatedAt:   created,
-		RulesHash:   spec.RulesHash,
-		Provenance:  spec.Provenance,
-		Verified:    spec.Verify != nil,
-		Attestation: attestation,
-		ProviderRef: candidate.ID,
-	}
+		gv = provider.GoldenVersion{
+			ID:          version,
+			CreatedAt:   created,
+			RulesHash:   spec.RulesHash,
+			Provenance:  spec.Provenance,
+			Verified:    spec.Verify != nil,
+			Attestation: attestation,
+			ProviderRef: candidate.ID,
+		}
 
-	// Returned only once the listing agrees the golden is there. Supabase
-	// acknowledges a rename before its branch listing reflects it, and a caller
-	// that branched in that window was told its golden was unverified. Returned
-	// WITH the version on failure rather than without, so a caller that has to
-	// give up still holds the identifier it needs to destroy what was made.
-	if err := p.client.WaitNamed(ctx, PrefixGolden+version); err != nil {
-		return gv, err
+		// Returned only once the listing agrees the golden is there. Supabase
+		// acknowledges a rename before its branch listing reflects it, and a caller
+		// that branched in that window was told its golden was unverified. Returned
+		// WITH the version on failure rather than without, so a caller that has to
+		// give up still holds the identifier it needs to destroy what was made.
+		return p.client.WaitNamed(ctx, PrefixGolden+version)
+	})
+	if !published {
+		return provider.GoldenVersion{}, err
 	}
-	return gv, nil
+	return gv, err
 }
 
 // ListGoldens returns published versions, newest first.
@@ -481,7 +493,9 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 	// it with production's row. The row is not this environment's, so the
 	// lookup below would not find it, and the create after that would be
 	// refused with a bare 409 that says nothing about why.
-	listed, err := p.client.ListBranches(ctx)
+	listed, err := stageValue(ctx, "list", func() ([]Branch, error) {
+		return p.client.ListBranches(ctx)
+	})
 	if err != nil {
 		return provider.Branch{}, err
 	}
@@ -566,12 +580,14 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 		}
 	}
 
-	created, err := p.client.CreateBranch(ctx, CreateBranchRequest{
-		Name:           name,
-		Region:         p.region,
-		InstanceSize:   p.instanceSize,
-		PostgresEngine: p.engine,
-		Annotation:     annotation{From: version, EnvID: envID},
+	created, err := stageValue(ctx, "create", func() (Branch, error) {
+		return p.client.CreateBranch(ctx, CreateBranchRequest{
+			Name:           name,
+			Region:         p.region,
+			InstanceSize:   p.instanceSize,
+			PostgresEngine: p.engine,
+			Annotation:     annotation{From: version, EnvID: envID},
+		})
 	})
 	if err != nil {
 		if Conflict(err) {
@@ -667,7 +683,9 @@ func (p *Provider) fill(ctx context.Context, b provider.Branch, version string) 
 	if err := p.prepareBranch(ctx, b.ProviderRef, target); err != nil {
 		return err
 	}
-	golden, err := p.goldenConn(ctx, version)
+	golden, err := stageValue(ctx, "golden-conn", func() (secrets.Value, error) {
+		return p.goldenConn(ctx, version)
+	})
 	if err != nil {
 		return err
 	}
@@ -1023,6 +1041,18 @@ func (p *Provider) waitAnswering(ctx context.Context, conn secrets.Value) error 
 	return aferrors.Wrap(err, aferrors.AFDB002, "host", "supabase")
 }
 
+// stageValue runs fn as the named sub phase of ctx's parent and returns its
+// result. Without a recorder on ctx it is a plain call.
+func stageValue[T any](ctx context.Context, name string, fn func() (T, error)) (T, error) {
+	var out T
+	err := phasetime.Stage(ctx, name, func() error {
+		var err error
+		out, err = fn()
+		return err
+	})
+	return out, err
+}
+
 // prepareBranch waits for Supabase to finish writing to a branch, then for
 // the database to answer a query, then for the postmaster start time to
 // stabilize. It replaces the two places that called waitAnswering after
@@ -1039,13 +1069,19 @@ func (p *Provider) waitAnswering(ctx context.Context, conn secrets.Value) error 
 //     (MIGRATIONS_PASSED, MIGRATIONS_FAILED, FUNCTIONS_DEPLOYED, or
 //     FUNCTIONS_FAILED), so emptyTarget runs after Supabase has finished writing.
 func (p *Provider) prepareBranch(ctx context.Context, id string, conn secrets.Value) error {
-	if err := p.client.WaitMigrationsDone(ctx, id); err != nil {
+	if err := phasetime.Stage(ctx, "migration-wait", func() error {
+		return p.client.WaitMigrationsDone(ctx, id)
+	}); err != nil {
 		return err
 	}
-	if err := p.waitAnswering(ctx, conn); err != nil {
+	if err := phasetime.Stage(ctx, "answering", func() error {
+		return p.waitAnswering(ctx, conn)
+	}); err != nil {
 		return err
 	}
-	err := pgcopy.WaitSettled(ctx, conn, pgcopy.DefaultSettlePolicy(), p.clock.Now, p.clock.Sleep)
+	err := phasetime.Stage(ctx, "settle", func() error {
+		return pgcopy.WaitSettled(ctx, conn, pgcopy.DefaultSettlePolicy(), p.clock.Now, p.clock.Sleep)
+	})
 	if err == nil || ctx.Err() != nil {
 		return err
 	}
@@ -1053,7 +1089,9 @@ func (p *Provider) prepareBranch(ctx context.Context, id string, conn secrets.Va
 }
 
 func (p *Provider) branchConn(ctx context.Context, id string) (secrets.Value, error) {
-	detail, err := p.client.WaitReady(ctx, id)
+	detail, err := stageValue(ctx, "wait-healthy", func() (Detail, error) {
+		return p.client.WaitReady(ctx, id)
+	})
 	if err != nil {
 		return secrets.Value{}, err
 	}

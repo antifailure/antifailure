@@ -10,6 +10,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the pgx driver
 
 	"github.com/antifailure/antifailure/engine/internal/db/pgcopy"
+	"github.com/antifailure/antifailure/engine/internal/phasetime"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
 )
 
@@ -108,12 +109,16 @@ func (p *Provider) restoreOnce(ctx context.Context, source, target secrets.Value
 	if err != nil {
 		return err
 	}
-	if err := p.emptyAndVerify(ctx, target, excluded); err != nil {
+	if err := phasetime.Stage(ctx, "empty", func() error {
+		return p.emptyAndVerify(ctx, target, excluded)
+	}); err != nil {
 		return err
 	}
 	// Rows first, then the application's schemas, because the foreign keys in
 	// the second half point at the rows in the first.
-	if err := pgcopy.CopyTableData(ctx, source, target, carriedPlatformTables); err != nil {
+	if err := phasetime.Stage(ctx, "carried-rows", func() error {
+		return pgcopy.CopyTableData(ctx, source, target, carriedPlatformTables)
+	}); err != nil {
 		return fmt.Errorf("db.supabase: copy the carried platform rows: %w", err)
 	}
 	err = pgcopy.CopyWith(ctx, source, target, pgcopy.CopyOptions{

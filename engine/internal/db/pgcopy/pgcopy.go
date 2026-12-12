@@ -24,6 +24,7 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the pgx driver
 
+	"github.com/antifailure/antifailure/engine/internal/phasetime"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
 )
 
@@ -403,7 +404,9 @@ func CopyWith(ctx context.Context, source, target secrets.Value, opts CopyOption
 	if opts.SchemaOnly {
 		return nil
 	}
-	return Analyze(ctx, target)
+	return phasetime.Stage(ctx, "analyze", func() error {
+		return Analyze(ctx, target)
+	})
 }
 
 func copyThroughPipe(ctx context.Context, source, target secrets.Value, opts CopyOptions) error {
@@ -431,7 +434,9 @@ func copyThroughPipe(ctx context.Context, source, target secrets.Value, opts Cop
 	// fails first. Waiting for the dump first hangs when pg_restore exits
 	// early, because the parent keeps the read end of the dump's stdout pipe
 	// open and pg_dump blocks in write() forever with nobody reading it.
-	return runPipeline(ctx, source, dump, restore)
+	return phasetime.Stage(ctx, "dump-restore", func() error {
+		return runPipeline(ctx, source, dump, restore)
+	})
 }
 
 // dumpArgs builds pg_dump's flags, which are the same however the copy is
@@ -534,36 +539,39 @@ func copyThroughArchive(ctx context.Context, source, target secrets.Value, opts 
 	dump.Env = []string{"PGCONNECT_TIMEOUT=30"}
 	var dumpErr strings.Builder
 	dump.Stderr = &dumpErr
-	if err := dump.Run(); err != nil {
+	if err := phasetime.Stage(ctx, "dump", dump.Run); err != nil {
 		return transcriptError(ctx, source, "pg_dump", dumpErr.String())
 	}
 
-	list := exec.CommandContext(ctx, restorePath, "--list", archive)
-	var listing, listErr strings.Builder
-	list.Stdout = &listing
-	list.Stderr = &listErr
-	if err := list.Run(); err != nil {
-		return fmt.Errorf("pgcopy: read the archive's table of contents: %s", Tail(listErr.String()))
-	}
+	// The table of contents read, the filter and the restore, as one stage.
+	return phasetime.Stage(ctx, "restore", func() error {
+		list := exec.CommandContext(ctx, restorePath, "--list", archive)
+		var listing, listErr strings.Builder
+		list.Stdout = &listing
+		list.Stderr = &listErr
+		if err := list.Run(); err != nil {
+			return fmt.Errorf("pgcopy: read the archive's table of contents: %s", Tail(listErr.String()))
+		}
 
-	toc := filepath.Join(dir, "restore.toc")
-	if err := os.WriteFile(toc, []byte(filterTOC(listing.String(), opts.ExcludeArchiveKinds)), 0o600); err != nil {
-		return fmt.Errorf("pgcopy: write the filtered table of contents: %w", err)
-	}
+		toc := filepath.Join(dir, "restore.toc")
+		if err := os.WriteFile(toc, []byte(filterTOC(listing.String(), opts.ExcludeArchiveKinds)), 0o600); err != nil {
+			return fmt.Errorf("pgcopy: write the filtered table of contents: %w", err)
+		}
 
-	restore := exec.CommandContext(ctx, restorePath,
-		append(restoreArgs(),
-			"--jobs="+strconv.Itoa(restoreJobs()),
-			"--use-list="+toc,
-			"--dbname="+target.Reveal(),
-			archive)...)
-	restore.Env = []string{"PGCONNECT_TIMEOUT=30"}
-	var restoreErr strings.Builder
-	restore.Stderr = &restoreErr
-	if err := restore.Run(); err != nil {
-		return transcriptError(ctx, source, "pg_restore", scrub(restoreErr.String()))
-	}
-	return nil
+		restore := exec.CommandContext(ctx, restorePath,
+			append(restoreArgs(),
+				"--jobs="+strconv.Itoa(restoreJobs()),
+				"--use-list="+toc,
+				"--dbname="+target.Reveal(),
+				archive)...)
+		restore.Env = []string{"PGCONNECT_TIMEOUT=30"}
+		var restoreErr strings.Builder
+		restore.Stderr = &restoreErr
+		if err := restore.Run(); err != nil {
+			return transcriptError(ctx, source, "pg_restore", scrub(restoreErr.String()))
+		}
+		return nil
+	})
 }
 
 // tocEntry matches the identifying prefix of a table of contents line, which is

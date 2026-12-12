@@ -11,6 +11,7 @@ import (
 	envpkg "github.com/antifailure/antifailure/engine/internal/env"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/golden"
+	"github.com/antifailure/antifailure/engine/internal/phasetime"
 	"github.com/antifailure/antifailure/engine/internal/verify"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 )
@@ -59,6 +60,8 @@ type RefreshJSON struct {
 	Duration    string      `json:"duration"`
 	Verify      VerifyJSON  `json:"verification"`
 	Attestation interface{} `json:"attestation,omitempty"`
+	// Phases is where the time went, one entry per stage of the refresh.
+	Phases []phasetime.Timing `json:"phases,omitempty"`
 }
 
 func newGoldenCommand(env *Env) *cobra.Command {
@@ -101,6 +104,7 @@ func newGoldenRefreshCommand(env *Env) *cobra.Command {
 					Tables: res.Tables, Rows: res.Rows,
 					Duration: res.Duration.Round(time.Second).String(),
 					Verify:   verifyJSON(res.Report),
+					Phases:   res.Phases,
 				}
 				if err := env.Out.JSON(doc); err != nil {
 					return err
@@ -117,7 +121,11 @@ func newGoldenRefreshCommand(env *Env) *cobra.Command {
 					printVerifyRefusal(env, res.Report)
 					env.Out.Println("")
 					env.Out.Println(env.Out.Wrap(refusalAdvice(res.Report), 0))
+					renderPhases(env, res.Phases)
 					return silent(refreshErr)
+				}
+				if res != nil {
+					renderPhases(env, res.Phases)
 				}
 				return refreshErr
 			}
@@ -129,6 +137,7 @@ func newGoldenRefreshCommand(env *Env) *cobra.Command {
 			env.Out.Printf("  Verified %d columns across %d tables, %d rows sampled.\n",
 				res.Report.Columns, res.Report.Tables, res.Report.RowsSampled)
 			printVerifyCoverage(env, res.Report)
+			renderPhases(env, res.Phases)
 			env.Out.Hint("Bring an environment up from it with", "af up")
 			return nil
 		},
