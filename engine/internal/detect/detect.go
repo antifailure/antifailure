@@ -100,6 +100,10 @@ const (
 	// test script, a type checker, go test. It is merged by Merge into the
 	// draft's checks, or left out with the reason stated.
 	KindCheck Kind = "check"
+	// KindWebhookRoute is the path a provider posts its webhooks to, read from
+	// the source that verifies the signature. It replaces the catalog's
+	// convention, which is a guess at where the application serves it.
+	KindWebhookRoute Kind = "webhook_route"
 )
 
 // Finding is one observation about the repository.
@@ -349,6 +353,8 @@ type Result struct {
 	// detection found is here, so the summary can name the ones the draft
 	// does not carry.
 	Checks []ProposedCheck
+	// Env says what the draft did with each variable the code reads, and why.
+	Env []EnvDecision
 	// UnassignedImages names Dockerfiles whose runtime was not established by
 	// a command, port, framework or Compose declaration. Their base image may
 	// inherit a process, so omission must be visible rather than called unused.
@@ -405,6 +411,8 @@ func DefaultAnalyzers() []Analyzer {
 		&MigrationAnalyzer{},
 		&EnvAnalyzer{},
 		&ThirdPartyAnalyzer{},
+		&WebhookRouteAnalyzer{},
+		&FetchHostsAnalyzer{},
 		&AuthAnalyzer{},
 		&SignInAnalyzer{},
 		&EmailCodeAnalyzer{},
@@ -484,6 +492,7 @@ func Run(ctx context.Context, fsys fs.FS, root string, opts Options) (*Result, e
 	res.Draft, res.Questions, proposals = Merge(res.Findings, root)
 	res.Datastores, res.Emulators = proposals.Datastores, proposals.Emulators
 	res.Checks = proposals.Checks
+	res.Env = proposals.Env
 	assigned := map[string]bool{}
 	for _, svc := range res.Draft.Services {
 		if svc.Build != nil {

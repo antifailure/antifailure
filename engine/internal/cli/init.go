@@ -86,6 +86,19 @@ type initOptions struct {
 	nonInteractive bool
 	force          bool
 	answers        map[string]string
+	// quiet suppresses the summary; af setup calls the draft for its facts and
+	// prints its own screen.
+	quiet bool
+	// outcome, when set, receives what the draft found and decided.
+	outcome *initOutcome
+}
+
+// initOutcome is what a draft found and decided, for a caller that prints its
+// own summary.
+type initOutcome struct {
+	Report  InitReport
+	Res     *detect.Result
+	Assumed map[string]string
 }
 
 func parseAnswers(raw []string) map[string]string {
@@ -117,6 +130,9 @@ type InitReport struct {
 	// Emulators are the cloud emulators the repository runs in its own
 	// compose file, and the rules each one produced.
 	Emulators []detect.DetectedEmulator `json:"emulators,omitempty"`
+	// Env says what the env block of the first web service was drafted from,
+	// one decision per variable the code reads, and why each was set or left unset.
+	Env []detect.EnvDecision `json:"env,omitempty"`
 	// CloudGaps are the cloud services this application uses that the catalog
 	// has no host for. Each one is a request that will be refused in an
 	// environment with "no rule matches" rather than by name, and naming it
@@ -371,6 +387,7 @@ func runInit(ctx context.Context, env *Env, opts initOptions) error {
 		Datastores:       initDatastores(res.Datastores),
 		Emulators:        res.Emulators,
 		Checks:           res.Checks,
+		Env:              res.Env,
 		CloudGaps:        cloudGaps(res.Findings),
 		Assumed:          assumed, Findings: len(res.Findings), Partial: res.Partial,
 		Written: []string{manifestPath}, Workflow: "none", NoTerminal: noTerminal,
@@ -414,6 +431,12 @@ func runInit(ctx context.Context, env *Env, opts initOptions) error {
 		report.MaskingRules, extra = initMaskingRules(ctx, env, res.Draft, extra)
 	}
 
+	if opts.outcome != nil {
+		*opts.outcome = initOutcome{Report: report, Res: res, Assumed: assumed}
+	}
+	if opts.quiet {
+		return nil
+	}
 	if env.Out.Format == FormatJSON {
 		return env.Out.JSON(report)
 	}
@@ -468,6 +491,7 @@ func initMaskingRules(
 	// Render undecided columns in the text output (not JSON).
 	if env.Out.Format != FormatJSON {
 		renderUndecided(env, written)
+		renderAutomatic(env, written)
 	}
 	return fmt.Sprintf("written from %d tables", written.Tables), append(extra, initExtra{StyleDim,
 		fmt.Sprintf("Masking rules written to %s from %d tables, %d columns.",
@@ -887,6 +911,8 @@ func renderInitSummary(env *Env, res *detect.Result, assumed map[string]string, 
 			env.Out.Note(StyleDim, scopeNote(sc))
 		}
 	}
+
+	renderEnvDecisions(env, res.Env)
 
 	if len(res.Datastores) > 0 {
 		env.Out.Section("Datastores")

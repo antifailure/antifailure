@@ -409,7 +409,7 @@ func renderAutomatic(env *Env, written *maskingWritten) {
 		env.Out.Printf("    %s\n", env.Out.Wrap(a.Why, 4))
 	}
 	if more := len(written.Automatic) - len(shown); more > 0 {
-		env.Out.Printf("  and %d more, af mask init --json lists them all\n", more)
+		env.Out.Printf("  and %d more; af mask plan shows each one\n", more)
 	}
 	env.Out.Println("")
 	env.Out.Printf("  %s\n", env.Out.Wrap(

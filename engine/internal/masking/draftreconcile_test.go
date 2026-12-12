@@ -89,7 +89,6 @@ func TestDraftRefusals_ReportsTheReferencedHashAndKeepsItsRule(t *testing.T) {
 // common case: no refusals, and the first pass is not touched at all.
 func TestDraftRefusals_NothingRefusedReturnsEmptyAndLeavesFirstAlone(t *testing.T) {
 	tables := reconcileHashTables()
-	first := reconcileFirstPass(t, tables)
 	// Give the child table a user rule that the plan accepts, so no column
 	// in the draft is refused.
 	rs, err := masking.NewRuleSet([]masking.Rule{{
@@ -97,7 +96,7 @@ func TestDraftRefusals_NothingRefusedReturnsEmptyAndLeavesFirstAlone(t *testing.
 		Why: "The hash is a key that carries no personal data.",
 	}})
 	require.NoError(t, err)
-	first = rs.Assign(tables)
+	first := rs.Assign(tables)
 	before := reflect.ValueOf(first).Interface()
 	snapshot := append([]masking.Assignment(nil), first...)
 

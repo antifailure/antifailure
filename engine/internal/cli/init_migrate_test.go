@@ -48,7 +48,7 @@ func TestInit_ASupabaseAppOnAGeneratedImageGetsNoMigrateCommand(t *testing.T) {
 		"package.json":                       sprintfSupabase(""),
 		"supabase/config.toml":               "[api]\nport = 54321\n",
 		"supabase/migrations/20260101_a.sql": "create table a (id int);\n",
-	}, "migration.supabase.service=shop")
+	})
 	require.NotRegexp(t, `(?m)^\s+migrate:`, body)
 	flat := strings.ReplaceAll(body, "\n# ", " ")
 	require.Contains(t, flat, "No migrate command was written for")

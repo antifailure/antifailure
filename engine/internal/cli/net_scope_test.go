@@ -206,7 +206,7 @@ func TestInit_ASupabaseDatabaseGetsNoWildcardAndItsProjectReference(t *testing.T
 	// The answer is to a question this repository's shape always raised and
 	// that has nothing to do with the network: which service runs the
 	// migrations.
-	got := runCLI(t, dir, nil, "init", "--non-interactive", "--answer", "migration.supabase.service=shop")
+	got := runCLI(t, dir, nil, "init", "--non-interactive")
 	require.Zero(t, got.code, got.stderr)
 	body, err := os.ReadFile(filepath.Join(dir, "antifailure.yaml"))
 	require.NoError(t, err)
@@ -244,7 +244,7 @@ func TestInit_ASupabaseDatabaseWithNoOtherServiceStillSaysWhyThereIsNoRule(t *te
 		"supabase/config.toml":      "project_id = \"" + cliProdRef + "\"\n",
 		"supabase/migrations/1.sql": "create table t (id int);\n",
 	})
-	got := runCLI(t, dir, nil, "init", "--non-interactive", "--answer", "migration.supabase.service=shop")
+	got := runCLI(t, dir, nil, "init", "--non-interactive")
 	require.Zero(t, got.code, got.stderr)
 	body, err := os.ReadFile(filepath.Join(dir, "antifailure.yaml"))
 	require.NoError(t, err)

@@ -120,6 +120,8 @@ var commandExamples = map[string]string{
 		"af golden pull\n" +
 		"af golden pull gv_20260830044013_74234e98",
 	"af golden refresh": "af golden refresh",
+	"af setup":          "af setup\naf setup --yes --answers answers.yaml",
+	"af mask decide":    "af mask decide public.maker_accounts.id preserve --why 'an operator account id, names no customer'",
 	"af golden verify":  "af golden verify gv_20260830044013_74234e98",
 	"af inbox":          "af inbox list",
 	"af inbox get":      "af inbox get 1",

@@ -538,6 +538,7 @@ recoverable by replay.`),
 	root.AddCommand(
 		newStartCommand(env),
 		newInitCommand(env),
+		newSetupCommand(env),
 		newGitHubCommand(env),
 		newUpCommand(env),
 		newDownCommand(env),

@@ -1,0 +1,262 @@
+package secrets
+
+// The values af makes up for an application, kept where the chain can find them.
+//
+// Some secrets are random and only the application ever checks them: a session
+// cookie key, a token a worker and its API share. af setup can make one, but
+// the value has to land somewhere the application's own .env reading finds it,
+// and the encrypted store needs a passphrase a first run does not have yet.
+// This file is that place. It sits in the chain after the project's .env and
+// before the encrypted store, so a value a person typed in .env still wins.
+//
+// Write once. A generated value is never replaced silently, because whatever
+// was encrypted or signed with it depends on it staying the same. Removing a
+// line by hand is the only way to make a new one.
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/antifailure/antifailure/engine/internal/privatefs"
+)
+
+// generatedEnvFile is the base name. The chain labels its source with it, so
+// af explain says generated.env where a value came from.
+const generatedEnvFile = "generated.env"
+
+// generatedLockWait is how long a writer waits for another af process to
+// finish. A lock file left by a crash blocks writers until this passes, and
+// the error names the file to remove.
+const generatedLockWait = 10 * time.Second
+
+var generatedNamePattern = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
+
+// GeneratedEnvPath is the file under a repository's state directory.
+func GeneratedEnvPath(root string) string {
+	return filepath.Join(root, ".antifailure", generatedEnvFile)
+}
+
+// RandomSecret returns 32 random bytes as 64 hex characters.
+//
+// Hex rather than base64 because the characters are safe in every dotenv
+// reader and in a URL, and 256 bits is more than any application checks.
+func RandomSecret() (string, error) {
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return "", fmt.Errorf("reading random bytes: %w", err)
+	}
+	return hex.EncodeToString(buf), nil
+}
+
+// WriteGenerated appends NAME=value to the generated file.
+//
+// Every error names the variable and never the value. A value that would not
+// read back unchanged from the dotenv format is refused, because a value that
+// is silently altered on the way in is a secret the application cannot check.
+//
+// The lock is a lock file created exclusively beside the generated file, not
+// flock. Creating a file that already exists fails on every platform af runs
+// on, so one writer at a time is guaranteed without a platform specific call.
+// Without the lock, two writers reading the file before either renames would
+// each write back only their own line and one name would be lost.
+func WriteGenerated(root, name, value string) error {
+	if !generatedNamePattern.MatchString(name) {
+		return fmt.Errorf("%q is not a variable name: use capitals, digits and underscores, starting with a letter", name)
+	}
+	if err := checkGeneratedValue(name, value); err != nil {
+		return err
+	}
+	path := GeneratedEnvPath(root)
+	if err := privatefs.MkdirAll(filepath.Dir(path)); err != nil {
+		return err
+	}
+	// Before any value is written: a repository that never ran af init has no
+	// .gitignore entry for .antifailure, and git add -A would commit the secrets.
+	if err := ensureDirIgnored(filepath.Dir(path)); err != nil {
+		return err
+	}
+	unlock, err := lockGenerated(path)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	existing, err := readGeneratedFile(path)
+	if err != nil {
+		return err
+	}
+	for _, have := range generatedNamesIn(existing) {
+		if have == name {
+			return fmt.Errorf("%s is already in %s; a generated value is never replaced, so remove that line by hand if a new one is really meant", name, generatedEnvFile)
+		}
+	}
+	body := append([]byte{}, existing...)
+	if len(body) > 0 && body[len(body)-1] != '\n' {
+		body = append(body, '\n')
+	}
+	body = append(body, []byte(name+"="+value+"\n")...)
+	return writeGeneratedFile(path, body)
+}
+
+// GeneratedNames returns the sorted variable names in the file. Values are
+// never returned. A missing file is nil with no error: nothing has been
+// generated yet, which is an ordinary state.
+func GeneratedNames(root string) ([]string, error) {
+	body, err := readGeneratedFile(GeneratedEnvPath(root))
+	if err != nil {
+		return nil, err
+	}
+	// A hand edit can repeat a name; the caller asked for names, so each once.
+	seen := map[string]bool{}
+	var names []string
+	for _, name := range generatedNamesIn(body) {
+		if !seen[name] {
+			seen[name] = true
+			names = append(names, name)
+		}
+	}
+	if len(names) == 0 {
+		return nil, nil
+	}
+	sort.Strings(names)
+	return names, nil
+}
+
+// checkGeneratedValue refuses a value the dotenv reader would not return as it
+// was given. The reader's own error text can quote part of the line it failed
+// on, which is the value, so this returns its own sentence and drops that text.
+func checkGeneratedValue(name, value string) error {
+	bad := fmt.Errorf("the value for %s cannot be stored in %s unchanged; use one line with no leading or trailing space, no quotes around the whole value and no \" #\" in it", name, generatedEnvFile)
+	if value == "" {
+		return bad
+	}
+	got, err := ParseDotEnv(strings.NewReader(name + "=" + value + "\n"))
+	if err != nil || len(got) != 1 || got[name] != value {
+		return bad
+	}
+	return nil
+}
+
+// lockGenerated takes the exclusive lock file and returns the release.
+func lockGenerated(path string) (func(), error) {
+	lock := path + ".lock"
+	deadline := time.Now().Add(generatedLockWait)
+	for {
+		f, err := privatefs.CreateExclusive(lock)
+		if err == nil {
+			if err := f.Close(); err != nil {
+				_ = os.Remove(lock)
+				return nil, err
+			}
+			return func() { _ = os.Remove(lock) }, nil
+		}
+		if !errors.Is(err, fs.ErrExist) {
+			return nil, err
+		}
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("%s is locked by another af process; if none is running, remove %s", generatedEnvFile, lock)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// readGeneratedFile returns the bytes, or nil when the file does not exist.
+func readGeneratedFile(path string) ([]byte, error) {
+	body, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	return body, err
+}
+
+// writeGeneratedFile writes a temporary file beside the target, syncs it, and
+// renames it over the target. A crash leaves the old file or the new one, never
+// a half written one, and the temporary file is private from the moment it is
+// created.
+func writeGeneratedFile(path string, body []byte) error {
+	tmp := path + ".tmp"
+	// The lock is held, so a temporary file here is one a crash left behind.
+	if err := os.Remove(tmp); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	f, err := privatefs.CreateExclusive(tmp)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(body); err != nil {
+		return discardTemp(f, tmp, err)
+	}
+	if err := f.Sync(); err != nil {
+		return discardTemp(f, tmp, err)
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+func discardTemp(f *os.File, tmp string, cause error) error {
+	_ = f.Close()
+	_ = os.Remove(tmp)
+	return cause
+}
+
+// generatedNamesIn reads the names from a dotenv body without reading any
+// value. It mirrors the dotenv rules for lines: comments, blank lines and an
+// export prefix are skipped, and a line that is not a name is ignored.
+func generatedNamesIn(body []byte) []string {
+	var out []string
+	for _, line := range strings.Split(string(body), "\n") {
+		text := strings.TrimSpace(line)
+		if text == "" || strings.HasPrefix(text, "#") {
+			continue
+		}
+		text = strings.TrimPrefix(text, "export ")
+		eq := strings.IndexByte(text, '=')
+		if eq <= 0 {
+			continue
+		}
+		if name := strings.TrimSpace(text[:eq]); validName(name) {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// ensureDirIgnored makes sure the directory ignores itself with a .gitignore
+// holding a line that is just "*", the same file the state directory writes.
+// Unlike the state package's best effort helper it fails: a generated secret
+// must never be written where git could pick it up.
+func ensureDirIgnored(dir string) error {
+	path := filepath.Join(dir, ".gitignore")
+	body, err := os.ReadFile(path) //nolint:gosec // af's own directory
+	switch {
+	case err == nil:
+		for _, line := range strings.Split(string(body), "\n") {
+			if strings.TrimSpace(line) == "*" {
+				return nil
+			}
+		}
+		return fmt.Errorf("%s does not ignore everything in its directory, so a generated secret would not be safe from git; add a line with just * to it", path)
+	case !os.IsNotExist(err):
+		return fmt.Errorf("reading %s: %w", path, err)
+	}
+	if err := os.WriteFile(path, []byte("# Antifailure local state. Never committed.\n*\n"), 0o600); err != nil { //nolint:gosec // af's own directory
+		return fmt.Errorf("the generated secrets cannot be written until %s exists: %w", path, err)
+	}
+	return nil
+}

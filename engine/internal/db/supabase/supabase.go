@@ -19,6 +19,7 @@ import (
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/policy"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
+	"github.com/antifailure/antifailure/engine/internal/supabasenames"
 	"github.com/antifailure/antifailure/engine/pkg/airgap"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
@@ -837,61 +838,18 @@ func (p *Provider) Health(ctx context.Context, b provider.Branch) (provider.Heal
 	return provider.Health{Reachable: true, Latency: p.clock.Now().Sub(start)}, nil
 }
 
-// The variables a Supabase application reads, by what each one holds.
-//
-// Every framework has its own prefix for a variable the browser may see, and
-// Supabase has renamed its keys once, so one value goes by many names. The
-// lists are the names Supabase's own quickstarts and templates use. A name
-// missing from them is a name an environment keeps production's value under,
-// so a new convention belongs here the day it appears.
+// The variables a Supabase application reads, by what each one holds. The
+// lists live in supabasenames so that detection can read the same ones without
+// importing this package; these names are the local spellings of them.
 var (
-	urlVars = []string{
-		"SUPABASE_URL",
-		"NEXT_PUBLIC_SUPABASE_URL",
-		"VITE_SUPABASE_URL",
-		"PUBLIC_SUPABASE_URL",
-		"EXPO_PUBLIC_SUPABASE_URL",
-	}
-	// anonVars are named for the legacy key and publishableVars for the newer
-	// one. Both hold the key a browser may carry, and either kind of key works
-	// under either name, so each list takes its own kind first and the other
-	// when the project has only that.
-	anonVars = []string{
-		"SUPABASE_ANON_KEY",
-		"NEXT_PUBLIC_SUPABASE_ANON_KEY",
-		"VITE_SUPABASE_ANON_KEY",
-		"PUBLIC_SUPABASE_ANON_KEY",
-		"EXPO_PUBLIC_SUPABASE_ANON_KEY",
-	}
-	publishableVars = []string{
-		"SUPABASE_PUBLISHABLE_KEY",
-		"NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY",
-		"NEXT_PUBLIC_SUPABASE_PUBLISHABLE_DEFAULT_KEY",
-	}
-	// The same split for the key that bypasses row level security.
-	serviceRoleVars = []string{
-		"SUPABASE_SERVICE_ROLE_KEY",
-		"SUPABASE_SERVICE_KEY",
-	}
-	secretVars = []string{
-		"SUPABASE_SECRET_KEY",
-	}
-	// The names the Supabase and Vercel integrations, Prisma and the Supabase
-	// CLI give a connection string. An application that reads one of these
-	// instead of the variable the manifest names would otherwise connect with
-	// production's, through a pooler host production and every branch share,
-	// where no host rule can tell the two apart.
-	pooledURLVars = []string{"POSTGRES_URL", "POSTGRES_PRISMA_URL"}
-	directURLVars = []string{"POSTGRES_URL_NON_POOLING", "SUPABASE_DB_URL", "DIRECT_URL"}
-	// Names with no value an environment can be given. The parts of a
-	// connection string are no use without the port a contained service
-	// connects on, which has no conventional name, and a branch project's JWT
-	// secret is not something the Management API hands out. Each is removed,
-	// because what it holds is production's.
-	removedVars = []string{
-		"POSTGRES_HOST", "POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DATABASE",
-		"SUPABASE_JWT_SECRET",
-	}
+	urlVars         = supabasenames.URL
+	anonVars        = supabasenames.Anon
+	publishableVars = supabasenames.Publishable
+	serviceRoleVars = supabasenames.ServiceRole
+	secretVars      = supabasenames.Secret
+	pooledURLVars   = supabasenames.PooledURL
+	directURLVars   = supabasenames.DirectURL
+	removedVars     = supabasenames.Removed
 )
 
 // ServiceEnv says what an application needs to reach this branch's own

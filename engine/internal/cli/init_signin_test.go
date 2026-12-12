@@ -8,27 +8,23 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestInit_AFDET004ErrorIncludesOptions tests that the AFDET004 error for a
-// question with options contains the option names.
+// TestInit_AFDET004ErrorIncludesOptions tests that the AF-DET-004 error for a
+// question with options names the options. A Supabase CLI migration no longer
+// asks, so this uses a Prisma migration with two services that could each run
+// it, which is still a question.
 func TestInit_AFDET004ErrorIncludesOptions(t *testing.T) {
 	t.Parallel()
-	// Create a repo that triggers a question with options (migration.supabase.service)
 	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "package.json"), []byte(
-		`{"name":"shop","scripts":{"start":"next start"},"dependencies":{"next":"15.1.0","@supabase/supabase-js":"2.45.0"}}`), 0o600))
-	require.NoError(t, os.MkdirAll(filepath.Join(dir, "supabase"), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "supabase", "config.toml"), []byte("[api]\nport = 54321\n"), 0o600))
-	require.NoError(t, os.MkdirAll(filepath.Join(dir, "supabase", "migrations"), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "supabase", "migrations", "20260101_a.sql"), []byte("create table a (id int);\n"), 0o600))
-	// No Dockerfile with supabase CLI, so migration.supabase.service question arises
-	// Run with --non-interactive and no answer for the question
+	writeTree(t, dir, map[string]string{
+		"package.json":         `{"name":"root","scripts":{"migrate":"prisma migrate deploy"}}`,
+		"prisma/schema.prisma": "datasource db {\n  provider = \"postgresql\"\n}\n",
+		"apps/a/package.json":  `{"name":"a","dependencies":{"next":"16"}}`,
+		"apps/b/package.json":  `{"name":"b","dependencies":{"next":"16"}}`,
+	})
 	got := runCLI(t, dir, nil, "init", "--non-interactive")
-	// The error should contain the options
 	require.NotZero(t, got.code)
 	require.Contains(t, got.stderr, "AF-DET-004")
-	require.Contains(t, got.stderr, "migration.supabase.service")
-	require.Contains(t, got.stderr, "one of:")
-	require.Contains(t, got.stderr, "manual:configure")
+	require.Contains(t, got.stderr, "one of: a, b, manual:configure")
 }
 
 // TestInit_SessionPersonasAssumedByConstruction tests the assumedByConstruction
@@ -48,7 +44,7 @@ func TestInit_SessionPersonasAssumedByConstruction(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte(
 		"FROM node:20\nRUN npm install -g supabase\nWORKDIR /app\nCOPY . .\nEXPOSE 3000\nCMD [\"npm\", \"start\"]\n"), 0o600))
 
-	got := runCLI(t, dir, nil, "init", "--non-interactive", "--answer", "migration.supabase.service=shop")
+	got := runCLI(t, dir, nil, "init", "--non-interactive")
 	require.Zero(t, got.code, got.stderr)
 
 	body, err := os.ReadFile(filepath.Join(dir, "antifailure.yaml"))
@@ -174,7 +170,7 @@ func TestInit_SessionPersonasWithSupabaseJSOnly(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte(
 		"FROM node:20\nRUN npm install -g supabase\nWORKDIR /app\nCOPY . .\nEXPOSE 3000\nCMD [\"npm\", \"start\"]\n"), 0o600))
 
-	got := runCLI(t, dir, nil, "init", "--non-interactive", "--answer", "migration.supabase.service=shop")
+	got := runCLI(t, dir, nil, "init", "--non-interactive")
 	require.Zero(t, got.code, got.stderr)
 
 	body, err := os.ReadFile(filepath.Join(dir, "antifailure.yaml"))

@@ -54,6 +54,10 @@ var envRefPatterns = []*regexp.Regexp{
 	// PHP and shell, which appear in Dockerfiles and entrypoints
 	regexp.MustCompile(`getenv\(\s*["']([A-Z][A-Z0-9_]{2,})["']\s*\)`),
 	regexp.MustCompile(`\$\{([A-Z][A-Z0-9_]{2,})(?::-[^}]*)?\}`),
+	// Application helpers that wrap the read, such as serverEnv("X"), requireEnv("X")
+	// or getEnv("X"). The helper's name is any identifier containing "env", so one
+	// pattern covers the common spellings without listing each helper.
+	regexp.MustCompile(`\b[A-Za-z_]*[Ee]nv[A-Za-z_]*\(\s*["']([A-Z][A-Z0-9_]{2,})["']`),
 }
 
 // sourceExtensions are the files worth scanning for variable references.
@@ -115,7 +119,10 @@ func (a *EnvAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error) {
 		if scanned >= maxSourceFiles {
 			break
 		}
-		if !hasAnySuffix(p, sourceExtensions) || isExamplePath(p) {
+		// A read in a script, a worker or a test is not a fact about the web
+		// application's environment. Declarations in the example files are kept
+		// whatever directory they sit in, because the author wrote them down.
+		if !hasAnySuffix(p, sourceExtensions) || isExamplePath(p) || !isAppSourcePath(p) {
 			continue
 		}
 		body, ok := r.ReadString(p)

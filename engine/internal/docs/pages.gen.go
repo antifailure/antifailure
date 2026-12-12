@@ -3751,6 +3751,14 @@ under "Needs your decision" with no rule, and ` + "`" + `af mask plan` + "`" + `
 write one. A nullable column whose checks do not mention NULL falls back to
 nullify.
 
+When a CHECK on a column is a pattern, such as ` + "`" + `accent ~ '^#[0-9a-fA-F]{6}$'` + "`" + `, or
+allows exactly one constant, such as ` + "`" + `source = 'azure'` + "`" + `, the plan tries a generated
+value that matches it, written as ` + "`" + `matches:<pattern>` + "`" + ` in the rules file. The
+database confirms that every generated value passes the check before the rule is
+used. A pattern with too few possible values is not offered on a unique column,
+because two rows could come out the same. A CHECK that ties the column to another
+column still needs a rule from you.
+
 On a Supabase project, Supabase's own migration ledgers are left alone, named one
 by one: ` + "`" + `auth.schema_migrations` + "`" + `, ` + "`" + `storage.migrations` + "`" + `, ` + "`" + `realtime.schema_migrations` + "`" + `,
 ` + "`" + `supabase_migrations.schema_migrations` + "`" + `, ` + "`" + `supabase_migrations.seed_files` + "`" + ` and
@@ -22549,6 +22557,7 @@ Subcommands:
 
 - [` + "`" + `af mask apply` + "`" + `](#af-mask-apply) Rewrite this environment's data according to the plan.
 - [` + "`" + `af mask crossstore` + "`" + `](#af-mask-crossstore) Check that one person masks to the same person in every store.
+- [` + "`" + `af mask decide` + "`" + `](#af-mask-decide) Record one masking decision as a rule in the masking file.
 - [` + "`" + `af mask init` + "`" + `](#af-mask-init) Read the schema and write masking.yaml with a rule for every column.
 - [` + "`" + `af mask plan` + "`" + `](#af-mask-plan) Show what masking would do, column by column.
 - [` + "`" + `af mask preview` + "`" + `](#af-mask-preview) Show what a few rows would look like after masking.
@@ -22618,6 +22627,33 @@ af mask crossstore --branch main
 | Flag | Default | What it does |
 | --- | --- | --- |
 | ` + "`" + `--branch` + "`" + ` | - | Branch context to use, defaulting to the checked out one. |
+
+### ` + "`" + `af mask decide` + "`" + `
+
+Record one masking decision as a rule in the masking file.
+
+Answers one column by writing its rule into the masking file. The rule replaces
+the existing rule for the same table and column, in the same place, or is added
+at the end. Every other rule is left as it was.
+
+The column is schema.table.column, the way the plan prints it. The reason is
+required, because the file is read by the next person who has to decide the
+same thing.
+
+` + "`" + "`" + "`" + `
+af mask decide <table.column> <transform> [flags]
+` + "`" + "`" + "`" + `
+
+` + "`" + "`" + "`" + `
+af mask decide public.maker_accounts.id preserve --why 'an operator account id, names no customer'
+` + "`" + "`" + "`" + `
+
+| Flag | Default | What it does |
+| --- | --- | --- |
+| ` + "`" + `--branch` + "`" + ` | - | Branch whose masking file to write, defaulting to the checked out one. |
+| ` + "`" + `--link` + "`" + ` | - | Make this column mask identically to every other column with the same link. |
+| ` + "`" + `--satisfies-checks` + "`" + ` | ` + "`" + `false` + "`" + ` | Confirm this transform's output passes every CHECK constraint on the column. |
+| ` + "`" + `--why` + "`" + ` | - | Why this transform, kept in the file for the next person (required). |
 
 ### ` + "`" + `af mask init` + "`" + `
 
@@ -23462,6 +23498,51 @@ af secret set STRIPE_SECRET_KEY --stdin
 | Flag | Default | What it does |
 | --- | --- | --- |
 | ` + "`" + `--stdin` + "`" + ` | ` + "`" + `false` + "`" + ` | Read the value from stdin rather than prompting. |
+
+### ` + "`" + `af setup` + "`" + `
+
+Take this repository to a passing af test, in one guided run.
+
+Setup runs the first run in order: checks this machine, installs the agent
+runner, drafts antifailure.yaml, asks about the database source, makes the
+values the application needs, decides the masking rules, copies and masks the
+golden, brings the environment up and runs the workflows.
+
+Each step looks at the machine before it acts and says "already done" when it
+is, so the command can be run again after any interruption and continues where
+it stopped. Values made for you are random and are never printed. Values only
+you can give, such as a provider key, are asked for with a hidden prompt when
+there is a terminal and stop the run with the name of the variable when there
+is not.
+
+--yes accepts the default of every question that has one. A question with no
+default, or a masking decision, stops the run and prints the --answer line that
+settles it. --answers FILE and --answer key=value give those answers for agents
+and CI; a flag wins over the file. A key that holds a secret is refused, because
+secrets come from the environment or a hidden prompt and never from a file.
+
+Exit codes: 0 when every step is done and no workflow failed; 3 when a step
+needs something only you can give (the summary lists exactly what); 8 when a
+workflow failed. The summary always prints, including after a stop.
+
+` + "`" + "`" + "`" + `
+af setup [flags]
+` + "`" + "`" + "`" + `
+
+` + "`" + "`" + "`" + `
+af setup
+af setup --yes --answers answers.yaml
+` + "`" + "`" + "`" + `
+
+| Flag | Default | What it does |
+| --- | --- | --- |
+| ` + "`" + `--answer` + "`" + ` | - | Answer one question as key=value. Repeatable; wins over --answers. |
+| ` + "`" + `--answers` + "`" + ` | - | Read answers from a YAML or JSON file of key to value. |
+| ` + "`" + `--branch` + "`" + ` | - | Branch to set up, defaulting to the checked out one. |
+| ` + "`" + `--down` + "`" + ` | ` + "`" + `false` + "`" + ` | Tear the environment down at the end (default: leave it up and say how to stop it). |
+| ` + "`" + `--plan` + "`" + ` | ` + "`" + `false` + "`" + ` | Print the steps and what was observed; run nothing and write nothing. |
+| ` + "`" + `--skip-test` + "`" + ` | ` + "`" + `false` + "`" + ` | Stop once the environment is up, without running the workflows. |
+| ` + "`" + `--yes` + "`" + ` | ` + "`" + `false` + "`" + ` | Accept the default of every question that has one; a question with no default stops the run. |
 
 ### ` + "`" + `af start` + "`" + `
 

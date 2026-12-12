@@ -72,7 +72,23 @@ func Merge(findings []Finding, root string) (*schema.Manifest, []Question, Propo
 		return m.Services[i].Name < m.Services[j].Name
 	})
 	sort.SliceStable(questions, func(i, j int) bool { return questions[i].ID < questions[j].ID })
+	// The env block belongs to the first web service, and only once personas and
+	// egress are settled: the admin address and the sandbox credentials come from
+	// them. A manifest with no web service has no service to hold the block.
+	if i := firstWebService(m.Services); i >= 0 {
+		m.Services[i].Env, proposals.Env = draftEnv(findings, m)
+	}
 	return m, questions, proposals
+}
+
+// firstWebService returns the index of the first web service, or -1.
+func firstWebService(services []schema.Service) int {
+	for i, s := range services {
+		if s.Kind == schema.ServiceWeb {
+			return i
+		}
+	}
+	return -1
 }
 
 // Proposals are the things detection found and could not simply write into the
@@ -93,6 +109,9 @@ type Proposals struct {
 	Emulators []DetectedEmulator
 	// Checks are every check detection found, and whether the draft carries it.
 	Checks []ProposedCheck
+	// Env says what the draft did with each variable the code reads, and why.
+	// The entries themselves are written into the first web service.
+	Env []EnvDecision
 }
 
 // hasPostgresFinding reports whether anything in the repository said Postgres.
@@ -786,11 +805,24 @@ func reassignRepoWideMigration(byName map[string]*candidate, order []string, que
 		if orphan.migrate == "" || len(orphan.declaredBy) != 0 {
 			continue
 		}
+		// The Supabase CLI is never run inside a service image: the provider
+		// replays the SQL from the host. The command still has to sit on a
+		// service so that dropUnrunnableMigrations can say so in its note, and
+		// the first web service is where the note belongs. No question is asked.
+		if isSupabaseCLICommand(orphan.migrate) {
+			if web := firstWebWithoutMigrate(byName, order); web != nil {
+				web.migrate = orphan.migrate
+			}
+			orphan.migrate = ""
+			continue
+		}
 		var owners []*candidate
 		var options []string
 		for _, other := range order {
 			c := byName[other]
-			if len(c.declaredBy) == 0 || c.migrate != "" {
+			// A cron only calls a route on the web service, so it cannot run
+			// a migration and must not be offered as the owner of one.
+			if len(c.declaredBy) == 0 || c.migrate != "" || c.kind == schema.ServiceCron {
 				continue
 			}
 			options = append(options, c.name)
@@ -810,6 +842,24 @@ func reassignRepoWideMigration(byName map[string]*candidate, order []string, que
 		}
 		orphan.migrate = ""
 	}
+}
+
+// isSupabaseCLICommand reports whether a migration command runs the Supabase
+// CLI, which is the only tool the Supabase provider replaces with a replay.
+func isSupabaseCLICommand(command string) bool {
+	return strings.HasPrefix(strings.TrimSpace(command), "supabase ")
+}
+
+// firstWebWithoutMigrate returns the first web service in order that has no
+// migration of its own, or nil when there is none.
+func firstWebWithoutMigrate(byName map[string]*candidate, order []string) *candidate {
+	for _, name := range order {
+		c := byName[name]
+		if len(c.declaredBy) > 0 && c.kind == schema.ServiceWeb && c.migrate == "" {
+			return c
+		}
+	}
+	return nil
 }
 
 func sortedValues(m map[int]string) []string {
@@ -944,6 +994,7 @@ func mergeEgress(
 	// register three forwarders for one provider and deliver every event
 	// three times.
 	webhookClaimed := map[string]bool{}
+	routes := chosenWebhookRoutes(findings)
 
 	for _, f := range OfKind(findings, KindThirdParty) {
 		if seen[f.Subject] {
@@ -979,11 +1030,19 @@ func mergeEgress(
 				rule.Note = f.Extra["why"] + " Sandbox needs a credential variable, so this starts as mock."
 			}
 		}
-		if wp := f.Extra["webhook_path"]; wp != "" {
-			provider := f.Extra["provider"]
-			if !webhookClaimed[provider] {
-				webhookClaimed[provider] = true
-				rule.WebhookPath = wp
+		// A route read from the verifier beats the catalog's guess, and the
+		// rule says where it came from so the change is checkable.
+		provider := f.Extra["provider"]
+		wp := f.Extra["webhook_path"]
+		choice, detected := routes[provider]
+		if detected {
+			wp = choice.path
+		}
+		if wp != "" && !webhookClaimed[provider] {
+			webhookClaimed[provider] = true
+			rule.WebhookPath = wp
+			if detected {
+				rule.Note += choice.note()
 			}
 		}
 		e.Rules = append(e.Rules, rule)

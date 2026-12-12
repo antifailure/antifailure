@@ -124,3 +124,61 @@ func TestMigrationOwner_ManualChoiceRemainsInTheManifest(t *testing.T) {
 	}
 	require.Contains(t, string(body), "# Not configured: alembic upgrade head")
 }
+
+// A Supabase repository with Vercel crons used to refuse an unattended init
+// with AF-DET-004: the migration's owner was a question, and the two crons
+// sat at the same directory as the web service, so they were offered as
+// owners. The crons now drop out, the web service is the owner, and the run
+// needs no answer.
+func TestMigrationOwner_CronsDoNotBlockAnUnattendedInit(t *testing.T) {
+	dir := t.TempDir()
+	for name, content := range map[string]string{
+		"package.json":         `{"name":"shop","dependencies":{"next":"16"},"scripts":{"start":"next start","db:push":"supabase db push"}}`,
+		"supabase/config.toml": "project_id = \"abc\"\n",
+		"vercel.json": `{"crons":[{"path":"/api/cron/publish","schedule":"0 * * * *"},` +
+			`{"path":"/api/cron/metrics","schedule":"0 2 * * *"}]}`,
+	} {
+		filename := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(filename), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filename, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := runCLI(t, dir, nil, "init", "--non-interactive")
+	if got.code != 0 {
+		t.Fatal(got.stderr)
+	}
+	require.NotContains(t, got.stdout, "migration.supabase.service")
+	body, err := os.ReadFile(filepath.Join(dir, "antifailure.yaml"))
+	require.NoError(t, err)
+	require.NotContains(t, string(body), "migrate: supabase db push", "the migrate command is dropped, not run")
+	require.Contains(t, got.stdout+got.stderr, "No migrate command was written for shop", "the note says why")
+}
+
+// The Supabase rule above is for the Supabase CLI only. Any other migration
+// found outside a service directory, with two services that could each run it,
+// still has no owner and is still asked, and the crons are not offered.
+func TestMigrationOwner_NonSupabaseMigrationStillAsks(t *testing.T) {
+	dir := t.TempDir()
+	for name, content := range map[string]string{
+		"package.json":         `{"name":"root","scripts":{"migrate":"prisma migrate deploy"}}`,
+		"prisma/schema.prisma": "datasource db {\n  provider = \"postgresql\"\n}\n",
+		"apps/a/package.json":  `{"name":"a","dependencies":{"next":"16"}}`,
+		"apps/b/package.json":  `{"name":"b","dependencies":{"next":"16"}}`,
+		"vercel.json":          `{"crons":[{"path":"/api/cron/publish","schedule":"0 * * * *"}]}`,
+	} {
+		filename := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(filename), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filename, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := runCLI(t, dir, nil, "init", "--non-interactive")
+	require.NotZero(t, got.code)
+	require.Contains(t, got.stderr, "AF-DET-004")
+	require.NotContains(t, got.stderr, "publish", "the cron is not offered as an owner")
+}

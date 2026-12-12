@@ -65,7 +65,7 @@ func TestRenderAutomatic_ListsEightAndSaysHowManyMoreFollow(t *testing.T) {
 	text := buf.String()
 	require.Contains(t, text, "public.t.c07")
 	require.NotContains(t, text, "public.t.c08", "only the first eight are listed")
-	require.Contains(t, text, "and 3 more, af mask init --json lists them all")
+	require.Contains(t, text, "and 3 more; af mask plan shows each one")
 }
 
 func TestMaskingWritten_JSONCarriesTheAutomaticArray(t *testing.T) {
