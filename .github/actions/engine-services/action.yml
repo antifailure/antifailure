@@ -23,7 +23,6 @@ runs:
     # skip, and the job went green having examined almost nothing. A green
     # that examined nothing is worse than a red.
     - name: A pg_dump new enough to read that Postgres
-      timeout-minutes: 10
       shell: bash
       run: |
         set -euo pipefail

@@ -17,7 +17,6 @@ runs:
     # rather than skip when CI is set, so a missing zsh fails loudly here
     # instead of passing quietly.
     - name: The shell the installer tests drive
-      timeout-minutes: 10
       shell: bash
       run: tools/ci/apt-network.sh && sudo apt-get update && sudo apt-get install -y zsh
 
@@ -45,7 +44,6 @@ runs:
       working-directory: runner
 
     - name: Install the browser
-      timeout-minutes: 10
       shell: bash
       run: ../tools/ci/install-browser.sh
       working-directory: runner
