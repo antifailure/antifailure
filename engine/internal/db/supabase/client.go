@@ -1072,7 +1072,13 @@ func (c *Client) WaitMigrationsDone(ctx context.Context, id string) error {
 			found = true
 			seen = true
 			switch b.Status {
-			case "MIGRATIONS_PASSED", "MIGRATIONS_FAILED":
+			case "MIGRATIONS_PASSED":
+				return nil
+			case "MIGRATIONS_FAILED":
+				// Supabase's own word for a failed replay is alarming next to an
+				// ok verdict, so say once, here where the status is read, what it
+				// means. The wait returns right after, so the line prints once.
+				c.say("Supabase lists this branch as MIGRATIONS_FAILED. That is expected: it replays your project's migrations on a new branch and the replay fails, then Antifailure empties the branch and fills it from the golden. Nothing here needs fixing.")
 				return nil
 			case "FUNCTIONS_DEPLOYED", "FUNCTIONS_FAILED", "":
 				if b.Status == status {

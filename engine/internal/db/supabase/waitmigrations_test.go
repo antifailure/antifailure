@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -247,4 +248,56 @@ func TestWaitMigrationsDoneErrorsWhenTheBranchDisappears(t *testing.T) {
 	require.Error(t, err)
 	require.Equal(t, "supabase: branch br-1 disappeared while its migrations ran", err.Error())
 	require.Len(t, f.calls, 2)
+}
+
+// A failed replay is normal on a branch, and Supabase's status says so in
+// alarming words. When the wait ends on MIGRATIONS_FAILED the client says once
+// what it means, so the user is not left to read the word alone.
+func TestWaitMigrationsDoneExplainsMigrationsFailedOnce(t *testing.T) {
+	f := &migrationsAPI{replies: [][]Branch{
+		{migrationBranch("br-1", "RUNNING_MIGRATIONS")},
+		{migrationBranch("br-1", "MIGRATIONS_FAILED")},
+	}}
+	srv := f.serve()
+	defer srv.Close()
+	c := f.client(srv)
+	var lines []string
+	c.progress = func(line string) { lines = append(lines, line) }
+
+	require.NoError(t, c.WaitMigrationsDone(context.Background(), "br-1"))
+
+	var explained []string
+	for _, line := range lines {
+		if strings.Contains(line, "MIGRATIONS_FAILED") && strings.Contains(line, "expected") {
+			explained = append(explained, line)
+		}
+	}
+	require.Len(t, explained, 1, "exactly one explanation line: %q", lines)
+	// The exact sentence, so the line can never drift into naming the branch
+	// or the project. Checking for the bare ref "proj" would match "project's".
+	require.Equal(t, "Supabase lists this branch as MIGRATIONS_FAILED. That is expected: it replays your project's migrations on a new branch and the replay fails, then Antifailure empties the branch and fills it from the golden. Nothing here needs fixing.", explained[0])
+}
+
+func TestWaitMigrationsDoneDoesNotExplainMigrationsPassed(t *testing.T) {
+	f := &migrationsAPI{replies: [][]Branch{{migrationBranch("br-1", "MIGRATIONS_PASSED")}}}
+	srv := f.serve()
+	defer srv.Close()
+	c := f.client(srv)
+	var lines []string
+	c.progress = func(line string) { lines = append(lines, line) }
+
+	require.NoError(t, c.WaitMigrationsDone(context.Background(), "br-1"))
+	require.Empty(t, lines, "a passing replay needs no explanation")
+}
+
+func TestWaitMigrationsDoneWithoutReporterDoesNotPanicOnFailure(t *testing.T) {
+	f := &migrationsAPI{replies: [][]Branch{{migrationBranch("br-1", "MIGRATIONS_FAILED")}}}
+	srv := f.serve()
+	defer srv.Close()
+	c := f.client(srv)
+	c.progress = nil
+
+	require.NotPanics(t, func() {
+		require.NoError(t, c.WaitMigrationsDone(context.Background(), "br-1"))
+	})
 }
