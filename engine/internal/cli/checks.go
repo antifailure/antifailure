@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/antifailure/antifailure/engine/internal/check"
@@ -40,7 +41,7 @@ func reportChecks(results []check.Result, now time.Time) []report.Check {
 	out := make([]report.Check, 0, len(results))
 	for _, r := range results {
 		c := report.Check{
-			Name: r.Name, Verdict: r.Verdict, Detail: r.Detail, Command: r.Command,
+			Name: r.Name, Verdict: r.Verdict, Detail: checkDetailText(r), Command: r.Command,
 			Service: r.Service, DurationMs: r.Duration.Milliseconds(), ExitCode: r.ExitCode,
 			Cached: r.Cached, CachedSHA: r.CachedSHA,
 		}
@@ -50,6 +51,25 @@ func reportChecks(results []check.Result, now time.Time) []report.Check {
 		out = append(out, c)
 	}
 	return out
+}
+
+// checkDetailText is what a person reads under a check that did not pass: the
+// engine's reason, and for a failure that exited with a status, the last lines
+// of what the command printed. The check package keeps that output in Output and
+// out of Detail, because Detail also reaches MCP clients. The tail is added here,
+// for the terminal and the af ci report, so both read as they did before.
+//
+// A failure by exit status is the only detail that starts "exited "; a timeout
+// and a blocked check print their reason alone.
+func checkDetailText(r check.Result) string {
+	if r.Verdict != check.VerdictFail || !strings.HasPrefix(r.Detail, "exited ") {
+		return r.Detail
+	}
+	tail := check.OutputTail(r.Output, check.OutputTailLines)
+	if tail == "" {
+		return r.Detail
+	}
+	return r.Detail + ":\n" + tail
 }
 
 // checkAgo says how long ago a cached result was recorded, in words a report
@@ -118,7 +138,7 @@ func printCheckRows(e *Env, results []check.Result, now time.Time) {
 		}
 		e.Out.Status(symbol, r.Name, text)
 		if r.Verdict != check.VerdictPass && r.Detail != "" {
-			e.Out.Printf("      %s\n", e.Out.Wrap(r.Detail, 6))
+			e.Out.Printf("      %s\n", e.Out.Wrap(checkDetailText(r), 6))
 		}
 	}
 }

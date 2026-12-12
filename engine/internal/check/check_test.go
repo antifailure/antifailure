@@ -61,7 +61,7 @@ func TestRun_OutputIsRedactedBeforeItIsStored(t *testing.T) {
 	require.Equal(t, VerdictFail, res.Verdict)
 	require.NotContains(t, res.Detail, "SECRET-VALUE-123")
 	require.NotContains(t, res.Output, "SECRET-VALUE-123")
-	require.Contains(t, res.Detail, "[redacted]", "the tail is still shown, with the secret removed")
+	require.Contains(t, res.Output, "[redacted]", "the tail is still shown in Output, with the secret removed")
 	require.Contains(t, res.Output, "[redacted]")
 }
 
@@ -293,7 +293,8 @@ func TestRun_ServiceCheckNonZeroExitFails(t *testing.T) {
 	require.Equal(t, VerdictFail, res.Verdict)
 	require.Equal(t, 7, res.ExitCode)
 	require.Contains(t, res.Detail, "exited 7, expected 0")
-	require.Contains(t, res.Detail, "boom")
+	require.NotContains(t, res.Detail, "boom", "printed output stays out of Detail")
+	require.Contains(t, res.Output, "boom")
 }
 
 // A command the executor reports as timed out is a failure of the check. An

@@ -51,7 +51,7 @@ func TestRunWorkflows_AFailingCheckIsInTheResultWithItsStatus(t *testing.T) {
 	require.Equal(t, "types", doc.Checks[1].Name)
 	require.Equal(t, report.VerdictFail, doc.Checks[1].Verdict)
 	require.Equal(t, 2, doc.Checks[1].ExitCode)
-	require.Equal(t, "exit status 2", doc.Checks[1].Detail)
+	require.Equal(t, "exit status 2 Run af test for the output.", doc.Checks[1].Detail)
 	require.Equal(t, report.VerdictPass, doc.Checks[0].Verdict)
 }
 

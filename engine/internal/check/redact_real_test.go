@@ -101,10 +101,10 @@ func TestRun_SecretStraddlingTheMiBIsNotLeaked(t *testing.T) {
 
 	res2 := one(t, leaky, bigSecretSpec("leaky", secret))
 	require.Equal(t, VerdictFail, res2.Verdict, res2.Detail)
-	for _, text := range []string{res2.Output, res2.Detail} {
-		require.Contains(t, text, firstFragment,
-			"the leaked fragment must reach the report with the old redactor")
-	}
+	require.Contains(t, res2.Output, firstFragment,
+		"the leaked fragment must reach the report with the old redactor")
+	require.NotContains(t, res2.Detail, firstFragment,
+		"Detail is the engine's reason only and never holds printed output")
 
 	clean := blobbed.scrub(rawCapture)
 	require.NotContains(t, clean, secret)

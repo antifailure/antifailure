@@ -74,9 +74,9 @@ func FromSchema(c schema.Check) Spec {
 type Result struct {
 	Name    string
 	Verdict string
-	// Detail says why the check did not pass: the status it exited with and the
-	// tail of its output for a failure, or the reason it could not start or was
-	// stopped. Empty for a pass.
+	// Detail says why the check did not pass: the status it exited with for a
+	// failure, or the reason it could not start or was stopped. Empty for a pass.
+	// It is written by the engine and never contains what the command printed.
 	Detail string
 	// Command is the display form of argv. It is never run from this string.
 	Command string
@@ -233,10 +233,11 @@ func (r *Runner) finish(s Spec, o outcome, start time.Time) Result {
 		res.Output = shown
 	default:
 		res.Verdict = VerdictFail
+		// Detail is the engine's reason only. What the command printed is never
+		// part of it: a result is read by MCP clients too, and their text is
+		// untrusted. The excerpt is in Output, and a person at the terminal sees
+		// its tail there.
 		res.Detail = fmt.Sprintf("exited %d, expected %d", o.exitCode, s.ExpectExit)
-		if tail := outputTail(shown, outputTailLines); tail != "" {
-			res.Detail += ":\n" + tail
-		}
 		res.Output = shown
 	}
 	res.Detail = r.scrub(res.Detail)
@@ -296,26 +297,6 @@ var (
 	errOutsideRoot = errors.New("the working directory is outside the repository")
 	errNoDirectory = errors.New("the working directory does not exist or is not a directory")
 )
-
-// outputTailLines is how many lines of a failing check's output go into its
-// detail, the part a reader reads first. The whole bounded excerpt is kept in
-// Output for anyone who wants more.
-const outputTailLines = 20
-
-// outputTail is the last n lines of s, joined back with newlines, with trailing
-// blank lines removed so a command that ends with a newline does not show an
-// empty row.
-func outputTail(s string, n int) string {
-	s = strings.TrimRight(s, "\r\n")
-	if s == "" {
-		return ""
-	}
-	lines := strings.Split(s, "\n")
-	if len(lines) > n {
-		lines = lines[len(lines)-n:]
-	}
-	return strings.Join(lines, "\n")
-}
 
 // displayCommand is argv written for a person to read. Arguments with spaces or
 // quotes are quoted so the line shows where one argument ends and the next

@@ -167,8 +167,9 @@ func TestRun_PrivateKeyBlockIsRedactedWithoutAnyRedactor(t *testing.T) {
 	for _, text := range []string{res.Output, res.Detail} {
 		require.NotContains(t, text, "MIIEfake")
 		require.NotContains(t, text, "BEGIN RSA PRIVATE KEY")
-		require.Contains(t, text, "[redacted private key]")
 	}
+	// The output tail lives in Output now, not in Detail.
+	require.Contains(t, res.Output, "[redacted private key]")
 	require.Contains(t, res.Output, "after", "the text outside the key is kept")
 }
 

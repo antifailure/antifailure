@@ -428,10 +428,27 @@ func describeCheckRuns(checks []env.CheckResult) []checkRunDoc {
 		out = append(out, checkRunDoc{
 			Name: neutralize(c.Name, 128), Verdict: knownVerdict(c.Verdict),
 			ExitCode: c.ExitCode, Cached: c.Cached,
-			Detail: neutralize(c.Detail, 400),
+			Detail: checkDetailFor(c),
 		})
 	}
 	return out
+}
+
+// checkOutputPointer is the fixed sentence a failing check ends with. It tells
+// the caller where the output is, and is written here, never taken from the
+// command, so the caller can rely on it.
+const checkOutputPointer = " Run af test for the output."
+
+// checkDetailFor is the detail a caller reads for one check. Detail is the
+// engine's reason and never holds what the command printed; the output itself is
+// not read here at all. A failing check gets the pointer to af test, and the
+// reason is clipped so the whole detail stays within the 400 byte bound.
+func checkDetailFor(c env.CheckResult) string {
+	if c.Verdict != report.VerdictFail {
+		return neutralize(c.Detail, 400)
+	}
+	reason := neutralize(c.Detail, 400-len(checkOutputPointer))
+	return strings.TrimSpace(reason + checkOutputPointer)
 }
 
 // describeWorkflows renders the run, withholding what came from the browser

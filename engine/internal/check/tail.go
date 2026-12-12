@@ -3,6 +3,7 @@ package check
 import (
 	"fmt"
 	"regexp"
+	"strings"
 	"sync"
 )
 
@@ -120,4 +121,23 @@ func excerptOf(text string) string {
 // no registered secret is likely to match the whole of it.
 func scrubPrivateKeys(s string) string {
 	return privateKeyBlock.ReplaceAllString(s, "[redacted private key]")
+}
+
+// OutputTailLines is how many lines of a failing check's output a person sees
+// under its row in the terminal. The whole bounded excerpt is kept in Result.Output.
+const OutputTailLines = 20
+
+// OutputTail is the last n lines of s, joined back with newlines, with trailing
+// blank lines removed so a command that ends with a newline does not show an
+// empty row. It is for a person reading the terminal; it never goes to MCP.
+func OutputTail(s string, n int) string {
+	s = strings.TrimRight(s, "\r\n")
+	if s == "" {
+		return ""
+	}
+	lines := strings.Split(s, "\n")
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return strings.Join(lines, "\n")
 }

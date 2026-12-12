@@ -2,6 +2,8 @@ package cli
 
 import (
 	"errors"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -186,4 +188,37 @@ func TestNoCacheFlag_IsDeclaredOnBothCommands(t *testing.T) {
 	t.Parallel()
 	require.NotNil(t, newTestCommand(&Env{}).Flags().Lookup("no-cache"))
 	require.NotNil(t, newCICommand(&Env{}).Flags().Lookup("no-cache"))
+}
+
+// The terminal reads a failure as its reason and then the last lines of what the
+// command printed, exactly as it did when the tail lived in Detail. The check
+// package no longer puts the tail in Detail, so checkDetailText adds it back here.
+func TestCheckDetailText_TheTerminalReadsTheSameTailAsBefore(t *testing.T) {
+	t.Parallel()
+	fail := check.Result{Name: "lint", Verdict: check.VerdictFail, Detail: "exited 1, expected 0", ExitCode: 1,
+		Output: "one\ntwo\nthree\n"}
+	require.Equal(t, "exited 1, expected 0:\none\ntwo\nthree", checkDetailText(fail),
+		"the trailing newline of the output does not make an empty row")
+
+	var lines []string
+	for i := 1; i <= 25; i++ {
+		lines = append(lines, "line "+strconv.Itoa(i))
+	}
+	long := check.Result{Name: "lint", Verdict: check.VerdictFail, Detail: "exited 1, expected 0", ExitCode: 1,
+		Output: strings.Join(lines, "\n")}
+	require.Equal(t, "exited 1, expected 0:\n"+strings.Join(lines[5:], "\n"), checkDetailText(long),
+		"only the last twenty lines are shown")
+
+	noOutput := check.Result{Name: "lint", Verdict: check.VerdictFail, Detail: "exited 1, expected 0", ExitCode: 1}
+	require.Equal(t, "exited 1, expected 0", checkDetailText(noOutput), "no output, no colon")
+
+	timedOut := check.Result{Name: "e2e", Verdict: check.VerdictFail,
+		Detail: "timed out after 5m0s; the command and everything it started were stopped", Output: "partial"}
+	require.Equal(t, timedOut.Detail, checkDetailText(timedOut), "a timeout shows its reason alone")
+
+	blocked := check.Result{Name: "types", Verdict: check.VerdictBlocked, Detail: "command not found on PATH: tsc", Output: "x"}
+	require.Equal(t, blocked.Detail, checkDetailText(blocked), "a blocked check shows its reason alone")
+
+	pass := check.Result{Name: "unit", Verdict: check.VerdictPass, Output: "ok"}
+	require.Empty(t, checkDetailText(pass))
 }
