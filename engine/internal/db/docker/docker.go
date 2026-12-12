@@ -18,18 +18,22 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	cerrdefs "github.com/containerd/errdefs"
+	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
 
 	"github.com/antifailure/antifailure/engine/internal/clock"
 	"github.com/antifailure/antifailure/engine/internal/dockerutil"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/lock"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 )
@@ -56,6 +60,11 @@ const (
 	// stops a branch already up on one build being adopted for a run that
 	// asked for another.
 	LabelBranchImage = dockerutil.LabelBranchImage
+	// LabelProject, LabelOwnerHost and LabelOwnerPID scope a candidate to the
+	// project and the process that started it. See sweepCandidates.
+	LabelProject   = dockerutil.LabelProject
+	LabelOwnerHost = dockerutil.LabelOwnerHost
+	LabelOwnerPID  = dockerutil.LabelOwnerPID
 )
 
 // ImageRepo is where golden versions are committed. Using one repository with
@@ -114,6 +123,13 @@ type Provider struct {
 	// the same run cannot be handed the same port between the probe and the
 	// bind.
 	ports *dockerutil.PortAllocator
+
+	// project is the ProjectScope of the project this provider works for. Empty
+	// means unscoped, and an unscoped provider never sweeps a labelled candidate.
+	project string
+	// inflight holds the names of candidates this process is building right
+	// now, so that a sweep in this process never removes one of them.
+	inflight sync.Map
 }
 
 // Options configure the provider.
@@ -164,6 +180,12 @@ type Options struct {
 	// fill the machine rather than the environment. Zero is the layout every
 	// manifest written before this key existed asks for.
 	StorageBytes int64
+	// Project identifies the project the provider works for, as
+	// dockerutil.ProjectScope names it. Candidates this provider starts carry
+	// it, and its sweep removes only candidates carrying the same value.
+	// Empty means unscoped: the provider starts unlabelled candidates and never
+	// sweeps a labelled one.
+	Project string
 	// Clock is the time source.
 	Clock clock.Clock
 }
@@ -198,6 +220,7 @@ func New(opts Options) (*Provider, error) {
 		extensions: opts.Extensions, preload: opts.PreloadLibraries,
 		storageBytes: opts.StorageBytes,
 		ports:        dockerutil.NewPortAllocator(opts.PortFrom),
+		project:      opts.Project,
 	}, nil
 }
 
@@ -266,21 +289,26 @@ func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) 
 
 	// Sweep orphaned candidates first.
 	//
-	// A candidate is ephemeral by definition: it exists only for the minutes
-	// between starting a Postgres container and committing it, and nothing
-	// ever branches from one. The deferred removal below handles the ordinary
-	// paths, but a killed process, a machine that slept, or a daemon restart
-	// leaves one behind, and a leaked Postgres container holds a port and a
-	// few hundred megabytes forever. Because a candidate is never referenced,
-	// removing an old one is unconditionally safe, which is what lets the
-	// provider heal itself rather than wait for a leak report.
+	// A candidate exists only while a refresh is building it, and nothing ever
+	// branches from one. The deferred removal below handles the ordinary paths,
+	// but a killed process, a machine that slept, or a daemon restart leaves
+	// one behind, and a leaked Postgres container holds a port and a few
+	// hundred megabytes. The sweep heals that, but only ever removes a
+	// candidate that is genuinely abandoned: it is project scoped, it checks
+	// that the refresh which started the candidate is no longer running, and
+	// it requires the candidate to be old. Those three together decide, not
+	// age alone, because a refresh of a large database can run far longer than
+	// any fixed age and an age-only sweep would kill it mid-build.
 	p.sweepCandidates(ctx)
 
 	candidate := fmt.Sprintf("af-candidate-%d", p.clock.Now().UnixNano())
 	img := p.imageFor(spec.Version)
-	c, err := p.start(ctx, candidate, img, map[string]string{
-		LabelKind: "candidate",
-	}, p.preload, nil)
+	// Registered before the start, so that a sweep in this process cannot
+	// remove the candidate this refresh is about to create. Deferred so that
+	// it is released on every path, after the container removal below.
+	p.inflight.Store(candidate, struct{}{})
+	defer p.inflight.Delete(candidate)
+	c, err := p.start(ctx, candidate, img, p.candidateLabels(), p.preload, nil)
 	if err != nil {
 		return provider.GoldenVersion{}, err
 	}
@@ -393,23 +421,117 @@ func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) 
 	return gv, nil
 }
 
-// sweepCandidates removes candidate containers older than the age at which one
-// can only be an orphan.
+// candidateLabels are the labels every candidate carries: what it is, the
+// project it belongs to, and the process building it, which is what a later
+// sweep reads to tell a running refresh from an abandoned one.
+func (p *Provider) candidateLabels() map[string]string {
+	labels := map[string]string{LabelKind: "candidate"}
+	if p.project != "" {
+		labels[LabelProject] = p.project
+	}
+	host, _ := os.Hostname()
+	labels[LabelOwnerHost] = host
+	labels[LabelOwnerPID] = strconv.Itoa(os.Getpid())
+	return labels
+}
+
+const (
+	// abandonedAfter is how old a candidate must be before its owner can be
+	// considered gone. It is only the second condition: a candidate younger
+	// than this is never removed, whatever its owner, and an older one is
+	// removed only when its owner is also gone. It is not a limit on how long a
+	// refresh may run. A large database can take well over this, which is why
+	// the owner check, not the age, is what protects a refresh in progress.
+	abandonedAfter = 15 * time.Minute
+	// candidateHardCap is the age past which a candidate is removed whatever
+	// its owner says. No refresh runs for a day. The cap also covers a process
+	// id the operating system has since handed to something else, and an owner
+	// on another host, which liveness cannot judge.
+	candidateHardCap = 24 * time.Hour
+)
+
+// sweepCandidates removes candidate containers that no refresh is still
+// building. It is run at the start of every refresh and is best effort: a
+// failed listing leaves the candidates alone, and the next refresh tries
+// again.
+//
+// The sweep is scoped to the project. The daemon is shared by every project on
+// the machine, so a candidate another project started is never touched, even
+// when it is old. A candidate with no project label was started by a release
+// that did not record an owner, so nothing can say whether it is still in use;
+// it is removed only past candidateHardCap. A labelled candidate of this
+// project is removed when it is older than abandonedAfter and its owner
+// process is gone on this host, and always once it passes candidateHardCap.
 func (p *Provider) sweepCandidates(ctx context.Context) {
 	list, err := p.listContainers(ctx, "candidate")
 	if err != nil {
 		return // sweeping is opportunistic; a refresh must not fail because of it
 	}
-	// Fifteen minutes is far longer than any refresh this provider performs
-	// and far shorter than a human would tolerate a stray container, so it
-	// cannot remove a candidate another process is still using.
-	cutoff := p.clock.Now().Add(-15 * time.Minute)
+	now := p.clock.Now()
 	for _, c := range list {
-		created, parseErr := time.Parse(time.RFC3339, c.Labels[LabelCreated])
-		if parseErr != nil || created.Before(cutoff) {
+		if p.candidateAbandoned(c, now) {
 			_ = p.remove(ctx, c.ID)
 		}
 	}
+}
+
+// candidateAbandoned reports whether a candidate container may be removed at
+// the given instant. It is the whole decision sweepCandidates makes, so that it
+// can be tested without a daemon.
+//
+// A candidate is removed only when every one of these holds. It is not being
+// built by this process. It belongs to this project, or it is an unlabelled
+// legacy candidate. It is older than abandonedAfter, or past candidateHardCap
+// whatever its owner. Its owner is not alive, unless it is past the hard cap.
+// Each condition guards against a different way of killing a refresh that is
+// still running, so dropping any one of them reintroduces that failure.
+func (p *Provider) candidateAbandoned(c container.Summary, now time.Time) bool {
+	name := strings.TrimSpace(dockerutil.FirstName(c.Names))
+	if _, inflight := p.inflight.Load(name); inflight {
+		return false
+	}
+	// The hard cap comes before the project check: a candidate holds a copy
+	// of data, and one whose project never runs again must still go.
+	age := now.Sub(candidateCreated(c))
+	if age > candidateHardCap {
+		return true
+	}
+	owner := c.Labels[LabelProject]
+	if owner != "" && owner != p.project {
+		return false
+	}
+	if owner == "" {
+		// Legacy: nothing records who is building it, so it waits for the cap.
+		return false
+	}
+	if age <= abandonedAfter {
+		return false
+	}
+	if o, ok := candidateOwner(c); ok && lock.Alive(o) {
+		return false
+	}
+	return true
+}
+
+// candidateCreated is when a candidate was started. The label is the
+// provider's own record and is preferred. When it is missing or does not parse,
+// the daemon's creation time is used instead. An unreadable label must never
+// make a candidate look ancient, which is why there is no zero-value fallback.
+func candidateCreated(c container.Summary) time.Time {
+	if created, err := time.Parse(time.RFC3339, c.Labels[LabelCreated]); err == nil {
+		return created
+	}
+	return time.Unix(c.Created, 0)
+}
+
+// candidateOwner is the process that started a candidate, as far as its
+// labels say. The second result is false when the labels do not name one.
+func candidateOwner(c container.Summary) (lock.Owner, bool) {
+	pid, err := strconv.Atoi(c.Labels[LabelOwnerPID])
+	if err != nil || pid <= 0 {
+		return lock.Owner{}, false
+	}
+	return lock.Owner{PID: pid, Host: c.Labels[LabelOwnerHost]}, true
 }
 
 // loadSource fills a candidate from the source database, or from the seed when

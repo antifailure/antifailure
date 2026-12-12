@@ -15,11 +15,14 @@ package dockerutil
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -185,6 +188,20 @@ const (
 	// carries no expiry, and destroying those on sight would make an upgrade
 	// delete everything a machine was holding.
 	LabelExpires = "dev.antifailure.expires"
+
+	// LabelProject is the project scope a candidate was started for: the
+	// ProjectScope of the manifest root. A sweep removes only candidates
+	// carrying its own project, so one project's refresh never removes another
+	// project's candidate that is still being built.
+	LabelProject = "dev.antifailure.project"
+	// LabelOwnerHost is the host name of the process that started a candidate.
+	// Liveness is judged on this host only; a candidate from another host is
+	// treated as alive.
+	LabelOwnerHost = "dev.antifailure.owner-host"
+	// LabelOwnerPID is the process id of the process that started a candidate.
+	// Together with LabelOwnerHost it says whether the refresh that made the
+	// candidate is still running.
+	LabelOwnerPID = "dev.antifailure.owner-pid"
 )
 
 // ManagedValue is what LabelManaged is stamped with.
@@ -294,6 +311,31 @@ func Host() string {
 		return h
 	}
 	return "unix:///var/run/docker.sock"
+}
+
+// ProjectScope returns the scope a project's resources are labelled with.
+//
+// The scope is derived from the absolute, cleaned path of the project root with
+// symlinks resolved, so two checkouts of one repository get two scopes and the
+// same checkout always gets the same one. The first sixteen hex digits of its
+// SHA-256 keep the label short and free of characters a label value may not
+// contain. An empty root returns the empty string, which means unscoped.
+func ProjectScope(root string) string {
+	if root == "" {
+		return ""
+	}
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		abs = root
+	}
+	abs = filepath.Clean(abs)
+	// Resolve symlinks so that a symlink to a directory has the same scope
+	// as the directory itself.
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = resolved
+	}
+	sum := sha256.Sum256([]byte(abs))
+	return hex.EncodeToString(sum[:])[:16]
 }
 
 // Discard drains and closes a stream.

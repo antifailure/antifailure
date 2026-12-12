@@ -36,6 +36,7 @@ import (
 	pgurldb "github.com/antifailure/antifailure/engine/internal/db/pgurl"
 	supabasedb "github.com/antifailure/antifailure/engine/internal/db/supabase"
 	xatadb "github.com/antifailure/antifailure/engine/internal/db/xata"
+	"github.com/antifailure/antifailure/engine/internal/dockerutil"
 	"github.com/antifailure/antifailure/engine/internal/envcert"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/events"
@@ -1483,6 +1484,7 @@ func (o *Orchestrator) newDatabaseProvider(ctx context.Context) (provider.Databa
 			Extensions:       databaseExtensions(m),
 			PreloadLibraries: databasePreloadLibraries(m),
 			StorageBytes:     databaseStorageBytes(m),
+			Project:          dockerutil.ProjectScope(o.opts.Root),
 		})
 		if err != nil {
 			return nil, err

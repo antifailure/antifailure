@@ -328,8 +328,9 @@ func (p *Provider) CheckImage(ctx context.Context, image string) error {
 	// image and destroyed for no answer, and the refusal that a filesystem
 	// smaller than the data directory produces belongs to the branch that will
 	// run on it rather than to a question about the image.
-	c, err := p.start(ctx, name, image,
-		map[string]string{LabelKind: "candidate"}, p.preload, nil)
+	p.inflight.Store(name, struct{}{})
+	defer p.inflight.Delete(name)
+	c, err := p.start(ctx, name, image, p.candidateLabels(), p.preload, nil)
 	if err != nil {
 		return err
 	}
