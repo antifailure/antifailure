@@ -20,11 +20,13 @@ name: Windows tests
 # the daemon rather than from the platform, prints the decision and every skip
 # with its reason, and refuses a run whose passing count falls below its floor.
 
+# The run on each push to main moved to this nightly schedule so that a push fits
+# inside GitHub's 20 concurrent job cap. The pull request run is unchanged.
 on:
-  push:
-    branches: [main]
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: '41 3 * * *'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

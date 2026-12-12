@@ -20,17 +20,16 @@ name: Cross platform lint
 # trigger is the fix: a cross platform break arrives in whatever file the author
 # happened to touch, so the trigger has to be the whole of what it compiles.
 
+# The run on each push to main moved to this nightly schedule so that a push fits
+# inside GitHub's 20 concurrent job cap. The pull request run is unchanged.
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'engine/**'
-      - '.github/workflows/crosslint.yml'
   pull_request:
     paths:
       - 'engine/**'
       - '.github/workflows/crosslint.yml'
   workflow_dispatch:
+  schedule:
+    - cron: '47 3 * * *'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -59,7 +58,7 @@ concurrency:
   # could ever have had.
   #
   # There is no clause for tags here because this workflow does not run on
-  # one. The `on:` block above is a push to main and a pull request, and
+  # one. The `on:` block above is a pull request, a nightly schedule and a manual run, and
   # nothing else, so `refs/tags/` is a ref this expression is never evaluated
   # against. The first version of this line excluded tags anyway, which read
   # as protection and was a condition that could not be true.

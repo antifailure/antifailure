@@ -20,14 +20,14 @@ name: CodeQL
 # green tick here means the analysis ran, not that it found nothing. The alerts
 # are the output; this job only proves they were produced.
 
+# The run on each push to main moved to this nightly schedule so that a push fits
+# inside GitHub's 20 concurrent job cap. The pull request run is unchanged.
 on:
-  push:
-    branches: [main]
   pull_request:
   schedule:
-    # Weekly, on an offset minute rather than the hour, because a cron written
+    # Daily, on an offset minute rather than the hour, because a cron written
     # on the hour queues behind everybody else's.
-    - cron: "43 17 * * 1"
+    - cron: "43 3 * * *"
   workflow_dispatch:
 
 concurrency:
