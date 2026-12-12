@@ -762,6 +762,7 @@ func describePolicyConfig(p report.Policy) *policyDoc {
 			{Rule: "workflows_unverified", Level: string(p.WorkflowsUnverified)},
 			{Rule: "coverage", Level: string(p.Coverage)},
 			{Rule: "check_failed", Level: string(p.CheckFailed)},
+			{Rule: "unevaluated", Level: string(p.Unevaluated)},
 		},
 	}
 }

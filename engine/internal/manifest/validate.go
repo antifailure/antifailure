@@ -2967,6 +2967,7 @@ func (v *validator) policy(m *schema.Manifest) {
 		"egress_surprise":      p.EgressSurprise,
 		"workflows_unverified": p.WorkflowsUnverified,
 		"check_failed":         p.CheckFailed,
+		"unevaluated":          p.Unevaluated,
 		"masking":              p.Masking,
 		"cleanup":              p.Cleanup,
 		"review":               p.Review,

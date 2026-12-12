@@ -2774,7 +2774,7 @@ people learn to ignore the results. Only a real failure exits non zero.
 
 The manifest's checks run after the workflows, each one a plain command judged
 by its exit status. A check that fails fails the run only when policy.check_failed
-is fail; a check that cannot start is blocked and counts against nothing. A
+is fail; a check that cannot start is blocked, and a blocked check or an invariant that could not be evaluated fails the run unless policy.unevaluated is warn or ignore. A
 manifest with checks and no workflows runs no browser at all, and needs no
 environment, when it declares nothing else that needs one.
 

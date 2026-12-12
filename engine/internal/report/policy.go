@@ -86,6 +86,14 @@ type Policy struct {
 	// could not start is blocked and never reaches this level; one that timed
 	// out fails and does.
 	CheckFailed Level
+	// Unevaluated is an invariant that produced no verdict (its Error is set)
+	// and a check that was blocked, so nothing was looked at. It is read by
+	// unevaluatedFinding in engine/internal/cli/gate.go, by its near copy in
+	// engine/internal/mcp/tools_explore.go, and by af invariants and af test
+	// through those. Blocked workflows are not counted here: their gap is
+	// WorkflowsUnverified's to report. Defaults to fail, so a run in which
+	// nobody looked at the data does not read as a pass.
+	Unevaluated Level
 	// Review is what a static code reviewer finding does to the check. It
 	// defaults to warn, not fail, because the reviewer is an LLM reading a diff
 	// and its findings are probabilistic: a warn advises without blocking a
@@ -158,6 +166,10 @@ func Configure(in *schema.Policy) Policy {
 		// A project that wants a failing check recorded and not enforced sets
 		// this to warn.
 		CheckFailed: LevelFail,
+		// Fail by default. A declared invariant that nobody could evaluate, or a
+		// check that never started, is a run that did not look, and exiting zero
+		// on it reads as a pass. A project that accepts the gap sets warn.
+		Unevaluated: LevelFail,
 		// Advisory by default: an LLM review must not fail a build on its own
 		// account, so a project raises this deliberately when it trusts it.
 		Review: LevelWarn,
@@ -201,6 +213,7 @@ func Configure(in *schema.Policy) Policy {
 	set(&p.Cleanup, in.Cleanup)
 	set(&p.WorkflowsUnverified, in.WorkflowsUnverified)
 	set(&p.CheckFailed, in.CheckFailed)
+	set(&p.Unevaluated, in.Unevaluated)
 	set(&p.Review, in.Review)
 	if in.Coverage != nil {
 		set(&p.Coverage, in.Coverage.Level)

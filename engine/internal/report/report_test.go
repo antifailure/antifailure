@@ -298,7 +298,7 @@ func TestAnInvariantThatCouldNotBeCheckedIsNotHeldAgainstTheChange(t *testing.T)
 
 	md := run.Markdown()
 	require.Contains(t, md, "could not be checked")
-	require.Contains(t, md, "Nothing here counts against the change.")
+	require.Contains(t, md, "policy.unevaluated decides whether that counts against the change.")
 	require.NotContains(t, md, "does not hold")
 }
 

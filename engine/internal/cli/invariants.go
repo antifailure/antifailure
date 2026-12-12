@@ -6,6 +6,8 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/antifailure/antifailure/engine/internal/env"
+	"github.com/antifailure/antifailure/engine/internal/report"
+	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
 // InvariantsJSON is the machine readable result of asking the data.
@@ -38,7 +40,7 @@ evidence: they are printed, because a check that tells you something is wrong
 without telling you which rows has told you to go and do the work yourself.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			o, err := orchestrator(e, branch, false)
+			o, m, err := orchestratorWithManifest(e, branch)
 			if err != nil {
 				return err
 			}
@@ -63,8 +65,11 @@ without telling you which rows has told you to go and do the work yourself.`),
 				return nil
 			}
 
-			report := &env.TestReport{Invariants: results}
-			violated, blocked := report.InvariantsViolated(), report.InvariantsBlocked()
+			rep := &env.TestReport{Invariants: results}
+			violated, blocked := rep.InvariantsViolated(), rep.InvariantsBlocked()
+			// The exit status is decided once, for both outputs, so a script that
+			// reads the JSON and a person who reads the text get the same answer.
+			note, exit := invariantsVerdict(m, rep)
 
 			if e.Out.Format == FormatJSON {
 				if err := e.Out.JSON(InvariantsJSON{
@@ -73,29 +78,49 @@ without telling you which rows has told you to go and do the work yourself.`),
 				}); err != nil {
 					return err
 				}
-				if violated > 0 {
-					return silent(failure(report))
-				}
-				return nil
+				return exit
 			}
 
 			e.Out.Section("Asking the data")
-			printInvariants(e, report)
+			printInvariants(e, rep)
 
 			e.Out.Println("")
 			e.Out.Printf("  %d held, %d violated, %d could not be checked\n",
 				len(results)-violated-blocked, violated, blocked)
-			if blocked > 0 {
-				e.Out.Note(StyleDim,
-					"An invariant that could not be checked has not found anything, and is "+
-						"not counted against the change.")
+			if note != "" {
+				e.Out.Note(StyleDim, note)
 			}
-			if violated > 0 {
-				return silent(failure(report))
-			}
-			return nil
+			return exit
 		},
 	}
 	cmd.Flags().StringVar(&branch, "branch", "", "Branch to ask, defaulting to the checked out one")
 	return cmd
+}
+
+// invariantsVerdict is what the invariants mean for the exit status of af
+// invariants, and the note a person reads under the counts.
+//
+// A violated invariant fails the command, as it always has. An invariant that
+// could not be checked is a finding at policy.unevaluated, the same finding af
+// test and af ci build, so the three cannot disagree. At fail it fails the
+// command. At warn it is noted and the command exits zero. At ignore it is
+// dropped without a word. The note names the policy key, so the reader knows
+// which setting decided it.
+func invariantsVerdict(m *schema.Manifest, rep *env.TestReport) (note string, exit error) {
+	if rep.InvariantsViolated() > 0 {
+		return "", silent(failure(rep))
+	}
+	if rep.InvariantsBlocked() == 0 {
+		return "", nil
+	}
+	run := report.Run{Invariants: reportInvariants(rep.Invariants)}
+	f := unevaluatedFinding(run, report.Configure(m.Policy))
+	if f == nil {
+		return "An invariant that could not be checked is ignored, because policy.unevaluated is ignore.", nil
+	}
+	if f.Level == report.LevelWarn {
+		return f.Title + " policy.unevaluated is warn, so this is recorded and does not fail the command.", nil
+	}
+	return "An invariant that could not be checked has not found anything. Because policy.unevaluated is fail, it counts against the change.",
+		silent(gateError(*f))
 }

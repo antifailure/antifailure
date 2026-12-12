@@ -1970,6 +1970,10 @@ type Policy struct {
 	// that declares a check and sees it fail should not merge on the strength
 	// of the check having been declared.
 	CheckFailed PolicyLevel `json:"check_failed,omitempty" yaml:"check_failed,omitempty"`
+	// Unevaluated is an invariant that could not be evaluated, or a check that
+	// could not run. Defaults to fail: a gap in the run is not a pass. Set warn
+	// to record it and exit zero, or ignore to drop it.
+	Unevaluated PolicyLevel `json:"unevaluated,omitempty" yaml:"unevaluated,omitempty"`
 	// Review is a finding from the static code reviewer, the LLM-backed lane
 	// that reads the change's added lines for correctness defects. It defaults
 	// to warn rather than fail, because the reviewer is probabilistic and must

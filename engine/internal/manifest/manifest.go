@@ -579,7 +579,7 @@ var knownKeys = []string{
 	// spell them the same way. These are the four that appear nowhere else:
 	// the list itself, what counts as a pass, what the result depends on, and
 	// the policy key for a failing one.
-	"checks", "expect_exit", "inputs", "check_failed",
+	"checks", "expect_exit", "inputs", "check_failed", "unevaluated",
 	"masking", "cleanup", "review", "security",
 	"p95_increase", "error_rate", "query_count_increase", "require",
 	"ttl", "max_ttl", "idle_sleep", "domain", "namespace_prefix", "kubeconfig_context",

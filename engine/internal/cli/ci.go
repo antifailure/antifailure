@@ -281,6 +281,7 @@ change.`),
 				run.Findings = append(run.Findings, egressResults...)
 				for _, f := range []*report.Finding{
 					workflowsUnverifiedFinding(run, gate),
+					unevaluatedFinding(run, gate),
 					egressFinding(run.Egress, gate),
 					maskingFinding(run.Verification, gate),
 					loadFinding(run.Load, gate),
@@ -732,11 +733,14 @@ func shouldRunLoad(m *schema.Manifest, forced bool) bool {
 
 // ciExit turns the verdict into an exit status.
 //
-// Only fail is non zero. Blocked exits zero and that is deliberate and load
-// bearing: it means the runner or the environment could not evaluate
-// something, and a gap in our tooling must never fail somebody's build. Warn
-// exits zero because that is what warn means. Flaky and unverified exit zero
-// as they always have.
+// Only fail is non zero. A blocked workflow exits zero and that is deliberate:
+// it means the runner or the environment could not carry a workflow through,
+// and a gap in the workflow tooling does not by itself fail somebody's build.
+// An invariant that could not be evaluated and a check that could not run are
+// different. Nobody looked at the data or ran the command, so they are a
+// finding at policy.unevaluated, which defaults to fail; only a project that
+// sets it to warn or ignore exits zero on them. Warn exits zero because that
+// is what warn means. Flaky and unverified exit zero as they always have.
 //
 // The code names the worst finding, because the exit code is the only part of
 // this a pipeline keeps and "1" tells it nothing.

@@ -59,7 +59,7 @@ people learn to ignore the results. Only a real failure exits non zero.
 
 The manifest's checks run after the workflows, each one a plain command judged
 by its exit status. A check that fails fails the run only when policy.check_failed
-is fail; a check that cannot start is blocked and counts against nothing. A
+is fail; a check that cannot start is blocked, and a blocked check or an invariant that could not be evaluated fails the run unless policy.unevaluated is warn or ignore. A
 manifest with checks and no workflows runs no browser at all, and needs no
 environment, when it declares nothing else that needs one.
 
@@ -109,6 +109,13 @@ them on this machine whatever the organization decided.`),
 			rep.Checks = env.CheckResultsOf(checks)
 			checksOnly := m.ChecksOnly()
 			warning, failure := checksVerdict(m, checks, e.Clock.Now())
+			unevalWarning, unevalFailure := unevaluatedVerdict(m, rep.Invariants, checks, e.Clock.Now())
+			if warning == "" {
+				warning = unevalWarning
+			}
+			if failure == nil {
+				failure = unevalFailure
+			}
 
 			if e.Out.Format == FormatJSON {
 				if err := e.Out.JSON(TestJSON{

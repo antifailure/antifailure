@@ -1686,10 +1686,12 @@ func TestSchemaConstraintReport(t *testing.T) {
 // 967 is 931 plus the 37 the plain command block adds, less the one row
 // services.minItems withdrew: the checks list, the check definition and its
 // fields, and the check_failed policy key.
+// 976 is 974 plus the unevaluated policy key, a string with an enum, which adds
+// two constraints.
 // 974 is 973 plus the record flag on an egress rule. It is a boolean, so it adds
 // one type constraint. The seed and emulate bases prune it, because their modes
 // refuse record.
-const wantConstraints = 974
+const wantConstraints = 976
 
 // wantExceptions is how many constraints schemabounds.go deliberately does not
 // enforce. Every one is a published row that is wrong rather than a gap, and

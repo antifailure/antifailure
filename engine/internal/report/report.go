@@ -777,6 +777,14 @@ func (r Run) InvariantsViolated() int {
 	return n
 }
 
+// Unevaluated counts what the run could not look at: the invariants that
+// produced no verdict and the checks that were blocked. Blocked workflows are
+// not in it; they have their own rule. unevaluatedFinding reads these two
+// numbers, and so does the MCP copy of it.
+func (r Run) Unevaluated() (invariants, checks int) {
+	return r.invariantsErrored(), r.checksWith(VerdictBlocked)
+}
+
 // invariantsErrored counts the invariants that produced no verdict.
 func (r Run) invariantsErrored() int {
 	n := 0
@@ -842,7 +850,7 @@ func (r Run) invariantSection() string {
 	for _, i := range r.Invariants {
 		switch {
 		case i.Error != "":
-			fmt.Fprintf(&b, "Invariant `%s` could not be checked%s: %s Nothing here counts against the change.\n\n",
+			fmt.Fprintf(&b, "Invariant `%s` could not be checked%s: %s policy.unevaluated decides whether that counts against the change.\n\n",
 				i.Name, checksNote(i), oneLine(i.Error))
 		case i.Violated():
 			if i.TimedOut {

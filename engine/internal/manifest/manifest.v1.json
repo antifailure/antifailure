@@ -2235,6 +2235,16 @@
           "default": "fail",
           "description": "A check that exited with a status other than its expect_exit. A check that could not start is blocked and is never counted here. One that timed out is a failure and is counted. Defaults to fail, so a declared check that fails stops the merge."
         },
+        "unevaluated": {
+          "type": "string",
+          "enum": [
+            "ignore",
+            "warn",
+            "fail"
+          ],
+          "default": "fail",
+          "description": "An invariant that could not be evaluated, or a check that could not run, counts against the change at this level, which defaults to fail; warn records it and exits zero, and ignore drops it."
+        },
         "review": {
           "type": "string",
           "enum": [

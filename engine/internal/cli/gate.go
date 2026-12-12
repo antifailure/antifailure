@@ -40,6 +40,7 @@ const (
 
 	ruleWorkflowsUnverified = "workflows_unverified"
 	ruleCheckFailed         = "check_failed"
+	ruleUnevaluated         = "unevaluated"
 )
 
 // migrationFindings delegates to the deterministic evaluator.
@@ -226,6 +227,53 @@ func checkFailedFinding(run report.Run, p report.Policy) *report.Finding {
 	}
 }
 
+// unevaluatedFinding is what the run could not look at: an invariant that
+// produced no verdict, and a check that was blocked. It is the fail-open gap
+// closed. Before this, a blocked invariant or a blocked check exited zero, so a
+// run in which nobody read the data read as a pass.
+//
+// Nil when the policy ignores it or nothing was unevaluated. A blocked
+// workflow is not in it: a workflow the runner could not carry through is a
+// gap in the tooling and is judged by workflows_unverified, the same as before.
+//
+// The detail gives the counts and the first reason the engine wrote down. An
+// invariant's reason comes before a check's, because the invariants are asked
+// first. A check's Detail is the engine's reason only, never the command's
+// output, so it is safe to put in the pull request comment.
+func unevaluatedFinding(run report.Run, p report.Policy) *report.Finding {
+	if p.Unevaluated == report.LevelIgnore {
+		return nil
+	}
+	invariants, checks := run.Unevaluated()
+	if invariants+checks == 0 {
+		return nil
+	}
+	where := ""
+	reason := ""
+	for _, i := range run.Invariants {
+		if i.Error != "" {
+			where, reason = i.Name, i.Error
+			break
+		}
+	}
+	if reason == "" && checks > 0 {
+		for _, c := range run.Checks {
+			if c.Verdict == report.VerdictBlocked {
+				where, reason = c.Name, firstBlockedDetail(run.Checks)
+				break
+			}
+		}
+	}
+	return &report.Finding{
+		Rule: ruleUnevaluated, Level: p.Unevaluated,
+		Count: invariants + checks, Where: where,
+		Title: "Something could not be checked, so the change is not proven.",
+		Detail: fmt.Sprintf("%s could not be evaluated and %s could not run. The first reason given: %s.",
+			plural(invariants, "invariant", "invariants"), plural(checks, "check", "checks"), reason),
+		Fix: "Read the rows for what stopped each one. To record that unchecked work is accepted, set policy.unevaluated to warn.",
+	}
+}
+
 // checkFindings is every finding the run's checks produce, for the run's
 // finish step to add to the run's findings before the verdict is read. That
 // step is where the check runner is wired in, so a check that fails is judged
@@ -324,6 +372,11 @@ func gateError(f report.Finding) error {
 		// the check and not the migration or security subsystem a generic code
 		// would point at.
 		return aferrors.Coded(aferrors.AFAGT026, "check", f.Where, "detail", f.Detail)
+	case ruleUnevaluated:
+		// The catalog's "no workflow reached a verdict" entry is the closest
+		// exit this gap has: a declared invariant or check that was never
+		// looked at. The detail carries the counts and the first reason.
+		return aferrors.Coded(aferrors.AFAGT007, "detail", f.Detail)
 	case ruleWorkflowsUnverified:
 		if f.Title == budgetStoppedTitle {
 			return aferrors.Coded(aferrors.AFAGT024, "workflow", f.Where, "detail", f.Detail)

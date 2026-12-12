@@ -207,6 +207,9 @@ func runWorkflows(
 	if f := failingCheckFinding(run, p.Gate); f != nil {
 		findings = append(findings, *f)
 	}
+	if f := unevaluatedFinding(run, p.Gate); f != nil {
+		findings = append(findings, *f)
+	}
 	run.Findings = findings
 
 	body := &ResultBody{
@@ -230,6 +233,66 @@ func runWorkflows(
 // same literal engine/internal/cli uses, for the reason ruleWorkflowsUnverified
 // is spelled out below.
 const ruleCheckFailed = "check_failed"
+
+// ruleUnevaluated is the manifest policy key an invariant or check that could
+// not be evaluated is ranked by. The same literal engine/internal/cli uses.
+const ruleUnevaluated = "unevaluated"
+
+// unevaluatedFinding is what the run could not look at: an invariant that
+// produced no verdict and a check that was blocked. A near copy of
+// unevaluatedFinding in engine/internal/cli, which cannot be shared because
+// that package imports this one. Blocked workflows are not in it.
+//
+// The detail names the counts. It quotes a reason only for a blocked check.
+// An invariant's error is a database message, and a database message can quote
+// the manifest's own SQL, so it stays in the invariant's row rather than in
+// the finding a caller reads first.
+func unevaluatedFinding(run report.Run, p report.Policy) *report.Finding {
+	if p.Unevaluated == report.LevelIgnore {
+		return nil
+	}
+	invariants, checks := run.Unevaluated()
+	if invariants+checks == 0 {
+		return nil
+	}
+	where := ""
+	reason := ""
+	for _, i := range run.Invariants {
+		if i.Error != "" {
+			where = i.Name
+			break
+		}
+	}
+	for _, c := range run.Checks {
+		if c.Verdict == report.VerdictBlocked {
+			if where == "" {
+				where = c.Name
+			}
+			if invariants == 0 {
+				reason = c.Detail
+				if reason == "" {
+					reason = "no reason was recorded"
+				}
+			}
+			break
+		}
+	}
+	detail := fmt.Sprintf("%s could not be evaluated and %s could not run.",
+		plural(invariants, "invariant", "invariants"), plural(checks, "check", "checks"))
+	switch {
+	case invariants > 0:
+		detail += " The reason for each is in its row."
+	case reason != "":
+		detail += " The first reason given: " + neutralize(reason, 300) + "."
+	}
+	return &report.Finding{
+		Rule: ruleUnevaluated, Level: p.Unevaluated,
+		Count: invariants + checks, Where: neutralize(where, 128),
+		Title:  "Something could not be checked, so the change is not proven.",
+		Detail: detail,
+		Fix:    "Read the rows for what stopped each one. To record that unchecked work is accepted, set policy.unevaluated to warn.",
+	}
+}
 
 // failingCheckFinding is the finding a failing check produces.
 //

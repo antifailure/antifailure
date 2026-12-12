@@ -92,21 +92,30 @@ func TestCIChecksOnly_VerdictTable(t *testing.T) {
 		return check.Result{Name: n, Verdict: check.VerdictBlocked, Detail: "command not found on PATH: tsc"}
 	}
 	cases := []struct {
-		name     string
-		results  []check.Result
-		policy   schema.PolicyLevel
-		exitCode int // 0 means the command exits zero
-		code     aferrors.Code
-		title    string
-		headline string
-		verdict  string
+		name    string
+		results []check.Result
+		policy  schema.PolicyLevel
+		// unevaluated is policy.unevaluated; empty is the default, which fails.
+		unevaluated schema.PolicyLevel
+		exitCode    int // 0 means the command exits zero
+		code        aferrors.Code
+		title       string
+		headline    string
+		verdict     string
 	}{
 		{name: "all pass exits zero",
 			results: []check.Result{pass("unit"), pass("types")}, policy: schema.PolicyFail,
 			headline: "All 2 checks passed.", verdict: report.VerdictPass},
-		{name: "one pass and one blocked exits zero and says so",
+		{name: "one pass and one blocked fails under the default unevaluated policy",
 			results: []check.Result{pass("unit"), blocked("types")}, policy: schema.PolicyFail,
-			headline: "1 check passed, and 1 check could not be run. Nothing here counts against the change.", verdict: report.VerdictBlocked},
+			code: aferrors.AFAGT007, verdict: report.VerdictFail},
+		{name: "one pass and one blocked under unevaluated warn exits zero",
+			results: []check.Result{pass("unit"), blocked("types")}, policy: schema.PolicyFail,
+			unevaluated: schema.PolicyWarn, verdict: report.VerdictWarn},
+		{name: "one pass and one blocked under unevaluated ignore exits zero and says so",
+			results: []check.Result{pass("unit"), blocked("types")}, policy: schema.PolicyFail,
+			unevaluated: schema.PolicyIgnore,
+			headline:    "1 check passed, and 1 check could not be run. Nothing here counts against the change.", verdict: report.VerdictBlocked},
 		{name: "every check blocked exits nonzero with the new title",
 			results: []check.Result{blocked("unit"), blocked("types")}, policy: schema.PolicyFail,
 			code: aferrors.AFAGT007, title: "No check could be run, so nothing about the change was checked.",
@@ -130,10 +139,13 @@ func TestCIChecksOnly_VerdictTable(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			gate := report.Configure(&schema.Policy{CheckFailed: c.policy})
+			gate := report.Configure(&schema.Policy{CheckFailed: c.policy, Unevaluated: c.unevaluated})
 			run := report.Run{Checks: reportChecks(c.results, time.Now())}
 			run.Findings = append(run.Findings, checkFindings(run, gate)...)
 			if f := workflowsUnverifiedFinding(run, gate); f != nil {
+				run.Findings = append(run.Findings, *f)
+			}
+			if f := unevaluatedFinding(run, gate); f != nil {
 				run.Findings = append(run.Findings, *f)
 			}
 			require.Equal(t, c.verdict, run.Verdict(), "verdict")

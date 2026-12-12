@@ -216,6 +216,41 @@ func TestRunWorkflows_InvariantRowsAreWithheldAndTheirCountIsNot(t *testing.T) {
 		"a caller looking for the rows must learn why they are absent")
 }
 
+// The same blocked invariant at each level of policy.unevaluated. Fail is the
+// default above; warn records the gap and does not fail the change; ignore drops
+// it and leaves the run blocked, the verdict a gap has always had when nothing
+// else counts against the change.
+func TestRunWorkflows_AnUnevaluatedInvariantFollowsItsPolicyLevel(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		level   report.Level
+		verdict string
+	}{
+		{report.LevelWarn, report.VerdictWarn},
+		{report.LevelIgnore, report.VerdictBlocked},
+	}
+	for _, c := range cases {
+		t.Run(string(c.level), func(t *testing.T) {
+			t.Parallel()
+			rep := &env.TestReport{
+				Passed:  1,
+				Results: []env.WorkflowResult{workflowResult("checkout", report.VerdictPass, "")},
+				Invariants: []env.InvariantResult{{
+					Name:  "no-orphaned-orders",
+					Error: `pq: relation "orders" does not exist`,
+				}},
+			}
+			h := newToolHarness(t)
+			h.project.Gate.Unevaluated = c.level
+			native, _, fault := runWorkflows(
+				context.Background(), h.project, h.engine,
+				fakeDrive(rep), h.newRun(t, "run_browser_workflows"), nil, 2, "", false)
+			require.Nil(t, fault)
+			require.Equal(t, c.verdict, native, "policy.unevaluated: %s", c.level)
+		})
+	}
+}
+
 func TestRunWorkflows_AnInvariantThatCouldNotBeAskedIsNotAViolation(t *testing.T) {
 	t.Parallel()
 	// An invariant that could not be asked has found nothing. Reporting it as
@@ -233,8 +268,11 @@ func TestRunWorkflows_AnInvariantThatCouldNotBeAskedIsNotAViolation(t *testing.T
 		context.Background(), h.project, h.engine,
 		fakeDrive(rep), h.newRun(t, "run_browser_workflows"), nil, 2, "", false)
 	require.Nil(t, fault)
-	require.Equal(t, report.VerdictBlocked, native,
-		"a blocked invariant is a fact about us: it must not fail the change, and it must not read as a pass either")
+	// policy.unevaluated defaults to fail: an invariant nobody could ask is a gap
+	// in the run, so it fails the change rather than reading as a pass. The
+	// verdicts for warn and ignore are asserted below.
+	require.Equal(t, report.VerdictFail, native,
+		"a blocked invariant fails the change by default: nobody looked at the data, and a pass would say it was fine")
 
 	var doc workflowsDoc
 	require.NoError(t, remarshal(body.Detail, &doc))

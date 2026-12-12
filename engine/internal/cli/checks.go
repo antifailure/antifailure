@@ -19,8 +19,8 @@ import (
 // A failing check fails the command only when the policy's check_failed level is
 // fail, and it is judged by the same finding the gate builds for af ci, so the
 // two commands cannot disagree about one check. A warn exits zero, because that
-// is what warn means. A blocked check never fails the command on its own: it is a
-// gap in the machine that ran it, and says nothing about the change.
+// is what warn means. A blocked check is judged by policy.unevaluated, through
+// unevaluatedVerdict, and not here.
 func checksVerdict(m *schema.Manifest, results []check.Result, now time.Time) (warning string, failure error) {
 	gate := report.Configure(m.Policy)
 	run := report.Run{Checks: reportChecks(results, now)}
@@ -30,6 +30,27 @@ func checksVerdict(m *schema.Manifest, results []check.Result, now time.Time) (w
 		return "", nil
 	case f.Level == report.LevelWarn:
 		return "A failing check is recorded as a warning, because policy.check_failed is warn.", nil
+	default:
+		return "", silent(gateError(*f))
+	}
+}
+
+// unevaluatedVerdict is what the invariants and checks that could not be
+// evaluated mean for af test. It is the finding af ci builds from the same
+// results, so af test and af ci cannot disagree about a blocked check or a
+// blocked invariant. At fail it returns the error that fails the command. At
+// warn it returns the finding's title as the warning and exits zero. A blocked
+// workflow is not here: it has its own rule, as it always has.
+func unevaluatedVerdict(
+	m *schema.Manifest, invariants []env.InvariantResult, results []check.Result, now time.Time,
+) (warning string, failure error) {
+	run := report.Run{Invariants: reportInvariants(invariants), Checks: reportChecks(results, now)}
+	f := unevaluatedFinding(run, report.Configure(m.Policy))
+	switch {
+	case f == nil:
+		return "", nil
+	case f.Level == report.LevelWarn:
+		return f.Title + " policy.unevaluated is warn, so this is recorded and does not fail the command.", nil
 	default:
 		return "", silent(gateError(*f))
 	}
@@ -164,8 +185,8 @@ func printChecksSummary(e *Env, results []check.Result) {
 		plural(blocked, "check", "checks"), took.Round(time.Second))
 	if blocked > 0 {
 		e.Out.Println(e.Out.Wrap(
-			"  A blocked check could not be started, so it says nothing about the change "+
-				"and counts against nothing.", 2))
+			"  A blocked check could not be started, so it says nothing about the change. "+
+				"policy.unevaluated decides whether that fails the run.", 2))
 	}
 }
 

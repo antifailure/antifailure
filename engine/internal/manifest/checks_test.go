@@ -258,6 +258,42 @@ func TestPolicy_CheckFailedRefusesANonLevel(t *testing.T) {
 	require.True(t, hasProblemUnder(ps, "policy.check_failed"), messages(ps))
 }
 
+// policy.unevaluated is the fail-open gap closed: an invariant nobody could
+// evaluate, or a check that never ran. It defaults to fail, takes all three
+// levels, and refuses any other word at the line the way every policy key does.
+func TestPolicy_UnevaluatedDefaultsToFail(t *testing.T) {
+	t.Parallel()
+	m := mustParse(t, minimal)
+	require.Equal(t, schema.PolicyFail, m.Policy.Unevaluated,
+		"a gap in the run fails the change unless the project says otherwise")
+}
+
+func TestPolicy_UnevaluatedAcceptsEachLevel(t *testing.T) {
+	t.Parallel()
+	for _, level := range []schema.PolicyLevel{schema.PolicyFail, schema.PolicyWarn, schema.PolicyIgnore} {
+		body := "version: 1\nname: shop\nservices:\n  - name: web\n    port: 3000\n" +
+			"policy:\n  unevaluated: " + string(level) + "\n"
+		m := mustParse(t, body)
+		require.Equal(t, level, m.Policy.Unevaluated, "policy.unevaluated: %s", level)
+	}
+}
+
+func TestPolicy_UnevaluatedRefusesANonLevel(t *testing.T) {
+	t.Parallel()
+	body := "version: 1\nname: shop\nservices:\n  - name: web\n    port: 3000\n" +
+		"policy:\n  unevaluated: block\n"
+	_, err := parse(t, body)
+	ps := problems(t, err)
+	require.True(t, hasProblemUnder(ps, "policy.unevaluated"), messages(ps))
+}
+
+func TestPolicy_UnevaluatedIsListedByExplain(t *testing.T) {
+	t.Parallel()
+	m := mustParse(t, minimal)
+	out := manifest.Explain(m, 100)
+	require.Contains(t, out, "unevaluated", "the policy listing names the key that fails an unevaluated gap")
+}
+
 // The keys this change adds are in the known list, so a typo gets the
 // suggestion every other key gets instead of an unknown-key message with none.
 func TestChecks_ATypoOfANewKeyIsSuggested(t *testing.T) {
