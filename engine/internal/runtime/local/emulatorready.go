@@ -141,6 +141,11 @@ func (r *Runtime) waitEmulatorsReady(
 	}
 	proxy := proxyName(envID)
 	for _, e := range emulators {
+		if e.InSidecar {
+			// Answered by the sidecar itself, which is already ready when this
+			// runs, so there is no listener of its own to dial.
+			continue
+		}
 		if e.Port <= 0 {
 			// Nothing to dial. A registration without a port is refused
 			// upstream, and a runtime that invented one would be probing an

@@ -1,8 +1,14 @@
 // Package emulator declares the third party emulators this build can start.
 //
-// Antifailure does not write emulators. LocalStack, Azurite and the vendors'
-// own emulators exist and carry years of fidelity work that a hand written
-// replacement would not have, and nobody buys this product because its S3
+// Antifailure does not write emulators, with one stated exception. Supabase
+// Storage is answered inside the sidecar, because the vendor's emulator image
+// needs a database and a JWT secret an environment cannot supply to a
+// container. Its registration is in supabase.go, and the reasons are in the
+// header of cmd/af-proxy/supabase_storage.go.
+//
+// Otherwise Antifailure writes no emulators. LocalStack, Azurite and the
+// vendors' own emulators exist and carry years of fidelity work that a hand
+// written replacement would not have, and nobody buys this product because its S3
 // emulator is good. What the engine adds is that the application needs no
 // endpoint override to reach one: every name resolves to the sidecar, the
 // sidecar terminates TLS with a certificate authority the environment already
@@ -124,6 +130,11 @@ type Emulator struct {
 	// disagree exactly where it matters: the de facto GCS emulator is not
 	// published by Google, because Google ships none.
 	Maintainer extension.EmulatorMaintainer
+	// InSidecar reports whether this emulator runs inside the sidecar process
+	// rather than in a container. When true, Image, Port, Env, Command must
+	// be empty/zero, and the sidecar will answer the emulator's routes
+	// directly.
+	InSidecar bool
 }
 
 // Name is the value an egress rule names this emulator by.
@@ -157,7 +168,12 @@ func (e *Emulator) Container() extension.EmulatorContainer {
 	}
 	cmd := append([]string(nil), e.Command...)
 	return extension.EmulatorContainer{
-		Image: e.Image, Port: e.Port, Env: env, Command: cmd, Maintainer: e.Maintainer,
+		Image:      e.Image,
+		Port:       e.Port,
+		Env:        env,
+		Command:    cmd,
+		Maintainer: e.Maintainer,
+		InSidecar:  e.InSidecar,
 	}
 }
 

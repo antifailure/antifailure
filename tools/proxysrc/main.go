@@ -49,6 +49,7 @@ var sources = []string{
 	"cmd/af-proxy/h2.go",
 	"cmd/af-proxy/capture.go",
 	"cmd/af-proxy/emulate.go",
+	"cmd/af-proxy/supabase_storage.go",
 	"cmd/af-proxy/sandbox.go",
 	"cmd/af-proxy/stream.go",
 	"cmd/af-proxy/limit.go",

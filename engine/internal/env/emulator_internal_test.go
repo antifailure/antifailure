@@ -16,19 +16,20 @@ import (
 // testEmulator is a registration, with nothing behind it. The registry stores
 // declarations, so a declaration is all a resolver test needs.
 type testEmulator struct {
-	name  string
-	hosts []string
-	image string
-	port  int
-	env   map[string]string
-	cmd   []string
+	name      string
+	hosts     []string
+	image     string
+	port      int
+	env       map[string]string
+	cmd       []string
+	inSidecar bool
 }
 
 func (e testEmulator) Name() string    { return e.name }
 func (e testEmulator) Hosts() []string { return e.hosts }
 func (e testEmulator) Container() extension.EmulatorContainer {
 	return extension.EmulatorContainer{
-		Image: e.image, Port: e.port, Env: e.env, Command: e.cmd,
+		Image: e.image, Port: e.port, Env: e.env, Command: e.cmd, InSidecar: e.inSidecar,
 	}
 }
 
@@ -166,4 +167,22 @@ func TestUnregisteredEmulator_ListsTheRegisteredNamesInOneOrder(t *testing.T) {
 		emulateRule("s3.amazonaws.com", "localstack"),
 		[]string{"pubsub", "azurite"})
 	require.Less(t, strings.Index(msg, "azurite"), strings.Index(msg, "pubsub"))
+}
+
+// An in-sidecar registration has no container, and the spec the runtime
+// receives must say so. If the flag were dropped here, the runtime would start
+// a container for an image that is not there.
+func TestEmulatorsFor_CarriesTheInSidecarFlagToTheRuntime(t *testing.T) {
+	t.Parallel()
+	reg := registryWith(testEmulator{
+		name: "supabase-storage", hosts: []string{"*.supabase.co"}, inSidecar: true,
+	})
+	specs, err := emulatorsFor(&schema.Egress{
+		Rules: []schema.EgressRule{emulateRule("*.supabase.co", "supabase-storage")},
+	}, reg)
+	require.NoError(t, err)
+	require.Len(t, specs, 1)
+	require.True(t, specs[0].InSidecar)
+	require.Empty(t, specs[0].Image)
+	require.Zero(t, specs[0].Port)
 }

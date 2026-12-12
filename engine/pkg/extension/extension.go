@@ -585,6 +585,12 @@ type EmulatorContainer struct {
 	// one level is what the known cases need, and a graph here would be a
 	// dependency resolver nobody asked for.
 	Companions []EmulatorContainer
+	// InSidecar reports whether this emulator runs inside the sidecar process
+	// rather than in a container. When true, Image, Port, Env, Command and
+	// Companions must be empty/zero, and the sidecar will answer the emulator's
+	// routes directly. The registry refuses an InSidecar emulator that names an
+	// image, so the field cannot be used to smuggle a container.
+	InSidecar bool
 }
 
 // EmulatorMaintainer says who stands behind an emulator image.
@@ -1122,10 +1128,43 @@ func (r *Registry) Validate(reserved map[string][]string) error {
 // MSSQL image somebody forgot to pin rather than only the Service Bus emulator
 // that pulled it in, which is the difference between a message you can act on
 // and one you have to go looking behind.
+//
+// For an InSidecar emulator, Image, Port, Env, Command and Companions must be
+// empty/zero, and the maintainer must be first_party. An InSidecar emulator
+// that names an image is refused so the field cannot be used to smuggle a
+// container.
 func validateEmulatorContainer(name, companion string, c EmulatorContainer) error {
 	what := fmt.Sprintf("the emulator %q", name)
 	if companion != "" {
 		what = fmt.Sprintf("the companion %q of the emulator %q", companion, name)
+	}
+	if c.InSidecar {
+		if c.Image != "" {
+			return fmt.Errorf(
+				"%s is marked InSidecar but names an image %q. An in-sidecar emulator runs "+
+					"inside the sidecar process and must not declare a container image", what, c.Image)
+		}
+		if c.Port != 0 {
+			return fmt.Errorf(
+				"%s is marked InSidecar but declares a port %d. An in-sidecar emulator has no port", what, c.Port)
+		}
+		if len(c.Env) > 0 {
+			return fmt.Errorf(
+				"%s is marked InSidecar but declares environment variables. An in-sidecar emulator has no container environment", what)
+		}
+		if len(c.Command) > 0 {
+			return fmt.Errorf(
+				"%s is marked InSidecar but declares a command. An in-sidecar emulator has no command", what)
+		}
+		if len(c.Companions) > 0 {
+			return fmt.Errorf(
+				"%s is marked InSidecar but declares companions. An in-sidecar emulator has no companions", what)
+		}
+		if c.Maintainer != MaintainerFirstParty {
+			return fmt.Errorf(
+				"%s is marked InSidecar but declares maintainer %q. An in-sidecar emulator must be first_party", what, c.Maintainer)
+		}
+		return nil
 	}
 	if !strings.Contains(c.Image, "@sha256:") {
 		return fmt.Errorf(

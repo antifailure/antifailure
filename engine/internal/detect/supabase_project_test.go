@@ -1,6 +1,7 @@
 package detect_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -116,6 +117,37 @@ func TestSupabase_AsOnlyAnSDKTheWildcardRulesAreStillDrafted(t *testing.T) {
 	for _, rule := range draft.Egress.Rules {
 		hosts[rule.Host] = rule.Mode
 	}
-	require.Equal(t, schema.ModeAllow, hosts["*.supabase.co"])
-	require.Equal(t, schema.ModeAllow, hosts["*.supabase.in"])
+	// The docker provider no longer drafts an allow rule for Supabase, because
+	// an allow would send the environment's keys to production. Storage is
+	// answered by the in-sidecar emulator, and .in is left to the default.
+	require.Equal(t, schema.ModeEmulate, hosts["*.supabase.co"])
+	require.NotContains(t, hosts, "*.supabase.in")
+}
+
+// With a docker database, the Storage host is answered by the in-sidecar
+// emulator and only /storage/v1 is routed to it. Nothing else on Supabase is
+// allowed through, because an allow would carry production keys to production.
+func TestSupabase_WithADockerDatabaseStorageIsEmulatedOnlyUnderItsPath(t *testing.T) {
+	t.Parallel()
+	files := supabaseTree(nil)
+	delete(files, "supabase/config.toml")
+	draft := run(t, "shop", files).Draft
+	require.Equal(t, schema.DBDocker, draft.Database.Provider)
+
+	var storage []schema.EgressRule
+	for _, rule := range draft.Egress.Rules {
+		require.NotEqual(t, "*.supabase.in", rule.Host,
+			"the .in host must fall to the default block with a docker database")
+		if strings.Contains(rule.Host, "supabase") {
+			require.Equal(t, schema.ModeEmulate, rule.Mode,
+				"no Supabase host may be allowed through to production: %+v", rule)
+			storage = append(storage, rule)
+		}
+	}
+	require.Len(t, storage, 1)
+	require.Equal(t, "*.supabase.co", storage[0].Host)
+	require.Equal(t, "supabase-storage", storage[0].Emulator)
+	require.Equal(t, []string{"/storage/v1"}, storage[0].Paths)
+	require.NotEmpty(t, storage[0].Note)
+	requireDraftValidates(t, draft, files)
 }

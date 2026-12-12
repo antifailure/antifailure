@@ -65,15 +65,31 @@ func companionName(envID, name string) string { return name + "-" + envID }
 // That is the whole difference between a companion and a second emulator.
 func CompanionAlias(name string) string { return name }
 
+// inSidecarAddressPrefix marks the route of an emulator that runs inside the
+// sidecar. It must match the prefix serveEmulated dispatches on in the sidecar,
+// which is a separate package and cannot be imported from here, so a test in
+// this package pins the literal.
+const inSidecarAddressPrefix = "inproc:"
+
 // emulatorRoutes maps each emulator to where the sidecar forwards to.
+//
+// For an InSidecar emulator, the address is a sentinel that is never dialled;
+// serveEmulated in the sidecar handles it directly.
 func emulatorRoutes(specs []provider.EmulatorSpec) map[string]emulatorRoute {
 	if len(specs) == 0 {
 		return nil
 	}
 	out := make(map[string]emulatorRoute, len(specs))
 	for _, e := range specs {
-		out[e.Name] = emulatorRoute{
-			Address: fmt.Sprintf("%s:%d", EmulatorAlias(e.Name), e.Port),
+		if e.InSidecar {
+			// The sidecar answers this name from its own process. The address
+			// is a sentinel, and serveEmulated refuses any name it was not
+			// built with.
+			out[e.Name] = emulatorRoute{Address: inSidecarAddressPrefix + e.Name}
+		} else {
+			out[e.Name] = emulatorRoute{
+				Address: fmt.Sprintf("%s:%d", EmulatorAlias(e.Name), e.Port),
+			}
 		}
 	}
 	return out
@@ -110,6 +126,12 @@ func (r *Runtime) startEmulator(
 	journal func(string, string) error,
 	progress func(string),
 ) error {
+	// InSidecar emulators run inside the sidecar process; no container to start.
+	if e.InSidecar {
+		progress(fmt.Sprintf("%s emulator runs in-sidecar (no container)", e.Name))
+		return nil
+	}
+
 	// Refused here as well as in the registry. The registry checks a
 	// registration when it is validated, and this checks the spec that
 	// actually reaches the daemon, because the two are different objects and

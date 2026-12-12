@@ -1,0 +1,142 @@
+// The Supabase Storage route, as the sidecar runs it, on its own.
+//
+// This file is NOT compiled by the tools module: it lives under testdata, and
+// the test that uses it copies it, with the handler from
+// engine/cmd/af-proxy/supabase_storage.go, into a scratch module that it builds
+// for linux. The handler is the sidecar's own code, so what the SDK talks to
+// here is the code that ships, and nothing is re-implemented for the test.
+//
+// It answers HTTPS on every name, minting a leaf for the name the client asked
+// for from the environment's authority, and passes each request to the
+// in-process store the way serveSupabaseStorage does.
+
+package main
+
+import (
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"errors"
+	"flag"
+	"io"
+	"log"
+	"math/big"
+	"net"
+	"net/http"
+	"os"
+	"time"
+)
+
+func main() {
+	listen := flag.String("listen", ":443", "where to answer HTTPS")
+	caCertPath := flag.String("ca-cert", "", "the environment's authority, in PEM")
+	caKeyPath := flag.String("ca-key", "", "its RSA private key, in PKCS1 PEM")
+	flag.Parse()
+
+	caCertPEM, err := os.ReadFile(*caCertPath)
+	if err != nil {
+		log.Fatalf("supabaseroute: %v", err)
+	}
+	caKeyPEM, err := os.ReadFile(*caKeyPath)
+	if err != nil {
+		log.Fatalf("supabaseroute: %v", err)
+	}
+	caCert, caKey, err := parseAuthority(caCertPEM, caKeyPEM)
+	if err != nil {
+		log.Fatalf("supabaseroute: %v", err)
+	}
+
+	store := newSupaStorage(os.Stdout)
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(io.LimitReader(r.Body, supaMaxObjectBytes+1))
+		if err != nil {
+			http.Error(w, "could not read the body", http.StatusBadRequest)
+			return
+		}
+		resp := store.Handle(supaRequest{
+			Method: r.Method,
+			Path:   r.URL.Path,
+			Query:  r.URL.Query(),
+			Header: r.Header.Clone(),
+			Body:   body,
+		})
+		for k, vs := range resp.Header {
+			for _, v := range vs {
+				w.Header().Add(k, v)
+			}
+		}
+		w.WriteHeader(resp.Status)
+		if r.Method != http.MethodHead && len(resp.Body) > 0 {
+			_, _ = w.Write(resp.Body)
+		}
+	})
+
+	server := &http.Server{
+		Handler:           handler,
+		ReadHeaderTimeout: 30 * time.Second,
+		TLSConfig: &tls.Config{
+			MinVersion: tls.VersionTLS12,
+			GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+				return mintLeaf(caCert, caKey, hello.ServerName)
+			},
+		},
+	}
+	ln, err := net.Listen("tcp", *listen)
+	if err != nil {
+		log.Fatalf("supabaseroute: %v", err)
+	}
+	log.Printf("supabaseroute: answering on %s", *listen)
+	if err := server.ServeTLS(ln, "", ""); err != nil {
+		log.Fatalf("supabaseroute: %v", err)
+	}
+}
+
+func parseAuthority(certPEM, keyPEM []byte) (*x509.Certificate, *rsa.PrivateKey, error) {
+	block, _ := pem.Decode(certPEM)
+	if block == nil {
+		return nil, nil, errors.New("the authority certificate is not PEM")
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return nil, nil, err
+	}
+	keyBlock, _ := pem.Decode(keyPEM)
+	if keyBlock == nil {
+		return nil, nil, errors.New("the authority key is not PEM")
+	}
+	key, err := x509.ParsePKCS1PrivateKey(keyBlock.Bytes)
+	if err != nil {
+		return nil, nil, err
+	}
+	return cert, key, nil
+}
+
+// mintLeaf signs a certificate for one name with the environment's authority.
+// The name comes from the client's SNI, and a client that sends none gets no
+// certificate at all.
+func mintLeaf(ca *x509.Certificate, caKey *rsa.PrivateKey, name string) (*tls.Certificate, error) {
+	if name == "" {
+		return nil, errors.New("the client named no host")
+	}
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		return nil, err
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(time.Now().UnixNano()),
+		Subject:      pkix.Name{CommonName: name},
+		DNSNames:     []string{name},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, ca, &key.PublicKey, caKey)
+	if err != nil {
+		return nil, err
+	}
+	return &tls.Certificate{Certificate: [][]byte{der, ca.Raw}, PrivateKey: key}, nil
+}

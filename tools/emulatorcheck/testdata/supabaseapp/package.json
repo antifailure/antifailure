@@ -1,0 +1,9 @@
+{
+  "name": "af-emulatorcheck-supabaseapp",
+  "private": true,
+  "type": "module",
+  "description": "The vendor's own Supabase client, driven at the sidecar's Storage route with no endpoint override.",
+  "dependencies": {
+    "@supabase/supabase-js": "2.120.0"
+  }
+}

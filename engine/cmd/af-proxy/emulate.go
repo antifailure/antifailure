@@ -28,6 +28,16 @@ import (
 // body is forwarded to a container on the environment's own network. The
 // application's SDK is configured for production and stays that way.
 //
+// EXCEPTION: Supabase Storage. The official image supabase/storage-api could
+// not be wired as an emulator container. It needs a Postgres with a `postgres`
+// role and supabase roles that the docker provider's Postgres does not have,
+// it needs a JWT secret shared with the application's keys (the application
+// presents production-signed keys the container could not verify), and the
+// emulator registry has no way to give a container the environment's database
+// address or a generated secret. The handler lives in supabase_storage.go and
+// runs inside the sidecar process; the sentinel route address
+// "inproc:supabase-storage" is never dialled.
+//
 // TWO THINGS ARE DELIBERATELY NOT REWRITTEN, and both would look like
 // tidiness.
 //
@@ -49,6 +59,13 @@ import (
 // the shared conventions ask for: it RECORDS the key id and REFUSES a key
 // livekey says is live, which the tripwire already does on all three paths
 // before this function is reached.
+
+// inprocPrefix marks a route whose emulator runs inside this process. The
+// address after it names the emulator, and the address is never dialled.
+const (
+	inprocPrefix          = "inproc:"
+	inprocSupabaseStorage = inprocPrefix + "supabase-storage"
+)
 
 // emulatorRoute is where one emulator answers, on the environment's own
 // network.
@@ -87,6 +104,22 @@ func (p *proxy) serveEmulated(
 			d.RuleHost, d.Emulator)
 		writeRawStatus(w, http.StatusBadGateway, "text/plain; charset=utf-8",
 			missingEmulatorBody(host, req, d, p.emulatorNames()))
+		return
+	}
+
+	// An in-process emulator answers from this process, so its address is a
+	// sentinel and is never dialled. Only the names this build compiled in
+	// are answered. Any other sentinel is refused, because dialling it would
+	// send traffic to a host named "inproc" that nothing resolves.
+	if strings.HasPrefix(route.Address, inprocPrefix) {
+		if route.Address == inprocSupabaseStorage {
+			serveSupabaseStorage(w, req, rec)
+			return
+		}
+		rec.Status = http.StatusBadGateway
+		rec.Error = "unknown in-process emulator"
+		writeRawStatus(w, http.StatusBadGateway, "text/plain; charset=utf-8",
+			fmt.Sprintf("Antifailure has no in-process emulator for %s.\n", d.Emulator))
 		return
 	}
 

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -257,9 +256,10 @@ func TestInit_ASupabaseDatabaseWithNoOtherServiceStillSaysWhyThereIsNoRule(t *te
 	require.Contains(t, said, scopeSentence)
 }
 
-// Supabase as an SDK beside some other database: today's rule and today's
-// caution, unchanged, and no project reference.
-func TestInit_SupabaseAsOnlyAnSDKKeepsItsWildcardAndItsCaution(t *testing.T) {
+// Supabase as an SDK beside a docker database: no allow rule that would reach
+// production's project. Storage is answered by the in-sidecar emulator and the
+// rest of the host falls to the default block.
+func TestInit_SupabaseAsOnlyAnSDKGetsTheStorageEmulatorNotAnAllow(t *testing.T) {
 	t.Parallel()
 	dir := supabaseRepository(t, nil)
 
@@ -272,11 +272,11 @@ func TestInit_SupabaseAsOnlyAnSDKKeepsItsWildcardAndItsCaution(t *testing.T) {
 	require.NotContains(t, written, "provider: supabase")
 	require.NotContains(t, written, "\n  project:")
 	require.Contains(t, written, "'*.supabase.co'")
-	require.Contains(t, written, "'*.supabase.in'")
-	require.Equal(t, 2, strings.Count(written, "supabase.co")+strings.Count(written, "supabase.in"),
-		"expected exactly the two wildcard rules:\n%s", written)
+	require.Contains(t, written, "emulator: supabase-storage")
+	require.NotContains(t, written, "mode: allow")
+	require.NotContains(t, written, "supabase.in")
 
 	said := prose(got.stdout)
-	require.Contains(t, said, "The rule for *.supabase.co names no host")
+	require.NotContains(t, said, "names no host")
 	require.NotContains(t, said, "is allowed automatically")
 }

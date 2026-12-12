@@ -61,8 +61,13 @@ func emulatorsFor(
 		}
 		c := e.Container()
 		spec := provider.EmulatorSpec{
-			Name: e.Name(), Image: c.Image, Port: c.Port, Env: c.Env,
-			Command: c.Command, Maintainer: string(c.Maintainer),
+			Name:       e.Name(),
+			Image:      c.Image,
+			Port:       c.Port,
+			Env:        c.Env,
+			Command:    c.Command,
+			Maintainer: string(c.Maintainer),
+			InSidecar:  c.InSidecar,
 		}
 		// Named by position within the emulator's own namespace, so two
 		// emulators may each declare a companion and neither collides. The

@@ -243,6 +243,12 @@ func proxyName(envID string) string { return "af-proxy-" + envID }
 // emulatorAliases appends each emulator's alias to the internal name list.
 func emulatorAliases(names []string, emulators []provider.EmulatorSpec) []string {
 	for _, e := range emulators {
+		// An in-sidecar emulator has no container and so no name on the
+		// environment's network. Listing it would make the sidecar's resolver
+		// promise a host that nothing answers at.
+		if e.InSidecar {
+			continue
+		}
 		names = append(names, EmulatorAlias(e.Name))
 	}
 	return names

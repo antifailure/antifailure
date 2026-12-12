@@ -48,7 +48,7 @@ func Merge(findings []Finding, root string) (*schema.Manifest, []Question, Propo
 	// promises the opposite.
 	var proposals Proposals
 	proposals.Datastores, m.Datastores = mergeDatastores(findings, hasPostgresFinding(findings))
-	m.Egress, proposals.Emulators = mergeEgress(findings, policy.ManifestScopes(m))
+	m.Egress, proposals.Emulators = mergeEgress(findings, policy.ManifestScopes(m), m.Database.Provider)
 	m.Personas = defaultPersonas(findings)
 	m.Auth = mergeAuth(findings)
 	m.Workflows = suggestedWorkflows(findings)
@@ -924,7 +924,8 @@ func isDatabaseURLName(name string) bool {
 //
 // scopes are the platform scopes the drafted database implies. A host
 // pattern for a domain a scope covers is left out, and the reason is the
-// failure it caused. With the database on Supabase every environment is its
+// failure it caused. db is the database provider the draft settled on, and it
+// changes one rule: see supabaseStorageRule. With the database on Supabase every environment is its
 // own Supabase project, and the catalogue's rule for the SDK is an allow for
 // *.supabase.co, which is every Supabase project there is: af init wrote it,
 // and it was the rule that let an environment holding production's keys reach
@@ -933,7 +934,9 @@ func isDatabaseURLName(name string) bool {
 // SDK beside some other database there is no scope, the application's project
 // is one this product does not create, and the rule and its caution are
 // written as before.
-func mergeEgress(findings []Finding, scopes []policy.Scope) (*schema.Egress, []DetectedEmulator) {
+func mergeEgress(
+	findings []Finding, scopes []policy.Scope, db schema.DBProvider,
+) (*schema.Egress, []DetectedEmulator) {
 	e := &schema.Egress{Default: schema.ModeBlock}
 	seen := map[string]bool{}
 	// A provider's webhook path belongs on the host that serves its API, not
@@ -954,6 +957,16 @@ func mergeEgress(findings []Finding, scopes []policy.Scope) (*schema.Egress, []D
 			Host: f.Subject,
 			Mode: schema.Mode(f.Value),
 			Note: f.Extra["why"],
+		}
+		// With the database on docker, Supabase is only an SDK the application
+		// calls. An allow rule would send its keys to production, so its
+		// storage is answered in the sidecar instead, and the other hosts are
+		// left to the default rule.
+		if db == schema.DBDocker && strings.HasPrefix(f.Subject, "*.supabase.") {
+			if f.Subject != "*.supabase.co" {
+				continue
+			}
+			rule = supabaseStorageRule()
 		}
 		if rule.Mode == schema.ModeSandbox {
 			rule.Credential = f.Extra["credential"]
@@ -978,6 +991,23 @@ func mergeEgress(findings []Finding, scopes []policy.Scope) (*schema.Egress, []D
 	emulators := mergeEmulators(findings, e, seen)
 	sort.SliceStable(e.Rules, func(i, j int) bool { return e.Rules[i].Host < e.Rules[j].Host })
 	return e, emulators
+}
+
+// supabaseStorageRule is the rule drafted for Supabase when its database is a
+// docker container. Only /storage/v1 is answered, by the emulator that runs in
+// the sidecar. /rest/v1 and /auth/v1 on the same host are not emulated, so
+// they fall to the default block, which is the honest answer: a request that
+// reached production's API would use production's keys.
+func supabaseStorageRule() schema.EgressRule {
+	return schema.EgressRule{
+		Host:     "*.supabase.co",
+		Mode:     schema.ModeEmulate,
+		Emulator: "supabase-storage",
+		Paths:    []string{"/storage/v1"},
+		Note: "The database is a docker container, so this Supabase project is not the " +
+			"environment's own. Its storage is answered by Antifailure's emulator, which " +
+			"holds the objects in memory. Its database, auth and REST routes are blocked.",
+	}
 }
 
 // coveredByScope reports whether a host pattern is a wildcard for a domain

@@ -105,21 +105,21 @@ func TestNetExplain_RefusesAPatternAsTheHost(t *testing.T) {
 }
 
 // af init printed "Nothing reaches the internet by accident" under a table
-// holding its own catalogue's *.supabase.co in allow, which reaches every
+// holding its own catalogue's *.upstash.io in allow, which reaches every
 // Supabase customer's project.
 func TestInit_SaysHowFarTheCataloguesWildcardAllowReaches(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	for name, content := range map[string]string{
 		"package.json": `{"name":"notes","scripts":{"start":"next start"},
-			"dependencies":{"next":"15.0.0","@supabase/supabase-js":"2.45.0"}}`,
+			"dependencies":{"next":"15.0.0","@upstash/redis":"1.34.0"}}`,
 		"Dockerfile": "FROM node:20\nCMD [\"node\", \"server.js\"]\n",
 	} {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600))
 	}
 	r := runCLI(t, dir, nil, "init", "--non-interactive")
 	require.Zero(t, r.code, r.stderr)
-	require.Contains(t, r.stdout, "*.supabase.co", "the fixture must draw the Supabase rule or the case says nothing")
+	require.Contains(t, r.stdout, "*.upstash.io", "the fixture must draw a wildcard allow rule or the case says nothing")
 	require.Contains(t, r.stdout, "names no host")
 	require.NotContains(t, r.stdout, "Nothing reaches the internet by accident")
 }

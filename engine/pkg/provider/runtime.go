@@ -334,6 +334,11 @@ type EmulatorSpec struct {
 	// the emulator and not its companions produces an emulator that never
 	// becomes ready, reported as a slow start.
 	Companions []EmulatorCompanion
+	// InSidecar reports whether this emulator runs inside the sidecar process
+	// rather than in a container. When true, Image, Port, Env, Command and
+	// Companions must be empty/zero, and the sidecar will answer the emulator's
+	// routes directly.
+	InSidecar bool
 }
 
 // EmulatorCompanion is a container an emulator does not work without.
