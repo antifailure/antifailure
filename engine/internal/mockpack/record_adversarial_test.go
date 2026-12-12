@@ -121,6 +121,12 @@ func jsonString(s string) string {
 	return string(b)
 }
 
+// jsonMarshal marshals a value to JSON without escaping HTML.
+func jsonMarshal(v any) string {
+	b, _ := json.Marshal(v)
+	return string(b)
+}
+
 // wrap places a payload string as the value of a field called "note" in each body kind.
 func wrap(k kind, payload string) string {
 	switch k {
@@ -416,6 +422,67 @@ func dirtyRows() []row {
 	r3 := sentinel("R3")
 	rows = append(rows, wrapped("R3", "tag-then-encoded-name", "<b>password%3A</b> "+r3, r3)...)
 
+	// S. dirty wrapped rows with fragments and stray end tags.
+	s1a := sentinel("S1a")
+	s1b := sentinel("S1b")
+	rows = append(rows, wrapped("S1", "dirty-fragment-credential-both-sides", "pass<b>word</b>: "+s1a+"</fragment><fragment>password: "+s1b, s1a, s1b)...)
+	s2 := sentinel("S2")
+	rows = append(rows, wrapped("S2", "dirty-fragment-markup-stray-end", "<b>x</b></fragment>password: "+s2, s2)...)
+	s3 := sentinel("S3")
+	rows = append(rows, wrapped("S3", "dirty-fragment-stray-end-tag", "</i>password: "+s3, s3)...)
+	s3b := sentinel("S3b")
+	rows = append(rows, only("S3b", "dirty-fragment-stray-end-tag-text", kindText, "x</i>password: "+s3b, s3b))
+	s6 := sentinel("S6")
+	rows = append(rows, wrapped("S6", "dirty-fragment-nested-markup", "<b>pass</b><i>word: "+s6+"</i>", s6)...)
+	s7 := sentinel("S7")
+	rows = append(rows, wrapped("S7", "dirty-fragment-percent-in-markup", "<b>%70assword: "+s7+"</b> tail", s7)...)
+	s8 := sentinel("S8")
+	jsonFrag := jsonMarshal(map[string]string{"k": "<i>password: " + s8 + "</i> t"})
+	rows = append(rows, wrapped("S8", "dirty-fragment-json-in-fragment", "<b>"+jsonFrag+"</b> end", s8)...)
+	s9 := sentinel("S9")
+	inner := "password: " + s9
+	for i := 0; i < 10; i++ {
+		if i%2 == 0 {
+			inner = "<b>" + inner + "</b> t"
+		} else {
+			inner = jsonMarshal(map[string]string{"k": inner})
+		}
+	}
+	rows = append(rows, wrapped("S9", "dirty-fragment-10-layers", inner, s9)...)
+
+	// S10. leading tag, both sentinels, stray end and start fragment tags.
+	s10a := sentinel("S10a")
+	s10b := sentinel("S10b")
+	rows = append(rows, wrapped("S10", "leading-tag-closes-fake-root", `<b>pass</b>word: `+s10a+`</fragment><fragment>password: `+s10b, s10a, s10b)...)
+
+	// S11. leading tag, stray end fragment then start fragment.
+	s11 := sentinel("S11")
+	rows = append(rows, wrapped("S11", "leading-tag-stray-end-fragment", `<b>x</b> then </fragment>`+`<fragment>`+`password: `+s11, s11)...)
+
+	// S12. leading tag, encoded letter outside.
+	s12 := sentinel("S12")
+	rows = append(rows, wrapped("S12", "leading-tag-encoded-letter", `<b>pass</b>%77ord: `+s12, s12)...)
+
+	// S13. leading tag, text outside, encoded email next to encoded name.
+	s13 := sentinel("S13")
+	rows = append(rows, wrapped("S13", "leading-tag-text-outside-encoded-email", `<i>x</i> %65mail me@x.example.test pass%77ord: `+s13, s13)...)
+
+	// N12. encoded email credential in XML attribute-like position.
+	n12 := sentinel("N12")
+	rows = append(rows, wrapped("N12", "xml-encoded-email-credential", "<r><a>%65mail me@x.example.test pass%77ord:</a><b>"+n12+"</b></r>", n12)...)
+
+	// T. dirty wrapped rows with all six body kinds.
+	t1 := sentinel("T1")
+	rows = append(rows, wrapped("T1", "bold-json-password-inner-i", `<b>x</b> {"password": <i>"`+t1+`"</i>}`, t1)...)
+	t2 := sentinel("T2")
+	rows = append(rows, wrapped("T2", "bold-form-password-inner-i", `<b>x</b> {password: <i>`+t2+`</i>}`, t2)...)
+	t3 := sentinel("T3")
+	rows = append(rows, wrapped("T3", "bold-json-password-plain", `<b>x</b> {"password": "`+t3+`"}`, t3)...)
+	t4 := sentinel("T4")
+	rows = append(rows, wrapped("T4", "bold-pass-i-word", `<b>x</b> pass<i>word</i>: `+t4, t4)...)
+	t5 := sentinel("T5")
+	rows = append(rows, wrapped("T5", "bold-json-api-key-inner-i", `<b>x</b> {"api_key": <i>`+t5+`</i> more}`, t5)...)
+
 	return rows
 }
 
@@ -526,6 +593,26 @@ func keepRows() []keepRow {
 			name: "K17/xml-placeholder-in-note", kind: kindXML,
 			raw:         `<r><note>password: REDACTED</note></r>`,
 			mustContain: []string{"password: REDACTED"},
+		},
+		{
+			name: "K22/json-html-in-string", kind: kindJSON,
+			raw:    `{"html":"<p>Hello</p> and <i>more</i> after"}`,
+			jsonEq: true,
+		},
+		{
+			name: "K23/text-literal-fragment-element", kind: kindText,
+			raw:   `<fragment>hello</fragment> and <i>x</i> end`,
+			exact: true,
+		},
+		{
+			name: "K24/text-anchor-with-attribute", kind: kindText,
+			raw:   `See <a href="x">link</a> here`,
+			exact: true,
+		},
+		{
+			name: "K25/text-leading-tag-two-roots", kind: kindText,
+			raw:   `<b>one</b> <i>two</i>`,
+			exact: true,
 		},
 	}
 }

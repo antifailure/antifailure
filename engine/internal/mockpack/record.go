@@ -1535,8 +1535,8 @@ type xmlLevel struct {
 // When fragment is true:
 //   - Character data at stack depth zero (outside any element) is sanitized as a
 //     normal text run (s.nested(text)) and does NOT set outsideText.
-//   - An end tag with no open element (stack empty) makes the walk FAIL immediately
-//     (return nil, false) so the caller replaces the whole input.
+//   - An end tag with no open element (stack empty) is rejected by the decoder
+//     before the case runs, so no special handling is needed.
 //
 // A credential-named element has its text replaced, and a credential-named
 // attribute has its value replaced. A personal-named element or attribute has
@@ -1561,6 +1561,9 @@ func (s *sanitizer) xmlWalk(body []byte, fragment bool) ([]byte, bool) {
 	// text belongs to.
 	var pending strings.Builder
 	hasPending := false
+	// splitChecked guards the one-time raw-body split-leak check in fragment
+	// mode. It is set after the first non-blank depth-zero run is seen.
+	splitChecked := false
 	flush := func() bool {
 		if !hasPending {
 			return true
@@ -1574,6 +1577,16 @@ func (s *sanitizer) xmlWalk(body []byte, fragment bool) ([]byte, bool) {
 		}
 		if len(stack) == 0 && strings.TrimSpace(text) != "" {
 			if fragment {
+				// Check 1 (T1/T2/T5): the first time the fragment walk meets
+				// non-blank text at depth zero, check the RAW input once for a
+				// credential split across markup. If the raw body leaks when tags
+				// are removed, fail the walk so the caller replaces the whole value.
+				if !splitChecked {
+					splitChecked = true
+					if splitLeaks(string(body), s.encodedHit) {
+						return false
+					}
+				}
 				// In fragment mode, text outside any element is sanitized as a
 				// normal text run and does not cause a failure.
 				text = s.nested(text)
@@ -1688,14 +1701,7 @@ func (s *sanitizer) xmlWalk(body []byte, fragment bool) ([]byte, bool) {
 			if !flush() {
 				return nil, false
 			}
-			if len(stack) == 0 {
-				// Stray end tag at depth zero: in fragment mode this is a failure,
-				// so the caller replaces the whole input. In document mode the decoder
-				// already errors on mismatched end tags, but we guard anyway.
-				if fragment {
-					return nil, false
-				}
-			} else {
+			if len(stack) > 0 {
 				stack = stack[:len(stack)-1]
 			}
 			emitted := t.Name.Local
@@ -2512,10 +2518,6 @@ func scanNested(value, at string, depth int) []string {
 		if depth >= maxNestDepth {
 			return []string{at}
 		}
-		// Early exit: a hit here is also flagged by the walk or the split check below.
-		if xmlRawSplitHit([]byte(trimmed), hiddenByEncoding) {
-			return []string{at}
-		}
 		// Walk XML with depth tracking. In scanNested, XML that starts with < is
 		// always treated as fragment mode (text outside root is scanned, stray end tag is a finding).
 		xmlLeaks, err := xmlDocLeaks(trimmed, at, depth+1, true)
@@ -2775,12 +2777,7 @@ func xmlDocLeaks(text, at string, depth int, fragment bool) ([]string, error) {
 			}
 		case xml.EndElement:
 			flush()
-			if len(stack) == 0 {
-				// Stray end tag at depth zero: in fragment mode this is a finding.
-				if fragment {
-					found = append(found, at+"/<stray-end>")
-				}
-			} else {
+			if len(stack) > 0 {
 				stack = stack[:len(stack)-1]
 			}
 		case xml.CharData:
