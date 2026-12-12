@@ -1195,10 +1195,17 @@ func (v *validator) egress(m *schema.Manifest) {
 		// project: the application's key for production reaches the real
 		// service. The sidecar's scope only confines a rule when the database
 		// is a branch of that platform, so the refusal follows the same line.
-		if r.Mode == schema.ModeAllow && validHostPattern(r.Host) {
+		// Both allow and sandbox send the request to the real host; sandbox
+		// only substitutes the Authorization header, leaving the Supabase
+		// apikey header (the application's own key) untouched.
+		if (r.Mode == schema.ModeAllow || r.Mode == schema.ModeSandbox) && validHostPattern(r.Host) {
 			if platform, wildcard, under := policy.PlatformHostReach(r.Host); under && wildcard && string(databaseProvider(m)) != platform {
+				what := fmt.Sprintf("The rule for %q allows every Supabase project", r.Host)
+				if r.Mode == schema.ModeSandbox {
+					what = fmt.Sprintf("The sandbox rule for %q lets requests out to every Supabase project", r.Host)
+				}
 				v.addCoded("egress_wildcard_platform_allow", base+".host",
-					fmt.Sprintf("The rule for %q allows every Supabase project, and this environment's database is not a Supabase branch, so nothing confines it to one project: the application's own Supabase key, production's included, would be sent to the real service.", r.Host),
+					what+", and this environment's database is not a Supabase branch, so nothing confines it to one project: the application's own Supabase key, production's included, would be sent to the real service.",
 					"Emulate the storage routes instead (mode: emulate, emulator: supabase-storage, paths: [/storage/v1]) and leave the other Supabase hosts to the default block, or name the exact project host you mean to allow, such as abcdefghijklmnopqrst.supabase.co.")
 			}
 		}

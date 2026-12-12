@@ -146,6 +146,9 @@ func TestParse_DoesNotRefuseOtherModesOnAWildcardSupabaseHost(t *testing.T) {
 		schema.ModeMock:    "      fixtures: fixtures/supabase.json\n",
 	}
 	for _, mode := range otherModes(schema.ModeAllow) {
+		if mode == schema.ModeSandbox {
+			continue // refused like allow: it also leaves the environment, with the apikey header untouched
+		}
 		body := allowBody("docker", "*.supabase.co", string(mode), extras[mode])
 		require.Empty(t, supabaseAllowRefusals(t, body), "mode %s", mode)
 	}

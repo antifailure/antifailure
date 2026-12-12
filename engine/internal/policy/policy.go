@@ -674,6 +674,40 @@ func compileScopes(scopes []Scope) ([]compiledScope, error) {
 	return out, nil
 }
 
+// splitRuleHost normalizes a rule's host pattern exactly as the matcher does.
+// It is the single source of truth for the steps the sidecar's compile() performs:
+// lowercase, trim space, reject empty, reject '@', split host:port with port validation,
+// refuse "*.", trim one trailing dot.
+// The matcher's compile() must call this and keep no duplicate of these steps.
+func splitRuleHost(raw string) (host string, port int, err error) {
+	host = strings.ToLower(strings.TrimSpace(raw))
+	if host == "" {
+		return "", 0, errEmptyHost
+	}
+	// A rule names a host, never a login. Refused before the port is split,
+	// because net.SplitHostPort cuts at the last colon and would read
+	// deploy:<password>@registry.example.com as a host and a port, and the
+	// port refusal below would then quote the password back.
+	if strings.Contains(host, "@") {
+		return "", 0, errUserInformation
+	}
+	if h, portText, err := net.SplitHostPort(host); err == nil {
+		n, convErr := strconv.Atoi(portText)
+		if convErr != nil || n <= 0 || n > 65535 {
+			return "", 0, fmt.Errorf("the port %q is not valid", portText)
+		}
+		host, port = h, n
+	}
+	// Before the trailing dot is trimmed, because "*." would otherwise become
+	// "*" and a malformed rule would silently mean match everything. A rule
+	// that widens itself on a typo is the worst kind of security bug.
+	if host == "*." {
+		return "", 0, fmt.Errorf("a wildcard needs a domain after it")
+	}
+	host = strings.TrimSuffix(host, ".")
+	return host, port, nil
+}
+
 // normalizeHost is the form a request's host is compared in.
 func normalizeHost(host string) string {
 	return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
@@ -773,28 +807,60 @@ func (e *Engine) Confines(ruleHost string) bool {
 // pattern under a shared domain, such as *.supabase.com, reaches the
 // platform's own API and poolers, so it counts as reachable too.
 //
-// wildcard is true when the pattern starts with "*.". An exact host such as
-// abcdefghijklmnopqrst.supabase.co is under the domain but is not a wildcard.
+// wildcard is true when the compiled rule is not an exact host or an address:
+// matchAll, a hostSuffix, or hostLabels (a star in ANY label).
 //
-// ok is false for a host that is not under any such domain. The suffix keeps
-// its leading dot, so notsupabase.co and *.notsupabase.co are not under
-// supabase.co, and the domain itself (supabase.co) is not under itself. The
-// comparison ignores case and surrounding space.
+// ok is false for a host that is not under any such domain, or when the
+// pattern is one the matcher refuses outright (compile error). The sidecar
+// refuses such a rule outright, so the validator must agree.
 func PlatformHostReach(host string) (platform string, wildcard bool, ok bool) {
-	pattern := strings.ToLower(strings.TrimSpace(host))
-	wildcard = strings.HasPrefix(pattern, "*.")
+	// First, try to compile the rule the way the matcher does. If it fails,
+	// the sidecar refuses the rule outright, so we report ok=false.
+	c, err := compile(schema.EgressRule{Host: host}, 0)
+	if err != nil {
+		return "", false, false
+	}
+
+	// Determine if this pattern is a wildcard (not an exact host or address).
+	wildcard = c.matchAll || c.hostSuffix != "" || c.hostLabels != nil
+
+	// Normalize the host for the static suffix check against platform domains.
+	normalized, _, _ := splitRuleHost(host)
+
+	// Static check: does the normalized pattern fall under any platform suffix or shared domain?
 	for p, entry := range platforms {
 		for _, suffix := range entry.suffixes {
-			if len(pattern) > len(suffix) && strings.HasSuffix(pattern, suffix) {
+			if len(normalized) > len(suffix) && strings.HasSuffix(normalized, suffix) {
 				return string(p), wildcard, true
 			}
 		}
 		for _, suffix := range entry.shared {
-			if len(pattern) > len(suffix) && strings.HasSuffix(pattern, suffix) {
+			if len(normalized) > len(suffix) && strings.HasSuffix(normalized, suffix) {
 				return string(p), wildcard, true
 			}
 		}
 	}
+
+	// The static check didn't catch it (e.g., *.co, *.*.co, *.supabase.*, *).
+	// Probe the real matcher with synthetic hosts under each platform domain.
+	// If the matcher allows any, the pattern reaches that platform.
+	probes := []string{
+		"aaaaaaaaaaaaaaaaaaaa",
+		"bbbbbbbbbbbbbbbbbbbb",
+		"x.aaaaaaaaaaaaaaaaaaaa",
+	}
+	for p, entry := range platforms {
+		domains := append(append([]string(nil), entry.suffixes...), entry.shared...)
+		for _, domain := range domains {
+			for _, probe := range probes {
+				probeHost := probe + domain
+				if c.matchesHost(probeHost, c.port) {
+					return string(p), wildcard, true
+				}
+			}
+		}
+	}
+
 	return "", wildcard, false
 }
 
@@ -804,13 +870,23 @@ func PlatformHostReach(host string) (platform string, wildcard bool, ok bool) {
 // such as a connection pooler, is not one project's, so it is not reported.
 // A wildcard is never a project host.
 func PlatformProjectHost(host string) (platform string, ok bool) {
-	pattern := strings.ToLower(strings.TrimSpace(host))
-	if strings.HasPrefix(pattern, "*.") {
+	// Compile the rule the way the matcher does. If it fails, it's not a valid project host.
+	c, err := compile(schema.EgressRule{Host: host}, 0)
+	if err != nil {
 		return "", false
 	}
+
+	// Any star anywhere means it's not an exact host.
+	if c.hostExact == "" {
+		return "", false
+	}
+
+	// Normalize the host for the static suffix check against platform suffixes only (not shared).
+	normalized, _, _ := splitRuleHost(host)
+
 	for p, entry := range platforms {
 		for _, suffix := range entry.suffixes {
-			if len(pattern) > len(suffix) && strings.HasSuffix(pattern, suffix) {
+			if len(normalized) > len(suffix) && strings.HasSuffix(normalized, suffix) {
 				return string(p), true
 			}
 		}
@@ -832,32 +908,11 @@ func ruleHostForMessage(host string) string {
 func compile(r schema.EgressRule, index int) (compiled, error) {
 	c := compiled{rule: r, index: index}
 
-	host := strings.ToLower(strings.TrimSpace(r.Host))
-	if host == "" {
-		return c, errEmptyHost
+	host, port, err := splitRuleHost(r.Host)
+	if err != nil {
+		return c, err
 	}
-	// A rule names a host, never a login. Refused before the port is split,
-	// because net.SplitHostPort cuts at the last colon and would read
-	// deploy:<password>@registry.example.com as a host and a port, and the
-	// port refusal below would then quote the password back.
-	if strings.Contains(host, "@") {
-		return c, errUserInformation
-	}
-
-	if h, port, err := net.SplitHostPort(host); err == nil {
-		n, convErr := strconv.Atoi(port)
-		if convErr != nil || n <= 0 || n > 65535 {
-			return c, fmt.Errorf("the port %q is not valid", port)
-		}
-		host, c.port = h, n
-	}
-	// Before the trailing dot is trimmed, because "*." would otherwise become
-	// "*" and a malformed rule would silently mean match everything. A rule
-	// that widens itself on a typo is the worst kind of security bug.
-	if host == "*." {
-		return c, fmt.Errorf("a wildcard needs a domain after it")
-	}
-	host = strings.TrimSuffix(host, ".")
+	c.port = port
 
 	switch {
 	case host == "*":

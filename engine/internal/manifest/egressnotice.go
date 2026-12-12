@@ -33,14 +33,27 @@ func EgressNotices(m *schema.Manifest) []string {
 // refused at load and never reaches here. A shared domain, such as a
 // connection pooler, is not one project's, so it gets no notice.
 func EgressNoticeFor(m *schema.Manifest, r schema.EgressRule) string {
-	if m == nil || r.Mode != schema.ModeAllow {
+	if m == nil {
 		return ""
 	}
-	platform, ok := policy.PlatformProjectHost(r.Host)
-	if !ok || databaseProvider(m) == schema.DBProvider(platform) {
+	switch r.Mode {
+	case schema.ModeAllow:
+		platform, ok := policy.PlatformProjectHost(r.Host)
+		if !ok || databaseProvider(m) == schema.DBProvider(platform) {
+			return ""
+		}
+		return fmt.Sprintf(
+			"Egress allows %s, a Supabase project, and this environment's database is not a Supabase branch, "+
+				"so the application's own key for that project is sent to the real service.", r.Host)
+	case schema.ModeSandbox:
+		platform, ok := policy.PlatformProjectHost(r.Host)
+		if !ok || databaseProvider(m) == schema.DBProvider(platform) {
+			return ""
+		}
+		return fmt.Sprintf(
+			"Egress sends sandbox requests to %s, a Supabase project, and this environment's database is not a Supabase branch, "+
+				"so the application's own key for that project is still sent to the real service in the apikey header.", r.Host)
+	default:
 		return ""
 	}
-	return fmt.Sprintf(
-		"Egress allows %s, a Supabase project, and this environment's database is not a Supabase branch, "+
-			"so the application's own key for that project is sent to the real service.", r.Host)
 }
