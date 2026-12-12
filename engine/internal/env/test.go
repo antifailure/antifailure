@@ -725,7 +725,9 @@ func (o *Orchestrator) markEvidenceUnchecked(report *TestReport, cause string) {
 		r.Outcome.Reproduction = nil
 	}
 	note := fmt.Sprintf("the egress log could not be read (%s), so the run cannot tell whether a workflow "+
-		"touched a response a model invented. Every workflow that passed is reported as unverified.", cause)
+		"touched a response a model invented. Every workflow that passed is reported as unverified. "+
+		"If the log is too large to read (the limit is 64 MiB), repeat the run with a shorter load "+
+		"duration or fewer workflows; otherwise check that the egress sidecar is running with af doctor.", cause)
 	if o.opts.Redactor != nil {
 		note = o.opts.Redactor.String(note)
 	}
