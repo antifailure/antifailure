@@ -257,3 +257,42 @@ func TestSplitCharacterDataIsCoalescedInPlace(t *testing.T) {
 		require.Equal(t, want, string(out), name)
 	}
 }
+
+func TestPastDeadlineAtTopOfNestedReplacesTheTail(t *testing.T) {
+	t.Parallel()
+	parts := make([]string, 0, 3000)
+	for i := 0; i < 3000; i++ {
+		parts = append(parts, fmt.Sprintf(`"s%d"`, i))
+	}
+	body := []byte("[" + strings.Join(parts, ",") + "]")
+	deadline := time.Now().Add(time.Hour)
+
+	// The clock is before the deadline on its first read and after it on every
+	// later read, so the strings after the first check are replaced.
+	out, _ := mockpack.SanitizeWithClockForTest("application/json", body, deadline, lateClock(deadline))
+	require.NotNil(t, out, "the array is still a document")
+	require.Greater(t, strings.Count(string(out), "REDACTED"), 2000, "the tail after the stop")
+
+	// Control: with a far deadline every string is kept.
+	out, _, _ = mockpack.SanitizeWithDeadlineForTest("application/json", body, time.Now().Add(time.Hour))
+	require.JSONEq(t, string(body), string(out))
+}
+
+func TestEncodedNameAcrossElementsIsFlaggedByScan(t *testing.T) {
+	t.Parallel()
+	sent := xmlSentinel()
+	for _, doc := range []string{
+		"<r><a>password%3A</a><b>" + sent + "</b></r>",
+		"<r><a>pass%77ord:</a><b>" + sent + "</b></r>",
+		// Neither element holds a hidden name on its own. Only the joined run reads
+		// as password, so only the split check flags this shape.
+		"<r><a>pass%77</a><b>ord: " + sent + "</b></r>",
+	} {
+		pack := mockpack.Pack{Routes: []mockpack.Route{{
+			Path: "/x", Status: 200, Literal: true,
+			Headers: map[string]string{"Content-Type": "application/xml"},
+			Text:    doc,
+		}}}
+		require.NotEmpty(t, mockpack.ScanPack(pack), "raw %q", doc)
+	}
+}

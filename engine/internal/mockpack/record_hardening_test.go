@@ -3,6 +3,9 @@ package mockpack
 import (
 	"encoding/json"
 	"fmt"
+	"html"
+	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -355,4 +358,79 @@ func TestPlaceholderBeforeClosingMarkupIsNotALeak(t *testing.T) {
 	require.False(t, leaks("<a><password>REDACTED</password></a>"))
 	require.True(t, leaks("password: REDACTED<hunter2"))
 	require.True(t, leaks("password: <b>S</b>"))
+}
+
+// percentLayers encodes s with query escaping n times.
+func percentLayers(s string, n int) string {
+	for i := 0; i < n; i++ {
+		s = url.QueryEscape(s)
+	}
+	return s
+}
+
+func TestEncodingProbesAreBounded(t *testing.T) {
+	t.Parallel()
+	hidden, probes := HiddenByEncodingForTest(percentLayers("password: "+hardeningSecret, 12))
+	require.True(t, hidden, "twelve percent layers")
+	require.LessOrEqual(t, probes, maxEncodingProbes)
+	t.Logf("12 percent layers: hidden=%v probes=%d", hidden, probes)
+
+	// Entities and percent escapes taken in turn, with a credential at the core.
+	mixed := "password: " + hardeningSecret
+	for i := 0; i < 10; i++ {
+		if i%2 == 0 {
+			mixed = url.QueryEscape(mixed)
+		} else {
+			mixed = html.EscapeString(mixed)
+		}
+	}
+	hidden, probes = HiddenByEncodingForTest(mixed)
+	require.True(t, hidden, "entity and percent mix")
+	require.LessOrEqual(t, probes, maxEncodingProbes)
+	t.Logf("entity and percent mix: hidden=%v probes=%d", hidden, probes)
+
+	// A spent tick is held as hidden, with no probe made.
+	hidden, probes = hiddenByEncodingCount("password%3A%20x", func() bool { return false })
+	require.True(t, hidden)
+	require.Equal(t, 0, probes)
+}
+
+func TestPlainTextIsNotProbed(t *testing.T) {
+	t.Parallel()
+	plain := strings.Repeat("plain text with words and numbers 12345. ", 26000)
+	require.GreaterOrEqual(t, len(plain), 1<<20)
+	hidden, probes := HiddenByEncodingForTest(plain)
+	require.False(t, hidden)
+	require.Equal(t, 0, probes, "a megabyte of plain text needs no probe")
+}
+
+func TestOrdinaryPercentAndURLsAreKept(t *testing.T) {
+	t.Parallel()
+	for _, s := range []string{
+		"a%20b", "100%25 sure", "https://x.test/a%20b", "https://x.test/a%2Fb%3Fc%3D1",
+	} {
+		hidden, _ := HiddenByEncodingForTest(s)
+		require.False(t, hidden, "want kept in %q", s)
+	}
+}
+
+// percentEncodeAll escapes every byte of s as %XX, n times over.
+func percentEncodeAll(s string, n int) string {
+	for i := 0; i < n; i++ {
+		var b strings.Builder
+		for j := 0; j < len(s); j++ {
+			fmt.Fprintf(&b, "%%%02X", s[j])
+		}
+		s = b.String()
+	}
+	return s
+}
+
+func TestEncodingDepthRule(t *testing.T) {
+	t.Parallel()
+	hidden, probes := HiddenByEncodingForTest(percentEncodeAll("a b", 4))
+	require.True(t, hidden, "a benign value four layers deep is held as hidden")
+	require.LessOrEqual(t, probes, maxEncodingProbes)
+	hidden, _ = HiddenByEncodingForTest(percentEncodeAll("a b", 3))
+	require.False(t, hidden, "a benign value three layers deep is kept")
 }

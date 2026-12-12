@@ -246,6 +246,9 @@ type sanitizer struct {
 	// clock reads the time that tick compares with the deadline. Nil means the
 	// wall clock. A test sets it to control when a run is past its time.
 	clock func() time.Time
+	// noEncoding marks a probe run, which checks structure and text only and never
+	// checks encodings again. That keeps the encoding check from recursing.
+	noEncoding bool
 }
 
 // tick counts one step of a run and reports whether the run may go on. The clock
@@ -422,10 +425,14 @@ func sanitizeWith(s *sanitizer, contentType string, body []byte) ([]byte, Redact
 	case kindText:
 		out, ok = []byte(s.nested(string(body))), true
 	case kindXML:
+		if !s.noEncoding && xmlRawSplitHit(body) {
+			out, ok = nil, false
+			break
+		}
 		out, ok = s.xmlDocument(body)
 		// A document whose text, split over several elements, still reads as a
 		// credential is dropped whole, the same as an unreadable body.
-		if ok && xmlSplitLeaks(string(out)) {
+		if ok && xmlSplitLeaks(string(out), !s.noEncoding) {
 			out, ok = nil, false
 		}
 	case kindForm:
@@ -509,7 +516,7 @@ func xmlCharData(doc string) (joined, spaced string, ok bool) {
 // credential or personal shape: in its raw text, or in its character data joined
 // and spaced. A document whose character data cannot be read is reported, because
 // its content cannot be checked. Placeholders are clean, as leaks() reads them.
-func xmlSplitLeaks(doc string) bool {
+func xmlSplitLeaks(doc string, enc bool) bool {
 	if leaks(doc) {
 		return true
 	}
@@ -521,7 +528,35 @@ func xmlSplitLeaks(doc string) bool {
 	// that sits against other text, such as Test followed by user@example.test,
 	// would read as one new value that no part of the document holds.
 	placeholders := strings.NewReplacer(secretPlaceholder, "", placeholderEmail, "", placeholderPhone, "")
-	return leaks(placeholders.Replace(joined)) || leaks(placeholders.Replace(spaced))
+	hidden := func(string) bool { return false }
+	if enc {
+		hidden = hiddenByEncoding
+	}
+	for _, t := range []string{joined, spaced} {
+		t = placeholders.Replace(t)
+		if leaks(t) || hidden(t) {
+			return true
+		}
+	}
+	return false
+}
+
+// xmlRawSplitHit reports whether the character data of an XML body, read joined
+// and spaced, is hidden by an encoding, such as a percent escape or a format
+// character inside a name split over elements. Such a body is dropped before it
+// is sanitized. Plain splits are not dropped here: the sanitizer joins them and
+// replaces them in place.
+func xmlRawSplitHit(body []byte) bool {
+	joined, spaced, ok := xmlCharData(string(body))
+	if !ok {
+		return false
+	}
+	for _, t := range []string{joined, spaced} {
+		if hiddenByEncoding(t) {
+			return true
+		}
+	}
+	return false
 }
 
 // jsonDocument sanitizes a JSON document and returns it compact. It reports
@@ -1012,27 +1047,95 @@ func encodingDecodings(s string) []string {
 // the sanitizer's own nested check, and a form that still holds a percent escape
 // is decoded again before it is probed. The value itself is never changed here.
 func hiddenByEncoding(in string) bool {
-	level := []string{in}
+	hidden, _ := hiddenByEncodingCount(in, nil)
+	return hidden
+}
+
+// hiddenByEncodingCount is hiddenByEncoding with its probe count, and an
+// optional tick that is read before each probe. A false tick, or a value that
+// needs more probes than maxEncodingProbes, or a form that still has a layer
+// left at maxEncodingDepth, is held as hidden, so the check fails closed.
+func hiddenByEncodingCount(in string, tick func() bool) (bool, int) {
+	type form struct {
+		text  string
+		depth int
+	}
+	queue := []form{{in, 0}}
 	seen := map[string]bool{in: true}
-	for round := 0; round < 3 && len(level) > 0; round++ {
-		var next []string
-		for _, cur := range level {
-			for _, d := range encodingDecodings(cur) {
-				if seen[d] {
-					continue
-				}
-				seen[d] = true
-				if !percentEscape.MatchString(d) {
-					probe := &sanitizer{}
-					_ = probe.nested(d)
-					if probe.report.Secrets+probe.report.Personal+probe.report.Patterns > 0 {
-						return true
-					}
-				}
-				next = append(next, d)
-			}
+	probes := 0
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		decodings := encodingDecodings(cur.text)
+		if cur.depth >= maxEncodingDepth && len(decodings) > 0 {
+			return true, probes
 		}
-		level = next
+		for _, d := range decodings {
+			if seen[d] {
+				continue
+			}
+			seen[d] = true
+			// Defensive bound: no input found by search reaches the probe budget, since
+			// the decodings of one form mostly repeat forms already seen.
+			if probes >= maxEncodingProbes || (tick != nil && !tick()) {
+				return true, probes
+			}
+			probes++
+			probe := &sanitizer{noEncoding: true}
+			_ = probe.nested(d)
+			// Defensive: the probe's own text pass applies the rules leaks checks, so
+			// leaks(d) adds no hit the probe would miss.
+			if leaks(d) || probe.report.Secrets+probe.report.Personal+probe.report.Patterns > 0 {
+				return true, probes
+			}
+			queue = append(queue, form{d, cur.depth + 1})
+		}
+	}
+	return false, probes
+}
+
+// maxEncodingProbes bounds the probes one encoding check makes, and
+// maxEncodingDepth bounds how many layers of encoding it peels.
+const (
+	maxEncodingProbes = 32
+	maxEncodingDepth  = 3
+)
+
+// encodedHit reports whether the encodings of v hide a credential, within the
+// run's step budget. A probe run never checks encodings, so it reports false.
+func (s *sanitizer) encodedHit(v string) bool {
+	if s.noEncoding {
+		return false
+	}
+	hidden, _ := hiddenByEncodingCount(v, s.tick)
+	return hidden
+}
+
+// textChecked sanitizes v as text, unless its encodings hide a credential, in
+// which case the whole value is replaced.
+func (s *sanitizer) textChecked(v string) string {
+	if s.encodedHit(v) {
+		s.report.Patterns++
+		return secretPlaceholder
+	}
+	return s.text(v)
+}
+
+// tagPattern matches one tag, for the split-text check.
+var tagPattern = regexp.MustCompile(`<[^<>]*>`)
+
+// splitLeaks reports whether text still holds a credential or personal shape
+// once its tags are removed. It reads the text two ways, joined (tags removed)
+// and spaced (tags replaced by a space), with the sanitizer's own placeholders
+// removed first. A credential split across markup, such as pass<b>word: S</b>,
+// is caught this way. hidden is the encoding check to use.
+func splitLeaks(text string, hidden func(string) bool) bool {
+	placeholders := strings.NewReplacer(secretPlaceholder, "", placeholderEmail, "", placeholderPhone, "")
+	for _, t := range []string{tagPattern.ReplaceAllString(text, ""), tagPattern.ReplaceAllString(text, " ")} {
+		t = placeholders.Replace(t)
+		if leaks(t) || hidden(t) {
+			return true
+		}
 	}
 	return false
 }
@@ -1097,6 +1200,10 @@ func secretElementSpans(in string) []elementSpan {
 // still replaced whole. Whatever is left is sanitized as free text, after a
 // encoded form has been checked (hiddenByEncoding).
 func (s *sanitizer) nested(v string) string {
+	if !s.tick() {
+		s.report.Patterns++
+		return secretPlaceholder
+	}
 	// A byte order mark in front of a document is not part of the text, so it is
 	// dropped before the structure is read.
 	v = strings.ReplaceAll(v, "\ufeff", "")
@@ -1117,7 +1224,7 @@ func (s *sanitizer) nested(v string) string {
 			s.report.Patterns++
 			return secretPlaceholder
 		}
-		return s.text(v)
+		return s.textChecked(v)
 	}
 	if strings.HasPrefix(trimmed, "<") {
 		if s.depth >= maxNestDepth {
@@ -1130,7 +1237,7 @@ func (s *sanitizer) nested(v string) string {
 		if ok {
 			// A secret split over several elements survives the element walk, so the
 			// output is checked as text too, and replaced whole when it still leaks.
-			if xmlSplitLeaks(string(clean)) {
+			if xmlSplitLeaks(string(clean), !s.noEncoding) {
 				s.report.Patterns++
 				return secretPlaceholder
 			}
@@ -1141,7 +1248,7 @@ func (s *sanitizer) nested(v string) string {
 			s.report.Patterns++
 			return secretPlaceholder
 		}
-		return s.text(v)
+		return s.textChecked(v)
 	}
 	if strings.HasPrefix(trimmed, `"`) {
 		if s.depth >= maxNestDepth {
@@ -1156,7 +1263,7 @@ func (s *sanitizer) nested(v string) string {
 			inner := s.nested(decoded)
 			s.depth--
 			if inner == decoded {
-				return s.text(v)
+				return s.textChecked(v)
 			}
 			clean, err := marshalCompact(inner)
 			if err != nil {
@@ -1177,11 +1284,17 @@ func (s *sanitizer) nested(v string) string {
 	// takes the document as its value (password: {...}) swallows the whole value.
 	// An encoded credential is checked before a document that follows it, so the
 	// prefix cannot keep the encoded value when the document is split off.
-	if hiddenByEncoding(v) {
+	if s.encodedHit(v) {
 		s.report.Patterns++
 		return secretPlaceholder
 	}
 	if i := embeddedStart(v); i > 0 {
+		// A credential split across the markup of the prefix and the document, such as
+		// pass<b>word: S</b>, is read with the tags removed.
+		if splitLeaks(v, s.encodedHit) {
+			s.report.Patterns++
+			return secretPlaceholder
+		}
 		prefix, rest := v[:i], v[i:]
 		masked := s.text(prefix + embeddedMarker)
 		if !strings.HasSuffix(masked, embeddedMarker) {
@@ -1668,7 +1781,7 @@ func (s *sanitizer) sseBlock(block string) string {
 	for _, line := range strings.Split(block, "\n") {
 		payload, isData := strings.CutPrefix(line, "data:")
 		if !isData {
-			out = append(out, s.text(line))
+			out = append(out, strings.NewReplacer("\r", "", "\n", "").Replace(s.nested(line)))
 			continue
 		}
 		if at < 0 {
@@ -2361,7 +2474,7 @@ func scanNested(value, at string, depth int) []string {
 		if looksStructuredAfterFailedParse(trimmed) {
 			return []string{at}
 		}
-		if leaks(value) {
+		if leaks(value) || hiddenByEncoding(value) {
 			return []string{at}
 		}
 		return nil
@@ -2377,7 +2490,7 @@ func scanNested(value, at string, depth int) []string {
 			if looksStructuredAfterFailedParse(trimmed) {
 				return []string{at}
 			}
-			if leaks(value) {
+			if leaks(value) || hiddenByEncoding(value) {
 				return []string{at}
 			}
 			return nil
@@ -2388,7 +2501,7 @@ func scanNested(value, at string, depth int) []string {
 		// XML parsed successfully with no leaks in structure. Check the value as
 		// written, and its character data joined and spaced, for a secret split
 		// over elements or text outside them.
-		if xmlSplitLeaks(value) {
+		if xmlSplitLeaks(value, true) {
 			return []string{at}
 		}
 		return nil
@@ -2414,6 +2527,9 @@ func scanNested(value, at string, depth int) []string {
 		return []string{at}
 	}
 	if i := embeddedStart(value); i > 0 {
+		if splitLeaks(value, hiddenByEncoding) {
+			return []string{at}
+		}
 		prefix, rest := value[:i], value[i:]
 		if leaks(prefix + embeddedMarker) {
 			return []string{at}
@@ -2653,7 +2769,7 @@ func xmlTextLeaks(headers map[string]string, text string) bool {
 	}
 	// The text as written, and its character data joined and spaced, are checked
 	// too, so a secret split over elements is caught.
-	return len(leaks) > 0 || xmlSplitLeaks(text)
+	return len(leaks) > 0 || xmlSplitLeaks(text, true)
 }
 
 // scanSSE checks a text/event-stream body the way sseBody and sseBlock read it:
@@ -2668,7 +2784,7 @@ func scanSSE(text, at string) []string {
 		for _, line := range strings.Split(block, "\n") {
 			payload, isData := strings.CutPrefix(line, "data:")
 			if !isData {
-				if leaks(line) {
+				if nested := scanNested(line, at, 0); nested != nil {
 					found = append(found, at)
 				}
 				continue

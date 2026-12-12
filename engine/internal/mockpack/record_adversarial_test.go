@@ -357,6 +357,40 @@ func dirtyRows() []row {
 	m3 := sentinel("M3")
 	rows = append(rows, wrapped("M3", "xml-document-in-text", "<user><password>REDACTED</password><token>"+m3+"</token></user>", m3)...)
 
+	// N. a credential split across markup, encoded or not, in text, SSE lines, JSON
+	// and XML. No planted value may survive in any kind.
+	n1 := sentinel("N1")
+	rows = append(rows, wrapped("N1", "split-across-markup", "pass<b>word: "+n1+"</b>", n1)...)
+	n2 := sentinel("N2")
+	rows = append(rows, wrapped("N2", "percent-name-across-markup", "%70ass<b>word</b>: "+n2, n2)...)
+	n3 := sentinel("N3")
+	rows = append(rows, only("N3", "sse-event-percent", kindSSE, "event: password%3A%20"+n3+"\n\n", n3))
+	n4 := sentinel("N4")
+	rows = append(rows, only("N4", "sse-comment-name", kindSSE, ": password: "+n4+"\n\n", n4))
+	n5 := sentinel("N5")
+	rows = append(rows, only("N5", "sse-id-markup", kindSSE, "id: <password>"+n5+"</password>\n\n", n5))
+	n6 := sentinel("N6")
+	rows = append(rows, only("N6", "json-then-percent", kindJSON, `{"a":1} password%3A%20`+n6, n6))
+	n7 := sentinel("N7")
+	rows = append(rows, only("N7", "text-markup-then-double-percent", kindText, "<b>x</b> password%253A%2520"+n7, n7))
+	n8 := sentinel("N8")
+	rows = append(rows, only("N8", "text-note-then-percent", kindText, "[note] password%3A%20"+n8, n8))
+	n9 := sentinel("N9")
+	rows = append(rows, only("N9", "xml-split-percent-name", kindXML, "<r><a>password%3A</a><b>"+n9+"</b></r>", n9))
+	n10 := sentinel("N10")
+	rows = append(rows, only("N10", "xml-split-percent-letter", kindXML, "<r><a>pass%77ord:</a><b>"+n10+"</b></r>", n10))
+	n11 := sentinel("N11")
+	rows = append(rows, only("N11", "xml-split-zero-width-entity", kindXML, "<r><a>pass&#8203;word:</a><b>"+n11+"</b></r>", n11))
+
+	// P. the unterminated and quoted forms of a credential, which take the text
+	// route of the sanitizer and the scan when the markup does not parse.
+	p1 := sentinel("P1")
+	rows = append(rows, wrapped("P1", "unterminated-tag-open", "<3 password%3A%20"+p1, p1)...)
+	p2 := sentinel("P2")
+	rows = append(rows, wrapped("P2", "unterminated-quote", `"password%3A%20`+p2, p2)...)
+	p3 := sentinel("P3")
+	rows = append(rows, wrapped("P3", "quoted-string", `"password%3A%20`+p3+`"`, p3)...)
+
 	return rows
 }
 
@@ -442,6 +476,16 @@ func keepRows() []keepRow {
 			name: "K16/json-publickey-innocent", kind: kindJSON,
 			raw:    `{"publickey":"x"}`,
 			jsonEq: true,
+		},
+		{
+			name: "K18/xml-split-ordinary-words", kind: kindXML,
+			raw:         "<r><a>hello</a><b>world</b></r>",
+			mustContain: []string{"hello", "world"},
+		},
+		{
+			name: "K19/text-ordinary-markup", kind: kindText,
+			raw:   "Use <b>bold</b>",
+			exact: true,
 		},
 		{
 			name: "K17/xml-placeholder-in-note", kind: kindXML,

@@ -28,3 +28,9 @@ func SanitizeWithClockForTest(contentType string, body []byte, deadline time.Tim
 	out, _ = sanitizeWith(s, contentType, body)
 	return out, s.steps
 }
+
+// HiddenByEncodingForTest reports whether the encodings of one value hide a
+// credential, and how many probes the check made. It lets a test count the work.
+func HiddenByEncodingForTest(in string) (hidden bool, probes int) {
+	return hiddenByEncodingCount(in, nil)
+}
