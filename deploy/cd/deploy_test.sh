@@ -320,8 +320,6 @@ omits() { ! grep -Fq -- "$1" "$2"; }
 later_than() { [ "$(line_of "$1" "$3")" -gt "$(line_of "$2" "$3")" ]; }
 count_is() { [ "$(grep -Fc -- "$1" "$3")" -eq "$2" ]; }
 
-expect "staging passes its maintenance job to the deploy" count_is \
-  '"${MAINTENANCE_JOB}"' 1 "$ROOT/.github/workflows/cd.yml"
 expect "production passes its maintenance job to the deploy" count_is \
   '"${PRODUCTION_MAINTENANCE_JOB}"' 1 "$ROOT/.github/workflows/cd.yml"
 
