@@ -6,7 +6,7 @@
   "type": "module",
   "exports": { ".": "./src/index.ts" },
   "scripts": {
-    "test": "node --test test/*.test.ts",
+    "test": "node ../../scripts/test-shard.mjs test/*.test.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "devDependencies": {

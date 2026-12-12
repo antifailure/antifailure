@@ -1,0 +1,51 @@
+name: Engine environment setup
+description: Sets up Go, Node, installs zsh and browser for engine jobs
+
+runs:
+  using: composite
+  steps:
+    # Go toolchain, from engine/go.mod. cache: false because we manage the
+    # Go build cache ourselves with a daily rotating key in each calling job.
+    - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      with:
+        go-version-file: engine/go.mod
+        cache: false
+
+    # The installer tests start a real zsh, because which profile file a shell
+    # reads is the whole subject and a run that never starts one has not
+    # tested it. macOS ships zsh; this runner does not. The tests refuse
+    # rather than skip when CI is set, so a missing zsh fails loudly here
+    # instead of passing quietly.
+    - name: The shell the installer tests drive
+      timeout-minutes: 10
+      shell: bash
+      run: tools/ci/apt-network.sh && sudo apt-get update && sudo apt-get install -y zsh
+
+    # Node 22 for the runner package. The npm cache is keyed on
+    # runner/package-lock.json so the lockfile is the single source of truth.
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version: '22'
+        cache: npm
+        cache-dependency-path: runner/package-lock.json
+
+    # The runner and a browser, for the one Go test that drives the real
+    # agent runner end to end.
+    #
+    # engine/internal/cli/saysno_test.go proves the product can refuse a
+    # workflow whose expectation the page contradicts, and it proves it by
+    # opening a real browser on a real page rather than by handing the
+    # renderer a struct that says FAILED. Without these steps that case
+    # skipped here, and a skipped case reads exactly like a passing one in
+    # every summary anybody looks at, which is the defect the whole file was
+    # written against. AF_REQUIRE_RUNNER below turns the skip into a failure,
+    # so a runner that stops being installable is loud rather than quiet.
+    - run: npm ci --no-audit --no-fund
+      shell: bash
+      working-directory: runner
+
+    - name: Install the browser
+      timeout-minutes: 10
+      shell: bash
+      run: ../tools/ci/install-browser.sh
+      working-directory: runner
