@@ -39,6 +39,14 @@ func TestMain(m *testing.M) {
 		goleak.VerifyTestMain(m, goleak.IgnoreAnyFunction("github.com/Microsoft/go-winio.ioCompletionProcessor"))
 		return
 	}
+	// Playwright finds its browsers under the user's cache directory, which the
+	// override below is about to move. Pinned to where they really are first, so
+	// the tests that need a browser still find the one installed on the machine.
+	if os.Getenv("PLAYWRIGHT_BROWSERS_PATH") == "" {
+		if cache, err := os.UserCacheDir(); err == nil {
+			_ = os.Setenv("PLAYWRIGHT_BROWSERS_PATH", filepath.Join(cache, "ms-playwright"))
+		}
+	}
 	dir, err := os.MkdirTemp("", "af-cli-tests-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "cli tests: cannot create a temporary home:", err)
