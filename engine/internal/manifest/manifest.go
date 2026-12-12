@@ -72,6 +72,10 @@ type Problem struct {
 	Message string
 	// Hint says what to do about it, when there is something specific to say.
 	Hint string
+	// Code is a stable identifier for a problem that a test, a tool or a
+	// reader may need to recognise, such as egress_wildcard_platform_allow.
+	// It is empty for most problems.
+	Code string
 }
 
 func (p Problem) String() string {
@@ -85,6 +89,9 @@ func (p Problem) String() string {
 	}
 	if p.Path != "" {
 		b.WriteString(p.Path)
+		if p.Code != "" {
+			b.WriteString(" [" + p.Code + "]")
+		}
 		b.WriteString(": ")
 	}
 	b.WriteString(p.Message)

@@ -763,6 +763,61 @@ func (e *Engine) Confines(ruleHost string) bool {
 	return false
 }
 
+// PlatformHostReach reports whether an egress rule's host pattern lies under a
+// domain of a platform in the platforms table, which is the question a
+// manifest check asks before it lets a wildcard through.
+//
+// platform is the provider's name ("supabase") when the pattern is under one
+// of its suffixes, which are the domains one project answers on, or under one
+// of its shared domains, which every project and the platform itself use. A
+// pattern under a shared domain, such as *.supabase.com, reaches the
+// platform's own API and poolers, so it counts as reachable too.
+//
+// wildcard is true when the pattern starts with "*.". An exact host such as
+// abcdefghijklmnopqrst.supabase.co is under the domain but is not a wildcard.
+//
+// ok is false for a host that is not under any such domain. The suffix keeps
+// its leading dot, so notsupabase.co and *.notsupabase.co are not under
+// supabase.co, and the domain itself (supabase.co) is not under itself. The
+// comparison ignores case and surrounding space.
+func PlatformHostReach(host string) (platform string, wildcard bool, ok bool) {
+	pattern := strings.ToLower(strings.TrimSpace(host))
+	wildcard = strings.HasPrefix(pattern, "*.")
+	for p, entry := range platforms {
+		for _, suffix := range entry.suffixes {
+			if len(pattern) > len(suffix) && strings.HasSuffix(pattern, suffix) {
+				return string(p), wildcard, true
+			}
+		}
+		for _, suffix := range entry.shared {
+			if len(pattern) > len(suffix) && strings.HasSuffix(pattern, suffix) {
+				return string(p), wildcard, true
+			}
+		}
+	}
+	return "", wildcard, false
+}
+
+// PlatformProjectHost reports whether an exact host is one project's own
+// address on a platform: under one of the domains a project answers on, such
+// as abcdefghijklmnopqrst.supabase.co. A host under a platform's shared domain,
+// such as a connection pooler, is not one project's, so it is not reported.
+// A wildcard is never a project host.
+func PlatformProjectHost(host string) (platform string, ok bool) {
+	pattern := strings.ToLower(strings.TrimSpace(host))
+	if strings.HasPrefix(pattern, "*.") {
+		return "", false
+	}
+	for p, entry := range platforms {
+		for _, suffix := range entry.suffixes {
+			if len(pattern) > len(suffix) && strings.HasSuffix(pattern, suffix) {
+				return string(p), true
+			}
+		}
+	}
+	return "", false
+}
+
 // ruleHostForMessage is a rule's host with any user information replaced, for
 // an error. It is here rather than a call to engine/pkg/secret because this
 // file is compiled into the sidecar image from a fixed list of this

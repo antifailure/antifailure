@@ -93,9 +93,11 @@ func TestParse_AStarWhereTheOwnersNameGoesMayStillBlock(t *testing.T) {
 // said wherever it is explained.
 func TestParse_AcceptsALeadingWildcardOverOneOwnersDomain(t *testing.T) {
 	t.Parallel()
+	// '*.supabase.co' was once in this list. A wildcard allow under a platform's
+	// own domain is now refused unless the database is that platform's branch;
+	// see validate_supabase_allow_test.go.
 	for _, rule := range []string{
 		"    - host: '*.zapier.com'\n      mode: allow\n",
-		"    - host: '*.supabase.co'\n      mode: allow\n",
 		"    - host: 'email.*.amazonaws.com'\n      mode: capture\n",
 	} {
 		mustParse(t, minimal+"\negress:\n  rules:\n"+rule)

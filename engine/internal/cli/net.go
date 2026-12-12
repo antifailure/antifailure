@@ -39,6 +39,10 @@ type PolicyRuleJSON struct {
 	// Caution says how far the rule reaches beyond one host, for a rule that
 	// lets requests out for real without naming where they go.
 	Caution string `json:"caution,omitempty"`
+	// Notice says what the rule sends out beyond its host, when the manifest's
+	// database makes that worth knowing, such as an exact Supabase host beside
+	// a database that is not a Supabase branch.
+	Notice string `json:"notice,omitempty"`
 }
 
 // PolicyJSON is the machine readable form of af net policy.
@@ -145,7 +149,7 @@ explicit method beats any, so where a rule sits in this list is where it sits
 in the decision, no matter where it sits in the file.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			_, eng, err := loadPolicy(env)
+			m, eng, err := loadPolicy(env)
 			if err != nil {
 				return err
 			}
@@ -169,7 +173,7 @@ in the decision, no matter where it sits in the file.`),
 						Methods: r.Methods, RateLimit: r.RateLimit,
 						Credential: r.Credential, Fixtures: r.Fixtures,
 						WebhookPath: r.WebhookPath, Emulator: r.Emulator, Note: r.Note,
-						Caution: ruleCaution(eng, r),
+						Caution: ruleCaution(eng, r), Notice: manifest.EgressNoticeFor(m, r),
 					})
 				}
 				return env.Out.JSON(doc)
@@ -219,6 +223,10 @@ in the decision, no matter where it sits in the file.`),
 				if c := ruleCaution(eng, r); c != "" {
 					env.Out.Printf("%s%s\n", strings.Repeat(" ", gutter),
 						env.Out.S(StyleWarn, env.Out.Wrap(c, gutter)))
+				}
+				if n := manifest.EgressNoticeFor(m, r); n != "" {
+					env.Out.Printf("%s%s\n", strings.Repeat(" ", gutter),
+						env.Out.S(StyleWarn, env.Out.Wrap(n, gutter)))
 				}
 				if r.Note != "" {
 					env.Out.Printf("%s%s\n", strings.Repeat(" ", gutter),

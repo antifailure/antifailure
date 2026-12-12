@@ -841,8 +841,10 @@ posting to somebody's live automation.
 
 Some providers leave no other way to write it, because the host belongs to one
 customer and is not known when the manifest is written: a Supabase project is
-` + "`" + `<ref>.supabase.co` + "`" + `. So the rule is accepted, and its breadth is said wherever
-it is explained. ` + "`" + `af net explain` + "`" + `, ` + "`" + `af net policy` + "`" + `, ` + "`" + `af init` + "`" + `, the MCP probe
+` + "`" + `<ref>.supabase.co` + "`" + `. So a wildcard over that host is accepted, and its breadth is
+said wherever it is explained, unless the database is Supabase itself, where the
+rule is confined as described below. With any other database, a wildcard in
+` + "`" + `allow` + "`" + ` under Supabase's domains is refused. ` + "`" + `af net explain` + "`" + `, ` + "`" + `af net policy` + "`" + `, ` + "`" + `af init` + "`" + `, the MCP probe
 and the fidelity report carry the same sentence, and their JSON carries it as
 ` + "`" + `caution` + "`" + `:
 
@@ -860,7 +862,8 @@ POST https://hooks.zapier.com/hooks/catch/1234/abcd
 
 Some suffixes are handed out by a platform to its customers, and ` + "`" + `supabase.co` + "`" + `
 is one. A wildcard over one reaches every customer's names and not only yours,
-and the caution says that instead. Which suffixes those are comes from the
+and the caution says that instead, or, when the database is not Supabase, the
+manifest refuses the rule. Which suffixes those are comes from the
 public suffix list compiled into the engine, so asking opens no connection.
 
 ### When the database is the platform
@@ -887,8 +890,16 @@ rather than as one of them:
 they do not print allow for a request the sidecar refuses. The refusal names
 the rule it set aside. ` + "`" + `af init` + "`" + ` writes no Supabase rule for such a project.
 When Supabase is only a service the application calls and the database is
-somewhere else, none of this applies and the rule is written with its caution
-as before. [The Supabase provider](/docs/providers/supabase#what-it-may-reach)
+somewhere else (` + "`" + `docker` + "`" + `, ` + "`" + `neon` + "`" + `, ` + "`" + `pgurl` + "`" + ` and the rest), a wildcard in ` + "`" + `allow` + "`" + `
+under Supabase's domains is refused when the manifest loads, with the code
+` + "`" + `egress_wildcard_platform_allow` + "`" + `. Nothing in that setup confines the rule to one
+project, so the application's own Supabase key, production's included, would be
+sent to the real service. Emulate the storage routes instead, with
+` + "`" + `mode: emulate` + "`" + ` and ` + "`" + `emulator: supabase-storage` + "`" + ` on ` + "`" + `/storage/v1` + "`" + `, and leave
+other Supabase hosts to the default block. Or name the exact project host you
+mean to allow. An exact project host is still accepted, and ` + "`" + `af up` + "`" + ` and
+` + "`" + `af net policy` + "`" + ` print a notice that the application's own key for that project
+is sent to the real service. [Supabase Storage](/docs/guides/supabase-storage)
 has the detail.
 
 A star where the owner's name goes is refused outside ` + "`" + `block` + "`" + `. ` + "`" + `*.com` + "`" + `,
@@ -16241,20 +16252,19 @@ The code contains no character that is easy to misread: no ` + "`" + `O` + "`" +
 `,
 	"guides/supabase-storage.md": `---
 title: Supabase Storage
-description: How an environment with a Docker database answers an application's Supabase Storage calls, and what it leaves out.
+description: How an environment whose database is not Supabase answers an application's Supabase Storage calls, and what it leaves out.
 sidebar:
   order: 42
 ---
 
 An application that keeps files in Supabase Storage builds
 ` + "`" + `https://<project>.supabase.co/storage/v1` + "`" + ` from its own configuration. In an
-environment whose database is a Docker container there is no Supabase project
-behind that address, and the keys the application holds are production's.
-Without a rule the call reaches production, which is exactly what an
-environment must not do.
+environment whose database is not Supabase's (a Docker container, Neon or another
+Postgres) there is no Supabase project behind that address, and the keys the
+application holds are production's. Without a rule the call reaches production,
+which is exactly what an environment must not do.
 
-With ` + "`" + `database.provider: docker` + "`" + `, ` + "`" + `af init` + "`" + ` now drafts this rule instead of an
-allow:
+With any database other than ` + "`" + `supabase` + "`" + `, ` + "`" + `af init` + "`" + ` drafts this rule:
 
 ` + "`" + "`" + "`" + `yaml
 egress:
@@ -16270,6 +16280,11 @@ The sidecar answers ` + "`" + `/storage/v1` + "`" + ` itself, at the project's o
 application changes nothing. Every other path on that host, the database,
 ` + "`" + `/auth/v1` + "`" + ` and ` + "`" + `/rest/v1` + "`" + ` included, is refused by the default rule. They are not
 emulated, and an answer that looked right would be believed.
+
+Do not write ` + "`" + `mode: allow` + "`" + ` for ` + "`" + `*.supabase.co` + "`" + ` in its place. That rule is refused
+when the manifest loads, because with a database that is not Supabase's nothing
+confines it to one project, and it would send the application's production key
+to the real service.
 
 With ` + "`" + `database.provider: supabase` + "`" + ` nothing changes: the environment is its own
 Supabase project and reaches its own storage.

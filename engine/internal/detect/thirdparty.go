@@ -182,6 +182,8 @@ var thirdParties = []ThirdParty{
 		Packages: []string{"auth0", "@auth0/nextjs-auth0", "express-openid-connect"},
 		EnvHints: []string{"AUTH0_CLIENT_SECRET", "AUTH0_DOMAIN"},
 	},
+	// mergeEgress turns this into the storage emulate rule unless the database
+	// is a Supabase branch, so the allow below is never drafted for another database.
 	{
 		Name: "Supabase", Hosts: []string{"*.supabase.co", "*.supabase.in"}, Mode: "allow",
 		Why:      "The environment's own Supabase project is the database, so its API is reached directly.",

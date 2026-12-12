@@ -1,19 +1,18 @@
 ---
 title: Supabase Storage
-description: How an environment with a Docker database answers an application's Supabase Storage calls, and what it leaves out.
+description: How an environment whose database is not Supabase answers an application's Supabase Storage calls, and what it leaves out.
 sidebar:
   order: 42
 ---
 
 An application that keeps files in Supabase Storage builds
 `https://<project>.supabase.co/storage/v1` from its own configuration. In an
-environment whose database is a Docker container there is no Supabase project
-behind that address, and the keys the application holds are production's.
-Without a rule the call reaches production, which is exactly what an
-environment must not do.
+environment whose database is not Supabase's (a Docker container, Neon or another
+Postgres) there is no Supabase project behind that address, and the keys the
+application holds are production's. Without a rule the call reaches production,
+which is exactly what an environment must not do.
 
-With `database.provider: docker`, `af init` now drafts this rule instead of an
-allow:
+With any database other than `supabase`, `af init` drafts this rule:
 
 ```yaml
 egress:
@@ -29,6 +28,11 @@ The sidecar answers `/storage/v1` itself, at the project's own host name, so the
 application changes nothing. Every other path on that host, the database,
 `/auth/v1` and `/rest/v1` included, is refused by the default rule. They are not
 emulated, and an answer that looked right would be believed.
+
+Do not write `mode: allow` for `*.supabase.co` in its place. That rule is refused
+when the manifest loads, because with a database that is not Supabase's nothing
+confines it to one project, and it would send the application's production key
+to the real service.
 
 With `database.provider: supabase` nothing changes: the environment is its own
 Supabase project and reaches its own storage.

@@ -128,38 +128,22 @@ func TestNetPolicy_SaysWhatConfinesTheEnvironmentAndOutranksTheRules(t *testing.
 }
 
 // The same manifest with the database somewhere else. Supabase is then only a
-// service the application calls, the project is one this product did not
-// create, and every surface says what it said before.
-func TestNet_AnotherDatabaseProviderIsExplainedAsBefore(t *testing.T) {
+// service the application calls, and nothing confines a wildcard allow to one
+// project, so the manifest is refused at load and no policy view or explanation
+// is printed from it. The refusal names the rule and its code.
+func TestNet_AnotherDatabaseProviderRefusesTheWildcardAllow(t *testing.T) {
 	t.Parallel()
 	dir := withManifest(t, supabaseManifest("docker"))
 
 	r := runCLI(t, dir, nil, "net", "explain", "GET", cliProdURL)
-	require.Zero(t, r.code, r.stderr)
-	said := prose(r.stdout)
-	require.Contains(t, said, "ALLOW")
-	require.Contains(t, said, "The rule for *.supabase.co decided allow because the host ends in .supabase.co")
-	require.Contains(t, said, "names no host")
-	require.Contains(t, said, "No other rule matches this request")
-
-	r = runCLI(t, dir, nil, "--output", "json", "net", "explain", "GET", cliProdURL)
-	require.Zero(t, r.code, r.stderr)
-	var explained cli.ExplainJSON
-	require.NoError(t, json.Unmarshal([]byte(r.stdout), &explained))
-	require.True(t, explained.Allowed)
-	require.True(t, explained.Matched[0].Winner)
+	require.NotZero(t, r.code)
+	said := prose(r.stderr)
+	require.Contains(t, said, "[egress_wildcard_platform_allow]")
+	require.Contains(t, said, `The rule for "*.supabase.co" allows every Supabase project`)
 
 	r = runCLI(t, dir, nil, "--output", "json", "net", "policy")
-	require.Zero(t, r.code, r.stderr)
-	require.NotContains(t, r.stdout, `"scopes"`)
-	var doc cli.PolicyJSON
-	require.NoError(t, json.Unmarshal([]byte(r.stdout), &doc))
-	require.Empty(t, doc.Scopes)
-	require.Contains(t, r.stdout, "names no host")
-
-	r = runCLI(t, dir, nil, "net", "policy")
-	require.Zero(t, r.code, r.stderr)
-	require.NotContains(t, prose(r.stdout), "its own Supabase project")
+	require.NotZero(t, r.code)
+	require.Contains(t, r.stdout+r.stderr, "egress_wildcard_platform_allow")
 }
 
 // ---------------------------------------------------------------------------

@@ -1967,6 +1967,14 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 
 	result = &Result{EnvID: o.envID}
 
+	// Said on every af up, before anything is created. An exact Supabase host
+	// allowed beside a database that is not a Supabase branch sends the
+	// application's key for that project to the real service, and the person
+	// running af up should read that as the run starts, not find it later.
+	for _, note := range manifest.EgressNotices(o.opts.Manifest) {
+		o.progress(note)
+	}
+
 	// rec times each named phase of af up and reports it on the event stream
 	// through phaseEmitter, so every phase event carries this environment and
 	// reaches every sink, just like the lifecycle events.

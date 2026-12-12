@@ -20,6 +20,7 @@ import (
 
 	"github.com/antifailure/antifailure/engine/internal/check"
 	"github.com/antifailure/antifailure/engine/internal/oracle"
+	"github.com/antifailure/antifailure/engine/internal/policy"
 	"github.com/antifailure/antifailure/engine/pkg/livekey"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 	"github.com/antifailure/antifailure/engine/pkg/secret"
@@ -83,6 +84,12 @@ type validator struct {
 }
 
 func (v *validator) add(path, msg, hint string) {
+	v.addCoded("", path, msg, hint)
+}
+
+// addCoded is add for a problem with a stable code, which a test or a reader
+// can match without parsing the message.
+func (v *validator) addCoded(code, path, msg, hint string) {
 	// Past the cap, stop locating problems as well as reporting them. Locating
 	// walks the document, so an unbounded report is quadratic in the size of a
 	// hostile manifest.
@@ -90,7 +97,7 @@ func (v *validator) add(path, msg, hint string) {
 		v.suppressed++
 		return
 	}
-	p := Problem{Path: path, Message: msg, Hint: hint}
+	p := Problem{Code: code, Path: path, Message: msg, Hint: hint}
 	if n := nodeAt(v.doc, path); n != nil {
 		p.Line, p.Column = n.Line, n.Column
 	}
@@ -1097,6 +1104,16 @@ func orUnnamed(name string) string {
 	return name
 }
 
+// databaseProvider is the manifest's database provider, where a missing
+// database section or an empty provider is docker, which is how the rest of
+// the system reads them.
+func databaseProvider(m *schema.Manifest) schema.DBProvider {
+	if m == nil || m.Database == nil || m.Database.Provider == "" {
+		return schema.DBDocker
+	}
+	return m.Database.Provider
+}
+
 func (v *validator) egress(m *schema.Manifest) {
 	e := m.Egress
 	if e == nil {
@@ -1169,6 +1186,18 @@ func (v *validator) egress(m *schema.Manifest) {
 						r.Host, r.Mode, under),
 					"Only block may reach that far, for the reason only block may match everything. "+
 						"Name the owner's domain, such as *.example.com, so the rule covers one owner's hosts.")
+			}
+		}
+		// A wildcard allow under a platform's own domain, when the database is
+		// not that platform's branch. Nothing confines such a rule to one
+		// project: the application's key for production reaches the real
+		// service. The sidecar's scope only confines a rule when the database
+		// is a branch of that platform, so the refusal follows the same line.
+		if r.Mode == schema.ModeAllow && validHostPattern(r.Host) {
+			if platform, wildcard, under := policy.PlatformHostReach(r.Host); under && wildcard && string(databaseProvider(m)) != platform {
+				v.addCoded("egress_wildcard_platform_allow", base+".host",
+					fmt.Sprintf("The rule for %q allows every Supabase project, and this environment's database is not a Supabase branch, so nothing confines it to one project: the application's own Supabase key, production's included, would be sent to the real service.", r.Host),
+					"Emulate the storage routes instead (mode: emulate, emulator: supabase-storage, paths: [/storage/v1]) and leave the other Supabase hosts to the default block, or name the exact project host you mean to allow, such as abcdefghijklmnopqrst.supabase.co.")
 			}
 		}
 		key := r.Host + "|" + strings.Join(r.Paths, ",") + "|" + strings.Join(r.Methods, ",")
