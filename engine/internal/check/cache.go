@@ -2,6 +2,7 @@ package check
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -24,11 +25,24 @@ import (
 // cacheFormat tags the key. It is the first thing hashed, so a change to what
 // the key covers, made by a new release, produces a different
 // key for the same inputs and an old entry can never be mistaken for a hit.
-const cacheFormat = "antifailure-check-cache-v1"
+const cacheFormat = "antifailure-check-cache-v2"
 
 // cacheVersion is the version written into an entry file. A file with any other
-// version is a miss, the same as a file that cannot be read.
-const cacheVersion = 1
+// version is ignored as tampered, the same as a file that cannot be read.
+const cacheVersion = 2
+
+// cacheTamperedNote is what a result says when an entry for its check was present
+// but failed its integrity check. The check ran in place of the entry.
+const cacheTamperedNote = "a cached result for this check failed its integrity check and was ignored; the check ran"
+
+// inputChangedNote is what a passing result says when its inputs, or the service
+// image, changed while the check ran, or could not be read again after it. The
+// pass is shown but not stored.
+const inputChangedNote = "an input changed while the check ran, so the result was not cached"
+
+// errDigestUnreadable is the reason the key cannot be computed again after a run
+// when a service check's image digest cannot be read.
+var errDigestUnreadable = errors.New("the service image digest could not be read after the run")
 
 // gitTimeout bounds the one git call that names the commit a run was made at.
 // The cache never fails on git, so a slow or broken git only costs the SHA.
@@ -99,8 +113,9 @@ func cleanCwd(cwd string) string {
 
 // inputFile is one file an inputs glob matched, with what the key needs to know
 // about it. rel is the cleaned slash path relative to Root. digest is
-// "file:" and the SHA-256 of the content for a regular file, or "link:" and the
-// target string for a symbolic link.
+// "file:" and the SHA-256 of the content for a regular file, or, for a symbolic
+// link, "link:" and the target string, then ">file:" and the SHA-256 of the file
+// the link resolves to.
 type inputFile struct {
 	rel    string
 	digest string
@@ -113,10 +128,10 @@ type inputFile struct {
 // run hits.
 //
 // Only regular files count as content. A directory a glob matches is ignored.
-// A symbolic link is never followed: it is recorded by the text of its target,
-// so a link that changes is a change. A link whose target resolves outside
-// root is an error, because the check would then depend on files the key does
-// not hash.
+// A symbolic link is keyed by its target text and by the content of the file it
+// resolves to (see describe). The glob walk itself does not descend into links.
+// A link that is dangling, resolves to a directory, or resolves outside root is
+// an error, because the check would then depend on something the key cannot hash.
 func inputFiles(root string, patterns []string) ([]inputFile, error) {
 	seen := map[string]inputFile{}
 	for _, p := range patterns {
@@ -236,11 +251,13 @@ func hasMeta(seg string) bool {
 	return strings.ContainsAny(seg, "*?[\\")
 }
 
-// describe is the key's view of one matched path. A symbolic link is checked to
-// resolve inside the repository and then recorded by its target text, without
-// reading through it. A regular file is hashed by its content. Any other entry,
-// such as a device or a socket, is refused rather than silently ignored, because
-// it cannot be keyed.
+// describe is the key's view of one matched path. A symbolic link is followed to
+// the file it names, and that file must be a regular file inside the repository.
+// The link is keyed by its target text and by the SHA-256 of the file it resolves
+// to, so repointing the link and changing the file behind it both change the key.
+// A dangling link, a link to a directory, and a link to anything else cannot be
+// keyed and are refused. Any other entry, such as a device or a socket, is refused
+// rather than silently ignored.
 func describe(root, realRoot, p, rel string, d fs.DirEntry) (inputFile, error) {
 	if d.Type()&fs.ModeSymlink != 0 {
 		target, err := os.Readlink(p)
@@ -248,15 +265,30 @@ func describe(root, realRoot, p, rel string, d fs.DirEntry) (inputFile, error) {
 			return inputFile{}, fmt.Errorf("inputs: the link %s cannot be read: %w", rel, err)
 		}
 		resolved, err := filepath.EvalSymlinks(p)
-		switch {
-		case err == nil:
-			if !within(realRoot, resolved) {
-				return inputFile{}, fmt.Errorf("inputs: %s is a link that resolves outside the repository", rel)
-			}
-		case !errors.Is(err, fs.ErrNotExist):
+		if errors.Is(err, fs.ErrNotExist) {
+			return inputFile{}, fmt.Errorf("inputs: the link %s is dangling, so there is nothing to key it on", rel)
+		}
+		if err != nil {
 			return inputFile{}, fmt.Errorf("inputs: the link %s cannot be followed to check where it goes: %w", rel, err)
 		}
-		return inputFile{rel: rel, digest: "link:" + target}, nil
+		if !within(realRoot, resolved) {
+			return inputFile{}, fmt.Errorf("inputs: %s is a link that resolves outside the repository", rel)
+		}
+		info, err := os.Stat(resolved)
+		if err != nil {
+			return inputFile{}, fmt.Errorf("inputs: the link %s cannot be read: %w", rel, err)
+		}
+		if info.IsDir() {
+			return inputFile{}, fmt.Errorf("inputs: %s is a link to a directory, and a link to a directory cannot be keyed", rel)
+		}
+		if !info.Mode().IsRegular() {
+			return inputFile{}, fmt.Errorf("inputs: the link %s does not resolve to a regular file, so it cannot be keyed", rel)
+		}
+		sum, err := hashFile(resolved)
+		if err != nil {
+			return inputFile{}, fmt.Errorf("inputs: the link %s points at a file that cannot be read: %w", rel, err)
+		}
+		return inputFile{rel: rel, digest: "link:" + target + ">file:" + sum}, nil
 	}
 	if !d.Type().IsRegular() {
 		return inputFile{}, fmt.Errorf("inputs: %s is not a regular file, so it cannot be keyed", rel)
@@ -309,14 +341,47 @@ func matchSegments(pat, p []string) bool {
 
 // cacheEntry is what one file holds: the last passing run of one check. The
 // name is in the file as well as in the file's own name, so a file that was
-// moved or written for another check is recognised and treated as a miss.
+// moved or written for another check is recognized and treated as tampered.
+//
+// Repo is the repository the entry was written for, and MAC authenticates every
+// other field, Repo included, under the user's key. A file that a pull request
+// or a copy put in place cannot carry a MAC that verifies, so no field of it is
+// used until the MAC has been checked.
 type cacheEntry struct {
 	V          int       `json:"v"`
+	Repo       string    `json:"repo"`
 	Name       string    `json:"name"`
 	Key        string    `json:"key"`
 	SHA        string    `json:"sha"`
 	At         time.Time `json:"at"`
 	DurationMs int64     `json:"durationMs"`
+	MAC        string    `json:"mac"`
+}
+
+// entryStatus is what reading an entry found. A missing file is a miss, a file
+// that verifies is a hit, and a file that is present but does not verify is
+// tampered: the check runs, and the result says so.
+type entryStatus int
+
+const (
+	entryMiss entryStatus = iota
+	entryHit
+	entryTampered
+)
+
+// entryMAC is the HMAC-SHA256, hex encoded, over every field of an entry except
+// MAC itself. Each field is length prefixed, so no two entries can encode alike.
+func entryMAC(e cacheEntry, macKey []byte) string {
+	m := hmac.New(sha256.New, macKey)
+	writeField(m, cacheFormat)
+	writeField(m, strconv.Itoa(e.V))
+	writeField(m, e.Repo)
+	writeField(m, e.Name)
+	writeField(m, e.Key)
+	writeField(m, e.SHA)
+	writeField(m, strconv.FormatInt(e.At.UnixNano(), 10))
+	writeField(m, strconv.FormatInt(e.DurationMs, 10))
+	return hex.EncodeToString(m.Sum(nil))
 }
 
 // entryPath is where a check's entry lives. The file is named by a hash of the
@@ -326,37 +391,43 @@ func entryPath(dir, name string) string {
 	return filepath.Join(dir, hex.EncodeToString(sum[:])+".json")
 }
 
-// readEntry returns the stored entry for a check, and whether it is usable. A
-// missing, unreadable, corrupt, wrong-version or wrong-name file is a miss, never
-// an error: the cache is an optimisation, and a damaged entry must cost one run,
-// not a failed check.
-func readEntry(dir, name string) (cacheEntry, bool) {
+// readEntry returns the stored entry for a check and what it is. A missing file is
+// a miss. A file that cannot be read, is not JSON, or whose MAC does not verify
+// under macKey is tampered, and so is one whose version, name or repository is
+// not the expected one. Tampered is never an error: the check runs in its place.
+// Nothing but the MAC is trusted until the MAC has verified.
+func readEntry(dir, name, repoID string, macKey []byte) (cacheEntry, entryStatus) {
 	data, err := os.ReadFile(entryPath(dir, name))
+	if errors.Is(err, fs.ErrNotExist) {
+		return cacheEntry{}, entryMiss
+	}
 	if err != nil {
-		return cacheEntry{}, false
+		return cacheEntry{}, entryTampered
 	}
 	var e cacheEntry
 	if err := json.Unmarshal(data, &e); err != nil {
-		return cacheEntry{}, false
+		return cacheEntry{}, entryTampered
 	}
-	if e.V != cacheVersion || e.Name != name || e.Key == "" {
-		return cacheEntry{}, false
+	if !hmac.Equal([]byte(e.MAC), []byte(entryMAC(e, macKey))) {
+		return cacheEntry{}, entryTampered
 	}
-	return e, true
+	if e.V != cacheVersion || e.Name != name || e.Repo != repoID || e.Key == "" {
+		return cacheEntry{}, entryTampered
+	}
+	return e, entryHit
 }
 
-// writeEntry stores a passing run. It is written to a temporary file in the same
-// directory and renamed over the entry, so a reader sees either the old entry or
-// the new one and never half of a write. Two processes running the same check
-// both write valid entries for the same key, and the last rename wins; there is
-// no lock, because either winner is a true record of a pass.
-func writeEntry(dir string, e cacheEntry) error {
+// writeEntry stores a passing run, with its MAC under macKey. It is written to a
+// temporary file in the same directory and renamed over the entry, so a reader
+// sees either the old entry or the new one and never half of a write. Two
+// processes running the same check both write valid entries for the same key,
+// and the last rename wins; there is no lock, because either winner is a true
+// record of a pass.
+func writeEntry(dir string, e cacheEntry, macKey []byte) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	if err := ignoreDir(dir); err != nil {
-		return err
-	}
+	e.MAC = entryMAC(e, macKey)
 	data, err := json.Marshal(e)
 	if err != nil {
 		return err
@@ -392,18 +463,6 @@ func forgetEntry(dir, name string) {
 	_ = os.Remove(entryPath(dir, name))
 }
 
-// ignoreDir writes a .gitignore inside the cache directory that ignores the
-// directory's contents, the file included. It follows the convention the state
-// directory uses. af init also adds .antifailure to the repository's .gitignore,
-// but a repository that never ran af init still gets its cache kept out of git.
-func ignoreDir(dir string) error {
-	path := filepath.Join(dir, ".gitignore")
-	if _, err := os.Lstat(path); err == nil {
-		return nil
-	}
-	return os.WriteFile(path, []byte("# Antifailure check cache. Never committed.\n*\n"), 0o600) //nolint:gosec // af's own directory
-}
-
 // gitHead is the commit root is checked out at, or empty when root is not a git
 // repository or git cannot be run. Errors are not reported: a cache entry without
 // a commit is still a valid entry, and a report without one prints without it.
@@ -422,9 +481,16 @@ func gitHead(root string) string {
 // unchanged since a pass. A check with no inputs always runs, because nothing
 // says what it depends on. A check whose inputs cannot be keyed is blocked
 // before anything runs.
+//
+// The key is computed before the run, and a pass is stored only if the key is
+// computed again after the run and is the same. That second check covers the
+// inputs and, for a service check, the image digest. A change made and reverted
+// between the two computations is not seen: the cache vouches that the inputs
+// matched before and after the run, not that they were stable during it. A check
+// that fails removes its entry, as it always did.
 func (r *Runner) runSpec(ctx context.Context, s Spec) Result {
 	start := r.now()
-	if len(s.Inputs) == 0 || r.CacheDir == "" {
+	if len(s.Inputs) == 0 || !r.cacheOn() {
 		return r.finish(s, r.runOne(ctx, s), start)
 	}
 
@@ -448,26 +514,67 @@ func (r *Runner) runSpec(ctx context.Context, s Spec) Result {
 	key := cacheKey(s, files, digest)
 
 	// --no-cache skips the read only. A fresh pass is still written, so the run
-	// after it can be answered from this one.
+	// after it can be answered from this one. An entry that fails its integrity
+	// check is not an answer: the check runs, and the result says why.
+	var note string
 	if r.ReadCache && !r.NoCache {
-		if e, found := readEntry(r.CacheDir, s.Name); found && e.Key == key {
+		e, status := readEntry(r.CacheDir, s.Name, r.RepoID, r.CacheKey)
+		switch {
+		case status == entryHit && e.Key == key:
 			return r.hit(s, e, digest)
+		case status == entryTampered:
+			note = cacheTamperedNote
 		}
 	}
 
 	res := r.finish(s, r.runOne(ctx, s), start)
+	res.CacheNote = note
 	switch res.Verdict {
 	case VerdictPass:
+		// A command that changed an input while it ran must not get its pass
+		// stored under the key of the old content. The key is computed again
+		// now, and the pass is stored only when it is the same key. A key that
+		// changed, or that cannot be computed, removes any entry for this check,
+		// so an older pass cannot answer later either.
+		if again, err := r.keyNow(ctx, s); err != nil || again != key {
+			forgetEntry(r.CacheDir, s.Name)
+			res.CacheNote = inputChangedNote
+			return res
+		}
 		// A cache that cannot be written costs the next run its answer and
 		// nothing else, so the error is not a reason to fail this check.
 		_ = writeEntry(r.CacheDir, cacheEntry{
-			V: cacheVersion, Name: s.Name, Key: key, SHA: r.commit(),
+			V: cacheVersion, Repo: r.RepoID, Name: s.Name, Key: key, SHA: r.commit(),
 			At: start, DurationMs: res.Duration.Milliseconds(),
-		})
+		}, r.CacheKey)
 	case VerdictFail:
 		forgetEntry(r.CacheDir, s.Name)
 	}
 	return res
+}
+
+// keyNow computes a check's key from the inputs and the service digest as they
+// are at this moment. It is the same key runSpec computes before the run, so
+// comparing the two says whether anything the key covers changed while the
+// command ran. An unreadable digest is an error, because a key without it is not
+// the key of the run.
+func (r *Runner) keyNow(ctx context.Context, s Spec) (string, error) {
+	files, err := inputFiles(r.Root, s.Inputs)
+	if err != nil {
+		return "", err
+	}
+	digest, ok := r.keyDigest(ctx, s)
+	if !ok {
+		return "", errDigestUnreadable
+	}
+	return cacheKey(s, files, digest), nil
+}
+
+// cacheOn reports whether the result cache can be used at all. It needs a
+// directory, a key of the right size and the repository's identity. Without any
+// one of them every check runs, as it does with no cache.
+func (r *Runner) cacheOn() bool {
+	return r.CacheDir != "" && len(r.CacheKey) == cacheKeySize && r.RepoID != ""
 }
 
 // keyDigest is the image digest a service check's key includes. A host check has

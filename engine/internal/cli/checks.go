@@ -161,6 +161,9 @@ func printCheckRows(e *Env, results []check.Result, now time.Time) {
 		if r.Verdict != check.VerdictPass && r.Detail != "" {
 			e.Out.Printf("      %s\n", e.Out.Wrap(checkDetailText(r), 6))
 		}
+		if r.CacheNote != "" {
+			e.Out.Printf("      %s\n", e.Out.S(StyleDim, e.Out.Wrap(r.CacheNote, 6)))
+		}
 	}
 }
 

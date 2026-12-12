@@ -11079,11 +11079,14 @@ The report says so and when the earlier run happened:
 Only passes are cached. A failing check runs every time, so a fix is seen at
 once. Pass ` + "`" + `--no-cache` + "`" + ` to force every check to run.
 
-Cache reads are off by default. Antifailure records a pass either way, but it only
-answers a check from a record when the engine runs with ` + "`" + `AF_CHECK_CACHE=1` + "`" + ` in its
-environment. The manifest cannot turn it on, because a record kept in a checkout is
-not something to trust as a result until entries are authenticated and stored
-outside the repository.
+Antifailure answers a check from a record only when its inputs are unchanged.
+Records are kept outside the repository, in the user's cache directory, and each is
+signed with a key that lives in the user's configuration directory, so nothing
+committed to the repository can stand in for a result. A record that fails its check
+is ignored, the check runs, and the row says so. A result answered from a record is
+always shown as cached with when it ran. Set ` + "`" + `AF_CHECK_CACHE=0` + "`" + ` in the engine's
+environment to turn reads off, or pass ` + "`" + `--no-cache` + "`" + `. The manifest cannot turn reads
+on or off.
 
 Three rules for ` + "`" + `inputs` + "`" + `:
 

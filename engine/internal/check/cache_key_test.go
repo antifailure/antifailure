@@ -160,9 +160,10 @@ func TestCacheKey_FileCreationOrderDoesNotMatter(t *testing.T) {
 	require.Equal(t, keyOf(t, forward, spec, ""), keyOf(t, backward, spec, ""))
 }
 
-// A symbolic link is keyed by its target text and is not followed: changing the
-// file it points at does not change the key, only changing where it points does.
-func TestCacheKey_SymlinksAreKeyedByTheirTargetText(t *testing.T) {
+// A symbolic link is keyed by its target text and by the content of the file it
+// resolves to: changing the file behind it changes the key, and so does changing
+// where it points.
+func TestCacheKey_SymlinksAreKeyedByTheirTargetAndTheContentBehindThem(t *testing.T) {
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{"src/real.go": "package src\n", "other.txt": "one\n"})
 	require.NoError(t, os.Symlink("../other.txt", filepath.Join(root, "src", "link.go")))
@@ -170,7 +171,7 @@ func TestCacheKey_SymlinksAreKeyedByTheirTargetText(t *testing.T) {
 	base := keyOf(t, root, spec, "")
 
 	writeTree(t, root, map[string]string{"other.txt": "two, different content\n"})
-	require.Equal(t, base, keyOf(t, root, spec, ""), "the link is not followed, so the file behind it is not part of the key")
+	require.NotEqual(t, base, keyOf(t, root, spec, ""), "the file behind the link is part of the key, so changing it is a change")
 
 	require.NoError(t, os.Remove(filepath.Join(root, "src", "link.go")))
 	require.NoError(t, os.Symlink("real.go", filepath.Join(root, "src", "link.go")))

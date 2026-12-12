@@ -108,16 +108,15 @@ func TestInputFiles_SymlinkOutsideTheRootIsAnError(t *testing.T) {
 	require.ErrorContains(t, err, "resolves outside the repository")
 }
 
-// A link whose target does not exist yet is keyed by its text, not refused: it
-// points at nothing outside the repository, and what it points at may be made
-// later, which the key then sees as a change.
-func TestInputFiles_DanglingSymlinkIsKeyedByItsText(t *testing.T) {
+// A link whose target does not exist is an error. Its text alone says nothing
+// about the content the check reads, so it cannot be keyed, and the check is
+// blocked until the link is fixed or removed.
+func TestInputFiles_DanglingSymlinkIsAnError(t *testing.T) {
 	root := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "src"), 0o755))
 	require.NoError(t, os.Symlink("later.go", filepath.Join(root, "src", "link.go")))
-	files, err := inputFiles(root, []string{"src/*.go"})
-	require.NoError(t, err)
-	require.Equal(t, []inputFile{{rel: "src/link.go", digest: "link:later.go"}}, files)
+	_, err := inputFiles(root, []string{"src/*.go"})
+	require.ErrorContains(t, err, "is dangling")
 }
 
 // The fixture for the matcher's own table: each segment is matched on its own,

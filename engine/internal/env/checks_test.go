@@ -170,3 +170,14 @@ func TestTestReport_ChecksCountAndVerify(t *testing.T) {
 	withWorkflows := TestReport{Results: []WorkflowResult{{Workflow: "checkout"}}, Checks: []CheckResult{pass}}
 	require.True(t, withWorkflows.NothingVerified(), "a check does not stand in for workflows the manifest declares")
 }
+
+// The cache note travels with the result into the JSON report, and an empty note
+// is left out of it.
+func TestCheckResultsOf_CarriesTheCacheNote(t *testing.T) {
+	got := CheckResultsOf([]check.Result{
+		{Name: "unit", Verdict: check.VerdictPass, CacheNote: "ignored"},
+		{Name: "lint", Verdict: check.VerdictPass},
+	})
+	require.Equal(t, "ignored", got[0].CacheNote)
+	require.Empty(t, got[1].CacheNote)
+}

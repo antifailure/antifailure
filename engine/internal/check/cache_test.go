@@ -16,16 +16,31 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/clock"
 )
 
-// cacheRunner is a Runner over a repository with a cache directory and a fake
-// clock, so the age of a cached result is exact and the tests do not wait.
+// cacheRunner is a Runner over a repository with the cache on and a fake clock, so
+// the age of a cached result is exact and the tests do not wait. The user's
+// directories are isolated first, so the key and the entries never touch the real
+// home directory.
 func cacheRunner(t *testing.T, root string) (*Runner, *clock.Fake) {
 	t.Helper()
+	isolateHome(t)
+	return cacheRunnerIn(t, root)
+}
+
+// cacheRunnerIn is cacheRunner without isolating the home directory. A test that
+// builds two repositories for one user uses it after one isolateHome call, so both
+// share the same key.
+func cacheRunnerIn(t *testing.T, root string) (*Runner, *clock.Fake) {
+	t.Helper()
+	dir, repoID, key, err := CacheLocation(root)
+	require.NoError(t, err)
 	fake := clock.NewFake(time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC))
 	return &Runner{
 		Root:      root,
 		Clock:     fake,
 		Env:       helperEnv,
-		CacheDir:  filepath.Join(root, ".antifailure", "check-cache"),
+		CacheDir:  dir,
+		CacheKey:  key,
+		RepoID:    repoID,
 		ReadCache: true,
 	}, fake
 }
@@ -184,8 +199,8 @@ func TestCache_DamagedRecordIsAMissAndIsRewritten(t *testing.T) {
 		require.False(t, res.Cached, "%s must be a miss", label)
 		runs++
 		require.Equal(t, runs, executions(t, counter), "%s: the check must run", label)
-		_, ok := readEntry(r.CacheDir, spec.Name)
-		require.True(t, ok, "%s: the next success must leave a valid record", label)
+		_, status := readEntry(r.CacheDir, spec.Name, r.RepoID, r.CacheKey)
+		require.Equal(t, entryHit, status, "%s: the next success must leave a valid record", label)
 	}
 }
 
@@ -337,12 +352,13 @@ func TestCache_RecordIsPrivate(t *testing.T) {
 // writes, never a mixture.
 func TestCache_LastWriterWinsWithWholeFiles(t *testing.T) {
 	dir := t.TempDir()
-	first := cacheEntry{V: cacheVersion, Name: "unit", Key: "k", SHA: "aaa1111", At: time.Unix(1, 0).UTC()}
-	second := cacheEntry{V: cacheVersion, Name: "unit", Key: "k", SHA: "bbb2222", At: time.Unix(2, 0).UTC()}
-	require.NoError(t, writeEntry(dir, first))
-	require.NoError(t, writeEntry(dir, second))
-	got, ok := readEntry(dir, "unit")
-	require.True(t, ok)
+	macKey := testMACKey()
+	first := cacheEntry{V: cacheVersion, Repo: "repo", Name: "unit", Key: "k", SHA: "aaa1111", At: time.Unix(1, 0).UTC()}
+	second := cacheEntry{V: cacheVersion, Repo: "repo", Name: "unit", Key: "k", SHA: "bbb2222", At: time.Unix(2, 0).UTC()}
+	require.NoError(t, writeEntry(dir, first, macKey))
+	require.NoError(t, writeEntry(dir, second, macKey))
+	got, status := readEntry(dir, "unit", "repo", macKey)
+	require.Equal(t, entryHit, status)
 	require.Equal(t, second.SHA, got.SHA, "the later rename is the record that stays")
 	require.Equal(t, "k", got.Key)
 }

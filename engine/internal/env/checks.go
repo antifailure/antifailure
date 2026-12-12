@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -30,6 +29,7 @@ type CheckResult struct {
 	CachedAt    string `json:"cachedAt,omitempty"`
 	CachedSHA   string `json:"cachedSha,omitempty"`
 	ImageDigest string `json:"imageDigest,omitempty"`
+	CacheNote   string `json:"cacheNote,omitempty"`
 }
 
 // CheckResultsOf converts the runner's results into the JSON shape. It is
@@ -42,6 +42,7 @@ func CheckResultsOf(results []check.Result) []CheckResult {
 			Name: r.Name, Verdict: r.Verdict, Detail: r.Detail, Command: r.Command,
 			Service: r.Service, DurationMs: r.Duration.Milliseconds(), ExitCode: r.ExitCode,
 			Output: r.Output, Cached: r.Cached, CachedSHA: r.CachedSHA, ImageDigest: r.ImageDigest,
+			CacheNote: r.CacheNote,
 		}
 		if !r.CachedAt.IsZero() {
 			c.CachedAt = r.CachedAt.UTC().Format(time.RFC3339)
@@ -141,17 +142,33 @@ func selectChecks(checks []schema.Check, only []string) []check.Spec {
 // checkRunner is the runner for this orchestrator's repository and environment.
 // Redaction is the orchestrator's own, so a check's output is scrubbed by the
 // same rules as every log and artifact the run writes.
+//
+// The cache lives outside the repository, see check.CacheLocation. Reads are on
+// by default because every entry is authenticated with a key the user keeps
+// outside the repository; AF_CHECK_CACHE=0 turns them off, and the manifest
+// cannot. When CacheLocation refuses, the runner has no cache and every check
+// runs.
 func (o *Orchestrator) checkRunner() *check.Runner {
-	return &check.Runner{
+	r := &check.Runner{
 		Root:      o.opts.Root,
 		Clock:     o.opts.Clock,
 		Redact:    o.opts.Redactor.Blob,
 		Service:   serviceExecer{o: o},
 		Refused:   manifest.SecretEnvNames(o.opts.Manifest),
 		NoCache:   o.noCache,
-		ReadCache: os.Getenv("AF_CHECK_CACHE") == "1",
-		CacheDir:  filepath.Join(o.opts.Root, StateDir, "check-cache"),
+		ReadCache: cacheReadsEnabled(os.Getenv),
 	}
+	if dir, repoID, key, err := check.CacheLocation(o.opts.Root); err == nil {
+		r.CacheDir, r.RepoID, r.CacheKey = dir, repoID, key
+	}
+	return r
+}
+
+// cacheReadsEnabled reports whether the check cache answers checks from its
+// records. Reads are on unless the environment sets AF_CHECK_CACHE=0. Unset and
+// any other value leave them on.
+func cacheReadsEnabled(getenv func(string) string) bool {
+	return getenv("AF_CHECK_CACHE") != "0"
 }
 
 // serviceExecer runs a service check in the service's container. It is the

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"errors"
 	"strconv"
 	"strings"
@@ -233,4 +234,17 @@ func TestCheckDetailText_TheTerminalReadsTheSameTailAsBefore(t *testing.T) {
 
 	pass := check.Result{Name: "unit", Verdict: check.VerdictPass, Output: "ok"}
 	require.Empty(t, checkDetailText(pass))
+}
+
+// A check whose cache entry failed its integrity check says so under its row, for
+// any verdict, so a person reading the run knows why the check ran again.
+func TestPrintCheckRows_ShowsTheCacheNoteUnderTheRow(t *testing.T) {
+	t.Parallel()
+	var buf bytes.Buffer
+	e := &Env{Out: NewOutput(&buf, &buf)}
+	note := "a cached result for this check failed its integrity check and was ignored; the check ran"
+	printCheckRows(e, []check.Result{
+		{Name: "unit", Verdict: check.VerdictPass, CacheNote: note},
+	}, time.Now())
+	require.Contains(t, buf.String(), "failed its integrity check and was ignored")
 }
