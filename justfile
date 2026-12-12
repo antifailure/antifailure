@@ -5,9 +5,10 @@
 # command in the first document a contributor reads did not exist.
 #
 # The promise this file has to keep is narrow and load bearing: `just gate`
-# runs what CI runs, in the order CI runs it. If it drifts from
-# .github/workflows/ci.yml, the promise quietly becomes a lie, so
-# tools/gatecheck compares the two and fails the build when they disagree.
+# runs what CI's blocking lane runs, and `just gate-full` runs everything CI
+# runs, in the order CI runs it. If it drifts from .github/workflows/ci.yml,
+# the promise quietly becomes a lie, so tools/gatecheck compares the two and
+# fails the build when they disagree.
 
 set shell := ["bash", "-uc"]
 set positional-arguments
@@ -27,8 +28,81 @@ default:
 # The one command
 # ---------------------------------------------------------------------------
 
-# Every gate CI runs, in CI's order. Green here means green there.
+# What blocks a push: the fast lane. Every gate here is one the blocking lane
+# of CI runs on every pull request. The target is a few minutes on a laptop,
+# and Go's test cache means an unchanged package costs nothing on a second run.
+# It never touches Docker, a browser or the desktop. For everything, including
+# what CI runs nightly, run `just gate-full`.
+
+# The fast lane: what blocks a push. A few minutes on a laptop.
 gate: _reports
+    #!/usr/bin/env bash
+    set -uo pipefail
+    failed=()
+    run() {
+      local name="$1"; shift
+      printf '  %-38s' "$name"
+      if "$@" > "{{reports}}/${name// /-}.log" 2>&1; then
+        echo "ok"
+      else
+        echo "FAILED"
+        failed+=("$name")
+      fi
+    }
+
+    # Same load warning as gate-full: the timing gates measure the machine as
+    # much as the code, and a busy box fails them for no reason.
+    cores=$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 1)
+    load=$(uptime | sed 's/.*averages*: *//' | awk '{print $1}' | tr -d ',')
+    busy=$(awk -v l="$load" -v c="$cores" 'BEGIN { print (l > c * 1.5) ? 1 : 0 }')
+    if [ "$busy" = "1" ]; then
+      echo "Load average is $load on $cores cores."
+      echo "Timing gates can fail here while nothing is wrong. Re-run a failure on"
+      echo "its own before believing it."
+      echo
+    fi
+
+    echo "Gates (fast lane)"
+    run "installs match their lockfiles" just installcheck
+    run "generated files are current" just _generated
+    run "error catalog and code agree" just errcheck
+    run "lint findings keep their ids" just lintcheck
+    run "the event stream keeps its shape" just eventcheck
+    run "the stable Go surface holds" just surfacecheck
+    run "no credential in the tree" just scanrepo
+    run "no unfinished merge" just conflictcheck
+    run "gate matches CI" just gatecheck
+    run "every script can be executed" just execcheck
+    run "no yaml key is shadowed" just keycheck
+    run "vet" just vet
+    run "typecheck" just typecheck
+    run "format" just fmt-check
+    run "lint" just lint
+    run "the gates lint too" just lint-tools
+    run "the gates themselves" just test-tools
+    run "engine, short tests" just test-engine-fast
+    run "authorship and sign-off" just authorship
+    run "no commit attributes itself" just attribution
+
+    echo
+    if [ ${#failed[@]} -eq 0 ]; then
+      echo "All gates green. Reports in {{reports}}/"
+      exit 0
+    fi
+    echo "${#failed[@]} gates failed:"
+    for f in "${failed[@]}"; do
+      echo "  $f    {{reports}}/${f// /-}.log"
+      tail -n 15 "{{reports}}/${f// /-}.log" | sed 's/^/      /'
+    done
+    exit 1
+
+# Every gate in both lanes: the fast lane that blocks a push (`just gate`) and
+# the slow lane CI runs nightly and on demand. Several of these need Docker, a
+# database or a browser, and the desktop tests drive real applications when
+# they are allowed to; `just gate` is the one to run before a push.
+
+# Every gate in both lanes, in CI's order. Needs Docker, a database and a browser.
+gate-full: _reports
     #!/usr/bin/env bash
     set -uo pipefail
     failed=()
@@ -59,7 +133,7 @@ gate: _reports
       echo
     fi
 
-    echo "Gates"
+    echo "Gates (full)"
     run "installs match their lockfiles" just installcheck
     run "generated files are current" just _generated
     run "release stamps a real version"  just ldcheck
@@ -123,6 +197,7 @@ gate: _reports
     run "the gates themselves"           just test-tools
     run "the SDK reaches the emulator"   just test-emulator
     run "coverage"                       just coverage
+    run "engine, short tests"            just test-engine-fast
     run "engine"                         just test-engine
     run "this platform's keyring"        just keyring
     run "the Windows installer"          just installps1
@@ -603,6 +678,17 @@ test: test-engine test-tools test-web test-runner test-site-api
 test-engine:
     go run ./tools/enginetest .
 
+# The engine's short tests, as the fast lane runs them. Same packages as
+# `test-engine`, but -short and no -count=1, so Go's test cache decides what
+# reruns: an unchanged package costs nothing. Tests that need Docker or Postgres
+# skip without their AF_REQUIRE_* variables, so this never starts a container.
+# CI's engine job runs the same packages with -race, the databases and Docker;
+# that is the full answer, and `just gate-full` runs it.
+
+# Go test packages in the engine, short mode, cached.
+test-engine-fast:
+    cd engine && go test ./... -short
+
 # G4. The coverage thresholds in the build plan's C.5, per package.
 #
 # Two recipes rather than one, because producing the profile needs the whole
@@ -651,7 +737,16 @@ test-web:
     npm --prefix web test --workspaces --if-present
 
 test-runner:
+    #!/usr/bin/env bash
+    set -eu
     go run ./tools/installcheck . runner || npm --prefix runner ci --no-audit --no-fund
+    # The desktop tests drive real applications and take over the owner's screen
+    # on macOS. A local gate skips them, and says so in its log, while CI (Linux,
+    # where they skip with a named reason) and `AF_REQUIRE_DESKTOP=1 just
+    # test-runner` are where they count.
+    if [ "$(uname -s)" = "Darwin" ] && [ -z "${CI:-}" ] && [ -z "${AF_REQUIRE_DESKTOP:-}" ]; then
+      export AF_SKIP_DESKTOP=1
+    fi
     npm --prefix runner test
 
 # The optional SDK and a real agent replay, including negative controls.

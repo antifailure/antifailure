@@ -9,15 +9,51 @@ few things that actually matter for a project that touches production data.
 just gate
 ```
 
-That runs every quality gate CI runs, in the same order, with the same tool
-versions. If it is green locally it is green in CI. If it is red, it prints
-which gates failed and the last lines of each, and the full output of every
-gate is under `.gate-reports/`.
+`just gate` is the fast lane, and it is the one that matters before a push. It
+runs every gate that CI's blocking lane runs on a pull request, in the same
+order, with the same tool versions, and it targets a few minutes on a laptop.
+Go's test cache means a package you have not touched costs nothing on a second
+run. It never starts Docker, a browser or the desktop. If it is green locally,
+the blocking lane has nothing new to find. If it is red, it prints which gates
+failed and the last lines of each, and the full output of every gate is under
+`.gate-reports/`.
 
-That promise is checked rather than trusted: `tools/gatecheck` compares the
-`gate` recipe against every workflow that runs on a pull request and fails the
-build when they disagree, because a promise like this rots silently. It has
-already caught two gates CI ran that the justfile did not.
+```
+just gate-full
+```
+
+`just gate-full` runs everything: the fast lane, and the slow lane that CI runs
+nightly and on demand. Some of its gates need Docker, a database or a browser,
+and the desktop tests drive real applications where they are allowed to. Run it
+when you change something those gates cover, or let the nightly run do it.
+
+What blocks a push is the blocking lane, a CI job named `blocking lane` that runs
+on every push and every pull request. It passes only when all of these pass:
+the engine tests in shards, the engine static checks, the engine live checks, the
+control plane, the runner, www, the check that no credentials are in the tree,
+the check that commits are attributed to their author, the action, which must
+run the way a customer's workflow runs it, and the product's own Dogfood run.
+Dogfood runs on pushes and is skipped on pull requests, and the blocking lane
+accepts that skip.
+
+What runs nightly, in the slow lane, on a schedule and on a manual dispatch: the
+engine fuzzing, the edition boundary, the enterprise module (Go, web and license
+fuzzing), the reproducible build, the documents and site gates, the agent replay.
+Windows tests, cross platform lint and CodeQL also run on a schedule in their own
+workflows.
+
+When the nightly run goes red on main, one GitHub issue titled "Nightly CI is red
+on main" names the failing gates and the commits since the last green night. The
+next green slow-lane run on main closes it with a comment that names that run.
+A red night that arrives while the issue is open is added to it as a comment, so
+there is only ever one.
+
+That promise is checked rather than trusted: `tools/gatecheck` compares the gates
+in the justfile against every workflow that runs on a pull request and fails the
+build when they disagree, because a promise like this rots silently. It also
+checks that the fast lane is a subset of `gate-full`, so `just gate` cannot run
+something the full lane does not. It has already caught two gates CI ran that
+the justfile did not.
 
 **When a gate you did not touch goes red, check a clean copy of `main` before
 you look at your own diff.** Three people arrived at this independently in one
@@ -186,7 +222,7 @@ onto local commits and a squash commit is created on GitHub's side, so the
 only thing that runs at the moment of the merge is whatever the person pressing
 the button typed. `just merge` is that thing:
 
-* it requires all nine of main's required contexts to report the literal word
+* it requires all eleven of main's required contexts to report the literal word
   `success` on the pull request's exact head sha, and confirms that list
   against branch protection rather than trusting the copy in its own source;
 * it reads `mergeStateStatus` and never `mergeable`, which only says whether

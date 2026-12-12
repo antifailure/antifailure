@@ -282,15 +282,21 @@ func main() {
 	// justfile could define every gate and run none of them.
 	uncalled := uncalledByGate(recipes, reachable)
 
+	// The fast lane has to be a subset of the full lane. A recipe `gate` runs
+	// that `gate-full` does not reach would block every push and then never be
+	// run by the nightly lane, so the two lanes would disagree about what a
+	// green run means.
+	fastOutside := fastLaneOutsideFull(recipes, reachable)
+
 	if len(missing) == 0 && len(unenforced) == 0 && len(uncalled) == 0 &&
-		len(stale) == 0 && len(staleCI) == 0 {
+		len(fastOutside) == 0 && len(stale) == 0 && len(staleCI) == 0 {
 		report(len(workflows.paths), ciGates, len(usedExemption), loose,
 			len(justGates), len(usedCIExemption), looseReverse)
 		return
 	}
 
 	if len(missing) > 0 {
-		fmt.Fprintf(os.Stderr, "gatecheck: CI runs %d %s `just gate` does not:\n",
+		fmt.Fprintf(os.Stderr, "gatecheck: CI runs %d %s `just gate-full` does not:\n",
 			len(missing), plural(len(missing), "thing", "things"))
 		for _, m := range missing {
 			fmt.Fprintf(os.Stderr, "  %s\n", m.ci)
@@ -298,10 +304,10 @@ func main() {
 		}
 		fmt.Fprintf(os.Stderr, "\nA gate is the command AND the directory it runs in: `go test ./...`\n"+
 			"in engine and in tools are two gates, and so is `npm test` in web and in\n"+
-			"ee/web. Add a recipe that runs it where CI runs it, and call it from `gate`.\n")
+			"ee/web. Add a recipe that runs it where CI runs it, and call it from `gate-full`.\n")
 	}
 	if len(unenforced) > 0 {
-		fmt.Fprintf(os.Stderr, "\ngatecheck: `just gate` runs %d %s no pull request workflow runs:\n",
+		fmt.Fprintf(os.Stderr, "\ngatecheck: `just gate-full` runs %d %s no pull request workflow runs:\n",
 			len(unenforced), plural(len(unenforced), "gate", "gates"))
 		for _, u := range unenforced {
 			fmt.Fprintf(os.Stderr, "  %s\n", u.ci)
@@ -313,7 +319,7 @@ func main() {
 			"this state and let a stale file sit on main for thirteen commits.\n")
 	}
 	if len(stale) > 0 {
-		fmt.Fprintf(os.Stderr, "\ngatecheck: these gates are exempt from `just gate` but no workflow runs them:\n")
+		fmt.Fprintf(os.Stderr, "\ngatecheck: these gates are exempt from `just gate-full` but no workflow runs them:\n")
 		for _, g := range stale {
 			fmt.Fprintf(os.Stderr, "  %s\n", g)
 		}
@@ -321,21 +327,30 @@ func main() {
 			"describes nothing, and it would quietly cover the next gate to take that name.\n")
 	}
 	if len(staleCI) > 0 {
-		fmt.Fprintf(os.Stderr, "\ngatecheck: these gates are exempt from CI but `just gate` does not run them:\n")
+		fmt.Fprintf(os.Stderr, "\ngatecheck: these gates are exempt from CI but `just gate-full` does not run them:\n")
 		for _, g := range staleCI {
 			fmt.Fprintf(os.Stderr, "  %s\n", g)
 		}
 		fmt.Fprintf(os.Stderr, "\nRemove the exemption. A reason why a gate cannot run in CI describes "+
 			"nothing\nonce nothing runs it locally either.\n")
 	}
+	if len(fastOutside) > 0 {
+		fmt.Fprintf(os.Stderr, "\ngatecheck: the fast lane (`just gate`) runs %d %s the full lane (`just gate-full`) does not:\n",
+			len(fastOutside), plural(len(fastOutside), "recipe", "recipes"))
+		for _, f := range fastOutside {
+			fmt.Fprintf(os.Stderr, "  %s\n", f)
+		}
+		fmt.Fprintf(os.Stderr, "\nThe fast lane is a subset of the full lane. A recipe `gate` calls must also be\n"+
+			"reached from `gate-full`, or a push is blocked by something the nightly run never checks.\n")
+	}
 	if len(uncalled) > 0 {
-		fmt.Fprintf(os.Stderr, "\ngatecheck: these recipes exist and `just gate` never calls them:\n")
+		fmt.Fprintf(os.Stderr, "\ngatecheck: these recipes exist and `just gate-full` never calls them:\n")
 		for _, u := range uncalled {
 			fmt.Fprintf(os.Stderr, "  %s\n", u)
 		}
 		fmt.Fprintf(os.Stderr, "\nA gate the one command does not run is a gate nobody runs.\n")
 	}
-	fmt.Fprintf(os.Stderr, "\nCONTRIBUTING.md says a green `just gate` means a green CI. "+
+	fmt.Fprintf(os.Stderr, "\nCONTRIBUTING.md says `just gate-full` runs every gate CI runs. "+
 		"That is only true while these agree.\n")
 	os.Exit(1)
 }
@@ -399,7 +414,7 @@ func hasRunStep(source string) bool { return runStep.MatchString(source) }
 func report(workflows int, ciGates map[string]*entry, exempt int, loose []string,
 	justGates, ciExempt int, looseReverse []string) {
 	fmt.Printf("gatecheck: %d gates in %d pull request workflows.\n", len(ciGates), workflows)
-	fmt.Printf("  %d paired by command and directory to a recipe `just gate` calls.\n",
+	fmt.Printf("  %d paired by command and directory to a recipe `just gate-full` reaches.\n",
 		len(ciGates)-exempt-len(loose))
 	if len(loose) > 0 {
 		fmt.Printf("  %d paired more weakly than by command AND directory, and each says\n"+
@@ -409,7 +424,7 @@ func report(workflows int, ciGates map[string]*entry, exempt int, loose []string
 		}
 	}
 	fmt.Printf("  %d exempt by name in exemptFromGate, with the reason recorded there.\n", exempt)
-	fmt.Printf("And the other way: %d gates in the justfile, of which the ones `just gate`\n"+
+	fmt.Printf("And the other way: %d gates in the justfile, of which the ones `just gate-full`\n"+
 		"  reaches all run in a pull request workflow, bar %d exempt by name in\n"+
 		"  exemptFromCI. That direction is separate because a gate only the justfile\n"+
 		"  runs does not block a pull request.\n", justGates, ciExempt)
@@ -555,23 +570,70 @@ func anyReachable(blocks []string, reachable map[string]bool) bool {
 	return false
 }
 
+// The two lanes. `gate` is the fast lane that blocks a push; `gate-full` is
+// every gate in both lanes and is the root of every reachability question.
+const (
+	fastGateRecipe = "gate"
+	fullGateRecipe = "gate-full"
+)
+
+// fastLaneOutsideFull names every recipe the fast lane calls, directly or in
+// its header, that the full lane does not reach. The fast lane is the subset
+// that blocks a push, so anything it runs and gate-full does not is a gate the
+// nightly run never checks.
+func fastLaneOutsideFull(recipes []recipe, fullReachable map[string]bool) []string {
+	if !hasRecipe(recipes, fastGateRecipe) {
+		return []string{"(no `gate` recipe at all)"}
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, r := range recipes {
+		if r.name != fastGateRecipe {
+			continue
+		}
+		calls := append([]string{}, r.deps...)
+		for _, line := range r.lines {
+			for _, m := range justCall.FindAllStringSubmatch(line, -1) {
+				calls = append(calls, m[1])
+			}
+		}
+		for _, c := range calls {
+			if seen[c] || fullReachable[c] {
+				continue
+			}
+			seen[c] = true
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
 // justCall matches one recipe calling another.
 var justCall = regexp.MustCompile(`just ([a-z_][\w-]*)`)
 
-// reachableFromGate returns the recipes `just gate` runs, directly or through
-// another recipe.
+// reachableFromGate returns the recipes `just gate-full` runs, directly or
+// through another recipe. It is the root of every reachability question here,
+// because gate-full is the one recipe that runs every gate in both lanes. The
+// fast lane `gate` is a subset of it, checked by fastLaneOutsideFull.
 //
 // Both routes count: a dependency in the header, and a `just <name>` in the
 // body, which is how the `gate` recipe itself calls everything so that it can
 // keep going after one of them fails.
 func reachableFromGate(recipes []recipe) map[string]bool {
+	return reachableFrom(recipes, fullGateRecipe)
+}
+
+// reachableFrom is reachableFromGate from any root. The fast lane is held to
+// the full lane by asking what the full lane reaches, so both answers come
+// from the same walk.
+func reachableFrom(recipes []recipe, root string) map[string]bool {
 	byName := map[string]recipe{}
 	for _, r := range recipes {
 		byName[r.name] = r
 	}
 
 	reachable := map[string]bool{}
-	queue := []string{"gate"}
+	queue := []string{root}
 	for len(queue) > 0 {
 		name := queue[0]
 		queue = queue[1:]
@@ -713,8 +775,8 @@ func normalizeTarget(target string) string {
 // calls, and the passing sentence would still have claimed everything was
 // reachable.
 func uncalledByGate(recipes []recipe, reachable map[string]bool) []string {
-	if !hasRecipe(recipes, "gate") {
-		return []string{"(no `gate` recipe at all)"}
+	if !hasRecipe(recipes, fullGateRecipe) {
+		return []string{"(no `gate-full` recipe at all)"}
 	}
 
 	// Recipes that `gate` does not call because the gate itself is exempt.
@@ -826,7 +888,7 @@ func uncalledByGate(recipes []recipe, reachable map[string]bool) []string {
 		"stores": true, "stores-down": true,
 		"supabase-db": true, "supabase-db-down": true,
 		"build": true, "build-release": true, "test": true, "test-short": true,
-		"fmt": true, "generate": true, "clean": true, "gate": true, "leaks": true,
+		"fmt": true, "generate": true, "clean": true, "gate": true, "gate-full": true, "leaks": true,
 		// Re-runs ONE package that `gate` already runs, and prints the note it
 		// wrote. `go test ./compliance` in ee/engine is a strict subset of the
 		// `go test ./...` that `just test-ee` runs inside `gate`, so `gate`

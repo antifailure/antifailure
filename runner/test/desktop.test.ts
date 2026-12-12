@@ -822,6 +822,10 @@ function fixtureApp(): string {
 
 test('the Electron surface drives a real Electron application, and says no when it should',
   async (t: TestContext) => {
+    if (process.env['AF_SKIP_DESKTOP'] === '1' && !process.env['AF_REQUIRE_DESKTOP']) {
+      t.skip('NOT CHECKED: AF_SKIP_DESKTOP is set, so this test does not take over the screen');
+      return;
+    }
     const binary = electronBinary();
     if ('absent' in binary) return cannotCheck(t, binary.absent);
     const app: DesktopApp = {
@@ -876,6 +880,10 @@ async function ledgerAnswering(event: string, delayMs: number) {
 
 test('the Electron surface judges a real client once its journal has loaded, and still says no',
   async (t: TestContext) => {
+    if (process.env['AF_SKIP_DESKTOP'] === '1' && !process.env['AF_REQUIRE_DESKTOP']) {
+      t.skip('NOT CHECKED: AF_SKIP_DESKTOP is set, so this test does not take over the screen');
+      return;
+    }
     const binary = electronBinary();
     if ('absent' in binary) return cannotCheck(t, binary.absent);
     // The failing run's own shape: a main process fetch the page cannot see,
@@ -945,6 +953,10 @@ test('the native surface refuses a locked screen as itself, not as an empty appl
 
 test('the native surface drives a real macOS application through AXUIElement',
   async (t: TestContext) => {
+    if (process.env['AF_SKIP_DESKTOP'] === '1' && !process.env['AF_REQUIRE_DESKTOP']) {
+      t.skip('NOT CHECKED: AF_SKIP_DESKTOP is set, so this test does not take over the screen');
+      return;
+    }
     if (process.platform !== 'darwin') {
       return cannotCheck(t,
         `the native surface drives macOS applications through AXUIElement and ` +

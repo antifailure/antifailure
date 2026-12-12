@@ -120,14 +120,14 @@ jobs:
         working-directory: ee/web
 `)
 	just := justGates(t, `
-gate:
+gate-full:
     just test-web
 
 test-web:
     npm --prefix web test
 `)
 	reach := reachableFromGate(justRecipes(`
-gate:
+gate-full:
     just test-web
 
 test-web:
@@ -353,7 +353,7 @@ jobs:
         run: npx tsc --noEmit
         working-directory: runner
 `)
-	src := "gate:\n    just typecheck\n\ntypecheck:\n    #!/usr/bin/env bash\n    npx --prefix \"$root\" tsc --noEmit -p \"$cfg\"\n"
+	src := "gate-full:\n    just typecheck\n\ntypecheck:\n    #!/usr/bin/env bash\n    npx --prefix \"$root\" tsc --noEmit -p \"$cfg\"\n"
 	just := justGates(t, src)
 	reach := reachableFromGate(justRecipes(src))
 	how, where := pairedWith(gateOf(t, ci, "npm tsc in runner"), just, reach)
@@ -372,7 +372,7 @@ func TestAGateInARecipeTheGateNeverCallsIsNotCoverage(t *testing.T) {
 	// present it looks in the file.
 	ci := ciGates(t, "jobs:\n  one:\n    steps:\n      - run: cd engine && go test ./...\n")
 	src := `
-gate:
+gate-full:
     just errcheck
 
 errcheck:
@@ -397,7 +397,7 @@ func TestANewToolInCIIsReportedAsMissing(t *testing.T) {
 	// the justfile never learns about it, so a green local run quietly stops
 	// meaning what CONTRIBUTING says it means.
 	ci := ciGates(t, "jobs:\n  one:\n    steps:\n      - run: go run ./tools/newcheck .\n")
-	src := "gate:\n    just errcheck\n\nerrcheck:\n    go run ./tools/errcheck .\n"
+	src := "gate-full:\n    just errcheck\n\nerrcheck:\n    go run ./tools/errcheck .\n"
 	just := justGates(t, src)
 	reach := reachableFromGate(justRecipes(src))
 	if _, ok := just["tool newcheck"]; ok {
@@ -418,7 +418,7 @@ func TestANewToolInCIIsReportedAsMissing(t *testing.T) {
 func TestARecipeTheGateNeverCallsIsReported(t *testing.T) {
 	// A gate the one command does not run is a gate nobody runs.
 	uncalled := uncalled(`
-gate:
+gate-full:
     run "errors" just errcheck
 
 errcheck:
@@ -437,7 +437,7 @@ func TestARecipeReachedThroughAnotherRecipeIsNotReported(t *testing.T) {
 	// `_generated` carries five gates. Reachability that only read `just X`
 	// calls out of the gate body would report the whole chain as uncalled.
 	uncalled := uncalled(`
-gate: prep
+gate-full: prep
     run "errors" just errcheck
 
 prep: schemas
@@ -459,7 +459,7 @@ func TestAPrivateRecipeIsRead(t *testing.T) {
 	// would be reported as things CI runs and the justfile does not, which is
 	// a red build for a gate that is running.
 	src := `
-gate:
+gate-full:
     just _generated
 
 _generated:
@@ -476,7 +476,7 @@ _generated:
 
 func TestOperatorInitializationIsNotRunByTheSourceGate(t *testing.T) {
 	got := uncalled(`
-gate:
+gate-full:
     run "errors" just errcheck
 
 errcheck:
@@ -494,7 +494,7 @@ func TestAConvenienceRecipeIsNotReported(t *testing.T) {
 	// `just fmt` writes files and `just db` starts a container. Neither
 	// belongs in a gate, and reporting them would teach people to ignore this.
 	uncalled := uncalled(`
-gate:
+gate-full:
     run "errors" just errcheck
 
 errcheck:
@@ -516,7 +516,7 @@ func TestNoGateRecipeAtAllIsAFailure(t *testing.T) {
 	if len(u) == 0 {
 		t.Fatal("a justfile with no gate recipe passed")
 	}
-	if !strings.Contains(u[0], "no `gate` recipe") {
+	if !strings.Contains(u[0], "no `gate-full` recipe") {
 		t.Errorf("the message does not say what is wrong: %v", u)
 	}
 }
@@ -592,7 +592,7 @@ jobs:
 `
 	// Four lines of gate recipe ahead of the fixture move its headers from
 	// lines 2 and 9 to 6 and 13.
-	const gate = "gate:\n    just runbookcheck\n    just applycheck\n\n"
+	const gate = "gate-full:\n    just runbookcheck\n    just applycheck\n\n"
 	run := func(just string) (int, string) {
 		root := t.TempDir()
 		if err := os.MkdirAll(filepath.Join(root, ".github", "workflows"), 0o755); err != nil {
@@ -754,7 +754,110 @@ func TestTheRealRepositoryAgrees(t *testing.T) {
 	}
 
 	if u := uncalledByGate(recipes, reach); len(u) > 0 {
-		t.Errorf("these recipes are gates that `just gate` never calls: %v", u)
+		t.Errorf("these recipes are gates that `just gate-full` never calls: %v", u)
+	}
+
+	// The fast lane is a subset of the full lane. Anything `just gate` calls
+	// must be reachable from `just gate-full`, or a push is blocked by a check
+	// the nightly run never makes.
+	if f := fastLaneOutsideFull(recipes, reach); len(f) > 0 {
+		t.Errorf("the fast lane (`just gate`) runs %v, which `just gate-full` does not reach", f)
+	}
+}
+
+// The fast lane is a subset of the full lane. A recipe `gate` calls that
+// `gate-full` does not reach is a gate that blocks a push and that the nightly
+// run never makes, so it must be refused.
+func TestTheFastLaneRunningSomethingTheFullLaneDoesNotIsReported(t *testing.T) {
+	const src = `gate: _reports
+    just errcheck
+    just onlyfast
+
+gate-full: _reports
+    just errcheck
+
+_reports:
+    @mkdir -p .gate-reports
+
+errcheck:
+    go run ./tools/errcheck .
+
+onlyfast:
+    go run ./tools/onlyfast .
+`
+	recipes := justRecipes(src)
+	got := fastLaneOutsideFull(recipes, reachableFromGate(recipes))
+	if len(got) != 1 || got[0] != "onlyfast" {
+		t.Fatalf("the fast lane runs onlyfast, which gate-full does not reach, and it was not reported: %v", got)
+	}
+}
+
+// A fast lane that is a strict subset of the full lane passes, including the
+// case where the full lane reaches the same recipe through a different route.
+func TestTheFastLaneBeingASubsetOfTheFullLanePasses(t *testing.T) {
+	const src = `gate: _reports
+    just errcheck
+    just vet
+
+gate-full: _reports
+    just errcheck
+    just vet
+    just slowonly
+
+_reports:
+    @mkdir -p .gate-reports
+
+errcheck:
+    go run ./tools/errcheck .
+
+vet:
+    go vet ./...
+
+slowonly:
+    go run ./tools/slowonly .
+`
+	recipes := justRecipes(src)
+	reach := reachableFromGate(recipes)
+	if got := fastLaneOutsideFull(recipes, reach); len(got) != 0 {
+		t.Errorf("a subset of gate-full was reported as running more than it does: %v", got)
+	}
+	if got := uncalledByGate(recipes, reach); len(got) != 0 {
+		t.Errorf("every recipe here is run by gate-full, yet these were reported uncalled: %v", got)
+	}
+}
+
+// gate-full is the root. A gate only the fast lane reaches is one the full lane
+// never runs, so it is reported as unreached rather than counted as covered.
+func TestGateFullIsTheRootOfReachability(t *testing.T) {
+	const src = `gate: _reports
+    just errcheck
+
+gate-full: _reports
+    just vet
+
+_reports:
+    @mkdir -p .gate-reports
+
+errcheck:
+    go run ./tools/errcheck .
+
+vet:
+    go vet ./...
+`
+	recipes := justRecipes(src)
+	reach := reachableFromGate(recipes)
+	if !reach["gate-full"] || !reach["vet"] || !reach["_reports"] {
+		t.Fatalf("gate-full does not reach its own recipes: %v", reach)
+	}
+	if reach["errcheck"] {
+		t.Error("errcheck is reached only by the fast lane, and it was counted as reachable from gate-full")
+	}
+	u := uncalledByGate(recipes, reach)
+	if len(u) != 1 || u[0] != "errcheck" {
+		t.Fatalf("a gate only the fast lane reaches was not reported as unreached by gate-full: %v", u)
+	}
+	if f := fastLaneOutsideFull(recipes, reach); len(f) != 1 || f[0] != "errcheck" {
+		t.Errorf("the fast lane's errcheck is not reported as outside gate-full: %v", f)
 	}
 }
 
@@ -765,7 +868,7 @@ func TestAGateOnlyTheJustfileRunsIsReported(t *testing.T) {
 	// anybody asked. `cp schemas/manifest.v1.json
 	// engine/internal/manifest/manifest.v1.json` was in exactly that state.
 	ci := ciGates(t, "jobs:\n  one:\n    steps:\n      - run: go run ./tools/errcheck .\n")
-	src := "gate:\n    just errcheck\n    just onlyhere\n    just nowhere\n\nerrcheck:\n    go run ./tools/errcheck .\n\nonlyhere:\n    go run ./tools/onlyhere .\n\nnowhere:\n    cd elsewhere && go test ./internal/x\n"
+	src := "gate-full:\n    just errcheck\n    just onlyhere\n    just nowhere\n\nerrcheck:\n    go run ./tools/errcheck .\n\nonlyhere:\n    go run ./tools/onlyhere .\n\nnowhere:\n    cd elsewhere && go test ./internal/x\n"
 	just := justGates(t, src)
 	reach := reachableFromGate(justRecipes(src))
 
@@ -804,7 +907,7 @@ func TestAGateInARecipeTheGateNeverCallsIsNotHeldToCI(t *testing.T) {
 	// `just vuln` needs the network and is deliberately outside the one
 	// command; requiring CI to run it would be reporting drift that is not
 	// there, and worse, it would make the reverse check noisy enough to delete.
-	src := "gate:\n    just errcheck\n\nerrcheck:\n    go run ./tools/errcheck .\n\nvuln:\n    go run ./tools/vulncheck .\n"
+	src := "gate-full:\n    just errcheck\n\nerrcheck:\n    go run ./tools/errcheck .\n\nvuln:\n    go run ./tools/vulncheck .\n"
 	just := justGates(t, src)
 	reach := reachableFromGate(justRecipes(src))
 
@@ -838,7 +941,7 @@ func TestTheWholeModuleTargetCoversAPackageUnderIt(t *testing.T) {
 	// so it is its own tier and the passing output says which part was not
 	// compared.
 	ci := ciGates(t, "jobs:\n  one:\n    steps:\n      - run: cd engine && go test ./... -race\n")
-	src := "gate:\n    just docexamples\n\ndocexamples:\n    cd engine && go test ./internal/cli -run TestX -count=1\n"
+	src := "gate-full:\n    just docexamples\n\ndocexamples:\n    cd engine && go test ./internal/cli -run TestX -count=1\n"
 	just := justGates(t, src)
 
 	how, where := pairedWith(gateOf(t, just, "gotest ./internal/cli in engine"), ci, nil)
@@ -862,7 +965,7 @@ func TestTheWholeModuleTierDoesNotReachAcrossDirectories(t *testing.T) {
 	// the hole that forgets it: `go test ./...` in tools does not run
 	// engine/internal/cli.
 	ci := ciGates(t, "jobs:\n  one:\n    steps:\n      - run: cd tools && go test ./...\n")
-	src := "gate:\n    just docexamples\n\ndocexamples:\n    cd engine && go test ./internal/cli -run TestX\n"
+	src := "gate-full:\n    just docexamples\n\ndocexamples:\n    cd engine && go test ./internal/cli -run TestX\n"
 	just := justGates(t, src)
 	if how, _ := pairedWith(gateOf(t, just, "gotest ./internal/cli in engine"), ci, nil); how != notPaired {
 		t.Error("a whole module run in another directory was counted as coverage")
