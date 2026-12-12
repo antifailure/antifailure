@@ -15,6 +15,7 @@ import {
 } from './workflow.ts';
 import { classify, type Attempt, type Cause, type Outcome } from './verdict.ts';
 import { ModelPlanner } from './model.ts';
+import { UsageMeter, type Usage } from './usage.ts';
 import { agentsFor, traits, type Assignment, type ResolvedDiversity } from './personality.ts';
 import { nullSink, type LiveSink } from './live.ts';
 
@@ -74,6 +75,10 @@ export interface WorkflowResult {
    *  and the engine's clock is not this process's. */
   readonly startedAt: string;
   readonly finishedAt: string;
+  /** What this workflow's model calls cost, summed across every attempt.
+   *  Absent when the workflow never called the model: no usage field is not
+   *  a free call, it is no call at all. */
+  readonly usage?: Usage;
 }
 
 const MAX_STEPS = 40;
@@ -128,6 +133,25 @@ export async function run(job: Job): Promise<WorkflowResult[]> {
   return results;
 }
 
+/** openSession is how one attempt opens its browser session: Session.open by
+ *  default. Not exported, because production code never replaces it.
+ */
+let openSession: typeof Session.open = Session.open;
+
+/** overrideOpenSessionForTests replaces the session opener with a fake, so the
+ *  runner's own tests can prove what they report without Playwright's
+ *  Chromium having to be downloaded. It returns a restore function, so the
+ *  replacement never outlives the test that asked for it.
+ */
+export function overrideOpenSessionForTests(
+  open: typeof Session.open,
+): () => void {
+  openSession = open;
+  return () => {
+    openSession = Session.open;
+  };
+}
+
 async function runOne(
   job: Job, workflow: Workflow, assignment?: Assignment,
 ): Promise<WorkflowResult> {
@@ -137,6 +161,9 @@ async function runOne(
   const attempts: Attempt[] = [];
   const steps: string[] = [];
   let evidence: WorkflowResult['evidence'] = { console: [], failed: [] };
+  // One meter per workflow and assignment, shared by every attempt, so the
+  // usage on the result is this workflow's total across its retries.
+  const meter = new UsageMeter();
 
   const total = job.attempts ?? 2;
   // The time budget covers the whole workflow, retries included, because it is
@@ -155,7 +182,7 @@ async function runOne(
     try {
       const attemptRun = (async () => {
         sink.agent(desc, 'connecting');
-        opening = Session.open({
+        opening = openSession({
           artifacts: job.artifacts,
           ...(deadline === undefined
             ? {}
@@ -166,7 +193,7 @@ async function runOne(
         session = await opening;
         sink.agent(desc, 'live');
         return attemptOnce(job, workflow, session, attempt, taken, assignment, (text, url, action) =>
-          sink.step(desc.id, { text, ...(url ? { url } : {}), ...(action ? { action } : {}) }));
+          sink.step(desc.id, { text, ...(url ? { url } : {}), ...(action ? { action } : {}) }), meter);
       })();
       // Raced rather than checked between steps, because a check between
       // steps is not a cap: one page that never answers holds the workflow for
@@ -229,6 +256,7 @@ async function runOne(
   // The agent has a verdict now, so the watcher's pane can settle from live to
   // ended and show it. This is the last event an agent sends.
   sink.agent(desc, 'ended', outcome.verdict);
+  const usage = meter.snapshot();
   return {
     workflow: workflow.name,
     ...(assignment ? { personality: assignment.personality.id } : {}),
@@ -238,6 +266,7 @@ async function runOne(
     durationMs: Date.now() - started,
     startedAt: new Date(started).toISOString(),
     finishedAt: new Date().toISOString(),
+    ...(usage ? { usage } : {}),
   };
 }
 
@@ -256,6 +285,7 @@ async function attemptOnce(
   job: Job, workflow: Workflow, session: Session, attempt: number, taken: string[],
   assignment?: Assignment,
   emit: EmitStep = () => {},
+  meter?: UsageMeter,
 ): Promise<AttemptResult> {
   const page = session.page();
   // Every step is pushed to the transcript and streamed to a watcher in one
@@ -317,7 +347,7 @@ async function attemptOnce(
   // personality with no key runs exactly as a neutral run does today.
   const planner = job.planner
     ?? (job.model
-      ? new ModelPlanner(job.model, job.complete, deterministic, assignment)
+      ? new ModelPlanner(job.model, job.complete, deterministic, assignment, meter)
       : deterministic);
 
   const history: Action[] = [];

@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  ModelPlanner, parseDecision, prompt, fromEnvironment, type ModelConfig,
+  ModelPlanner, parseDecision, prompt, fromEnvironment, type ModelConfig, type Complete,
 } from '../src/model.ts';
+import { UsageMeter } from '../src/usage.ts';
 import { DeterministicPlanner, freshIdentity, type Snapshot, type Workflow } from '../src/workflow.ts';
 
 const config: ModelConfig = { provider: 'anthropic', apiKey: 'not-a-real-key', model: 'test' };
@@ -112,4 +113,56 @@ test('a key is read from the environment, and no key is not an error', () => {
   assert.equal(openai?.provider, 'openai');
   const pinned = fromEnvironment({ ANTHROPIC_API_KEY: 'k', AF_MODEL: 'claude-opus-5' });
   assert.equal(pinned?.model, 'claude-opus-5');
+});
+
+test('a Completion answer reports its usage to the meter', async () => {
+  // The meter belongs to the workflow, so every call the planner makes is
+  // charged to it: tokens, calls, and where the answer came from.
+  const meter = new UsageMeter();
+  let calls = 0;
+  const complete: Complete = async () => {
+    calls += 1;
+    return {
+      text: '{"action":"click","target":"Choose Pro","why":"the paid plan"}',
+      usage: { inputTokens: 100, outputTokens: 50 },
+      from: 'provider',
+    };
+  };
+  const planner = new ModelPlanner(config, complete, undefined, undefined, meter);
+  const action = await planner.next(workflow, snapshot, []);
+  assert.equal(action.kind, 'click');
+  assert.equal(calls, 1);
+  const usage = meter.snapshot();
+  assert.ok(usage);
+  assert.equal(usage.calls, 1);
+  assert.equal(usage.inputTokens, 100);
+  assert.equal(usage.outputTokens, 50);
+  assert.equal(usage.unreportedCalls, 0);
+  assert.equal(usage.source, 'provider');
+});
+
+test('a bare string answer reports an unreported call to the meter', async () => {
+  // A string answer carries no usage figures. The call still happened, so it
+  // is counted as unreported at zero tokens rather than as a free call.
+  const meter = new UsageMeter();
+  const planner = new ModelPlanner(config, answering('{"action":"done","why":"x"}'), undefined, undefined, meter);
+  const action = await planner.next(workflow, snapshot, []);
+  assert.equal(action.kind, 'done');
+  const usage = meter.snapshot();
+  assert.ok(usage);
+  assert.equal(usage.calls, 1);
+  assert.equal(usage.unreportedCalls, 1);
+  assert.equal(usage.inputTokens, 0);
+  assert.equal(usage.outputTokens, 0);
+  assert.equal(usage.source, 'provider');
+});
+
+test('a call that threw reports nothing to the meter', async () => {
+  // A miss or an outage is not usage: the model never answered.
+  const meter = new UsageMeter();
+  const failing = async () => { throw new Error('connection refused'); };
+  const planner = new ModelPlanner(config, failing, undefined, undefined, meter);
+  const action = await planner.next(workflow, snapshot, []);
+  assert.equal(action.kind, 'stuck', 'the deterministic planner took over');
+  assert.equal(meter.snapshot(), undefined);
 });

@@ -1,0 +1,70 @@
+{
+  "results": [
+    {
+      "workflow": "sign in",
+      "outcome": {
+        "verdict": "pass",
+        "cause": "succeeded",
+        "detail": "Every expectation is visible on the page.",
+        "reproduction": []
+      },
+      "steps": [],
+      "evidence": {
+        "video": "",
+        "trace": "",
+        "screenshot": "",
+        "console": [],
+        "failed": []
+      },
+      "durationMs": 1234,
+      "startedAt": "2026-01-01T00:00:00Z",
+      "finishedAt": "2026-01-01T00:02:34Z",
+      "usage": {
+        "inputTokens": 12345,
+        "outputTokens": 678,
+        "calls": 19,
+        "unreportedCalls": 0,
+        "source": "provider"
+      }
+    },
+    {
+      "workflow": "replay the cassette",
+      "outcome": {
+        "verdict": "pass",
+        "cause": "succeeded",
+        "detail": "Every expectation is visible on the page.",
+        "reproduction": []
+      },
+      "steps": [],
+      "evidence": {
+        "video": "",
+        "trace": "",
+        "screenshot": "",
+        "console": [],
+        "failed": []
+      },
+      "durationMs": 567,
+      "startedAt": "2026-01-01T00:03:00Z",
+      "finishedAt": "2026-01-01T00:04:07Z",
+      "usage": {
+        "inputTokens": 0,
+        "outputTokens": 0,
+        "calls": 1,
+        "unreportedCalls": 1,
+        "source": "cassette"
+      }
+    }
+  ],
+  "passed": 2,
+  "failed": 0,
+  "flaky": 0,
+  "blocked": 0,
+  "unverified": 0,
+  "usage": {
+    "inputTokens": 12345,
+    "outputTokens": 678,
+    "calls": 20,
+    "unreportedCalls": 1,
+    "source": "mixed"
+  }
+}

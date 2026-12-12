@@ -63,8 +63,12 @@ type TestReport struct {
 	// Phases is where the time went during af test: the status check, the
 	// personas, the agents, the invariants and the evidence upload. Filled on
 	// the success path only, the same as the rest of the report.
-	Phases   []phasetime.Timing `json:"phases,omitempty"`
-	Duration time.Duration      `json:"-"`
+	Phases []phasetime.Timing `json:"phases,omitempty"`
+	// Usage is what the model calls in this run cost, summed across every
+	// workflow result. Absent when no result carried usage: a run with no
+	// model calls has no usage field, not a free run.
+	Usage    *Usage        `json:"usage,omitempty"`
+	Duration time.Duration `json:"-"`
 }
 
 // InvariantsViolated counts the invariants shown to be broken.
@@ -94,6 +98,27 @@ func (r TestReport) InvariantsBlocked() int {
 	return n
 }
 
+// Usage is what one span of running spent on the model, and how honestly it
+// can say so.
+//
+// calls is every completed model call, reported or not. unreportedCalls is
+// the ones that came back with no usage figures at all: a provider that
+// omitted them, or a cassette recording made before usage was recorded. They
+// contribute zero tokens and are counted separately, because zero tokens must
+// never be mistaken for a free call.
+//
+// source says where the calls came from: provider, cassette, or mixed when a
+// single span did both. A record run that hit some recordings on disk and
+// asked the model for the rest is mixed, and the reader learns that its
+// numbers come from two different places rather than assuming one.
+type Usage struct {
+	InputTokens     int64  `json:"inputTokens"`
+	OutputTokens    int64  `json:"outputTokens"`
+	Calls           int64  `json:"calls"`
+	UnreportedCalls int64  `json:"unreportedCalls"`
+	Source          string `json:"source"`
+}
+
 // WorkflowResult is one workflow's outcome.
 type WorkflowResult struct {
 	Workflow string `json:"workflow"`
@@ -121,6 +146,10 @@ type WorkflowResult struct {
 	// workflow that caused it; see markSynthesized.
 	StartedAt  string `json:"startedAt"`
 	FinishedAt string `json:"finishedAt"`
+	// Usage is what this workflow's model calls cost, summed across every
+	// attempt. Absent when the workflow never called the model: no usage
+	// field is not a free call, it is no call at all.
+	Usage *Usage `json:"usage,omitempty"`
 }
 
 // AnyFailed reports whether anything counted against the application.

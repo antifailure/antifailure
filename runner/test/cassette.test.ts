@@ -14,11 +14,19 @@
 
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, readdirSync, readFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Cassette, CassetteMiss, cassetteFromEnvironment, keyFor } from '../src/cassette.ts';
-import type { ModelConfig } from '../src/model.ts';
+import type { Completion, ModelConfig } from '../src/model.ts';
+import type { CallUsage } from '../src/usage.ts';
+
+// A wrapped complete now returns { text, usage, from } instead of a bare
+// string, so tests unwrap the text before comparing answers.
+const answer = (result: string | Completion): string =>
+  typeof result === 'string' ? result : result.text;
+const usageOf = (result: string | Completion): CallUsage | undefined =>
+  typeof result === 'string' ? undefined : result.usage;
 
 const anthropic: ModelConfig = {
   provider: 'anthropic',
@@ -44,14 +52,14 @@ describe('a cassette', () => {
       return '{"action":"click","target":"Send link","why":"it is the only button"}';
     });
 
-    const first = await record('a page with a Send link button', anthropic);
+    const first = answer(await record('a page with a Send link button', anthropic));
     assert.equal(asked, 1);
     assert.match(first, /Send link/);
 
     const replay = new Cassette(dir, 'replay').wrap(async () => {
       throw new Error('a replay reached the network');
     });
-    const second = await replay('a page with a Send link button', anthropic);
+    const second = answer(await replay('a page with a Send link button', anthropic));
     assert.equal(second, first, 'the replayed answer is not the recorded one');
     assert.equal(asked, 1, 'replaying asked the model again');
   });
@@ -67,8 +75,8 @@ describe('a cassette', () => {
         asked += 1;
         return `answer ${asked}`;
       });
-      const a = await record('the same page', anthropic);
-      const b = await record('the same page', anthropic);
+      const a = answer(await record('the same page', anthropic));
+      const b = answer(await record('the same page', anthropic));
       assert.equal(asked, 1, `the model was asked ${asked} times for one page`);
       assert.equal(a, b);
     } finally {
@@ -142,6 +150,67 @@ describe('a cassette', () => {
       assert.equal(cassette.written, 2);
       assert.equal(cassette.read, 1);
       assert.equal(cassette.size(), 2);
+    } finally {
+      rmSync(fresh, { recursive: true, force: true });
+    }
+  });
+
+  it('carries usage from a recorded answer into the replay', async () => {
+    const fresh = mkdtempSync(join(tmpdir(), 'af-cassette-usage-'));
+    try {
+      let asked = 0;
+      const record = new Cassette(fresh, 'record').wrap(async () => {
+        asked += 1;
+        return {
+          text: '{"action":"click","target":"Send link","why":"it is the only button"}',
+          usage: { inputTokens: 100, outputTokens: 50 },
+          from: 'provider',
+        };
+      });
+      const first = await record('a page with a Send link button', anthropic);
+      assert.equal(asked, 1);
+      assert.equal(answer(first), '{"action":"click","target":"Send link","why":"it is the only button"}');
+      assert.equal(usageOf(first)?.inputTokens, 100);
+
+      // What the provider reported rides the recording on disk, so a reviewer
+      // sees the cost and a replay serves the same numbers without asking
+      // again.
+      const files = readdirSync(fresh).filter((f) => f.endsWith('.json'));
+      assert.equal(files.length, 1);
+      const body = JSON.parse(readFileSync(join(fresh, files[0]!), 'utf8')) as Record<string, unknown>;
+      assert.deepEqual(body.usage, { inputTokens: 100, outputTokens: 50 });
+
+      const replay = new Cassette(fresh, 'replay').wrap(async () => {
+        throw new Error('a replay reached the network');
+      });
+      const second = await replay('a page with a Send link button', anthropic);
+      assert.equal(asked, 1, 'replaying asked the model again');
+      assert.equal(answer(second), answer(first));
+      assert.deepEqual(usageOf(second), { inputTokens: 100, outputTokens: 50 });
+    } finally {
+      rmSync(fresh, { recursive: true, force: true });
+    }
+  });
+
+  it('replays an old recording without usage as an unreported call', async () => {
+    const fresh = mkdtempSync(join(tmpdir(), 'af-cassette-old-'));
+    try {
+      // A recording made before this runner recorded usage has no usage field
+      // on disk: it replays as a call that still happened, at zero tokens,
+      // counted as unreported rather than mistaken for a free call.
+      writeFileSync(join(fresh, `${keyFor('an old page', anthropic)}.json`), JSON.stringify({
+        model: anthropic.model,
+        provider: anthropic.provider,
+        prompt: 'an old page',
+        response: '{"action":"done","why":"recorded long ago"}',
+        recordedAt: '2025-01-01T00:00:00.000Z',
+      }));
+      const replay = new Cassette(fresh, 'replay').wrap(async () => {
+        throw new Error('a replay reached the network');
+      });
+      const served = await replay('an old page', anthropic);
+      assert.equal(answer(served), '{"action":"done","why":"recorded long ago"}');
+      assert.equal(usageOf(served), undefined);
     } finally {
       rmSync(fresh, { recursive: true, force: true });
     }

@@ -13,6 +13,7 @@ import { mkdirSync } from 'node:fs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { run, type Job, type WorkflowResult } from './execute.ts';
+import { addUsage, type Usage } from './usage.ts';
 import { explore, type Exploration, type Goal } from './explore.ts';
 import { accessProbe, type AccessObjectDoc } from './access.ts';
 import { CommandInbox } from './inbox.ts';
@@ -225,6 +226,10 @@ interface ResultDocument {
   readonly flaky: number;
   readonly blocked: number;
   readonly unverified: number;
+  /** What this run's model calls cost, summed across every workflow result.
+   *  Omitted when no result carried usage: a run with no model calls has no
+   *  usage field, not a free run. */
+  readonly usage?: Usage;
 }
 
 async function main(): Promise<number> {
@@ -472,6 +477,14 @@ async function main(): Promise<number> {
       case 'unverified': counted.unverified++; break;
     }
   }
+  // The usage every workflow result reported, summed across the whole run.
+  // addUsage skips undefined, so workflows that never called the model
+  // contribute nothing, and when nothing called the model the field is
+  // omitted altogether rather than shipped as zero.
+  let totalUsage: Usage | undefined;
+  for (const result of results) {
+    totalUsage = addUsage(totalUsage, result.usage);
+  }
   // The driver registry said this surface was available and nothing above
   // drove it. That combination is the exact defect the surface abstraction
   // exists to prevent, and it is INVISIBLE without this line: the run would
@@ -494,7 +507,7 @@ async function main(): Promise<number> {
   live.done(counted);
   await live.close();
 
-  const out: ResultDocument = { results, explorations, ...counted };
+  const out: ResultDocument = { results, explorations, ...counted, ...(totalUsage ? { usage: totalUsage } : {}) };
   // Awaited, not fired and forgotten: the document must reach the operating
   // system before this function returns, because its caller exits the process
   // the moment it does, and process.exit truncates a document still draining.

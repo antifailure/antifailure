@@ -17,6 +17,8 @@
 import type { Action, Planner, Snapshot, Workflow } from './workflow.ts';
 import { anchored, judgeAll } from './workflow.ts';
 import { CassetteMiss } from './cassette.ts';
+import { UsageMeter } from './usage.ts';
+import type { CallUsage } from './usage.ts';
 import { preamble, type Assignment } from './personality.ts';
 
 /** Which provider a key belongs to. */
@@ -65,24 +67,45 @@ interface Decision {
   readonly why: string;
 }
 
-/** Sends one request to a model and returns its text. */
-export type Complete = (prompt: string, config: ModelConfig) => Promise<string>;
+/** One answer the model gave, and what it cost to produce.
+ *
+ * The text is what the planner parses. usage is what the provider said the
+ * call cost, absent when the provider did not say - which is still a call
+ * that happened, counted as unreported everywhere downstream rather than as
+ * a free one. from says who answered: the provider, or a cassette replay.
+ */
+export interface Completion {
+  readonly text: string;
+  readonly usage?: CallUsage;
+  readonly from?: 'provider' | 'cassette';
+}
 
-/** ModelPlanner decides with a model, and falls back when it cannot. */
+/** Sends one request to a model and returns its answer. A bare string keeps
+ *  every older caller working; a Completion carries what the call cost. */
+export type Complete = (prompt: string, config: ModelConfig) => Promise<string | Completion>;
+
+/** ModelPlanner decides with a model, and falls back when it cannot.
+ *
+ * Every completed call is reported to the meter, when one is given: the
+ *  usage the provider or the cassette returned, and who answered. A call
+ *  that threw reports nothing, so a miss or an outage never reads as usage.
+ */
 export class ModelPlanner implements Planner {
   readonly #config: ModelConfig;
   readonly #complete: Complete;
   readonly #fallback: Planner | undefined;
   readonly #personality: Assignment | undefined;
+  readonly #meter: UsageMeter | undefined;
 
   constructor(
     config: ModelConfig, complete: Complete = callModel, fallback?: Planner,
-    personality?: Assignment,
+    personality?: Assignment, meter?: UsageMeter,
   ) {
     this.#config = config;
     this.#complete = complete;
     this.#fallback = fallback;
     this.#personality = personality;
+    this.#meter = meter;
   }
 
   async next(
@@ -95,9 +118,9 @@ export class ModelPlanner implements Planner {
       return { kind: 'done', why: 'Every expectation is visible on the page.' };
     }
 
-    let raw: string;
+    let completed: Completion;
     try {
-      raw = await this.#complete(prompt(workflow, snapshot, history, this.#personality), this.#config);
+      completed = normalize(await this.#complete(prompt(workflow, snapshot, history, this.#personality), this.#config));
     } catch (err) {
       // A cassette with no recording for this page is not a model outage, and
       // falling back would hide it: the run would quietly become a
@@ -117,10 +140,15 @@ export class ModelPlanner implements Planner {
       };
     }
 
-    const decision = parseDecision(raw);
+    // The call completed, so what it cost is real even when the answer was
+    // not a decision: record it before parsing, and parse the text either
+    // way. A call that threw above reports nothing.
+    this.#meter?.record(completed.usage, completed.from ?? 'provider');
+
+    const decision = parseDecision(completed.text);
     if (!decision) {
       if (this.#fallback) return this.#fallback.next(workflow, snapshot, history);
-      return { kind: 'stuck', why: `The model did not answer with an action: ${clip(raw)}` };
+      return { kind: 'stuck', why: `The model did not answer with an action: ${clip(completed.text)}` };
     }
     return toAction(decision, snapshot, this.#fallback === undefined);
   }
@@ -259,6 +287,25 @@ function clip(s: string, max = 400): string {
   return s.length <= max ? s : s.slice(0, max) + `\n... (${s.length - max} more characters)`;
 }
 
+/** normalize turns a bare answer into a Completion, so a complete that still
+ *  returns a string works exactly as it did before the answer learned to
+ *  carry usage. A Completion passes through unchanged. */
+function normalize(result: string | Completion): Completion {
+  return typeof result === 'string' ? { text: result } : result;
+}
+
+/** completion packages an answer and what it cost into a Completion,
+ *  omitting usage entirely when there is none to report. */
+function completion(
+  text: string, usage: CallUsage | undefined, from: 'provider' | 'cassette',
+): Completion {
+  return {
+    text,
+    ...(usage === undefined ? {} : { usage }),
+    from,
+  };
+}
+
 /** callModel sends one request, using whichever provider the key belongs to. */
 export const callModel: Complete = async (text, config) => {
   const timeoutMs = config.timeoutMs ?? 60_000;
@@ -281,8 +328,9 @@ export const callModel: Complete = async (text, config) => {
         signal: controller.signal,
       });
       if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
-      const body = await res.json() as { content?: { text?: string }[] };
-      return body.content?.map((c) => c.text ?? '').join('') ?? '';
+      const body = await res.json() as { content?: { text?: string }[]; usage?: unknown };
+      const answer = body.content?.map((c) => c.text ?? '').join('') ?? '';
+      return completion(answer, usageFromResponse('anthropic', body), 'provider');
     }
 
     const res = await fetch((config.baseURL ?? 'https://api.openai.com') + '/v1/chat/completions', {
@@ -299,9 +347,49 @@ export const callModel: Complete = async (text, config) => {
       signal: controller.signal,
     });
     if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
-    const body = await res.json() as { choices?: { message?: { content?: string } }[] };
-    return body.choices?.[0]?.message?.content ?? '';
+    const body = await res.json() as { choices?: { message?: { content?: string } }[]; usage?: unknown };
+    const answer = body.choices?.[0]?.message?.content ?? '';
+    return completion(answer, usageFromResponse('openai', body), 'provider');
   } finally {
     clearTimeout(timer);
   }
 };
+
+/** Read what a provider said this call cost, tolerant of what it did not say.
+ *
+ * Missing or non numeric usage means undefined: never NaN, never a guess. A
+ *  provider that reports nothing still made the call, and it is counted as
+ *  unreported everywhere downstream rather than as a free call.
+ *
+ * Anthropic counts every input token it processed, including the ones it read
+ *  from a cache it created or read: input_tokens plus cache_creation_input
+ *  tokens plus cache_read_input_tokens, each missing as zero. That is the
+ *  total input processed, not only the fresh part. OpenAI counts
+ *  prompt_tokens and completion_tokens.
+ */
+function token(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+}
+
+export function usageFromResponse(
+  provider: Provider, body: unknown,
+): CallUsage | undefined {
+  const raw = (body as { readonly usage?: unknown } | null | undefined)?.usage;
+  if (raw === null || raw === undefined || typeof raw !== 'object' || Array.isArray(raw)) {
+    return undefined;
+  }
+  const u = raw as Record<string, unknown>;
+  if (provider === 'anthropic') {
+    return {
+      inputTokens:
+        token(u['input_tokens']) +
+        token(u['cache_creation_input_tokens']) +
+        token(u['cache_read_input_tokens']),
+      outputTokens: token(u['output_tokens']),
+    };
+  }
+  return {
+    inputTokens: token(u['prompt_tokens']),
+    outputTokens: token(u['completion_tokens']),
+  };
+}

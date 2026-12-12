@@ -22,6 +22,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Complete, ModelConfig } from './model.ts';
+import type { CallUsage } from './usage.ts';
 
 /** How a cassette is used. */
 export type CassetteMode = 'record' | 'replay';
@@ -36,6 +37,10 @@ export interface Recording {
    *  see what was asked, and so a stale recording is recognisable as stale. */
   readonly prompt: string;
   readonly response: string;
+  /** What this answer cost to produce, when the recording says. Older
+   *  recordings predate usage and have none: replaying one counts as an
+   *  unreported call rather than as a free call. */
+  readonly usage?: CallUsage;
   readonly recordedAt: string;
 }
 
@@ -130,24 +135,41 @@ export class Cassette {
       if (existsSync(path)) {
         const recorded = JSON.parse(readFileSync(path, 'utf8')) as Recording;
         this.#read += 1;
-        return recorded.response;
+        // A hit is served from disk in either mode. In record mode two
+        // identical pages are still one question, asked once; serving the
+        // recording keeps the run reproducible and free. A recording never
+        // asks the network, which is the whole point of replay.
+        return {
+          text: recorded.response,
+          ...(recorded.usage === undefined ? {} : { usage: recorded.usage }),
+          from: 'cassette',
+        };
       }
 
       if (this.#mode === 'replay') throw new CassetteMiss(key, this.#dir, this.size());
 
-      const response = await complete(prompt, config);
+      const completed = await complete(prompt, config);
+      const text = typeof completed === 'string' ? completed : completed.text;
+      const usage = typeof completed === 'string' ? undefined : completed.usage;
       const recording: Recording = {
         model: config.model,
         provider: config.provider,
         prompt,
-        response,
+        response: text,
+        ...(usage === undefined ? {} : { usage }),
         recordedAt: new Date().toISOString(),
       };
       // Two spaces and a trailing newline, because these are committed and a
       // diff of them is meant to be readable.
       writeFileSync(path, `${JSON.stringify(recording, null, 2)}\n`);
       this.#written += 1;
-      return response;
+      // A new recording was just produced by the provider itself, so it
+      // carries from: 'provider'; a hit above carries from: 'cassette'.
+      return {
+        text,
+        ...(usage === undefined ? {} : { usage }),
+        from: 'provider',
+      };
     };
   }
 }

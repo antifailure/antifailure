@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -26,6 +27,9 @@ type TestJSON struct {
 	// Phases is where the time went during the run, one entry per phase.
 	// Always an array, never null, so a consumer can read it without a check.
 	Phases []phasetime.Timing `json:"phases"`
+	// Usage is what the model calls in this run cost, summed across every
+	// workflow result. Absent when no result carried usage.
+	Usage *env.Usage `json:"usage,omitempty"`
 }
 
 func newTestCommand(e *Env) *cobra.Command {
@@ -79,6 +83,7 @@ them on this machine whatever the organization decided.`),
 					Results:    report.Results,
 					Invariants: report.Invariants,
 					Phases:     phasesOrEmpty(report.Phases),
+					Usage:      report.Usage,
 				}); err != nil {
 					return err
 				}
@@ -101,8 +106,11 @@ them on this machine whatever the organization decided.`),
 				if r.Personality != "" {
 					label = fmt.Sprintf("%s [%s]", r.Workflow, r.Personality)
 				}
-				e.Out.Status(symbol, label,
-					fmt.Sprintf("%s in %s", style, (time.Duration(r.DurationMs)*time.Millisecond).Round(time.Millisecond)))
+				took := fmt.Sprintf("%s in %s", style, (time.Duration(r.DurationMs) * time.Millisecond).Round(time.Millisecond))
+				if r.Usage != nil {
+					took += ", " + groupDigits(r.Usage.InputTokens+r.Usage.OutputTokens) + " tokens"
+				}
+				e.Out.Status(symbol, label, took)
 				if r.Outcome.Verdict != "pass" {
 					e.Out.Printf("      %s\n", e.Out.Wrap(r.Outcome.Detail, 6))
 				}
@@ -132,6 +140,9 @@ them on this machine whatever the organization decided.`),
 			e.Out.Printf("  %d passed, %d failed, %d flaky, %d blocked, %d unverified, in %s\n",
 				report.Passed, report.Failed, report.Flaky, report.Blocked,
 				report.Unverified, report.Duration.Round(time.Second))
+			if report.Usage != nil {
+				e.Out.Printf("  %s\n", formatUsage(report.Usage))
+			}
 			if report.Blocked > 0 || report.Unverified > 0 {
 				e.Out.Println(e.Out.Wrap(
 					"  Blocked is the runner or the environment failing to carry a workflow "+
@@ -156,6 +167,51 @@ them on this machine whatever the organization decided.`),
 	cmd.Flags().StringVar(&runner, "runner", "", "Path to the runner's entry point")
 	cmd.Flags().StringVar(&branch, "branch", "", "Branch to run against, defaulting to the checked out one")
 	return cmd
+}
+
+// formatUsage says what the model calls in a run cost, and where the numbers
+// came from. It is empty for a nil Usage, so a caller that prints it
+// unconditionally prints nothing for a run that never touched a model.
+func formatUsage(u *env.Usage) string {
+	if u == nil {
+		return ""
+	}
+	calls := "calls"
+	if u.Calls == 1 {
+		calls = "call"
+	}
+	s := fmt.Sprintf("model: %s input and %s output tokens in %s %s",
+		groupDigits(u.InputTokens), groupDigits(u.OutputTokens), groupDigits(u.Calls), calls)
+	switch u.Source {
+	case "cassette":
+		s += " (replayed from a recording, not billed this run)"
+	case "mixed":
+		s += " (part live, part replayed)"
+	}
+	if u.UnreportedCalls > 0 {
+		if u.UnreportedCalls == 1 {
+			s += "; 1 call reported no usage and counts as zero"
+		} else {
+			s += fmt.Sprintf("; %s calls reported no usage and count as zero", groupDigits(u.UnreportedCalls))
+		}
+	}
+	return s
+}
+
+// groupDigits writes n with a comma between each group of three digits.
+func groupDigits(n int64) string {
+	if n < 0 {
+		return "-" + groupDigits(-n)
+	}
+	digits := strconv.FormatInt(n, 10)
+	var b strings.Builder
+	for i, c := range digits {
+		if i > 0 && (len(digits)-i)%3 == 0 {
+			b.WriteByte(',')
+		}
+		b.WriteRune(c)
+	}
+	return b.String()
 }
 
 func verdictStyle(e *Env, verdict string) (string, string) {
