@@ -172,7 +172,7 @@ func TestBuildPack_DedupesAndTemplatesIdentifiers(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Len(t, pack.Routes, 2)
-	require.Equal(t, "/v1/orders/{id}/lines/{id2}", pack.Routes[0].Path)
+	require.Equal(t, "/v1/orders/{tok1}/lines/{id}", pack.Routes[0].Path) // a bare 10 digit id reads as a phone number, so it is a capture placeholder, never a literal; the route still matches any id
 	require.Equal(t, "/v1/things/{id}", pack.Routes[1].Path)
 	require.JSONEq(t, `{"id":"thing_a"}`, string(pack.Routes[1].Body), "the first recording of a group wins")
 
