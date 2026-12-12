@@ -143,8 +143,11 @@ somewhere and the runner already did.
 ## Ordering
 
 Workflows share an environment and run in order, because a subscription usually
-needs an account. `independent: true` opts one out of that and lets it run in
-parallel.
+needs an account. `independent: true` opts one out of that: a run of independent
+workflows in a row runs at the same time, up to four at once, and a workflow
+that is not independent still runs alone, in its place. The
+[agents page](/docs/concepts/agents#independent-workflows) lists exactly what
+runs together and how to change the limit.
 
 Order the file the way a user meets the product: sign up, then the first useful
 thing, then the thing you charge for.

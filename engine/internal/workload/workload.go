@@ -160,7 +160,8 @@ type Request struct {
 	Scale string
 	// Seed is an integer for http_scenario and free text for exploration.
 	Seed string
-	// Concurrency bounds requests in flight, for http_scenario only.
+	// Concurrency bounds requests in flight for http_scenario and sql_workload,
+	// and independent workflows at once for browser_workflow.
 	Concurrency string
 }
 
@@ -312,9 +313,14 @@ func Parse(req Request) (*Plan, error) {
 			p.Refusals = append(p.Refusals, refuse("seed", kind,
 				"af test has no --seed flag; a workflow is planned rather than sampled"))
 		}
+		// af test --concurrency bounds how many independent workflows run at
+		// once. Left empty it stays 0, which the runner reads as its own
+		// default, and the command line then omits the flag.
 		if trimmed(req.Concurrency) != "" {
-			p.Refusals = append(p.Refusals, refuse("concurrency", kind,
-				"af test has no --concurrency flag"))
+			p.Concurrency, err = parseConcurrency(req.Concurrency)
+			if err != nil {
+				return nil, err
+			}
 		}
 	case SQLWorkload:
 		// An empty selection is legal and means every transaction the mix

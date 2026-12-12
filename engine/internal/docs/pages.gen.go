@@ -196,6 +196,20 @@ That refusal is the point. A cassette that quietly reached the network would
 spend money nightly and nobody would notice; one that quietly degraded to the
 deterministic planner would keep passing while the recording rotted.
 
+## What a run spent
+
+When a model reads the pages, ` + "`" + `af test` + "`" + ` ends with one line saying how many
+input and output tokens the run used and in how many calls, and each workflow's
+line carries its own total. ` + "`" + `af test -o json` + "`" + ` has the same figures as ` + "`" + `usage` + "`" + `,
+on the run and on each workflow, and leaves the field out when no model was
+called. A workflow's total covers every attempt, retries included.
+
+Two cases are labeled instead of left to look free. A run replayed from a
+cassette says the figures were replayed from a recording and not billed this
+run. A call whose answer carried no usage figures, from a provider that left
+them out or from a recording made before this existed, counts as a call with
+zero tokens and is reported as unreported.
+
 ## Independent workflows
 
 ` + "`" + "`" + "`" + `yaml
@@ -204,7 +218,35 @@ deterministic planner would keep passing while the recording rotted.
 
 By default workflows share an environment and run in order, because a sign-up
 usually has to happen before a subscription. ` + "`" + `independent: true` + "`" + ` says this one
-does not depend on the others, which lets it run in parallel.
+does not depend on the others, which lets it run at the same time as its
+neighbors.
+
+Exactly what runs together:
+
+- A run of workflows in a row that are all ` + "`" + `independent: true` + "`" + ` runs as a group,
+  at most four at once, or fewer on a machine with fewer than four CPUs. Set
+  ` + "`" + `af test --concurrency 8` + "`" + ` or ` + "`" + `AF_CONCURRENCY=8` + "`" + ` to change the limit. The
+  ceiling is 16, and a value that is not a whole number above zero stops the
+  run rather than being ignored.
+- A workflow that is not independent never runs beside another. It starts when
+  everything declared before it has finished, and everything declared after it
+  waits for it. So ` + "`" + `signup` + "`" + `, then three independent checks, then ` + "`" + `billing` + "`" + `
+  runs the three checks together and the other two alone, in that order.
+- Two workflows that sign in as the same persona never run at the same time,
+  even when both are independent, because a sign-in code is looked up by the
+  persona's address and two sign-ins at once would take each other's code.
+- Each workflow gets its own browser window with its own cookies and storage,
+  inside one Chromium process that the whole run shares. Nothing a window
+  stores reaches another.
+- What ` + "`" + `af` + "`" + ` cannot separate is your application's own data. Two independent
+  workflows run against the same app and the same database, so mark workflows
+  independent only when they do not touch the same rows.
+
+Retries, time budgets, the five verdicts, and the video and trace for each
+workflow work exactly as they do when it runs alone, and results come back in
+the order you declared them. A response a model invented for an outside call
+marks every workflow running at that moment as unverified, because the log
+cannot say which of them caused it.
 
 Related: [workflows](/docs/guides/workflows), [personas](/docs/guides/personas),
 [invariants](/docs/guides/invariants).
@@ -15721,8 +15763,11 @@ somewhere and the runner already did.
 ## Ordering
 
 Workflows share an environment and run in order, because a subscription usually
-needs an account. ` + "`" + `independent: true` + "`" + ` opts one out of that and lets it run in
-parallel.
+needs an account. ` + "`" + `independent: true` + "`" + ` opts one out of that: a run of independent
+workflows in a row runs at the same time, up to four at once, and a workflow
+that is not independent still runs alone, in its place. The
+[agents page](/docs/concepts/agents#independent-workflows) lists exactly what
+runs together and how to change the limit.
 
 Order the file the way a user meets the product: sign up, then the first useful
 thing, then the thing you charge for.
