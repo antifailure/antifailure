@@ -136,7 +136,7 @@ function strictEncode(text: string): string {
  *  because the address it sits in may have had that punctuation cut off. */
 function stripTrailing(secret: string): string {
   let end = secret.length;
-  while (end > 0 && TRAILING_CHARS.includes(secret[end - 1])) end -= 1;
+  while (end > 0 && TRAILING_CHARS.includes(secret.charAt(end - 1))) end -= 1;
   return secret.slice(0, end);
 }
 
@@ -322,7 +322,7 @@ const TRAILING_CHARS = "' ,.:;)]`}";
 function peelTrailing(token: string): { core: string; trail: string } {
   let end = token.length;
   while (end > 0) {
-    const c = token[end - 1];
+    const c = token.charAt(end - 1);
     if (!TRAILING_CHARS.includes(c)) break;
     if (c === ']' || c === '}') {
       const [open, closing] = c === ']' ? ['[', ']'] : ['{', '}'];
