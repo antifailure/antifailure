@@ -49,7 +49,7 @@ func main() {
 		log.Fatalf("supabaseroute: %v", err)
 	}
 
-	store := newSupaStorage(os.Stdout)
+	store := newSupaStorage()
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(io.LimitReader(r.Body, supaMaxObjectBytes+1))
 		if err != nil {
@@ -63,6 +63,8 @@ func main() {
 			Header: r.Header.Clone(),
 			Body:   body,
 		})
+		// The route's own log, with the path quoted so it cannot forge a line.
+		log.Printf("supabase-storage %s %q %d", r.Method, r.URL.Path, resp.Status)
 		for k, vs := range resp.Header {
 			for _, v := range vs {
 				w.Header().Add(k, v)

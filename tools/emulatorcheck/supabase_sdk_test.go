@@ -143,8 +143,8 @@ func TestJavaScriptSupabase_StorageAnswersInTheSidecarWithNoEndpointOverride(t *
 	// What the route saw: one line per call with the method, the path and the
 	// status. A key or a token in that log is a credential in a file.
 	logs := mustRun(t, "docker", "logs", supaRouter)
-	require.Contains(t, logs, "supabase-storage POST /storage/v1/bucket 200")
-	require.Contains(t, logs, "supabase-storage GET /storage/v1/object/sign/")
+	require.Contains(t, logs, `supabase-storage POST "/storage/v1/bucket" 200`)
+	require.Contains(t, logs, `supabase-storage GET "/storage/v1/object/sign/`)
 	require.NotContains(t, logs, supaFakeSignature, "a key reached the route's log")
 }
 
