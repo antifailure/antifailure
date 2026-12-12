@@ -68,6 +68,8 @@ This page is generated from `schemas/events.v1.json`. Edit the schema, then run 
 | `mask.progress` | A masking chunk finished. The data carries the fraction complete. |
 | `mask.verified` | Verification passed and an attestation was signed. |
 | `mask.verifying` | The verification scanner has started reading back the golden. |
+| `phase.finished` | A phase of af up, af test or af ci ended. The data carries the command, the phase name, how many seconds it took, and failed when it did not succeed. |
+| `phase.started` | A phase of af up, af test or af ci began. The data carries the command, the phase name and its start offset in seconds. |
 | `resource.created` | An external resource was created and committed to the journal. |
 | `resource.deleted` | An external resource was deleted and its journal entry compensated. |
 | `resource.leaked` | The leak detector found a resource the journal does not know about. |

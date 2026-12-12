@@ -2,11 +2,9 @@ package env
 
 import (
 	"context"
-	"time"
 
 	"github.com/antifailure/antifailure/engine/internal/invariant"
 	"github.com/antifailure/antifailure/engine/internal/redact"
-	"github.com/antifailure/antifailure/engine/internal/report"
 )
 
 // InvariantResult is one invariant's outcome, in the shape the report and the
@@ -24,26 +22,10 @@ type InvariantResult struct {
 	More        bool       `json:"more,omitempty"`
 	Error       string     `json:"error,omitempty"`
 	DurationMs  int64      `json:"durationMs"`
-	// Attempts, WaitedMs and TimedOut describe a polled invariant, one with a
-	// timeout. They are omitted for every other invariant, so a manifest that
-	// does not poll serializes exactly as it did before polling existed.
-	Attempts int   `json:"attempts,omitempty"`
-	WaitedMs int64 `json:"waitedMs,omitempty"`
-	TimedOut bool  `json:"timedOut,omitempty"`
 }
 
 // Violated reports whether this invariant was shown to be broken.
 func (r InvariantResult) Violated() bool { return r.Error == "" && !r.Held }
-
-// Waited is how long a polled invariant took from its first check to its
-// verdict. Zero for an invariant that was not polled.
-func (r InvariantResult) Waited() time.Duration {
-	return time.Duration(r.WaitedMs) * time.Millisecond
-}
-
-// WaitedText is Waited in the form a person reads, the same form the report
-// uses, so the terminal and the pull request say the same thing.
-func (r InvariantResult) WaitedText() string { return report.FormatWait(r.Waited()) }
 
 // RunInvariants asks every invariant the manifest declares of the
 // environment's own database.
@@ -104,9 +86,6 @@ func InvariantResults(summary invariant.Summary, red *redact.Redactor) []Invaria
 			Rows:        r.Rows,
 			More:        r.More,
 			DurationMs:  r.Duration.Milliseconds(),
-			Attempts:    r.Attempts,
-			WaitedMs:    r.Waited.Milliseconds(),
-			TimedOut:    r.TimedOut,
 		}
 		if r.Err != nil {
 			res.Error = red.String(r.Err.Error())

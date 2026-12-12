@@ -68,6 +68,12 @@ const (
 	BuildFinished Type = "build.finished"
 	BuildFailed   Type = "build.failed"
 
+	// Timing. af up, af test and af ci run named phases, and each one of them
+	// is a span with a start and an end, so the stream carries both and the
+	// finished event says how long the phase took.
+	PhaseStarted  Type = "phase.started"
+	PhaseFinished Type = "phase.finished"
+
 	// Runtime
 	ServiceStarting Type = "service.starting"
 	ServiceReady    Type = "service.ready"
@@ -165,6 +171,8 @@ var typeDocs = map[Type]string{
 	BuildLog:         "A line of build output, redacted.",
 	BuildFinished:    "A service build succeeded. The data carries the image digest.",
 	BuildFailed:      "A service build failed.",
+	PhaseStarted:     "A phase of af up, af test or af ci began. The data carries the command, the phase name and its start offset in seconds.",
+	PhaseFinished:    "A phase of af up, af test or af ci ended. The data carries the command, the phase name, how many seconds it took, and failed when it did not succeed.",
 	ServiceStarting:  "A service container or pod is starting.",
 	ServiceReady:     "A service passed its readiness check.",
 	ServiceLog:       "A line of service output, redacted.",

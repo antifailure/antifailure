@@ -9,6 +9,7 @@ import (
 
 	"github.com/antifailure/antifailure/engine/internal/env"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/phasetime"
 	"github.com/antifailure/antifailure/engine/internal/report"
 )
 
@@ -22,6 +23,9 @@ type TestJSON struct {
 	Duration   string                `json:"duration"`
 	Results    []env.WorkflowResult  `json:"results"`
 	Invariants []env.InvariantResult `json:"invariants,omitempty"`
+	// Phases is where the time went during the run, one entry per phase.
+	// Always an array, never null, so a consumer can read it without a check.
+	Phases []phasetime.Timing `json:"phases"`
 }
 
 func newTestCommand(e *Env) *cobra.Command {
@@ -74,6 +78,7 @@ them on this machine whatever the organization decided.`),
 					Duration:   report.Duration.Round(time.Millisecond).String(),
 					Results:    report.Results,
 					Invariants: report.Invariants,
+					Phases:     phasesOrEmpty(report.Phases),
 				}); err != nil {
 					return err
 				}
@@ -134,6 +139,7 @@ them on this machine whatever the organization decided.`),
 						"way. Neither counts against the application, and a run made only of "+
 						"them has not tested it.", 2))
 			}
+			renderPhases(e, report.Phases)
 			if report.AnyFailed() {
 				return silent(failure(report))
 			}
@@ -188,24 +194,13 @@ func printInvariants(e *Env, report *env.TestReport) {
 	for _, inv := range report.Invariants {
 		switch {
 		case inv.Error != "":
-			text := "could not be checked"
-			if inv.Attempts > 1 {
-				text = fmt.Sprintf("could not be checked (after %d checks)", inv.Attempts)
-			}
-			e.Out.Status(e.Out.S(StyleAccent, SymbolSkip), inv.Name, text)
+			e.Out.Status(e.Out.S(StyleAccent, SymbolSkip), inv.Name, "could not be checked")
 			e.Out.Printf("      %s\n", e.Out.Wrap(inv.Error, 6))
-		case inv.Held && inv.Attempts > 1:
-			e.Out.Status(e.Out.S(StyleGood, SymbolOK), inv.Name,
-				fmt.Sprintf("held after %d checks in %s", inv.Attempts, inv.WaitedText()))
 		case inv.Held:
 			e.Out.Status(e.Out.S(StyleGood, SymbolOK), inv.Name,
 				fmt.Sprintf("held in %s", (time.Duration(inv.DurationMs)*time.Millisecond).Round(time.Millisecond)))
 		default:
-			text := "does not hold"
-			if inv.TimedOut {
-				text = fmt.Sprintf("does not hold after %s (%d checks)", inv.WaitedText(), inv.Attempts)
-			}
-			e.Out.Status(e.Out.S(StyleBad, SymbolFail), inv.Name, text)
+			e.Out.Status(e.Out.S(StyleBad, SymbolFail), inv.Name, "does not hold")
 			if inv.Description != "" {
 				e.Out.Printf("      %s\n", e.Out.Wrap(inv.Description, 6))
 			}

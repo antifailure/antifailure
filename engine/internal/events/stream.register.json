@@ -91,6 +91,8 @@
     "mask.progress",
     "mask.verified",
     "mask.verifying",
+    "phase.finished",
+    "phase.started",
     "resource.created",
     "resource.deleted",
     "resource.leaked",

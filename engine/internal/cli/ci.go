@@ -21,6 +21,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/insights"
 	"github.com/antifailure/antifailure/engine/internal/load"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
+	"github.com/antifailure/antifailure/engine/internal/phasetime"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
 	"github.com/antifailure/antifailure/engine/internal/security"
@@ -66,6 +67,10 @@ policy block, which decides what fails the check and what is only reported.
 
 Load runs when the manifest enables it. A missing traffic source produces a
 read-only smoke from the literal safe routes, not a production benchmark.
+
+Every phase is timed. The run ends with a table of where the time went, the JSON
+report carries the same list under phases, and each phase is on the event stream
+as phase.started and phase.finished.
 
 Teardown happens whatever the outcome, including a failure and including an
 interrupt, because an environment that outlives its pull request is the leak
@@ -149,6 +154,10 @@ change.`),
 				run.Notes = append(run.Notes, drafted.notes()...)
 			}
 			started := e.Clock.Now()
+			// rec times each phase of af ci in the order they run. The phases
+			// of the commands it calls keep their own events and join this
+			// timeline under an "up/" or "agents/" prefix.
+			rec := phasetime.New(e.Clock, nil)
 			run.Exploration = declaredExploration(m)
 			var migration []report.Finding
 			// The fault injection findings. The faults run last of all, after
@@ -235,7 +244,14 @@ change.`),
 			// finish below. Idempotent, so the two together tear down once.
 			defer tearDown()
 
+			// Idempotent, so a path that reaches it twice writes the report and
+			// the phase events once.
+			finished := false
 			finish := func() {
+				if finished {
+					return
+				}
+				finished = true
 				tearDown()
 				// Assembled in one place and in a deliberate order, because
 				// findings at the same level are shown in the order they were
@@ -273,11 +289,28 @@ change.`),
 				// exit code and the pull request comment.
 				run.Findings = append(run.Findings, chaosResults...)
 				run.Duration = e.Clock.Since(started).Round(time.Second).String()
+				phases := rec.Timings()
+				run.Phases = phases
 				writeReport(e, run, output, jsonOutput)
+				// The top level phases go out on the event stream here, batched.
+				// The sub phases already went out during their own commands.
+				o.ReportPhases(ctx, "af ci", topLevelPhases(phases))
+				if e.Out.Format != FormatJSON {
+					renderPhases(e, phases)
+				}
 			}
 
 			e.Out.Section("Bringing up " + o.EnvID())
-			up, upErr := o.Up(ctx)
+			var up *env.Result
+			upErr := rec.Run("up", func() error {
+				offset := rec.Elapsed()
+				var err error
+				up, err = o.Up(ctx)
+				if up != nil {
+					mergePhases(rec, offset, "up/", up.Phases)
+				}
+				return err
+			})
 			if up != nil {
 				run.URL, run.Golden, run.EmptySource = up.URL, up.Golden, up.EmptySource
 			}
@@ -293,13 +326,19 @@ change.`),
 			// of the golden, and an agent that types a plausible email address
 			// into a signup form would otherwise be indistinguishable from a
 			// masking rule that missed.
-			run.Verification = verifyMasking(ctx, e, o, gate, &run)
+			_ = rec.Run("verify-masking", func() error {
+				run.Verification = verifyMasking(ctx, e, o, gate, &run)
+				return nil
+			})
 
 			// Exploration can submit forms. Run it before Test so the final
 			// invariants observe those writes instead of blessing earlier data.
 			if run.Exploration != nil {
-				e.Out.Section("Exploring configured goals")
-				exploreConfigured(ctx, o, env.ExploreOptions{RunnerPath: runner}, run.Exploration)
+				_ = rec.Run("explore", func() error {
+					e.Out.Section("Exploring configured goals")
+					exploreConfigured(ctx, o, env.ExploreOptions{RunnerPath: runner}, run.Exploration)
+					return nil
+				})
 			}
 
 			// The access-probe pass, when the manifest declares access
@@ -309,12 +348,24 @@ change.`),
 			// no producer into a live check. Off entirely when no fixtures are
 			// declared, which is every manifest that has not opted in.
 			if env.HasAccessProbes(m) {
-				e.Out.Section("Probing declared access objects")
-				accessProbeConfigured(ctx, o, env.AccessProbeOptions{RunnerPath: runner}, &run)
+				_ = rec.Run("access-probes", func() error {
+					e.Out.Section("Probing declared access objects")
+					accessProbeConfigured(ctx, o, env.AccessProbeOptions{RunnerPath: runner}, &run)
+					return nil
+				})
 			}
 
 			e.Out.Section("Running workflows")
-			test, testErr := o.Test(ctx, env.TestOptions{Attempts: 2, RunnerPath: runner})
+			var test *env.TestReport
+			var testErr error
+			_ = rec.Run("agents", func() error {
+				offset := rec.Elapsed()
+				test, testErr = o.Test(ctx, env.TestOptions{Attempts: 2, RunnerPath: runner})
+				if test != nil {
+					mergePhases(rec, offset, "agents/", test.Phases)
+				}
+				return testErr
+			})
 			if testErr != nil {
 				e.Out.Printf("  %s %s\n", e.Out.S(StyleWarn, SymbolWarn), testErr.Error())
 			}
@@ -331,54 +382,63 @@ change.`),
 
 			// After the workflows, because the query regression and the plan
 			// statements come from what this environment actually ran.
-			migration = readDatabase(ctx, e, o, gate,
-				insights.Configure(m.Insights), &run, baseline, saveBaseline)
+			_ = rec.Run("db-insights", func() error {
+				migration = readDatabase(ctx, e, o, gate,
+					insights.Configure(m.Insights), &run, baseline, saveBaseline)
+				return nil
+			})
 
 			if shouldRunLoad(m, withLoad) {
-				e.Out.Section("Generating load")
-				// DefaultDuration rather than Duration, so the manifest's own
-				// load.duration still decides. The hardcoded 30s used to sit
-				// in the slot that overrides it.
-				res, refused, lErr := o.Load(ctx, env.LoadOptions{
-					DefaultDuration: 30 * time.Second, DefaultScale: 1,
+				_ = rec.Run("load", func() error {
+					e.Out.Section("Generating load")
+					// DefaultDuration rather than Duration, so the manifest's own
+					// load.duration still decides. The hardcoded 30s used to sit
+					// in the slot that overrides it.
+					res, refused, lErr := o.Load(ctx, env.LoadOptions{
+						DefaultDuration: 30 * time.Second, DefaultScale: 1,
+					})
+					switch {
+					case lErr != nil:
+						// The header with nothing under it is how this read
+						// before: a load run that failed outright produced the
+						// section and no finding, and silence is read as success.
+						e.Out.Printf("  %s %s\n", e.Out.S(StyleWarn, SymbolWarn), lErr.Error())
+						run.Notes = append(run.Notes, "the load run did not complete: "+lErr.Error())
+						run.Load = incompleteLoadReport(res, refused, lErr)
+					default:
+						p95, errorRate := o.Thresholds()
+						run.Load = loadReport(res, refused, p95, errorRate, &run)
+					}
+					return nil
 				})
-				switch {
-				case lErr != nil:
-					// The header with nothing under it is how this read
-					// before: a load run that failed outright produced the
-					// section and no finding, and silence is read as success.
-					e.Out.Printf("  %s %s\n", e.Out.S(StyleWarn, SymbolWarn), lErr.Error())
-					run.Notes = append(run.Notes, "the load run did not complete: "+lErr.Error())
-					run.Load = incompleteLoadReport(res, refused, lErr)
-				default:
-					p95, errorRate := o.Thresholds()
-					run.Load = loadReport(res, refused, p95, errorRate, &run)
-				}
 			}
 			// Read the complete decision stream after load, while the sidecar is
 			// still running. A bounded or early snapshot can report a clean run
 			// despite outbound behavior that occurred under load.
-			var decisions []local.Decision
-			if ds, dErr := o.Decisions(ctx, -1); dErr != nil {
-				egressResults = append(egressResults, report.Finding{
-					Rule: "egress_evidence_unverified", Level: gate.EgressSurprise,
-					Title:  "Egress evidence could not be inspected",
-					Detail: dErr.Error(),
-					Fix:    "Restore the sidecar decision log and rerun the check.",
-				})
-			} else {
-				decisions = ds
-				if len(ds) > 0 {
-					run.Egress = summariseEgress(ds)
+			_ = rec.Run("security", func() error {
+				var decisions []local.Decision
+				if ds, dErr := o.Decisions(ctx, -1); dErr != nil {
+					egressResults = append(egressResults, report.Finding{
+						Rule: "egress_evidence_unverified", Level: gate.EgressSurprise,
+						Title:  "Egress evidence could not be inspected",
+						Detail: dErr.Error(),
+						Fix:    "Restore the sidecar decision log and rerun the check.",
+					})
+				} else {
+					decisions = ds
+					if len(ds) > 0 {
+						run.Egress = summariseEgress(ds)
+					}
 				}
-			}
 
-			// Security families run here, last of the run and while the twin is
-			// still up: the active families drive it and the readers read what
-			// the run captured above. Their findings are folded into the verdict
-			// by the one append line in finish. Empty registry, empty result.
-			securityResults = securityFindings(ctx, e, o, reg, gate, &run, m, decisions, branch,
-				runner, ciRunTTL(timeout, m))
+				// Security families run here, last of the run and while the twin is
+				// still up: the active families drive it and the readers read what
+				// the run captured above. Their findings are folded into the verdict
+				// by the one append line in finish. Empty registry, empty result.
+				securityResults = securityFindings(ctx, e, o, reg, gate, &run, m, decisions, branch,
+					runner, ciRunTTL(timeout, m))
+				return nil
+			})
 
 			// The faults run LAST, after everything else has been measured,
 			// and that ordering is the whole of their safety. Every check
@@ -387,14 +447,17 @@ change.`),
 			// describing a system this command had damaged, and a workflow
 			// that failed because the database was killed under it would be
 			// reported as a workflow the change broke.
-			if chaos, cErr := o.RunChaos(ctx, gate); cErr != nil {
-				e.Out.Printf("  %s %s\n", e.Out.S(StyleWarn, SymbolWarn), cErr.Error())
-				run.Notes = append(run.Notes, "the faults were not injected: "+cErr.Error())
-				chaosResults = append(chaosResults, recordChaosFailure(&run, chaos, cErr, gate)...)
-			} else if chaos != nil {
-				run.Chaos = &chaos.Report
-				chaosResults = chaos.Findings
-			}
+			_ = rec.Run("chaos", func() error {
+				if chaos, cErr := o.RunChaos(ctx, gate); cErr != nil {
+					e.Out.Printf("  %s %s\n", e.Out.S(StyleWarn, SymbolWarn), cErr.Error())
+					run.Notes = append(run.Notes, "the faults were not injected: "+cErr.Error())
+					chaosResults = append(chaosResults, recordChaosFailure(&run, chaos, cErr, gate)...)
+				} else if chaos != nil {
+					run.Chaos = &chaos.Report
+					chaosResults = chaos.Findings
+				}
+				return nil
+			})
 			// Active security checks and faults may also generate outbound
 			// decisions. The final summary must cover them before teardown.
 			if ds, dErr := o.Decisions(ctx, -1); dErr != nil {
@@ -746,7 +809,6 @@ func reportInvariants(in []env.InvariantResult) []report.Invariant {
 		out = append(out, report.Invariant{
 			Name: i.Name, Description: i.Description, Held: i.Held,
 			Columns: i.Columns, Rows: i.Rows, More: i.More, Error: i.Error,
-			Attempts: i.Attempts, Waited: i.Waited(), TimedOut: i.TimedOut,
 		})
 	}
 	return out
@@ -1047,5 +1109,35 @@ func refusedRoutes(refused []load.Route) []string {
 		out = append(out, r.String())
 	}
 	sort.Strings(out)
+	return out
+}
+
+// mergePhases adds the timings of a command that ran inside one of af ci's
+// phases to rec. Each name gets prefix, so "up/database" says which command
+// it came from, and each start is moved by offset, which is where that
+// command began on af ci's own timeline. The timings are added without events,
+// because the command already reported them while it ran.
+func mergePhases(rec *phasetime.Recorder, offset float64, prefix string, ts []phasetime.Timing) {
+	if len(ts) == 0 {
+		return
+	}
+	out := make([]phasetime.Timing, len(ts))
+	for i, t := range ts {
+		t.Phase = prefix + t.Phase
+		out[i] = t
+	}
+	rec.Add(offset, out)
+}
+
+// topLevelPhases keeps the phases af ci measured itself. A name with a slash
+// was merged in from a command that ran inside a phase, and that command has
+// already reported it on the event stream.
+func topLevelPhases(ts []phasetime.Timing) []phasetime.Timing {
+	var out []phasetime.Timing
+	for _, t := range ts {
+		if !strings.Contains(t.Phase, "/") {
+			out = append(out, t)
+		}
+	}
 	return out
 }

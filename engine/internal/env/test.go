@@ -15,6 +15,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/manifest"
 	"github.com/antifailure/antifailure/engine/internal/personality"
 	"github.com/antifailure/antifailure/engine/internal/personas"
+	"github.com/antifailure/antifailure/engine/internal/phasetime"
 	"github.com/antifailure/antifailure/engine/internal/runnerpath"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
@@ -58,8 +59,12 @@ type TestReport struct {
 	Invariants []InvariantResult `json:"invariants,omitempty"`
 	// Notes say what the run noticed that belongs to no single workflow.
 	// Filled by the engine, which is the only half that sees the environment.
-	Notes    []string      `json:"notes,omitempty"`
-	Duration time.Duration `json:"-"`
+	Notes []string `json:"notes,omitempty"`
+	// Phases is where the time went during af test: the status check, the
+	// personas, the agents, the invariants and the evidence upload. Filled on
+	// the success path only, the same as the rest of the report.
+	Phases   []phasetime.Timing `json:"phases,omitempty"`
+	Duration time.Duration      `json:"-"`
 }
 
 // InvariantsViolated counts the invariants shown to be broken.
@@ -319,13 +324,25 @@ type personaDoc struct {
 
 // Test runs the manifest's workflows against the running environment.
 func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport, error) {
-	status, err := o.Status(ctx)
-	if err != nil {
+	// The phases start before the reporting session exists, so their events
+	// are held and delivered once it opens; see queuedEmitter.
+	held := &queuedEmitter{}
+	rec := phasetime.New(o.opts.Clock, held.emit)
+
+	var status *Result
+	if err := rec.Run("status", func() error {
+		s, err := o.Status(ctx)
+		if err != nil {
+			return err
+		}
+		status = s
+		if status.URL == "" {
+			return aferrors.Coded(aferrors.AFAGT001,
+				"detail", "nothing is running for this branch; bring it up with 'af up' first")
+		}
+		return nil
+	}); err != nil {
 		return nil, err
-	}
-	if status.URL == "" {
-		return nil, aferrors.Coded(aferrors.AFAGT001,
-			"detail", "nothing is running for this branch; bring it up with 'af up' first")
 	}
 
 	workflows := o.workflowDocs(opts.Only)
@@ -345,8 +362,12 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 	//
 	// Idempotent, so a persona already provisioned into the golden or by an
 	// earlier run is reconciled rather than duplicated.
-	provisioned, err := o.ProvisionPersonas(ctx)
-	if err != nil {
+	var provisioned *personas.Result
+	if err := rec.Run("personas", func() error {
+		p, err := o.ProvisionPersonas(ctx)
+		provisioned = p
+		return err
+	}); err != nil {
 		return nil, err
 	}
 
@@ -373,6 +394,7 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 	// happened, and those call for opposite responses.
 	rs := o.openReporting(ctx)
 	defer closeSession(rs)
+	held.setTarget(o.phaseEmitter(rs, "af test"))
 	runStartedAt := o.opts.Clock.Now()
 	id := runID(runStartedAt, o.envID)
 	o.reportRunStarted(rs, id, "workflows", runStartedAt, len(workflows)+len(terminals))
@@ -389,15 +411,20 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 		divPtr = &div
 	}
 
-	report, err := o.driveRunner(ctx, runnerJob{
-		Runner: runner, BaseURL: status.URL, Artifacts: artifacts,
-		Workflows: workflows, Personas: o.personaDocs(provisioned),
-		Terminal: terminals, Surface: surfaceFor(workflows, terminals),
-		Desktop:   o.desktopApp(workflows),
-		Mobile:    o.mobileApp(workflows),
-		Diversity: divPtr,
-		WorkDir:   o.opts.Root, Attempts: opts.Attempts, Headless: !opts.Headed,
-		LiveSocket: opts.LiveSocket,
+	var report *TestReport
+	err = rec.Run("agents", func() error {
+		r, err := o.driveRunner(ctx, runnerJob{
+			Runner: runner, BaseURL: status.URL, Artifacts: artifacts,
+			Workflows: workflows, Personas: o.personaDocs(provisioned),
+			Terminal: terminals, Surface: surfaceFor(workflows, terminals),
+			Desktop:   o.desktopApp(workflows),
+			Mobile:    o.mobileApp(workflows),
+			Diversity: divPtr,
+			WorkDir:   o.opts.Root, Attempts: opts.Attempts, Headless: !opts.Headed,
+			LiveSocket: opts.LiveSocket,
+		})
+		report = r
+		return err
 	})
 	if err != nil {
 		// Failed, not complete. The runner could not be driven, so nothing was
@@ -427,22 +454,29 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 	// produced a real result and discarding it because a follow up check could
 	// not be made would throw away the more expensive answer of the two; the
 	// invariants that could not be asked are reported as blocked instead.
-	invs, invErr := o.RunInvariants(ctx)
-	if invErr != nil {
-		for _, inv := range o.opts.Manifest.Invariants {
-			invs = append(invs, InvariantResult{
-				Name:        inv.Name,
-				Description: inv.Description,
-				Error:       o.opts.Redactor.String(invErr.Error()),
-			})
+	//
+	// Timed as the invariants phase. The phase is marked failed when the
+	// check could not be made, and the error is not returned, for the reason
+	// above; the run carries on either way.
+	_ = rec.Run("invariants", func() error {
+		invs, invErr := o.RunInvariants(ctx)
+		if invErr != nil {
+			for _, inv := range o.opts.Manifest.Invariants {
+				invs = append(invs, InvariantResult{
+					Name:        inv.Name,
+					Description: inv.Description,
+					Error:       o.opts.Redactor.String(invErr.Error()),
+				})
+			}
 		}
-	}
-	report.Invariants = invs
+		report.Invariants = invs
 
-	// Last, because it reads the log of what the workflows made the
-	// application do. See markSynthesized: this is the only place the fact
-	// that a response was invented can reach a verdict.
-	o.markSynthesized(ctx, report)
+		// Last, because it reads the log of what the workflows made the
+		// application do. See markSynthesized: this is the only place the fact
+		// that a response was invented can reach a verdict.
+		o.markSynthesized(ctx, report)
+		return invErr
+	})
 	// Only publish the answer the caller receives. The runner's pass can
 	// become unverified after the proxy log is read, and a completed run must
 	// not be announced while its database checks are still running.
@@ -451,7 +485,11 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 	// After the run is finished and reported, so the recordings are filed
 	// under a run the control plane already holds, and so an upload that is
 	// slow or refused can never change the verdict.
-	report.Notes = append(report.Notes, o.uploadEvidence(ctx, rs, id, artifacts, report)...)
+	_ = rec.Run("evidence", func() error {
+		report.Notes = append(report.Notes, o.uploadEvidence(ctx, rs, id, artifacts, report)...)
+		return nil
+	})
+	report.Phases = rec.Timings()
 	return report, nil
 }
 

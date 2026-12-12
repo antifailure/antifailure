@@ -160,6 +160,10 @@ policy block, which decides what fails the check and what is only reported.
 Load runs when the manifest enables it. A missing traffic source produces a
 read-only smoke from the literal safe routes, not a production benchmark.
 
+Every phase is timed. The run ends with a table of where the time went, the JSON
+report carries the same list under phases, and each phase is on the event stream
+as phase.started and phase.finished.
+
 Teardown happens whatever the outcome, including a failure and including an
 interrupt, because an environment that outlives its pull request is the leak
 this product exists to prevent. It happens before the report is written, so a
@@ -2836,6 +2840,9 @@ An environment that came up but has something wrong with it, such as personas
 that could not be created so nobody can sign in, still exits 0 because it can be
 browsed. The text form prints a Degraded line for each and the JSON form lists
 them under degraded, so check that list rather than the exit code alone.
+
+The run ends with a table of where the time went, one line per phase, and the
+JSON form lists the same phases under phases.
 
 ```
 af up [flags]

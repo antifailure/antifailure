@@ -19964,6 +19964,10 @@ policy block, which decides what fails the check and what is only reported.
 Load runs when the manifest enables it. A missing traffic source produces a
 read-only smoke from the literal safe routes, not a production benchmark.
 
+Every phase is timed. The run ends with a table of where the time went, the JSON
+report carries the same list under phases, and each phase is on the event stream
+as phase.started and phase.finished.
+
 Teardown happens whatever the outcome, including a failure and including an
 interrupt, because an environment that outlives its pull request is the leak
 this product exists to prevent. It happens before the report is written, so a
@@ -22640,6 +22644,9 @@ An environment that came up but has something wrong with it, such as personas
 that could not be created so nobody can sign in, still exits 0 because it can be
 browsed. The text form prints a Degraded line for each and the JSON form lists
 them under degraded, so check that list rather than the exit code alone.
+
+The run ends with a table of where the time went, one line per phase, and the
+JSON form lists the same phases under phases.
 
 ` + "`" + "`" + "`" + `
 af up [flags]
@@ -28517,6 +28524,8 @@ This page is generated from ` + "`" + `schemas/events.v1.json` + "`" + `. Edit t
 | ` + "`" + `mask.progress` + "`" + ` | A masking chunk finished. The data carries the fraction complete. |
 | ` + "`" + `mask.verified` + "`" + ` | Verification passed and an attestation was signed. |
 | ` + "`" + `mask.verifying` + "`" + ` | The verification scanner has started reading back the golden. |
+| ` + "`" + `phase.finished` + "`" + ` | A phase of af up, af test or af ci ended. The data carries the command, the phase name, how many seconds it took, and failed when it did not succeed. |
+| ` + "`" + `phase.started` + "`" + ` | A phase of af up, af test or af ci began. The data carries the command, the phase name and its start offset in seconds. |
 | ` + "`" + `resource.created` + "`" + ` | An external resource was created and committed to the journal. |
 | ` + "`" + `resource.deleted` + "`" + ` | An external resource was deleted and its journal entry compensated. |
 | ` + "`" + `resource.leaked` + "`" + ` | The leak detector found a resource the journal does not know about. |
@@ -28935,8 +28944,6 @@ One read only statement that must hold after every workflow. Invariants are the 
 | ` + "`" + `description` + "`" + ` | string | no | What is wrong when this fails, in one sentence. It becomes the failure message. Max length 512. |
 | ` + "`" + `name` + "`" + ` | string | **yes** | Max length 64, matches ` + "`" + `^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$` + "`" + `. |
 | ` + "`" + `sql` + "`" + ` | string | **yes** | A single read only statement. It runs inside a read only transaction with a statement timeout, so a write is refused by Postgres as well as by validation. The invariant fails when the statement returns any row, so write it to select the violations. Min length 6, max length 4000. |
-| ` + "`" + `timeout` + "`" + ` | string | no | How long, counted from the first check, the invariant may take to hold, as a duration such as 30s or 5m, at most 30m. Setting it makes the invariant eventual: it is checked again after each wait until it returns no rows or the timeout has passed, and a final check is always made at the timeout, so a row that appears in time is seen. Left out, the invariant is checked once after every workflow, exactly as before, and nothing about polling appears in any output. Error policy: a SQL error on a check fails the invariant at once and is never retried; a lost or refused database connection is retried until the timeout; a statement timeout and a write attempt are never retried. The statement is run again and again, so it must be a pure read of data that something else will change, never a statement with side effects. Max length 16. |
-| ` + "`" + `wait` + "`" + ` | string | no | The pause between checks of an eventual invariant, as a duration such as 500ms or 2s. It means something only with timeout, and a wait without one is refused. Default 1s. It must be at least 100ms and shorter than the timeout. Max length 16. |
 
 ## Load
 

@@ -212,6 +212,14 @@
           "description": "The verification scanner has started reading back the golden."
         },
         {
+          "const": "phase.finished",
+          "description": "A phase of af up, af test or af ci ended. The data carries the command, the phase name, how many seconds it took, and failed when it did not succeed."
+        },
+        {
+          "const": "phase.started",
+          "description": "A phase of af up, af test or af ci began. The data carries the command, the phase name and its start offset in seconds."
+        },
+        {
           "const": "resource.created",
           "description": "An external resource was created and committed to the journal."
         },

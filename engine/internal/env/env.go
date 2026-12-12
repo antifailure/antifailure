@@ -46,6 +46,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/masking"
 	"github.com/antifailure/antifailure/engine/internal/mockpack"
 	"github.com/antifailure/antifailure/engine/internal/model"
+	"github.com/antifailure/antifailure/engine/internal/phasetime"
 	"github.com/antifailure/antifailure/engine/internal/policy"
 	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/internal/runtime/k8s"
@@ -386,6 +387,33 @@ func (o *Orchestrator) eventErr(s *session, t events.Type, msg string, f ...even
 	o.emit(s, events.LevelError, t, msg, f...)
 }
 
+// phaseEmitter returns the sink for a phasetime recorder that reports onto
+// session s as phase.started and phase.finished events for command. Every
+// event goes through o.event, so it carries this environment and reaches
+// every sink like the lifecycle events do. A nil session is tolerated, so the
+// result is safe to hand to a recorder before the session is open.
+func (o *Orchestrator) phaseEmitter(s *session, command string) func(phasetime.Event) {
+	return func(e phasetime.Event) {
+		fields := []events.Field{
+			events.F("command", command),
+			events.F("phase", e.Phase),
+		}
+		if e.Kind == "started" {
+			fields = append(fields, events.F("start", e.Start))
+			o.event(s, events.PhaseStarted, e.Phase+" started", fields...)
+			return
+		}
+		fields = append(fields, events.F("start", e.Start), events.F("seconds", e.Seconds))
+		if e.Failed {
+			fields = append(fields, events.F("failed", true))
+		}
+		if e.Detail != "" {
+			fields = append(fields, events.F("detail", e.Detail))
+		}
+		o.event(s, events.PhaseFinished, fmt.Sprintf("%s finished in %.1fs", e.Phase, e.Seconds), fields...)
+	}
+}
+
 // Result is what Up produced.
 type Result struct {
 	EnvID string
@@ -424,6 +452,10 @@ type Result struct {
 	// which is exactly what af down removes. Status fills it in; it is how a
 	// failed run's database branch is visible when no service is running.
 	Standing int
+	// Phases is where the time went, one entry per named phase of af up.
+	// It is filled on both success and failure, so a run that did not finish
+	// still says how far it got. Empty when no phase was timed.
+	Phases []phasetime.Timing
 }
 
 // session holds everything Up opens and must close.
@@ -1896,6 +1928,11 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 
 	result = &Result{EnvID: o.envID}
 
+	// rec times each named phase of af up and reports it on the event stream
+	// through phaseEmitter, so every phase event carries this environment and
+	// reaches every sink, just like the lifecycle events.
+	rec := phasetime.New(o.opts.Clock, o.phaseEmitter(s, "af up"))
+
 	// The lifecycle events. Everything downstream of the engine is built on
 	// these three: the control plane's environment row advances on them, the
 	// dashboard shows what it shows because of them, and the local NDJSON log
@@ -1933,15 +1970,29 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 				readyFields(result, o.runtimeIdentity(ctx, s),
 					o.opts.Clock.Since(started).Seconds())...)...)
 	}()
+	// Registered after the ready/failed defer above, so it runs first: defers
+	// unwind last in first out. It records where the time went on both success
+	// and failure, as long as result exists, so a run that never finished
+	// still names the phase that stopped it.
+	defer func() {
+		if result != nil {
+			result.Phases = rec.Timings()
+		}
+	}()
 
 	// Before anything is created, so that a refusal costs nothing. Checking
 	// after the database branch exists would leave a branch behind every time a
 	// policy refused, which is how a policy control becomes a resource leak.
-	if err := o.checkPolicy(ctx); err != nil {
-		return result, err
-	}
-	// Also before anything is created, for the same reason.
-	if err := o.checkMigrateTools(); err != nil {
+	if err := rec.Run("policy", func() error {
+		if err := o.checkPolicy(ctx); err != nil {
+			return err
+		}
+		// Also before anything is created, for the same reason.
+		if err := o.checkMigrateTools(); err != nil {
+			return err
+		}
+		return nil
+	}); err != nil {
 		return result, err
 	}
 	defer func() {
@@ -1980,12 +2031,25 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 	// missing produces a failure ten seconds later inside a container, in a log
 	// nobody is watching, and it looks like the application is broken rather
 	// than the configuration.
-	resolved, err := o.resolveSecrets(ctx)
+	var resolved *secrets.Resolved
+	err = rec.Run("secrets", func() error {
+		var serr error
+		resolved, serr = o.resolveSecrets(ctx)
+		return serr
+	})
 	if err != nil {
 		return result, err
 	}
 
-	golden, branch, dbURL, migrateURL, emptySource, err := o.database(ctx, s)
+	var golden string
+	var branch provider.Branch
+	var dbURL, migrateURL secrets.Value
+	var emptySource bool
+	err = rec.Run("database", func() error {
+		var dberr error
+		golden, branch, dbURL, migrateURL, emptySource, dberr = o.database(ctx, s)
+		return dberr
+	})
 	if err != nil {
 		return result, err
 	}
@@ -1999,7 +2063,13 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 	// events and a service called events is declaring one thing twice, and
 	// starting both would put two ClickHouses on one network under one name,
 	// with Docker answering half the application's queries with the empty one.
-	storeVars, providedStores, err := o.datastores(ctx, s)
+	var storeVars map[string]secrets.Value
+	var providedStores []string
+	err = rec.Run("datastores", func() error {
+		var derr error
+		storeVars, providedStores, derr = o.datastores(ctx, s)
+		return derr
+	})
 	if err != nil {
 		return result, err
 	}
@@ -2009,12 +2079,26 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 	// compiled with the address in it. A provider that cannot say fails the
 	// environment here: the only other source of these values is the secret
 	// chain, and the secret chain's are production's.
-	platform, err := platformEnvFor(ctx, s.dbProv, branch)
+	var platform *provider.ServiceEnv
+	err = rec.Run("platform-env", func() error {
+		var perr error
+		platform, perr = platformEnvFor(ctx, s.dbProv, branch)
+		return perr
+	})
 	if err != nil {
 		return result, err
 	}
 
-	specs, built, cached, err := o.buildServices(ctx, s, providedStores, platform)
+	var specs []provider.ServiceSpec
+	var built, cached int
+	err = rec.RunDetail("build", func() (string, error) {
+		var berr error
+		specs, built, cached, berr = o.buildServices(ctx, s, providedStores, platform)
+		if berr != nil {
+			return "", berr
+		}
+		return fmt.Sprintf("%d built, %d cached", built, cached), nil
+	})
 	if err != nil {
 		return result, err
 	}
@@ -2061,50 +2145,56 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 	// comment.
 	insideURL, insideMigrateURL := dbURL, migrateURL
 	var databaseRoutes []provider.DatabaseRoute
-	attachable, isLocalBranch := s.dbProv.(local.Attachable)
-	switch {
-	case !isLocalBranch:
-		insideURL, insideMigrateURL, databaseRoutes, err = relayDatabaseURLs(dbURL, migrateURL, o.opts.Manifest.Egress)
-		if err != nil {
-			return result, err
+	err = rec.Run("network", func() error {
+		attachable, isLocalBranch := s.dbProv.(local.Attachable)
+		switch {
+		case !isLocalBranch:
+			var nerr error
+			insideURL, insideMigrateURL, databaseRoutes, nerr = relayDatabaseURLs(dbURL, migrateURL, o.opts.Manifest.Egress)
+			return nerr
+		case !s.runtime.Capabilities().AttachesLocalDatabase:
+			// A database that is a container on this machine and a runtime that
+			// is not on this machine. Every service would come up holding a
+			// connection string pointing at an address inside a daemon its
+			// cluster cannot route to, and the failure would arrive later as an
+			// application that cannot reach its database, which sends people
+			// looking at their own code.
+			return aferrors.Coded(aferrors.AFRUN044, "detail", fmt.Sprintf(
+				"the database provider makes branches as containers on this machine and the "+
+					"%s runtime cannot reach them. Use a database provider the environment "+
+					"can already reach", s.runtime.Name()))
+		default:
+			networked, ok := s.runtime.(interface {
+				EnsureNetworks(context.Context, string, func(string, string) error) (string, error)
+				AttachDatabase(context.Context, local.Attachable, string, string, secrets.Value) (secrets.Value, error)
+			})
+			if !ok {
+				return aferrors.Coded(aferrors.AFRUN044, "detail", fmt.Sprintf(
+					"the %s runtime declares that it attaches a local database and does not "+
+						"implement it", s.runtime.Name()))
+			}
+			// The network comes before the database, and the database before the
+			// services, and the order is not arbitrary. A service reads
+			// DATABASE_URL out of its environment at creation time, and that
+			// string names the database by its alias on this network. Attaching
+			// after the services started would hand every one of them an address
+			// that did not resolve when it read it, which is what the first run of
+			// this actually did.
+			networkID, nerr := networked.EnsureNetworks(ctx, o.envID, recordIntent)
+			if nerr != nil {
+				return nerr
+			}
+			var innerr error
+			insideURL, innerr = networked.AttachDatabase(ctx, attachable, branch.ProviderRef, networkID, dbURL)
+			if innerr != nil {
+				return innerr
+			}
+			insideMigrateURL = insideURL
+			return nil
 		}
-	case !s.runtime.Capabilities().AttachesLocalDatabase:
-		// A database that is a container on this machine and a runtime that
-		// is not on this machine. Every service would come up holding a
-		// connection string pointing at an address inside a daemon its
-		// cluster cannot route to, and the failure would arrive later as an
-		// application that cannot reach its database, which sends people
-		// looking at their own code.
-		return result, aferrors.Coded(aferrors.AFRUN044, "detail", fmt.Sprintf(
-			"the database provider makes branches as containers on this machine and the "+
-				"%s runtime cannot reach them. Use a database provider the environment "+
-				"can already reach", s.runtime.Name()))
-	default:
-		networked, ok := s.runtime.(interface {
-			EnsureNetworks(context.Context, string, func(string, string) error) (string, error)
-			AttachDatabase(context.Context, local.Attachable, string, string, secrets.Value) (secrets.Value, error)
-		})
-		if !ok {
-			return result, aferrors.Coded(aferrors.AFRUN044, "detail", fmt.Sprintf(
-				"the %s runtime declares that it attaches a local database and does not "+
-					"implement it", s.runtime.Name()))
-		}
-		// The network comes before the database, and the database before the
-		// services, and the order is not arbitrary. A service reads
-		// DATABASE_URL out of its environment at creation time, and that
-		// string names the database by its alias on this network. Attaching
-		// after the services started would hand every one of them an address
-		// that did not resolve when it read it, which is what the first run of
-		// this actually did.
-		networkID, err := networked.EnsureNetworks(ctx, o.envID, recordIntent)
-		if err != nil {
-			return result, err
-		}
-		insideURL, err = networked.AttachDatabase(ctx, attachable, branch.ProviderRef, networkID, dbURL)
-		if err != nil {
-			return result, err
-		}
-		insideMigrateURL = insideURL
+	})
+	if err != nil {
+		return result, err
 	}
 	o.opts.Redactor.Register(insideURL.Reveal())
 	o.opts.Redactor.Register(insideMigrateURL.Reveal())
@@ -2133,129 +2223,136 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 	// is the longest part of a run, and in dashboard mode the terminal
 	// reporter is silenced, so without this the display goes quiet for
 	// minutes at exactly the point somebody is watching it.
-	names := make(map[string]bool, len(specs))
-	for _, sv := range specs {
-		names[sv.Name] = true
-	}
-	// Before the spec rather than inside the runtime, because the manifest is
-	// here. A store this build cannot bring to its declared stance is refused
-	// NOW, before a single image runs: the alternative is an environment that
-	// comes up green with a broker holding no topic in it, which is the empty
-	// stance under a different word and is not what the manifest said.
-	stanceJobs, err := o.stanceJobs()
-	if err != nil {
-		return result, err
-	}
-	spec := provider.EnvSpec{
-		EnvID: o.envID, Branch: o.opts.Branch, Services: specs,
-		Datastores:           providedStores,
-		StanceJobs:           stanceJobs,
-		Egress:               o.opts.Manifest.Egress,
-		DatabaseURL:          insideURL,
-		MigrationDatabaseURL: insideMigrateURL,
-		DatabaseRoutes:       databaseRoutes,
-		Journal:              recordIntent,
-		Progress: func(line string) {
-			// engine.progress, not service.log. A real run showed why: the
-			// non-TTY fallback folds service.log away as noise, correctly,
-			// because a service writes thousands of lines and a build log is
-			// not the place for them. These are lifecycle steps rather than
-			// service output, they arrive perhaps four times in a run, and
-			// folding them away restored exactly the silence this exists to
-			// end.
-			o.event(s, events.Progress, line, serviceField(line, names)...)
-			o.progress(line)
-		},
-	}
-	spec.SandboxCredentials = resolved.Sidecar
-	spec.ModelEnv = o.modelEnv(ctx)
+	var spec provider.EnvSpec
+	err = rec.Run("spec", func() error {
+		names := make(map[string]bool, len(specs))
+		for _, sv := range specs {
+			names[sv.Name] = true
+		}
+		// Before the spec rather than inside the runtime, because the manifest is
+		// here. A store this build cannot bring to its declared stance is refused
+		// NOW, before a single image runs: the alternative is an environment that
+		// comes up green with a broker holding no topic in it, which is the empty
+		// stance under a different word and is not what the manifest said.
+		stanceJobs, serr := o.stanceJobs()
+		if serr != nil {
+			return serr
+		}
+		spec = provider.EnvSpec{
+			EnvID: o.envID, Branch: o.opts.Branch, Services: specs,
+			Datastores:           providedStores,
+			StanceJobs:           stanceJobs,
+			Egress:               o.opts.Manifest.Egress,
+			DatabaseURL:          insideURL,
+			MigrationDatabaseURL: insideMigrateURL,
+			DatabaseRoutes:       databaseRoutes,
+			Journal:              recordIntent,
+			Progress: func(line string) {
+				// engine.progress, not service.log. A real run showed why: the
+				// non-TTY fallback folds service.log away as noise, correctly,
+				// because a service writes thousands of lines and a build log is
+				// not the place for them. These are lifecycle steps rather than
+				// service output, they arrive perhaps four times in a run, and
+				// folding them away restored exactly the silence this exists to
+				// end.
+				o.event(s, events.Progress, line, serviceField(line, names)...)
+				o.progress(line)
+			},
+		}
+		spec.SandboxCredentials = resolved.Sidecar
+		spec.ModelEnv = o.modelEnv(ctx)
 
-	// Resolved before anything starts, so that a rule naming an emulator this
-	// build does not have refuses the environment rather than producing one
-	// whose S3 calls fail three minutes later.
-	emulators, err := emulatorsFor(o.opts.Manifest.Egress, o.extensions())
-	if err != nil {
-		return result, err
-	}
-	spec.Emulators = emulators
+		// Resolved before anything starts, so that a rule naming an emulator this
+		// build does not have refuses the environment rather than producing one
+		// whose S3 calls fail three minutes later.
+		emulators, serr := emulatorsFor(o.opts.Manifest.Egress, o.extensions())
+		if serr != nil {
+			return serr
+		}
+		spec.Emulators = emulators
 
-	// The resolved values reach the services here rather than in the spec
-	// builder, because the lookup is per environment and the builder runs per
-	// service. Each service still receives only the names it declared, so one
-	// service's variable does not travel to another's.
-	applyResolved(spec.Services, resolved)
+		// The resolved values reach the services here rather than in the spec
+		// builder, because the lookup is per environment and the builder runs per
+		// service. Each service still receives only the names it declared, so one
+		// service's variable does not travel to another's.
+		applyResolved(spec.Services, resolved)
 
-	packs, err := o.mockPacks()
-	if err != nil {
-		return result, err
-	}
-	spec.MockPacks = packs
+		packs, serr := o.mockPacks()
+		if serr != nil {
+			return serr
+		}
+		spec.MockPacks = packs
 
-	// Every service receives every datastore's address, under the variable
-	// named after the store. A service that declared the variable itself keeps
-	// its own value, which is what lets somebody point one service at
-	// something else without editing the engine.
-	for name, value := range storeVars {
-		for i := range spec.Services {
-			if spec.Services[i].Env == nil {
-				spec.Services[i].Env = map[string]secrets.Value{}
-			}
-			if _, set := spec.Services[i].Env[name]; !set {
-				spec.Services[i].Env[name] = value
+		// Every service receives every datastore's address, under the variable
+		// named after the store. A service that declared the variable itself keeps
+		// its own value, which is what lets somebody point one service at
+		// something else without editing the engine.
+		for name, value := range storeVars {
+			for i := range spec.Services {
+				if spec.Services[i].Env == nil {
+					spec.Services[i].Env = map[string]secrets.Value{}
+				}
+				if _, set := spec.Services[i].Env[name]; !set {
+					spec.Services[i].Env[name] = value
+				}
 			}
 		}
-	}
 
-	// Every service receives the signing secrets for the providers whose
-	// callbacks this environment will send, so that af webhook trigger and the
-	// application's own verification agree without anybody configuring the
-	// same value twice.
-	for name, value := range o.WebhookSecrets() {
-		for i := range spec.Services {
-			if spec.Services[i].Env == nil {
-				spec.Services[i].Env = map[string]secrets.Value{}
+		// Every service receives the signing secrets for the providers whose
+		// callbacks this environment will send, so that af webhook trigger and the
+		// application's own verification agree without anybody configuring the
+		// same value twice.
+		for name, value := range o.WebhookSecrets() {
+			for i := range spec.Services {
+				if spec.Services[i].Env == nil {
+					spec.Services[i].Env = map[string]secrets.Value{}
+				}
+				if _, set := spec.Services[i].Env[name]; !set {
+					spec.Services[i].Env[name] = secrets.New(value)
+				}
 			}
-			if _, set := spec.Services[i].Env[name]; !set {
-				spec.Services[i].Env[name] = secrets.New(value)
-			}
+			o.opts.Redactor.Register(value)
 		}
-		o.opts.Redactor.Register(value)
-	}
 
-	// The services a platform cron calls receive the environment's own cron
-	// secret, so a route that checks the bearer header takes the branch it
-	// takes in production when af cron run sends it.
-	if err := o.injectCronSecret(&spec); err != nil {
-		return result, err
-	}
+		// The services a platform cron calls receive the environment's own cron
+		// secret, so a route that checks the bearer header takes the branch it
+		// takes in production when af cron run sends it.
+		if serr := o.injectCronSecret(&spec); serr != nil {
+			return serr
+		}
 
-	// Last, after every other source of a service's variables, so that
-	// nothing can put a production value back under a name the branch owns.
-	for _, note := range confineToBranch(&spec, platform, o.opts.Redactor.Register) {
-		o.progress(note)
-	}
+		// Last, after every other source of a service's variables, so that
+		// nothing can put a production value back under a name the branch owns.
+		for _, note := range confineToBranch(&spec, platform, o.opts.Redactor.Register) {
+			o.progress(note)
+		}
 
-	trust, err := databaseTrust(ctx, s.dbProv, branch)
+		trust, serr := databaseTrust(ctx, s.dbProv, branch)
+		if serr != nil {
+			return serr
+		}
+		if needsInspection(o.opts.Manifest.Egress) {
+			ca, caErr := envcert.Generate(o.envID, o.opts.Clock.Now())
+			if caErr != nil {
+				return caErr
+			}
+			spec.CACertPEM, spec.CAKeyPEM = ca.CertPEM, ca.KeyPEM
+			o.opts.Redactor.Register(ca.KeyPEM.Reveal())
+			o.progress("issued an environment certificate so the proxy can read inside TLS where the policy needs it")
+		}
+		if serr := installDatabaseTrust(&spec, trust); serr != nil {
+			return serr
+		}
+		if trust != "" {
+			o.progress("prepared database certificates for the service containers")
+		}
+		o.opts.Redactor.Register(spec.DatabaseURL.Reveal())
+		o.opts.Redactor.Register(spec.MigrationDatabaseURL.Reveal())
+		return nil
+	})
 	if err != nil {
 		return result, err
 	}
-	if needsInspection(o.opts.Manifest.Egress) {
-		ca, caErr := envcert.Generate(o.envID, o.opts.Clock.Now())
-		if caErr != nil {
-			return result, caErr
-		}
-		spec.CACertPEM, spec.CAKeyPEM = ca.CertPEM, ca.KeyPEM
-		o.opts.Redactor.Register(ca.KeyPEM.Reveal())
-		o.progress("issued an environment certificate so the proxy can read inside TLS where the policy needs it")
-	}
-	if err := installDatabaseTrust(&spec, trust); err != nil {
-		return result, err
-	}
-	if trust != "" {
-		o.progress("prepared database certificates for the service containers")
-	}
-	o.opts.Redactor.Register(spec.DatabaseURL.Reveal())
-	o.opts.Redactor.Register(spec.MigrationDatabaseURL.Reveal())
 
 	for _, svc := range spec.Services {
 		o.event(s, events.ServiceStarting, svc.Name+" is starting",
@@ -2263,7 +2360,12 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 			events.F("state", "starting"))
 	}
 
-	env, err := s.runtime.Up(ctx, spec)
+	var env provider.Env
+	err = rec.Run("start", func() error {
+		var serr error
+		env, serr = s.runtime.Up(ctx, spec)
+		return serr
+	})
 	result.Services = env.Services
 	// Emitted before the error is returned, not after. A run that failed with
 	// three of five services up is exactly when somebody needs to see which
@@ -2289,23 +2391,33 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 	// The branch's sign in site address is set once the services are up and
 	// before any account is created: a sign in link made later must lead to
 	// the environment. A failure is degraded, not fatal.
-	o.applyAuthSite(ctx, s, result, env.URL())
+	// applyAuthSite and provisionPersonas are timed as one phase. A persona
+	// failure is not a phase failure: it only records a degraded note, and af
+	// up still succeeds because the environment is browsable.
+	err = rec.Run("personas", func() error {
+		o.applyAuthSite(ctx, s, result, env.URL())
 
-	// After the services, because the migrations run as part of bringing them
-	// up and a persona is a row in a table those migrations create. Before
-	// this, running af up and then opening the application by hand gave you an
-	// environment with no accounts in it, and the sign in page had nothing to
-	// accept. Provisioning is idempotent, so af test reconciling the same
-	// personas afterwards is a no-op rather than a second set.
-	//
-	// A failure here does not fail af up. The environment is running and can
-	// be browsed; what is missing is the accounts, and that is worth saying
-	// loudly rather than tearing down everything that did work. af test, where
-	// a missing persona genuinely blocks the agents, still treats it as fatal.
-	if provisioned, perr := o.provisionPersonas(ctx, s); perr != nil {
-		o.recordPersonaFailure(s, result, perr)
-	} else if provisioned != nil {
-		result.Personas = len(provisioned.Accounts)
+		// After the services, because the migrations run as part of bringing them
+		// up and a persona is a row in a table those migrations create. Before
+		// this, running af up and then opening the application by hand gave you an
+		// environment with no accounts in it, and the sign in page had nothing to
+		// accept. Provisioning is idempotent, so af test reconciling the same
+		// personas afterwards is a no-op rather than a second set.
+		//
+		// A failure here does not fail af up. The environment is running and can
+		// be browsed; what is missing is the accounts, and that is worth saying
+		// loudly rather than tearing down everything that did work. af test, where
+		// a missing persona genuinely blocks the agents, still treats it as fatal.
+		if provisioned, perr := o.provisionPersonas(ctx, s); perr != nil {
+			o.recordPersonaFailure(s, result, perr)
+			return nil
+		} else if provisioned != nil {
+			result.Personas = len(provisioned.Accounts)
+		}
+		return nil
+	})
+	if err != nil {
+		return result, err
 	}
 
 	result.URL = env.URL()

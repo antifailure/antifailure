@@ -16,6 +16,7 @@ import (
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/hud"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
+	"github.com/antifailure/antifailure/engine/internal/phasetime"
 	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
@@ -38,6 +39,10 @@ type UpJSON struct {
 	// as personas that could not be created. Always present, empty when nothing
 	// is known to be wrong.
 	Degraded []string `json:"degraded"`
+	// Phases is where the time went, one entry per phase in the order they
+	// started. Always present, empty when no phase ran, so a script can read it
+	// without checking for absence.
+	Phases []phasetime.Timing `json:"phases"`
 }
 
 // ServiceJSON is one service in the JSON forms of up and status.
@@ -400,7 +405,10 @@ interrupt at any point leaves something af down can clean up.
 An environment that came up but has something wrong with it, such as personas
 that could not be created so nobody can sign in, still exits 0 because it can be
 browsed. The text form prints a Degraded line for each and the JSON form lists
-them under degraded, so check that list rather than the exit code alone.`),
+them under degraded, so check that list rather than the exit code alone.
+
+The run ends with a table of where the time went, one line per phase, and the
+JSON form lists the same phases under phases.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if live && e.Out.Format == FormatJSON {
@@ -466,6 +474,9 @@ them under degraded, so check that list rather than the exit code alone.`),
 				// that had just been diagnosed correctly.
 				if res != nil {
 					renderServices(e, res.Services)
+					// The time is most useful exactly here: a run that failed
+					// in one phase still says how long each earlier phase took.
+					renderPhases(e, res.Phases)
 				}
 				reportStanding(cmd.Context(), e, o)
 				return upErr
@@ -479,6 +490,7 @@ them under degraded, so check that list rather than the exit code alone.`),
 					Duration: res.Duration.Round(1e9).String(),
 					Services: servicesJSON(res.Services),
 					Degraded: degradedOrEmpty(res.Degraded),
+					Phases:   phasesOrEmpty(res.Phases),
 				})
 			}
 
@@ -497,6 +509,7 @@ them under degraded, so check that list rather than the exit code alone.`),
 						"does not allow is refused with a decision you can read. Ask about one with "+
 						"'af net explain'.", 2))
 			}
+			renderPhases(e, res.Phases)
 			e.Out.Printf("  Tear it down with %s\n", e.Out.S(StyleBold, "af down"))
 			return nil
 		},
@@ -923,6 +936,29 @@ func newStatusCommand(e *Env) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&branch, "branch", "", "Branch to report on, defaulting to the checked out one")
 	return cmd
+}
+
+// renderPhases prints the phase table under a bold label, each line indented
+// to sit with the rest of the af up output. Nothing is printed when no phase
+// ran, and Printf drops everything in JSON and quiet mode, so the caller does
+// not need to check either.
+func renderPhases(e *Env, phases []phasetime.Timing) {
+	if len(phases) == 0 {
+		return
+	}
+	e.Out.Println("")
+	e.Out.Printf("  %s\n", e.Out.S(StyleBold, "Where the time went"))
+	for _, line := range strings.Split(strings.TrimRight(phasetime.Table(phases), "\n"), "\n") {
+		e.Out.Printf("  %s\n", line)
+	}
+}
+
+// phasesOrEmpty keeps the JSON field an array, never null.
+func phasesOrEmpty(p []phasetime.Timing) []phasetime.Timing {
+	if p == nil {
+		return []phasetime.Timing{}
+	}
+	return p
 }
 
 // degradedOrEmpty keeps the JSON field an array, never null.

@@ -529,10 +529,6 @@ var knownKeys = []string{
 	"email", "phone", "role", "login", "mfa", "attributes", "sign_in_path", "session_storage",
 	"description", "persona", "start_path", "independent", "budget", "expect", "tags",
 	"steps", "usd", "duration", "sql",
-	// The polling keys of an invariant. Listed here so that a typo of either is
-	// refused with the suggestion every other key gets, rather than as an
-	// unknown key with no hint.
-	"wait", "timeout",
 	// The terminal surface: its own list of workflows, what is typed at the
 	// program, what it must never show, where it runs, and the screen it is
 	// given when it draws one. command and args are already above, under the

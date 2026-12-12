@@ -309,6 +309,7 @@ var typeIdentifiers = []struct {
 	{"ArtifactStored", "artifact.stored"},
 	{"InsightFinding", "insight.finding"},
 	{"LoadSample", "load.sample"}, {"LoadFinished", "load.finished"},
+	{"PhaseStarted", "phase.started"}, {"PhaseFinished", "phase.finished"},
 	{"WorkloadStarted", "workload.started"}, {"WorkloadFinished", "workload.finished"},
 	{"WorkloadCancelled", "workload.cancelled"},
 	{"Progress", "engine.progress"}, {"Warning", "engine.warning"},
