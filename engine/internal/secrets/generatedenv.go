@@ -255,7 +255,21 @@ func ensureDirIgnored(dir string) error {
 	case !os.IsNotExist(err):
 		return fmt.Errorf("reading %s: %w", path, err)
 	}
-	if err := os.WriteFile(path, []byte("# Antifailure local state. Never committed.\n*\n"), 0o600); err != nil { //nolint:gosec // af's own directory
+	// Written whole under a unique name and renamed into place, so a concurrent
+	// writer never reads a half written file and mistakes it for a bad one.
+	tmp, err := os.CreateTemp(dir, ".gitignore.tmp-*") // mode 0600
+	if err != nil {
+		return fmt.Errorf("the generated secrets cannot be written until %s exists: %w", path, err)
+	}
+	defer func() { _ = os.Remove(tmp.Name()) }()
+	if _, err := tmp.WriteString("# Antifailure local state. Never committed.\n*\n"); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("writing %s: %w", path, err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("writing %s: %w", path, err)
+	}
+	if err := os.Rename(tmp.Name(), path); err != nil {
 		return fmt.Errorf("the generated secrets cannot be written until %s exists: %w", path, err)
 	}
 	return nil
