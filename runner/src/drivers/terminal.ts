@@ -33,6 +33,7 @@ import { failureSentence, firstShown, judgeAll, meetsAll, notFound, observed } f
 import { classify, type Attempt, type Cause } from '../verdict.ts';
 import { nullSink, type LiveSink } from '../live.ts';
 import { openScreen, type Screen } from './screen.ts';
+import { childEnvironment } from './childenv.ts';
 import { encodeKeys, describeEntry } from './keys.ts';
 import type { WorkflowResult } from '../execute.ts';
 
@@ -290,7 +291,7 @@ function driveThroughAPipe(
     try {
       child = spawn(workflow.command, [...(workflow.args ?? [])], {
         ...(cwd ? { cwd } : {}),
-        env: { ...process.env, ...env },
+        env: childEnvironment(process.env, env),
         stdio: ['pipe', 'pipe', 'pipe'],
       });
     } catch (err) {
@@ -455,7 +456,7 @@ async function driveOnAScreen(
       // all. Without it a curses program either refuses to start or falls back
       // to a dumb mode and draws nothing, and the screen would be empty for a
       // reason that has nothing to do with the application.
-      env: { ...process.env, ...env, TERM: 'xterm-256color' } as Record<string, string>,
+      env: { ...childEnvironment(process.env, env), TERM: 'xterm-256color' },
     });
   } catch (err) {
     screen.dispose();

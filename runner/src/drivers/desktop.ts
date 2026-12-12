@@ -40,6 +40,7 @@ import { finalJudgement, stepsExhausted, type WorkflowResult } from '../execute.
 import { classify, type Attempt, type Cause } from '../verdict.ts';
 import { ModelPlanner } from '../model.ts';
 import { nullSink, type LiveSink } from '../live.ts';
+import { childEnvironment } from './childenv.ts';
 import { NotImplementedError, type SurfaceDriver } from './driver.ts';
 import { openElectron, ElectronError, type ElectronTarget } from './electron.ts';
 import { openMac, AxError, type MacTarget } from './macax.ts';
@@ -136,9 +137,13 @@ export async function drive(job: DesktopJob): Promise<WorkflowResult[]> {
  *  dropped. Saying nothing is better than appearing to pass it. */
 export function withEnvironmentAddress(app: DesktopApp, baseURL: string | undefined): DesktopApp {
   if (app.kind !== 'electron' || !baseURL) return app;
-  const inherited: Record<string, string> = {};
-  for (const [k, v] of Object.entries(process.env)) if (v !== undefined) inherited[k] = v;
-  return { ...app, env: { ...inherited, ...(app.env ?? {}), AF_BASE_URL: baseURL } };
+  // The runner's environment passes through the same allowlist a terminal
+  // program gets, with the window names added, so the application under test
+  // never inherits a credential the runner holds.
+  return {
+    ...app,
+    env: childEnvironment(process.env, { ...(app.env ?? {}), AF_BASE_URL: baseURL }, [], { gui: true }),
+  };
 }
 
 /** openFor launches the application a job named. */
