@@ -3717,6 +3717,21 @@ func (v *validator) chaos(m *schema.Manifest) {
 				"Raise max_fill_bytes above headroom_bytes. A cap at or below the headroom refuses every fill it is asked for.")
 		}
 
+		if f.Kind == schema.FaultNetworkDelay {
+			v.networkDelay(base, f)
+		} else {
+			if strings.TrimSpace(f.Delay) != "" {
+				v.add(base+".delay",
+					fmt.Sprintf("The fault states a delay and its kind is %s, which delays nothing.", f.Kind),
+					"Remove delay, or set kind to network_delay.")
+			}
+			if strings.TrimSpace(f.Jitter) != "" {
+				v.add(base+".jitter",
+					fmt.Sprintf("The fault states a jitter and its kind is %s, which delays nothing.", f.Kind),
+					"Remove jitter, or set kind to network_delay.")
+			}
+		}
+
 		v.faultDuration(base+".after", f.After)
 		v.faultDuration(base+".hold", f.Hold)
 	}
@@ -3730,6 +3745,59 @@ func (v *validator) chaos(m *schema.Manifest) {
 			"Chaos is enabled and no faults are declared.",
 			"Declare a fault, or set enabled to false. A chaos block that injects nothing reports a recovery nobody caused.")
 	}
+}
+
+// networkDelay refuses a network_delay that cannot be applied as written.
+//
+// The delay is required and bounded to between 1ms and 30s, the same bounds the
+// fault package enforces when it is handed one from somewhere other than a
+// manifest. The jitter is optional, and when it is given it may not be negative
+// and may not be greater than the delay: a jitter larger than the delay asks
+// for packets that arrive before they were sent, which is not a shape of network
+// anybody has, and netem would accept it and produce a fault nobody can describe.
+func (v *validator) networkDelay(base string, f *schema.Fault) {
+	const minDelay, maxDelay = time.Millisecond, 30 * time.Second
+	delay, delayOK := v.networkDuration(base+".delay", f.Delay)
+	if strings.TrimSpace(f.Delay) == "" {
+		v.add(base+".delay",
+			"A network_delay fault names no delay.",
+			"Give the latency to add, between 1ms and 30s, for example 300ms. A fault with no delay adds nothing and reports a recovery from it.")
+	} else if delayOK && (delay < minDelay || delay > maxDelay) {
+		v.add(base+".delay",
+			fmt.Sprintf("The delay of %s is outside the range the engine can apply, which is between 1ms and 30s.", f.Delay),
+			"Give a delay between 1ms and 30s. Below a millisecond netem cannot express it, and above thirty seconds the fault is a dead network, which network_partition says more plainly.")
+	}
+	if strings.TrimSpace(f.Jitter) == "" {
+		return
+	}
+	jitter, jitterOK := v.networkDuration(base+".jitter", f.Jitter)
+	if jitterOK && jitter < 0 {
+		v.add(base+".jitter",
+			fmt.Sprintf("The jitter %q is negative.", f.Jitter),
+			"Give a jitter of zero or more, or remove it.")
+	} else if jitterOK && delayOK && jitter > delay {
+		v.add(base+".jitter",
+			fmt.Sprintf("The jitter of %s is greater than the delay of %s, so packets would arrive before they were sent.", f.Jitter, f.Delay),
+			"Give a jitter no greater than the delay, or raise the delay.")
+	}
+}
+
+// networkDuration parses a duration for a network_delay field and refuses one
+// that is not a duration. It exists beside faultDuration rather than in place of
+// it, because faultDuration accepts a zero or negative value for after and hold
+// and the delay fields have their own bounds.
+func (v *validator) networkDuration(path, value string) (time.Duration, bool) {
+	if strings.TrimSpace(value) == "" {
+		return 0, false
+	}
+	d, err := time.ParseDuration(value)
+	if err != nil {
+		v.add(path,
+			fmt.Sprintf("%q is not a duration.", value),
+			"Write it as a number and a unit, for example 300ms.")
+		return 0, false
+	}
+	return d, true
 }
 
 // faultDuration refuses a duration the engine could not read.

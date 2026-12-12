@@ -721,6 +721,8 @@ const defaultTuning = `{
         }
       },
       "prune": [
+        "chaos.faults[].delay",
+        "chaos.faults[].jitter",
         "chaos.faults[].service",
         "chaos.faults[].headroom_bytes",
         "chaos.faults[].max_fill_bytes",
@@ -795,6 +797,8 @@ const defaultTuning = `{
         "datastores[].from": "primary"
       },
       "prune": [
+        "chaos.faults[].delay",
+        "chaos.faults[].jitter",
         "chaos.faults[].service",
         "chaos.faults[].process",
         "database.source_url_env",
@@ -816,10 +820,12 @@ const defaultTuning = `{
     },
     {
       "name": "topics",
-      "why": "the third side the other two cannot carry: a topics_only broker, whose topics key is refused on every other stance",
+      "why": "the third side the other two cannot carry: a topics_only broker, whose topics key is refused on every other stance. It also carries the network_delay fault, the one kind that takes a delay, pinned to durations the validator accepts",
       "overrides": {
         "database.provider": "docker",
-        "chaos.faults[].kind": "container_kill",
+        "chaos.faults[].kind": "network_delay",
+        "chaos.faults[].delay": "300ms",
+        "chaos.faults[].jitter": "50ms",
         "database.golden.schedule": "0 3 * * *",
         "database.golden.max_age": "720h",
         "database.volume.max_age": "720h",
@@ -934,6 +940,8 @@ const defaultTuning = `{
         }
       },
       "prune": [
+        "chaos.faults[].delay",
+        "chaos.faults[].jitter",
         "chaos.faults[].process",
         "chaos.faults[].headroom_bytes",
         "chaos.faults[].max_fill_bytes",
@@ -1650,7 +1658,13 @@ func TestSchemaConstraintReport(t *testing.T) {
 //
 // Then 927: load.during_agents adds one typed property, and its boolean type is
 // the constraint the pass counts for it.
-const wantConstraints = 927
+// Then 931. The network_delay fault adds delay and jitter, a type and a pattern
+// on each: four. Its kind is in the existing enum, which is counted already. The
+// delay and jitter are pruned from every base that pins another kind, because
+// the validator refuses a delay on those, and measured in the topics base, which
+// pins network_delay with durations the validator accepts, so a generated value
+// cannot land outside the range the engine can apply and refuse the base.
+const wantConstraints = 931
 
 // wantExceptions is how many constraints schemabounds.go deliberately does not
 // enforce. Every one is a published row that is wrong rather than a gap, and

@@ -599,7 +599,7 @@ var knownKeys = []string{
 	// here, and a typo of one of them deserves the same suggestion as a typo
 	// anywhere else.
 	"chaos", "faults", "crash_recovery", "after", "hold", "process",
-	"headroom_bytes", "max_fill_bytes", "writers", "commits_before_fault",
+	"headroom_bytes", "max_fill_bytes", "delay", "jitter", "writers", "commits_before_fault",
 	"synchronous_commit", "recovery_timeout", "chaos_failure", "chaos_unverified",
 }
 

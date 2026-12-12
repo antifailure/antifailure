@@ -517,6 +517,11 @@ func faultFrom(f schema.Fault) fault.Fault {
 	if f.Target == schema.FaultTargetService {
 		target = fault.Target{Role: fault.RoleService, Service: f.Service}
 	}
+	// The manifest validator has already refused a delay that does not parse
+	// or is out of range, so a zero here is only reachable from a fault that
+	// did not come from a manifest, and the fault package refuses that too.
+	delay, _ := time.ParseDuration(f.Delay)
+	jitter, _ := time.ParseDuration(f.Jitter)
 	return fault.Fault{
 		Name:          f.Name,
 		Kind:          fault.Kind(f.Kind),
@@ -525,6 +530,8 @@ func faultFrom(f schema.Fault) fault.Fault {
 		Path:          pathFor(f),
 		HeadroomBytes: f.HeadroomBytes,
 		MaxFillBytes:  f.MaxFillBytes,
+		Delay:         delay,
+		Jitter:        jitter,
 	}
 }
 

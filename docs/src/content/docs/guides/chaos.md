@@ -63,6 +63,7 @@ afterwards is a durability failure whatever caused it.
 | `network_partition` | Detaches the container from the environment's network. | Attaches it again, with the aliases it had. |
 | `read_only_data` | Removes write permission from the data directory. | Restores the mode it recorded. |
 | `disk_fill` | Fills the filesystem holding the data directory to a stated headroom. Needs `database.data_filesystem.size_bytes`, below. | Removes the file it wrote. |
+| `network_delay` | Adds `delay` (with an optional `jitter`) to every packet the target sends, through Linux netem, for as long as the fault is held. | Removes the delay, and reads back that none is left. |
 
 `process_kill` and `container_kill` are the two kinds that stop Postgres
 uncleanly, so they are the two the recovery proof expects a replay from. The
@@ -70,6 +71,69 @@ others are useful and they are honest about what they are: a `container_stop`
 shuts the database down cleanly and replays nothing, and a run that declared it
 as a crash reports that it could not establish a recovery rather than reporting
 a clean one.
+
+## Network delay
+
+`network_delay` makes a container slow to answer. It is declared with a
+`delay`, between `1ms` and `30s`, and an optional `jitter` no greater than the
+delay:
+
+```yaml
+chaos:
+  enabled: true
+  faults:
+    - name: slow-the-database
+      kind: network_delay
+      target: database
+      delay: 300ms
+      jitter: 50ms
+      hold: 5s
+```
+
+The delay applies to the packets the target **sends**, so for a database it
+delays the replies the database gives and not the queries sent to it. A client
+waiting on an answer sees the whole delay. The database's own view of what it
+received does not change, which is the point: it is a latency fault, the one a
+slow network produces, and it is not a bandwidth or packet loss fault.
+
+It is applied with Linux `tc netem`, from a short-lived helper container that
+joins the target's network namespace and holds `NET_ADMIN` and nothing else. It
+is not privileged, its root filesystem is read only, and it is removed as soon
+as it has run. The default container has no such capability and the database
+image has no `tc`, so nothing inside the target could do this. The helper
+applies the queue to every non-loopback interface the target has, then a second
+helper reads the queue back, and the fault counts as injected only when every
+interface shows netem with the delay that was asked for. A queue that is there
+but holds a different delay is refused, and so is a read back that names no
+interface. A refused fault clears whatever it applied before it returns.
+
+The helper image is `nicolaka/netshoot`, pinned by digest. The reasons are
+written out in the source: the egress sidecar is built from scratch so that it
+has no shell and no tools, and that property is the one it exists to keep. A
+bespoke helper would need building on every machine. The Docker daemon on the
+host pulls the image, not the environment, so the environment's egress policy
+does not apply to the pull. A machine without registry access pulls it once,
+ahead of time, with the command the refusal prints:
+
+```sh
+docker pull nicolaka/netshoot:v0.13@sha256:a20c2531bf35436ed3766cd6cfe89d352b050ccc4d7005ce6400adf97503da1b
+```
+
+Once pulled the image takes 816 MB on disk. The download is smaller, and it was not measured.
+
+Three honest limits apply to it, beyond the ones that apply to every fault:
+
+- **The daemon's kernel needs the `sch_netem` module.** Most Linux hosts have it.
+  Some Docker Desktop virtual machines can be built without it. Where it is missing, the apply
+  is refused with `AF-CHS-003` and a message that says the delay could **not**
+  be applied and that nothing was delayed. That is a refusal, never a pass, and
+  it never reports a recovery from a fault that did not land.
+- **It is local Docker only.** The Kubernetes runtime cannot inject any fault
+  kind today. A manifest that uses `network_delay` on that runtime is refused
+  before any fault is looked at, the same refusal every other kind gets: a
+  chaos run there reports `AF-CHS-007`.
+- **It delays egress from the target only.** A delay on the client's side of a
+  connection is a different fault and is not declared here.
 
 ## What it will not touch
 
@@ -312,9 +376,9 @@ with nothing to lose passes every durability assertion by having none to make.
 Faults run on the local runtime, against Docker containers. On Kubernetes the
 run reports `AF-CHS-007` rather than injecting anything.
 
-Network latency and packet loss are not implemented. Shaping traffic needs
-`tc` inside the target's network namespace, which the database and application
-images do not carry and which the environment cannot fetch, because everything
-it reaches goes through a default deny egress policy. A declared fault that
-silently did nothing would be worse than an absent one, so the kind does not
-exist. `network_partition` is the network fault that does work.
+Packet loss and bandwidth limits are not implemented. `network_delay` covers
+latency, through a helper that carries the `tc` the target's own image lacks;
+see [Network delay](#network-delay) for what it needs. A declared fault that
+silently did nothing would be worse than an absent one, so a kind exists only
+when it is implemented and read back. `network_partition` remains the fault
+that takes a container off the network entirely.

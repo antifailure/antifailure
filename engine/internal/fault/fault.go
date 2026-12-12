@@ -92,6 +92,21 @@ const (
 	// because on a shared filesystem the blast radius is every container on
 	// the machine and this package's whole claim is that it has none.
 	KindDiskFill Kind = "disk_fill"
+	// KindNetworkDelay adds latency to every packet the target sends, for as
+	// long as the fault is held, and the undo removes it.
+	//
+	// Mechanism: Linux netem, set by a short-lived helper container that joins
+	// the target's network namespace and holds only NET_ADMIN. The default
+	// container has no such capability and the database image has no tc, so
+	// nothing inside the target could do this; the helper can, and it is the
+	// only thing that ever runs in that namespace with the capability.
+	//
+	// The delay applies to the packets the target SENDS. For a database that
+	// means its answers are late and its queries are not: a client waiting on
+	// a reply sees the full delay, and the database's own view of what it
+	// received is unchanged. It is a latency fault, not a bandwidth or loss
+	// fault, and it is local Docker only, like every kind in this package.
+	KindNetworkDelay Kind = "network_delay"
 )
 
 // Kinds is every kind, in the order they are documented.
@@ -99,6 +114,7 @@ func Kinds() []Kind {
 	return []Kind{
 		KindProcessKill, KindContainerKill, KindContainerStop,
 		KindContainerPause, KindNetworkPartition, KindReadOnlyData, KindDiskFill,
+		KindNetworkDelay,
 	}
 }
 
@@ -219,6 +235,14 @@ type Fault struct {
 	// filesystem reports free. A cap that is never reached costs nothing; a
 	// missing cap costs the machine.
 	MaxFillBytes int64
+	// Delay is the latency KindNetworkDelay adds to every packet the target
+	// sends. It is required for that kind, bounded to between 1ms and 30s, and
+	// refused for every other kind.
+	Delay time.Duration
+	// Jitter is how far each packet's delay may vary either side of Delay. It
+	// is optional, may not be negative or greater than Delay, and is refused
+	// for every kind but KindNetworkDelay.
+	Jitter time.Duration
 }
 
 // Container is a resolved target: a container this environment owns, with the
@@ -254,6 +278,15 @@ type Docker interface {
 	ExecInspect(ctx context.Context, execID string, options client.ExecInspectOptions) (client.ExecInspectResult, error)
 	ContainerLogs(ctx context.Context, id string, options client.ContainerLogsOptions) (client.ContainerLogsResult, error)
 	VolumeInspect(ctx context.Context, volumeID string, options client.VolumeInspectOptions) (client.VolumeInspectResult, error)
+
+	// The rest exist for the network_delay helper and for nothing else. The
+	// helper is created, started, waited on, read and removed by this package,
+	// and the image it runs is inspected and, only when absent, pulled.
+	ContainerCreate(ctx context.Context, options client.ContainerCreateOptions) (client.ContainerCreateResult, error)
+	ContainerWait(ctx context.Context, id string, options client.ContainerWaitOptions) client.ContainerWaitResult
+	ContainerRemove(ctx context.Context, id string, options client.ContainerRemoveOptions) (client.ContainerRemoveResult, error)
+	ImageInspect(ctx context.Context, ref string, opts ...client.ImageInspectOption) (client.ImageInspectResult, error)
+	ImagePull(ctx context.Context, ref string, options client.ImagePullOptions) (client.ImagePullResponse, error)
 }
 
 // Errors the guard raises. They are sentinels so a caller can tell a refusal
@@ -530,6 +563,8 @@ func (i *Injector) InjectInto(ctx context.Context, id string, f Fault) (*Injecti
 		apply = i.readOnlyData
 	case KindDiskFill:
 		apply = i.diskFill
+	case KindNetworkDelay:
+		apply = i.networkDelay
 	default:
 		// Unreachable while Validate and Kind.Valid agree, and present so that
 		// adding a kind to the constant block without adding it here is a
@@ -588,6 +623,19 @@ func Validate(f Fault) error {
 	if f.Process != "" && f.Kind != KindProcessKill {
 		return aferrors.Coded(aferrors.AFCHS002, "kind", string(f.Kind),
 			"detail", "a process was named for a kind that kills no process")
+	}
+	if f.Kind == KindNetworkDelay {
+		if f.Delay < minNetworkDelay || f.Delay > maxNetworkDelay {
+			return aferrors.Coded(aferrors.AFCHS002, "kind", string(f.Kind),
+				"detail", fmt.Sprintf("it states a delay of %s, and a delay must be between %s and %s", f.Delay, minNetworkDelay, maxNetworkDelay))
+		}
+		if f.Jitter < 0 || f.Jitter > f.Delay {
+			return aferrors.Coded(aferrors.AFCHS002, "kind", string(f.Kind),
+				"detail", fmt.Sprintf("it states a jitter of %s, and a jitter may be zero or more and no greater than the delay of %s", f.Jitter, f.Delay))
+		}
+	} else if f.Delay != 0 || f.Jitter != 0 {
+		return aferrors.Coded(aferrors.AFCHS002, "kind", string(f.Kind),
+			"detail", "a delay or jitter was stated for a kind that delays nothing")
 	}
 	return nil
 }

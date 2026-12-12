@@ -126,6 +126,36 @@ func TestChaos_RefusesAFaultThatCouldNotBeRunAsWritten(t *testing.T) {
 			path:  "chaos.faults[0].max_fill_bytes",
 			says:  "refuses every fill it is asked for",
 		},
+		"a network delay that names no delay": {
+			block: "\nchaos:\n  enabled: true\n  faults:\n    - name: slow\n      kind: network_delay\n",
+			path:  "chaos.faults[0].delay",
+			says:  "names no delay",
+		},
+		"a network delay of 31 seconds": {
+			block: "\nchaos:\n  enabled: true\n  faults:\n    - name: slow\n      kind: network_delay\n      delay: 31s\n",
+			path:  "chaos.faults[0].delay",
+			says:  "outside the range the engine can apply",
+		},
+		"a network delay under a millisecond": {
+			block: "\nchaos:\n  enabled: true\n  faults:\n    - name: slow\n      kind: network_delay\n      delay: 0ms\n",
+			path:  "chaos.faults[0].delay",
+			says:  "outside the range the engine can apply",
+		},
+		"a jitter greater than the delay": {
+			block: "\nchaos:\n  enabled: true\n  faults:\n    - name: slow\n      kind: network_delay\n      delay: 100ms\n      jitter: 101ms\n",
+			path:  "chaos.faults[0].jitter",
+			says:  "greater than the delay",
+		},
+		"a delay on a network partition": {
+			block: "\nchaos:\n  enabled: true\n  faults:\n    - name: cut\n      kind: network_partition\n      delay: 300ms\n",
+			path:  "chaos.faults[0].delay",
+			says:  "which delays nothing",
+		},
+		"a jitter on a pause": {
+			block: "\nchaos:\n  enabled: true\n  faults:\n    - name: freeze\n      kind: container_pause\n      jitter: 50ms\n",
+			path:  "chaos.faults[0].jitter",
+			says:  "which delays nothing",
+		},
 		"two faults with one name": {
 			block: "\nchaos:\n  enabled: true\n  faults:\n    - name: crash\n      kind: container_kill\n    - name: crash\n      kind: container_stop\n",
 			path:  "chaos.faults[1].name",
@@ -193,8 +223,12 @@ chaos:
       kind: disk_fill
       headroom_bytes: 16777216
       max_fill_bytes: 268435456
+    - name: slow-the-database
+      kind: network_delay
+      delay: 300ms
+      jitter: 50ms
 `))
-	require.Len(t, m.Chaos.Faults, 7, "one fault per kind, so no kind is accepted only in theory")
+	require.Len(t, m.Chaos.Faults, 8, "one fault per kind, so no kind is accepted only in theory")
 	require.Equal(t, "off", m.Chaos.CrashRecovery.SynchronousCommit)
 	require.Equal(t, "5m", m.Chaos.CrashRecovery.RecoveryTimeout)
 }
@@ -206,4 +240,31 @@ func TestChaos_AnAbsentBlockChangesNothing(t *testing.T) {
 	// it did not write.
 	m := mustParse(t, minimal)
 	require.Nil(t, m.Chaos, "a manifest with no chaos block gained one")
+}
+
+func TestChaos_NetworkDelayKeepsItsDurationsAndNothingElseDoes(t *testing.T) {
+	t.Parallel()
+	// The durations are strings in the manifest, as after and hold are, and
+	// they arrive unchanged: the fault package reads them, not this package.
+	// A jitter the author did not write is not invented, and a delay on a kind
+	// that does not delay is refused rather than carried.
+	m := mustParse(t, chaosManifest(`
+chaos:
+  enabled: true
+  faults:
+    - name: slow-the-database
+      kind: network_delay
+      delay: 300ms
+    - name: slow-with-jitter
+      kind: network_delay
+      target: service
+      service: web
+      delay: 2s
+      jitter: 250ms
+`))
+	require.Equal(t, schema.FaultNetworkDelay, m.Chaos.Faults[0].Kind)
+	require.Equal(t, "300ms", m.Chaos.Faults[0].Delay)
+	require.Empty(t, m.Chaos.Faults[0].Jitter, "a jitter the author did not write was invented")
+	require.Equal(t, "2s", m.Chaos.Faults[1].Delay)
+	require.Equal(t, "250ms", m.Chaos.Faults[1].Jitter)
 }

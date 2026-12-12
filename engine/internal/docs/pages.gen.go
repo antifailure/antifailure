@@ -10221,6 +10221,7 @@ afterwards is a durability failure whatever caused it.
 | ` + "`" + `network_partition` + "`" + ` | Detaches the container from the environment's network. | Attaches it again, with the aliases it had. |
 | ` + "`" + `read_only_data` + "`" + ` | Removes write permission from the data directory. | Restores the mode it recorded. |
 | ` + "`" + `disk_fill` + "`" + ` | Fills the filesystem holding the data directory to a stated headroom. Needs ` + "`" + `database.data_filesystem.size_bytes` + "`" + `, below. | Removes the file it wrote. |
+| ` + "`" + `network_delay` + "`" + ` | Adds ` + "`" + `delay` + "`" + ` (with an optional ` + "`" + `jitter` + "`" + `) to every packet the target sends, through Linux netem, for as long as the fault is held. | Removes the delay, and reads back that none is left. |
 
 ` + "`" + `process_kill` + "`" + ` and ` + "`" + `container_kill` + "`" + ` are the two kinds that stop Postgres
 uncleanly, so they are the two the recovery proof expects a replay from. The
@@ -10228,6 +10229,69 @@ others are useful and they are honest about what they are: a ` + "`" + `containe
 shuts the database down cleanly and replays nothing, and a run that declared it
 as a crash reports that it could not establish a recovery rather than reporting
 a clean one.
+
+## Network delay
+
+` + "`" + `network_delay` + "`" + ` makes a container slow to answer. It is declared with a
+` + "`" + `delay` + "`" + `, between ` + "`" + `1ms` + "`" + ` and ` + "`" + `30s` + "`" + `, and an optional ` + "`" + `jitter` + "`" + ` no greater than the
+delay:
+
+` + "`" + "`" + "`" + `yaml
+chaos:
+  enabled: true
+  faults:
+    - name: slow-the-database
+      kind: network_delay
+      target: database
+      delay: 300ms
+      jitter: 50ms
+      hold: 5s
+` + "`" + "`" + "`" + `
+
+The delay applies to the packets the target **sends**, so for a database it
+delays the replies the database gives and not the queries sent to it. A client
+waiting on an answer sees the whole delay. The database's own view of what it
+received does not change, which is the point: it is a latency fault, the one a
+slow network produces, and it is not a bandwidth or packet loss fault.
+
+It is applied with Linux ` + "`" + `tc netem` + "`" + `, from a short-lived helper container that
+joins the target's network namespace and holds ` + "`" + `NET_ADMIN` + "`" + ` and nothing else. It
+is not privileged, its root filesystem is read only, and it is removed as soon
+as it has run. The default container has no such capability and the database
+image has no ` + "`" + `tc` + "`" + `, so nothing inside the target could do this. The helper
+applies the queue to every non-loopback interface the target has, then a second
+helper reads the queue back, and the fault counts as injected only when every
+interface shows netem with the delay that was asked for. A queue that is there
+but holds a different delay is refused, and so is a read back that names no
+interface. A refused fault clears whatever it applied before it returns.
+
+The helper image is ` + "`" + `nicolaka/netshoot` + "`" + `, pinned by digest. The reasons are
+written out in the source: the egress sidecar is built from scratch so that it
+has no shell and no tools, and that property is the one it exists to keep. A
+bespoke helper would need building on every machine. The Docker daemon on the
+host pulls the image, not the environment, so the environment's egress policy
+does not apply to the pull. A machine without registry access pulls it once,
+ahead of time, with the command the refusal prints:
+
+` + "`" + "`" + "`" + `sh
+docker pull nicolaka/netshoot:v0.13@sha256:a20c2531bf35436ed3766cd6cfe89d352b050ccc4d7005ce6400adf97503da1b
+` + "`" + "`" + "`" + `
+
+Once pulled the image takes 816 MB on disk. The download is smaller, and it was not measured.
+
+Three honest limits apply to it, beyond the ones that apply to every fault:
+
+- **The daemon's kernel needs the ` + "`" + `sch_netem` + "`" + ` module.** Most Linux hosts have it.
+  Some Docker Desktop virtual machines can be built without it. Where it is missing, the apply
+  is refused with ` + "`" + `AF-CHS-003` + "`" + ` and a message that says the delay could **not**
+  be applied and that nothing was delayed. That is a refusal, never a pass, and
+  it never reports a recovery from a fault that did not land.
+- **It is local Docker only.** The Kubernetes runtime cannot inject any fault
+  kind today. A manifest that uses ` + "`" + `network_delay` + "`" + ` on that runtime is refused
+  before any fault is looked at, the same refusal every other kind gets: a
+  chaos run there reports ` + "`" + `AF-CHS-007` + "`" + `.
+- **It delays egress from the target only.** A delay on the client's side of a
+  connection is a different fault and is not declared here.
 
 ## What it will not touch
 
@@ -10470,12 +10534,12 @@ with nothing to lose passes every durability assertion by having none to make.
 Faults run on the local runtime, against Docker containers. On Kubernetes the
 run reports ` + "`" + `AF-CHS-007` + "`" + ` rather than injecting anything.
 
-Network latency and packet loss are not implemented. Shaping traffic needs
-` + "`" + `tc` + "`" + ` inside the target's network namespace, which the database and application
-images do not carry and which the environment cannot fetch, because everything
-it reaches goes through a default deny egress policy. A declared fault that
-silently did nothing would be worse than an absent one, so the kind does not
-exist. ` + "`" + `network_partition` + "`" + ` is the network fault that does work.
+Packet loss and bandwidth limits are not implemented. ` + "`" + `network_delay` + "`" + ` covers
+latency, through a helper that carries the ` + "`" + `tc` + "`" + ` the target's own image lacks;
+see [Network delay](#network-delay) for what it needs. A declared fault that
+silently did nothing would be worse than an absent one, so a kind exists only
+when it is implemented and read back. ` + "`" + `network_partition` + "`" + ` remains the fault
+that takes a container off the network entirely.
 `,
 	"guides/dashboard.md": `---
 title: Watching a run
@@ -29109,9 +29173,11 @@ One failure injected into one container. The name is what a report calls it, the
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
 | ` + "`" + `after` + "`" + ` | string | no | How long the run waits before this fault is injected. Around a database fault with the durability proof on, the writers commit through this wait, and it is a floor rather than the whole wait: the engine also waits for real acknowledged commits, because a fault injected into a database that has committed nothing yet has nothing to lose and passes every durability check by having none to make. Before any other fault it is a plain wait. Defaults to ` + "`" + `5s` + "`" + `. Matches ` + "`" + `^[0-9]+(ms\|s\|m)$` + "`" + `. |
+| ` + "`" + `delay` + "`" + ` | string | no | The latency network_delay adds to every packet the target sends, between 1ms and 30s, required for that kind and refused for every other. The delay applies to the target's egress, so for a database it slows the answers the database gives and not the queries sent to it. It is applied with tc netem inside the target's network namespace by a helper container, on the local Docker runtime only, and it needs the daemon's kernel to provide sch_netem. Matches ` + "`" + `^[0-9]+(ms\|s\|m)$` + "`" + `. |
 | ` + "`" + `headroom_bytes` + "`" + ` | integer | no | How little room disk_fill leaves free. A filesystem filled to exactly zero leaves no space to write the file that empties it, so this is required and bounded rather than defaulted to nothing. Defaults to ` + "`" + `1.6777216e+07` + "`" + `. Minimum 1.048576e+06, maximum 1.073741824e+09. |
 | ` + "`" + `hold` + "`" + ` | string | no | How long the fault stays in place before it is undone. A fault with no undo, such as a killed process, ignores this and the value says how long the run waits before reading the result. Defaults to ` + "`" + `3s` + "`" + `. Matches ` + "`" + `^[0-9]+(ms\|s\|m)$` + "`" + `. |
-| ` + "`" + `kind` + "`" + ` | ` + "`" + `process_kill` + "`" + `, ` + "`" + `container_kill` + "`" + `, ` + "`" + `container_stop` + "`" + `, ` + "`" + `container_pause` + "`" + `, ` + "`" + `network_partition` + "`" + `, ` + "`" + `read_only_data` + "`" + `, ` + "`" + `disk_fill` + "`" + ` | **yes** | What is done. process_kill sends SIGKILL to one process inside the container and leaves the container running, which is the real database crash: the postmaster discards shared memory and replays its write ahead log. container_kill sends SIGKILL to the container's main process, so the container stops and is started again, which is the node that went away. container_stop sends SIGTERM and then SIGKILL, which is a clean shutdown and deliberately does NO recovery, so it is the contrast that shows a recovery check is looking. container_pause freezes every process with the cgroup freezer, killing nothing and closing no connection, which is the stall. network_partition detaches the container from the environment's network and attaches it again with the same aliases. read_only_data removes write permission from the data directory, so a write meets a real errno. disk_fill fills the filesystem holding the data directory, and is refused unless that filesystem is a mount of its own. |
+| ` + "`" + `jitter` + "`" + ` | string | no | How far each packet's delay varies either side of delay, for network_delay only. It may not be greater than delay. Zero, or absent, gives every packet the same delay. Matches ` + "`" + `^[0-9]+(ms\|s\|m)$` + "`" + `. |
+| ` + "`" + `kind` + "`" + ` | ` + "`" + `process_kill` + "`" + `, ` + "`" + `container_kill` + "`" + `, ` + "`" + `container_stop` + "`" + `, ` + "`" + `container_pause` + "`" + `, ` + "`" + `network_partition` + "`" + `, ` + "`" + `read_only_data` + "`" + `, ` + "`" + `disk_fill` + "`" + `, ` + "`" + `network_delay` + "`" + ` | **yes** | What is done. process_kill sends SIGKILL to one process inside the container and leaves the container running, which is the real database crash: the postmaster discards shared memory and replays its write ahead log. container_kill sends SIGKILL to the container's main process, so the container stops and is started again, which is the node that went away. container_stop sends SIGTERM and then SIGKILL, which is a clean shutdown and deliberately does NO recovery, so it is the contrast that shows a recovery check is looking. container_pause freezes every process with the cgroup freezer, killing nothing and closing no connection, which is the stall. network_partition detaches the container from the environment's network and attaches it again with the same aliases. read_only_data removes write permission from the data directory, so a write meets a real errno. disk_fill fills the filesystem holding the data directory, and is refused unless that filesystem is a mount of its own. network_delay adds latency to every packet the target sends, for the duration of the hold, and is undone when the hold ends: it delays the target's responses, not the requests sent to it, and it is not a bandwidth or packet loss fault. |
 | ` + "`" + `max_fill_bytes` + "`" + ` | integer | no | The most disk_fill will write, whatever the filesystem reports free. A cap that is never reached costs nothing, and a missing cap is bounded only by the machine. Defaults to ` + "`" + `1.073741824e+09` + "`" + `. Minimum 1.048576e+06, maximum 1.073741824e+10. |
 | ` + "`" + `name` + "`" + ` | string | **yes** | What a report calls this fault. Lower case, so the name reads the same in a table, a log line and a finding. Min length 1, max length 100, matches ` + "`" + `^[a-z0-9][a-z0-9-]*$` + "`" + `. |
 | ` + "`" + `process` + "`" + ` | string | no | The substring of a command line process_kill matches, required for that kind and refused for every other. A pattern that matches nothing is refused rather than reported as a fault that was survived. For a crash of the database itself, 'postgres: checkpointer' is a process the postmaster always supervises. Max length 200. |

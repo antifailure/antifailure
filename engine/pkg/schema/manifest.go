@@ -2028,6 +2028,7 @@ const (
 	FaultNetworkPartition FaultKind = "network_partition"
 	FaultReadOnlyData     FaultKind = "read_only_data"
 	FaultDiskFill         FaultKind = "disk_fill"
+	FaultNetworkDelay     FaultKind = "network_delay"
 )
 
 // FaultTarget is which container in the environment a fault is aimed at.
@@ -2071,6 +2072,11 @@ type Fault struct {
 	// MaxFillBytes is the most it will write whatever the filesystem says.
 	HeadroomBytes int64 `json:"headroom_bytes,omitempty" yaml:"headroom_bytes,omitempty"`
 	MaxFillBytes  int64 `json:"max_fill_bytes,omitempty" yaml:"max_fill_bytes,omitempty"`
+	// Delay is the latency network_delay adds to every packet the target
+	// sends, and Jitter is how far each packet's delay may vary either side
+	// of it. Go duration strings, like After and Hold.
+	Delay  string `json:"delay,omitempty" yaml:"delay,omitempty"`
+	Jitter string `json:"jitter,omitempty" yaml:"jitter,omitempty"`
 }
 
 // CrashRecovery is the durability proof run around a fault.

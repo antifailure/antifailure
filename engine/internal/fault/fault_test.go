@@ -3,6 +3,7 @@ package fault_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
@@ -72,6 +73,7 @@ func TestValidate_AcceptsEveryKindWrittenCorrectly(t *testing.T) {
 		fault.KindNetworkPartition: {Name: "e", Kind: fault.KindNetworkPartition, Target: fault.Target{Role: fault.RoleService, Service: "api"}},
 		fault.KindReadOnlyData:     {Name: "f", Kind: fault.KindReadOnlyData, Target: db, Path: "/data"},
 		fault.KindDiskFill:         {Name: "g", Kind: fault.KindDiskFill, Target: db, Path: "/data", HeadroomBytes: 1 << 20, MaxFillBytes: 1 << 30},
+		fault.KindNetworkDelay:     {Name: "h", Kind: fault.KindNetworkDelay, Target: db, Delay: 300 * time.Millisecond, Jitter: 50 * time.Millisecond},
 	}
 	for _, k := range fault.Kinds() {
 		f, ok := good[k]
@@ -94,6 +96,7 @@ func TestExpectsCrash_IsTrueOnlyForTheKindsThatStopThePostmasterUncleanly(t *tes
 		fault.KindNetworkPartition: false,
 		fault.KindReadOnlyData:     false,
 		fault.KindDiskFill:         false,
+		fault.KindNetworkDelay:     false,
 	}
 	for _, k := range fault.Kinds() {
 		expected, ok := want[k]

@@ -211,6 +211,13 @@ const (
 	// and the database's data directory stops existing the moment it stops, so
 	// it is a safety control in the same sense the sidecar is.
 	KindStorage = "storage"
+	// KindNetem is the short-lived helper a network_delay fault runs inside
+	// the target's network namespace to set and read back a traffic shaping
+	// queue. It is labelled like everything else this engine creates, so the
+	// environment's own teardown finds it if a run dies between its create and
+	// its remove, and it is never a target: a fault resolves targets by the
+	// database and service kinds only.
+	KindNetem = "netem"
 )
 
 // Managed returns the label set every resource carries.

@@ -161,6 +161,18 @@ func TestChaosCannotRun_NamesTheReasonAndOnlyWhenThereIsOne(t *testing.T) {
 	require.Contains(t, chaosCannotRun(remote), "local container runtime")
 	require.Contains(t, chaosCannotRun(remote), "kubernetes",
 		"the refusal has to name the runtime that was asked for")
+
+	// A network_delay on the kubernetes runtime is refused the same way. The
+	// runtime check runs before any fault is looked at, so no kind escapes it,
+	// and this is the path a delay would take to a Kubernetes cluster.
+	delay := chaosProject().Manifest
+	delay.Runtime = &schema.Runtime{Provider: schema.RuntimeKubernetes}
+	delay.Chaos.Faults = []schema.Fault{{
+		Name: "slow-the-database", Kind: schema.FaultNetworkDelay,
+		Target: schema.FaultTargetDatabase, Delay: "300ms",
+	}}
+	require.Contains(t, chaosCannotRun(delay), "local container runtime",
+		"a network delay reached a Kubernetes runtime without the refusal every other kind gets")
 }
 
 func TestInjectFaults_AProjectThatCannotBeBrokenIsNotAPass(t *testing.T) {

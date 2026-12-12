@@ -252,6 +252,30 @@ func TestFaultFrom_CarriesTheManifestFaultIntoTheOneTheInjectorRuns(t *testing.T
 	require.NoError(t, fault.Validate(ro))
 }
 
+func TestFaultFrom_NetworkDelayCarriesItsDurationsAndNoPath(t *testing.T) {
+	// A delay the manifest states has to reach the injector as a duration, or
+	// the fault runs with no latency at all and reports a recovery from it. A
+	// network fault has no directory, so none is carried.
+	got := env.FaultFromForTest(schema.Fault{
+		Name: "slow-the-database", Kind: schema.FaultNetworkDelay,
+		Target: schema.FaultTargetDatabase, Delay: "300ms", Jitter: "50ms",
+	})
+	require.Equal(t, fault.KindNetworkDelay, got.Kind)
+	require.Equal(t, 300*time.Millisecond, got.Delay)
+	require.Equal(t, 50*time.Millisecond, got.Jitter)
+	require.Empty(t, got.Path)
+	require.NoError(t, fault.Validate(got), "the translated fault is not one the injector would run")
+
+	// And a kind that does not delay gets none carried over, so a stray value
+	// can never reach a kind that would refuse it.
+	part := env.FaultFromForTest(schema.Fault{
+		Name: "cut-the-network", Kind: schema.FaultNetworkPartition,
+		Target: schema.FaultTargetService, Service: "api",
+	})
+	require.Zero(t, part.Delay)
+	require.Zero(t, part.Jitter)
+}
+
 func TestWantsCrashProof_RunsOnlyAroundAFaultAimedAtTheDatabase(t *testing.T) {
 	on, off := true, false
 	db := schema.Fault{Target: schema.FaultTargetDatabase}

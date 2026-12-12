@@ -2796,9 +2796,10 @@
             "container_pause",
             "network_partition",
             "read_only_data",
-            "disk_fill"
+            "disk_fill",
+            "network_delay"
           ],
-          "description": "What is done. process_kill sends SIGKILL to one process inside the container and leaves the container running, which is the real database crash: the postmaster discards shared memory and replays its write ahead log. container_kill sends SIGKILL to the container's main process, so the container stops and is started again, which is the node that went away. container_stop sends SIGTERM and then SIGKILL, which is a clean shutdown and deliberately does NO recovery, so it is the contrast that shows a recovery check is looking. container_pause freezes every process with the cgroup freezer, killing nothing and closing no connection, which is the stall. network_partition detaches the container from the environment's network and attaches it again with the same aliases. read_only_data removes write permission from the data directory, so a write meets a real errno. disk_fill fills the filesystem holding the data directory, and is refused unless that filesystem is a mount of its own."
+          "description": "What is done. process_kill sends SIGKILL to one process inside the container and leaves the container running, which is the real database crash: the postmaster discards shared memory and replays its write ahead log. container_kill sends SIGKILL to the container's main process, so the container stops and is started again, which is the node that went away. container_stop sends SIGTERM and then SIGKILL, which is a clean shutdown and deliberately does NO recovery, so it is the contrast that shows a recovery check is looking. container_pause freezes every process with the cgroup freezer, killing nothing and closing no connection, which is the stall. network_partition detaches the container from the environment's network and attaches it again with the same aliases. read_only_data removes write permission from the data directory, so a write meets a real errno. disk_fill fills the filesystem holding the data directory, and is refused unless that filesystem is a mount of its own. network_delay adds latency to every packet the target sends, for the duration of the hold, and is undone when the hold ends: it delays the target's responses, not the requests sent to it, and it is not a bandwidth or packet loss fault."
         },
         "target": {
           "type": "string",
@@ -2844,6 +2845,16 @@
           "maximum": 10737418240,
           "default": 1073741824,
           "description": "The most disk_fill will write, whatever the filesystem reports free. A cap that is never reached costs nothing, and a missing cap is bounded only by the machine."
+        },
+        "delay": {
+          "type": "string",
+          "pattern": "^[0-9]+(ms|s|m)$",
+          "description": "The latency network_delay adds to every packet the target sends, between 1ms and 30s, required for that kind and refused for every other. The delay applies to the target's egress, so for a database it slows the answers the database gives and not the queries sent to it. It is applied with tc netem inside the target's network namespace by a helper container, on the local Docker runtime only, and it needs the daemon's kernel to provide sch_netem."
+        },
+        "jitter": {
+          "type": "string",
+          "pattern": "^[0-9]+(ms|s|m)$",
+          "description": "How far each packet's delay varies either side of delay, for network_delay only. It may not be greater than delay. Zero, or absent, gives every packet the same delay."
         }
       }
     },
