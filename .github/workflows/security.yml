@@ -7,8 +7,10 @@ name: Security
 # reported as a safe one, which is exactly backwards: the longer nothing is
 # pushed, the staler the last answer.
 on:
-  push:
-    branches: [main]
+  # Not on push: the thing that changes is the advisory database, not the
+  # commit, so the daily run is the control and a push to main adds only a
+  # runner slot. A pull request still gets the scan, which gatecheck requires
+  # of every tool exempt from the fast gate.
   pull_request:
   schedule:
     # 07:00 UTC daily. The Go vulnerability database publishes on weekdays, so a

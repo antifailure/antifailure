@@ -1418,8 +1418,8 @@ check-origins:
 # render in a list exactly as a pass does, and on 2026-09-08 two commits landed
 # on main with cancelled runs that had started no jobs at all.
 #
-# It runs unattended in .github/workflows/ci-watch.yml, on every completed CI
-# run on main and daily. Look further back with -window.
+# It runs unattended in .github/workflows/ci-watch.yml, daily. Look further
+# back with -window.
 mainverdict:
     go run ./tools/mainverdict -repo antifailure/antifailure -branch main
 

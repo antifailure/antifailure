@@ -33,12 +33,6 @@
 name: ci-watch
 
 on:
-  # The immediate half. A completed CI run on main triggers this with its
-  # conclusion already recorded, so a cancelled run is reported within a minute
-  # rather than at tomorrow's check.
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
   # The dead man's switch, for the states no CI completion announces: a run that
   # never started at all, and a commit whose run is still queued hours later.
   schedule:
@@ -61,12 +55,6 @@ permissions:
 jobs:
   verdicts:
     name: every commit on main was judged
-    # A CI run on a pull request also completes, and this asks nothing about
-    # pull requests. Without this the watchdog runs on every branch's CI and
-    # says the same thing about main every time.
-    if: >-
-      github.event_name != 'workflow_run' ||
-      github.event.workflow_run.head_branch == 'main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

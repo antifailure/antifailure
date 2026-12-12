@@ -827,8 +827,7 @@ func uncalledByGate(recipes []recipe, reachable map[string]bool) []string {
 		// tree. It asks the GitHub API what CI concluded on each of main's
 		// last commits, so the same commit is clean this hour and not clean
 		// the next time somebody cancels a run, and it needs both the network
-		// and a token. It runs in ci-watch.yml on every completed CI run on
-		// main and daily, which is where a watchdog over a branch's history
+		// and a token. It runs in ci-watch.yml daily on main, which is where a watchdog over a branch's history
 		// belongs. It gets no exemptFromGate entry because ci-watch.yml does
 		// not run on pull requests, so it is not a gate this comparison sees
 		// on the CI side at all, and an exemption naming it would be reported
