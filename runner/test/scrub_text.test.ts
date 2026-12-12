@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { scrubReported } from '../src/observe.ts';
+import { reduceURL, scrubReported } from '../src/observe.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const golden = JSON.parse(
@@ -88,4 +88,10 @@ test('a secret that ends in punctuation is removed from prose that leaves the pu
   assert.equal(scrubReported('the key was secret-key and nothing else', ['secret-key.']), 'the key was [redacted] and nothing else');
   // Too short once its punctuation is stripped: left alone.
   assert.equal(scrubReported('the key was ab and so on', ['ab.']), 'the key was ab and so on');
+});
+
+test('a secret with a slash whose other characters are percent encoded is removed from an address, not left in pieces', () => {
+  const secrets = ['ab/cdEF12?gh'];
+  assert.equal(reduceURL('/x/ab/cdEF12%3Fgh', secrets), '[redacted]');
+  assert.equal(scrubReported('see https://x.test/x/ab/cdEF12%3Fgh now', secrets), 'see [redacted] now');
 });

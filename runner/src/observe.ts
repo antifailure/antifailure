@@ -207,7 +207,11 @@ export function reduceURL(raw: string, secrets: readonly string[]): string {
     names.push(`${rendered}=`);
   }
   const query = names.length > 0 ? `?${names.join('&')}` : '';
-  return `${path}${query}`;
+  // Fail closed. A secret that holds a slash and has its other characters
+  // percent encoded is split across segments, so no single segment holds it; the
+  // whole reduced address is checked once more.
+  const reduced = `${path}${query}`;
+  return containsSecret(reduced, secrets) ? SECRET_MARK : reduced;
 }
 
 /** identityValues are the string values an identity holds, which are the
