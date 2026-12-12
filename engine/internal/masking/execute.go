@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -164,6 +165,21 @@ type Result struct {
 	CopiedUnchanged []string
 }
 
+// stageNamePattern is what a schema or table name must look like before it
+// may appear in a phase name. A quoted identifier can hold a space, a newline
+// or a sentence, and a phase name reaches the terminal, the event stream and
+// the lifecycle tools, so only a plain identifier is written there.
+var stageNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_$]{0,62}$`)
+
+// stageTable names a table for a timing stage: "schema.name" when both parts
+// are plain identifiers, and the fixed word "other" otherwise.
+func stageTable(t Table) string {
+	if !stageNamePattern.MatchString(t.Schema) || !stageNamePattern.MatchString(t.Name) {
+		return "other"
+	}
+	return t.Schema + "." + t.Name
+}
+
 // deferredGroupStage names the timing stage of a deferred group by its first
 // table, with the number of further tables in the group after a plus sign.
 // Identifiers only: no row value reaches a phase name.
@@ -171,7 +187,7 @@ func deferredGroupStage(g deferredGroup) string {
 	if len(g.tables) == 0 {
 		return "mask/deferred"
 	}
-	name := "mask/" + g.tables[0].Table.String()
+	name := "mask/" + stageTable(g.tables[0].Table)
 	if n := len(g.tables) - 1; n > 0 {
 		name += "+" + strconv.Itoa(n)
 	}
@@ -254,7 +270,7 @@ func (e *Executor) maskGroup(ctx context.Context, conn *pgx.Conn, g deferredGrou
 func (e *Executor) maskTable(ctx context.Context, conn *pgx.Conn, tp TablePlan) (int64, bool, error) {
 	var rows int64
 	var resumed bool
-	err := phasetime.StageDetail(ctx, "mask/"+tp.Table.String(), func() (string, error) {
+	err := phasetime.StageDetail(ctx, "mask/"+stageTable(tp.Table), func() (string, error) {
 		var err error
 		rows, resumed, err = e.applyTable(ctx, conn, tp)
 		return rowsDetail(rows), err

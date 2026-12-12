@@ -84,6 +84,65 @@ func TestApplyRecordsOneMaskStagePerTableAndNoRowValue(t *testing.T) {
 	require.Equal(t, "2 rows", rowsFor["golden/mask/"+planTableName(t, plan, "stage_notes")])
 }
 
+// hostileStageTable is a quoted table name with a space and a newline in it.
+// It is a legal Postgres identifier, and it must never reach a phase name.
+const hostileStageTable = "stage hostile\nnotes"
+
+// hostileStageSchema creates the hostile table with two rows whose values are
+// marked, so a leak into a stage name or detail is easy to see.
+func hostileStageSchema() string {
+	return "CREATE TABLE \"" + hostileStageTable + "\" (\n" +
+		"  id   integer PRIMARY KEY,\n" +
+		"  body text NOT NULL\n" +
+		");\n" +
+		"INSERT INTO \"" + hostileStageTable + "\" (id, body) VALUES\n" +
+		"  (1, 'the hostile secret one'),\n" +
+		"  (2, 'the hostile secret two');\n"
+}
+
+// TestApplyNamesAHostileTableWithoutItsName runs a masking plan over a table
+// whose name has a space and a newline in it. Every recorded stage must be
+// named other, with a row count and nothing else, and no part of the table
+// name or its values may appear in a stage name or detail.
+func TestApplyNamesAHostileTableWithoutItsName(t *testing.T) {
+	conn, done := openLiveDatabase(t, hostileStageSchema())
+	defer done()
+	ctx := context.Background()
+
+	tables, err := masking.ReadCatalog(ctx, conn)
+	require.NoError(t, err)
+
+	rules, err := masking.NewRuleSet([]masking.Rule{
+		{Table: hostileStageTable, Column: "body", Transform: "hash_hex", Why: "free text"},
+	})
+	require.NoError(t, err)
+
+	plan := masking.BuildPlan(tables, rules.Assign(tables), "test")
+	require.True(t, plan.Runnable(), "plan should be runnable: %v", masking.DescribeProblems(plan.Problems))
+
+	key, err := masking.NewKeyFromBytes([]byte("a-test-master-key-for-masking-000"))
+	require.NoError(t, err)
+	exec, err := masking.NewExecutor(masking.ExecutorOptions{Key: key, Clock: clock.New()})
+	require.NoError(t, err)
+
+	rec := phasetime.New(clock.New(), nil)
+	res, err := exec.Apply(phasetime.WithStages(ctx, rec, "golden"), conn, plan)
+	require.NoError(t, err)
+	require.Equal(t, int64(2), res.Rows)
+
+	ts := rec.Timings()
+	require.NotEmpty(t, ts)
+	for _, tm := range ts {
+		require.False(t, tm.Failed, "%s failed", tm.Phase)
+		require.Equal(t, "golden/mask/other", tm.Phase)
+		require.Regexp(t, `^\d+ rows$`, tm.Detail)
+		for _, part := range []string{"hostile", "notes", "\n", "secret"} {
+			require.False(t, strings.Contains(tm.Phase, part), "table name in stage name %q", tm.Phase)
+			require.False(t, strings.Contains(tm.Detail, part), "table name or value in stage detail %q", tm.Detail)
+		}
+	}
+}
+
 // planTableName returns the identifier the plan uses for a table, so the test
 // reads the name the executor really records rather than guessing its format.
 func planTableName(t *testing.T, plan masking.Plan, name string) string {

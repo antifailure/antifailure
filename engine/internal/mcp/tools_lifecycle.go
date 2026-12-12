@@ -622,21 +622,68 @@ func describeEnvironment(res *env.Result, fromUp bool) *environmentDoc {
 // summary into the whole table, which the detail already carries.
 const phaseSummaryCount = 3
 
+// maxSubPhasesReported caps how many sub phases a caller is given. A sub phase
+// is one stage inside a parent, such as one line per masked table, so a large
+// database can produce hundreds; the top level phases are always all kept.
+const maxSubPhasesReported = 64
+
 // boundedPhases copies phase timings for a caller. The copy keeps the caller's
-// slice from being shared with the result it came from, and each detail is
-// bounded and neutralised because the runner wrote it, not this engine. Phase
-// names are engine constants and pass through as they are. Empty input gives
+// slice from being shared with the result it came from. Each detail is bounded
+// and neutralised, and each phase name is checked segment by segment, because
+// the names of sub phases can carry a name from a source database (a table)
+// and the engine cannot assume the runner kept them plain. Empty input gives
 // nil so the omitempty field is left out rather than written as an empty list.
 func boundedPhases(ts []phasetime.Timing) []phasetime.Timing {
 	if len(ts) == 0 {
 		return nil
 	}
-	out := make([]phasetime.Timing, len(ts))
-	for i, t := range ts {
+	out := make([]phasetime.Timing, 0, len(ts))
+	subs := 0
+	for _, t := range ts {
+		if phasetime.IsSubPhase(t.Phase) {
+			if subs >= maxSubPhasesReported {
+				continue
+			}
+			subs++
+		}
+		t.Phase = boundedPhaseName(t.Phase)
 		t.Detail = neutralize(t.Detail, 100)
-		out[i] = t
+		out = append(out, t)
 	}
 	return out
+}
+
+// boundedPhaseName checks a phase name one segment at a time. The first
+// segment is the parent phase and must be a plain identifier. Every later
+// segment is a stage inside it, which may end in a "+N" count; that suffix is
+// set aside, the rest is checked as an identifier, and the suffix goes back on.
+// A segment that is not a plain identifier is replaced by the withheld marker,
+// so the caller still sees where the stage sat and that something was hidden.
+func boundedPhaseName(name string) string {
+	parts := strings.Split(name, "/")
+	for i, part := range parts {
+		if i == 0 {
+			parts[i], _ = safeIdentifier(part)
+			continue
+		}
+		suffix := ""
+		if j := strings.LastIndex(part, "+"); j >= 0 && j+1 < len(part) && isAllDigits(part[j+1:]) {
+			part, suffix = part[:j], part[j:]
+		}
+		safe, _ := safeIdentifier(part)
+		parts[i] = safe + suffix
+	}
+	return strings.Join(parts, "/")
+}
+
+// isAllDigits reports whether s is one or more ASCII digits.
+func isAllDigits(s string) bool {
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return s != ""
 }
 
 // slowestPhases names the top level phases that took longest, slowest first.
