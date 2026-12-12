@@ -7,10 +7,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -28,11 +30,10 @@ import (
 // serveSupabaseStorage and serveInspected, so nothing here depends on a live
 // Supabase or a network.
 
-// sbStore returns a fresh store whose log is captured.
-func sbStore(t *testing.T) (*supaStorage, *bytes.Buffer) {
+// sbStore returns a fresh store.
+func sbStore(t *testing.T) *supaStorage {
 	t.Helper()
-	logs := &bytes.Buffer{}
-	return newSupaStorage(logs), logs
+	return newSupaStorage()
 }
 
 // sbCall sends one request at the storage prefix and returns the response.
@@ -111,7 +112,7 @@ func fakeJWT(role string) string {
 // Buckets
 func TestSupabaseStorage_BucketsAreCreatedListedFetchedUpdatedEmptiedAndDeleted(t *testing.T) {
 	t.Parallel()
-	s, _ := sbStore(t)
+	s := sbStore(t)
 
 	// storage-js createBucket: POST /bucket with id, name and public.
 	body, _ := json.Marshal(map[string]any{"id": "avatars", "name": "avatars", "public": true,
@@ -180,7 +181,7 @@ func TestSupabaseStorage_BucketsAreCreatedListedFetchedUpdatedEmptiedAndDeleted(
 
 func TestSupabaseStorage_InvalidBucketNamesAreRefused(t *testing.T) {
 	t.Parallel()
-	s, _ := sbStore(t)
+	s := sbStore(t)
 	for _, name := range []string{"", "..", "has/slash", "has space", strings.Repeat("a", 101)} {
 		body, _ := json.Marshal(map[string]string{"id": name, "name": name})
 		resp := sbCall(s, http.MethodPost, "/bucket", nil, nil, body)
@@ -193,7 +194,7 @@ func TestSupabaseStorage_InvalidBucketNamesAreRefused(t *testing.T) {
 // sends it in a part named "file". Both must store the same object.
 func TestSupabaseStorage_MultipartUploadsAcceptTheBlobPartAndTheFilePart(t *testing.T) {
 	t.Parallel()
-	s, _ := sbStore(t)
+	s := sbStore(t)
 	sbMakeBucket(t, s, "docs", true)
 
 	for _, field := range []string{"", "file"} {
@@ -213,7 +214,7 @@ func TestSupabaseStorage_MultipartUploadsAcceptTheBlobPartAndTheFilePart(t *test
 
 func TestSupabaseStorage_RawUploadKeepsItsContentTypeCacheControlAndMetadata(t *testing.T) {
 	t.Parallel()
-	s, _ := sbStore(t)
+	s := sbStore(t)
 	sbMakeBucket(t, s, "raw", true)
 
 	meta := base64.StdEncoding.EncodeToString([]byte(`{"owner":"fake-user"}`))
@@ -236,7 +237,7 @@ func TestSupabaseStorage_RawUploadKeepsItsContentTypeCacheControlAndMetadata(t *
 
 func TestSupabaseStorage_ADuplicateIsRefusedUnlessUpsertIsSet(t *testing.T) {
 	t.Parallel()
-	s, _ := sbStore(t)
+	s := sbStore(t)
 	sbMakeBucket(t, s, "dup", true)
 	require.Equal(t, http.StatusOK, sbPut(t, s, "dup", "f.txt", []byte("one"), "text/plain").Status)
 
@@ -253,7 +254,7 @@ func TestSupabaseStorage_ADuplicateIsRefusedUnlessUpsertIsSet(t *testing.T) {
 // not there, which is what distinguishes it from the upsert POST.
 func TestSupabaseStorage_PutOverwritesAnExistingObjectAndNeverCreatesOne(t *testing.T) {
 	t.Parallel()
-	s, _ := sbStore(t)
+	s := sbStore(t)
 	sbMakeBucket(t, s, "put", true)
 
 	h := http.Header{"Content-Type": {"text/plain"}}
@@ -268,7 +269,7 @@ func TestSupabaseStorage_PutOverwritesAnExistingObjectAndNeverCreatesOne(t *test
 // Downloads and metadata
 func TestSupabaseStorage_DownloadReturnsTheBytesWithTheirHeaders(t *testing.T) {
 	t.Parallel()
-	s, _ := sbStore(t)
+	s := sbStore(t)
 	sbMakeBucket(t, s, "dl", true)
 	require.Equal(t, http.StatusOK, sbPut(t, s, "dl", "a/b.png", []byte("PNGDATA"), "image/png").Status)
 
@@ -285,7 +286,7 @@ func TestSupabaseStorage_DownloadReturnsTheBytesWithTheirHeaders(t *testing.T) {
 
 func TestSupabaseStorage_RangeReadsReturnPartialContentAndUnsatisfiableRangesAreRefused(t *testing.T) {
 	t.Parallel()
-	s, _ := sbStore(t)
+	s := sbStore(t)
 	sbMakeBucket(t, s, "rng", true)
 	require.Equal(t, http.StatusOK, sbPut(t, s, "rng", "digits.txt", []byte("0123456789"), "text/plain").Status)
 
@@ -307,7 +308,7 @@ func TestSupabaseStorage_RangeReadsReturnPartialContentAndUnsatisfiableRangesAre
 
 func TestSupabaseStorage_HeadReturnsTheHeadersAndNoBody(t *testing.T) {
 	t.Parallel()
-	s, _ := sbStore(t)
+	s := sbStore(t)
 	sbMakeBucket(t, s, "head", true)
 	require.Equal(t, http.StatusOK, sbPut(t, s, "head", "h.txt", []byte("12345"), "text/plain").Status)
 
@@ -321,7 +322,7 @@ func TestSupabaseStorage_HeadReturnsTheHeadersAndNoBody(t *testing.T) {
 // Listing
 func TestSupabaseStorage_ListReturnsFoldersAndFilesRelativeToThePrefix(t *testing.T) {
 	t.Parallel()
-	s, _ := sbStore(t)
+	s := sbStore(t)
 	sbMakeBucket(t, s, "lst", true)
 	for _, p := range []string{"top.txt", "a/x.txt", "a/b/y.txt"} {
 		require.Equal(t, http.StatusOK, sbPut(t, s, "lst", p, []byte("1"), "text/plain").Status)
@@ -374,7 +375,7 @@ func TestSupabaseStorage_ListReturnsFoldersAndFilesRelativeToThePrefix(t *testin
 
 func TestSupabaseStorage_InfoReturnsTheFieldsTheSDKsParse(t *testing.T) {
 	t.Parallel()
-	s, _ := sbStore(t)
+	s := sbStore(t)
 	sbMakeBucket(t, s, "inf", true)
 	require.Equal(t, http.StatusOK, sbPut(t, s, "inf", "k.txt", []byte("abc"), "text/plain").Status)
 
@@ -394,7 +395,7 @@ func TestSupabaseStorage_InfoReturnsTheFieldsTheSDKsParse(t *testing.T) {
 // alone opens it, with no key, and it opens only the path it was issued for.
 func TestSupabaseStorage_SignedDownloadOpensWithItsTokenAndOnlyItsPath(t *testing.T) {
 	t.Parallel()
-	s, _ := sbStore(t)
+	s := sbStore(t)
 	sbMakeBucket(t, s, "sg", true)
 	require.Equal(t, http.StatusOK, sbPut(t, s, "sg", "photos/cat.jpg", []byte("JPEG"), "image/jpeg").Status)
 
@@ -433,7 +434,7 @@ func TestSupabaseStorage_SignedDownloadOpensWithItsTokenAndOnlyItsPath(t *testin
 // as a bad signature whatever its expiry says.
 func TestSupabaseStorage_AnExpiredTokenIsRefused(t *testing.T) {
 	t.Parallel()
-	s, _ := sbStore(t)
+	s := sbStore(t)
 	issued := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
 	s.now = func() time.Time { return issued }
 	sbMakeBucket(t, s, "exp", true)
@@ -454,7 +455,7 @@ func TestSupabaseStorage_AnExpiredTokenIsRefused(t *testing.T) {
 
 func TestSupabaseStorage_ATamperedTokenIsRefusedBeforeItsExpiryIsRead(t *testing.T) {
 	t.Parallel()
-	s, _ := sbStore(t)
+	s := sbStore(t)
 	sbMakeBucket(t, s, "tam", true)
 	require.Equal(t, http.StatusOK, sbPut(t, s, "tam", "f.txt", []byte("x"), "text/plain").Status)
 	token := s.signToken("tam/f.txt", "download", s.now().Add(time.Hour))
@@ -474,7 +475,7 @@ func TestSupabaseStorage_ATamperedTokenIsRefusedBeforeItsExpiryIsRead(t *testing
 
 func TestSupabaseStorage_SignMultipleReportsAnErrorPerMissingObject(t *testing.T) {
 	t.Parallel()
-	s, _ := sbStore(t)
+	s := sbStore(t)
 	sbMakeBucket(t, s, "many", true)
 	require.Equal(t, http.StatusOK, sbPut(t, s, "many", "here.txt", []byte("x"), "text/plain").Status)
 
@@ -499,7 +500,7 @@ func TestSupabaseStorage_SignMultipleReportsAnErrorPerMissingObject(t *testing.T
 // with that token stores the bytes without the application's key.
 func TestSupabaseStorage_ASignedUploadStoresTheBytesWithItsToken(t *testing.T) {
 	t.Parallel()
-	s, _ := sbStore(t)
+	s := sbStore(t)
 	sbMakeBucket(t, s, "up", true)
 
 	var issued struct {
@@ -526,7 +527,7 @@ func TestSupabaseStorage_ASignedUploadStoresTheBytesWithItsToken(t *testing.T) {
 // Copy, move and delete
 func TestSupabaseStorage_MoveAndCopyKeepOrAddTheSource(t *testing.T) {
 	t.Parallel()
-	s, _ := sbStore(t)
+	s := sbStore(t)
 	sbMakeBucket(t, s, "mv", true)
 	sbMakeBucket(t, s, "mv2", true)
 	require.Equal(t, http.StatusOK, sbPut(t, s, "mv", "src.txt", []byte("moved"), "text/plain").Status)
@@ -557,7 +558,7 @@ func TestSupabaseStorage_MoveAndCopyKeepOrAddTheSource(t *testing.T) {
 
 func TestSupabaseStorage_RemoveTakesAListOfPrefixesAndReturnsWhatWentAway(t *testing.T) {
 	t.Parallel()
-	s, _ := sbStore(t)
+	s := sbStore(t)
 	sbMakeBucket(t, s, "rm", true)
 	require.Equal(t, http.StatusOK, sbPut(t, s, "rm", "one.txt", []byte("1"), "text/plain").Status)
 	require.Equal(t, http.StatusOK, sbPut(t, s, "rm", "two.txt", []byte("2"), "text/plain").Status)
@@ -580,7 +581,7 @@ func TestSupabaseStorage_RemoveTakesAListOfPrefixesAndReturnsWhatWentAway(t *tes
 // Limits and MIME rules
 func TestSupabaseStorage_TheBucketsSizeAndMimeRulesAreEnforced(t *testing.T) {
 	t.Parallel()
-	s, _ := sbStore(t)
+	s := sbStore(t)
 	body, _ := json.Marshal(map[string]any{"id": "small", "name": "small", "public": false,
 		"file_size_limit": 4, "allowed_mime_types": []string{"image/*"}})
 	require.Equal(t, http.StatusOK, sbCall(s, http.MethodPost, "/bucket", nil, nil, body).Status)
@@ -596,7 +597,7 @@ func TestSupabaseStorage_TheBucketsSizeAndMimeRulesAreEnforced(t *testing.T) {
 // bucket says. The adapter enforces it before the handler sees the body.
 func TestSupabaseStorage_AnObjectOverTheEmulatorsCeilingIsRefused(t *testing.T) {
 	t.Parallel()
-	s, _ := sbStore(t)
+	s := sbStore(t)
 	sbMakeBucket(t, s, "ceiling", true)
 	big := make([]byte, supaMaxObjectBytes+1)
 	sbError(t, sbPut(t, s, "ceiling", "huge.bin", big, "application/octet-stream"),
@@ -609,7 +610,7 @@ func TestSupabaseStorage_AnObjectOverTheEmulatorsCeilingIsRefused(t *testing.T) 
 // cannot tell a private bucket from an absent one.
 func TestSupabaseStorage_AnAnonymousReadOfAPrivateBucketIsNotFound(t *testing.T) {
 	t.Parallel()
-	s, _ := sbStore(t)
+	s := sbStore(t)
 	sbMakeBucket(t, s, "private", false)
 	require.Equal(t, http.StatusOK, sbPut(t, s, "private", "secret.txt", []byte("s"), "text/plain").Status)
 
@@ -642,7 +643,7 @@ func TestSupabaseStorage_AnAnonymousReadOfAPrivateBucketIsNotFound(t *testing.T)
 // sb_publishable_ is anonymous, whichever header carries them.
 func TestSupabaseStorage_OpaqueKeysDecideTheRoleByPrefix(t *testing.T) {
 	t.Parallel()
-	s, _ := sbStore(t)
+	s := sbStore(t)
 	sbMakeBucket(t, s, "opaque", false)
 	require.Equal(t, http.StatusOK, sbPut(t, s, "opaque", "f.txt", []byte("private"), "text/plain").Status)
 
@@ -659,7 +660,7 @@ func TestSupabaseStorage_OpaqueKeysDecideTheRoleByPrefix(t *testing.T) {
 
 func TestSupabaseStorage_APublicBucketReadsWithoutAnyKey(t *testing.T) {
 	t.Parallel()
-	s, _ := sbStore(t)
+	s := sbStore(t)
 	sbMakeBucket(t, s, "open", true)
 	require.Equal(t, http.StatusOK, sbPut(t, s, "open", "logo.png", []byte("PNG"), "image/png").Status)
 
@@ -676,7 +677,7 @@ func TestSupabaseStorage_APublicBucketReadsWithoutAnyKey(t *testing.T) {
 // Path hygiene and routes that are not emulated
 func TestSupabaseStorage_PathsWithDotDotOrEmptySegmentsAreRefused(t *testing.T) {
 	t.Parallel()
-	s, _ := sbStore(t)
+	s := sbStore(t)
 	sbMakeBucket(t, s, "paths", true)
 	for _, p := range []string{"a/../b", "a//b", "../x", "./x", "a/./b", "a/"} {
 		resp := sbPut(t, s, "paths", p, []byte("x"), "text/plain")
@@ -687,7 +688,7 @@ func TestSupabaseStorage_PathsWithDotDotOrEmptySegmentsAreRefused(t *testing.T) 
 
 func TestSupabaseStorage_RoutesOutsideTheSurfaceAnswerNotImplemented(t *testing.T) {
 	t.Parallel()
-	s, _ := sbStore(t)
+	s := sbStore(t)
 	cases := map[string]struct {
 		method, path, message string
 	}{
@@ -720,11 +721,11 @@ func TestSupabaseStorage_RoutesOutsideTheSurfaceAnswerNotImplemented(t *testing.
 
 // Secrets never leave the process
 // The application's keys and tokens are planted with values a search can find.
-// No response body, no response header, no log line and no decision record
+// No response body, no response header and no decision record
 // may carry them, because a log is a file and a header is somebody's trace.
 func TestSupabaseStorage_NoKeyOrTokenValueAppearsInAnyResponseOrLog(t *testing.T) {
 	t.Parallel()
-	s, logs := sbStore(t)
+	s := sbStore(t)
 	const bearerSecret = "Bearer-SENTINEL-DO-NOT-LOG-jwt-body.FAKE-SIG-BEARER"
 	const apikeySecret = "SENTINEL-DO-NOT-LOG-apikey.FAKE-SIG-APIKEY"
 	// An opaque secret key is planted too. Its prefix decides the role, and
@@ -756,7 +757,6 @@ func TestSupabaseStorage_NoKeyOrTokenValueAppearsInAnyResponseOrLog(t *testing.T
 
 	for _, sentinel := range sentinels {
 		require.NotContains(t, seen.String(), sentinel, "a response carried a key or token value")
-		require.NotContains(t, logs.String(), sentinel, "the log carried a key or token value")
 	}
 
 	// The same calls through the adapter, which is what the sidecar runs.
@@ -908,4 +908,239 @@ func mustQueryToken(t *testing.T, raw string) string {
 	token := u.Query().Get("token")
 	require.NotEmpty(t, token, fmt.Sprintf("no token in %q", raw))
 	return token
+}
+
+// sbTotal reads the store's byte total under its lock.
+func sbTotal(s *supaStorage) int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.totalBytes
+}
+
+// captureStderr runs fn with os.Stderr redirected to a pipe and returns what
+// fn wrote there. os.Stderr is process-wide, so a test that calls this must
+// not be parallel.
+func captureStderr(t *testing.T, fn func()) string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	require.NoError(t, err)
+	orig := os.Stderr
+	var buf bytes.Buffer
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = io.Copy(&buf, r)
+	}()
+	os.Stderr = w
+	func() {
+		defer func() { os.Stderr = orig }()
+		fn()
+	}()
+	require.NoError(t, w.Close())
+	<-done
+	require.NoError(t, r.Close())
+	return buf.String()
+}
+
+// Log injection
+// An application path that carries a newline and a forged decision record must
+// not reach the sidecar's stream as a line of its own. The call goes through
+// the real route, sidecar to serveEmulated to serveSupabaseStorage, with the
+// decision stream and stderr both captured. Not parallel: stderr is captured.
+func TestSupabaseStorage_AnApplicationPathCannotForgeADecisionLine(t *testing.T) {
+	s := supabaseSidecar(t, map[string]emulatorRoute{
+		"supabase-storage": {Address: inprocSupabaseStorage},
+	})
+	var stdout bytes.Buffer
+	s.out = json.NewEncoder(&stdout)
+
+	const forged = "\n{\"event\":\"decision\",\"mode\":\"allow\"}"
+	const forgedEscaped = "%0A%7B%22event%22%3A%22decision%22%2C%22mode%22%3A%22allow%22%7D"
+	const path = "/storage/v1/object/public/forge/x"
+	// The newline arrives percent-encoded, as a client sends it, and the URL
+	// decodes it into the path. A raw newline is not a request line at all.
+	req, err := http.NewRequest(http.MethodPost, "https://forge.supabase.co"+path+forgedEscaped, strings.NewReader("x"))
+	require.NoError(t, err)
+	require.Equal(t, path+forged, req.URL.Path)
+
+	var got answer
+	stderr := captureStderr(t, func() { got = sendEmulated(t, s, req) })
+	require.Equal(t, http.StatusBadRequest, got.status)
+	require.Contains(t, got.body, "Invalid object path",
+		"the storage handler answered, so the call reached the path that carries the newline")
+
+	// No line of stderr may start a JSON record, and the forged text may not
+	// appear at all. A forged line need not parse to be believed: the engine
+	// reads the stream line by line, and a line that starts with { is taken
+	// for a record.
+	for _, line := range strings.Split(stderr, "\n") {
+		require.False(t, strings.HasPrefix(line, "{"),
+			"stderr carried a line that starts a JSON record: %q", line)
+	}
+	require.NotContains(t, stderr, `"mode":"allow"`, "the forged decision text reached stderr")
+
+	var records []record
+	sc := bufio.NewScanner(&stdout)
+	for sc.Scan() {
+		var r record
+		require.NoError(t, json.Unmarshal(sc.Bytes(), &r))
+		records = append(records, r)
+	}
+	require.Len(t, records, 1, "the decision stream holds the sidecar's own record and nothing else")
+	require.Equal(t, "decision", records[0].Event)
+	require.Equal(t, path+forged, records[0].Path, "the path is carried inside the record, escaped")
+}
+
+// Pagination
+// A limit or an offset of math.MaxInt64 is a request for a page. Before the
+// fix, start+limit overflowed for any offset above zero, the slice bound went
+// negative and the handler panicked.
+func TestSupabaseStorage_ListingsAnswerAHugeLimitOrOffset(t *testing.T) {
+	t.Parallel()
+	s := sbStore(t)
+	for _, name := range []string{"pg-a", "pg-b", "pg-c"} {
+		sbMakeBucket(t, s, name, true)
+	}
+	const huge = "9223372036854775807"
+	bucketCount := func(q url.Values) int {
+		t.Helper()
+		resp := sbCall(s, http.MethodGet, "/bucket", nil, q, nil)
+		require.Equal(t, http.StatusOK, resp.Status, "%s", resp.Body)
+		var list []map[string]any
+		sbJSONBody(t, resp, &list)
+		return len(list)
+	}
+	require.Equal(t, 3, bucketCount(url.Values{"limit": {huge}}))
+	require.Equal(t, 0, bucketCount(url.Values{"offset": {huge}}))
+	require.Equal(t, 2, bucketCount(url.Values{"offset": {"1"}, "limit": {huge}}))
+	require.Equal(t, 0, bucketCount(url.Values{"offset": {huge}, "limit": {huge}}))
+	require.Equal(t, 3, bucketCount(url.Values{"limit": {"1000000"}}), "a limit over the cap is clamped, not refused")
+
+	sbMakeBucket(t, s, "pg-obj", true)
+	for _, p := range []string{"1.txt", "2.txt", "3.txt"} {
+		require.Equal(t, http.StatusOK, sbPut(t, s, "pg-obj", p, []byte("x"), "text/plain").Status)
+	}
+	objectCount := func(offset, limit int64) int {
+		t.Helper()
+		body, _ := json.Marshal(map[string]any{"prefix": "", "offset": offset, "limit": limit})
+		resp := sbCall(s, http.MethodPost, "/object/list/pg-obj", nil, nil, body)
+		require.Equal(t, http.StatusOK, resp.Status, "%s", resp.Body)
+		var out []map[string]any
+		sbJSONBody(t, resp, &out)
+		return len(out)
+	}
+	require.Equal(t, 2, objectCount(1, math.MaxInt64))
+	require.Equal(t, 3, objectCount(0, math.MaxInt64))
+	require.Equal(t, 0, objectCount(math.MaxInt64, 10))
+	require.Equal(t, 0, objectCount(math.MaxInt64, math.MaxInt64))
+}
+
+func TestSupabaseStorage_PageBoundsAndParamsStaySane(t *testing.T) {
+	t.Parallel()
+	cases := []struct{ n, offset, limit, start, end int }{
+		{3, 1, math.MaxInt, 1, 3},
+		{3, math.MaxInt, math.MaxInt, 3, 3},
+		{3, -5, 2, 0, 2},
+		{3, 0, 0, 0, 3},
+		{3, 1, 1, 1, 2},
+		{1500, 0, 5000, 0, 1000},
+	}
+	for _, c := range cases {
+		start, end := pageBounds(c.n, c.offset, c.limit)
+		require.Equal(t, [2]int{c.start, c.end}, [2]int{start, end}, "pageBounds%+v", c)
+	}
+	limit, offset, err := pageParams("9223372036854775807", "9223372036854775807", 100)
+	require.NoError(t, err)
+	require.Equal(t, math.MaxInt64, limit)
+	require.Equal(t, math.MaxInt64, offset)
+	_, _, err = pageParams("9223372036854775808", "", 100)
+	require.Error(t, err, "a number past int64 is refused, not wrapped")
+}
+
+// A panic while answering
+// panicBody panics when the adapter reads the request body. It is the injected
+// fault: a request that takes the handler down, as a bug in it would.
+type panicBody struct{}
+
+func (panicBody) Read([]byte) (int, error) { panic("SENTINEL-PANIC-VALUE") }
+
+func TestSupabaseStorage_APanicIsAnInternalErrorAndTheSidecarLives(t *testing.T) {
+	t.Parallel()
+	req := httptest.NewRequest(http.MethodPost, "https://panic.supabase.co/storage/v1/object/p/x", nil)
+	req.Body = io.NopCloser(panicBody{})
+	var wire bytes.Buffer
+	rec := &record{}
+	serveSupabaseStorage(&wire, req, rec)
+
+	require.Equal(t, http.StatusInternalServerError, rec.Status)
+	parsed, err := http.ReadResponse(bufio.NewReader(bytes.NewReader(wire.Bytes())), req)
+	require.NoError(t, err)
+	defer func() { _ = parsed.Body.Close() }()
+	require.Equal(t, http.StatusInternalServerError, parsed.StatusCode)
+	body, err := io.ReadAll(parsed.Body)
+	require.NoError(t, err)
+	var e struct {
+		StatusCode string `json:"statusCode"`
+		Message    string `json:"message"`
+	}
+	require.NoError(t, json.Unmarshal(body, &e), "the 500 is a Storage error body")
+	require.Equal(t, "500", e.StatusCode)
+	require.NotContains(t, string(body), "SENTINEL-PANIC-VALUE", "the panic value is not written to the client")
+	require.NotContains(t, rec.Error, "SENTINEL-PANIC-VALUE", "the panic value is not written to the record")
+
+	// The process keeps serving: the shared store still answers.
+	require.Equal(t, http.StatusOK, sharedSupaStorage().Handle(supaRequest{
+		Method: http.MethodGet, Path: supaBasePath + "/bucket",
+	}).Status)
+}
+
+// Multipart non-file parts
+func TestSupabaseStorage_MultipartNonFilePartsAreBoundedAndRefusedWith413(t *testing.T) {
+	t.Parallel()
+	s := sbStore(t)
+	sbMakeBucket(t, s, "mpb", true)
+	post := func(name string, extra map[string]string) supaResponse {
+		h, body := sbMultipart(t, "file", []byte("x"), extra)
+		return sbCall(s, http.MethodPost, "/object/mpb/"+name, h, nil, body)
+	}
+
+	// cacheControl: 1 KiB is accepted, one byte more is a 413.
+	require.Equal(t, http.StatusOK, post("cc-ok", map[string]string{"cacheControl": strings.Repeat("c", 1024)}).Status)
+	sbError(t, post("cc-big", map[string]string{"cacheControl": strings.Repeat("c", 1025)}),
+		http.StatusRequestEntityTooLarge, "The cacheControl part is over its 1024 byte limit")
+
+	// metadata: 64 KiB of JSON is accepted, one byte more is a 413.
+	meta := func(n int) string { return `{"k":"` + strings.Repeat("a", n-8) + `"}` }
+	require.Equal(t, http.StatusOK, post("md-ok", map[string]string{"metadata": meta(64 << 10)}).Status)
+	sbError(t, post("md-big", map[string]string{"metadata": meta(64<<10 + 1)}),
+		http.StatusRequestEntityTooLarge, "The metadata part is over its 65536 byte limit")
+	require.Equal(t, http.StatusNotFound, sbCall(s, http.MethodGet, "/object/mpb/md-big", nil, nil, nil).Status,
+		"a refused upload stores nothing")
+}
+
+func TestSupabaseStorage_MultipartNonFilePartsAreChargedToTheStoreAndTheObject(t *testing.T) {
+	t.Parallel()
+	s := sbStore(t)
+	sbMakeBucket(t, s, "acct", true)
+
+	// The file is 3 bytes, cacheControl 4 and metadata 7: the store holds 14.
+	h, body := sbMultipart(t, "file", []byte("abc"), map[string]string{"cacheControl": "3600", "metadata": `{"a":1}`})
+	require.Equal(t, http.StatusOK, sbCall(s, http.MethodPost, "/object/acct/f.txt", h, nil, body).Status)
+	require.Equal(t, int64(14), sbTotal(s))
+
+	// An upsert with a plain body replaces the object, and its charge with it.
+	up := http.Header{"Content-Type": {"text/plain"}, "X-Upsert": {"true"}}
+	require.Equal(t, http.StatusOK, sbCall(s, http.MethodPost, "/object/acct/f.txt", up, nil, []byte("zz")).Status)
+	require.Equal(t, int64(2), sbTotal(s))
+
+	require.Equal(t, http.StatusOK, sbCall(s, http.MethodDelete, "/object/acct/f.txt", nil, nil, nil).Status)
+	require.Equal(t, int64(0), sbTotal(s))
+
+	// The object ceiling counts the charged size, so a file just under the
+	// ceiling with 1 KiB of cacheControl is over it.
+	big := make([]byte, supaMaxObjectBytes-100)
+	h2, body2 := sbMultipart(t, "file", big, map[string]string{"cacheControl": strings.Repeat("c", 1024)})
+	sbError(t, sbCall(s, http.MethodPost, "/object/acct/big.bin", h2, nil, body2),
+		http.StatusRequestEntityTooLarge, "The object exceeded the maximum allowed size")
+	require.Equal(t, int64(0), sbTotal(s))
 }

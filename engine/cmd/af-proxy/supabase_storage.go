@@ -15,7 +15,6 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
-	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -83,7 +82,6 @@ type supaStorage struct {
 	totalBytes int64
 	key        []byte
 	now        func() time.Time
-	logw       io.Writer
 }
 
 type supaBucket struct {
@@ -104,6 +102,7 @@ type supaObject struct {
 	cacheControl string
 	etag         string
 	metadata     map[string]any
+	overhead     int64
 	createdAt    time.Time
 	updatedAt    time.Time
 }
@@ -124,10 +123,12 @@ type supaResponse struct {
 	Body   []byte
 }
 
-// newSupaStorage returns an empty store. logw receives one line per call with
-// the method, the path and the status, and never a header or a query value,
-// because a token or a key in a log line is a credential in a file.
-func newSupaStorage(logw io.Writer) *supaStorage {
+// newSupaStorage returns an empty store. The store writes nothing to any log.
+// The sidecar's decision record already carries the method, the path and the
+// status of every call, JSON-encoded, so a call never writes a line of its
+// own. A line of its own would carry the application's path into the stream
+// the engine parses, where a newline in the path is a forged record.
+func newSupaStorage() *supaStorage {
 	key := make([]byte, 32)
 	if _, err := rand.Read(key); err != nil {
 		// Without randomness no token can be signed safely, and the sidecar
@@ -139,7 +140,6 @@ func newSupaStorage(logw io.Writer) *supaStorage {
 		objects: map[string]*supaObject{},
 		key:     key,
 		now:     time.Now,
-		logw:    logw,
 	}
 }
 
@@ -153,18 +153,14 @@ var (
 // environment, and a second store would hold a different set of buckets than
 // the one the application wrote to.
 func sharedSupaStorage() *supaStorage {
-	supaOnce.Do(func() { supaInstance = newSupaStorage(os.Stderr) })
+	supaOnce.Do(func() { supaInstance = newSupaStorage() })
 	return supaInstance
 }
 
 // Handle answers one call. It never panics on a malformed request: every
 // decoding failure is a 400 in the Storage error shape.
 func (s *supaStorage) Handle(req supaRequest) supaResponse {
-	resp := s.route(req)
-	if s.logw != nil {
-		_, _ = fmt.Fprintf(s.logw, "supabase-storage %s %s %d\n", req.Method, req.Path, resp.Status)
-	}
-	return resp
+	return s.route(req)
 }
 
 func (s *supaStorage) route(req supaRequest) supaResponse {
@@ -495,7 +491,7 @@ func (s *supaStorage) emptyBucket(id string) supaResponse {
 	}
 	for key, obj := range s.objects {
 		if obj.bucket == id {
-			s.totalBytes -= int64(len(obj.data))
+			s.totalBytes -= obj.charged()
 			delete(s.objects, key)
 		}
 	}
@@ -519,11 +515,43 @@ func (s *supaStorage) deleteBucket(id string) supaResponse {
 
 // Uploads
 // supaUpload is one object's bytes and the metadata a client sent with them.
+// overhead is the byte count of the non-file parts that were stored with the
+// object, the cacheControl and metadata values. It is charged to the object
+// and to the store's total, so a client cannot park unbounded bytes beside a
+// small file.
 type supaUpload struct {
 	data         []byte
 	contentType  string
 	cacheControl string
 	metadata     map[string]any
+	overhead     int64
+}
+
+// Bounds on the non-file parts of a multipart upload. Each is read through a
+// limit, so a part cannot grow past it, and a part over its bound is refused
+// with a 413 in the Storage error shape.
+const (
+	supaMaxCacheControlBytes = 1 << 10  // 1 KiB
+	supaMaxMetadataBytes     = 64 << 10 // 64 KiB
+)
+
+// supaPartTooLarge names the multipart part that went over its bound.
+type supaPartTooLarge struct {
+	part  string
+	limit int
+}
+
+func (e supaPartTooLarge) Error() string {
+	return fmt.Sprintf("The %s part is over its %d byte limit", e.part, e.limit)
+}
+
+// uploadFailure is the response for an upload body that parseUpload refused.
+func uploadFailure(err error) supaResponse {
+	var tooLarge supaPartTooLarge
+	if errors.As(err, &tooLarge) {
+		return supaErr(http.StatusRequestEntityTooLarge, "EntityTooLarge", "EntityTooLarge", tooLarge.Error())
+	}
+	return supaErr(http.StatusBadRequest, "InvalidRequest", "invalid_request", err.Error())
 }
 
 // parseUpload reads the three shapes an SDK sends. A multipart body carries
@@ -566,6 +594,7 @@ func parseMultipartUpload(up supaUpload, boundary string, body []byte) (supaUplo
 	}
 	mr := multipart.NewReader(bytes.NewReader(body), boundary)
 	haveFile := false
+	var ccBytes, metaBytes int64
 	for {
 		part, err := mr.NextPart()
 		if errors.Is(err, io.EOF) {
@@ -574,14 +603,14 @@ func parseMultipartUpload(up supaUpload, boundary string, body []byte) (supaUplo
 		if err != nil {
 			return up, errors.New("multipart body is malformed")
 		}
-		data, err := io.ReadAll(io.LimitReader(part, supaMaxObjectBytes+1))
-		if err != nil {
-			return up, errors.New("multipart body is malformed")
-		}
 		switch part.FormName() {
 		case "", "file":
 			if haveFile {
 				continue
+			}
+			data, err := io.ReadAll(io.LimitReader(part, supaMaxObjectBytes+1))
+			if err != nil {
+				return up, errors.New("multipart body is malformed")
 			}
 			haveFile = true
 			up.data = data
@@ -590,19 +619,44 @@ func parseMultipartUpload(up supaUpload, boundary string, body []byte) (supaUplo
 				up.contentType = "application/octet-stream"
 			}
 		case "cacheControl":
+			data, err := readBoundedPart(part, supaMaxCacheControlBytes, "cacheControl")
+			if err != nil {
+				return up, err
+			}
 			up.cacheControl = string(data)
+			ccBytes = int64(len(data))
 		case "metadata":
+			data, err := readBoundedPart(part, supaMaxMetadataBytes, "metadata")
+			if err != nil {
+				return up, err
+			}
 			var meta map[string]any
 			if err := json.Unmarshal(data, &meta); err != nil {
 				return up, errors.New("metadata is not a JSON object")
 			}
 			up.metadata = meta
+			metaBytes = int64(len(data))
 		}
 	}
 	if !haveFile {
 		return up, errors.New("multipart body has no file part")
 	}
+	up.overhead = ccBytes + metaBytes
 	return up, nil
+}
+
+// readBoundedPart reads one non-file part through a limit one byte past its
+// bound. A part that reaches that byte is over the bound, and is refused
+// without its remaining bytes being read into memory.
+func readBoundedPart(part *multipart.Part, limit int, name string) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(part, int64(limit)+1))
+	if err != nil {
+		return nil, errors.New("multipart body is malformed")
+	}
+	if len(data) > limit {
+		return nil, supaPartTooLarge{part: name, limit: limit}
+	}
+	return data, nil
 }
 
 // storeLocked writes one object. The caller holds s.mu.
@@ -618,8 +672,11 @@ func (s *supaStorage) storeLocked(
 		r := supaErrBucketNotFound()
 		return nil, &r
 	}
+	// The bucket's limit is on the file. The object's ceiling and the store's
+	// total are on everything stored with it, the non-file parts included.
 	size := int64(len(up.data))
-	if size > supaMaxObjectBytes || (b.fileSizeLimit > 0 && size > b.fileSizeLimit) {
+	charged := size + up.overhead
+	if charged > supaMaxObjectBytes || (b.fileSizeLimit > 0 && size > b.fileSizeLimit) {
 		r := supaErr(http.StatusRequestEntityTooLarge, "EntityTooLarge", "EntityTooLarge",
 			"The object exceeded the maximum allowed size")
 		return nil, &r
@@ -648,9 +705,9 @@ func (s *supaStorage) storeLocked(
 	}
 	var oldSize int64
 	if exists {
-		oldSize = int64(len(old.data))
+		oldSize = old.charged()
 	}
-	if s.totalBytes-oldSize+size > supaMaxTotalBytes {
+	if s.totalBytes-oldSize+charged > supaMaxTotalBytes {
 		r := supaErr(http.StatusInsufficientStorage, "QuotaExceeded", "quota_exceeded", "Storage quota exceeded")
 		return nil, &r
 	}
@@ -665,6 +722,7 @@ func (s *supaStorage) storeLocked(
 		cacheControl: up.cacheControl,
 		etag:         supaETag(up.data),
 		metadata:     up.metadata,
+		overhead:     up.overhead,
 		createdAt:    now,
 		updatedAt:    now,
 	}
@@ -675,7 +733,7 @@ func (s *supaStorage) storeLocked(
 		obj.metadata = map[string]any{}
 	}
 	s.objects[key] = obj
-	s.totalBytes += size - oldSize
+	s.totalBytes += charged - oldSize
 	return obj, nil
 }
 
@@ -685,7 +743,7 @@ func (s *supaStorage) upload(req supaRequest, bucket, path string) supaResponse 
 	}
 	up, err := parseUpload(req.Header, req.Body)
 	if err != nil {
-		return supaErr(http.StatusBadRequest, "InvalidRequest", "invalid_request", err.Error())
+		return uploadFailure(err)
 	}
 	upsert := strings.EqualFold(req.Header.Get("x-upsert"), "true")
 	s.mu.Lock()
@@ -703,7 +761,7 @@ func (s *supaStorage) overwrite(req supaRequest, bucket, path string) supaRespon
 	}
 	up, err := parseUpload(req.Header, req.Body)
 	if err != nil {
-		return supaErr(http.StatusBadRequest, "InvalidRequest", "invalid_request", err.Error())
+		return uploadFailure(err)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -744,7 +802,7 @@ func (s *supaStorage) signedUpload(req supaRequest, bucket, path string) supaRes
 	}
 	up, err := parseUpload(req.Header, req.Body)
 	if err != nil {
-		return supaErr(http.StatusBadRequest, "InvalidRequest", "invalid_request", err.Error())
+		return uploadFailure(err)
 	}
 	upsert := strings.EqualFold(req.Header.Get("x-upsert"), "true")
 	s.mu.Lock()
@@ -754,6 +812,12 @@ func (s *supaStorage) signedUpload(req supaRequest, bucket, path string) supaRes
 		return *failed
 	}
 	return supaJSON(http.StatusOK, map[string]string{"Key": obj.bucket + "/" + obj.path})
+}
+
+// charged is the number of bytes an object takes from the store's budget: its
+// data and the non-file parts that were stored with it.
+func (o *supaObject) charged() int64 {
+	return int64(len(o.data)) + o.overhead
 }
 
 // Listing and metadata
@@ -1104,7 +1168,7 @@ func (s *supaStorage) deleteObject(bucket, path string) supaResponse {
 	// Deleting an object that is already gone succeeds. That is what the
 	// SDKs expect from a delete, and it makes a retried call safe.
 	if obj, ok := s.objects[bucket+"/"+path]; ok {
-		s.totalBytes -= int64(len(obj.data))
+		s.totalBytes -= obj.charged()
 		delete(s.objects, bucket+"/"+path)
 	}
 	return supaJSON(http.StatusOK, map[string]string{"message": "Successfully deleted"})
@@ -1140,7 +1204,7 @@ func (s *supaStorage) deletePrefixes(bucket string, body []byte) supaResponse {
 		if !ok {
 			continue
 		}
-		s.totalBytes -= int64(len(obj.data))
+		s.totalBytes -= obj.charged()
 		delete(s.objects, key)
 		out = append(out, supaDeleted{Name: p, BucketID: bucket, ID: obj.id})
 	}
@@ -1188,7 +1252,7 @@ func (s *supaStorage) moveOrCopy(body []byte, move bool) supaResponse {
 	if _, exists := s.objects[dstKey]; exists {
 		return supaErr(http.StatusConflict, "Duplicate", "Duplicate", "The resource already exists")
 	}
-	size := int64(len(src.data))
+	size := src.charged()
 	if !move {
 		if len(s.objects) >= supaMaxObjects {
 			return supaErr(http.StatusInsufficientStorage, "QuotaExceeded", "quota_exceeded", "Object limit reached")
@@ -1207,6 +1271,7 @@ func (s *supaStorage) moveOrCopy(body []byte, move bool) supaResponse {
 		cacheControl: src.cacheControl,
 		etag:         src.etag,
 		metadata:     src.metadata,
+		overhead:     src.overhead,
 		createdAt:    now,
 		updatedAt:    now,
 	}
@@ -1532,12 +1597,20 @@ func pageParams(limit, offset string, defaultLimit int) (int, int, error) {
 	return l, o, nil
 }
 
-// pageBounds clamps an offset and a limit to a list of n items. A limit of
-// zero means the whole list, which is what a client that omits it expects.
+// supaMaxPageLimit caps one page of a listing, whatever the client asks for.
+const supaMaxPageLimit = 1000
+
+// pageBounds clamps an offset and a limit to a list of n items. An offset
+// past the end is an empty page, never a panic. A limit of zero, or one above
+// supaMaxPageLimit, is the cap. The comparison is written as limit < n-start,
+// because start+limit overflows for a limit near math.MaxInt.
 func pageBounds(n, offset, limit int) (int, int) {
-	start := min(offset, n)
+	start := min(max(offset, 0), n)
+	if limit <= 0 || limit > supaMaxPageLimit {
+		limit = supaMaxPageLimit
+	}
 	end := n
-	if limit > 0 && start+limit < n {
+	if limit < n-start {
 		end = start + limit
 	}
 	return start, end
@@ -1600,7 +1673,22 @@ func supaErrInvalidPath() supaResponse {
 // serveSupabaseStorage answers one request for the in-process route. It is
 // the counterpart of the proxy's forwarding path, and it writes the response
 // the way that path writes one: as raw HTTP/1.1 to the connection.
+//
+// A panic anywhere in answering the request is recovered here and answered as
+// a Supabase-shaped 500. The panic value is not written anywhere: it can carry
+// the application's data, and the client gets a fixed message. The sidecar
+// keeps serving.
 func serveSupabaseStorage(w io.Writer, req *http.Request, rec *record) {
+	defer func() {
+		if recover() == nil {
+			return
+		}
+		rec.Status = http.StatusInternalServerError
+		rec.Error = "supabase storage: request answered with an internal error"
+		resp := supaErr(http.StatusInternalServerError, "InternalError", "internal",
+			"The storage request could not be answered")
+		_ = writeRawResponse(w, resp.Status, resp.Header, resp.Body)
+	}()
 	const maxBody = supaMaxObjectBytes + (1 << 20)
 	var body []byte
 	if req.Body != nil {
