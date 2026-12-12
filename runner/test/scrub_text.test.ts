@@ -95,3 +95,18 @@ test('a secret with a slash whose other characters are percent encoded is remove
   assert.equal(reduceURL('/x/ab/cdEF12%3Fgh', secrets), '[redacted]');
   assert.equal(scrubReported('see https://x.test/x/ab/cdEF12%3Fgh now', secrets), 'see [redacted] now');
 });
+
+test('one invalid escape elsewhere in an address does not stop a spanning secret from being found', () => {
+  const secrets = ['ab/cdEF12?gh'];
+  assert.equal(reduceURL('/x/ab/cdEF12%3Fgh/%zz', secrets), '[redacted]');
+});
+
+test('a secret that spans two segments replaces the address, one held by a single piece keeps its usual treatment', () => {
+  assert.equal(reduceURL('/a/Secret/Pair99/b', ['Secret/Pair99']), '[redacted]');
+  // The reduction itself breaks this one up: its second half is a minted segment
+  // and becomes :token, so only the address as it came in still holds the secret.
+  assert.equal(reduceURL('/a/Pair99/Zx9Qw3Lp7Rt2Mv8Nb5Kc4', ['Pair99/Zx9Qw3Lp7Rt2Mv8Nb5Kc4']), '[redacted]');
+  assert.equal(reduceURL('/a/SecretPiece99/b', ['SecretPiece99']), '/a/:token/b');
+  assert.equal(reduceURL('/a?k=SecretPiece99&z=1', ['SecretPiece99']), '/a?k=&z=');
+  assert.equal(reduceURL('/a#SecretPiece99', ['SecretPiece99']), '/a');
+});

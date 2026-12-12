@@ -96,6 +96,19 @@ function decodeSegment(text: string): string {
   }
 }
 
+/** tolerantDecode percent-decodes each run of valid escapes on its own, so one
+ *  invalid escape elsewhere in the text cannot stop the rest from being decoded.
+ *  A run that cannot be decoded is left as it is. */
+function tolerantDecode(text: string): string {
+  return text.replace(/(?:%[0-9a-fA-F]{2})+/g, (run) => {
+    try {
+      return decodeURIComponent(run);
+    } catch {
+      return run;
+    }
+  });
+}
+
 /** strictEncode is encodeURIComponent with the characters it leaves alone,
  *  ! ' ( ) and *, also percent encoded. A server may escape a secret this way,
  *  so the secret is matched in this form too. */
@@ -118,7 +131,7 @@ function stripTrailing(secret: string): string {
  *  path still matches. Each secret is also tried with its trailing punctuation
  *  removed, if at least MIN_SECRET characters remain. */
 function containsSecret(text: string, secrets: readonly string[]): boolean {
-  const haystacks = [text.toLowerCase(), decodeSegment(text).toLowerCase()];
+  const haystacks = [text.toLowerCase(), tolerantDecode(text).toLowerCase()];
   for (const secret of secrets) {
     for (const candidate of [secret, stripTrailing(secret)]) {
       if (candidate.length < MIN_SECRET) continue;
@@ -187,6 +200,22 @@ export function reduceURL(raw: string, secrets: readonly string[]): string {
     return '';
   }
 
+  // A secret that spans pieces is broken up by the reduction below, so it is
+  // looked for in the address as it came in. A secret held whole by one path
+  // segment, one parameter name, one value or the fragment keeps the usual
+  // treatment (:token, or dropped); a match no single piece holds spans pieces,
+  // and the whole address is replaced.
+  const pieces = [
+    ...u.pathname.split('/'),
+    ...[...u.searchParams.keys()],
+    ...[...u.searchParams.values()],
+    u.hash,
+  ];
+  if (containsSecret(`${u.pathname}${u.search}${u.hash}`, secrets)
+    && !pieces.some((piece) => containsSecret(piece, secrets))) {
+    return SECRET_MARK;
+  }
+
   const path = u.pathname
     .split('/')
     .map((segment) =>
@@ -207,9 +236,7 @@ export function reduceURL(raw: string, secrets: readonly string[]): string {
     names.push(`${rendered}=`);
   }
   const query = names.length > 0 ? `?${names.join('&')}` : '';
-  // Fail closed. A secret that holds a slash and has its other characters
-  // percent encoded is split across segments, so no single segment holds it; the
-  // whole reduced address is checked once more.
+  // Fail closed: the reduced address is checked once more.
   const reduced = `${path}${query}`;
   return containsSecret(reduced, secrets) ? SECRET_MARK : reduced;
 }
