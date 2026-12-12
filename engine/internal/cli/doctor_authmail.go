@@ -11,17 +11,21 @@ import (
 // leave an environment's Supabase branch.
 //
 // An application that signs users in by email sends a code or a magic link
-// through its project's mailer. On a branch the mailer is pointed at a sink on
-// purpose, so a test run can never send real mail through the project's own
-// provider. The result is that a sign in code for a test user never arrives,
-// and the person running the test finds out only when the sign in screen waits
-// for a code that is not coming. This check states it up front, next to the
-// webhook check, so the gap is read before anyone is stuck on it.
+// through its project's mailer. On a branch, af up removes the production mail
+// provider before any service starts, so mail goes through Supabase's built-in
+// mailer, which delivers only to the team's addresses. A sign in code for a test
+// user therefore does not arrive, and the person running the test finds out only
+// when the sign in screen waits for a code that is not coming. This check states
+// it up front, next to the webhook check, so the gap is read before anyone is
+// stuck on it.
 //
-// It is informational and never a warning: the sink is the designed state, and
-// the way through (a persona that logs in by session, or a branch with SMTP of
-// its own) is in the remediation. A project that does not use a Supabase branch
-// has no branch mailer to report on, so its result is a skip.
+// doctor cannot observe a branch, so it does not claim a state for one. The
+// result is a skip whose detail says what af up does and what it cannot
+// confirm from here: af up clears the production mail provider before any
+// service starts, and an environment that cannot be cleared is removed. The
+// way through (a persona that logs in by session, or a branch with SMTP of its
+// own) is in the remediation. A project that does not use a Supabase branch has
+// no branch mailer to report on, so its result is also a skip.
 func checkAuthMail(_ context.Context, env *Env, _ Prober) CheckResult {
 	r := CheckResult{Name: "Outbound auth mail"}
 	path, err := manifest.Find(env.WorkDir)
@@ -51,9 +55,10 @@ func describeAuthMail(m *schema.Manifest) CheckResult {
 		r.Remediation = "No action needed."
 		return r
 	}
-	r.Status = CheckPass
-	r.Detail = "off on an environment's Supabase branch: Antifailure points the branch's SMTP at a sink " +
-		"so a test run can never send real mail through your project's provider. What is left is " +
+	r.Status = CheckSkip
+	r.Detail = "not observed: af up clears the branch's mail provider right after it creates the " +
+		"environment's branch and before any service starts, then reads the settings back; if that " +
+		"cannot be confirmed it stops and removes the environment (AF-DB-050). What remains is " +
 		"Supabase's built-in mailer, which only delivers to your team's addresses, so a sign-in code " +
 		"or magic link for a test user will not arrive."
 	r.Remediation = "To exercise sign-in without mail, use login: session in the persona, or give the " +

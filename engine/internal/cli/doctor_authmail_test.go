@@ -25,15 +25,16 @@ func authMailManifest(t *testing.T, provider string) string {
 	return dir
 }
 
-func TestAuthMail_ASupabaseBranchSaysMailDoesNotLeave(t *testing.T) {
+func TestAuthMail_ASupabaseBranchSaysWhatIsNotObserved(t *testing.T) {
 	dir := authMailManifest(t, "supabase")
 
 	r := checkAuthMail(context.Background(), &Env{WorkDir: dir}, nil)
 
-	require.Equal(t, CheckPass, r.Status, r.Detail)
+	require.Equal(t, CheckSkip, r.Status, r.Detail)
 	require.Equal(t, "Outbound auth mail", r.Name)
-	require.Equal(t, "off on an environment's Supabase branch: Antifailure points the branch's SMTP at a sink "+
-		"so a test run can never send real mail through your project's provider. What is left is "+
+	require.Equal(t, "not observed: af up clears the branch's mail provider right after it creates the "+
+		"environment's branch and before any service starts, then reads the settings back; if that "+
+		"cannot be confirmed it stops and removes the environment (AF-DB-050). What remains is "+
 		"Supabase's built-in mailer, which only delivers to your team's addresses, so a sign-in code "+
 		"or magic link for a test user will not arrive.", r.Detail)
 	require.Equal(t, "To exercise sign-in without mail, use login: session in the persona, or give the "+
