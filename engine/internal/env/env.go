@@ -2089,6 +2089,14 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 		result.EmptySource = p.emptySource
 	}
 	if err != nil {
+		// The mail clear is the one failure prepare can return that removes the
+		// environment itself. It is refused inside the database phase, before any
+		// build or start, and removed here, once prepare has returned and any
+		// overlapped build has been cancelled and waited for.
+		var refusal *mailClearRefusal
+		if errors.As(err, &refusal) {
+			return result, o.removeAfterMailRefusal(ctx, s, refusal.err)
+		}
 		return result, err
 	}
 	branch, dbURL, migrateURL := p.branch, p.dbURL, p.migrateURL
@@ -2096,16 +2104,10 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 	specs := p.specs
 	result.Built, result.Cached = p.built, p.cached
 
-	// The production mail provider comes off the branch here, once the branch
-	// exists and before the spec is built or the runtime starts. Doing it after
-	// the services were up, as it used to be, left a window in which a service
-	// could ask the branch's auth service to send mail through production's
-	// provider. Not conditional on the site address, so an empty one cannot skip
-	// it. The branch is the one prepare returned, not a second lookup. A failure
-	// removes the environment (see clearMailOnBranch and removeAfterMailRefusal).
-	if merr := o.clearMailOnBranch(ctx, s, branch); merr != nil {
-		return result, o.removeAfterMailRefusal(ctx, s, merr)
-	}
+	// The production mail provider was cleared from the branch inside
+	// prepareDatabases, straight after the branch was returned: before the
+	// datastores, the platform values, any build and any start. See
+	// clearMailOnBranch for the guarantee and for what it does not cover.
 
 	// The runtime names itself rather than being named "local" here.
 	//
@@ -2489,10 +2491,24 @@ func (o *Orchestrator) prepare(ctx context.Context, s *session, rec *phasetime.R
 }
 
 // prepareDatabases runs the three phases that come before the build, in the
-// order af up has always run them.
+// order af up has always run them, with the production mail clear between the
+// first two.
+//
+// The clear is here and not after prepare because prepare includes the image
+// build, which runs the repository's own Dockerfile and build commands. A build
+// that started while the branch still held production's mail provider was a
+// window the clear had to close before it opened. The clear runs straight after
+// the branch is returned, so it precedes the datastores, the platform values
+// and every build on both the serial and the overlapped path.
+//
+// A clear that fails returns a *mailClearRefusal, and Up removes the
+// environment when it sees one. It is not removed here, because on the
+// overlapped path a speculative build may still be running, and prepareOverlapped
+// cancels and waits for it after this returns.
 func (o *Orchestrator) prepareDatabases(
 	ctx context.Context, s *session, rec *phasetime.Recorder, p *prepared,
 ) error {
+	o.noteStep("database")
 	err := rec.Run("database", func() error {
 		var dberr error
 		dbctx := phasetime.WithStages(ctx, rec, "database")
@@ -2503,6 +2519,14 @@ func (o *Orchestrator) prepareDatabases(
 		return err
 	}
 
+	// The production mail provider comes off the branch here, once the branch
+	// exists and before anything else touches it. Not conditional on the site
+	// address, so an empty one cannot skip it. The branch is the one database
+	// returned, not a second lookup.
+	if merr := o.clearMailOnBranch(ctx, s, p.branch); merr != nil {
+		return &mailClearRefusal{err: merr}
+	}
+
 	// The second store, and every one after it, before the services are built.
 	//
 	// Before rather than after, because a store the environment PROVIDES is
@@ -2510,6 +2534,7 @@ func (o *Orchestrator) prepareDatabases(
 	// events and a service called events is declaring one thing twice, and
 	// starting both would put two ClickHouses on one network under one name,
 	// with Docker answering half the application's queries with the empty one.
+	o.noteStep("datastores")
 	err = rec.Run("datastores", func() error {
 		var derr error
 		p.storeVars, p.providedStores, derr = o.datastores(ctx, s)
@@ -2524,6 +2549,7 @@ func (o *Orchestrator) prepareDatabases(
 	// compiled with the address in it. A provider that cannot say fails the
 	// environment here: the only other source of these values is the secret
 	// chain, and the secret chain's are production's.
+	o.noteStep("platform")
 	return rec.Run("platform-env", func() error {
 		var perr error
 		p.platform, perr = platformEnvFor(ctx, s.dbProv, p.branch)
@@ -2559,6 +2585,28 @@ func (o *Orchestrator) prepareBuild(ctx context.Context, s *session, rec *phaset
 // is the resource the journal exists to keep track of, so the database side
 // always runs to its own end. A failure on the database side cancels the build,
 // then waits for it, so no build outlives this call.
+//
+// The mail clear and the build, and why the overlap cannot hand the build a
+// branch value. The clear runs inside prepareDatabases, so on this path it is
+// recorded beside the speculative build, not before it. That is safe because
+// the build holds no branch value and makes no branch call:
+//   - buildServices receives the predicted store names and a nil platform. It
+//     receives no branch, no connection string and no provider reference.
+//   - The build request carries the manifest's build arguments (static text from
+//     the manifest), the context files on disk, the generated Dockerfile when
+//     there is one, and the environment's identifier as an image label. The
+//     identifier is derived from the branch name when the orchestrator is made,
+//     before any database call, and it is not an address, key or reference.
+//   - With a nil platform, publicBuildEnv returns no names and platformBuild
+//     adds no argument and no Dockerfile line, so no branch value can be
+//     injected. A build container gets no environment variable from the session.
+//   - The provider that needs platform values (ServiceEnvProvider) takes the
+//     serial path, so its build starts only after prepareDatabases has returned,
+//     and therefore after the clear. Supabase is the only provider in the tree
+//     that can clear mail, and it implements ServiceEnvProvider.
+//   - A provider that could clear mail without the platform capability would
+//     take this path, and its clear would run beside the build. The list above
+//     still holds for it: the build gets no branch value.
 func (o *Orchestrator) prepareOverlapped(
 	ctx context.Context, s *session, rec *phasetime.Recorder, p *prepared,
 ) (*prepared, error) {
@@ -3058,6 +3106,7 @@ func (o *Orchestrator) say(lines ...string) {
 func (o *Orchestrator) buildServices(
 	ctx context.Context, s *session, provided []string, platform *provider.ServiceEnv,
 ) ([]provider.ServiceSpec, int, int, error) {
+	o.noteStep("build")
 	ig, err := readIgnore(o.buildRoot())
 	if err != nil {
 		return nil, 0, 0, err

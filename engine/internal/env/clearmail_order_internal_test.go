@@ -18,6 +18,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/secrets"
 	"github.com/antifailure/antifailure/engine/pkg/extension"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
+	"github.com/antifailure/antifailure/engine/pkg/secret"
 )
 
 // These tests run the real Up and the real previous release path with fakes,
@@ -78,6 +79,39 @@ func (d *orderDB) Destroy(ctx context.Context, b provider.Branch) error {
 	return d.fakeDB.Destroy(ctx, b)
 }
 
+// serialOrderDB is orderDB with the platform capability, so af up takes the
+// serial path for it: the build starts only after the database side returns.
+// It is the Supabase shape: it can clear mail and it has platform values.
+type serialOrderDB struct{ *orderDB }
+
+func (d serialOrderDB) ServiceEnv(_ context.Context, b provider.Branch) (provider.ServiceEnv, error) {
+	return provider.ServiceEnv{
+		Vars:   map[string]secret.Value{"SUPABASE_URL": secret.New("https://own-" + b.EnvID + ".platform.test")},
+		Public: []string{"SUPABASE_URL"},
+	}, nil
+}
+
+// steps is the log without the build's entries. On the overlapped path the
+// build runs beside the database side, so where its entry lands is not fixed.
+// The order of everything else is, and that order is what these tests assert.
+func steps(events []string) []string {
+	out := []string{}
+	for _, e := range events {
+		if e != "build" {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// prefix is the first n entries of s, or all of s when it is shorter.
+func prefix(s []string, n int) []string {
+	if len(s) < n {
+		return s
+	}
+	return s[:n]
+}
+
 func (d *orderDB) ClearAuthMail(_ context.Context, _ provider.Branch) error {
 	d.log.add("clear")
 	if d.clearErr != nil {
@@ -127,13 +161,20 @@ type orderEnv struct {
 // It uses the same manifest and repository the platform tests use.
 func orderFixture(t *testing.T, db provider.Database) *orderEnv {
 	t.Helper()
+	return orderFixtureWith(t, db, builtManifest)
+}
+
+// orderFixtureWith is orderFixture on a given manifest, for the tests that need
+// a declaration the built manifest does not make.
+func orderFixtureWith(t *testing.T, db provider.Database, manifestBody string) *orderEnv {
+	t.Helper()
 	dir := t.TempDir()
 	for name, body := range builtFiles {
 		full := filepath.Join(dir, filepath.FromSlash(name))
 		require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o755))
 		require.NoError(t, os.WriteFile(full, []byte(body), 0o644))
 	}
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "antifailure.yaml"), []byte(builtManifest+"\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "antifailure.yaml"), []byte(manifestBody+"\n"), 0o644))
 	m, err := manifest.Load(filepath.Join(dir, "antifailure.yaml"))
 	require.NoError(t, err)
 
@@ -178,7 +219,10 @@ func TestClearMailOrder_Up_SuccessClearsBeforeAnyServiceOrPersona(t *testing.T) 
 	_, err := env.o.Up(context.Background())
 	require.NoError(t, err)
 
-	require.Equal(t, []string{"clear", "readback", "runtime.up", "persona"}, env.log.snapshot())
+	// The build runs beside the database side here (this provider has no
+	// platform values), so it is left out of the order; see steps.
+	require.Equal(t, []string{"database", "clear", "readback", "datastores", "platform", "runtime.up", "persona"},
+		steps(env.log.snapshot()))
 }
 
 // The clear request fails. Nothing starts, and the environment is torn down:
@@ -194,8 +238,10 @@ func TestClearMailOrder_Up_AFailedClearStopsBeforeAnyStart(t *testing.T) {
 
 	require.Equal(t, aferrors.AFDB050, codeOf(err))
 	events := env.log.snapshot()
-	require.Equal(t, "clear", events[0])
+	require.Equal(t, []string{"database", "clear"}, prefix(steps(events), 2))
 	require.NotContains(t, events, "readback", "a refused clear is never read back as cleared")
+	require.NotContains(t, events, "datastores", "nothing after the refused clear may run")
+	require.NotContains(t, events, "platform", "nothing after the refused clear may run")
 	requireNoStart(t, events)
 	require.Contains(t, events, "destroy", "teardown must destroy the branch")
 	require.Contains(t, env.rt.down, env.o.envID, "teardown must ask the runtime to remove the environment")
@@ -211,7 +257,7 @@ func TestClearMailOrder_Up_AReadBackThatDiffersStopsBeforeAnyStart(t *testing.T)
 
 	require.Equal(t, aferrors.AFDB050, codeOf(err))
 	events := env.log.snapshot()
-	require.Equal(t, []string{"clear", "readback", "destroy"}, events[:3])
+	require.Equal(t, []string{"database", "clear", "readback", "destroy"}, prefix(steps(events), 4))
 	requireNoStart(t, events)
 	require.Contains(t, env.rt.down, env.o.envID)
 }

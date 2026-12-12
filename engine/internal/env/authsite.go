@@ -25,9 +25,10 @@ type authMailClearer interface {
 // database provider has just returned for this environment. Every path that
 // starts services or runs commands against a branch calls it right after the
 // branch is returned and before anything else touches the branch. Each call
-// site says what happens to the environment on failure: Up and the rolling
-// check tear it down, and the verification, publish and rehearsal paths remove
-// the branch they made.
+// site says what happens to the environment on failure: Up (through
+// prepareDatabases, which returns a mailClearRefusal) and the rolling check
+// tear it down, and the verification, publish and rehearsal paths remove the
+// branch they made.
 //
 // The branch is passed in, not looked up again. A lookup in the journal can
 // come back empty, and an empty answer used to mean "nothing to clear", which
@@ -61,11 +62,15 @@ type authMailClearer interface {
 //     The provider does the read back inside ClearAuthMail. Guarded by the
 //     PatchAuthSite read back tests in internal/db/supabase, and by the
 //     ordering tests here, which refuse to start when the read back differs.
-//   - Ordering: for Up and the previous release path, the clear is recorded
-//     before the persona step and before the runtime starts. Guarded by
-//     clearmail_order_internal_test.go and by the wiring test in
+//   - Ordering: for Up, the clear is recorded in the database phase, after the
+//     branch is returned and before the datastores, the platform values, every
+//     build and every start. On the previous release path it is recorded before
+//     the migrations, the personas, the platform rebuild and the runtime start.
+//     A refused clear in Up starts nothing and removes the environment, with the
+//     coded error unchanged. Guarded by clearmail_order_internal_test.go,
+//     clearmail_prepare_internal_test.go, and by the wiring test in
 //     clearbranchmail_wiring_test.go, which fails if a branch-taking path has
-//     no clear call.
+//     no clear call or the clear moves after the phase it must precede.
 //
 // NOT covered by a test in this package, and not guaranteed by this code alone:
 //   - Supabase's built-in mailer stays on. It is not under af's control, it
@@ -99,6 +104,17 @@ func (o *Orchestrator) clearMailOnBranch(ctx context.Context, s *session, b prov
 	}
 	return err
 }
+
+// mailClearRefusal is the error prepareDatabases returns when clearMailOnBranch
+// refuses. It exists so that Up can tell a refused clear, which removes the
+// environment, from every other prepare failure, which does not. It wraps the
+// coded error unchanged, so errors.As and the AF-DB-050 lookup still reach it
+// and the exit code and the message the user sees are the same as before.
+type mailClearRefusal struct{ err error }
+
+func (e *mailClearRefusal) Error() string { return e.err.Error() }
+
+func (e *mailClearRefusal) Unwrap() error { return e.err }
 
 // configureAuthSite sets the environment branch's auth site URL and redirect
 // allow list to the environment's own address. It returns (true, nil) on

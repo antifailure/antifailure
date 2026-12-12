@@ -349,10 +349,12 @@ func (o *Orchestrator) bringUpPreviousRelease(
 		}
 	}
 
-	// Before the migrations, the personas and the runtime, and after the
-	// release is defined so that a refusal destroys the branch this made. The
-	// caller defers release when it is non-nil, which is why a refusal returns
-	// it rather than nil. Nothing has started against the branch yet.
+	// Before the migrations, the personas, the platform rebuild in previousSpec
+	// and the runtime, and after the release is defined so that a refusal
+	// destroys the branch this made. The caller defers release when it is
+	// non-nil, which is why a refusal returns it rather than nil. Nothing has
+	// started against the branch yet, and the one build here that takes the
+	// branch's platform values is in previousSpec, which is called below.
 	if merr := o.clearMailOnBranch(ctx, s, branch); merr != nil {
 		return nil, release, merr
 	}
