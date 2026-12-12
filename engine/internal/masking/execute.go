@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -66,8 +67,18 @@ type Executor struct {
 	// checkpoints records progress, and may be nil for a run that does not
 	// need to resume.
 	checkpoints Checkpointer
-	// report receives progress, and may be nil.
-	report func(Progress)
+	// report receives progress, and may be nil. reportMu serializes the calls:
+	// parallel workers (execute_parallel.go) report from their own goroutines.
+	report   func(Progress)
+	reportMu sync.Mutex
+	// parallel is the most workers a run may use, and connect opens each one its
+	// own connection. A run is parallel only when both are set and no checkpoints
+	// are kept (execute_parallel.go).
+	parallel int
+	connect  func(ctx context.Context) (*pgx.Conn, error)
+	// fks are the foreign keys prepareForeignKeys read for this run, kept so the
+	// parallel planner does not read them a second time.
+	fks []foreignKey
 	// noReplica maps a table to the constraint that forbids running it under the
 	// replica role (its rewritten columns are referenced, or it cascades).
 	noReplica map[string]string
@@ -103,6 +114,18 @@ type ExecutorOptions struct {
 	// executor is only ever given the target connection, so nothing it writes is a
 	// source or a production database.
 	AllowDeferredKeys bool
+	// Parallel is the most tables a run rewrites at once, each on its own
+	// connection. 0 or 1 is the serial run. Tables that must be written together
+	// (a cascade, a deferred group, a foreign key a rewrite can reach) always run
+	// on one connection, in the order a serial run uses (execute_parallel.go).
+	//
+	// The number of workers is also capped by the CPUs and by the connections the
+	// target has free, and a run with fewer than two workers is serial.
+	Parallel int
+	// Connect opens another connection to the same target for a parallel worker.
+	// The executor closes every connection it opens. Without it, or with
+	// Checkpoints set, a run is serial whatever Parallel says.
+	Connect func(ctx context.Context) (*pgx.Conn, error)
 }
 
 // NewExecutor returns an executor for a key.
@@ -117,6 +140,7 @@ func NewExecutor(opts ExecutorOptions) (*Executor, error) {
 		key: opts.Key, clock: opts.Clock,
 		checkpoints: opts.Checkpoints, report: opts.Progress,
 		allowDeferred: opts.AllowDeferredKeys,
+		parallel:      opts.Parallel, connect: opts.Connect,
 	}, nil
 }
 
@@ -174,26 +198,18 @@ func (e *Executor) Apply(ctx context.Context, conn *pgx.Conn, plan Plan) (Result
 	if err := e.prepareForeignKeys(ctx, conn, plan); err != nil {
 		return Result{Refused: true}, err
 	}
+	if workers, units := e.parallelUnits(ctx, conn, plan); workers >= 2 {
+		return e.applyParallel(ctx, conn, plan, units, workers, res, started)
+	}
 
 	// Deferred groups go first. Each is one transaction, so it is whole or not
 	// written at all, and it takes no checkpoint, so a resumed run never sees it as
 	// partly done.
 	for _, g := range e.deferredGroups(plan) {
-		var rows int64
-		err := phasetime.StageDetail(ctx, deferredGroupStage(g), func() (string, error) {
-			var err error
-			rows, err = e.applyDeferredGroup(ctx, conn, g)
-			return rowsDetail(rows), err
-		})
+		rows, err := e.maskGroup(ctx, conn, g)
 		if err != nil {
 			res.Duration = e.clock.Since(started)
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				return res, &InterruptedError{
-					Table: g.tables[0].Table.String(), Rows: res.Rows,
-					Resumable: false, cause: ctxErr, store: err,
-				}
-			}
-			return res, err
+			return res, interruption(ctx, err, g.tables[0].Table.String(), res.Rows, false)
 		}
 		res.Rows += rows
 		res.Tables += len(g.tables)
@@ -203,29 +219,15 @@ func (e *Executor) Apply(ctx context.Context, conn *pgx.Conn, plan Plan) (Result
 		if e.deferredTables[tp.Table.String()] {
 			continue
 		}
-		var rows int64
-		var resumed bool
-		err := phasetime.StageDetail(ctx, "mask/"+tp.Table.String(), func() (string, error) {
-			var err error
-			rows, resumed, err = e.applyTable(ctx, conn, tp)
-			return rowsDetail(rows), err
-		})
+		rows, resumed, err := e.maskTable(ctx, conn, tp)
 		res.Rows += rows
 		res.Resumed = res.Resumed || resumed
 		if err != nil {
 			res.Duration = e.clock.Since(started)
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				// Asked of the context and not of the error, because the error
-				// is whatever the store said about the statement in flight. A
-				// cancellation that takes the connection down with it arrives
-				// here as unexpected EOF, with no cancellation in its chain.
-				return res, &InterruptedError{
-					Table: tp.Table.String(), Rows: res.Rows,
-					Resumable: e.checkpoints != nil && len(tp.OrderBy) > 0,
-					cause:     ctxErr, store: err,
-				}
-			}
-			return res, err
+			// Resumable is what the checkpoint promises for this table, not what the
+			// store said. A table with no primary key is never checkpointed.
+			return res, interruption(ctx, err, tp.Table.String(), res.Rows,
+				e.checkpoints != nil && len(tp.OrderBy) > 0)
 		}
 		res.Tables++
 	}
@@ -235,6 +237,56 @@ func (e *Executor) Apply(ctx context.Context, conn *pgx.Conn, plan Plan) (Result
 	}
 	res.Duration = e.clock.Since(started)
 	return res, nil
+}
+
+// maskGroup rewrites one deferred group, inside its timing stage.
+func (e *Executor) maskGroup(ctx context.Context, conn *pgx.Conn, g deferredGroup) (int64, error) {
+	var rows int64
+	err := phasetime.StageDetail(ctx, deferredGroupStage(g), func() (string, error) {
+		var err error
+		rows, err = e.applyDeferredGroup(ctx, conn, g)
+		return rowsDetail(rows), err
+	})
+	return rows, err
+}
+
+// maskTable rewrites one table, inside its timing stage.
+func (e *Executor) maskTable(ctx context.Context, conn *pgx.Conn, tp TablePlan) (int64, bool, error) {
+	var rows int64
+	var resumed bool
+	err := phasetime.StageDetail(ctx, "mask/"+tp.Table.String(), func() (string, error) {
+		var err error
+		rows, resumed, err = e.applyTable(ctx, conn, tp)
+		return rowsDetail(rows), err
+	})
+	return rows, resumed, err
+}
+
+// emit hands one progress report to the caller's callback, one at a time.
+// Parallel workers report from their own goroutines, and the caller counts with
+// a plain variable.
+func (e *Executor) emit(p Progress) {
+	if e.report == nil {
+		return
+	}
+	e.reportMu.Lock()
+	defer e.reportMu.Unlock()
+	e.report(p)
+}
+
+// interruption is the error for a run that failed at table. When the context
+// ended, the failure is an InterruptedError saying how far the run got; otherwise
+// the store's error is returned unchanged.
+//
+// Asked of the context and not of the error, because the error is whatever the
+// store said about the statement in flight. A cancellation that takes the
+// connection down with it arrives as unexpected EOF, with no cancellation in its
+// chain.
+func interruption(ctx context.Context, err error, table string, rows int64, resumable bool) error {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return &InterruptedError{Table: table, Rows: rows, Resumable: resumable, cause: ctxErr, store: err}
+	}
+	return err
 }
 
 // InterruptedError is what Apply returns when its context ends during a run.
@@ -331,19 +383,15 @@ func (e *Executor) applyTable(ctx context.Context, conn *pgx.Conn, tp TablePlan)
 				return total, resumed, err
 			}
 		}
-		if e.report != nil {
-			e.report(Progress{
-				Table: tp.Table.String(), Rows: total, Total: tp.Rows(),
-				Chunk: chunk, Resumed: resumed,
-			})
-		}
+		e.emit(Progress{
+			Table: tp.Table.String(), Rows: total, Total: tp.Rows(),
+			Chunk: chunk, Resumed: resumed,
+		})
 		if tp.ChunkSize == 0 {
 			break
 		}
 	}
-	if e.report != nil {
-		e.report(Progress{Table: tp.Table.String(), Rows: total, Total: tp.Rows(), Finished: true})
-	}
+	e.emit(Progress{Table: tp.Table.String(), Rows: total, Total: tp.Rows(), Finished: true})
 	return total, resumed, nil
 }
 

@@ -120,6 +120,7 @@ func (e *Executor) prepareForeignKeys(ctx context.Context, conn *pgx.Conn, plan 
 	e.childSideRewrite = map[string]bool{}
 	e.deferredKeys = nil
 	e.deferredTables = map[string]bool{}
+	e.fks = nil
 	rewritten := rewrittenColumns(plan)
 	if len(rewritten) == 0 {
 		return nil
@@ -128,6 +129,7 @@ func (e *Executor) prepareForeignKeys(ctx context.Context, conn *pgx.Conn, plan 
 	if err != nil {
 		return err
 	}
+	e.fks = fks
 	deferrable := map[string]bool{}
 	if e.allowDeferred {
 		deferrable = deferrableKeys(plan, fks)

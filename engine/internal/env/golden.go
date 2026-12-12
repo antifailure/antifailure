@@ -892,8 +892,8 @@ func (o *Orchestrator) maskDatabase(
 
 	// Counted here rather than read off the executor because the callback is
 	// what the percentage has to be derived from, and it reports one table at a
-	// time. Apply runs the tables in order on one goroutine, so a plain counter
-	// is enough and a mutex would only hide that if it ever stopped being true.
+	// time. Apply serializes the callback, even when parallel workers report
+	// from their own goroutines, so a plain counter is safe here.
 	finished := 0
 	exec, err := masking.NewExecutor(masking.ExecutorOptions{
 		Key: key, Clock: o.opts.Clock,
@@ -901,6 +901,12 @@ func (o *Orchestrator) maskDatabase(
 		// refresh is filling it. Only here, and not on MaskApply, which writes a
 		// branch.
 		AllowDeferredKeys: true,
+		// Four tables at once, each on its own connection to the same copy. Only
+		// the refresh asks for this: MaskApply writes a branch and stays serial.
+		Parallel: 4,
+		Connect: func(ctx context.Context) (*pgx.Conn, error) {
+			return pgx.Connect(ctx, url.Reveal())
+		},
 		Progress: func(p masking.Progress) {
 			if !p.Finished {
 				return

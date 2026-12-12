@@ -184,9 +184,7 @@ func (e *Executor) applyDeferredGroup(ctx context.Context, conn *pgx.Conn, g def
 		// Reported inside the transaction, as each table is finished. A caller that
 		// needs the commit reads the database after Apply returns, and a rollback
 		// takes these rows back.
-		if e.report != nil {
-			e.report(Progress{Table: tp.Table.String(), Rows: n, Total: tp.Rows(), Finished: true})
-		}
+		e.emit(Progress{Table: tp.Table.String(), Rows: n, Total: tp.Rows(), Finished: true})
 	}
 
 	// Every deferred check runs here, while the transaction can still be rolled

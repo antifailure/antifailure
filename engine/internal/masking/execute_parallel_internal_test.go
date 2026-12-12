@@ -1,0 +1,164 @@
+package masking
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+// Pure tests of the parallel planner: no database. Every table is in public and
+// every rewrite uses uuid_remap, which is any non-preserve transform.
+
+func ptable(name string) Table {
+	return Table{Schema: "public", Name: name, PrimaryKey: []string{"id"}}
+}
+
+// rewritten makes a plan table that rewrites each named column.
+func rewritten(name string, cols ...string) TablePlan {
+	tp := TablePlan{Table: ptable(name), ChunkSize: DefaultChunkSize, OrderBy: []string{"id"}}
+	for _, c := range cols {
+		tp.Columns = append(tp.Columns, Assignment{
+			Table: tp.Table, Column: ColumnInfo{Name: c}, Transform: "uuid_remap",
+		})
+	}
+	return tp
+}
+
+// fkey is a single column foreign key from child.childCol to parent.parentCol.
+func fkey(name, child, childCol, parent, parentCol, onUpdate, onDelete string) foreignKey {
+	return foreignKey{
+		name:        name,
+		childSchema: "public", childTable: child, childCols: []string{childCol},
+		parentSchema: "public", parentTable: parent, parentCols: []string{parentCol},
+		onUpdate: onUpdate, onDelete: onDelete,
+	}
+}
+
+// unitNames lists each unit's tables by name, in the order the planner gives.
+func unitNames(units [][]TablePlan) [][]string {
+	out := make([][]string, 0, len(units))
+	for _, u := range units {
+		names := make([]string, 0, len(u))
+		for _, tp := range u {
+			names = append(names, tp.Table.Name)
+		}
+		out = append(out, names)
+	}
+	return out
+}
+
+func TestParallelMaskingNeverSplitsLinkedTables(t *testing.T) {
+	t.Run("a cascade pair with a rewritten referenced key shares a unit", func(t *testing.T) {
+		plan := Plan{Tables: []TablePlan{
+			rewritten("profiles", "ref"),
+			rewritten("profile_notes", "body"),
+			rewritten("independent", "memo"),
+		}}
+		fks := []foreignKey{fkey("notes_profile_fk", "profile_notes", "profile_ref", "profiles", "ref", "c", "a")}
+		units := maskUnits(plan, fks, nil)
+		require.Equal(t, [][]string{{"profiles", "profile_notes"}, {"independent"}}, unitNames(units))
+	})
+
+	t.Run("a cascade with no rewritten key still shares a unit, because the database writes the child", func(t *testing.T) {
+		plan := Plan{Tables: []TablePlan{
+			rewritten("tickets", "title"),
+			rewritten("comments", "body"),
+			rewritten("other", "memo"),
+		}}
+		fks := []foreignKey{fkey("comments_ticket_fk", "comments", "ticket_id", "tickets", "id", "a", "n")}
+		units := maskUnits(plan, fks, nil)
+		require.Equal(t, [][]string{{"tickets", "comments"}, {"other"}}, unitNames(units),
+			"ON DELETE SET NULL from a planned parent is a cascade, whatever the key rewrite")
+	})
+
+	t.Run("a deferred group is one unit, in its own order, and never split", func(t *testing.T) {
+		plan := Plan{Tables: []TablePlan{
+			rewritten("parents", "ref"),
+			rewritten("kids", "parent_ref"),
+			rewritten("hub", "label"),
+			rewritten("zeta", "memo"),
+		}}
+		key := fkey("kids_parent_fk", "kids", "parent_ref", "parents", "ref", "a", "a")
+		units := maskUnits(plan, []foreignKey{key}, []foreignKey{key})
+		require.Equal(t, [][]string{{"parents", "kids"}, {"hub"}, {"zeta"}}, unitNames(units))
+	})
+
+	t.Run("a deferred group keeps its order inside the unit when another table joins it", func(t *testing.T) {
+		// kids comes first in plan order, but the group is written first inside its
+		// unit, and the table that joins through a cascade follows the group.
+		plan := Plan{Tables: []TablePlan{
+			rewritten("tags", "memo"),
+			rewritten("kids", "parent_ref"),
+			rewritten("parents", "ref"),
+		}}
+		key := fkey("kids_parent_fk", "kids", "parent_ref", "parents", "ref", "a", "a")
+		cascade := fkey("tags_kid_fk", "tags", "kid_id", "kids", "id", "c", "a")
+		units := maskUnits(plan, []foreignKey{key, cascade}, []foreignKey{key})
+		require.Equal(t, [][]string{{"kids", "parents", "tags"}}, unitNames(units))
+	})
+
+	t.Run("a chain of foreign keys that each reach a rewritten column is one unit", func(t *testing.T) {
+		plan := Plan{Tables: []TablePlan{
+			rewritten("a", "id"),
+			rewritten("b", "a_id"),
+			rewritten("c", "b_id"),
+			rewritten("d", "memo"),
+		}}
+		fks := []foreignKey{
+			fkey("b_a_fk", "b", "a_id", "a", "id", "a", "a"),
+			fkey("c_b_fk", "c", "b_id", "b", "id", "a", "a"),
+		}
+		units := maskUnits(plan, fks, nil)
+		require.Equal(t, [][]string{{"a", "b", "c"}, {"d"}}, unitNames(units))
+	})
+
+	t.Run("a child with an unrewritten foreign key to a hub stays apart from the hub", func(t *testing.T) {
+		plan := Plan{Tables: []TablePlan{
+			rewritten("hub_sites", "label"),
+			rewritten("site_visits", "note"),
+			rewritten("audit", "note"),
+		}}
+		fks := []foreignKey{fkey("visits_site_fk", "site_visits", "site_id", "hub_sites", "id", "a", "a")}
+		units := maskUnits(plan, fks, nil)
+		require.Equal(t, [][]string{{"hub_sites"}, {"site_visits"}, {"audit"}}, unitNames(units))
+	})
+
+	t.Run("two planned tables that both reach one unplanned child share a unit", func(t *testing.T) {
+		plan := Plan{Tables: []TablePlan{
+			rewritten("left", "ref"),
+			rewritten("right", "ref"),
+			rewritten("apart", "memo"),
+		}}
+		// The shared child is not in the plan. Writing left and right at once would
+		// have both change its rows, so they must be one unit.
+		fks := []foreignKey{
+			fkey("shared_left_fk", "shared", "left_ref", "left", "ref", "a", "a"),
+			fkey("shared_right_fk", "shared", "right_ref", "right", "ref", "a", "a"),
+		}
+		units := maskUnits(plan, fks, nil)
+		require.Equal(t, [][]string{{"left", "right"}, {"apart"}}, unitNames(units))
+	})
+}
+
+func TestChooseWorkers(t *testing.T) {
+	cases := []struct {
+		name                  string
+		parallel, units, cpus int
+		maxConns, backends    int64
+		want                  int
+	}{
+		{"the requested four", 4, 11, 16, 100, 20, 4},
+		{"no more workers than units", 4, 3, 16, 100, 20, 3},
+		{"no more workers than CPUs", 4, 11, 2, 100, 20, 2},
+		{"exactly enough free connections", 4, 11, 16, 30, 20, 4},
+		{"two free connections leave two workers", 4, 11, 16, 27, 20, 2},
+		{"one free connection is serial", 4, 11, 16, 26, 20, 1},
+		{"no free connections is serial", 4, 11, 16, 10, 20, 0},
+		{"a parallel of one is serial", 1, 11, 16, 100, 20, 1},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			require.Equal(t, c.want, chooseWorkers(c.parallel, c.units, c.cpus, c.maxConns, c.backends))
+		})
+	}
+}
