@@ -51,7 +51,21 @@ func TestPrintLoadSourceNotes_NamesARouteAnUnsentCoverageLeft(t *testing.T) {
 		Source: "safe_routes", Unsent: []string{"GET /pricing", "GET /login"},
 	})
 	require.Contains(t, buf.String(),
-		"2 routes were not sent before the run stopped: GET /pricing, GET /login")
+		"2 routes were not sent before the smoke ran out of time: GET /pricing and GET /login")
+}
+
+// The unsent line names at most three routes and counts the rest, so a shape
+// of hundreds of routes is one line.
+func TestUnsentLine_NamesAtMostThreeAndCountsTheRest(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, "1 route was not sent before the smoke ran out of time: GET /a",
+		unsentLine([]string{"GET /a"}))
+	require.Equal(t, "2 routes were not sent before the smoke ran out of time: GET /a and GET /b",
+		unsentLine([]string{"GET /a", "GET /b"}))
+	require.Equal(t, "3 routes were not sent before the smoke ran out of time: GET /a, GET /b and GET /c",
+		unsentLine([]string{"GET /a", "GET /b", "GET /c"}))
+	require.Equal(t, "5 routes were not sent before the smoke ran out of time: GET /a, GET /b, GET /c and 2 more",
+		unsentLine([]string{"GET /a", "GET /b", "GET /c", "GET /d", "GET /e"}))
 }
 
 func TestLoadJSON_CarriesWhatWasExercised(t *testing.T) {

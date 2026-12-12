@@ -255,11 +255,21 @@ change.`),
 			// Idempotent, so a path that reaches it twice writes the report and
 			// the phase events once.
 			finished := false
+			// The concurrent load, once started. It is joined from finish, and
+			// from this defer on any path that returns or panics before finish
+			// runs, so a started load is never abandoned and its outcome never
+			// lost. Zero until startLoad, so a run that never starts it joins
+			// nothing. Registered after tearDown's defer, so it runs first.
+			var pending pendingLoad
+			defer pending.join(e, &run)
 			finish := func() {
 				if finished {
 					return
 				}
 				finished = true
+				// The load is joined before the report is assembled, so its
+				// figures and its verdict are in the run that gets written.
+				pending.join(e, &run)
 				tearDown()
 				attachCoverage(e, m, &run, started, gate)
 				// Assembled in one place and in a deliberate order, because
@@ -385,11 +395,10 @@ change.`),
 			// goroutine reads nothing af ci writes. Its phase is recorded from
 			// inside the goroutine, which is what lets the phase table show the
 			// two overlapping.
-			var waitLoad func() loadOutcome
 			if concurrentLoad {
 				e.Out.Section("Generating load")
 				p95, errorRate := o.Thresholds()
-				waitLoad = startLoad(func() loadOutcome {
+				pending.start(func() loadOutcome {
 					var out loadOutcome
 					_ = rec.Run("load", func() error {
 						out = runLoad(ctx, o, p95, errorRate)
@@ -402,7 +411,9 @@ change.`),
 			var testErr error
 			_ = rec.Run("agents", func() error {
 				offset := rec.Elapsed()
-				test, testErr = o.Test(ctx, env.TestOptions{Attempts: 2, RunnerPath: runner})
+				test, testErr = o.Test(ctx, env.TestOptions{
+					Attempts: 2, RunnerPath: runner, LoadOverlap: concurrentLoad,
+				})
 				if test != nil {
 					mergePhases(rec, offset, "agents/", test.Phases)
 				}
@@ -427,9 +438,7 @@ change.`),
 			// else reads or writes the run. Waiting is unconditional: the load is
 			// not cancelled when the agents fail, so it has to be collected even
 			// when they did.
-			if waitLoad != nil {
-				applyConcurrentLoad(e, &run, waitLoad())
-			}
+			pending.join(e, &run)
 
 			// After the workflows, because the query regression and the plan
 			// statements come from what this environment actually ran.

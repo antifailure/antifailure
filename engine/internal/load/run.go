@@ -146,8 +146,32 @@ type Latency struct {
 	MaxMs float64 `json:"max_ms"`
 }
 
+// Bounds on coverage. A smoke that has to send every route of a shape is
+// allowed to run past its deadline to do it, but only so far: a shape with
+// hundreds of routes would otherwise hold the whole check open for as long as
+// it took to visit each one at the pacing rate.
+const (
+	// coverGrace is how far past the deadline a covering run may keep sending.
+	coverGrace = 30 * time.Second
+	// maxCoverRoutes caps the covering requests a single run sends. Routes past
+	// the cap are not sent, and Result.Unsent names them.
+	maxCoverRoutes = 200
+)
+
+// fixedRouteSource says whether the shape's route list is the whole of what
+// production sends, so covering every route means something. An access log or
+// an OTLP trace has an open-ended set of routes, and "every route" has no end
+// there, so coverage does not apply to it.
+func fixedRouteSource(source string) bool {
+	return source == "safe_routes" || source == "default"
+}
+
 // Run sends the shape at the environment and measures what came back.
 func Run(ctx context.Context, opts Options) (*Result, error) {
+	// Coverage only applies to a shape whose route count the manifest fixes.
+	// For any other source it is as if it had not been asked for, and the run
+	// samples as it always did.
+	opts.Cover = opts.Cover && fixedRouteSource(opts.Shape.Source)
 	if opts.Clock == nil {
 		opts.Clock = clock.New()
 	}
@@ -225,9 +249,25 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	}
 
 	// The loop ends at the deadline, unless a route is still owed a request:
-	// then it runs on until that request has gone, and no further, so an
-	// extension is never longer than the coverage it was granted for.
-	for len(uncovered) > 0 || opts.Clock.Now().Before(deadline) {
+	// then it runs on until that request has gone, and no further. Two bounds
+	// stop the extension even when routes are still owed. The grace runs out
+	// coverGrace after the deadline, and the covering requests run out at
+	// maxCoverRoutes. A route neither bound let through is left in Unsent.
+	hardStop := deadline.Add(coverGrace)
+	coversSent := 0
+	for {
+		now := opts.Clock.Now()
+		if len(uncovered) > 0 && coversSent >= maxCoverRoutes {
+			uncovered = nil
+		}
+		if len(uncovered) > 0 {
+			if !now.Before(hardStop) {
+				break
+			}
+		} else if !now.Before(deadline) {
+			break
+		}
+
 		select {
 		case <-ctx.Done():
 			wg.Wait()
@@ -238,6 +278,7 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 		var route Route
 		if len(uncovered) > 0 {
 			route, uncovered = uncovered[0], uncovered[1:]
+			coversSent++
 		} else {
 			route = picker.Next()
 		}
@@ -261,7 +302,16 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 			})
 		}
 
-		if wait := picker.Interval(rate); wait > 0 {
+		wait := picker.Interval(rate)
+		// A run still owed coverage wakes no later than its grace. Waiting the
+		// full interval past it would let the run end a whole pacing interval
+		// beyond the bound the grace promises.
+		if len(uncovered) > 0 {
+			if left := hardStop.Sub(opts.Clock.Now()); wait > left {
+				wait = left
+			}
+		}
+		if wait > 0 {
 			select {
 			case <-ctx.Done():
 			case <-opts.Clock.After(wait):

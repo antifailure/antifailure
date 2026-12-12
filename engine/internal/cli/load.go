@@ -304,9 +304,32 @@ func printLoadSourceNotes(o *Output, res *load.Result) {
 			strings.Join(res.Exercised, ", "))
 	}
 	if len(res.Unsent) > 0 {
-		o.Printf("  %s %d routes were not sent before the run stopped: %s\n",
-			o.S(StyleWarn, SymbolWarn), len(res.Unsent), strings.Join(res.Unsent, ", "))
+		o.Printf("  %s %s\n", o.S(StyleWarn, SymbolWarn), unsentLine(res.Unsent))
 	}
+}
+
+// unsentLine says which routes a covering smoke ran out of time to send. At most
+// three names, then a count of the rest, so a shape of hundreds of routes reads
+// as one line rather than a wall.
+func unsentLine(unsent []string) string {
+	const shown = 3
+	n := len(unsent)
+	verb := "were"
+	noun := "routes"
+	if n == 1 {
+		verb, noun = "was", "route"
+	}
+	names := unsent
+	rest := ""
+	if n > shown {
+		names = unsent[:shown]
+		rest = fmt.Sprintf(" and %d more", n-shown)
+	} else if n > 1 {
+		return fmt.Sprintf("%d %s %s not sent before the smoke ran out of time: %s%s",
+			n, noun, verb, strings.Join(names[:n-1], ", ")+" and "+names[n-1], rest)
+	}
+	return fmt.Sprintf("%d %s %s not sent before the smoke ran out of time: %s%s",
+		n, noun, verb, strings.Join(names, ", "), rest)
 }
 
 func describeRoutes(routes []load.Route, limit int) string {

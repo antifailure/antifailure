@@ -2749,6 +2749,7 @@ error counts appear in the report.
 
 A smoke counts 4xx responses as errors: a literal page you named must exist.
 A smoke sends every route of its shape at least once before it samples the mix, so no safe route is skipped by chance.
+A smoke that has to send every route is allowed to run up to 30 seconds past its duration and to send at most 200 covering requests, and only for a shape the manifest fixes (` + "`" + `safe_routes` + "`" + ` or the default); a route it could not reach in that time is listed as not sent.
 An observed production mix retains its recorded 4xx semantics. Neither generator
 follows redirects, because a response cannot authorize another route
 or an external destination.
@@ -3298,6 +3299,7 @@ questions and neither replaces the other.
 By default ` + "`" + `af ci` + "`" + ` sends the load after the agents have finished, on an environment nothing else is using. Set ` + "`" + `load.during_agents: true` + "`" + `, or pass ` + "`" + `--load-during-agents` + "`" + `, and the load starts at the same time as the agents instead. The latency is then measured while the agents drive the environment, and the agents run while it is under load, which is closer to a real day of traffic. The thresholds apply unchanged.
 
 The report says so: the load section reads "Measured while the agents ran", and the database insights include the queries the load run made. The option is off by default, and it only matters when the load runs at all.
+An incomplete concurrent load blocks the verdict: when the load running beside the agents ends without a result, whether it failed, panicked, was cancelled or produced nothing, the load section says why and the run cannot pass on it, and the same holds for a load run after the agents.
 
 ## Aborting
 

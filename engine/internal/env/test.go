@@ -49,7 +49,18 @@ type TestOptions struct {
 	// events to while the run is going, for a watcher. Empty runs with no live
 	// channel, exactly as before.
 	LiveSocket string
+	// LoadOverlap says the load phase is sending traffic while this run goes,
+	// which af ci sets when load runs during the agents. The report then says
+	// that an invented response may have been caused by the load rather than by
+	// the workflow it falls in. The sidecar cannot tell the two apart.
+	LoadOverlap bool
 }
+
+// loadOverlapNote is what the report says when load ran during the agents. The
+// attribution is by time window, so a decision inside a window may have been
+// made for a load request, and the note says the verdict errs toward unverified
+// for that reason.
+const loadOverlapNote = "load ran at the same time as the agents, so an invented response in a workflow's time window may have been caused by the load traffic; attribution is by time window only and errs toward unverified."
 
 // TestReport is what a run produced.
 type TestReport struct {
@@ -565,7 +576,7 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 		// Last, because it reads the log of what the workflows made the
 		// application do. See markSynthesized: this is the only place the fact
 		// that a response was invented can reach a verdict.
-		o.markSynthesized(ctx, report)
+		o.markSynthesized(ctx, report, opts.LoadOverlap)
 		if n := report.InvariantsBlocked(); n > 0 {
 			return fmt.Errorf("%d invariants could not be checked", n)
 		}
@@ -647,15 +658,78 @@ func (o *Orchestrator) invariantResults(ctx context.Context) []InvariantResult {
 // reported as a note on the run instead of being attributed to a workflow that
 // did not cause it.
 //
-// A log that cannot be read changes nothing. The workflows have already
-// produced a real result, and discarding it because a follow up read failed
-// would throw away the more expensive answer of the two.
-func (o *Orchestrator) markSynthesized(ctx context.Context, report *TestReport) {
-	decisions, err := o.Decisions(ctx, 2000)
-	if err != nil || len(decisions) == 0 {
-		return
+// A log that cannot be read does not let a pass stand either. The workflows
+// produced their results, and discarding those is not the point; what is
+// wrong is calling a run clean when the one record that would show an invented
+// answer could not be read.
+//
+// The whole log is read, not a tail. A tail is a window too, and a busy run
+// pushes an early synthesized response out of it: a load run or a long agent
+// run can write thousands of ordinary decisions after a workflow that touched
+// an invented answer, and that workflow would then be reported as passed. The
+// cost of reading everything is one log read per run, which is cheap next to
+// the run itself.
+//
+// Two reads cannot be trusted to mean "nothing was invented": one that fails,
+// and one that returns nothing at all while the sidecar exists. For those the
+// passes cannot stand, because whether a workflow touched an invented response
+// is unknown. The one case that changes nothing is an environment with no
+// sidecar and no egress declared, where there was never any outbound traffic to
+// attribute.
+func (o *Orchestrator) markSynthesized(ctx context.Context, report *TestReport, loadOverlap bool) {
+	if loadOverlap {
+		report.Notes = append(report.Notes, loadOverlapNote)
 	}
-	attributeSynthesized(report, decisions)
+	read := o.readDecisions
+	if read == nil {
+		read = o.Decisions
+	}
+	decisions, err := read(ctx, -1)
+	switch {
+	case err != nil && egressUndeclaredAndAbsent(o.opts.Manifest, err):
+		return
+	case err != nil:
+		o.markEvidenceUnchecked(report, err.Error())
+	case decisions == nil:
+		o.markEvidenceUnchecked(report, "the sidecar returned no decision log")
+	default:
+		attributeSynthesized(report, decisions)
+	}
+}
+
+// egressUndeclaredAndAbsent is the one read failure that means nothing to
+// attribute: the manifest declares no egress and there is no sidecar to read.
+// With egress declared, an absent sidecar is not evidence of no traffic.
+func egressUndeclaredAndAbsent(m *schema.Manifest, err error) bool {
+	return m != nil && m.Egress == nil && strings.Contains(err.Error(), "egress sidecar is absent")
+}
+
+// markEvidenceUnchecked makes every passing workflow unverified, because the
+// egress log could not be read and so an invented response cannot be ruled
+// out. Failures stay failures: a defect the application showed is a defect
+// whatever the log holds. The run note names the cause, so a reader can tell
+// this apart from a workflow that really did touch an invented answer.
+func (o *Orchestrator) markEvidenceUnchecked(report *TestReport, cause string) {
+	for i := range report.Results {
+		r := &report.Results[i]
+		if r.Outcome.Verdict != "pass" {
+			continue
+		}
+		report.Passed--
+		report.Unverified++
+		r.Outcome.Verdict = "unverified"
+		r.Outcome.Cause = "synthesized-response-unchecked"
+		r.Outcome.Detail = "This workflow passed, but the egress log could not be read, so whether " +
+			"it touched a response a model invented is unknown. Nothing it showed is evidence " +
+			"either way until the log can be read and the run is repeated."
+		r.Outcome.Reproduction = nil
+	}
+	note := fmt.Sprintf("the egress log could not be read (%s), so the run cannot tell whether a workflow "+
+		"touched a response a model invented. Every workflow that passed is reported as unverified.", cause)
+	if o.opts.Redactor != nil {
+		note = o.opts.Redactor.String(note)
+	}
+	report.Notes = append(report.Notes, note)
 }
 
 // attributeSynthesized is markSynthesized without the environment, so the

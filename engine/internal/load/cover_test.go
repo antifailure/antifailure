@@ -90,12 +90,12 @@ func routesByName(res *load.Result) map[string]int {
 func TestCover_SendsEveryRouteOfAFiveRouteShape(t *testing.T) {
 	t.Parallel()
 	server := okServer(t)
-	shape := load.Shape{RequestsPerSecond: 0.1, Routes: fiveRoutes()}
+	shape := load.Shape{Source: "safe_routes", RequestsPerSecond: 1, Routes: fiveRoutes()}
 
-	res := runOnFakeClock(t, load.Options{
+	res, _ := runStepping(t, load.Options{
 		BaseURL: server.URL, Shape: shape, Scale: 1,
 		Duration: 3 * time.Second, Concurrency: 4, Seed: 9, Cover: true,
-	})
+	}, time.Second)
 
 	counts := routesByName(res)
 	for _, r := range fiveRoutes() {
@@ -117,10 +117,10 @@ func TestCover_DuplicateEntriesAreOneRouteToCover(t *testing.T) {
 	t.Parallel()
 	server := okServer(t)
 	routes := append(fiveRoutes(), load.Route{Method: "GET", Path: "/r1", Weight: 2})
-	res := runOnFakeClock(t, load.Options{
-		BaseURL: server.URL, Shape: load.Shape{RequestsPerSecond: 0.1, Routes: routes},
+	res, _ := runStepping(t, load.Options{
+		BaseURL: server.URL, Shape: load.Shape{Source: "safe_routes", RequestsPerSecond: 1, Routes: routes},
 		Scale: 1, Duration: 3 * time.Second, Concurrency: 4, Seed: 9, Cover: true,
-	})
+	}, time.Second)
 	require.Equal(t, 5, res.Sent, "two entries for one method and path are one coverage request")
 }
 
@@ -146,7 +146,7 @@ func TestCover_CancelledBeforeCoverageReportsWhatWasNotSent(t *testing.T) {
 	cancel()
 
 	res, err := load.Run(ctx, load.Options{
-		BaseURL: server.URL, Shape: load.Shape{RequestsPerSecond: 0.1, Routes: fiveRoutes()},
+		BaseURL: server.URL, Shape: load.Shape{Source: "safe_routes", RequestsPerSecond: 0.1, Routes: fiveRoutes()},
 		Scale: 1, Duration: time.Hour, Concurrency: 4, Seed: 9, Cover: true, Clock: clock.New(),
 	})
 	require.Error(t, err)
@@ -167,10 +167,10 @@ func TestMerge_CoverageIsTheUnionOfWhatWasSent(t *testing.T) {
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
 	none, _ := load.Run(cancelled, load.Options{BaseURL: server.URL,
-		Shape: load.Shape{RequestsPerSecond: 50, Routes: routes}, Duration: time.Hour,
+		Shape: load.Shape{Source: "safe_routes", RequestsPerSecond: 50, Routes: routes}, Duration: time.Hour,
 		Seed: 1, Clock: clock.New(), Cover: true})
 	full, err := load.Run(context.Background(), load.Options{BaseURL: server.URL,
-		Shape: load.Shape{RequestsPerSecond: 50, Routes: routes}, Duration: 50 * time.Millisecond,
+		Shape: load.Shape{Source: "safe_routes", RequestsPerSecond: 50, Routes: routes}, Duration: 50 * time.Millisecond,
 		Seed: 1, Clock: clock.New(), Cover: true})
 	require.NoError(t, err)
 

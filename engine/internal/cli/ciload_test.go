@@ -138,7 +138,8 @@ func TestStartLoad_PanicBecomesAnOutcomeNotACrash(t *testing.T) {
 	out := startLoad(func() loadOutcome { panic("boom") })()
 	require.Contains(t, out.warn, "the load run panicked")
 	require.Contains(t, out.warn, "boom")
-	require.Nil(t, out.report, "a panicked load has no figures to report")
+	require.NotNil(t, out.report, "a panicked load must still hand back a report, so the verdict blocks")
+	require.Contains(t, out.report.Unavailable, "the load run panicked")
 	require.NotEmpty(t, out.notes, "the report must say the load did not complete")
 }
 
@@ -248,7 +249,8 @@ func TestApplyConcurrentLoad_PanicStillSaysItDidNotComplete(t *testing.T) {
 	e := &Env{Out: NewOutput(&out, &out)}
 	var run report.Run
 	applyConcurrentLoad(e, &run, startLoad(func() loadOutcome { panic("kaboom") })())
-	require.Nil(t, run.Load)
+	require.NotNil(t, run.Load, "a panicked load must leave a load section that blocks")
+	require.Contains(t, run.Load.Unavailable, "kaboom")
 	require.Contains(t, out.String(), "the load run panicked")
 	require.Contains(t, run.Notes, "the load run did not complete: the load run panicked: kaboom")
 }

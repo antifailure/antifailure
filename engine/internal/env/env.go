@@ -208,7 +208,10 @@ type Orchestrator struct {
 	opts     Options
 	envID    string
 	progress func(string)
-	sinks    []events.Sink
+	// readDecisions reads the egress log. Nil in production, where Decisions is
+	// used; the tests set it to feed markSynthesized a log or a read failure.
+	readDecisions func(ctx context.Context, limit int) ([]local.Decision, error)
+	sinks         []events.Sink
 	// ephemeralTTL, when positive, is the lifetime this orchestrator stamps on
 	// the environment it creates INSTEAD of the manifest's runtime.ttl. It is
 	// set by MarkEphemeral for a throwaway run, af ci above all: a run bounded
