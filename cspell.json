@@ -40,6 +40,8 @@
     "/AF-[A-Z]+-[0-9]+/"
   ],
   "words": [
-    "tfsec"
+    "tfsec",
+    "netem",
+    "qdisc"
   ]
 }
