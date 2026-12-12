@@ -13,7 +13,8 @@ package main
 // So the console is built the way the image builds it, with browser source maps
 // switched on in the temporary copy only, and every source path in those maps
 // that runs through node_modules names a package the export carries. Static
-// assets have no source map, so each one is traced by its bytes: a file
+// assets, and any JS chunk Next wrote without a map, have no source map, so each
+// one is traced by its bytes: a file
 // identical to one inside an installed package is that package's, a file
 // identical to one the console tracks is the console's own, and a file matching
 // neither is a failure. Nothing is attributed by name alone.
@@ -93,10 +94,15 @@ func withSourceMaps(dir string) error {
 
 // exported reads a built console: every package its source maps name, and the
 // package or console file every static asset is byte for byte identical to.
+// Next 16.5+ emits no source map for some JS chunks, so a chunk without a usable
+// map is traced by its bytes like a static asset: it must be identical to a file
+// in an installed package or one the console tracks, or the export fails and
+// names it. Build manifests are exempt.
 func exported(dir string, own []string) ([]npmPackage, error) {
 	out := filepath.Join(dir, "out")
 	pkgDirs := map[string]bool{}
 	var assets []string
+	var jsChunks []string
 	maps := 0
 	err := filepath.WalkDir(out, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -105,6 +111,7 @@ func exported(dir string, own []string) ([]npmPackage, error) {
 		if d.IsDir() {
 			return nil
 		}
+		rel := strings.TrimPrefix(path, out+string(filepath.Separator))
 		switch ext := filepath.Ext(path); ext {
 		case ".map":
 			maps++
@@ -127,7 +134,11 @@ func exported(dir string, own []string) ([]npmPackage, error) {
 					pkgDirs[p] = true
 				}
 			}
-		case ".js", ".css", ".html", ".txt", ".json":
+		case ".js":
+			if strings.Contains(filepath.ToSlash(path), "/_next/static/") {
+				jsChunks = append(jsChunks, rel)
+			}
+		case ".css", ".html", ".txt", ".json":
 		default:
 			if strings.Contains(filepath.ToSlash(path), "/_next/static/") {
 				assets = append(assets, path)
@@ -145,6 +156,18 @@ func exported(dir string, own []string) ([]npmPackage, error) {
 	if len(pkgDirs) == 0 {
 		return nil, fmt.Errorf("%d source maps in %s name no package from node_modules, which a Next "+
 			"export always contains; the maps were not read the way this expects", maps, out)
+	}
+
+	// A chunk with no usable source map names no package, so its bytes are
+	// traced below like a static asset.
+	for _, chunk := range jsChunks {
+		ok, err := hasSourceMap(out, chunk)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			assets = append(assets, filepath.Join(out, chunk))
+		}
 	}
 
 	var problems []string
@@ -178,6 +201,49 @@ func exported(dir string, own []string) ([]npmPackage, error) {
 	}
 	sort.Slice(pkgs, func(i, j int) bool { return pkgs[i].Name < pkgs[j].Name })
 	return pkgs, nil
+}
+
+// sourceMapComment is the last line Next writes into a JS chunk, naming the
+// map file beside it. The map's name is not the chunk's name.
+const sourceMapComment = "//# sourceMappingURL="
+
+// buildManifest matches the files Next writes beside the chunks that never
+// carry a map: _buildManifest.js, _ssgManifest.js, _clientMiddlewareManifest.js.
+var buildManifest = regexp.MustCompile(`^_.*Manifest\.js$`)
+
+// hasSourceMap reports whether a JS chunk under out names a source map that
+// exists in the chunk's own directory. The map is the file its last
+// sourceMappingURL comment names; a name that resolves outside the chunk's
+// directory counts as no map. Build manifests are exempt.
+func hasSourceMap(out, chunk string) (bool, error) {
+	if buildManifest.MatchString(filepath.Base(chunk)) {
+		return true, nil
+	}
+	path := filepath.Join(out, chunk)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return false, fmt.Errorf("reading %s: %w", path, err)
+	}
+	i := strings.LastIndex(string(raw), sourceMapComment)
+	if i < 0 {
+		return false, nil
+	}
+	name := string(raw[i+len(sourceMapComment):])
+	if nl := strings.IndexByte(name, '\n'); nl >= 0 {
+		name = name[:nl]
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return false, nil
+	}
+	dir := filepath.Dir(path)
+	mapPath := filepath.Join(dir, filepath.FromSlash(name))
+	rel, err := filepath.Rel(dir, mapPath)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return false, nil
+	}
+	info, err := os.Stat(mapPath)
+	return err == nil && !info.IsDir(), nil
 }
 
 // attributeBundled attributes one package directory the export draws on.
@@ -281,8 +347,12 @@ func traceAssets(dir string, assets, own []string) (map[string]bool, []string) {
 	for h, files := range wanted {
 		if !matched[h] {
 			for _, f := range files {
+				rel, err := filepath.Rel(dir, f)
+				if err != nil {
+					rel = f
+				}
 				problems = append(problems, fmt.Sprintf("%s in the console export is identical to no file in an "+
-					"installed package and none the console tracks, so where it came from is not known", filepath.Base(f)))
+					"installed package and none the console tracks, so where it came from is not known", rel))
 			}
 		}
 	}

@@ -40,7 +40,7 @@ ci)
 run)
   if [ ` + fail + ` = 1 ]; then echo 'console build failed on purpose'; exit 1; fi
   mkdir -p out/_next/static/chunks
-  printf 'x' > out/_next/static/chunks/a.js
+  printf 'x\n//# sourceMappingURL=a.js.map' > out/_next/static/chunks/a.js
   printf '{"version":3,"sources":["turbopack:///[project]/node_modules/%s/index.js"]}' "$dep" > out/_next/static/chunks/a.js.map
   ;;
 *)

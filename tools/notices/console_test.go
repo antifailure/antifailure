@@ -35,7 +35,7 @@ func builtConsole(t *testing.T) (string, []string) {
 	writeFile(t, filepath.Join(nm, "geist", "LICENSE.txt"), fixture(t, "OFL-1.1.txt"))
 	writeFile(t, filepath.Join(nm, "geist", "dist", "fonts", "Geist-Variable.woff2"), "font bytes")
 
-	writeFile(t, filepath.Join(dir, "out", "_next", "static", "chunks", "a.js"), "js")
+	writeFile(t, filepath.Join(dir, "out", "_next", "static", "chunks", "a.js"), "js\n//# sourceMappingURL=a.js.map")
 	writeFile(t, filepath.Join(dir, "out", "_next", "static", "chunks", "a.js.map"),
 		`{"version":3,"sources":["turbopack:///[project]/app/page.tsx",`+
 			`"turbopack:///[project]/node_modules/next/dist/client/index.js",`+
@@ -147,5 +147,119 @@ func TestAnAssetBelongsToTheInnermostPackageHoldingIt(t *testing.T) {
 		if got := packageRoot(modules, path); got != want {
 			t.Errorf("packageRoot(%s) = %s, want %s", path, got, want)
 		}
+	}
+}
+
+// chunkedConsole lays out a build whose only package is x, with two JS chunks
+// under out/_next/static/chunks. As Next writes them, each chunk's last line
+// names its map by a different name: a.js names z9.js.map and b.js names
+// y8.js.map. A map is written only when its flag is true, so the test chooses
+// which chunks Next wrote maps for.
+func chunkedConsole(t *testing.T, aMap, bMap bool) string {
+	t.Helper()
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "node_modules", "x", "package.json"), `{"name":"x","version":"1.0.0","license":"MIT"}`)
+	writeFile(t, filepath.Join(dir, "node_modules", "x", "LICENSE"), fixture(t, "MIT.txt"))
+	chunks := filepath.Join(dir, "out", "_next", "static", "chunks")
+	writeFile(t, filepath.Join(chunks, "a.js"), "js a\n//# sourceMappingURL=z9.js.map")
+	writeFile(t, filepath.Join(chunks, "b.js"), "js b\n//# sourceMappingURL=y8.js.map")
+	const mapBody = `{"version":3,"sources":["../../node_modules/x/index.js"]}`
+	if aMap {
+		writeFile(t, filepath.Join(chunks, "z9.js.map"), mapBody)
+	}
+	if bMap {
+		writeFile(t, filepath.Join(chunks, "y8.js.map"), mapBody)
+	}
+	return dir
+}
+
+// A chunk with no usable map is traced by its bytes. Its bytes matching no
+// installed package file and no console file must fail the export and name it.
+func TestAnUnmappedChunkMatchingNothingIsAnError(t *testing.T) {
+	dir := chunkedConsole(t, true, false)
+	_, err := exported(dir, nil)
+	if err == nil || !strings.Contains(err.Error(), "chunks/b.js") || !strings.Contains(err.Error(), "identical to no file") {
+		t.Fatalf("an unmapped chunk matching nothing was not refused and named: %v", err)
+	}
+}
+
+// The same unmapped chunk, byte for byte a file inside node_modules/x: the
+// chunk is that package's, so the export succeeds and x is in the result.
+func TestAnUnmappedChunkIdenticalToAPackageFileIsThatPackages(t *testing.T) {
+	dir := chunkedConsole(t, true, false)
+	const body = "js b\n//# sourceMappingURL=y8.js.map"
+	writeFile(t, filepath.Join(dir, "out", "_next", "static", "chunks", "b.js"), body)
+	writeFile(t, filepath.Join(dir, "node_modules", "x", "dist", "vendored.js"), body)
+	pkgs, err := exported(dir, nil)
+	if err != nil {
+		t.Fatalf("an unmapped chunk identical to a package file was refused: %v", err)
+	}
+	found := false
+	for _, p := range pkgs {
+		if p.Name == "x" && p.Version == "1.0.0" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("package x@1.0.0 not in the result: %+v", pkgs)
+	}
+}
+
+func TestAnExportWhereEveryChunkHasAMapSucceeds(t *testing.T) {
+	dir := chunkedConsole(t, true, true)
+	pkgs, err := exported(dir, nil)
+	if err != nil {
+		t.Fatalf("exported: %v", err)
+	}
+	found := false
+	for _, p := range pkgs {
+		if p.Name == "x" && p.Version == "1.0.0" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("package x@1.0.0 not in the result: %+v", pkgs)
+	}
+}
+
+func TestAChunkWhoseCommentNamesAMapThatDoesNotExistIsAnError(t *testing.T) {
+	dir := chunkedConsole(t, true, true)
+	if err := os.Remove(filepath.Join(dir, "out", "_next", "static", "chunks", "z9.js.map")); err != nil {
+		t.Fatal(err)
+	}
+	_, err := exported(dir, nil)
+	if err == nil || !strings.Contains(err.Error(), "chunks/a.js") || !strings.Contains(err.Error(), "identical to no file") {
+		t.Fatalf("a chunk whose comment names a missing map was not refused and named: %v", err)
+	}
+}
+
+func TestAChunkWithNoSourceMapCommentIsAnError(t *testing.T) {
+	dir := chunkedConsole(t, true, true)
+	writeFile(t, filepath.Join(dir, "out", "_next", "static", "chunks", "a.js"), "js a, no comment")
+	_, err := exported(dir, nil)
+	if err == nil || !strings.Contains(err.Error(), "chunks/a.js") || !strings.Contains(err.Error(), "identical to no file") {
+		t.Fatalf("a chunk with no sourceMappingURL comment was not refused and named: %v", err)
+	}
+}
+
+func TestAChunkCommentPointingOutsideItsDirectoryIsAnError(t *testing.T) {
+	dir := chunkedConsole(t, true, true)
+	// A real map one directory up from the chunks: the comment reaches it only
+	// by leaving the chunk's directory, which must not count.
+	writeFile(t, filepath.Join(dir, "out", "_next", "static", "z9.js.map"), `{"version":3,"sources":[]}`)
+	writeFile(t, filepath.Join(dir, "out", "_next", "static", "chunks", "a.js"), "js a\n//# sourceMappingURL=../z9.js.map")
+	_, err := exported(dir, nil)
+	if err == nil || !strings.Contains(err.Error(), "chunks/a.js") || !strings.Contains(err.Error(), "identical to no file") {
+		t.Fatalf("a chunk whose comment escapes its directory was accepted and not named: %v", err)
+	}
+}
+
+func TestABuildManifestWithoutAMapIsNotAnError(t *testing.T) {
+	dir := chunkedConsole(t, true, true)
+	chunks := filepath.Join(dir, "out", "_next", "static", "chunks")
+	writeFile(t, filepath.Join(chunks, "_buildManifest.js"), "self.__BUILD_MANIFEST = {};")
+	writeFile(t, filepath.Join(chunks, "_ssgManifest.js"), "self.__SSG_MANIFEST = new Set();")
+	if _, err := exported(dir, nil); err != nil {
+		t.Fatalf("build manifests with no map were refused: %v", err)
 	}
 }

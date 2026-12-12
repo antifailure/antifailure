@@ -164,3 +164,50 @@ func TestAnInstallWithNoNodeModulesIsAFailure(t *testing.T) {
 		t.Fatalf("an install that produced nothing was read as one with nothing to attribute: %v", err)
 	}
 }
+
+func TestWorkspacesNodeModulesAreAttributed(t *testing.T) {
+	root := t.TempDir()
+	// Root package.json with workspaces
+	writePkg(t, root, `{"name":"root","workspaces":["apps/*"]}`)
+	// Root node_modules/foo@1.0.0
+	pkgIn(t, root, "foo", "1.0.0", "MIT", map[string]string{"LICENSE": fixture(t, "MIT.txt")})
+	// Workspace apps/api/node_modules/bar@2.0.0
+	wsDir := filepath.Join(root, "apps", "api")
+	if err := os.MkdirAll(filepath.Join(wsDir, "node_modules"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pkgIn(t, wsDir, "bar", "2.0.0", "MIT", map[string]string{"LICENSE": fixture(t, "MIT.txt")})
+	got, err := installed(root)
+	if err != nil {
+		t.Fatalf("installed: %v", err)
+	}
+	var names []string
+	for _, p := range got {
+		names = append(names, p.Name+"@"+p.Version)
+	}
+	want := "bar@2.0.0 foo@1.0.0"
+	if strings.Join(names, " ") != want {
+		t.Errorf("attributed %v, want %s", names, want)
+	}
+}
+
+func TestNoWorkspacesFieldWorksAsBefore(t *testing.T) {
+	root := t.TempDir()
+	// Root package.json WITHOUT workspaces
+	writePkg(t, root, `{"name":"root"}`)
+	pkgIn(t, root, "foo", "1.0.0", "MIT", map[string]string{"LICENSE": fixture(t, "MIT.txt")})
+	got, err := installed(root)
+	if err != nil {
+		t.Fatalf("installed: %v", err)
+	}
+	if len(got) != 1 || got[0].Name != "foo" || got[0].Version != "1.0.0" {
+		t.Errorf("got %+v, want foo@1.0.0", got)
+	}
+}
+
+func writePkg(t *testing.T, dir, content string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}

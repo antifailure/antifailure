@@ -52,39 +52,55 @@ var ownPackage = regexp.MustCompile(`^@antifailure/`)
 
 var spdxOperator = regexp.MustCompile(`\s+(?:AND|OR|WITH)\s+`)
 
-// installed attributes every third party package under dir/node_modules, once
+// installed attributes every third party package under dir/node_modules and
+// under the node_modules of every workspace declared in dir/package.json
+// "workspaces" (simple "prefix/*" globs expanded with filepath.Glob), once
 // per name and version, and returns every package it could not attribute rather
 // than the first.
 func installed(dir string) ([]npmPackage, error) {
-	base := filepath.Join(dir, "node_modules")
-	if _, err := os.Stat(base); err != nil {
+	roots := []string{filepath.Join(dir, "node_modules")}
+	if _, err := os.Stat(roots[0]); err != nil {
 		return nil, fmt.Errorf("%s has no node_modules, so the install attributed nothing: %w", dir, err)
 	}
+
+	// Read workspace directories from package.json "workspaces" field.
+	wsPaths, err := workspaceNodeModulesRoots(dir)
+	if err != nil {
+		return nil, err
+	}
+	roots = append(roots, wsPaths...)
+
 	seen := map[string]npmPackage{}
 	var problems []string
-	err := filepath.WalkDir(base, func(path string, d fs.DirEntry, err error) error {
+	for _, base := range roots {
+		if _, err := os.Stat(base); err != nil {
+			// Workspace directory may not have node_modules; skip silently.
+			continue
+		}
+		err := filepath.WalkDir(base, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			// WalkDir does not follow links, and reports one as an entry that is not a
+			// directory, so a workspace package npm installed as a link, which is this
+			// repository's own code, is passed over here with the plain files.
+			if !d.IsDir() || !isPackageDir(path) {
+				return nil
+			}
+			pkg, errs := attributePackage(path)
+			problems = append(problems, errs...)
+			if pkg.Name == "" || ownPackage.MatchString(pkg.Name) {
+				return nil
+			}
+			key := pkg.Name + "@" + pkg.Version
+			if _, ok := seen[key]; !ok && len(errs) == 0 {
+				seen[key] = pkg
+			}
+			return nil
+		})
 		if err != nil {
-			return err
+			return nil, fmt.Errorf("walking %s: %w", base, err)
 		}
-		// WalkDir does not follow links, and reports one as an entry that is not a
-		// directory, so a workspace package npm installed as a link, which is this
-		// repository's own code, is passed over here with the plain files.
-		if !d.IsDir() || !isPackageDir(path) {
-			return nil
-		}
-		pkg, errs := attributePackage(path)
-		problems = append(problems, errs...)
-		if pkg.Name == "" || ownPackage.MatchString(pkg.Name) {
-			return nil
-		}
-		key := pkg.Name + "@" + pkg.Version
-		if _, ok := seen[key]; !ok && len(errs) == 0 {
-			seen[key] = pkg
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, fmt.Errorf("walking %s: %w", base, err)
 	}
 	if len(problems) > 0 {
 		sort.Strings(problems)
@@ -103,6 +119,65 @@ func installed(dir string) ([]npmPackage, error) {
 		return out[i].Version < out[j].Version
 	})
 	return out, nil
+}
+
+// workspaceNodeModulesRoots reads dir/package.json "workspaces" field and returns
+// the node_modules directory for each workspace. It expands simple "prefix/*"
+// globs with filepath.Glob. Non-existent or non-directory matches are skipped
+// by the caller.
+func workspaceNodeModulesRoots(dir string) ([]string, error) {
+	pkgPath := filepath.Join(dir, "package.json")
+	raw, err := os.ReadFile(pkgPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("reading %s: %w", pkgPath, err)
+	}
+	var meta struct {
+		Workspaces any `json:"workspaces"`
+	}
+	if err := json.Unmarshal(raw, &meta); err != nil {
+		return nil, fmt.Errorf("parsing %s: %w", pkgPath, err)
+	}
+	var patterns []string
+	switch v := meta.Workspaces.(type) {
+	case []any:
+		for _, item := range v {
+			if s, ok := item.(string); ok {
+				patterns = append(patterns, s)
+			}
+		}
+	case map[string]any:
+		// "workspaces": { "packages": ["apps/*", "packages/*"] }
+		for _, val := range v {
+			if arr, ok := val.([]any); ok {
+				for _, item := range arr {
+					if s, ok := item.(string); ok {
+						patterns = append(patterns, s)
+					}
+				}
+			}
+		}
+	}
+	if len(patterns) == 0 {
+		return nil, nil
+	}
+	var roots []string
+	for _, pat := range patterns {
+		matches, err := filepath.Glob(filepath.Join(dir, pat))
+		if err != nil {
+			return nil, fmt.Errorf("expanding workspace glob %q: %w", pat, err)
+		}
+		for _, m := range matches {
+			info, err := os.Stat(m)
+			if err != nil || !info.IsDir() {
+				continue
+			}
+			roots = append(roots, filepath.Join(m, "node_modules"))
+		}
+	}
+	return roots, nil
 }
 
 // isPackageDir reports whether a directory is a package root inside
