@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { commitIsPublishable } from "./changelogSurface";
 
 /**
  * The changelog, built from the repository's commits after the cutoff in
@@ -305,34 +306,124 @@ function parse(body: string): Section[] {
   return sections;
 }
 
-const TRAILER = /^(Signed-off-by|Co-authored-by|Co-Authored-By|Reviewed-by|Changelog-None):/i;
+/**
+ * A git trailer line: `Token: value`, as in Signed-off-by, Fixes or
+ * Reported-by. The token is what git itself accepts, so no list of known
+ * names is kept; any trailer shape is one.
+ */
+const TRAILER_SHAPE = /^[A-Za-z][A-Za-z0-9-]*: \S/;
+
+/** A line indented under the line before it, which is how a trailer wraps. */
+const CONTINUATION = /^\s+\S/;
+
+const EMAIL = "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}";
+
+/**
+ * Drops the trailer block from the end of a commit body.
+ *
+ * Working back from the end of the body, every line of the final paragraph
+ * that is a trailer or a continuation of one is removed, even when no blank
+ * line separates it from the prose above. A final paragraph made only of
+ * trailers goes entirely, and so does the next one back if it is trailers
+ * too. A paragraph in the middle of the body is never touched, and neither is
+ * an indented block with no trailer in it.
+ */
+function withoutTrailerBlock(input: string[]): string[] {
+  const lines = [...input];
+  for (;;) {
+    while (lines.length > 0 && lines[lines.length - 1].trim() === "") lines.pop();
+    let start = lines.length;
+    while (start > 0 && lines[start - 1].trim() !== "") start--;
+    let tail = lines.length;
+    while (tail > start && (TRAILER_SHAPE.test(lines[tail - 1]) || CONTINUATION.test(lines[tail - 1]))) {
+      tail--;
+    }
+    const block = lines.slice(tail);
+    if (block.length === 0 || !block.some((line) => TRAILER_SHAPE.test(line))) return lines;
+    lines.length = tail;
+  }
+}
+
+/**
+ * Removes every email address from a line, with the `<...>` it sat in when it
+ * had one, and closes the space it leaves behind. "Thanks to Ada
+ * <ada@example.com> for it" becomes "Thanks to Ada for it".
+ */
+function scrubEmails(text: string): string {
+  if (!new RegExp(EMAIL).test(text)) return text;
+  return text
+    .replace(new RegExp(`[ \\t]*<[ \\t]*${EMAIL}[ \\t]*>`, "g"), "")
+    .replace(new RegExp(`[ \\t]*${EMAIL}`, "g"), "")
+    .replace(/ {2,}/g, " ")
+    .trim();
+}
+
+/**
+ * Whether a link may be rendered as a link. Only an absolute http or https
+ * URL, or a path on this site that starts with a single slash, qualifies.
+ * Anything else, including javascript:, data:, protocol-relative `//host`
+ * and any leading or embedded whitespace or control character, is refused.
+ */
+function isSafeHref(href: string): boolean {
+  if (/[\u0000-\u001f\u007f]/.test(href)) return false;
+  if (href !== href.trim()) return false;
+  if (href.startsWith("/")) return !href.startsWith("//") && !href.includes("\\");
+  try {
+    const url = new URL(href);
+    return url.protocol === "https:" || url.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A span tree with every unsafe link replaced by its own text. Used on commit
+ * messages only, which are written by anyone who can push to the repository
+ * and are published as they are. Fragments are written by the maintainers and
+ * keep their links as written.
+ */
+function sanitizeSpans(input: Span[]): Span[] {
+  return input.map((span): Span => {
+    if (span.kind === "link") {
+      return isSafeHref(span.href) ? span : { kind: "text", text: span.text };
+    }
+    if (span.kind === "strong" || span.kind === "em") {
+      return { kind: span.kind, spans: sanitizeSpans(span.spans) };
+    }
+    return span;
+  });
+}
 
 /**
  * A commit message, split into a headline and body blocks.
  *
  * The headline is the subject, rendered as inline spans by the same `spans()`
- * the fragments use. The body is split into paragraphs on blank lines after
- * trailer lines are removed; a paragraph whose lines all start with "- "
- * becomes a bulleted list, anything else a paragraph. Trailer lines
- * (sign-offs, co-authors, reviews and the Changelog-None opt-out) are dropped
- * first, so they can never become visible body text.
+ * the fragments use. The body loses its trailer block first (see
+ * withoutTrailerBlock), so sign-offs, reviews and Fixes lines never become
+ * visible text, and then is split into paragraphs on blank lines; a paragraph
+ * whose lines all start with "- " becomes a bulleted list, anything else a
+ * paragraph. Email addresses are removed from both headline and body, and
+ * every link is checked by sanitizeSpans before it can render.
  */
 export function parseCommitMessage(subject: string, body: string): {
   headline: Span[];
   blocks: Block[];
 } {
-  const headline = spans(subject);
+  const headline = sanitizeSpans(spans(scrubEmails(subject)));
   const blocks: Block[] = [];
   if (!body || !body.trim()) return { headline, blocks: [] };
 
-  const lines = body.split("\n").filter((line) => !TRAILER.test(line));
+  const lines = withoutTrailerBlock(body.split("\n")).map(scrubEmails);
   let current: string[] = [];
   const flush = () => {
     if (current.length === 0) return;
     if (current.every((line) => line.startsWith("- "))) {
-      blocks.push({ kind: "ul", items: current.map((line) => spans(line.slice(2))) });
+      blocks.push({
+        kind: "ul",
+        items: current.map((line) => sanitizeSpans(spans(line.slice(2)))),
+      });
     } else {
-      blocks.push({ kind: "p", spans: spans(current.join(" ")) });
+      blocks.push({ kind: "p", spans: sanitizeSpans(spans(current.join(" "))) });
     }
     current = [];
   };
@@ -505,7 +596,12 @@ export function frozenCutoff(): { sha: string; date: string } | null {
  * Every commit reachable from HEAD on first parents after the cutoff, as
  * changelog entries: one per commit, newest first, each carrying its subject
  * as the headline and its body as blocks. Commits whose subject starts with
- * "Merge " and whose body is empty are skipped.
+ * "Merge " and whose body is empty are skipped, and so is any commit none of
+ * whose changed files is user visible (see changelogSurface.ts).
+ *
+ * The changed files come in the same git call. Each record starts with a
+ * record separator, then the sha, date, subject and body, each closed by a
+ * unit separator, and git prints the file names after the last one.
  */
 function readCommits(sha: string): Entry[] {
   if (git(["rev-parse", "--is-shallow-repository"]).trim() === "true") {
@@ -531,7 +627,9 @@ function readCommits(sha: string): Entry[] {
     out = git([
       "log",
       "--first-parent",
-      `--format=%H%x1f%aI%x1f%s%x1f%b%x1e`,
+      "--diff-merges=first-parent",
+      "--name-only",
+      "--format=%x1e%H%x1f%aI%x1f%s%x1f%b%x1f",
       `${sha}..HEAD`,
     ]);
   } catch {
@@ -541,14 +639,21 @@ function readCommits(sha: string): Entry[] {
 
   const entries: Entry[] = [];
   for (const record of out.split("\x1e")) {
-    const line = record.trim();
-    if (!line) continue;
-    const fields = line.split("\x1f");
+    if (!record.trim()) continue;
+    const cut = record.lastIndexOf("\x1f");
+    if (cut < 0) continue;
+    const paths = record
+      .slice(cut + 1)
+      .split("\n")
+      .map((file) => file.trim())
+      .filter(Boolean);
+    const fields = record.slice(0, cut).split("\x1f");
     const commitSha = fields[0];
     const when = fields[1];
     const subject = fields[2] ?? "";
     const body = fields[3] ?? "";
     if (subject.startsWith("Merge ") && !body.trim()) continue;
+    if (!commitIsPublishable(paths)) continue;
     const { headline, blocks } = parseCommitMessage(subject, body);
     entries.push({
       slug: `c-${commitSha.slice(0, 8)}`,
