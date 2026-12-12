@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 )
 
 // Recording is one response observed on the wire, reduced to what a fixture
@@ -131,19 +132,30 @@ var valueRules = []valueRule{
 	{regexp.MustCompile(`(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{3,}`), "Bearer REDACTED", false},
 	{regexp.MustCompile(`(?i)\bbasic\s+[A-Za-z0-9+/]{8,}={0,2}`), "Basic REDACTED", false},
 	{regexp.MustCompile(`\b[0-9a-fA-F]{32,}\b`), secretPlaceholder, false},
-	{regexp.MustCompile(`[A-Za-z0-9+/]{32,}={0,2}`), secretPlaceholder, true},
+	{regexp.MustCompile(`[A-Za-z0-9+/_-]{32,}={0,2}`), secretPlaceholder, true},
 	{regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}`), placeholderEmail, false},
+}
+
+// skipMatch reports whether a value-rule match is left as it is. A mixed rule
+// needs a letter and a digit in the match, and a UUID is a record id, not a
+// credential, so it is never removed by a mixed rule.
+func skipMatch(rule valueRule, m string) bool {
+	if !rule.mixed {
+		return false
+	}
+	return !hasLetterAndDigit(m) || uuidSegment.MatchString(m)
 }
 
 // urlPattern finds a URL of any scheme inside free text. It runs to whitespace
 // or the quote that closes it.
 var urlPattern = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s"'<>]+`)
 
-// keyValuePattern finds a name, a separator and the rest of its line in free
-// text, such as token: value, "password": "value", password='value' or
-// api_key=value. The rest of the line is the value, so "Basic abc" after a
-// header name is removed whole, and so is a value with commas in it.
-var keyValuePattern = regexp.MustCompile(`([A-Za-z][A-Za-z0-9_.-]{1,60})(["']?\s*[:=]\s*)(["']?)([^\r\n]*)`)
+// keyValuePattern finds a name and its separator in free text, such as token:,
+// "password": or api_key=. It deliberately does not match the value: a value
+// runs to the end of its line, and matching it in every pass is what made the
+// scan quadratic on a long line of name=value pairs. credentialValues finds the
+// line end once per credential name instead.
+var keyValuePattern = regexp.MustCompile(`([A-Za-z][A-Za-z0-9_.-]{1,60})(["']?\s*[:=]\s*)(["']?)`)
 
 // placeholderSegment matches the capture placeholders the path sanitizer and
 // templatePath produce. Only these are exempt from the path scan.
@@ -183,7 +195,7 @@ func leaks(s string) bool {
 	}
 	for _, rule := range valueRules {
 		for _, m := range rule.re.FindAllString(s, -1) {
-			if rule.mixed && !hasLetterAndDigit(m) {
+			if skipMatch(rule, m) {
 				continue
 			}
 			if m != rule.replacement {
@@ -220,6 +232,34 @@ func firstToken(value string) string {
 // when the value would not match any pattern. The patterns then run over every
 // remaining string, whatever its field name.
 func Sanitize(contentType string, body []byte) ([]byte, Redactions) {
+	type result struct {
+		out    []byte
+		report Redactions
+	}
+	done := make(chan result, 1)
+	go func() {
+		out, report := sanitize(contentType, body)
+		done <- result{out, report}
+	}()
+	timer := time.NewTimer(sanitizeTimeout)
+	defer timer.Stop()
+	select {
+	case r := <-done:
+		return r.out, r.report
+	case <-timer.C:
+		// Fail closed: a body that cannot be sanitized in time is dropped whole.
+		// The worker finishes on its own; its result is discarded.
+		return nil, Redactions{}
+	}
+}
+
+// sanitizeTimeout bounds one Sanitize call. A body that takes longer is dropped,
+// so a crafted body cannot hold the recorder. It is a variable so a test can
+// shorten it.
+var sanitizeTimeout = 2 * time.Second
+
+// sanitize is the work of Sanitize, without the time limit.
+func sanitize(contentType string, body []byte) ([]byte, Redactions) {
 	s := &sanitizer{}
 	var out []byte
 	ok := false
@@ -510,7 +550,7 @@ func (s *sanitizer) text(in string) string {
 	out = s.keyValues(out)
 	for _, rule := range valueRules {
 		out = rule.re.ReplaceAllStringFunc(out, func(match string) string {
-			if rule.mixed && !hasLetterAndDigit(match) {
+			if skipMatch(rule, match) {
 				return match
 			}
 			s.report.Patterns++
@@ -539,26 +579,31 @@ func (s *sanitizer) keyValues(in string) string {
 // names in text, as start and end offsets. A value runs to the end of its line.
 // A plain name is scanned again inside its value, so a credential name that
 // follows it on the same line is still found.
+//
+// The scan is linear in the length of text. Names and separators are found in
+// one pass, a credential's value is cut at the end of its line, and matches
+// inside that value are skipped, so no part of the text is read twice.
 func credentialValues(in string) [][2]int {
 	var spans [][2]int
-	pos := 0
-	for pos < len(in) {
-		loc := keyValuePattern.FindStringSubmatchIndex(in[pos:])
-		if loc == nil {
-			break
-		}
-		at := func(i int) int {
-			if loc[i] < 0 {
-				return -1
-			}
-			return loc[i] + pos
-		}
-		if isSecretName(normalizeName(in[at(2):at(3)])) {
-			spans = append(spans, [2]int{at(8), at(9)})
-			pos = at(9)
+	consumed := 0 // matches that start before this offset sit inside a value
+	lineEnd := -1 // end of the line the last value ran to, when it is still valid
+	for _, loc := range keyValuePattern.FindAllStringSubmatchIndex(in, -1) {
+		if loc[0] < consumed {
 			continue
 		}
-		pos = at(8)
+		if !isSecretName(normalizeName(in[loc[2]:loc[3]])) {
+			continue
+		}
+		start := loc[7]
+		if lineEnd < start {
+			end := len(in)
+			if i := strings.IndexAny(in[start:], "\r\n"); i >= 0 {
+				end = start + i
+			}
+			lineEnd = end
+		}
+		spans = append(spans, [2]int{start, lineEnd})
+		consumed = lineEnd
 	}
 	return spans
 }
@@ -579,6 +624,11 @@ func (s *sanitizer) urlText(raw string) string {
 	}
 	head, fragment, hasFragment := strings.Cut(tail, "#")
 	base, query, hasQuery := strings.Cut(head, "?")
+	host, _, _ := strings.Cut(authority, ":")
+	if cleaned := SanitizeHostPath(host, base); cleaned != base {
+		s.report.Patterns++
+		base = cleaned
+	}
 	out := scheme + "://" + authority + base
 	if hasQuery {
 		out += "?" + s.params(query)
@@ -623,16 +673,26 @@ func isSensitiveParam(name string) bool {
 	return false
 }
 
+// xmlLevel is one open element of an XML document. secret says the element is
+// inside a credential, and personal holds the placeholder of the personal field
+// it is inside, or is empty. Both are inherited from the parent element.
+type xmlLevel struct {
+	secret   bool
+	personal string
+}
+
 // xmlDocument sanitizes an XML document by re-emitting its token stream. A
 // credential-named element has its text replaced, and a credential-named
-// attribute has its value replaced. Comments, processing instructions and
-// directives are dropped, because a DTD can hold a secret. Namespace prefixes are
-// dropped too, so the output is well formed without the declarations.
+// attribute has its value replaced. A personal-named element or attribute has
+// its text replaced by the personal placeholder, the same as a personal JSON
+// field. Comments, processing instructions and directives are dropped, because a
+// DTD can hold a secret. Namespace prefixes are dropped too, so the output is
+// well formed without the declarations.
 func (s *sanitizer) xmlDocument(body []byte) ([]byte, bool) {
 	dec := xml.NewDecoder(bytes.NewReader(body))
 	var buf bytes.Buffer
 	enc := xml.NewEncoder(&buf)
-	var secret []bool
+	var stack []xmlLevel
 	for {
 		tok, err := dec.Token()
 		if errors.Is(err, io.EOF) {
@@ -643,10 +703,18 @@ func (s *sanitizer) xmlDocument(body []byte) ([]byte, bool) {
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
-			// A child of a credential element is inside the credential, so it
-			// inherits the flag.
-			inside := len(secret) > 0 && secret[len(secret)-1]
-			secret = append(secret, inside || isSecretName(normalizeName(t.Name.Local)))
+			// A child of a credential or personal element is inside it, so it
+			// inherits the flag and the placeholder.
+			var level xmlLevel
+			if len(stack) > 0 {
+				level = stack[len(stack)-1]
+			}
+			name := normalizeName(t.Name.Local)
+			level.secret = level.secret || isSecretName(name)
+			if replacement, ok := personalReplacement(name); ok && level.personal == "" {
+				level.personal = replacement
+			}
+			stack = append(stack, level)
 			attrs := make([]xml.Attr, 0, len(t.Attr))
 			for _, a := range t.Attr {
 				if a.Name.Space == "xmlns" || (a.Name.Space == "" && a.Name.Local == "xmlns") {
@@ -661,19 +729,28 @@ func (s *sanitizer) xmlDocument(body []byte) ([]byte, bool) {
 				return nil, false
 			}
 		case xml.EndElement:
-			if len(secret) > 0 {
-				secret = secret[:len(secret)-1]
+			if len(stack) > 0 {
+				stack = stack[:len(stack)-1]
 			}
 			if err := enc.EncodeToken(xml.EndElement{Name: xml.Name{Local: t.Name.Local}}); err != nil {
 				return nil, false
 			}
 		case xml.CharData:
 			text := string(t)
+			var level xmlLevel
+			if len(stack) > 0 {
+				level = stack[len(stack)-1]
+			}
 			switch {
-			case len(secret) > 0 && secret[len(secret)-1]:
+			case level.secret:
 				if strings.TrimSpace(text) != "" {
 					s.report.Secrets++
 					text = secretPlaceholder
+				}
+			case level.personal != "":
+				if strings.TrimSpace(text) != "" {
+					s.report.Personal++
+					text = level.personal
 				}
 			default:
 				text = s.text(text)
@@ -691,9 +768,14 @@ func (s *sanitizer) xmlDocument(body []byte) ([]byte, bool) {
 
 // xmlAttr sanitizes one attribute value by its name, then by its text.
 func (s *sanitizer) xmlAttr(name, value string) string {
-	if isSecretName(normalizeName(name)) {
+	key := normalizeName(name)
+	if isSecretName(key) {
 		s.report.Secrets++
 		return secretPlaceholder
+	}
+	if replacement, ok := personalReplacement(key); ok {
+		s.report.Personal++
+		return replacement
 	}
 	return s.text(value)
 }
@@ -982,7 +1064,12 @@ func fillAnswer(route *Route, rec Recording, label string) []string {
 
 	if mediaType != "application/json" {
 		header := strings.NewReplacer("\r", "", "\n", "").Replace(rec.ContentType)
-		route.Headers = map[string]string{"Content-Type": safeText(header)}
+		value := safeText(header)
+		const name = "Content-Type"
+		if leaks(name) || leaks(value) {
+			return []string{fmt.Sprintf("%s: the recorded %s header still holds a value that must not be kept, so it was left out", label, name)}
+		}
+		route.Headers = map[string]string{name: value}
 	}
 	return nil
 }
@@ -1104,6 +1191,14 @@ func SanitizeHostPath(host, path string) string {
 	return strings.Join(segs, "/")
 }
 
+// Shapes of a Slack incoming webhook path: services/T<team>/B<bot>/<token>. The
+// shape is looked for anywhere in the path, so a webhook behind a proxy prefix
+// is still recognized.
+var (
+	slackTeamSegment = regexp.MustCompile(`^T[A-Za-z0-9]+$`)
+	slackBotSegment  = regexp.MustCompile(`^B[A-Za-z0-9]+$`)
+)
+
 // credentialPathStart returns the index of the first segment that is secret by
 // its place in the path or its host, or -1 when none is. The prefixes are
 // matched without regard to case, and a versioned Discord path such as
@@ -1116,6 +1211,11 @@ func credentialPathStart(host string, segs []string) int {
 	consider := func(i int) {
 		if at < 0 || i < at {
 			at = i
+		}
+	}
+	for i := 0; i+3 < len(segs); i++ {
+		if strings.EqualFold(segs[i], "services") && slackTeamSegment.MatchString(segs[i+1]) && slackBotSegment.MatchString(segs[i+2]) {
+			consider(i + 3)
 		}
 	}
 	if len(segs) > 2 {
@@ -1133,9 +1233,21 @@ func credentialPathStart(host string, segs []string) int {
 	return at
 }
 
-// needsTokenPlaceholder reports whether a path segment must not be kept as
-// written. It is decoded first, so an encoded credential is seen too.
-func needsTokenPlaceholder(seg string) bool {
+// telegramSegment is a Telegram bot path segment, /bot<digits>:<token>. The
+// token is checked as its own part too; this rule names the shape outright, so
+// a short or unusual token after the colon is still removed.
+var telegramSegment = regexp.MustCompile(`^bot\d+:[A-Za-z0-9_-]{10,}$`)
+
+// segmentDelimiters separate the parts of a path segment that can each carry a
+// credential, such as a token written after a colon or a dot.
+const segmentDelimiters = ":.~@,;"
+
+// segmentLeaks reports whether a path segment, as it arrives in the path, holds a
+// credential or personal shape. The segment is URL-decoded, then split on the
+// delimiters, and each part is checked on its own, so a token after a colon or
+// a dot is seen as well as the whole segment. A UUID is a record id and is not a
+// leak.
+func segmentLeaks(seg string) bool {
 	decoded, err := url.PathUnescape(seg)
 	if err != nil {
 		decoded = seg
@@ -1143,7 +1255,27 @@ func needsTokenPlaceholder(seg string) bool {
 	if uuidSegment.MatchString(decoded) {
 		return false
 	}
-	return isTokenLike(decoded) || leaks(decoded) || leaks(seg)
+	if telegramSegment.MatchString(decoded) {
+		return true
+	}
+	if isTokenLike(decoded) || leaks(decoded) || leaks(seg) {
+		return true
+	}
+	parts := strings.FieldsFunc(decoded, func(r rune) bool {
+		return strings.ContainsRune(segmentDelimiters, r)
+	})
+	for _, part := range parts {
+		if isTokenLike(part) || leaks(part) {
+			return true
+		}
+	}
+	return false
+}
+
+// needsTokenPlaceholder reports whether a path segment must not be kept as
+// written. It is decoded first, so an encoded credential is seen too.
+func needsTokenPlaceholder(seg string) bool {
+	return segmentLeaks(seg)
 }
 
 // isTokenLike reports whether a segment looks like a token: at least 20 letters,
@@ -1185,12 +1317,17 @@ func ScanPack(p Pack) []string {
 			headers = append(headers, name)
 		}
 		sort.Strings(headers)
-		for _, name := range headers {
+		for idx, name := range headers {
+			if leaks(name) {
+				// A header name that leaks is reported by position, so the name is
+				// not repeated in the path.
+				found = append(found, fmt.Sprintf("%s/headers/<name %d>", base, idx))
+			}
 			if leaks(r.Headers[name]) {
 				found = append(found, base+"/headers/"+escapePointer(name))
 			}
 		}
-		if leaks(r.Text) {
+		if leaks(r.Text) || xmlTextLeaks(r.Headers, r.Text) {
 			found = append(found, base+"/text")
 		}
 		if len(r.Body) > 0 {
@@ -1207,11 +1344,7 @@ func pathLeaks(p string) bool {
 		if seg == "" || placeholderSegment.MatchString(seg) {
 			continue
 		}
-		decoded, err := url.PathUnescape(seg)
-		if err != nil {
-			decoded = seg
-		}
-		if isTokenLike(decoded) || leaks(decoded) || leaks(seg) {
+		if segmentLeaks(seg) {
 			return true
 		}
 	}
@@ -1232,6 +1365,14 @@ func scanBody(raw json.RawMessage, at string) []string {
 // scanValue returns the paths under one decoded JSON value that still hold a
 // credential or personal shape.
 func scanValue(v any, at string) []string {
+	return scanValueUnder(v, at, "")
+}
+
+// scanValueUnder is scanValue for a value that may sit under a personal field.
+// repl is the placeholder of that field, or empty. Under a personal field every
+// string must be the placeholder and every number must be gone, as the sanitizer
+// leaves them.
+func scanValueUnder(v any, at string, repl string) []string {
 	switch value := v.(type) {
 	case map[string]any:
 		names := make([]string, 0, len(value))
@@ -1251,16 +1392,29 @@ func scanValue(v any, at string) []string {
 			if isSecretName(key) && child != nil && !isUsageCount(key, child) && !isRedacted(child) {
 				found = append(found, childPath)
 			}
-			found = append(found, scanValue(child, childPath)...)
+			childRepl := repl
+			if childRepl == "" {
+				if replacement, ok := personalReplacement(key); ok {
+					childRepl = replacement
+				}
+			}
+			found = append(found, scanValueUnder(child, childPath, childRepl)...)
 		}
 		return found
 	case []any:
 		var found []string
 		for i, child := range value {
-			found = append(found, scanValue(child, fmt.Sprintf("%s/%d", at, i))...)
+			found = append(found, scanValueUnder(child, fmt.Sprintf("%s/%d", at, i), repl)...)
 		}
 		return found
+	case json.Number:
+		if repl != "" {
+			return []string{at}
+		}
 	case string:
+		if repl != "" && value != repl {
+			return []string{at}
+		}
 		trimmed := strings.TrimSpace(value)
 		if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
 			dec := json.NewDecoder(strings.NewReader(trimmed))
@@ -1281,6 +1435,86 @@ func scanValue(v any, at string) []string {
 		}
 	}
 	return nil
+}
+
+// xmlTextLeaks reports whether a route's text, when its content type is XML,
+// still holds a credential or personal value. It walks the document the way the
+// sanitizer does: a secret or personal element's text must already be its
+// placeholder, and so must a secret or personal attribute. A document that does
+// not parse is reported, because its content cannot be checked.
+func xmlTextLeaks(headers map[string]string, text string) bool {
+	contentType := ""
+	for name, value := range headers {
+		if strings.EqualFold(name, "Content-Type") {
+			contentType = value
+		}
+	}
+	if text == "" || kindOf(contentType, []byte(text)) != kindXML {
+		return false
+	}
+	dec := xml.NewDecoder(strings.NewReader(text))
+	var stack []xmlLevel
+	for {
+		tok, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			return false
+		}
+		if err != nil {
+			return true
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			var level xmlLevel
+			if len(stack) > 0 {
+				level = stack[len(stack)-1]
+			}
+			name := normalizeName(t.Name.Local)
+			level.secret = level.secret || isSecretName(name)
+			if replacement, ok := personalReplacement(name); ok && level.personal == "" {
+				level.personal = replacement
+			}
+			stack = append(stack, level)
+			for _, a := range t.Attr {
+				if a.Name.Space == "xmlns" || (a.Name.Space == "" && a.Name.Local == "xmlns") {
+					continue
+				}
+				key := normalizeName(a.Name.Local)
+				if isSecretName(key) && a.Value != secretPlaceholder {
+					return true
+				}
+				if replacement, ok := personalReplacement(key); ok && a.Value != replacement {
+					return true
+				}
+				if !isSecretName(key) && leaks(a.Value) {
+					return true
+				}
+			}
+		case xml.EndElement:
+			if len(stack) > 0 {
+				stack = stack[:len(stack)-1]
+			}
+		case xml.CharData:
+			if len(stack) == 0 {
+				continue
+			}
+			level := stack[len(stack)-1]
+			trimmed := strings.TrimSpace(string(t))
+			switch {
+			case level.secret:
+				if trimmed != "" && trimmed != secretPlaceholder {
+					return true
+				}
+			case level.personal != "":
+				if trimmed != "" && trimmed != level.personal {
+					return true
+				}
+			default:
+				if leaks(string(t)) {
+					return true
+				}
+			}
+		}
+	}
 }
 
 // isRedacted reports whether a value is the placeholder a credential becomes.

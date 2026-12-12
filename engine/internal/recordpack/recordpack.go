@@ -13,11 +13,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/antifailure/antifailure/engine/internal/mockpack"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
@@ -71,6 +74,10 @@ var hostPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
 // already in the file, meaning the same method, path and status, keeps the
 // earlier copy, so re-recording a route never changes a fixture that was
 // already reviewed.
+//
+// Every file is touched through an os.Root, so nothing is written outside the
+// repository, and a path component that is a symbolic link is refused, whether
+// it is the output file, the .antifailure directory or the fixtures directory.
 func Write(root, host string, incoming []local.Recording, opts Options) (Result, error) {
 	host = strings.ToLower(strings.TrimSpace(host))
 	if !hostPattern.MatchString(host) || strings.Contains(host, "..") {
@@ -80,6 +87,11 @@ func Write(root, host string, incoming []local.Recording, opts Options) (Result,
 	if err != nil {
 		return Result{}, err
 	}
+	repo, err := os.OpenRoot(root)
+	if err != nil {
+		return Result{}, err
+	}
+	defer func() { _ = repo.Close() }()
 
 	var fresh []local.Recording
 	for _, rec := range incoming {
@@ -93,8 +105,10 @@ func Write(root, host string, incoming []local.Recording, opts Options) (Result,
 	}
 
 	recordingsRel := path.Join(".antifailure", "recordings", host+".jsonl")
-	recordingsAbs := filepath.Join(root, filepath.FromSlash(recordingsRel))
-	existing, err := readRecordings(recordingsAbs)
+	if err := refuseLinks(repo, recordingsRel); err != nil {
+		return res, err
+	}
+	existing, err := readRecordings(repo, recordingsRel)
 	if err != nil {
 		return res, err
 	}
@@ -118,54 +132,112 @@ func Write(root, host string, incoming []local.Recording, opts Options) (Result,
 	res.Routes = len(pack.Routes)
 	res.Pack = out
 
-	absOut := filepath.Join(root, filepath.FromSlash(out))
-	if _, statErr := os.Stat(absOut); statErr == nil && !opts.Force {
+	if err := refuseLinks(repo, out); err != nil {
+		return res, err
+	}
+	if _, statErr := repo.Lstat(out); statErr == nil && !opts.Force {
 		return res, fmt.Errorf("%s already exists; pass --force to replace it, or --out to write somewhere else", out)
 	}
 	if opts.DryRun {
 		return res, nil
 	}
 
-	if err := writeRecordings(recordingsAbs, merged); err != nil {
+	if err := writeRecordings(repo, recordingsRel, merged); err != nil {
 		return res, err
 	}
 	body, err := json.MarshalIndent(pack, "", "  ")
 	if err != nil {
 		return res, err
 	}
-	if err := os.MkdirAll(filepath.Dir(absOut), 0o755); err != nil {
+	// The pack is written with the mode a committed fixture has, whatever the
+	// umask, because that mode is part of what this command promises.
+	if err := writeAtomic(repo, out, append(body, '\n'), 0o755, 0o644); err != nil {
 		return res, err
 	}
-	if err := os.WriteFile(absOut, append(body, '\n'), 0o644); err != nil {
-		return res, err
-	}
-	// WriteFile keeps the mode of a file it replaces, and the mode a pack is
-	// written with is part of what this command promises.
-	if err := os.Chmod(absOut, 0o644); err != nil {
-		return res, err
-	}
-	if err := checkWritten(absOut, out); err != nil {
+	if err := checkWritten(repo, out); err != nil {
 		return res, err
 	}
 	res.Written = true
 	return res, nil
 }
 
+// refuseLinks checks each component of a repository-relative path, from the root
+// down, and refuses one that is a symbolic link. A component that does not exist
+// yet ends the check, because nothing below it can be a link.
+func refuseLinks(repo *os.Root, rel string) error {
+	cur := ""
+	for _, part := range strings.Split(rel, "/") {
+		if cur == "" {
+			cur = part
+		} else {
+			cur += "/" + part
+		}
+		info, err := repo.Lstat(cur)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if info.Mode()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("%s is a symbolic link; refusing to write through it", cur)
+		}
+	}
+	return nil
+}
+
+// writeAtomic writes data to rel under the repository through a temporary file
+// in the same directory, then renames it over rel, so a reader never sees a
+// half-written file and a symbolic link at rel is never followed.
+func writeAtomic(repo *os.Root, rel string, data []byte, dirMode, fileMode fs.FileMode) error {
+	dir := path.Dir(rel)
+	if dir != "." {
+		if err := repo.MkdirAll(dir, dirMode); err != nil {
+			return err
+		}
+	}
+	tmp := path.Join(dir, fmt.Sprintf(".%s.%d.tmp", path.Base(rel), time.Now().UnixNano()))
+	f, err := repo.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, fileMode)
+	if err != nil {
+		return err
+	}
+	_, werr := f.Write(data)
+	cerr := f.Close()
+	if err := errors.Join(werr, cerr); err != nil {
+		_ = repo.Remove(tmp)
+		return err
+	}
+	if err := repo.Chmod(tmp, fileMode); err != nil {
+		_ = repo.Remove(tmp)
+		return err
+	}
+	if err := repo.Rename(tmp, rel); err != nil {
+		_ = repo.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
 // checkWritten reads the pack back from disk and scans it again. A pack that
 // still holds a value to remove is deleted, and the error names only the field
 // paths, never the value.
-func checkWritten(abs, rel string) error {
-	written, err := os.ReadFile(abs)
+func checkWritten(repo *os.Root, rel string) error {
+	f, err := repo.Open(rel)
+	if err != nil {
+		return err
+	}
+	written, err := io.ReadAll(f)
+	_ = f.Close()
 	if err != nil {
 		return err
 	}
 	pack, err := mockpack.Parse(written)
 	if err != nil {
-		_ = os.Remove(abs)
+		_ = repo.Remove(rel)
 		return fmt.Errorf("the written pack %s did not parse, so it was removed", rel)
 	}
 	if leaked := mockpack.ScanPack(pack); len(leaked) > 0 {
-		_ = os.Remove(abs)
+		_ = repo.Remove(rel)
 		return fmt.Errorf("the written pack %s still holds a value that must not be kept, at %s; the file was removed",
 			rel, strings.Join(leaked, ", "))
 	}
@@ -211,17 +283,22 @@ func merge(existing, fresh []local.Recording) []local.Recording {
 
 // readRecordings reads the recordings file, or returns nothing when there is
 // none yet.
-func readRecordings(file string) ([]local.Recording, error) {
-	body, err := os.ReadFile(file)
-	if errors.Is(err, os.ErrNotExist) {
+func readRecordings(repo *os.Root, rel string) ([]local.Recording, error) {
+	f, err := repo.Open(rel)
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	body, err := io.ReadAll(f)
+	_ = f.Close()
+	if err != nil {
+		return nil, err
+	}
 	recs, err := local.ParseRecordings(body)
 	if err != nil {
-		return nil, fmt.Errorf("the recordings file %s is damaged: %w", file, err)
+		return nil, fmt.Errorf("the recordings file %s is damaged: %w", rel, err)
 	}
 	return recs, nil
 }
@@ -229,10 +306,7 @@ func readRecordings(file string) ([]local.Recording, error) {
 // writeRecordings replaces the recordings file, creating its directory
 // private to the user. The file holds sanitized responses, but it is still a
 // copy of what a third party answered, so nobody else on the machine reads it.
-func writeRecordings(file string, recs []local.Recording) error {
-	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
-		return err
-	}
+func writeRecordings(repo *os.Root, rel string, recs []local.Recording) error {
 	var buf bytes.Buffer
 	for _, rec := range recs {
 		line, err := json.Marshal(rec)
@@ -242,8 +316,5 @@ func writeRecordings(file string, recs []local.Recording) error {
 		buf.Write(line)
 		buf.WriteByte('\n')
 	}
-	if err := os.WriteFile(file, buf.Bytes(), 0o600); err != nil {
-		return err
-	}
-	return os.Chmod(file, 0o600)
+	return writeAtomic(repo, rel, buf.Bytes(), 0o700, 0o600)
 }
