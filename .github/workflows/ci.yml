@@ -3158,7 +3158,12 @@ jobs:
       - edition-boundary
       - enterprise
       - documents
-    if: always()
+    # A draft pull request is not asked for a verdict: the control plane starts
+    # no check for a draft, so the product's own run skips it, and a lane that
+    # ran anyway would be red on every draft for a reason nobody can act on. A
+    # draft cannot be merged, so skipping the lane here lets nothing through.
+    # Every other event runs the lane and every needed job must be a success.
+    if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     steps:
       - name: Every blocking job passed
         run: |

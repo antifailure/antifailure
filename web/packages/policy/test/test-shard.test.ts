@@ -11,6 +11,16 @@ import { tmpdir } from 'node:os'
 import { spawnSync } from 'node:child_process'
 import { parseSpec, selectShard } from '../../../scripts/test-shard.mjs'
 
+// The CLI tests spawn test-shard.mjs. In CI the surrounding job sets AF_TEST_SHARD and
+// AF_SHARD_REPORT, which would make the child shard itself, so every child gets a copy
+// of the environment with both variables removed. Tests that need them set them explicitly.
+function cleanEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env }
+  delete env.AF_TEST_SHARD
+  delete env.AF_SHARD_REPORT
+  return env
+}
+
 const scriptPath = join(process.cwd(), '..', '..', 'scripts', 'test-shard.mjs')
 
 describe('parseSpec', () => {
@@ -215,7 +225,7 @@ describe('temp test', () => {
     assertDefined(dir, 'tempDir')
     const result = spawnSync(process.execPath, [scriptPath, join(dir, 'nonexistent.test.ts')], {
       stdio: 'pipe',
-      env: process.env,
+      env: cleanEnv(),
     })
     assert.notEqual(result.status, 0)
     const output = result.stdout.toString() + result.stderr.toString()
@@ -230,7 +240,7 @@ describe('temp test', () => {
     const singleFile = [testFiles[0]]
     const result = spawnSync(process.execPath, [scriptPath, ...singleFile], {
       stdio: 'pipe',
-      env: { ...process.env, AF_TEST_SHARD: '2/2' },
+      env: { ...cleanEnv(), AF_TEST_SHARD: '2/2' },
       cwd: dir,
     })
     assert.equal(result.status, 0)
@@ -247,7 +257,7 @@ describe('temp test', () => {
     try {
       const result = spawnSync(process.execPath, [scriptPath, ...testFiles], {
         stdio: 'pipe',
-        env: { ...process.env, AF_TEST_SHARD: '1/2', AF_SHARD_REPORT: reportDir },
+        env: { ...cleanEnv(), AF_TEST_SHARD: '1/2', AF_SHARD_REPORT: reportDir },
         cwd: dir,
       })
       assert.equal(result.status, 0)
@@ -275,7 +285,7 @@ describe('temp test', () => {
     assertDefined(dir, 'tempDir')
     const result = spawnSync(process.execPath, [scriptPath, ...testFiles], {
       stdio: 'pipe',
-      env: process.env, // no AF_TEST_SHARD
+      env: cleanEnv(), // no AF_TEST_SHARD
       cwd: dir,
     })
     assert.equal(result.status, 0)
@@ -291,7 +301,7 @@ describe('temp test', () => {
     assertDefined(dir, 'tempDir')
     const result = spawnSync(process.execPath, [scriptPath], {
       stdio: 'pipe',
-      env: process.env,
+      env: cleanEnv(),
     })
     assert.notEqual(result.status, 0)
     const output = result.stdout.toString() + result.stderr.toString()
@@ -304,7 +314,7 @@ describe('temp test', () => {
     assertDefined(testFiles[0], 'testFiles[0]')
     const result = spawnSync(process.execPath, [scriptPath, testFiles[0], testFiles[0]], {
       stdio: 'pipe',
-      env: process.env,
+      env: cleanEnv(),
     })
     assert.notEqual(result.status, 0)
     const output = result.stdout.toString() + result.stderr.toString()
@@ -330,7 +340,7 @@ describe('flag check', () => {
     
     const result = spawnSync(process.execPath, [scriptPath, '--test-concurrency=1', flagTestFile], {
       stdio: 'pipe',
-      env: process.env,
+      env: cleanEnv(),
       cwd: tempDir,
     })
     assert.equal(result.status, 0)

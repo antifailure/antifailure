@@ -431,3 +431,42 @@ runs:
         set +e
         docker images antifailure/golden --format '{{.Tag}}' | sort > "$RUNNER_TEMP/goldens-before.txt"
         echo "goldens before the suites: $(grep -c . "$RUNNER_TEMP/goldens-before.txt")"
+    # The engine tests run as shards, and an earlier package used to pull the
+    # images that later packages assumed were already on the machine. A shard
+    # without that package failed with "No such image: alpine:3.20" or "No such
+    # image: postgres:17-alpine" (CI run 48933903969, engine tests 3/5 and 4/5).
+    # A test that passes only when another package ran first on the same machine
+    # is a test isolation defect. This step makes the dependency explicit until
+    # each test pulls the images it uses. The list comes from the images named in
+    # engine/internal/**/*_test.go, so a new test image belongs here too.
+    - name: The images the suites assume are already on the machine
+      shell: bash
+      run: |
+        set -euo pipefail
+        images="postgres:17-alpine postgres:16-alpine postgres:16 alpine:3.20 busybox:latest busybox:1.36 nginx:alpine redis:7-alpine redis:7"
+        failed_dir="$(mktemp -d)"
+        pull_one() {
+          local image="$1" attempt
+          for attempt in 1 2 3; do
+            if docker pull "$image" > /dev/null 2>&1; then
+              return 0
+            fi
+            if [ "$attempt" -lt 3 ]; then sleep 5; fi
+          done
+          echo "$image" > "$failed_dir/$(printf '%s' "$image" | tr '/:' '__')"
+          return 1
+        }
+        pids=()
+        for image in $images; do
+          pull_one "$image" &
+          pids+=("$!")
+        done
+        for pid in "${pids[@]}"; do
+          wait "$pid" || true
+        done
+        if [ -n "$(ls -A "$failed_dir")" ]; then
+          echo "these images could not be pulled:"
+          cat "$failed_dir"/*
+          exit 1
+        fi
+        echo "every image the suites assume is on the machine"

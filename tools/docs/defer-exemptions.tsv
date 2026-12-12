@@ -43,7 +43,7 @@
 #   to do something, because refusing that page is what the test is for.
 #
 # path	rule	fragment	reason
-.github/workflows/ci.yml	an unfinished note	dependabot-core issue	Describes a marker in dependabot-core's own github-actions parser, which is why a digest here is refreshed by a person. A sentence about another project's code.
+.github/actions/engine-services/action.yml	an unfinished note	dependabot-core issue	Describes a marker in dependabot-core's own github-actions parser, which is why a digest here is refreshed by a person. A sentence about another project's code.
 CHANGELOG.md	work handed to a later change	a route collision becomes a hard error	Quotes the Astro build warning verbatim. The later version is Astro's, and the entry records why this site keeps its own 404 page.
 docs/plan/notes/dogfood.md	work handed to a later change	Measured here, `FROM alpine`	Quotes Docker's own deprecation notice for builder v1, which is the evidence for the measurement in the same paragraph.
 ee/engine/db/aurora/coded.go	an unfinished note	shaped token in the rendered	The shape of an error code, three capital letters between the prefix and the number, in the comment that explains how one is recognised. A format rather than an unfilled slot.
