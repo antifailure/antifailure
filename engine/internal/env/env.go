@@ -25,6 +25,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/antifailure/antifailure/engine/internal/build"
@@ -222,6 +223,11 @@ type Orchestrator struct {
 	// buildWith replaces the container builder, and is set only by tests. See
 	// runBuild.
 	buildWith func(context.Context, build.Request) (build.Result, error)
+	// buildParallel is how many service builds run at once. Zero means
+	// buildParallelDefault. Only tests set it; af up uses the default.
+	buildParallel int
+	// progressMu keeps a block of progress lines together. See say.
+	progressMu sync.Mutex
 }
 
 // MarkEphemeral bounds the lifetime of the environment this orchestrator
@@ -2818,7 +2824,36 @@ func (o *Orchestrator) branchFrom(
 	return version, branch, pooled, direct, nil
 }
 
+// buildParallelDefault is how many service builds run at once when the
+// orchestrator does not say otherwise. Four overlaps the slow parts of
+// separate images without starting every build of a large manifest at once
+// and saturating the daemon.
+const buildParallelDefault = 4
+
+// say writes lines to the progress sink as one block. The lock is held for
+// all of them, so the lines of a failed build's log stay together when other
+// builds are printing at the same time.
+func (o *Orchestrator) say(lines ...string) {
+	o.progressMu.Lock()
+	defer o.progressMu.Unlock()
+	for _, line := range lines {
+		o.progress(line)
+	}
+}
+
 // buildServices builds an image for every service in the manifest.
+//
+// The skip decisions come first, one service at a time in manifest order, so
+// the explanations print in the same order as they always did and before any
+// build starts. The builds that remain run concurrently, at most buildParallel
+// at a time. Each result is kept at its service's index, so the specs come back
+// in manifest order however the builds finish.
+//
+// The first real build failure cancels the rest. Every goroutine is waited for
+// before this returns, so no build outlives the call. The error returned is the
+// one for the earliest service in the manifest that failed for real, not the
+// context error the cancelled siblings return. The counts are the builds that
+// completed.
 func (o *Orchestrator) buildServices(
 	ctx context.Context, s *session, provided []string, platform *provider.ServiceEnv,
 ) ([]provider.ServiceSpec, int, int, error) {
@@ -2839,8 +2874,7 @@ func (o *Orchestrator) buildServices(
 		byDatastore[name] = true
 	}
 
-	var specs []provider.ServiceSpec
-	built, cached := 0, 0
+	var todo []schema.Service
 	for _, svc := range o.opts.Manifest.Services {
 		if svc.IsHTTPCron() {
 			// A platform cron is a route of a web service and has no process of
@@ -2858,20 +2892,100 @@ func (o *Orchestrator) buildServices(
 					"resolves to the store", svc.Name, svc.Name))
 			continue
 		}
-		image, wasCached, err := o.buildOne(ctx, s, svc, ig, platform)
-		if err != nil {
-			return nil, built, cached, err
+		todo = append(todo, svc)
+	}
+	if len(todo) == 0 {
+		return nil, 0, 0, nil
+	}
+
+	parallel := o.buildParallel
+	if parallel <= 0 {
+		parallel = buildParallelDefault
+	}
+	if parallel > len(todo) {
+		parallel = len(todo)
+	}
+
+	// The builds run under their own context, so a failure can stop the rest
+	// without touching the caller's context.
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	type outcome struct {
+		image  string
+		cached bool
+		done   bool
+	}
+	results := make([]outcome, len(todo))
+	failures := make([]error, len(todo))
+	// The semaphore is what bounds the concurrency. Each goroutine waits for a
+	// slot, so at most parallel builds are inside buildOne at once.
+	slots := make(chan struct{}, parallel)
+	var wg sync.WaitGroup
+	for i, svc := range todo {
+		wg.Add(1)
+		go func(i int, svc schema.Service) {
+			defer wg.Done()
+			select {
+			case slots <- struct{}{}:
+			case <-runCtx.Done():
+				return
+			}
+			defer func() { <-slots }()
+			if runCtx.Err() != nil {
+				return
+			}
+			image, wasCached, err := o.buildOne(runCtx, s, svc, ig, platform)
+			if err != nil {
+				// A build that stopped only because the shared context was
+				// cancelled is a consequence of a failure already recorded, or of
+				// the caller going away. Its own error is not a failure, so it is
+				// not recorded and does not cancel anything again.
+				if runCtx.Err() == nil || !isContextStop(err) {
+					failures[i] = err
+					cancel()
+				}
+				return
+			}
+			results[i] = outcome{image: image, cached: wasCached, done: true}
+		}(i, svc)
+	}
+	wg.Wait()
+
+	var specs []provider.ServiceSpec
+	built, cached := 0, 0
+	allDone := true
+	for i, svc := range todo {
+		if !results[i].done {
+			allDone = false
+			continue
 		}
-		if wasCached {
+		if results[i].cached {
 			cached++
 		} else {
 			built++
 		}
-		spec := serviceSpec(svc, image)
+		spec := serviceSpec(svc, results[i].image)
 		spec.Migrate = svc.Migrate
 		specs = append(specs, spec)
 	}
+	for _, err := range failures {
+		if err != nil {
+			return nil, built, cached, err
+		}
+	}
+	// The caller went away with builds still to do, and nothing failed for
+	// real, so the context error is the answer.
+	if !allDone && ctx.Err() != nil {
+		return nil, built, cached, ctx.Err()
+	}
 	return specs, built, cached, nil
+}
+
+// isContextStop reports whether err is the error a build returns when its
+// context is cancelled, as opposed to a failure of its own.
+func isContextStop(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
 // serviceSpec is the manifest service, as the runtime receives it.
@@ -3097,7 +3211,7 @@ func (o *Orchestrator) buildOneFrom(
 		if n > 3 {
 			shown = append(append([]string{}, shown[:3]...), fmt.Sprintf("and %d more", n-3))
 		}
-		o.progress(fmt.Sprintf("%s: left %s out of the build, checked out inside this repository: %s",
+		o.say(fmt.Sprintf("%s: left %s out of the build, checked out inside this repository: %s",
 			svc.Name, plural(n, "git worktree", "git worktrees"), strings.Join(shown, ", ")))
 	}
 
@@ -3113,8 +3227,8 @@ func (o *Orchestrator) buildOneFrom(
 	// number would be worse than the number. It names the directory, because
 	// the fix is one line in .dockerignore and that line needs a name.
 	if bctx.Oversized() {
-		o.progress(fmt.Sprintf("%s: the build context is %s", svc.Name, bctx.Explain()))
-		o.progress(fmt.Sprintf(
+		o.say(fmt.Sprintf("%s: the build context is %s", svc.Name, bctx.Explain()))
+		o.say(fmt.Sprintf(
 			"%s: that is sent to the builder on every build. Exclude what the image does not read in .dockerignore, which currently excludes %d paths",
 			svc.Name, bctx.Excluded))
 		o.event(s, events.Progress, svc.Name+": the build context is "+bctx.Explain(),
@@ -3134,7 +3248,7 @@ func (o *Orchestrator) buildOneFrom(
 	req.Progress = func(line string) {
 		o.event(s, events.BuildLog, line, events.F("service", svc.Name))
 		if o.opts.Verbose {
-			o.progress(line)
+			o.say(svc.Name + ": " + line)
 		}
 	}
 	if svc.Build != nil {
@@ -3184,7 +3298,7 @@ func (o *Orchestrator) buildOneFrom(
 			o.eventErr(s, events.BuildFailed, err.Error(), events.F("service", svc.Name))
 			return "", false, err
 		}
-		o.progress(fmt.Sprintf("%s: no Dockerfile, so %s", svc.Name, lowerFirst(bp.Why)))
+		o.say(fmt.Sprintf("%s: no Dockerfile, so %s", svc.Name, lowerFirst(bp.Why)))
 		req.Dockerfile = bp.Dockerfile
 		generated = bp
 		explained = true
@@ -3200,7 +3314,7 @@ func (o *Orchestrator) buildOneFrom(
 	// longer holds the dotenv files that name them. See buildEnvFiles.
 	files := buildEnvFiles(generated, bctx, contextRoot)
 	if missing := platformBuild(&req, platform, svc, files, buildDir, generated); len(missing) > 0 {
-		o.progress(fmt.Sprintf(
+		o.say(fmt.Sprintf(
 			"%s: its Dockerfile declares no ARG for %s, so the image is built without this "+
 				"environment's own value and a browser bundle built there keeps whatever the "+
 				"build finds; add an ARG and an ENV line for each before the build step",
@@ -3208,7 +3322,7 @@ func (o *Orchestrator) buildOneFrom(
 	}
 
 	if !explained {
-		o.progress(svc.Name + ": building")
+		o.say(svc.Name + ": building")
 	}
 	// Which builder, said out loud, once per service.
 	//
@@ -3218,7 +3332,7 @@ func (o *Orchestrator) buildOneFrom(
 	// regression that looks exactly like a slow machine, and Docker is
 	// removing it, so the day it disappears the message is already there.
 	if s.builder != nil && !s.builder.UsesBuildKit() {
-		o.progress(svc.Name + ": the daemon has no BuildKit, so this build uses the legacy builder and will be slow")
+		o.say(svc.Name + ": the daemon has no BuildKit, so this build uses the legacy builder and will be slow")
 		o.event(s, events.Warning, svc.Name+": building with the legacy builder",
 			events.F("service", svc.Name), events.F("builder", "legacy"))
 	}
@@ -3228,17 +3342,15 @@ func (o *Orchestrator) buildOneFrom(
 		// it is printed here whether or not verbose was asked for. Withholding
 		// it would leave somebody with a code and no reason.
 		if !o.opts.Verbose {
-			for _, line := range res.Log {
-				o.progress(line)
-			}
+			o.say(res.Log...)
 		}
 		o.eventErr(s, events.BuildFailed, err.Error(), events.F("service", svc.Name))
 		return "", false, err
 	}
 	if res.Cached {
-		o.progress(svc.Name + ": image is unchanged, nothing to build")
+		o.say(svc.Name + ": image is unchanged, nothing to build")
 	} else {
-		o.progress(fmt.Sprintf("%s: built in %s", svc.Name, res.Duration.Round(time.Second)))
+		o.say(fmt.Sprintf("%s: built in %s", svc.Name, res.Duration.Round(time.Second)))
 	}
 	o.event(s, events.BuildFinished, svc.Name+": built in "+res.Duration.Round(time.Second).String(),
 		events.F("service", svc.Name), events.F("cached", res.Cached),
