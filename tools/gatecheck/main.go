@@ -125,9 +125,10 @@ func main() {
 
 	justPath := filepath.Join(*root, "justfile")
 
-	// Every workflow that runs on a pull request, not just ci.yml. The promise
-	// being kept is "a green `just gate` means a green CI", and that promise is
-	// about whatever runs against a contributor's branch. Reading one file by
+	// Every workflow that runs on a pull request, not just ci.yml, plus the
+	// workflows listed in readWithoutPullRequestTrigger. The promise being kept
+	// is "a green `just gate` means a green CI", and that promise is about
+	// whatever runs against a contributor's branch. Reading one file by
 	// name would mean a second workflow could carry gates the justfile has
 	// never heard of, and nothing would say so.
 	//
@@ -1280,6 +1281,22 @@ func (w workflowSet) blocks() []block {
 // empty-set check in main catches the case where it stops matching anything.
 var pullRequestTrigger = regexp.MustCompile(`(?m)^\s{2,}pull_request:`)
 
+// readWithoutPullRequestTrigger names the workflows that are read even though
+// they have no pull_request trigger of their own, because their gates are part
+// of what a pull request runs or of what `just gate` must still cover.
+//
+// nightly.yml is the slow lane: no pull request waits on it, but the justfile
+// comparison has to see the gates it carries, or a gate only nightly.yml runs
+// would look like one nothing in CI runs.
+//
+// dogfood.yml runs on every pull request through ci.yml's call, not through a
+// trigger of its own. Without this entry its gates drop out of the comparison
+// and the exemptions that name them describe gates nothing runs.
+var readWithoutPullRequestTrigger = map[string]string{
+	"nightly.yml": "the slow lane, read so the justfile comparison sees its gates",
+	"dogfood.yml": "called by ci.yml on every pull request, so its gates run on one",
+}
+
 func pullRequestWorkflows(dir string) (workflowSet, error) {
 	var set workflowSet
 
@@ -1297,7 +1314,7 @@ func pullRequestWorkflows(dir string) (workflowSet, error) {
 		if err != nil {
 			return set, err
 		}
-		if !pullRequestTrigger.Match(body) {
+		if _, listed := readWithoutPullRequestTrigger[name]; !pullRequestTrigger.Match(body) && !listed {
 			continue
 		}
 		set.paths = append(set.paths, name)

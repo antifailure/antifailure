@@ -1233,6 +1233,27 @@ func TestAWorkflowThatRunsOnPullRequestsIsRead(t *testing.T) {
 	}
 }
 
+// The slow lane has no pull_request trigger, and it still counts: a gate that
+// only nightly.yml runs is run by CI as far as the justfile comparison is
+// concerned, or the comparison would call it a gate nothing runs.
+func TestTheNightlyWorkflowIsCountedWithoutAPullRequestTrigger(t *testing.T) {
+	dir := writeWorkflows(t, map[string]string{
+		"ci.yml":      "on:\n  push:\n    branches: [main]\n  pull_request:\njobs:\n  a:\n    steps:\n      - run: go test ./...\n",
+		"nightly.yml": "on:\n  schedule:\n    - cron: '23 3 * * *'\n  workflow_dispatch:\njobs:\n  b:\n    steps:\n      - run: go run ./tools/nightlyonly .\n",
+	})
+
+	set, err := pullRequestWorkflows(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(set.paths) != 2 {
+		t.Fatalf("read %v, want ci.yml and nightly.yml", set.paths)
+	}
+	if _, ok := scan(set.blocks())["tool nightlyonly"]; !ok {
+		t.Errorf("a gate only nightly.yml runs must count as run by CI for the justfile comparison, got %v", keys(scan(set.blocks())))
+	}
+}
+
 // A workflow that never runs against a branch is out of scope, and out of scope
 // for a stated reason rather than because it was left off a list.
 func TestAWorkflowThatDoesNotRunOnPullRequestsIsSkipped(t *testing.T) {

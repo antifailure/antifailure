@@ -15,40 +15,16 @@ name: Dogfood
 # minutes, and its failures are a report about the product rather than a
 # verdict on the diff.
 on:
-  pull_request:
-    # NOT GITHUB'S DEFAULT TYPES, BECAUSE THE DEFAULT WAS THE DEFECT.
-    #
-    # A bare `pull_request:` means opened, synchronize and reopened, and nothing
-    # else. The control plane opens the check this job reports to on those AND
-    # on ready_for_review, and on a draft it starts nothing at all:
-    # startGeneration in web/apps/api/src/github/lifecycle.ts returns "the pull
-    # request is a draft, so nothing was started". So a draft's run did the
-    # whole twenty minutes, was refused with HTTP 409 "no check is waiting on"
-    # its commit, and failed its last step (pull request 420, job
-    # 103756164719, and 414). Marking the pull request ready then started the
-    # check and no run of this workflow, so the red stood until somebody pushed
-    # or re-ran it by hand. Pull request 420 was marked ready at 17:04:17 on
-    # 2026-09-13 and no run of this file followed.
-    #
-    # ready_for_review starts the run the new check is waiting for.
-    # converted_to_draft starts a run whose check job is skipped, and because it
-    # shares the concurrency group below it cancels a run already in flight, so a
-    # pull request sent back to draft stops spending a runner on a report the
-    # control plane has just stopped waiting for. These are the customer
-    # workflow's types less `labeled` and `unlabeled`, which exist for the fork
-    # approval label: a fork's run here has no workflow identity and reports
-    # nothing either way, so a label would start twenty minutes that change
-    # nothing.
-    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   schedule:
     # Nightly, after the existing security scan, so two jobs are not competing
     # for the same runners.
     - cron: '17 4 * * *'
   workflow_dispatch:
-  # ci.yml calls this file on every push to main, so the product's own run is
-  # part of the CI run and one aggregate check can wait on it. A push is not
-  # a trigger here: the push comes in through the call, and the call carries
-  # the caller's event name.
+  # ci.yml calls this file on every push to main and on every pull request, so
+  # the product's own run is part of the CI run and one aggregate check can
+  # wait on it. A pull request gets this run through that call and never
+  # through a pull_request trigger here, so it is one check of one verdict.
+  # The call carries the caller's event name, and the job conditions below read it.
   workflow_call:
 
 # On main nothing supersedes anything, so every commit gets its own group,

@@ -1,0 +1,579 @@
+# The slow lane. Nightly and manual runs only, never a push or a pull request.
+#
+# It holds the checks too slow or too redundant to run on every change: the
+# fuzzers, the edition boundary slices, the release rebuild, the agent replay
+# and the documentation checks that decide nothing about what ships. Nothing
+# here blocks a merge. A red run opens one issue, through nightly-report.yml.
+#
+# This file exists apart from ci.yml so that no consumer selecting "the CI run
+# for this commit" can ever pick a nightly run. The checks that protect what
+# ships are in ci.yml, and ci.yml is the only place a push verdict comes from.
+
+name: Nightly
+
+on:
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Every commit gets its own group and nothing cancels: a run that has started is
+# left to finish, so the report sees every verdict in the order they came.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  # The slow lane. These jobs run only here, on the nightly schedule and on a
+  # manual run, and nothing here blocks a push or a pull request. A red run is
+  # reported by nightly-report.yml.
+  engine-fuzz:
+    name: engine fuzz
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # Full history, for the same reason the secrets job takes it. `just
+      # test-tools` below runs claimcheck's own tests, and two of them resolve
+      # the control plane image tag the self-hosting pages pin back to the
+      # commit it was built from. That commit is reachable from main and a
+      # depth-1 checkout cannot see it, so the tests failed here while the
+      # claimcheck binary passed in the job that had the history. They fail
+      # rather than skip on purpose: a check that cannot find its answer and
+      # reports green is the false green this repository has produced twice.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history, for the claimcheck tests described above.
+          fetch-depth: 0
+          # The tags, which a checkout does not fetch by default. tools/tagsync
+          # compares a version pin against the tags that exist, and against an
+          # empty tag list every pin would look unpublished. It refuses to run
+          # on an empty list rather than passing over nothing, so without this
+          # the job fails loudly instead of checking quietly, which is the right
+          # direction and still not the one anybody wants.
+          fetch-tags: true
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: engine/go.mod
+          cache: false
+
+      # Go build cache: the key moves once a day so the cache is rewritten at
+      # most once a day per job, branches only read main's cache, and the go
+      # build cache is content addressed so an older cache is always safe to
+      # restore.
+      - id: day
+        shell: bash
+        run: echo "day=$(date -u +%F)" >> $GITHUB_OUTPUT
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: gocache
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: gocache-engine-fuzz-${{ runner.os }}-${{ hashFiles('engine/go.sum', 'tools/go.sum', 'go.work.sum') }}-${{ steps.day.outputs.day }}
+          restore-keys: |
+            gocache-engine-fuzz-${{ runner.os }}-${{ hashFiles('engine/go.sum', 'tools/go.sum', 'go.work.sum') }}-
+            gocache-engine-fuzz-${{ runner.os }}-
+      - name: The engine's parsers survive arbitrary input
+        # The manifest is a file from the repository under test, and the
+        # detection engine reads that repository's contents, so both parse
+        # bytes somebody else wrote. C.7 says the customer's repository is data
+        # and never code, and a parser that panics on a crafted file is the
+        # cheapest way to break that promise.
+        #
+        # Both targets existed before this step and neither was ever fuzzed.
+        # `go test ./...` runs a fuzz target against its committed seed corpus
+        # and nothing else, which passes while exploring no input at all.
+        run: |
+          cd engine
+          go test ./internal/manifest -run FuzzParse -fuzz FuzzParse -fuzztime 60s
+          go test ./internal/detect -run FuzzAnalyzers -fuzz FuzzAnalyzers -fuzztime 60s
+
+      # Save Go build cache at the end of the job (only on main, only on cache miss)
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.ref == 'refs/heads/main' && steps.gocache.outputs.cache-hit != 'true' && success()
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: gocache-engine-fuzz-${{ runner.os }}-${{ hashFiles('engine/go.sum', 'tools/go.sum', 'go.work.sum') }}-${{ steps.day.outputs.day }}
+
+  agent-replay:
+    name: agent replay
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: engine/go.mod
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: sdk/typescript/package-lock.json
+      - name: Install replay prerequisites
+        timeout-minutes: 10
+        run: |
+          tools/ci/apt-network.sh
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+          npm --prefix sdk/typescript ci --no-audit --no-fund
+      - run: npm run typecheck
+        working-directory: sdk/typescript
+      - run: npm test
+        working-directory: sdk/typescript
+      - run: npm run build
+        working-directory: sdk/typescript
+      - name: Build the real CLI
+        run: go build -o ../bin/af ./cmd/af
+        working-directory: engine
+      - name: Replay the failure and prove the negative controls
+        run: npm run test:e2e
+        working-directory: sdk/typescript
+
+  edition-boundary-tests:
+    name: edition boundary tests ${{ matrix.shard }}/3
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    # Slices are balanced by measured test time in tools/internal/shard/weights.json,
+    # and the aggregate job proves the slices cover every package.
+    # The second look with ee present still happens inside each slice when a
+    # package fails without it.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: engine/go.mod
+          cache: false
+
+      # Go build cache: the key moves once a day so the cache is rewritten at
+      # most once a day per job, branches only read main's cache, and the go
+      # build cache is content addressed so an older cache is always safe to
+      # restore.
+      - id: day
+        shell: bash
+        run: echo "day=$(date -u +%F)" >> $GITHUB_OUTPUT
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: gocache
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: gocache-edition-test-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('engine/go.sum', 'tools/go.sum', 'go.work.sum') }}-${{ steps.day.outputs.day }}
+          restore-keys: |
+            gocache-edition-test-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('engine/go.sum', 'tools/go.sum', 'go.work.sum') }}-
+            gocache-edition-test-${{ matrix.shard }}-${{ runner.os }}-
+
+      - name: A pg_dump new enough for the servers those suites build
+        timeout-minutes: 10
+        # The same step the engine job carries, and for the same reason. This
+        # job runs the engine's own suites too, and several of them build a
+        # Postgres 17 and copy a schema out of it. The runner ships a 16
+        # client, pg_dump refuses to read a server newer than itself, and the
+        # failure lands in this job rather than in the one people expect.
+        #
+        # Two jobs repeating it is the honest cost of not having a composite
+        # action here. If you change one, change the other.
+        run: |
+          set -euo pipefail
+          sudo install -d /usr/share/postgresql-common/pgdg
+          # The signing key is in the tree, pinned by its fingerprint, rather than
+          # fetched on every run: the fetch failed three times on 2026-09-21 with
+          # curl (56) and each time turned a required context red having tested
+          # nothing. It is checked against PGDG's published fingerprint first.
+          gpg --show-keys --with-colons .github/keys/apt.postgresql.org.asc \
+            | grep -x "fpr:::::::::B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8:" >/dev/null
+          sudo install -m 0644 .github/keys/apt.postgresql.org.asc /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" \
+            | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+          tools/ci/apt-network.sh
+          sudo apt-get -o Acquire::Retries=5 update -qq
+          sudo apt-get -o Acquire::Retries=5 install -y -qq postgresql-client-17
+          test -x /usr/lib/postgresql/17/bin/pg_dump
+
+      - name: The community build does not need ee
+        # The proof rather than the assertion. ee is taken away and everything
+        # still has to build and pass, which is what the community binary is
+        # built from. A comment saying the boundary holds is not evidence.
+        #
+        # It used to be four lines of shell here, and the shell could not tell
+        # an edition violation from an engine test that was failing anyway. On
+        # 2026-09-08 that made this required context red on 13 of the 25 open
+        # pull requests, none of which were edition violations, and sent
+        # thirteen branches looking for an enterprise import that was not
+        # there. tools/editioncheck runs the packages it saw fail a second
+        # time with ee back, and reports which question it actually answered.
+        run: go run ./tools/editioncheck .
+        env:
+          AF_EDITION_SHARD: ${{ matrix.shard }}/3
+          AF_SHARD_REPORT: ${{ runner.temp }}/shard-reports
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: edition-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/shard-reports
+          if-no-files-found: error
+          retention-days: 3
+
+      # Save Go build cache at the end of the job (only on main, only on cache miss)
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.ref == 'refs/heads/main' && steps.gocache.outputs.cache-hit != 'true' && success()
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: gocache-edition-test-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('engine/go.sum', 'tools/go.sum', 'go.work.sum') }}-${{ steps.day.outputs.day }}
+
+  enterprise-fuzz:
+    name: enterprise license fuzz
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    # A real Postgres, for the same reason the control plane job has one. The
+    # enterprise web packages carry integration suites that drive single sign-on
+    # and provisioning through the real server against the real row-level
+    # security policies, and there is no version of that against a fake: the
+    # property under test is what Postgres refuses.
+    # Pinned by digest, because the tag moves and nothing updates it. The
+    # reasoning and the refresh procedure are in this file, above the
+    # af-cp-test container.
+    services:
+      postgres:
+        image: postgres:17-alpine@sha256:18cfe3ef5e6815560c98237d6216d1e5119702fb0f3894c8785dd58b8bbe5d73
+        env:
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: antifailure
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      AF_TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:5432/antifailure
+      # Every one of these suites skips itself when there is no database, which
+      # is right on a laptop and wrong here. Without this the job can go green
+      # having run none of them.
+      AF_REQUIRE_DATABASE: '1'
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: engine/go.mod
+          cache: false
+
+      # Go build cache: the key moves once a day so the cache is rewritten at
+      # most once a day per job, branches only read main's cache, and the go
+      # build cache is content addressed so an older cache is always safe to
+      # restore.
+      - id: day
+        shell: bash
+        run: echo "day=$(date -u +%F)" >> $GITHUB_OUTPUT
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: gocache
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: gocache-enterprise-fuzz-${{ runner.os }}-${{ hashFiles('engine/go.sum', 'tools/go.sum', 'go.work.sum', 'ee/engine/go.sum') }}-${{ steps.day.outputs.day }}
+          restore-keys: |
+            gocache-enterprise-fuzz-${{ runner.os }}-${{ hashFiles('engine/go.sum', 'tools/go.sum', 'go.work.sum', 'ee/engine/go.sum') }}-
+            gocache-enterprise-fuzz-${{ runner.os }}-
+
+      - name: The license parser survives arbitrary input
+        # It reads a value a customer pastes in, so the only property that
+        # matters is that no input makes it panic or accept something unsigned.
+        run: |
+          cd ee/engine
+          GOWORK=off go test ./license -run FuzzParse -fuzz FuzzParse -fuzztime 60s
+
+      # Save Go build cache at the end of the job (only on main, only on cache miss)
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.ref == 'refs/heads/main' && steps.gocache.outputs.cache-hit != 'true' && success()
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: gocache-enterprise-fuzz-${{ runner.os }}-${{ hashFiles('engine/go.sum', 'tools/go.sum', 'go.work.sum', 'ee/engine/go.sum') }}-${{ steps.day.outputs.day }}
+
+  reproducible:
+    name: the release rebuilds to the same bytes
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      # Full history, because the build stamps the commit date and a shallow
+      # checkout of a merge commit does not have the one the release would use.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0 }
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: engine/go.mod
+          cache-dependency-path: engine/go.sum
+
+      - name: Two builds of this commit produce the same release artifact
+        # G11, which was a local recipe and is now a job, because a gate that
+        # only ever runs on somebody's workstation is a gate that stops
+        # running. `just gate` still calls the same script, so the two cannot
+        # drift; this is the copy that runs on every pull request.
+        #
+        # It compares the archive as well as the binary. The previous version
+        # compared bin/af, which was already identical every time, and passed
+        # for months while all four .tar.gz files it stood in for differed
+        # between builds. The archive is what a person downloads and what
+        # checksums.txt names, so it is the one whose reproducibility is worth
+        # anything.
+        #
+        # This does not run through `just`. ci.yml never has: `just gate` is a
+        # workstation command whose recipes assume vale, lychee and cspell are
+        # installed, and cd.yml records what happened when a job copied it
+        # without its prerequisites. The script is the shared part.
+        run: ./tools/release/reproducible.sh
+
+  # The shard half of the edition boundary check. It reads the results of every
+  # slice of the edition boundary tests, so it runs beside them here, and it
+  # fails if a slice was skipped or a package was left out of every slice.
+  edition-boundary-slices:
+    name: edition boundary slices
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs:
+      - edition-boundary-tests
+    if: always()
+    steps:
+      # Shallow checkout is enough for the aggregate job; it only downloads
+      # artifacts and checks their results.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: engine/go.mod
+          cache: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: edition-shard-*
+          path: ${{ runner.temp }}/shard-reports
+          merge-multiple: true
+
+      - name: Every job the edition boundary check is made of passed
+        # A skipped or cancelled needed job reports success to a required check
+        # unless `if: always()` and an explicit result check are used, and a
+        # matrix whose size drifts from the number the tool was told would
+        # otherwise leave a slice of the packages untested with every job green.
+        run: |
+          echo "$NEEDS" | jq -e 'to_entries | all(.value.result == "success")' || {
+            echo "One or more edition boundary jobs failed or were skipped:"
+            echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+            exit 1
+          }
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+
+      - name: Every engine package ran in exactly one slice
+        # A skipped or cancelled needed job reports success to a required check
+        # unless `if: always()` and an explicit result check are used, and a
+        # matrix whose size drifts from the number the tool was told would
+        # otherwise leave a slice of the packages untested with every job green.
+        run: go run ./tools/editioncheck .
+        env:
+          AF_EDITION_SHARD_VERIFY: ${{ runner.temp }}/shard-reports
+          GOTOOLCHAIN: local
+
+  # The documentation and site checks that decide nothing about what ships. The
+  # four that read what the deploy is built from stay in ci.yml and block there.
+  # This job is named for what it checks, not for its most important step.
+  #
+  # It used to be called "no credentials in the tree", and the credential scan
+  # was the LAST of nine steps. A job stops at its first failure, so when an em
+  # dash failed prosecheck at step eight, `scanrepo` never executed and the
+  # check reported FAILED under a name that makes a security claim. Two agents
+  # read that as a credential in the tree and escalated. Neither reading was
+  # possible to check from the summary, because the absence of a step looks
+  # exactly like its failure.
+  #
+  # A false credential alarm is expensive twice: it burns an escalation now,
+  # and it teaches the next reader to discount the one that matters. So the
+  # scan is its own job below, and this one no longer claims to be it.
+  documents-nightly:
+    name: the documents and the site tell the truth, nightly
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # Full history. claimcheck resolves the control plane image tag the
+      # self-hosting pages pin back to the commit it was built from, and then
+      # asks whether the files those pages tell an operator to run exist in
+      # that commit's tree. A shallow checkout has no such commit, and the
+      # check FAILS rather than skipping when it cannot find one: an absent
+      # answer read as a satisfied condition is how this repository has
+      # produced false green twice already.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0 }
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: engine/go.mod
+          cache-dependency-path: engine/go.sum
+
+      - name: Every path the documents point at exists
+        # README, CONTRIBUTING and SECURITY between them told readers about an
+        # adversarial test suite, a provider authoring page, a changelog
+        # directory and a linter config, none of which existed. Each one is a
+        # dead end somebody finds only after following our instructions, and
+        # the security one was a promise to researchers.
+        run: go run ./tools/claimcheck .
+
+      - name: The three GitHub surfaces agree
+        # A customer's workflow calls check.yml, which calls action.yml, and
+        # GitHub reads each at a different moment. A `with:` key one passes
+        # and the next does not declare fails on the customer's pull request
+        # naming our file. The example is also embedded twice, for `af init`
+        # and for the pull request the App opens, and a drifted copy is the
+        # file a customer gets.
+        #
+        # It also RUNS action.yml's plan step against every dispatch a caller
+        # can send, and AF_DISPATCH hands it one more: the value GitHub itself
+        # renders for `toJSON(inputs)`, the expression the example passes.
+        # From #276 that step appended a `}` to any non-empty dispatch, so the
+        # `{}` a pull request renders reached jq as `{}}` and every customer's
+        # check failed in fourteen seconds. The job named `the action runs the
+        # way a customer's workflow runs it` runs the action whole, but with
+        # dispatch values it spells itself, so a rendering read off a real
+        # runner rather than typed into a test is the part only this job can
+        # supply.
+        env:
+          AF_DISPATCH: ${{ toJSON(inputs) }}
+        run: go run ./tools/actioncheck .
+
+      - name: The sidebar order is a decision rather than an accident
+        # Starlight breaks a tie in sidebar.order on file name, which the
+        # person editing a page cannot see and nothing else reports. 27 of the
+        # 78 ordered pages shared a number with a sibling, so a third of the
+        # sidebar was alphabetised by slug: "Watching a run" split the two
+        # runtime guides, "Provider limits" split the three provider pages,
+        # and On-call came before Standing up production.
+        run: go run ./tools/sidebarcheck .
+
+      - name: A numbered runbook still numbers itself
+        # Step headings are visible while editing and the cross references to
+        # them are not, four hundred lines away in prose, so inserting or
+        # removing a step renumbers one and silently invalidates the other.
+        # It reads the numbers only: a step deleted and every later step
+        # renumbered to close the hole is consistent and passes.
+        run: go run ./tools/runbookcheck .
+
+      - name: Every variable the product names at a user is documented
+        # af license install tells a paying customer to set AF_LICENSE_KEY and
+        # AF_ORG, then points them at the licensing page, and that page named
+        # neither, so the correct instructions did not exist anywhere. af doctor
+        # had the same shape with AF_PORT_RANGE_START. The control plane has had
+        # this check since config-docs.test.ts; the engine never did.
+        run: go run ./tools/varcheck .
+
+      - name: STATUS.md keeps the rule it states about itself
+        # STATUS.md is the answer this project gives to "does it do X yet", and
+        # it opens by naming the states a row may carry. Four rows carried a
+        # word outside that set, in three different spellings, one of which
+        # (`built`) is not a point on the scale at all. Nothing read the file.
+        run: go run ./tools/statuscheck .
+
+      - name: The manifests in the documentation are ones the engine accepts
+        # The gates above read style, spelling, links and repository paths. None
+        # of them knows what a manifest is, and a getting started page shipped
+        # telling readers to set control_plane.url. The engine refuses that with
+        # AF-MAN-002, "Unknown key", because the schema closes itself so that a
+        # typo cannot silently change an environment. The page was live on the
+        # site and every documentation gate was green.
+        run: go run ./tools/manifestcheck .
+
+      - name: A count of a closed set is its real size
+        # None of the gates above knows how many of anything there are. The
+        # schema, the error catalogue, the transform registry and the command
+        # tree each have one because each is declared in a machine readable
+        # file. The sets declared as Go constants had none, and that is where
+        # the worst instance was living: seventeen DDL lint rules, every one of
+        # which becomes a pull request finding, described in eight places as
+        # six. Fourteen wrong counts and not one overstatement, which is the
+        # signature of a sentence written accurately at one version and never
+        # revisited. It stays invisible because an understatement produces a
+        # happy user who never learns the feature exists.
+        run: go run ./tools/constcheck .
+
+      - name: A capability reaches every surface, or says why it does not
+        # The concurrent SQL workload shipped as `af load sql` and was reachable
+        # from nothing else. engine/internal/mcp referenced
+        # env.Orchestrator.SQLLoad nowhere at all, so an agent driving the MCP
+        # server could rehearse a migration, send HTTP traffic, drive a browser
+        # and explore, and could not ask the one question somebody changing an
+        # index, a lock, a storage parameter or a query is actually asking.
+        #
+        # Nothing here could see it. surfacecheck is about which packages may be
+        # imported and whether an export changed shape; wirecheck is about
+        # whether a documented variable can be delivered by an installation
+        # route; routecheck is about whether a route the site calls is served.
+        # A capability reachable from exactly one surface passes all three
+        # cleanly, which is how this one survived: the instruments were green
+        # and could not have been anything else.
+        #
+        # The inventory is the exported method set of *env.Orchestrator, read
+        # with the type checker, and the surfaces are the packages that import
+        # it. A fourth importer fails rather than being ignored, because a
+        # surface this gate cannot classify is "I could not look" and not "I
+        # looked and it was fine".
+        run: go run ./tools/paritycheck .
+
+      - name: The prose reads like a person wrote it
+        # The build plan asks for vale with "a custom rule that flags em dashes
+        # and double hyphens in prose". This is that rule. Em dashes are the
+        # most visible tell of text nobody wrote: they are what a machine
+        # reaches for when it cannot decide whether a clause is a parenthesis,
+        # a colon or a full stop. Code is exempt, because `--flag` is how an
+        # option is spelled.
+        run: go run ./tools/prosecheck .
+
+      - name: Every figure on the site says where it came from
+        # The site rendered an invented "fid 87%" fidelity score on two product
+        # pages. Nothing in the product computes it. It survived because it is
+        # drawn client side: curl on either page finds no "87" anywhere, so
+        # every audit over the built HTML came back clean. This reads the
+        # source, where the string is a literal, and demands a written source
+        # for any percentage or "N of M" a reader can see.
+        run: go run ./tools/figurecheck .
+
+      - name: The mode lists on the site are the modes the engine has
+        # The firewall product page's own section title read "Simulate,
+        # capture, mock, or deny". Two of those four words are not modes and
+        # four real ones were missing, on a page in the sitemap that returns
+        # 200 to anybody. Separately, synth reached the schema and the proxy
+        # and nothing that describes them, so the README, llms.txt, the
+        # product FAQ, the route metadata behind the JSON-LD and a published
+        # blog post had all settled on five. The complete list is declared in
+        # schemas/manifest.v1.json, so this is a claim a machine can check
+        # rather than one a reviewer has to notice.
+        run: go run ./tools/modecheck .
+
+      - name: Every contact route this repository publishes resolves
+        # CODE_OF_CONDUCT.md named conduct@antifailure.dev as the route for
+        # a person reporting harassment, and the legal pages named
+        # security@antifailure.dev for a researcher. The domain has no mail
+        # exchanger, an SPF policy authorising no sender, a DMARC policy of
+        # reject and a revoked DKIM key, so both went to the same silence and
+        # neither sender could tell. The site had already been fixed and the
+        # repository had not. Every address in the tree now needs a row in
+        # tools/docs/contact-routes.tsv saying who reads it, and an address
+        # with no row fails, which is what catches a domain nobody has checked.
+        run: go run ./tools/contactcheck .

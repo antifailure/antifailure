@@ -1,5 +1,5 @@
-# The nightly report. The slow lane of CI runs on a schedule and on a manual
-# dispatch, and it is the only place some gates run at all. When it goes red on
+# The nightly report. The slow lane runs in nightly.yml, on a schedule and on a
+# manual dispatch, and it is the only place some gates run at all. When it goes red on
 # main, nobody is told unless someone reads the Actions tab, so a red night can
 # sit unnoticed while later commits pile on top of it.
 #
@@ -9,9 +9,9 @@
 # that run. There is never more than one open issue with this title: a red that
 # arrives while the issue is open becomes a comment on it instead.
 #
-# WHY IT IS NOT A JOB INSIDE ci.yml. Same reasoning as ci-watch.yml. A job that
-# judges the nightly from inside CI would make a commit that passed its own
-# tests look red, and cd.yml gates on CI. Here the answer is loud and assignable
+# WHY IT IS NOT A JOB INSIDE nightly.yml. Same reasoning as ci-watch.yml. A job
+# that judges the nightly from inside the nightly run would make a commit that
+# passed its own tests look red, and cd.yml gates on CI. Here the answer is loud and assignable
 # and blocks nothing.
 #
 # WHY IT ONLY FIRES FOR THE SLOW LANE. Pushes and pull requests run the fast
@@ -27,10 +27,10 @@
 name: nightly-report
 
 on:
-  # A completed CI run triggers this with its conclusion already recorded, so a
+  # A completed Nightly run triggers this with its conclusion already recorded, so a
   # red nightly is reported within a minute of finishing.
   workflow_run:
-    workflows: [CI]
+    workflows: [Nightly]
     types: [completed]
 
 # Two nightly runs can finish close together. Queueing them, rather than
@@ -56,7 +56,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      # Reading the jobs of the triggering run and the history of CI runs.
+      # Reading the jobs of the triggering run and the history of Nightly runs.
       actions: read
       # Opening, commenting on and closing the issue.
       issues: write
@@ -104,7 +104,7 @@ jobs:
           # known to pass the gates. Everything between it and this run is the
           # list of suspects. Runs come back newest first, so the first match is
           # the one wanted.
-          good_sha=$(gh run list --workflow CI --branch main --status success \
+          good_sha=$(gh run list --workflow Nightly --branch main --status success \
             --json databaseId,headSha,event,createdAt --limit 100 \
             | jq -r --arg before "${RUN_CREATED}" \
               '[.[] | select((.event == "schedule" or .event == "workflow_dispatch") and .createdAt < $before)] | .[0].headSha // empty')
@@ -147,7 +147,7 @@ jobs:
 
           body_file="${RUNNER_TEMP}/nightly-report-body.md"
           {
-            printf '%s\n\n' "The nightly CI run on main finished red."
+            printf '%s\n\n' "The nightly run on main finished red."
             printf '%s\n\n' "Run: ${RUN_URL}"
             printf '%s\n\n' "Commit: ${HEAD_SHA}"
 
@@ -174,9 +174,9 @@ jobs:
             printf '\n'
 
             if [ -n "${good_sha}" ]; then
-              printf '%s\n' "This is the slow lane, so a push is not blocked by it. The first bad commit is in the range above; bisect it by running CI with workflow_dispatch on a commit in that range."
+              printf '%s\n' "This is the slow lane, so a push is not blocked by it. The first bad commit is in the range above; bisect it by running Nightly with workflow_dispatch on a commit in that range."
             else
-              printf '%s\n' "This is the slow lane, so a push is not blocked by it. The first bad commit is among the commits on main since the last green slow-lane run; bisect it by running CI with workflow_dispatch on a commit."
+              printf '%s\n' "This is the slow lane, so a push is not blocked by it. The first bad commit is among the commits on main since the last green slow-lane run; bisect it by running Nightly with workflow_dispatch on a commit."
             fi
           } > "${body_file}"
 
