@@ -106,7 +106,7 @@ func (o *Orchestrator) registerCheckSecrets(specs []check.Spec, base []string) {
 	names := manifest.SecretEnvNames(o.opts.Manifest)
 	names = append(names, base...)
 	for _, kv := range os.Environ() {
-		if name, _, ok := strings.Cut(kv, "="); ok && check.CredentialName(name) {
+		if name, _, ok := strings.Cut(kv, "="); ok && check.DeclaredEnvRefused(name) {
 			names = append(names, name)
 		}
 	}

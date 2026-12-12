@@ -218,3 +218,63 @@ func TestBlob_LongOrdinaryFileWithSecretLate(t *testing.T) {
 	require.NotContains(t, got, "withheld", "no line here is past the 1 MiB window")
 	require.True(t, strings.HasSuffix(got, "export GH="+redact.Marker+"\ndone\n"))
 }
+
+// A key whose line ends in a colon, followed by a nested key and its value on
+// the next line. The key "secrets" must not take "database_password" as its
+// value, which would leave the real value in place. The nested key and value
+// sit on one line, so the per-line pass removes the value and the key stays.
+func TestBlob_NestedAssignmentKeepsKeyAndRemovesValue(t *testing.T) {
+	t.Parallel()
+	r := redact.New()
+	input := "secrets:\n  database_password: VALUE123456789\n"
+
+	got := r.Blob(input)
+	require.Equal(t, "secrets:\n  database_password: [redacted]\n", got)
+	require.NotContains(t, got, "VALUE123456789", "the value must not survive")
+	require.Contains(t, got, "database_password", "the key name stays readable")
+	require.Contains(t, got, "secrets:", "the outer key name stays readable")
+}
+
+// A key with an equals sign, followed by a second key and a quoted value on
+// the next line. The first key must not capture the second key's name.
+func TestBlob_NestedEqualsAssignmentRemovesQuotedValue(t *testing.T) {
+	t.Parallel()
+	r := redact.New()
+	input := "API_TOKEN=\nDATABASE_PASSWORD=\"VALUE123456789\"\n"
+
+	got := r.Blob(input)
+	require.Equal(t, "API_TOKEN=\nDATABASE_PASSWORD=\""+redact.Marker+"\"\n", got)
+	require.NotContains(t, got, "VALUE123456789", "the quoted value must not survive")
+	require.Contains(t, got, "API_TOKEN=", "the first key name stays readable")
+	require.Contains(t, got, "DATABASE_PASSWORD=", "the second key name stays readable")
+}
+
+// A key followed by a second key on the next line, with the real value on the
+// line after that. Skipping the second key as a value must not skip the pair
+// it starts, so the value is still removed.
+func TestBlob_KeyOverKeyOverValueRemovesTheValue(t *testing.T) {
+	t.Parallel()
+	r := redact.New()
+	input := "password:\ntoken:\nVALUE123456789\n"
+
+	got := r.Blob(input)
+	require.NotContains(t, got, "VALUE123456789", "the value two lines down must not survive")
+	require.Equal(t, "password:\ntoken:\n"+redact.Marker+"\n", got)
+}
+
+// A PEM private key block with ordinary lines before and after it, passed
+// straight to Blob. The block goes, the lines around it stay.
+func TestBlob_PEMBlockBetweenOrdinaryLines(t *testing.T) {
+	t.Parallel()
+	r := redact.New()
+	input := "before the key\n" +
+		"-----BEGIN RSA PRIVATE KEY-----\n" +
+		"MIIEpAIBAAKCAQEAu1SU1LfVLPHCozMxH2Mo4lgOEePzNm0tRgeLezV6ffAt0gun\n" +
+		"-----END RSA PRIVATE KEY-----\n" +
+		"after the key\n"
+
+	got := r.Blob(input)
+	require.Equal(t, "before the key\n"+redact.Marker+"\nafter the key\n", got)
+	require.NotContains(t, got, "MIIEpAIB", "the key body must not survive")
+	require.NotContains(t, got, "BEGIN", "the header must not survive")
+}

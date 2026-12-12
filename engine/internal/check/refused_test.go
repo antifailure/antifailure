@@ -56,7 +56,7 @@ func TestRun_EnvBlockedBlocksOnlyChecksThatDeclareEnv(t *testing.T) {
 	r := runner(t)
 	const reason = "the secret names could not be established"
 	r.EnvBlocked = reason
-	withEnv, marker := markerSpec(t, "with-env", "NOT_A_SECRET_NAME")
+	withEnv, marker := markerSpec(t, "with-env", "PLAIN_SETTING_NAME")
 	noEnv := helperSpec("no-env", 0, "exit", "0")
 
 	results := r.Run(t.Context(), []Spec{withEnv, noEnv})
@@ -94,4 +94,16 @@ func TestAllowedEnv_DeclaredRefusedAndCredentialNamesAreNotPassed(t *testing.T) 
 func TestAllowedEnv_RefusedNamesMatchExactly(t *testing.T) {
 	got := AllowedEnv([]string{"FOO_BAR=1", "PATH=/bin"}, []string{"FOO_BAR"}, nil, []string{"FOO_BAR_BAZ"})
 	require.Equal(t, []string{"PATH=/bin", "FOO_BAR=1"}, got)
+}
+
+// A check that declares a secret-word name, with no credential rule matching
+// it, is blocked before it starts and the marker file is absent.
+func TestRun_DeclaredSecretWordNameBlocksTheCheckBeforeItStarts(t *testing.T) {
+	r := runner(t)
+	spec, marker := markerSpec(t, "uses", "MY_AUTH_HEADER")
+
+	res := one(t, r, spec)
+	require.Equal(t, VerdictBlocked, res.Verdict, res.Detail)
+	require.Contains(t, res.Detail, "MY_AUTH_HEADER")
+	requireNotRun(t, marker)
 }

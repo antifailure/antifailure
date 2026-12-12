@@ -102,3 +102,18 @@ func TestChecks_EnvAcceptsOrdinaryFlagNames(t *testing.T) {
 	m := mustParse(t, envManifest("[FOO_FLAG, _PRIVATE1, Mixed_Case]"))
 	require.Equal(t, []string{"FOO_FLAG", "_PRIVATE1", "Mixed_Case"}, m.Checks[0].Env)
 }
+
+// A check may not name a declared variable that holds a secret word, even when
+// no credential rule matches it. Each name is refused at its own list position.
+func TestChecks_EnvRefusesDeclaredSecretWordNames(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"MY_TOKEN_COUNT", "MY_AUTH_HEADER"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, err := parse(t, envManifest("["+name+"]"))
+			refusals := envRefusals(problems(t, err))
+			require.NotEmpty(t, refusals, "%s holds a secret word and must be refused", name)
+			require.Contains(t, messages(problems(t, err)), "is one of the engine's own credentials")
+		})
+	}
+}

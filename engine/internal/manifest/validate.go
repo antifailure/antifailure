@@ -4029,7 +4029,7 @@ func (v *validator) checkEnv(base string, c *schema.Check, secrets map[string]bo
 			v.add(field,
 				fmt.Sprintf("%q in check %q is not an environment variable name.", name, c.Name),
 				"Write the name as the environment sets it: letters, digits and underscores, not starting with a digit.")
-		case secrets[name] || check.CredentialName(name):
+		case secrets[name] || check.DeclaredEnvRefused(name):
 			v.add(field,
 				fmt.Sprintf("%s is one of the engine's own credentials, and a check never receives those.", name),
 				"Pass what the check needs through its own configuration instead.")

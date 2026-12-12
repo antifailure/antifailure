@@ -106,6 +106,16 @@ func CredentialName(name string) bool {
 	return isConnectionStringCredential(u)
 }
 
+// DeclaredEnvRefused reports whether a name a check declares in its env must be
+// refused: it holds a secret word, or it is one of the engine's own credentials.
+// The manifest validator, the registration of check secrets, the allowlist and
+// the host runner all ask this one question, so they cannot disagree about a
+// name. Names the manifest itself marks as secret are checked separately, by
+// the caller, through isRefusedName.
+func DeclaredEnvRefused(name string) bool {
+	return isSecretWord(name) || CredentialName(name)
+}
+
 // hasSuffixAny reports whether name ends in one of suffixes.
 func hasSuffixAny(name string, suffixes []string) bool {
 	for _, s := range suffixes {
@@ -168,7 +178,7 @@ func AllowedEnv(parent, declared, injected, refused []string) []string {
 		// or is one of the manifest's secret names, even though the parent holds
 		// it. The inherited path above already refuses credentials; this keeps a
 		// check from being handed one by name.
-		if isRefusedName(name, refused) || isSecretWord(name) || CredentialName(name) {
+		if isRefusedName(name, refused) || DeclaredEnvRefused(name) {
 			continue
 		}
 		if value, ok := values[name]; ok {

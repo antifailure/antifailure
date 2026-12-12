@@ -81,7 +81,25 @@ func TestAllowedEnv_RefusesDeclaredCredential(t *testing.T) {
 		"DATABASE_URL=postgres://localhost:5432/db",
 		"FOO_BAR_BAZ=baz-value",
 	}
-	got := AllowedEnv(parent, []string{"DATABASE_URL", "FOO_BAR_BAZ"}, nil)
+	got := AllowedEnv(parent, []string{"DATABASE_URL", "FOO_BAR_BAZ"}, nil, nil)
 	require.Equal(t, []string{"FOO_BAR_BAZ=baz-value"}, got,
 		"a declared credential must not pass, and a declared ordinary name must")
+}
+
+// A declared name that holds a secret word but matches no credential rule is
+// refused by the declared path. The parent holds both names, and neither is
+// passed; the ordinary name beside them still is.
+func TestAllowedEnv_RefusesDeclaredSecretWordNames(t *testing.T) {
+	for _, name := range []string{"MY_TOKEN_COUNT", "MY_AUTH_HEADER"} {
+		require.False(t, CredentialName(name), "%s matches no credential rule, so only the secret word refuses it", name)
+		require.True(t, DeclaredEnvRefused(name), "%s holds a secret word", name)
+	}
+	parent := []string{
+		"MY_TOKEN_COUNT=12",
+		"MY_AUTH_HEADER=auth-header-value-0001",
+		"FOO_BAR_BAZ=baz-value",
+	}
+	got := AllowedEnv(parent, []string{"MY_TOKEN_COUNT", "MY_AUTH_HEADER", "FOO_BAR_BAZ"}, nil, nil)
+	require.Equal(t, []string{"FOO_BAR_BAZ=baz-value"}, got,
+		"a declared secret-word name must not pass, and a declared ordinary name must")
 }

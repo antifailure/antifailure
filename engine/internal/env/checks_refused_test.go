@@ -65,13 +65,13 @@ func TestRunChecks_PrintedValueOfADeclaredNameIsRedacted(t *testing.T) {
 		t.Skipf("sh is not on PATH: %v", err)
 	}
 	const value = "plain-looking-value-98765"
-	t.Setenv("NOT_A_SECRET_NAME", value)
+	t.Setenv("PLAIN_SETTING_NAME", value)
 
 	m := &schema.Manifest{Name: "shop", Checks: []schema.Check{{
 		Name:    "prints",
 		Command: "sh",
-		Args:    []string{"-c", `echo "$NOT_A_SECRET_NAME"`},
-		Env:     []string{"NOT_A_SECRET_NAME"},
+		Args:    []string{"-c", `echo "$PLAIN_SETTING_NAME"`},
+		Env:     []string{"PLAIN_SETTING_NAME"},
 	}}}
 	o, err := New(Options{Root: t.TempDir(), Manifest: m, Redactor: redact.New()})
 	require.NoError(t, err)
@@ -82,4 +82,22 @@ func TestRunChecks_PrintedValueOfADeclaredNameIsRedacted(t *testing.T) {
 	require.Equal(t, check.VerdictPass, results[0].Verdict, results[0].Detail)
 	require.NotContains(t, results[0].Output, value, "the printed value must not reach the report")
 	require.Contains(t, results[0].Output, redact.Marker, "the printed value is replaced by the redaction marker")
+}
+
+// registerCheckSecrets registers the value of an environment name that holds a
+// secret word, even when no credential rule matches it, so a check that prints
+// the value has it removed from its output.
+func TestRegisterCheckSecrets_RegistersDeclaredSecretWordNames(t *testing.T) {
+	const value = "auth-header-value-0001"
+	t.Setenv("MY_AUTH_HEADER", value)
+	require.False(t, check.CredentialName("MY_AUTH_HEADER"), "no credential rule matches the name")
+
+	r := redact.New()
+	o, err := New(Options{Root: t.TempDir(), Manifest: &schema.Manifest{Name: "shop"}, Redactor: r})
+	require.NoError(t, err)
+	o.registerCheckSecrets(nil, nil)
+
+	got := r.String("the header is " + value)
+	require.NotContains(t, got, value, "the value of a secret-word name must be redacted")
+	require.Contains(t, got, redact.Marker)
 }

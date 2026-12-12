@@ -30,7 +30,7 @@ func (r *Runner) runOnHost(ctx context.Context, s Spec) outcome {
 		return outcome{blocked: r.EnvBlocked}
 	}
 	for _, name := range s.Env {
-		if isRefusedName(name, r.Refused) || CredentialName(name) {
+		if isRefusedName(name, r.Refused) || DeclaredEnvRefused(name) {
 			return outcome{blocked: fmt.Sprintf(
 				"the check names %s in env, which is one of the engine's own credentials, so it was not run", name)}
 		}

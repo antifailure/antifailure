@@ -86,6 +86,14 @@ type Rule struct {
 	//
 	// An empty Require means the pattern always runs.
 	Require []string
+	// RejectKeyValue stops a match that spans a newline from using a captured
+	// value that is itself a key. In "secrets:\n  db_password: VALUE", the key
+	// "secrets" reaches across the newline and captures "db_password" as its
+	// value, which would hide the key and leave VALUE in place. A capture that
+	// is an identifier followed by a colon or equals sign, or that ends in one,
+	// is left alone, and the scan resumes at its start so the pair it begins
+	// is still found. Matches on one line are never affected.
+	RejectKeyValue bool
 }
 
 // DefaultRules returns the built in pattern rules.
@@ -180,6 +188,7 @@ func DefaultRules() []Rule {
 		{Name: "secret-assignment", Group: 1,
 			Require: []string{"secret", "passwd", "password", "token", "apikey", "api_key", "api-key",
 				"access_key", "access-key", "private_key", "private-key", "credential", "client_id", "client-id"},
+			RejectKeyValue: true,
 			Pattern: regexp.MustCompile(
 				`(?i)[A-Za-z0-9_.-]*(?:secret|passwd|password|token|apikey|api[_-]key|` +
 					`access[_-]key|private[_-]key|credential|client[_-]id)[A-Za-z0-9_.-]*` +
@@ -404,6 +413,9 @@ func applyRule(rule Rule, s string) string {
 	if rule.Group == 0 {
 		return rule.Pattern.ReplaceAllString(s, Marker)
 	}
+	if rule.RejectKeyValue {
+		return applyGroupRejectingKeys(rule, s)
+	}
 	// Replace only the credential group, preserving the surrounding context,
 	// by rebuilding from submatch indexes. ReplaceAllStringFunc alone cannot
 	// do this because it does not expose group positions.
@@ -422,6 +434,67 @@ func applyRule(rule Rule, s string) string {
 		b.WriteString(s[last:loc[gi]])
 		b.WriteString(Marker)
 		last = loc[gi+1]
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
+
+// keyShapedValue matches a captured value that is a key: an identifier and one
+// separator, with the separator as the last character the capture took.
+var keyShapedValue = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.-]*[:=]$`)
+
+// isKeyShapedValue reports whether the capture s[vs:ve] is a key rather than a
+// credential: it is key shaped itself, or the text after it, past optional
+// spaces and tabs, is a colon or an equals sign.
+func isKeyShapedValue(s string, vs, ve int) bool {
+	if keyShapedValue.MatchString(s[vs:ve]) {
+		return true
+	}
+	j := ve
+	for j < len(s) && (s[j] == ' ' || s[j] == '\t') {
+		j++
+	}
+	return j < len(s) && (s[j] == ':' || s[j] == '=')
+}
+
+// applyGroupRejectingKeys is applyRule for a rule with RejectKeyValue set. It
+// finds matches the way FindAllStringSubmatchIndex does, except that a match
+// spanning a newline whose captured value is a key is skipped, and the scan
+// resumes at the start of that value rather than after it, so the key it
+// names is still matched against the value after it.
+func applyGroupRejectingKeys(rule Rule, s string) string {
+	gi := 2 * rule.Group
+	var b strings.Builder
+	b.Grow(len(s))
+	last := 0
+	pos := 0
+	for pos <= len(s) {
+		loc := rule.Pattern.FindStringSubmatchIndex(s[pos:])
+		if loc == nil {
+			break
+		}
+		for k := range loc {
+			if loc[k] >= 0 {
+				loc[k] += pos
+			}
+		}
+		start, end := loc[0], loc[1]
+		if end == start {
+			pos = end + 1
+		} else {
+			pos = end
+		}
+		if gi+1 >= len(loc) || loc[gi] < 0 {
+			continue
+		}
+		vs, ve := loc[gi], loc[gi+1]
+		if strings.Contains(s[start:end], "\n") && isKeyShapedValue(s, vs, ve) {
+			pos = vs
+			continue
+		}
+		b.WriteString(s[last:vs])
+		b.WriteString(Marker)
+		last = ve
 	}
 	b.WriteString(s[last:])
 	return b.String()

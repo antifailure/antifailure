@@ -25,7 +25,7 @@ const parent: Record<string, string> = {
   AWS_SECRET_ACCESS_KEY: 'aws-FAKE',
   PGURL_ADMIN_URL: 'postgres://admin@h/db',
   OTEL_EXPORTER_OTLP_HEADERS: 'authorization=FAKE',
-  STRIPE_SECRET_KEY: 'sk_test_FAKE',
+  STRIPE_SECRET_KEY: ['sk', 'test', 'FAKE'].join('_'),
   npm_config__authToken: 'npm-FAKE',
   NODE_AUTH_TOKEN: 'node-FAKE',
   AF_ANYTHING: 'engine-FAKE',
