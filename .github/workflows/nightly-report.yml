@@ -1,0 +1,193 @@
+# The nightly report. The slow lane of CI runs on a schedule and on a manual
+# dispatch, and it is the only place some gates run at all. When it goes red on
+# main, nobody is told unless someone reads the Actions tab, so a red night can
+# sit unnoticed while later commits pile on top of it.
+#
+# WHAT IT SAYS. One GitHub issue, titled "Nightly CI is red on main", names the
+# gates that failed and the commits that could have broken them. When a later
+# slow-lane run on main is green, the issue is closed with a comment that names
+# that run. There is never more than one open issue with this title: a red that
+# arrives while the issue is open becomes a comment on it instead.
+#
+# WHY IT IS NOT A JOB INSIDE ci.yml. Same reasoning as ci-watch.yml. A job that
+# judges the nightly from inside CI would make a commit that passed its own
+# tests look red, and cd.yml gates on CI. Here the answer is loud and assignable
+# and blocks nothing.
+#
+# WHY IT ONLY FIRES FOR THE SLOW LANE. Pushes and pull requests run the fast
+# lane. A red on one of those is already seen by whoever pushed it, and an issue
+# for every push would bury the one that matters. The job's `if` keeps this
+# workflow silent for them.
+#
+# WHAT IS TRUSTED. Job names, shas and commit subjects are the only text that
+# goes into the body. Commit subjects are written by whoever pushed, so they are
+# treated as data: they reach the issue through a file and --body-file, never
+# through the shell command line. Every value from the event reaches the script
+# through `env:`, never through ${{ }} inside `run:`.
+name: nightly-report
+
+on:
+  # A completed CI run triggers this with its conclusion already recorded, so a
+  # red nightly is reported within a minute of finishing.
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+# Two nightly runs can finish close together. Queueing them, rather than
+# cancelling the older one, means the issue always ends up matching the newest
+# verdict in the order the runs finished.
+concurrency:
+  group: nightly-report
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    name: report the slow lane on main
+    # Pushes and pull requests never open this issue, and neither does a run on
+    # any branch other than main.
+    if: >-
+      github.event.workflow_run.head_branch == 'main' &&
+      (github.event.workflow_run.event == 'schedule' ||
+       github.event.workflow_run.event == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      # Reading the jobs of the triggering run and the history of CI runs.
+      actions: read
+      # Opening, commenting on and closing the issue.
+      issues: write
+    steps:
+      - name: Open, update or close the nightly issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          RUN_EVENT: ${{ github.event.workflow_run.event }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_CREATED: ${{ github.event.workflow_run.created_at }}
+        run: |
+          set -euo pipefail
+
+          title="Nightly CI is red on main"
+
+          echo "Triggering run ${RUN_ID} (${RUN_EVENT} on main) concluded: ${RUN_CONCLUSION}"
+
+          # A green slow-lane run closes the issue. A closed issue is not
+          # reopened here: the next red opens a fresh one.
+          if [ "${RUN_CONCLUSION}" = "success" ]; then
+            existing=$(gh issue list --state open --search "\"${title}\" in:title" \
+              --json number --jq '.[0].number // empty')
+            if [ -n "${existing}" ]; then
+              gh issue close "${existing}" \
+                --comment "The slow-lane run ${RUN_URL} on main finished green. Closed by nightly-report."
+              echo "Closed issue #${existing}."
+            else
+              echo "The nightly run is green and no open issue exists. Nothing to do."
+            fi
+            exit 0
+          fi
+
+          # Only a real failure is a red verdict. Cancelled and skipped runs say
+          # nothing about the code, so they leave the issue alone.
+          if [ "${RUN_CONCLUSION}" != "failure" ] && [ "${RUN_CONCLUSION}" != "timed_out" ]; then
+            echo "Conclusion is '${RUN_CONCLUSION}', which is not a verdict on the code. Nothing opened or closed."
+            exit 0
+          fi
+
+          # The newest earlier green slow-lane run on main is the last point
+          # known to pass the gates. Everything between it and this run is the
+          # list of suspects. Runs come back newest first, so the first match is
+          # the one wanted.
+          good_sha=$(gh run list --workflow CI --branch main --status success \
+            --json databaseId,headSha,event,createdAt --limit 100 \
+            | jq -r --arg before "${RUN_CREATED}" \
+              '[.[] | select((.event == "schedule" or .event == "workflow_dispatch") and .createdAt < $before)] | .[0].headSha // empty')
+
+          # The failing gates. Jobs that were skipped or passed are not listed,
+          # so the reader sees only what turned the run red.
+          if ! jobs=$(gh api --paginate "repos/${GH_REPO}/actions/runs/${RUN_ID}/jobs?per_page=100" \
+              --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | "- " + .name + " " + .html_url'); then
+            jobs=""
+            jobs_note="The failing jobs could not be read from the API. Open the run to see them."
+          fi
+          if [ -n "${jobs}" ]; then
+            job_count=$(printf '%s\n' "${jobs}" | wc -l | tr -d ' ')
+          else
+            job_count=0
+          fi
+
+          # The commit range. The compare API returns the commits in order, so
+          # the list is cut to 60 lines to keep the issue readable, and the
+          # number left out is stated.
+          range_text=""
+          if [ -n "${good_sha}" ]; then
+            if ! commits=$(gh api "repos/${GH_REPO}/compare/${good_sha}...${HEAD_SHA}" \
+                --jq '.commits[] | "- " + .sha[0:8] + " " + (.commit.message | split("\n")[0])'); then
+              commits=""
+              range_text="The commit range could not be read from the API. Compare ${good_sha} with ${HEAD_SHA} by hand."
+            fi
+            if [ -z "${range_text}" ]; then
+              if [ -n "${commits}" ]; then
+                total=$(printf '%s\n' "${commits}" | wc -l | tr -d ' ')
+                range_text=$(printf '%s\n' "${commits}" | sed -n '1,60p')
+                if [ "${total}" -gt 60 ]; then
+                  range_text="${range_text}"$'\n'"- ${total} commits in total. $((total - 60)) more are not listed here. The full range is at https://github.com/${GH_REPO}/compare/${good_sha}...${HEAD_SHA}"
+                fi
+              else
+                range_text="No commits sit between the last green nightly run and this one."
+              fi
+            fi
+          fi
+
+          body_file="${RUNNER_TEMP}/nightly-report-body.md"
+          {
+            printf '%s\n\n' "The nightly CI run on main finished red."
+            printf '%s\n\n' "Run: ${RUN_URL}"
+            printf '%s\n\n' "Commit: ${HEAD_SHA}"
+
+            if [ "${job_count}" -eq 0 ]; then
+              printf '%s\n' "Failing gates: none were listed by the API. Open the run to see what turned it red."
+            elif [ "${job_count}" -eq 1 ]; then
+              printf '%s\n' "Failing gate (1):"
+              printf '%s\n' "${jobs}"
+            else
+              printf '%s\n' "Failing gates (${job_count}):"
+              printf '%s\n' "${jobs}"
+            fi
+            if [ -n "${jobs_note:-}" ]; then
+              printf '\n%s\n' "${jobs_note}"
+            fi
+            printf '\n'
+
+            if [ -n "${good_sha}" ]; then
+              printf '%s\n' "Commits since the last green nightly run, ${good_sha}, that could have broken them:"
+              printf '%s\n' "${range_text}"
+            else
+              printf '%s\n' "No earlier green nightly run was found, so the commits that could have broken the gates are not listed."
+            fi
+            printf '\n'
+
+            if [ -n "${good_sha}" ]; then
+              printf '%s\n' "This is the slow lane, so a push is not blocked by it. The first bad commit is in the range above; bisect it by running CI with workflow_dispatch on a commit in that range."
+            else
+              printf '%s\n' "This is the slow lane, so a push is not blocked by it. The first bad commit is among the commits on main since the last green slow-lane run; bisect it by running CI with workflow_dispatch on a commit."
+            fi
+          } > "${body_file}"
+
+          # One open issue at a time. A red while the issue is open adds a
+          # comment with the same body, so the history stays on one thread.
+          existing=$(gh issue list --state open --search "\"${title}\" in:title" \
+            --json number --jq '.[0].number // empty')
+          if [ -n "${existing}" ]; then
+            gh issue comment "${existing}" --body-file "${body_file}"
+            echo "Commented on issue #${existing}."
+          else
+            gh issue create --title "${title}" --body-file "${body_file}"
+            echo "Opened the nightly issue."
+          fi
