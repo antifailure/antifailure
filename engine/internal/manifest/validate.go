@@ -2823,6 +2823,21 @@ func (v *validator) policy(m *schema.Manifest) {
 		}
 	}
 
+	if c := p.Coverage; c != nil {
+		// An empty level is allowed here because normalize fills it in with
+		// warn. Anything else must be one of the three levels.
+		if c.Level != "" && !knownPolicyLevel(c.Level) {
+			v.add("policy.coverage.level",
+				fmt.Sprintf("%q is not a policy level.", string(c.Level)),
+				"The levels are ignore, warn and fail. Use fail to stop the merge when a run exercises less than min_ratio of the routes, warn to report it, and ignore to drop the finding while still showing the coverage section.")
+		}
+		if c.MinRatio < 0 || c.MinRatio > 1 {
+			v.add("policy.coverage.min_ratio",
+				fmt.Sprintf("The minimum ratio %g is outside 0 to 1.", c.MinRatio),
+				"min_ratio is the share of routes a run must exercise, so it is a fraction: 0.6 is 60 percent. Leave it out to have no minimum.")
+		}
+	}
+
 	if l := p.MigrationLock; l != nil && l.FailMS > 0 && l.WarnMS > l.FailMS {
 		v.add("policy.migration_lock.fail_ms",
 			fmt.Sprintf("The failing threshold %.0fms is below the warning threshold %.0fms.", l.FailMS, l.WarnMS),

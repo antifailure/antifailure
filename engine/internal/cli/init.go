@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 
+	"github.com/antifailure/antifailure/engine/internal/coverage"
 	"github.com/antifailure/antifailure/engine/internal/detect"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
@@ -295,6 +296,25 @@ func runInit(ctx context.Context, env *Env, opts initOptions) error {
 	onGitHub := githubRemote(env.WorkDir)
 	if onGitHub {
 		res.Draft.GitHub = draftGitHub()
+	}
+
+	// Stubs for page groups no workflow reaches yet, after the templated ones.
+	// They come from this repository's own routes rather than from its
+	// dependencies, so they are added here and not counted under Assumed. Each
+	// is tagged draft and has no expect, and a person writes that before relying
+	// on it. Existing workflows are never changed: init writes a fresh manifest.
+	stubs := draftInitStubs(env.WorkDir, res.Draft)
+	if stubs.drafted > 0 || stubs.left > 0 {
+		line := fmt.Sprintf("Drafted %s for page groups no workflow reaches yet (tagged draft).",
+			plural(stubs.drafted, "workflow stub", "workflow stubs"))
+		if stubs.left > 0 {
+			noun := "page groups"
+			if stubs.left == 1 {
+				noun = "page group"
+			}
+			line += fmt.Sprintf(" %d more %s can be drafted with af coverage --draft.", stubs.left, noun)
+		}
+		env.Out.Note(StyleDim, line)
 	}
 
 	// The draft is normalized and validated before it is written, so af init
@@ -919,6 +939,32 @@ func renderInitSummary(env *Env, res *detect.Result, assumed map[string]string, 
 // The header matters more than it looks. This file gets committed and read by
 // people who did not run the command, and the first thing they need to know is
 // that everything not listed under egress is blocked.
+// initStubLimit is how many workflow stubs af init drafts beside the templated
+// ones. Five keeps the file something a person reads through; af coverage
+// --draft drafts the rest.
+const initStubLimit = 5
+
+// initStubs is what draftInitStubs added to the draft manifest.
+type initStubs struct {
+	drafted int // stubs appended to the manifest's workflows
+	left    int // page groups that had a stub to draft but were past the limit
+}
+
+// draftInitStubs appends up to initStubLimit stubs for the page routes this
+// repository has and no run has reached. Nothing has run yet, so every route is
+// untouched, and the routes come from the source alone. A repository that is not
+// a framework the coverage detectors know gets no stubs, and no error.
+func draftInitStubs(root string, m *schema.Manifest) initStubs {
+	inv := coverage.Enumerate(root, m, coverage.DefaultDetectors()...)
+	rep := coverage.Compute(inv, nil, coverage.Options{})
+	prefixes, _ := coverage.ProtectedPrefixes(root)
+	result := coverage.DraftWorkflows(rep.Routes, m.Workflows, prefixes, draftPersonaName(m.Personas), initStubLimit)
+	for _, d := range result.Drafts {
+		m.Workflows = append(m.Workflows, d.Workflow)
+	}
+	return initStubs{drafted: len(result.Drafts), left: result.Skipped}
+}
+
 func renderManifest(m *schema.Manifest) ([]byte, error) {
 	return renderManifestWithNotes(m, nil)
 }

@@ -102,6 +102,7 @@ start of the response contains a string.`),
 			if err != nil {
 				return err
 			}
+			recordCronFire(e, args[0])
 			failure := env.JudgeCronRun(run, expectStatus, expectBody)
 
 			if e.Out.Format == FormatJSON {

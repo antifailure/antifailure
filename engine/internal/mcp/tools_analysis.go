@@ -760,6 +760,7 @@ func describePolicyConfig(p report.Policy) *policyDoc {
 			{Rule: "masking", Level: string(p.Masking)},
 			{Rule: "cleanup", Level: string(p.Cleanup)},
 			{Rule: "workflows_unverified", Level: string(p.WorkflowsUnverified)},
+			{Rule: "coverage", Level: string(p.Coverage)},
 		},
 	}
 }

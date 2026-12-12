@@ -1758,6 +1758,12 @@ type Policy struct {
 	// about the application, because every one was blocked or unverified or
 	// because none was declared.
 	WorkflowsUnverified PolicyLevel `json:"workflows_unverified,omitempty" yaml:"workflows_unverified,omitempty"`
+	// Coverage is how the route coverage report counts against the check. It
+	// only ever raises a finding when MinRatio is set and the share of routes
+	// the run exercised is below it. Without a minimum the report is shown and
+	// nothing fails, so a project adopting coverage is never failed by it on
+	// the day it turns on.
+	Coverage *CoveragePolicy `json:"coverage,omitempty" yaml:"coverage,omitempty"`
 	// Review is a finding from the static code reviewer, the LLM-backed lane
 	// that reads the change's added lines for correctness defects. It defaults
 	// to warn rather than fail, because the reviewer is probabilistic and must
@@ -1802,6 +1808,26 @@ type LockPolicy struct {
 	// FailMS fails the check on a lock held at least this long. It must not be
 	// below WarnMS, which the validator enforces.
 	FailMS float64 `json:"fail_ms,omitempty" yaml:"fail_ms,omitempty"`
+}
+
+// CoveragePolicy is the route coverage block: how much of the application's
+// route inventory a run must exercise before the check stops reporting the
+// gap.
+//
+// Level is what a finding below the minimum does to the check, and it defaults
+// to warn. MinRatio is the smallest share of routes that must be exercised,
+// from 0 to 1, and zero means no minimum. With no minimum nothing is ever
+// raised, whatever Level says, because a coverage figure is only a claim about
+// the application once somebody has said what share of it they expect a run to
+// reach.
+type CoveragePolicy struct {
+	// Level is ignore, warn or fail. Ignore drops the finding while the
+	// coverage section of the report is still shown, so a reader still sees
+	// what was not tested.
+	Level PolicyLevel `json:"level,omitempty" yaml:"level,omitempty"`
+	// MinRatio is the share of routes a run must exercise, between 0 and 1.
+	// A ratio equal to the minimum passes.
+	MinRatio float64 `json:"min_ratio,omitempty" yaml:"min_ratio,omitempty"`
 }
 
 // RuntimeProvider names where environments run.

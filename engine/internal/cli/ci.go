@@ -253,6 +253,7 @@ change.`),
 				}
 				finished = true
 				tearDown()
+				attachCoverage(e, m, &run, started, gate)
 				// Assembled in one place and in a deliberate order, because
 				// findings at the same level are shown in the order they were
 				// added: what the change does to the database, what it reached
@@ -797,6 +798,7 @@ func reportWorkflows(results []env.WorkflowResult) []report.Workflow {
 		out = append(out, report.Workflow{
 			Name: r.Workflow, Verdict: r.Outcome.Verdict, Cause: r.Outcome.Cause, Detail: r.Outcome.Detail,
 			Steps: r.Outcome.Reproduction, Trace: r.Evidence.Trace,
+			Visited: r.Visited, Requests: exploreRequests(r.Requests),
 		})
 	}
 	return out

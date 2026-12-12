@@ -278,8 +278,12 @@ var commandExamples = map[string]string{
 		"af volume record\n" +
 		"af volume record --out .antifailure/volume.json",
 	"af volume show": "af volume show",
-	"af cron":        "af cron list",
-	"af cron list":   "af cron list",
+	"af coverage": "" +
+		"# The last run's route coverage, from the stored report.\n" +
+		"af coverage\n" +
+		"af coverage --refresh",
+	"af cron":      "af cron list",
+	"af cron list": "af cron list",
 	"af cron run": "" +
 		"af cron run tick\n" +
 		"af cron run tick --expect-status 200 --expect-body ok",

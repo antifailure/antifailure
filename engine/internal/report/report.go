@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/antifailure/antifailure/engine/internal/coverage"
 	"github.com/antifailure/antifailure/engine/internal/explore"
 	"github.com/antifailure/antifailure/engine/internal/pgcrash"
 	"github.com/antifailure/antifailure/engine/internal/phasetime"
@@ -63,6 +64,10 @@ type Run struct {
 	Verification *Verification
 	Cleanup      *Cleanup
 	Insights     *Insights
+	// Coverage is how many of the application's routes this run exercised, and
+	// which it did not reach. Nil when no inventory was taken, which the section
+	// says nothing about rather than reading as a clean run.
+	Coverage *coverage.Report `json:"coverage,omitempty"`
 	// Chaos is what the fault injection run broke and what the recovery
 	// afterwards was shown to have done.
 	Chaos *Chaos
@@ -183,6 +188,11 @@ type Workflow struct {
 	Detail string
 	Steps  []string
 	Trace  string
+	// Visited and Requests are what the workflow's browser reached, carried into
+	// route coverage. Empty means the runner did not say, not that it reached
+	// nothing.
+	Visited  []string          `json:"visited,omitempty"`
+	Requests []explore.Request `json:"requests,omitempty"`
 }
 
 // Invariant is what the data said after the workflows ran.
@@ -757,6 +767,14 @@ func (r Run) Markdown() string {
 			fmt.Fprintf(&b, "| `%s` | %s | %s |\n", w.Name, symbol(w.Verdict), oneLine(detail))
 		}
 		b.WriteString("\n")
+	}
+
+	// Right after the workflow table and before the notes, because it is a
+	// statement about how much of the application the table covers. A green
+	// table over a run that reached a fifth of the routes is the reading this
+	// section exists to correct.
+	if r.Coverage != nil {
+		b.WriteString(r.Coverage.Markdown(15))
 	}
 
 	// Folded, because the audience did not ask for this comment. Somebody who

@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/antifailure/antifailure/engine/internal/coverage"
 	"github.com/antifailure/antifailure/engine/internal/env"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/phasetime"
@@ -29,7 +30,8 @@ type TestJSON struct {
 	Phases []phasetime.Timing `json:"phases"`
 	// Usage is what the model calls in this run cost, summed across every
 	// workflow result. Absent when no result carried usage.
-	Usage *env.Usage `json:"usage,omitempty"`
+	Usage    *env.Usage       `json:"usage,omitempty"`
+	Coverage *coverage.Report `json:"coverage,omitempty"`
 }
 
 func newTestCommand(e *Env) *cobra.Command {
@@ -63,11 +65,12 @@ them on this machine whatever the organization decided.`),
 			if fork := forkGate(e); fork.Refused {
 				return refuseFork(fork)
 			}
-			o, err := orchestrator(e, branch, false)
+			o, m, err := orchestratorWithManifest(e, branch)
 			if err != nil {
 				return err
 			}
 			e.Out.Section("Running workflows")
+			started := e.Clock.Now()
 			report, err := o.Test(cmd.Context(), env.TestOptions{
 				Only: only, Attempts: attempts, Headed: headed, RunnerPath: runner,
 				Concurrency: concurrency,
@@ -75,6 +78,9 @@ them on this machine whatever the organization decided.`),
 			if err != nil {
 				return err
 			}
+			// Coverage never fails the command: it is a report about the run, and
+			// the run's verdict is decided by the workflows alone.
+			cov := testCoverage(e, m, report.Results, started)
 
 			if e.Out.Format == FormatJSON {
 				if err := e.Out.JSON(TestJSON{
@@ -85,6 +91,7 @@ them on this machine whatever the organization decided.`),
 					Invariants: report.Invariants,
 					Phases:     phasesOrEmpty(report.Phases),
 					Usage:      report.Usage,
+					Coverage:   cov,
 				}); err != nil {
 					return err
 				}
@@ -143,6 +150,10 @@ them on this machine whatever the organization decided.`),
 				report.Unverified, report.Duration.Round(time.Second))
 			if report.Usage != nil {
 				e.Out.Printf("  %s\n", formatUsage(report.Usage))
+			}
+			if text := cov.Text(10); text != "" {
+				e.Out.Println("")
+				e.Out.Raw(text)
 			}
 			if report.Blocked > 0 || report.Unverified > 0 {
 				e.Out.Println(e.Out.Wrap(

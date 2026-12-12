@@ -1,0 +1,4 @@
+{
+  "name": "no-middleware",
+  "dependencies": { "next": "15.1.0" }
+}

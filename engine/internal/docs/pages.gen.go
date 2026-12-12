@@ -527,6 +527,104 @@ no merge base to diff against. ` + "`" + `fetch-depth: 0` + "`" + ` fixes it.
 ` + "`" + `AF-DET-011` + "`" + ` means the file passed to ` + "`" + `--diff` + "`" + ` is not git's unified format.
 Produce it with ` + "`" + `git diff --unified=0 base...head` + "`" + `.
 `,
+	"concepts/coverage.md": `---
+title: Route coverage
+description: How many of an application's routes a run reached, what counts as reaching one, and what the number does not say.
+sidebar:
+  order: 20
+---
+
+` + "`" + `af coverage` + "`" + ` says how many of the routes the source declares a run reached. It
+is taken from the code and the manifest, never from a list typed by hand, and it
+is shown on every ` + "`" + `af ci` + "`" + ` and ` + "`" + `af test` + "`" + ` run.
+
+` + "`" + "`" + "`" + `
+af coverage
+af coverage --refresh
+af coverage -o json
+` + "`" + "`" + "`" + `
+
+## What is counted
+
+The inventory is every route a detector can read from the project: pages, API
+handlers, and the crons the manifest declares. Next.js App Router and Pages
+Router projects and OpenAPI documents are read today. A framework with no
+detector is not in the inventory at all, and the report says so.
+
+A route is exercised when something the run actually did reached it:
+
+- a workflow's browser navigated to a page or sent a request to a handler,
+- an exploration visited a page or sent a request,
+- a load run sent at least one request to the route,
+- a platform cron fired its route with ` + "`" + `af cron run` + "`" + `.
+
+A workflow's ` + "`" + `start_path` + "`" + ` is not one of those. It points a workflow at where it
+begins, so the route it names is marked as targeted, which is shown separately
+from exercised. A workflow may or may not get anywhere from its start path.
+
+## What the number does not say
+
+The report says how many routes were reached out of the routes the source
+declares. It does not say those routes were tested well. A route can be reached
+by a single request that checks nothing about its answer, and a route no
+detector can see is not in the total at all. Read the number as the reach of
+the run, not as the quality of the tests.
+
+Nothing fails a check on coverage unless the manifest asks for it. The policy
+block sets a minimum share of routes and what happens below it:
+
+` + "`" + "`" + "`" + `yaml
+policy:
+  coverage:
+    level: warn
+    min_ratio: 0.8
+` + "`" + "`" + "`" + `
+
+With no ` + "`" + `min_ratio` + "`" + ` the section is shown and nothing is raised.
+
+## Production traffic
+
+When a committed traffic profile is fresh, untouched routes are listed busiest
+first, so the route production uses most and nothing reaches is the first thing
+to read. A profile past its maximum age is refused, and the report says why. A
+stale mix is not used to order anything.
+
+## Where the report lives
+
+Each run stores its report and the observations behind it in
+` + "`" + `.antifailure/coverage.json` + "`" + `, so ` + "`" + `af coverage` + "`" + ` can print the last one without
+running anything. ` + "`" + `--refresh` + "`" + ` recomputes it against the source and manifest as
+they are now, which is how an edit or a manual ` + "`" + `af cron run` + "`" + ` reaches the
+report without another full run.
+
+## Draft what is missing
+
+` + "`" + `af coverage --draft` + "`" + ` drafts a workflow for each group of page routes no run has
+reached. ` + "`" + `af init` + "`" + ` does the same at the start: beside the three templated
+workflows, it adds up to five stubs for the page groups it finds, tagged ` + "`" + `draft` + "`" + `.
+
+A group is the first static segment of a page's path. ` + "`" + `/pricing` + "`" + ` and
+` + "`" + `/pricing/faq` + "`" + ` are one group, ` + "`" + `/` + "`" + ` is the group ` + "`" + `home` + "`" + `, and the stub opens the
+shortest static page of its group and names the others. The stubs are printed
+as a YAML list under a header and written to ` + "`" + `.antifailure/coverage-drafts.yaml` + "`" + `,
+which is replaced each time. ` + "`" + `antifailure.yaml` + "`" + ` is never changed by the command.
+A person copies a stub in after they have written its ` + "`" + `expect` + "`" + ` list.
+
+The limits are part of the feature:
+
+- A stub is a starting point for a person, not a test. It has no ` + "`" + `expect` + "`" + `, and
+  nothing runs it as a check until one is written.
+- A group that has only dynamic pages, such as ` + "`" + `/posts/[id]` + "`" + `, is not drafted,
+  because the page cannot be opened without an example id. The report names the
+  pages so a workflow can be written by hand.
+- A group that a workflow already starts in is reported as covered, and a
+  workflow with the same name is never overwritten or duplicated.
+- A page behind sign in is recognized only when a Next.js ` + "`" + `middleware` + "`" + ` file
+  declares it in its ` + "`" + `matcher` + "`" + `. A matcher that covers almost every path gives
+  no list of protected pages, and the output says so. A stub for a page under a
+  protected prefix gets the ` + "`" + `member` + "`" + ` persona; the others get the persona every
+  workflow without one gets.
+`,
 	"concepts/detection.md": `---
 title: Detection
 description: How af init reads a repository, and what it does when it is not sure.
@@ -20063,6 +20161,48 @@ af ci --report report.md --report-json report.json --keep
 | ` + "`" + `--save-baseline` + "`" + ` | - | Save this run's queries and plans, to compare a later branch against. |
 | ` + "`" + `--timeout` + "`" + ` | ` + "`" + `30m0s` + "`" + ` | Give up after this long. |
 
+### ` + "`" + `af coverage` + "`" + `
+
+Print how many of the application's routes the last run reached.
+
+Prints the route coverage the last af ci or af test stored. The routes are the
+ones found in the source: pages, API handlers and manifest crons. A route counts
+as exercised when a workflow's browser reached it, an exploration visited or
+requested it, a load run sent it a request, or a platform cron fired it. A
+workflow's start path only targets a route and does not count as exercising it.
+
+This counts routes the last run reached out of the routes found in the source.
+It does not say the routes were tested well, and a framework with no detector
+is not counted at all, so the total is only as complete as the detectors are.
+
+--refresh recomputes the report against the source tree and manifest as they
+are now, and includes any cron fires recorded since the report was made. Use it
+after editing code, or after af cron run, without running the workflows again.
+
+--draft drafts a workflow stub for each group of page routes no run has
+reached, and prints them as YAML under a DRAFT header. The stubs are written to
+.antifailure/coverage-drafts.yaml as well, and antifailure.yaml is never
+changed. A stub is tagged draft and has no expect: write one before relying on
+it, then copy the stub into the workflows list. --limit caps how many stubs are
+drafted; the groups past the cap are counted in the output.
+
+` + "`" + "`" + "`" + `
+af coverage [flags]
+` + "`" + "`" + "`" + `
+
+` + "`" + "`" + "`" + `
+# The last run's route coverage, from the stored report.
+af coverage
+af coverage --refresh
+` + "`" + "`" + "`" + `
+
+| Flag | Default | What it does |
+| --- | --- | --- |
+| ` + "`" + `--draft` + "`" + ` | ` + "`" + `false` + "`" + ` | Draft a workflow stub for each group of page routes no run has reached, printed as YAML and written to .antifailure/coverage-drafts.yaml. |
+| ` + "`" + `--limit` + "`" + ` | ` + "`" + `0` + "`" + ` | With --draft, the most stubs to draft; 0 drafts every group. |
+| ` + "`" + `--max` + "`" + ` | ` + "`" + `25` + "`" + ` | How many routes of each kind the text report lists. |
+| ` + "`" + `--refresh` + "`" + ` | ` + "`" + `false` + "`" + ` | Recompute from the current source and manifest, with cron fires recorded since the report was made. |
+
 ### ` + "`" + `af cron` + "`" + `
 
 Fire the scheduled routes the platform would call.
@@ -27130,6 +27270,7 @@ refused at the line rather than treated as the weakest one.
 | ` + "`" + `masking` + "`" + ` | ` + "`" + `fail` + "`" + ` | The branch read back with data that still parses as real. |
 | ` + "`" + `cleanup` + "`" + ` | ` + "`" + `fail` + "`" + ` | Teardown left a resource behind. |
 | ` + "`" + `workflows_unverified` + "`" + ` | ` + "`" + `fail` + "`" + ` | No workflow reached a verdict about the application, because every one was blocked or unverified or because none was declared. |
+| ` + "`" + `coverage` + "`" + ` | ` + "`" + `level: warn` + "`" + `, no ` + "`" + `min_ratio` + "`" + ` | How the route coverage report counts against the check. It only ever raises a finding when ` + "`" + `min_ratio` + "`" + ` is set and the share of routes the run exercised is below it. Without ` + "`" + `min_ratio` + "`" + ` the report is shown and nothing fails. |
 | ` + "`" + `review` + "`" + ` | ` + "`" + `warn` + "`" + ` | The static code reviewer flagged a correctness defect in the change's added lines. Advisory by default because the reviewer is model backed; runs only when a model key is configured. |
 | ` + "`" + `chaos_failure` + "`" + ` | ` + "`" + `fail` + "`" + ` | A fault's recovery was wrong: a commit the client was told was committed is gone, a row is present that no client wrote, a replay stopped short, a heap and an index disagree, or one of this project's own ` + "`" + `invariants` + "`" + ` held before the fault and does not hold after the recovery. |
 | ` + "`" + `chaos_unverified` + "`" + ` | ` + "`" + `warn` + "`" + ` | A fault run could not establish what it set out to: nothing crashed, no replay is recorded, the control file would not parse, ` + "`" + `amcheck` + "`" + ` is absent, an invariant could not be asked, or an invariant was already violated before the fault so nothing after it is attributable to the fault. A separate key because a check that found a problem and a check that could not look are different facts. |
@@ -29193,6 +29334,7 @@ What each class of finding does to the pull request check. A finding at 'fail' f
 | ` + "`" + `chaos_failure` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A fault whose recovery was wrong: a transaction the client was told was committed that is gone after recovery, a row present that no client ever wrote, a replay that stopped short of what the client saw flushed, or a heap and an index that no longer agree. It defaults to fail, unlike almost everything else here, because none of those is a matter of taste: a commit that returned success and is not there is a durability failure whatever the project's appetite. Defaults to ` + "`" + `fail` + "`" + `. |
 | ` + "`" + `chaos_unverified` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A fault run that could not establish what it set out to: it was declared as a crash and nothing crashed, the write ahead log carries no replay, the control file could not be read, or the amcheck extension is not installed so a damaged index would not have been seen. It is a separate key from chaos_failure because a check that found a problem and a check that could not look are different facts, and reporting the second as the first is how a project learns to ignore both. Defaults to ` + "`" + `warn` + "`" + `. |
 | ` + "`" + `cleanup` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | Teardown left a resource behind. The journal remembers what is left, so 'af down' can finish the job. Defaults to ` + "`" + `fail` + "`" + `. |
+| ` + "`" + `coverage` + "`" + ` | object | no | How the route coverage report counts against the check. It only ever raises a finding when min_ratio is set and the share of routes the run exercised is below it. Without min_ratio the report is shown and nothing fails. |
 | ` + "`" + `egress_surprise` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | The environment tried to reach a host the manifest does not mention. The request was refused either way; this decides whether the attempt stops the merge. Defaults to ` + "`" + `fail` + "`" + `. |
 | ` + "`" + `load_regression` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A load threshold from the load block being exceeded. Defaults to ` + "`" + `warn` + "`" + `. |
 | ` + "`" + `masking` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | The environment's own branch read back with something in it that still parses as real data. Defaults to ` + "`" + `fail` + "`" + `. |

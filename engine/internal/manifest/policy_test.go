@@ -93,3 +93,77 @@ policy:
 `)
 	require.Contains(t, messages(problems(t, err)), "below the warning threshold")
 }
+
+func TestPolicy_CoverageDefaultsToWarnWithNoMinimum(t *testing.T) {
+	t.Parallel()
+	// With no coverage block there is nothing to normalise, so the report
+	// layer's own default is what applies. A block that names only a minimum
+	// gets warn filled in, and no minimum at all, so nothing is raised.
+	m := mustParse(t, minimal+`
+policy:
+  coverage:
+    min_ratio: 0.6
+`)
+	require.NotNil(t, m.Policy.Coverage)
+	require.Equal(t, schema.PolicyWarn, m.Policy.Coverage.Level)
+	require.InDelta(t, 0.6, m.Policy.Coverage.MinRatio, 1e-9)
+
+	bare := mustParse(t, minimal)
+	require.Nil(t, bare.Policy.Coverage)
+}
+
+func TestPolicy_CoverageAcceptsEveryLevelAndAZeroRatio(t *testing.T) {
+	t.Parallel()
+	for _, level := range []string{"ignore", "warn", "fail"} {
+		m, err := parse(t, minimal+`
+policy:
+  coverage:
+    level: `+level+`
+    min_ratio: 1
+`)
+		require.NoError(t, err, level)
+		require.Equal(t, schema.PolicyLevel(level), m.Policy.Coverage.Level)
+	}
+	m, err := parse(t, minimal+`
+policy:
+  coverage:
+    level: fail
+    min_ratio: 0
+`)
+	require.NoError(t, err)
+	require.Equal(t, schema.PolicyFail, m.Policy.Coverage.Level)
+}
+
+func TestPolicy_CoverageRefusesAnUnknownLevel(t *testing.T) {
+	t.Parallel()
+	_, err := parse(t, minimal+`
+policy:
+  coverage:
+    level: block
+    min_ratio: 0.5
+`)
+	require.Error(t, err)
+	require.Contains(t, messages(problems(t, err)), "not a policy level")
+}
+
+func TestPolicy_CoverageRefusesAMinimumAboveOne(t *testing.T) {
+	t.Parallel()
+	_, err := parse(t, minimal+`
+policy:
+  coverage:
+    min_ratio: 1.5
+`)
+	require.Error(t, err)
+	require.Contains(t, messages(problems(t, err)), "outside 0 to 1")
+}
+
+func TestPolicy_CoverageRefusesANegativeMinimum(t *testing.T) {
+	t.Parallel()
+	_, err := parse(t, minimal+`
+policy:
+  coverage:
+    min_ratio: -0.1
+`)
+	require.Error(t, err)
+	require.Contains(t, messages(problems(t, err)), "outside 0 to 1")
+}

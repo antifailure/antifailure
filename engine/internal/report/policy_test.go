@@ -252,3 +252,17 @@ func TestLevel_AnUnconfiguredKeyIsIgnoreNotEmpty(t *testing.T) {
 		"a key no family owns and no manifest set does nothing, and that is a real level, never the empty string")
 	require.NotEqual(t, report.Level(""), p.Level("security.side_effect.external_call"))
 }
+
+func TestConfigure_CoverageDefaultsToWarnWithNoMinimum(t *testing.T) {
+	t.Parallel()
+	p := report.Configure(nil)
+	require.Equal(t, report.LevelWarn, p.Coverage)
+	require.Zero(t, p.CoverageMinRatio)
+}
+
+func TestConfigure_CoverageReadsTheManifestBlock(t *testing.T) {
+	t.Parallel()
+	p := report.Configure(&schema.Policy{Coverage: &schema.CoveragePolicy{Level: schema.PolicyFail, MinRatio: 0.75}})
+	require.Equal(t, report.LevelFail, p.Coverage)
+	require.InDelta(t, 0.75, p.CoverageMinRatio, 1e-9)
+}

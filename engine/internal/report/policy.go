@@ -86,6 +86,15 @@ type Policy struct {
 	// level, the same way every load finding carries LoadRegression.
 	Review Level
 
+	// Coverage is what a route coverage shortfall does to the check. It is
+	// read only together with CoverageMinRatio: with no minimum nothing is
+	// raised, whatever this says, so the report can show the gap without a
+	// project having agreed to fail on it.
+	Coverage Level
+	// CoverageMinRatio is the smallest share of routes a run must exercise,
+	// from 0 to 1. Zero means no minimum.
+	CoverageMinRatio float64
+
 	// ChaosFailure is what a fault's recovery being wrong does to the check: a
 	// lost acknowledged commit, a phantom row, a replay that stopped short of
 	// what the client saw flushed, a heap and an index that no longer agree.
@@ -139,6 +148,9 @@ func Configure(in *schema.Policy) Policy {
 		// Advisory by default: an LLM review must not fail a build on its own
 		// account, so a project raises this deliberately when it trusts it.
 		Review: LevelWarn,
+		// Warn by default and no minimum, so a project that turns coverage on
+		// sees the gap and is not failed by it until it asks to be.
+		Coverage: LevelWarn,
 		// Fail by default, and it is the only key besides the four above that
 		// is. A commit that returned success and is not there after recovery is
 		// not a matter of a project's appetite for risk, so the default is not
@@ -176,6 +188,10 @@ func Configure(in *schema.Policy) Policy {
 	set(&p.Cleanup, in.Cleanup)
 	set(&p.WorkflowsUnverified, in.WorkflowsUnverified)
 	set(&p.Review, in.Review)
+	if in.Coverage != nil {
+		set(&p.Coverage, in.Coverage.Level)
+		p.CoverageMinRatio = in.Coverage.MinRatio
+	}
 	set(&p.ChaosFailure, in.ChaosFailure)
 	set(&p.ChaosUnverified, in.ChaosUnverified)
 

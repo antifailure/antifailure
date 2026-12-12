@@ -1644,7 +1644,10 @@ func TestSchemaConstraintReport(t *testing.T) {
 // type and a maxLength on each of invariants[].wait and invariants[].timeout.
 // Their values are pinned in every base as overrides, so the duration rules
 // the validator applies are the ones the gate measures against.
-const wantConstraints = 919
+//
+// Then 926. The policy.coverage block adds seven: its type, its level (type and
+// enum) and its minimum (type, minimum, maximum), on top of the 919 above.
+const wantConstraints = 926
 
 // wantExceptions is how many constraints schemabounds.go deliberately does not
 // enforce. Every one is a published row that is wrong rather than a gap, and

@@ -354,6 +354,7 @@ func Explain(m *schema.Manifest, width int) string {
 	b.WriteString("Policy\n")
 	fmt.Fprintf(&b, "  locks        %s\n", value(fmt.Sprintf("warn at %.0f ms, fail at %.0f ms",
 		m.Policy.MigrationLock.WarnMS, m.Policy.MigrationLock.FailMS), 15, width))
+	fmt.Fprintf(&b, "  coverage     %s\n", value(coverageWord(m.Policy.Coverage), 15, width))
 	fmt.Fprintf(&b, "  fails on     %s\n", value(failingPolicies(m.Policy), 15, width))
 	b.WriteString("\n")
 
@@ -693,6 +694,24 @@ func normalisedWord(compared bool) string {
 	return "two well formed values are equal"
 }
 
+// coverageWord says what the route coverage block does, in the same words
+// the explain page uses for the other keys. Without a minimum nothing is ever
+// raised, so the sentence says so rather than naming a level that would do
+// nothing.
+func coverageWord(c *schema.CoveragePolicy) string {
+	if c == nil {
+		return "warn, no minimum"
+	}
+	level := string(c.Level)
+	if level == "" {
+		level = string(schema.PolicyWarn)
+	}
+	if c.MinRatio <= 0 {
+		return level + ", no minimum"
+	}
+	return fmt.Sprintf("%s below %.0f%%", level, c.MinRatio*100)
+}
+
 // failingPolicies names every class of finding that stops a merge.
 //
 // Named rather than counted, because "3 policies" tells a reader nothing and
@@ -720,6 +739,11 @@ func failingPolicies(p *schema.Policy) string {
 		if pair.level == schema.PolicyFail {
 			names = append(names, pair.name)
 		}
+	}
+	// Coverage fails only with a minimum to fall below, so it is named only when
+	// both are set. Without a minimum it can never stop the check.
+	if c := p.Coverage; c != nil && c.Level == schema.PolicyFail && c.MinRatio > 0 {
+		names = append(names, "coverage")
 	}
 	if len(names) == 0 {
 		return "nothing; every finding is a warning"

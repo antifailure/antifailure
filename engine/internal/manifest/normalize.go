@@ -824,6 +824,9 @@ func normalizePolicy(m *schema.Manifest) {
 	level(&p.Masking, schema.PolicyFail)
 	level(&p.Cleanup, schema.PolicyFail)
 	level(&p.Review, schema.PolicyWarn)
+	if p.Coverage != nil {
+		level(&p.Coverage.Level, schema.PolicyWarn)
+	}
 }
 
 // normalizeRoute cleans a safe or unsafe route pattern without destroying it.

@@ -563,7 +563,7 @@ var knownKeys = []string{
 	"comparison", "throughput_drop", "error_rate_increase",
 	"migration_lock", "warn_ms", "fail_ms", "migration_failed", "migration_rewrite",
 	"migration_lint", "plan_regression", "load_regression", "egress_surprise",
-	"workflows_unverified",
+	"workflows_unverified", "coverage", "level", "min_ratio",
 	"masking", "cleanup", "review", "security",
 	"p95_increase", "error_rate", "query_count_increase", "require",
 	"ttl", "max_ttl", "idle_sleep", "domain", "namespace_prefix", "kubeconfig_context",

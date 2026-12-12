@@ -198,6 +198,48 @@ af ci --report report.md --report-json report.json --keep
 | `--save-baseline` | - | Save this run's queries and plans, to compare a later branch against. |
 | `--timeout` | `30m0s` | Give up after this long. |
 
+### `af coverage`
+
+Print how many of the application's routes the last run reached.
+
+Prints the route coverage the last af ci or af test stored. The routes are the
+ones found in the source: pages, API handlers and manifest crons. A route counts
+as exercised when a workflow's browser reached it, an exploration visited or
+requested it, a load run sent it a request, or a platform cron fired it. A
+workflow's start path only targets a route and does not count as exercising it.
+
+This counts routes the last run reached out of the routes found in the source.
+It does not say the routes were tested well, and a framework with no detector
+is not counted at all, so the total is only as complete as the detectors are.
+
+--refresh recomputes the report against the source tree and manifest as they
+are now, and includes any cron fires recorded since the report was made. Use it
+after editing code, or after af cron run, without running the workflows again.
+
+--draft drafts a workflow stub for each group of page routes no run has
+reached, and prints them as YAML under a DRAFT header. The stubs are written to
+.antifailure/coverage-drafts.yaml as well, and antifailure.yaml is never
+changed. A stub is tagged draft and has no expect: write one before relying on
+it, then copy the stub into the workflows list. --limit caps how many stubs are
+drafted; the groups past the cap are counted in the output.
+
+```
+af coverage [flags]
+```
+
+```
+# The last run's route coverage, from the stored report.
+af coverage
+af coverage --refresh
+```
+
+| Flag | Default | What it does |
+| --- | --- | --- |
+| `--draft` | `false` | Draft a workflow stub for each group of page routes no run has reached, printed as YAML and written to .antifailure/coverage-drafts.yaml. |
+| `--limit` | `0` | With --draft, the most stubs to draft; 0 drafts every group. |
+| `--max` | `25` | How many routes of each kind the text report lists. |
+| `--refresh` | `false` | Recompute from the current source and manifest, with cron fires recorded since the report was made. |
+
 ### `af cron`
 
 Fire the scheduled routes the platform would call.
