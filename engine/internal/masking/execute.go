@@ -277,6 +277,10 @@ func (e *Executor) applyTable(ctx context.Context, conn *pgx.Conn, tp TablePlan)
 // addressed by ctid: a physical row identifier is only meaningful within the
 // transaction that read it, and updating by one from an earlier snapshot would
 // silently match nothing.
+//
+// The transaction is this function's own, so each chunk commits on its own. A
+// caller that needs several writes to commit or roll back together calls
+// applyChunkOn with a transaction it owns.
 func (e *Executor) applyChunk(
 	ctx context.Context, conn *pgx.Conn, tp TablePlan, after []string,
 ) (int64, []string, error) {
@@ -286,31 +290,104 @@ func (e *Executor) applyChunk(
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	chunk, err := e.applyChunkOn(ctx, tx, tp, after)
+	if err != nil {
+		return 0, nil, err
+	}
+	if chunk.rows == 0 {
+		return 0, after, nil
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, nil, fmt.Errorf("masking: committing %s: %w", tp.Table, err)
+	}
+	// Checked after the commit, on the connection, because the state the table
+	// is left in is the one that matters.
+	if len(chunk.triggers) > 0 {
+		if err := e.verifyTriggers(ctx, conn, tp, chunk.triggers); err != nil {
+			return 0, nil, err
+		}
+	}
+	return chunk.rows, chunk.last, nil
+}
+
+// chunkRow is one row of a chunk: its address, then the current values of the
+// columns being rewritten.
+type chunkRow struct {
+	key    []string
+	values []*string
+}
+
+// chunkWrite is what applyChunkOn did to the transaction it was given.
+type chunkWrite struct {
+	rows int64
+	// last is the address of the chunk's last row, where the next chunk starts.
+	last []string
+	// triggers are the table's UPDATE triggers as they were before the chunk
+	// suspended them. verifyTriggers checks them once the caller has committed.
+	triggers []userTrigger
+}
+
+// applyChunkOn reads a chunk and rewrites it on a transaction the caller owns.
+//
+// It neither begins nor commits. Its writes are visible on tx alone until the
+// caller commits or rolls back. The triggers it suspends are put back before it
+// returns, still inside tx, so a caller that commits leaves them as they were.
+// Checkpoints and the trigger check after a commit belong to the caller.
+func (e *Executor) applyChunkOn(
+	ctx context.Context, tx pgx.Tx, tp TablePlan, after []string,
+) (chunkWrite, error) {
+	batch, err := readChunk(ctx, tx, tp, after)
+	if err != nil {
+		return chunkWrite{}, err
+	}
+	if len(batch) == 0 {
+		return chunkWrite{last: after}, nil
+	}
+
+	// The application's own UPDATE triggers would refuse the rewrite (a guard on
+	// an append only audit table did), so they are suspended for this
+	// transaction and put back before it commits.
+	triggersBefore, err := readUserTriggers(ctx, tx, tp.Table.dialect().Qualify(tp.Table))
+	if err != nil {
+		return chunkWrite{}, fmt.Errorf("masking: reading the triggers of %s: %w", tp.Table, err)
+	}
+	restoreTriggers, err := e.suspendTriggers(ctx, tx, tp)
+	if err != nil {
+		return chunkWrite{}, err
+	}
+
+	last, err := e.writeChunk(ctx, tx, tp, batch)
+	if err != nil {
+		return chunkWrite{}, err
+	}
+	if err := restoreTriggers(ctx); err != nil {
+		return chunkWrite{}, err
+	}
+	return chunkWrite{rows: int64(len(batch)), last: last, triggers: triggersBefore}, nil
+}
+
+// readChunk reads the rows after an address on tx. Each row carries its address
+// first, then the values of the columns being rewritten.
+func readChunk(ctx context.Context, tx pgx.Tx, tp TablePlan, after []string) ([]chunkRow, error) {
 	selectSQL, args := tp.selectChunk(after)
 	rows, err := tx.Query(ctx, selectSQL, args...)
 	if err != nil {
-		return 0, nil, fmt.Errorf("masking: reading %s: %w", tp.Table, err)
+		return nil, fmt.Errorf("masking: reading %s: %w", tp.Table, err)
 	}
+	defer rows.Close()
 
-	// The address is every key column, read as text, and the values follow it.
 	width := tp.AddressWidth()
-	type record struct {
-		key    []string
-		values []*string
-	}
-	var batch []record
+	var batch []chunkRow
 	for rows.Next() {
 		vals, scanErr := rows.Values()
 		if scanErr != nil {
-			rows.Close()
-			return 0, nil, fmt.Errorf("masking: reading %s: %w", tp.Table, scanErr)
+			return nil, fmt.Errorf("masking: reading %s: %w", tp.Table, scanErr)
 		}
 		if len(vals) != width+len(tp.Columns) {
-			rows.Close()
-			return 0, nil, fmt.Errorf("masking: reading %s: a chunk row has %d columns and the plan "+
+			return nil, fmt.Errorf("masking: reading %s: a chunk row has %d columns and the plan "+
 				"expects %d key columns and %d values", tp.Table, len(vals), width, len(tp.Columns))
 		}
-		r := record{key: make([]string, width)}
+		r := chunkRow{key: make([]string, width)}
 		for j := 0; j < width; j++ {
 			r.key[j] = fmt.Sprint(vals[j])
 		}
@@ -319,28 +396,17 @@ func (e *Executor) applyChunk(
 		}
 		batch = append(batch, r)
 	}
-	rows.Close()
 	if err := rows.Err(); err != nil {
-		return 0, nil, fmt.Errorf("masking: reading %s: %w", tp.Table, err)
+		return nil, fmt.Errorf("masking: reading %s: %w", tp.Table, err)
 	}
-	if len(batch) == 0 {
-		return 0, after, nil
-	}
+	return batch, nil
+}
 
+// writeChunk computes the masked values for a chunk and writes them on tx. It
+// returns the address of the last row written.
+func (e *Executor) writeChunk(ctx context.Context, tx pgx.Tx, tp TablePlan, batch []chunkRow) ([]string, error) {
 	stmt := tp.Compile()
-	last := after
-
-	// The application's own UPDATE triggers would refuse the rewrite (a guard on
-	// an append only audit table did), so they are suspended for this
-	// transaction and put back before it commits.
-	triggersBefore, err := readUserTriggers(ctx, tx, tp.Table.dialect().Qualify(tp.Table))
-	if err != nil {
-		return 0, nil, fmt.Errorf("masking: reading the triggers of %s: %w", tp.Table, err)
-	}
-	restoreTriggers, err := e.suspendTriggers(ctx, tx, tp)
-	if err != nil {
-		return 0, nil, err
-	}
+	var last []string
 
 	// One round trip for the whole chunk, not one per row: at 40 ms to the
 	// database a row at a time was about 17 rows a second, and a 388 thousand row
@@ -348,7 +414,7 @@ func (e *Executor) applyChunk(
 	// order are the same, inside the same transaction.
 	pipeline := &pgx.Batch{}
 	for _, r := range batch {
-		params := make([]any, 0, len(tp.Columns)+width)
+		params := make([]any, 0, len(tp.Columns)+len(r.key))
 		for _, k := range r.key {
 			params = append(params, k)
 		}
@@ -359,11 +425,11 @@ func (e *Executor) applyChunk(
 			}
 			transform, ok := Lookup(c.Transform)
 			if !ok {
-				return 0, nil, fmt.Errorf("masking: no transform called %s", c.Transform)
+				return nil, fmt.Errorf("masking: no transform called %s", c.Transform)
 			}
 			out, applyErr := transform.Apply(e.key, col, r.values[i])
 			if applyErr != nil {
-				return 0, nil, fmt.Errorf("masking: %s.%s: %w", tp.Table, c.Column.Name, applyErr)
+				return nil, fmt.Errorf("masking: %s.%s: %w", tp.Table, c.Column.Name, applyErr)
 			}
 			params = append(params, out)
 		}
@@ -374,24 +440,13 @@ func (e *Executor) applyChunk(
 	for range batch {
 		if _, err := br.Exec(); err != nil {
 			_ = br.Close()
-			return 0, nil, fmt.Errorf("masking: writing %s: %w", tp.Table, err)
+			return nil, fmt.Errorf("masking: writing %s: %w", tp.Table, err)
 		}
 	}
 	if err := br.Close(); err != nil {
-		return 0, nil, fmt.Errorf("masking: writing %s: %w", tp.Table, err)
+		return nil, fmt.Errorf("masking: writing %s: %w", tp.Table, err)
 	}
-	if err := restoreTriggers(ctx); err != nil {
-		return 0, nil, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return 0, nil, fmt.Errorf("masking: committing %s: %w", tp.Table, err)
-	}
-	if len(triggersBefore) > 0 {
-		if err := e.verifyTriggers(ctx, conn, tp, triggersBefore); err != nil {
-			return 0, nil, err
-		}
-	}
-	return int64(len(batch)), last, nil
+	return last, nil
 }
 
 // selectChunk builds the read for one chunk, in the table's own dialect.
