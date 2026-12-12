@@ -88,7 +88,7 @@ var commandExamples = map[string]string{
 		"af env extend af-orders-feature-checkout-05ca6c --for 2h\n" +
 		"af env extend af-orders-feature-checkout-05ca6c --for 2h --reason 'debugging the failing checkout'",
 	"af env pull": "af env pull af-orders-feature-checkout-05ca6c",
-	"af explain":  "af explain\naf explain -o json",
+	"af explain":  "af explain\naf explain AF-SEC-001\naf explain -o json",
 	"af explore": "" +
 		"# Agents go at a goal with no workflow written for it.\n" +
 		"af explore\n" +

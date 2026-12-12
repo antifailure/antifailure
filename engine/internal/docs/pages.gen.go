@@ -21572,18 +21572,19 @@ af eval run suite.json --candidate HEAD
 
 ### ` + "`" + `af explain` + "`" + `
 
-Show the effective configuration, with every default filled in.
+Show the effective configuration, or look up an error code.
 
 The most common configuration bug is a default nobody knew about. This prints
 the resolved value of every setting, so "why is it blocking that host" has a
 one line answer.
 
 ` + "`" + "`" + "`" + `
-af explain
+af explain [code]
 ` + "`" + "`" + "`" + `
 
 ` + "`" + "`" + "`" + `
 af explain
+af explain AF-SEC-001
 af explain -o json
 ` + "`" + "`" + "`" + `
 

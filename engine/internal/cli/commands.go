@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 
@@ -26,14 +27,17 @@ import (
 
 func newExplainCommand(env *Env) *cobra.Command {
 	return &cobra.Command{
-		Use:   "explain",
-		Short: "Show the effective configuration, with every default filled in",
+		Use:   "explain [code]",
+		Short: "Show the effective configuration, or look up an error code",
 		Long: strings.TrimSpace(`
 The most common configuration bug is a default nobody knew about. This prints
 the resolved value of every setting, so "why is it blocking that host" has a
 one line answer.`),
-		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 1 {
+				return explainErrorCode(env, args[0])
+			}
 			path, err := manifest.Find(env.WorkDir)
 			if err != nil {
 				return err
@@ -51,6 +55,115 @@ one line answer.`),
 			return nil
 		},
 	}
+}
+
+// maxEchoedArg caps how much of a mistyped argument an error repeats. The
+// argument is user input, often a paste of something much larger, and an error
+// line that quotes all of it buries the one sentence that explains the problem.
+const maxEchoedArg = 40
+
+// placeholderPattern matches a {name} slot in a catalog sentence.
+var placeholderPattern = regexp.MustCompile(`\{([A-Za-z0-9_]+)\}`)
+
+// errorCodeJSON is the JSON form of af explain <code>.
+type errorCodeJSON struct {
+	Code      string `json:"code"`
+	Area      string `json:"area"`
+	Message   string `json:"message"`
+	NextStep  string `json:"next_step"`
+	Retryable bool   `json:"retryable"`
+	ExitCode  int    `json:"exit_code"`
+	Docs      string `json:"docs"`
+}
+
+// explainErrorCode prints the catalog entry for one error code.
+//
+// A user who sees AF-SEC-001 in a message has no other command that says what
+// it means, and the docs page is one more search away. The lookup accepts any
+// spelling of the code, because people copy the code with or without its
+// dashes and in whatever case their terminal shows it.
+func explainErrorCode(env *Env, arg string) error {
+	entry, ok := findErrorEntry(arg)
+	if !ok {
+		return fmt.Errorf("%q is not an error code Antifailure prints. Codes look like AF-SEC-001. "+
+			"Run af explain with no argument for the effective configuration, "+
+			"or see https://antifailure.dev/docs/reference/errors",
+			truncateArg(arg))
+	}
+	doc := errorCodeJSON{
+		Code:      string(entry.Code),
+		Area:      entry.Area,
+		Message:   placeholdersAsAngles(entry.Message),
+		NextStep:  nextStepText(entry.NextStep),
+		Retryable: entry.Retryable,
+		ExitCode:  int(entry.ExitCode),
+		Docs:      (&aferrors.Error{Entry: entry}).DocsURL(),
+	}
+	if env.Out.Format == FormatJSON {
+		return env.Out.JSON(doc)
+	}
+	env.Out.Println(doc.Code)
+	env.Out.Println(doc.Message)
+	env.Out.Println("")
+	env.Out.Println("What to do:")
+	env.Out.Println("  " + doc.NextStep)
+	env.Out.Println("")
+	env.Out.Printf("Exit code: %d\n", doc.ExitCode)
+	env.Out.Printf("Retryable: %s\n", yesNo(doc.Retryable))
+	env.Out.Println("More: " + doc.Docs)
+	return nil
+}
+
+// findErrorEntry returns the catalog entry whose code matches arg once dashes
+// and case are ignored, so AF-SEC-001, af-sec001 and AFSEC001 all match.
+func findErrorEntry(arg string) (aferrors.Entry, bool) {
+	want := compactErrorCode(arg)
+	if want == "" {
+		return aferrors.Entry{}, false
+	}
+	for _, e := range aferrors.All() {
+		if compactErrorCode(string(e.Code)) == want {
+			return e, true
+		}
+	}
+	return aferrors.Entry{}, false
+}
+
+// compactErrorCode is the comparison form of a code: upper case, no dashes.
+func compactErrorCode(s string) string {
+	return strings.ReplaceAll(strings.ToUpper(strings.TrimSpace(s)), "-", "")
+}
+
+// truncateArg returns at most maxEchoedArg characters of s.
+func truncateArg(s string) string {
+	r := []rune(s)
+	if len(r) > maxEchoedArg {
+		return string(r[:maxEchoedArg]) + "..."
+	}
+	return s
+}
+
+// placeholdersAsAngles shows each {name} slot as <name>, so the reader sees a
+// blank to fill rather than a brace that looks like a template bug.
+func placeholdersAsAngles(s string) string {
+	return placeholderPattern.ReplaceAllString(s, "<${1}>")
+}
+
+// nextStepText renders a next step. An entry whose whole next step is one slot
+// is filled by the message at run time, which the catalog cannot show, so the
+// text says so instead of printing a bare placeholder.
+func nextStepText(s string) string {
+	if s == "{next_step}" {
+		return "The message names the step."
+	}
+	return placeholdersAsAngles(s)
+}
+
+func yesNo(b bool) string {
+	if b {
+		return "yes"
+	}
+	return "no"
 }
 
 // VersionInfo is the JSON form of af version.
