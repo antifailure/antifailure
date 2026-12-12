@@ -220,7 +220,9 @@ func TestCanary_BuiltInRuleAllCandidatesFail(t *testing.T) {
 
 	// Should have a Problem with counts, no real values leaked
 	require.NotEmpty(t, a.Problem)
-	require.Contains(t, a.Problem, "3 of 3 sampled values") // counts from fake
+	// The counts come from the probe's sample, which the synthetic top up
+	// makes larger than the three real canaries.
+	requireFailCountsFromSample(t, a.Problem, 3)
 	assertNoForbiddenInAssignment(t, a, forbidden, "BuiltInAllFail")
 
 	// Also check DescribeProblems, Undecided, DraftedRules
@@ -426,7 +428,7 @@ func TestCanary_MultiColumnCheck(t *testing.T) {
 
 	a := byCol["name"]
 	require.NotEmpty(t, a.Problem)
-	require.Contains(t, a.Problem, "2 of 2 sampled values") // counts
+	requireFailCountsFromSample(t, a.Problem, 2) // counts
 	assertNoForbiddenInAssignment(t, a, forbidden, "MultiColumnCheck")
 }
 

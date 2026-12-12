@@ -442,7 +442,7 @@ func proveChecks(ctx context.Context, p CheckProber, a Assignment, cc ColumnInfo
 
 	var inputs []*string
 	if len(realInputs) > 0 {
-		inputs = realInputs
+		inputs = topUpWithSynthetic(ctx, p, a, checks, realInputs)
 	} else {
 		// Empty table: fall back to synthetic inputs filtered by Admissible.
 		admissibleInputs, err := p.Admissible(ctx, a.Table, a.Column, checks, probeInputs())
@@ -488,6 +488,47 @@ func proveChecks(ctx context.Context, p CheckProber, a Assignment, cc ColumnInfo
 	}
 
 	return "", tried, nil
+}
+
+// probeRealInputsMinimum is the number of distinct real inputs below which a
+// candidate is also tried on synthetic inputs. A handful of real values can
+// all pass a transform's output check by chance, so the probe needs more.
+const probeRealInputsMinimum = 64
+
+// probeInputsLimit caps the inputs one candidate is evaluated on.
+const probeInputsLimit = 400
+
+// topUpWithSynthetic returns the real inputs, topped up with the admissible
+// synthetic inputs when there are fewer than probeRealInputsMinimum distinct
+// real values. Synthetic values already present (by value) are skipped, and
+// the total is capped at probeInputsLimit. An Admissible error is not fatal:
+// the real inputs are kept.
+func topUpWithSynthetic(ctx context.Context, p CheckProber, a Assignment, checks []Check, real []*string) []*string {
+	seen := map[string]bool{}
+	for _, v := range real {
+		if v != nil {
+			seen[*v] = true
+		}
+	}
+	if len(seen) >= probeRealInputsMinimum {
+		return real
+	}
+	synthetic, err := p.Admissible(ctx, a.Table, a.Column, checks, probeInputs())
+	if err != nil {
+		return real
+	}
+	inputs := append([]*string{}, real...)
+	for _, v := range synthetic {
+		if len(inputs) >= probeInputsLimit {
+			break
+		}
+		if v == nil || seen[*v] {
+			continue
+		}
+		seen[*v] = true
+		inputs = append(inputs, v)
+	}
+	return inputs
 }
 
 // sampleOutputsWithInputs is like sampleOutputs but uses the provided inputs

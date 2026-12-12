@@ -37,9 +37,10 @@ func TestCheckProbe_BuiltInRuleUsesTheColumnsRealValues(t *testing.T) {
 			return []*string{&real1, &real2}, nil
 		},
 		admissible: func(values []*string) ([]*string, error) {
-			// This MUST NOT be called - returning an error proves the synthetic
-			// fallback was impossible.
-			return nil, errors.New("admissible should not be called when Sample returns real values")
+			// Two real values are below the 64 distinct minimum, so the probe
+			// asks for a synthetic top up. Failing it here proves an Admissible
+			// error is not fatal: the real inputs are still used.
+			return nil, errors.New("admissible failed for the top up")
 		},
 		decide: func(values []*string, wantExample bool) (masking.CheckResult, error) {
 			evaluateOutputs = append(evaluateOutputs, values...)
@@ -63,8 +64,9 @@ func TestCheckProbe_BuiltInRuleUsesTheColumnsRealValues(t *testing.T) {
 	// Sample should have been called once with limit 200.
 	require.Equal(t, 1, fake.sampleCall, "Sample should be called exactly once")
 
-	// Admissible should NEVER have been called (real values were available).
-	require.Equal(t, 0, fake.admissibleCall, "Admissible should not be called when Sample returns values")
+	// Two distinct real values are fewer than 64, so Admissible is called once
+	// for the top up. Its error is not fatal, so the real values were kept.
+	require.Equal(t, 1, fake.admissibleCall, "Admissible should be called once to top up fewer than 64 real values")
 
 	// Evaluate should have received outputs that are not equal to either real
 	// input and none of which contains either real input as a substring.
