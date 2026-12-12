@@ -304,11 +304,15 @@ function scrubTokens(text: string, secrets: readonly string[]): string {
  *  the minimum is not a secret worth hiding, so it is skipped. */
 function removeSecrets(text: string, secrets: readonly string[]): string {
   const forms = new Set<string>();
-  for (const secret of secrets) {
-    if (secret.length < MIN_SECRET) continue;
-    forms.add(secret);
-    forms.add(encodeURIComponent(secret));
-    forms.add(strictEncode(secret));
+  for (const full of secrets) {
+    // A secret that ends in punctuation is also removed without it, when enough
+    // of it is left: all but one character of a secret is the secret.
+    for (const secret of [full, stripTrailing(full)]) {
+      if (secret.length < MIN_SECRET) continue;
+      forms.add(secret);
+      forms.add(encodeURIComponent(secret));
+      forms.add(strictEncode(secret));
+    }
   }
   let out = text;
   for (const form of [...forms].sort((a, b) => b.length - a.length)) {

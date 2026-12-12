@@ -83,3 +83,9 @@ test('a secret too short once its punctuation is stripped is not treated as a se
   // stripped form does not count, so a path that holds "ab1" is left alone.
   assert.equal(scrubReported('see /v/ab1 end', ['ab1.']), 'see /v/ab1 end');
 });
+
+test('a secret that ends in punctuation is removed from prose that leaves the punctuation off', () => {
+  assert.equal(scrubReported('the key was secret-key and nothing else', ['secret-key.']), 'the key was [redacted] and nothing else');
+  // Too short once its punctuation is stripped: left alone.
+  assert.equal(scrubReported('the key was ab and so on', ['ab.']), 'the key was ab and so on');
+});
