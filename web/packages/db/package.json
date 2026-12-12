@@ -15,7 +15,7 @@
   },
   "dependencies": {
     "drizzle-orm": "^0.45.4",
-    "postgres": "^3.4.9"
+    "postgres": "^3.4.11"
   },
   "devDependencies": {
     "@types/node": "^24.19.2",
