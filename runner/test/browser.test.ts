@@ -1151,9 +1151,16 @@ function windowsBrowsersBelow(pid: number): number[] {
     .map(([id, parent, ...name]) => ({ id: Number(id), parent: Number(parent), name: name.join(' ') }));
   if (rows.length === 0) throw new Error('the Windows process table came back empty');
   const below: number[] = [];
+  // Windows reuses process ids, so a row's parent id can name an unrelated
+  // process that later took the id and is now that row's own descendant. The
+  // table then holds a cycle, and an unguarded walk recursed until the stack
+  // ran out, failing four tests with a RangeError that had nothing to do with
+  // a leaked browser. Each process is visited once.
+  const seen = new Set<number>([pid]);
   const walk = (p: number) => {
     for (const r of rows) {
-      if (r.parent !== p || r.id === p) continue;
+      if (r.parent !== p || seen.has(r.id)) continue;
+      seen.add(r.id);
       if (/chrom/i.test(r.name)) below.push(r.id);
       walk(r.id);
     }
