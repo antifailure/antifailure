@@ -34484,8 +34484,10 @@ including every ` + "`" + `v1.x.y` + "`" + ` release, are history and are never 
 
 For continuous deploy, the ` + "`" + `production` + "`" + ` environment must have **no required
 reviewers rule**, so that a green commit on ` + "`" + `main` + "`" + ` reaches production without a
-person approving it. While the rule is on, the ` + "`" + `cd` + "`" + ` run says so and nothing
-reaches production.
+person approving it. While the rule is on, each automatic run waits at the
+` + "`" + `production` + "`" + ` job for approval, which GitHub shows as a waiting job. Nothing
+reaches production until someone approves it. The rule is removed at the
+repository's environment settings.
 
 What a production deploy does, in order: it reads the configuration it will apply
 and refuses changes that are not environment settings, applies migrations before

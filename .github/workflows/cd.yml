@@ -30,8 +30,6 @@
 #   live commit not on main's line        refused, red.
 #   publishing on hold                    refused, red, for every run. The hold is the
 #                                         line `hold:` in .github/publish-hold.txt.
-#   a newer commit gated by approval      plan fails red, and nothing is built.
-#
 # Each deploy is two steps in a fixed order: the CONFIGURATION, then the IMAGE.
 # deploy/cd/apply-config.sh plans the environment's tfvars targeted at the
 # container app alone, refuses anything that is not an env or secret reference
@@ -167,7 +165,6 @@ jobs:
     outputs:
       sha: ${{ steps.resolve.outputs.sha }}
       id: ${{ steps.buildid.outputs.id }}
-      gated: ${{ steps.gate.outputs.gated }}
     steps:
       # Runs before checkout, because checkout needs the full sha. A short sha
       # typed into the input is expanded here, and anything that does not name a
@@ -251,58 +248,6 @@ jobs:
             exit 1
           fi
 
-      # THE PRODUCTION ENVIRONMENT'S APPROVAL RULE.
-      #
-      # While the required reviewers rule is on the production environment, every
-      # automatic run would wait for a person and email the reviewers once per
-      # commit. Until the owner removes that rule, an automatic run deploys
-      # nothing, and this step FAILS the run with a named error, so the red is
-      # visible rather than a quiet skip. build and production are then skipped
-      # by their conditions. A manual run (workflow_dispatch) is never stopped
-      # here, because a person started it and the approval is the point of it.
-      #
-      # FAILS OPEN. If the token cannot read the environment's protection rules,
-      # this step assumes there is no gate, says so in a warning, and goes on.
-      # The deploy then waits on the approval itself, as it did before this
-      # check existed, and the notice above is not written.
-      - name: Is production gated by an approval
-        id: gate
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          EVENT: ${{ github.event_name }}
-        run: |
-          set -uo pipefail
-          if [ "$EVENT" != "workflow_run" ]; then
-            echo "manual run: the approval rule does not stop it"
-            echo "gated=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if ! gated=$(gh api "repos/$REPO/environments/production" \
-              --jq '[.protection_rules[]?.type] | index("required_reviewers") != null' 2>/dev/null); then
-            gated=unreadable
-          fi
-          if [ "$gated" != "true" ] && [ "$gated" != "false" ]; then
-            echo "::warning::Could not read the protection rules of the production environment. Assuming it is not gated, so the approval rule (if any) will hold the deploy."
-            echo "gated=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          echo "gated=$gated" >> "$GITHUB_OUTPUT"
-          if [ "$gated" = "true" ]; then
-            # The run is red on purpose: a named failure is the honest state
-            # while continuous deploy is switched off. build and production are
-            # skipped because this job failed, and no image is built.
-            {
-              echo "### production"
-              echo
-              echo "Continuous deploy is switched off. The production environment still has a required reviewers rule, so nothing was built or deployed for this commit."
-              echo
-              echo "Remove the rule at https://github.com/antifailure/antifailure/settings/environments. A manual run of this workflow still deploys after approval. Once the rule is gone, deploys begin on the next green commit."
-            } >> "$GITHUB_STEP_SUMMARY"
-            echo "::error title=Production deploys wait for an approval::Continuous deploy is switched off until the required reviewers rule on the production environment is removed at https://github.com/antifailure/antifailure/settings/environments. A manual run of this workflow (workflow_dispatch) still deploys after approval. Once the owner removes the rule, deploys begin on the next green commit with no workflow edit."
-            exit 1
-          fi
-
       - name: CI is green on the commit
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -339,10 +284,6 @@ jobs:
     name: build
     runs-on: ubuntu-latest
     needs: plan
-    # Skipped, not failed, while an automatic run is gated by the approval rule.
-    # success() stays in the condition: an `if` without a status function would
-    # otherwise run this job even when plan failed.
-    if: ${{ success() && (needs.plan.outputs.gated != 'true' || github.event_name == 'workflow_dispatch') }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -457,12 +398,16 @@ jobs:
   # run in the group is kept, so a queued older commit is replaced by a newer
   # one, and a deploy in flight is never cancelled.
   # ---------------------------------------------------------------------------
+  # THE DEFAULT TOKEN CANNOT READ ENVIRONMENT PROTECTION RULES (measured
+  # 2026-12-12), so this workflow does not try. While the production environment
+  # has a required reviewers rule, each automatic run waits at this job for
+  # approval, which GitHub shows as a named waiting job. The owner removes the
+  # rule at https://github.com/antifailure/antifailure/settings/environments for
+  # continuous deploy.
   production:
     name: production
     runs-on: ubuntu-latest
     needs: [plan, build]
-    # The same condition as build, with success() for the same reason.
-    if: ${{ success() && (needs.plan.outputs.gated != 'true' || github.event_name == 'workflow_dispatch') }}
     timeout-minutes: 30
     concurrency:
       group: cd-deploy-production
