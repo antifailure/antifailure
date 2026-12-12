@@ -19,6 +19,7 @@ package mockpack
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -925,7 +926,7 @@ func parseMultipartFields(body string) (map[string]string, bool) {
 	fields := map[string]string{}
 	for {
 		part, err := reader.NextPart()
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
@@ -1110,6 +1111,8 @@ func matchRoute(r Route, method, path string, fields map[string]string, query ur
 				score += 10
 			default:
 				ok = false
+			}
+			if !ok {
 				break
 			}
 		}

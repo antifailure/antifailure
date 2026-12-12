@@ -1,0 +1,111 @@
+{
+  "name": "anthropic",
+  "description": "Synthetic answers for the Anthropic Messages API, including streamed events, in the shapes the official SDKs read, so an application runs offline without calling a model.",
+  "hosts": [
+    "api.anthropic.com"
+  ],
+  "sources": [
+    "https://platform.claude.com/docs/en/api/messages checked 2026-12-11 (Message schema; the docs have no verbatim response example, so the non-streamed body is composed from the schema)",
+    "https://platform.claude.com/docs/en/api/messages-streaming checked 2026-12-11 (event order and payloads)",
+    "https://platform.claude.com/docs/en/api/errors checked 2026-12-11 (request-id response header)",
+    "https://platform.claude.com/docs/en/api/messages-count-tokens checked 2026-12-11",
+    "https://platform.claude.com/docs/en/api/models-list checked 2026-12-11"
+  ],
+  "routes": [
+    {
+      "method": "POST",
+      "path": "/v1/messages",
+      "when": {
+        "stream": "true"
+      },
+      "headers": {
+        "Content-Type": "text/event-stream",
+        "Cache-Control": "no-cache",
+        "request-id": "{id:req_}"
+      },
+      "text": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"{id:msg_}\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"model\":\"{request.model}\",\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":25,\"output_tokens\":1}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: ping\ndata: {\"type\":\"ping\"}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"This is a synthetic response from the Antifailure mock pack.\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\" No model was called.\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":15}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/messages",
+      "headers": {
+        "Content-Type": "application/json",
+        "request-id": "{id:req_}"
+      },
+      "body": {
+        "id": "{id:msg_}",
+        "type": "message",
+        "role": "assistant",
+        "model": "{request.model}",
+        "content": [
+          {
+            "type": "text",
+            "text": "This is a synthetic response from the Antifailure mock pack. No model was called."
+          }
+        ],
+        "stop_reason": "end_turn",
+        "stop_sequence": null,
+        "usage": {
+          "input_tokens": 25,
+          "output_tokens": 15,
+          "cache_creation_input_tokens": 0,
+          "cache_read_input_tokens": 0,
+          "cache_creation": {
+            "ephemeral_5m_input_tokens": 0,
+            "ephemeral_1h_input_tokens": 0
+          },
+          "server_tool_use": {
+            "web_search_requests": 0
+          },
+          "service_tier": "standard"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/messages/count_tokens",
+      "headers": {
+        "Content-Type": "application/json",
+        "request-id": "{id:req_}"
+      },
+      "body": {
+        "input_tokens": 25
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/models",
+      "headers": {
+        "Content-Type": "application/json",
+        "request-id": "{id:req_}"
+      },
+      "body": {
+        "data": [
+          {
+            "id": "claude-afmock",
+            "type": "model",
+            "display_name": "Antifailure mock model",
+            "created_at": "2026-01-01T00:00:00Z"
+          }
+        ],
+        "first_id": "claude-afmock",
+        "has_more": false,
+        "last_id": "claude-afmock"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/models/{id}",
+      "headers": {
+        "Content-Type": "application/json",
+        "request-id": "{id:req_}"
+      },
+      "body": {
+        "id": "{id}",
+        "type": "model",
+        "display_name": "Antifailure mock model",
+        "created_at": "2026-01-01T00:00:00Z"
+      }
+    }
+  ]
+}

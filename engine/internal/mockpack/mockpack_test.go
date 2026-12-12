@@ -278,9 +278,14 @@ func TestStateful_SeparatesAMockFromCannedAnswers(t *testing.T) {
 	packs, err := mockpack.Builtin()
 	require.NoError(t, err)
 	require.NotEmpty(t, packs)
+	// Every built in pack has an entry, so a new pack forces a decision about
+	// whether it is stateful. The model packs answer canned shapes: they hold
+	// no objects between requests, and they say so rather than pretend.
+	expectStateful := map[string]bool{"stripe": true, "openai": false, "anthropic": false}
 	for _, p := range packs {
-		require.True(t, p.Stateful(),
-			"the built in %s pack no longer keeps state, which the inventory reports on", p.Name)
+		want, known := expectStateful[p.Name]
+		require.Truef(t, known, "the built in pack %s has no stateful decision in this table", p.Name)
+		require.Equalf(t, want, p.Stateful(), "the built in pack %s stateful answer", p.Name)
 	}
 
 	canned, err := mockpack.Parse([]byte(
