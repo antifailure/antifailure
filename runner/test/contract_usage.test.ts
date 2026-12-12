@@ -10,7 +10,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { run, type Job, overrideOpenSessionForTests } from '../src/execute.ts';
+import { run, type Job } from '../src/execute.ts';
 import type { Evidence, Session } from '../src/browser.ts';
 import type { Page } from '../src/login.ts';
 import type { Snapshot } from '../src/workflow.ts';
@@ -141,8 +141,9 @@ test('run() reports per workflow usage across attempts, and none when there are 
 
   const artifacts = mkdtempSync(join(tmpdir(), 'af-contract-usage-'));
   let sessionText = 'Sign in to continue.';
-  const restore = overrideOpenSessionForTests(async (options): Promise<Session> =>
-    new FakeSession(sessionText, options.live?.agent ?? '') as unknown as Session);
+  // The fake browser travels in the job, so nothing outlives this test.
+  const open: NonNullable<Job['open']> = async (options) =>
+    new FakeSession(sessionText, options.live?.agent ?? '') as unknown as Session;
 
   try {
     let calls = 0;
@@ -175,6 +176,7 @@ test('run() reports per workflow usage across attempts, and none when there are 
       complete,
       attempts: 2,
       headless: true,
+      open,
     };
     const results = await run(job);
 
@@ -189,6 +191,7 @@ test('run() reports per workflow usage across attempts, and none when there are 
       personas: [],
       attempts: 2,
       headless: true,
+      open,
     };
     const quietResults = await run(quietJob);
 
@@ -233,7 +236,6 @@ test('run() reports per workflow usage across attempts, and none when there are 
     ]);
     assertUsageShape(totalUsage, golden.usage, 'top level');
   } finally {
-    restore();
     rmSync(artifacts, { recursive: true, force: true });
   }
 });

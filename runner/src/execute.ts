@@ -6,6 +6,7 @@
 // Every way it can stop maps to a cause, and the causes are what keep a runner
 // problem from reading as an application failure.
 
+import { availableParallelism } from 'node:os';
 import { Session } from './browser.ts';
 import { signIn, type Persona, type Page } from './login.ts';
 import type { InboxSource } from './inbox.ts';
@@ -19,6 +20,12 @@ import { ModelPlanner } from './model.ts';
 import { UsageMeter, type Usage } from './usage.ts';
 import { agentsFor, traits, type Assignment, type ResolvedDiversity } from './personality.ts';
 import { nullSink, type LiveSink } from './live.ts';
+import { concurrencyFor, schedule, type Task } from './pool.ts';
+
+/** The part of a browser session one attempt uses. Everything a run needs from
+ *  Session and nothing more, so a test can hand in a fake browser that has these
+ *  four members and nothing else. */
+export type SessionLike = Pick<Session, 'page' | 'snapshot' | 'close' | 'reached'>;
 
 /** Everything one run needs. */
 export interface Job {
@@ -47,6 +54,15 @@ export interface Job {
    *  the run is going. Defaults to a no-op sink, so a run nobody is watching is
    *  byte for byte the run it was before this existed. */
   readonly live?: LiveSink;
+  /** concurrency is how many `independent: true` workflows may run at once.
+   *  Absent means AF_CONCURRENCY, then the smaller of four and the CPU count.
+   *  See pool.ts for what a value that is not a positive whole number does. */
+  readonly concurrency?: number;
+  /** open starts one attempt's browser session. Session.open by default. A test
+   *  passes a fake here, so no browser is needed to prove what the runner
+   *  reports. Per job rather than module level, so two jobs in one process
+   *  cannot change each other's browser. */
+  readonly open?: (options: Parameters<typeof Session.open>[0]) => Promise<SessionLike>;
 }
 
 /** What one workflow produced. */
@@ -121,6 +137,30 @@ function agentFor(job: Job, workflow: Workflow, assignment?: Assignment) {
  * personality, each its own result labelled with the personality, so behavior
  * coverage is visible. With no plan the inner list is a single neutral run,
  * which is exactly the one result per workflow this produced before.
+ *
+ * Workflows the manifest marks independent run through the pool, and the rest
+ * keep their declared order. Results come back in the order they were declared,
+ * whatever order they finished in.
+ *
+ * Concurrency is safe because nothing a run touches is shared between runs. The
+ * list below is what was checked before this was allowed to overlap:
+ *  - module level state in runner/src: the only mutable binding was the session
+ *    opener, now a field of Job. Every other module level value is a constant,
+ *    a frozen table, or a regular expression used only with test or replace,
+ *    which carry no position between calls.
+ *  - per workflow state: attempts, steps, evidence, the usage meter and the
+ *    observation are created inside runOne, once per workflow and assignment.
+ *  - the browser: each attempt opens its own session through job.open, so no
+ *    cookie, page or download is reachable from another workflow.
+ *  - the inbox: a sign-in code is found by the persona's address, so two
+ *    workflows that sign in as the same persona must not overlap. The pool
+ *    holds a lock per persona name and address for this.
+ *  - artifacts: the file names carry the workflow, the assignment and the
+ *    attempt, so no two runs write the same screenshot or trace.
+ *  - the model cassette: concurrent identical prompts share one answer in
+ *    flight, see cassette.ts.
+ * Anything added later that keeps per run state at module level must be listed
+ * here, or it will be shared between workflows that now run at the same time.
  */
 export async function run(job: Job): Promise<WorkflowResult[]> {
   const sink = job.live ?? nullSink();
@@ -132,32 +172,40 @@ export async function run(job: Job): Promise<WorkflowResult[]> {
       sink.agent(agentFor(job, workflow, assignment), 'pending');
     }
   }
-  const results: WorkflowResult[] = [];
+  const tasks: Task<WorkflowResult>[] = [];
   for (const workflow of job.workflows) {
     for (const assignment of agentsFor(job.diversity, workflow.name)) {
-      results.push(await runOne(job, workflow, assignment));
+      tasks.push({
+        independent: workflow.independent === true,
+        locks: locksFor(workflow, job.personas),
+        run: () => runOne(job, workflow, assignment),
+      });
     }
   }
-  return results;
+  return schedule(
+    tasks,
+    concurrencyFor(job.concurrency, process.env, availableParallelism()),
+  );
 }
 
-/** openSession is how one attempt opens its browser session: Session.open by
- *  default. Not exported, because production code never replaces it.
- */
-let openSession: typeof Session.open = Session.open;
+/** locksFor names what a workflow holds while it runs: the name and the address
+ *  of every persona it signs in as. A workflow that signs in as nobody holds
+ *  nothing and never waits. */
+function locksFor(workflow: Workflow, personas: readonly Persona[]): string[] {
+  return sessionsFor(workflow, personas).personas
+    .flatMap((persona) => [persona.name, persona.email])
+    .filter((key) => key !== '')
+    .map((key) => key.toLowerCase());
+}
 
-/** overrideOpenSessionForTests replaces the session opener with a fake, so the
- *  runner's own tests can prove what they report without Playwright's
- *  Chromium having to be downloaded. It returns a restore function, so the
- *  replacement never outlives the test that asked for it.
- */
-export function overrideOpenSessionForTests(
-  open: typeof Session.open,
-): () => void {
-  openSession = open;
-  return () => {
-    openSession = Session.open;
-  };
+/** artifactName is the stem of a workflow's evidence files. A diversity plan
+ *  drives one workflow once per personality, and those runs must not overwrite
+ *  one another's screenshot and trace, so the assignment's index is part of the
+ *  name. With no plan the name is the one it has always been. */
+function artifactName(workflow: Workflow, assignment: Assignment | undefined, attempt: number): string {
+  return assignment
+    ? `${workflow.name}-a${assignment.agentIndex}-${attempt}`
+    : `${workflow.name}-${attempt}`;
 }
 
 async function runOne(
@@ -185,8 +233,8 @@ async function runOne(
   for (let attempt = 1; attempt <= total; attempt++) {
     if (deadline !== undefined && Date.now() >= deadline) break;
     const at = Date.now();
-    let session: Session | undefined;
-    let opening: Promise<Session> | undefined;
+    let session: SessionLike | undefined;
+    let opening: Promise<SessionLike> | undefined;
     let interrupted = false;
     const stopOpening = new AbortController();
     const taken: string[] = [];
@@ -198,7 +246,8 @@ async function runOne(
     try {
       const attemptRun = (async () => {
         sink.agent(desc, 'connecting');
-        opening = openSession({
+        const open = job.open ?? Session.open;
+        opening = open({
           artifacts: job.artifacts,
           ...(deadline === undefined
             ? {}
@@ -256,7 +305,7 @@ async function runOne(
       if (session) {
         // Collected before the close, while the session still holds what it reached.
         observed.reached(session.reached());
-        evidence = await session.close(`${workflow.name}-${attempt}`, { interrupted })
+        evidence = await session.close(artifactName(workflow, assignment, attempt), { interrupted })
           .catch(() => evidence);
       } else if (interrupted && opening) {
         // The budget ran out while the browser was still starting. The launch
@@ -267,7 +316,7 @@ async function runOne(
         await opening
           .then((late) => {
             observed.reached(late.reached());
-            return late.close(`${workflow.name}-${attempt}`, { interrupted: true });
+            return late.close(artifactName(workflow, assignment, attempt), { interrupted: true });
           })
           .catch(() => undefined);
       }
@@ -306,7 +355,7 @@ interface AttemptResult {
 type EmitStep = (text: string, url?: string, action?: string) => void;
 
 async function attemptOnce(
-  job: Job, workflow: Workflow, session: Session, attempt: number, taken: string[],
+  job: Job, workflow: Workflow, session: SessionLike, attempt: number, taken: string[],
   assignment: Assignment | undefined,
   emit: EmitStep,
   meter: UsageMeter | undefined,

@@ -35,7 +35,7 @@ type TestJSON struct {
 func newTestCommand(e *Env) *cobra.Command {
 	var branch, runner string
 	var only []string
-	var attempts int
+	var attempts, concurrency int
 	var headed bool
 	cmd := &cobra.Command{
 		Use:   "test",
@@ -70,6 +70,7 @@ them on this machine whatever the organization decided.`),
 			e.Out.Section("Running workflows")
 			report, err := o.Test(cmd.Context(), env.TestOptions{
 				Only: only, Attempts: attempts, Headed: headed, RunnerPath: runner,
+				Concurrency: concurrency,
 			})
 			if err != nil {
 				return err
@@ -163,6 +164,9 @@ them on this machine whatever the organization decided.`),
 	cmd.Flags().StringArrayVar(&only, "only", nil,
 		"Run just these workflows, by name, from either list")
 	cmd.Flags().IntVar(&attempts, "attempts", 2, "How many times to try a workflow before deciding")
+	cmd.Flags().IntVar(&concurrency, "concurrency", 0,
+		"At most this many workflows marked independent run at once. 0 uses the runner's "+
+			"default: the smaller of 4 and the CPU count, or AF_CONCURRENCY when that is set")
 	cmd.Flags().BoolVar(&headed, "headed", false, "Show the browser rather than running it hidden")
 	cmd.Flags().StringVar(&runner, "runner", "", "Path to the runner's entry point")
 	cmd.Flags().StringVar(&branch, "branch", "", "Branch to run against, defaulting to the checked out one")

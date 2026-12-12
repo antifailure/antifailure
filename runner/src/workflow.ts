@@ -38,6 +38,10 @@ export interface Workflow {
    *  the manifest's budget.duration. Absent means no time cap. A workflow that
    *  reaches it is blocked with the budget named, never judged. */
   readonly maxMs?: number;
+  /** independent says this workflow may run at the same time as its neighbours
+   *  in the same run. Absent or false means it runs alone, in its declared
+   *  position. See pool.ts for the ordering and the persona locks. */
+  readonly independent?: boolean;
   /** answers are what to type into fields this workflow names, keyed by any
    *  part of a field's accessible name and matched case insensitively.
    *

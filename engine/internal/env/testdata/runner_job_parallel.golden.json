@@ -1,0 +1,42 @@
+{
+  "base_url": "http://127.0.0.1:46000",
+  "artifacts": "/work/artifacts",
+  "workflows": [
+    {
+      "name": "sign up",
+      "description": "A new visitor signs up.",
+      "persona": "visitor",
+      "expect": ["Welcome"],
+      "independent": true
+    },
+    {
+      "name": "browse catalog",
+      "description": "A visitor browses the catalog.",
+      "persona": "visitor",
+      "expect": ["Catalog"],
+      "independent": true
+    },
+    {
+      "name": "checkout",
+      "description": "A signed in customer checks out.",
+      "persona": "customer",
+      "expect": ["Order placed"]
+    }
+  ],
+  "personas": [
+    {
+      "name": "visitor",
+      "email": "visitor@example.test",
+      "login": "none"
+    },
+    {
+      "name": "customer",
+      "email": "customer@example.test",
+      "login": "none"
+    }
+  ],
+  "attempts": 2,
+  "work_dir": "/work",
+  "headless": true,
+  "concurrency": 2
+}

@@ -212,3 +212,51 @@ func TestAttributeSynthesized_NamesEveryHost(t *testing.T) {
 	require.Contains(t, detail, "those hosts")
 	require.Equal(t, 1, report.Unverified, "one workflow, however many calls")
 }
+
+// Independent workflows may overlap, so one invented response can fall inside
+// two windows. Both workflows have to be downgraded: attributing it to one of
+// them would be a guess, and a guess is how an invented answer ends up
+// reported as evidence by the other.
+func TestAttributeSynthesized_OneDecisionInTwoOverlappingWindowsDowngradesBoth(t *testing.T) {
+	t.Parallel()
+	report := &TestReport{
+		Passed: 2,
+		Results: []WorkflowResult{
+			result("signup", "pass", "2026-09-01T09:00:00Z", "2026-09-01T09:01:00Z"),
+			result("catalog", "pass", "2026-09-01T09:00:30Z", "2026-09-01T09:02:00Z"),
+		},
+	}
+	attributeSynthesized(report, []local.Decision{
+		decision("api.stripe.com", "2026-09-01T09:00:45Z", true),
+	})
+
+	require.Equal(t, "unverified", report.Results[0].Outcome.Verdict,
+		"signup's window holds the invented call, so signup is downgraded")
+	require.Equal(t, "unverified", report.Results[1].Outcome.Verdict,
+		"catalog's window holds the same call, so catalog is downgraded too")
+	require.Equal(t, 0, report.Passed)
+	require.Equal(t, 2, report.Unverified)
+}
+
+// The same overlap, with the decision inside only one of the two windows: only
+// that workflow is downgraded, and the other keeps its pass.
+func TestAttributeSynthesized_ADecisionInOnlyOneOverlappingWindowDowngradesOnlyThatOne(t *testing.T) {
+	t.Parallel()
+	report := &TestReport{
+		Passed: 2,
+		Results: []WorkflowResult{
+			result("signup", "pass", "2026-09-01T09:00:00Z", "2026-09-01T09:01:00Z"),
+			result("catalog", "pass", "2026-09-01T09:00:30Z", "2026-09-01T09:02:00Z"),
+		},
+	}
+	attributeSynthesized(report, []local.Decision{
+		decision("api.stripe.com", "2026-09-01T09:00:10Z", true),
+	})
+
+	require.Equal(t, "unverified", report.Results[0].Outcome.Verdict,
+		"the call is inside signup's window only")
+	require.Equal(t, "pass", report.Results[1].Outcome.Verdict,
+		"catalog started after the call, so the call is not its evidence")
+	require.Equal(t, 1, report.Passed)
+	require.Equal(t, 1, report.Unverified)
+}

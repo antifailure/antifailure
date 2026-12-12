@@ -254,3 +254,71 @@ describe('reading a cassette out of the environment', () => {
     );
   });
 });
+
+// Two workers that ask the same question at the same moment, in record mode.
+// Before the in flight map, both missed the file, both paid for an answer, and
+// the later write replaced the earlier one under the same key. Now the second
+// caller waits for the first, so the model is asked once and one answer is
+// filed.
+describe('a cassette asked the same question twice at once', () => {
+  let dir: string;
+
+  before(() => {
+    dir = mkdtempSync(join(tmpdir(), 'af-cassette-inflight-'));
+  });
+  after(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('asks the model once, serves both callers the one answer, and files one recording', async () => {
+    let asked = 0;
+    const cassette = new Cassette(dir, 'record');
+    const complete = cassette.wrap(async (prompt) => {
+      asked += 1;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return { text: `answer ${asked} to ${prompt}`, usage: { inputTokens: 5, outputTokens: 2 }, from: 'provider' as const };
+    });
+
+    const [first, second] = await Promise.all([
+      complete('the same page', anthropic),
+      complete('the same page', anthropic),
+    ]);
+
+    assert.equal(asked, 1, 'the model was asked once for the two identical prompts');
+    assert.equal(answer(first), answer(second), 'both callers get the same answer');
+    assert.equal(usageOf(first)?.inputTokens, 5, 'the caller that made the call carries its cost');
+    assert.deepEqual(usageOf(second), { inputTokens: 0, outputTokens: 0 },
+      'the waiter carries a reported zero, so the call is neither counted twice nor read as unreported');
+    assert.equal(cassette.written, 1);
+    assert.equal(readdirSync(dir).filter((f) => f.endsWith('.json')).length, 1,
+      'one key, one file');
+  });
+
+  it('does not coalesce two different prompts', async () => {
+    let asked = 0;
+    const complete = new Cassette(dir, 'record').wrap(async (prompt) => {
+      asked += 1;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return `answer to ${prompt}`;
+    });
+    const [a, b] = await Promise.all([
+      complete('page one', anthropic),
+      complete('page two', anthropic),
+    ]);
+    assert.equal(asked, 2);
+    assert.notEqual(answer(a), answer(b));
+  });
+
+  it('a failed call does not leave a stale in flight entry behind', async () => {
+    let attempts = 0;
+    const complete = new Cassette(dir, 'record').wrap(async () => {
+      attempts += 1;
+      if (attempts === 1) throw new Error('the provider was down');
+      return 'the answer on the second try';
+    });
+    await assert.rejects(complete('a fresh page', anthropic), /provider was down/);
+    assert.equal(answer(await complete('a fresh page', anthropic)), 'the answer on the second try',
+      'the next caller asks again rather than waiting on the one that failed');
+    assert.equal(attempts, 2);
+  });
+});

@@ -36,6 +36,10 @@ type TestOptions struct {
 	// Attempts is how many times a workflow is tried before being called
 	// flaky or failed.
 	Attempts int
+	// Concurrency is how many independent workflows run at once. Zero leaves the
+	// runner's own default in place, which is AF_CONCURRENCY or the smaller of
+	// four and the CPU count, so nothing is sent and the runner decides.
+	Concurrency int
 	// Headed shows the browser, for somebody watching it work.
 	Headed bool
 	// RunnerPath overrides where the runner lives.
@@ -240,7 +244,11 @@ type jobDocument struct {
 	AF        string                `json:"af,omitempty"`
 	WorkDir   string                `json:"work_dir,omitempty"`
 	Attempts  int                   `json:"attempts,omitempty"`
-	Headless  bool                  `json:"headless"`
+	// Concurrency is how many independent workflows the runner may run at once.
+	// Omitted when zero, so the runner's own default applies and the document
+	// reads as it did before this was a choice.
+	Concurrency int  `json:"concurrency,omitempty"`
+	Headless    bool `json:"headless"`
 	// Live is the path to a local socket the engine listens on so a watcher can
 	// follow the run as it happens. Empty means nobody is watching, which is the
 	// ordinary case: the runner streams nothing and the run is unchanged. The
@@ -271,6 +279,10 @@ type workflowDoc struct {
 	// manifest said. Zero means the runner's default for that half.
 	MaxSteps int   `json:"maxSteps,omitempty"`
 	MaxMs    int64 `json:"maxMs,omitempty"`
+	// Independent says the manifest allows this workflow to run alongside its
+	// neighbours. The runner reads it to decide what may overlap; without it
+	// every workflow ran in declared order whatever the manifest said.
+	Independent bool `json:"independent,omitempty"`
 }
 
 // terminalDoc is one command line workflow as the runner reads it. The screen
@@ -465,7 +477,8 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 			Mobile:    o.mobileApp(workflows),
 			Diversity: divPtr,
 			WorkDir:   o.opts.Root, Attempts: opts.Attempts, Headless: !opts.Headed,
-			LiveSocket: opts.LiveSocket,
+			Concurrency: opts.Concurrency,
+			LiveSocket:  opts.LiveSocket,
 		})
 		report = r
 		return err
@@ -558,13 +571,19 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 // reads the proxy. That is why the runner emits a window instead of a verdict
 // for this case.
 //
-// Attribution is by time window, which is exact enough because the runner runs
-// workflows one after another and honest about what it cannot do: a request
-// the application makes AFTER the workflow that triggered it has finished,
-// from a background job say, lands on whatever workflow was running then or on
-// none. That is recorded rather than hidden, and a decision inside no window
-// is reported as a note on the run instead of being attributed to a workflow
-// that did not cause it.
+// Attribution is by time window. Dependent workflows run one after another, so
+// a window there holds exactly the decisions its workflow caused. Independent
+// workflows may overlap, and then one decision can fall inside two windows and
+// is attributed to both. That is deliberate. Each workflow it touches is
+// downgraded to unverified, which is the safe direction: an answer that might
+// have been invented is never reported as evidence. Assigning it to one of the
+// two would be a guess, and a guess here could let an invented response pass.
+// The attribution stays honest about what it cannot do: a request the
+// application makes AFTER the workflow that triggered it has finished, from a
+// background job say, lands on whatever workflow was running then or on none.
+// That is recorded rather than hidden, and a decision inside no window is
+// reported as a note on the run instead of being attributed to a workflow that
+// did not cause it.
 //
 // A log that cannot be read changes nothing. The workflows have already
 // produced a real result, and discarding it because a follow up read failed
@@ -724,7 +743,10 @@ type runnerJob struct {
 	Personas  []personaDoc
 	Diversity *personality.Resolved
 	Attempts  int
-	Headless  bool
+	// Concurrency is the most independent workflows the runner runs at once,
+	// zero for the runner's default.
+	Concurrency int
+	Headless    bool
 	// LiveSocket is the watcher's socket path, empty when nobody is watching.
 	LiveSocket string
 }
@@ -743,7 +765,7 @@ func documentFor(job runnerJob, self string) jobDocument {
 		Mobile:    job.Mobile,
 		Diversity: job.Diversity,
 		AF:        self, WorkDir: job.WorkDir,
-		Attempts: job.Attempts, Headless: job.Headless,
+		Attempts: job.Attempts, Concurrency: job.Concurrency, Headless: job.Headless,
 		Live: job.LiveSocket,
 	}
 }
@@ -863,7 +885,8 @@ func (o *Orchestrator) workflowDocs(only []string) []workflowDoc {
 		doc := workflowDoc{
 			Name: w.Name, Description: w.Description, Persona: w.Persona,
 			Personas: w.Personas, Expect: w.Expect, StartPath: w.StartPath,
-			surface: string(w.Surface),
+			Independent: w.Independent,
+			surface:     string(w.Surface),
 		}
 		if w.Budget != nil {
 			doc.MaxSteps = w.Budget.Steps

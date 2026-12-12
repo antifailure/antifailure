@@ -21,7 +21,7 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Complete, ModelConfig } from './model.ts';
+import type { Complete, Completion, ModelConfig } from './model.ts';
 import type { CallUsage } from './usage.ts';
 
 /** How a cassette is used. */
@@ -87,6 +87,11 @@ export function keyFor(prompt: string, config: ModelConfig): string {
 export class Cassette {
   readonly #dir: string;
   readonly #mode: CassetteMode;
+  /** Calls to the model that have started and not yet answered, by key. A
+   *  second caller for the same key waits on the first instead of asking again,
+   *  so two identical pages in flight at once are one question. Per instance and
+   *  never module level: two cassettes do not share a question. */
+  readonly #inFlight = new Map<string, Promise<Completion>>();
   #written = 0;
   #read = 0;
 
@@ -148,28 +153,55 @@ export class Cassette {
 
       if (this.#mode === 'replay') throw new CassetteMiss(key, this.#dir, this.size());
 
-      const completed = await complete(prompt, config);
-      const text = typeof completed === 'string' ? completed : completed.text;
-      const usage = typeof completed === 'string' ? undefined : completed.usage;
-      const recording: Recording = {
-        model: config.model,
-        provider: config.provider,
-        prompt,
-        response: text,
-        ...(usage === undefined ? {} : { usage }),
-        recordedAt: new Date().toISOString(),
-      };
-      // Two spaces and a trailing newline, because these are committed and a
-      // diff of them is meant to be readable.
-      writeFileSync(path, `${JSON.stringify(recording, null, 2)}\n`);
-      this.#written += 1;
-      // A new recording was just produced by the provider itself, so it
-      // carries from: 'provider'; a hit above carries from: 'cassette'.
-      return {
-        text,
-        ...(usage === undefined ? {} : { usage }),
-        from: 'provider',
-      };
+      // The same question already on its way: wait for its answer rather than
+      // asking again. Without this, two workers in one record run both miss the
+      // file, both pay for an answer, and the later write puts a different
+      // answer under a key the first one already filed.
+      //
+      // The waiter gets the text and a usage of zero. Its cost was counted once,
+      // on the call that made it; repeating the figure would count it twice, and
+      // leaving it out would read as a call the provider failed to report.
+      const pending = this.#inFlight.get(key);
+      if (pending) {
+        const shared = await pending;
+        return { text: shared.text, usage: { inputTokens: 0, outputTokens: 0 }, from: 'cassette' };
+      }
+
+      const call = this.#record(complete, prompt, config, path);
+      this.#inFlight.set(key, call);
+      try {
+        return await call;
+      } finally {
+        this.#inFlight.delete(key);
+      }
+    };
+  }
+
+  /** Asks the provider once, writes the recording, and returns the answer. */
+  async #record(
+    complete: Complete, prompt: string, config: ModelConfig, path: string,
+  ): Promise<Completion> {
+    const completed = await complete(prompt, config);
+    const text = typeof completed === 'string' ? completed : completed.text;
+    const usage = typeof completed === 'string' ? undefined : completed.usage;
+    const recording: Recording = {
+      model: config.model,
+      provider: config.provider,
+      prompt,
+      response: text,
+      ...(usage === undefined ? {} : { usage }),
+      recordedAt: new Date().toISOString(),
+    };
+    // Two spaces and a trailing newline, because these are committed and a
+    // diff of them is meant to be readable.
+    writeFileSync(path, `${JSON.stringify(recording, null, 2)}\n`);
+    this.#written += 1;
+    // A new recording was just produced by the provider itself, so it
+    // carries from: 'provider'; a hit above carries from: 'cassette'.
+    return {
+      text,
+      ...(usage === undefined ? {} : { usage }),
+      from: 'provider',
     };
   }
 }

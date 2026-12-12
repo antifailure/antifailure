@@ -2631,6 +2631,7 @@ af test --only checkout --headed
 | --- | --- | --- |
 | `--attempts` | `2` | How many times to try a workflow before deciding. |
 | `--branch` | - | Branch to run against, defaulting to the checked out one. |
+| `--concurrency` | `0` | At most this many workflows marked independent run at once. 0 uses the runner's default: the smaller of 4 and the CPU count, or AF_CONCURRENCY when that is set. |
 | `--headed` | `false` | Show the browser rather than running it hidden. |
 | `--only` | - | Run just these workflows, by name, from either list. |
 | `--runner` | - | Path to the runner's entry point. |
