@@ -1,0 +1,6 @@
+# Publishing hold. The publish workflow reads this file from the head of main.
+#
+# A line starting with "hold:" stops LIVE publishing, and the refused run is red
+# and names the reason. The test channel is not affected by it. Remove the hold
+# line to release the hold. Nothing else in this file is read.
+hold: security fixes pending on main; remove this line to release the hold

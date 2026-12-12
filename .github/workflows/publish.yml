@@ -93,6 +93,7 @@ jobs:
       tag: ${{ steps.buildid.outputs.tag }}
       channel: ${{ steps.resolve.outputs.channel }}
       published: ${{ steps.release.outputs.published }}
+      rehearsal: ${{ steps.resolve.outputs.rehearsal }}
     steps:
       # Runs before checkout, because checkout needs the full sha. A short
       # sha typed into the input is expanded here, and anything that does not
@@ -132,11 +133,63 @@ jobs:
             echo "::error::GitHub did not return a full commit sha for '$REQUESTED'."
             exit 1
           fi
-          echo "publishing $sha on the $channel channel"
+          # A rehearsal is a manual test run with the rehearsal input. It is
+          # the only run that may skip the sidecar, and it never publishes a
+          # signature anybody could trust (see the Rehearsal steps in publish).
+          rehearsal=false
+          if [ "$EVENT" = "workflow_dispatch" ] && [ "$REHEARSAL" = "true" ] && [ "$channel" = "test" ]; then
+            rehearsal=true
+          fi
+          echo "publishing $sha on the $channel channel, rehearsal=$rehearsal"
           {
             echo "sha=$sha"
             echo "channel=$channel"
+            echo "rehearsal=$rehearsal"
           } >> "$GITHUB_OUTPUT"
+
+      # A brake a commit can set. The file is read from the head of main, not
+      # from this sha's tree, so a commit cannot lift a hold that main holds.
+      # A hold stops live publishing only. The test channel is not affected,
+      # so the pipeline can still be proven while a hold is in place.
+      - name: Publishing hold
+        id: hold
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          CHANNEL: ${{ steps.resolve.outputs.channel }}
+        run: |
+          set -euo pipefail
+          held=false
+          reason=""
+          if gh api "repos/$REPO/contents/.github/publish-hold.txt?ref=main" --jq .content > "$RUNNER_TEMP/hold.b64" 2> "$RUNNER_TEMP/hold.err"; then
+            base64 -d "$RUNNER_TEMP/hold.b64" > "$RUNNER_TEMP/hold.txt"
+            if grep -q '^hold:' "$RUNNER_TEMP/hold.txt"; then
+              held=true
+              reason=$(sed -n 's/^hold:[[:space:]]*//p' "$RUNNER_TEMP/hold.txt" | head -n 1)
+              if [ -z "$reason" ]; then reason="no reason was written"; fi
+            fi
+          elif grep -q 'HTTP 404' "$RUNNER_TEMP/hold.err"; then
+            echo "there is no hold file on main, so nothing is on hold"
+          else
+            cat "$RUNNER_TEMP/hold.err"
+            if [ "$CHANNEL" = "live" ]; then
+              echo "::error title=Publishing hold could not be read::The hold file on main could not be read, and a live publish does not go ahead without knowing whether it is on hold."
+              exit 1
+            fi
+            echo "::warning::the hold file could not be read. The test channel does not depend on it."
+          fi
+          if [ "$held" = "true" ]; then
+            if [ "$CHANNEL" = "live" ]; then
+              {
+                echo "### Publishing is on hold"
+                echo ''
+                echo "$reason"
+              } >> "$GITHUB_STEP_SUMMARY"
+              echo "::error title=Publishing is on hold::$reason"
+              exit 1
+            fi
+            echo "the hold is in place, and the $CHANNEL channel is not affected by it"
+          fi
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -353,6 +406,9 @@ jobs:
   sidecar:
     name: the egress sidecar image
     needs: plan
+    # Skipped only for a rehearsal, which proves the signing path without
+    # building or pushing a sidecar image. Every other run needs it.
+    if: needs.plan.outputs.rehearsal != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     permissions:
@@ -404,38 +460,42 @@ jobs:
               ;;
           esac
 
-      # Asks the registry the way a customer would: anonymously, with an empty
-      # Docker config that hides any credentials this runner holds. An image
-      # that is already there with both architectures is the right image,
-      # because its name is the digest of its sources. found=false means the
-      # image must be built and pushed. Any answer that is not a complete list
-      # with both architectures is found=false, and the push then runs.
+      # Asks the registry anonymously: a pull token with no credentials, then
+      # the manifest list with the index media types. found=true needs a 200
+      # and both architectures. Anything else is found=false, and the image is
+      # built and pushed. This does not use docker manifest inspect, which
+      # answered manifest unknown for a public image on the current runner image.
       - name: Is the image already published, anonymously
         id: existing
         env:
           REF: ${{ steps.image.outputs.published }}
         run: |
           set -euo pipefail
-          docker logout ghcr.io >/dev/null 2>&1 || true
-          anon="$(mktemp -d)"
+          ref_path="${REF#ghcr.io/}"
+          owner="${ref_path%%/*}"
+          rest="${ref_path#*/}"
+          package="${rest%%:*}"
+          tag="${rest#*:}"
+          token_code=$(curl -sS -o "$RUNNER_TEMP/token.json" -w '%{http_code}' \
+            "https://ghcr.io/token?scope=repository:${owner}/${package}:pull") || token_code=000
+          token=$(jq -r '.token // empty' "$RUNNER_TEMP/token.json" 2>/dev/null || true)
+          manifest_code=$(curl -sS -o "$RUNNER_TEMP/index.json" -w '%{http_code}' \
+            -H "Authorization: Bearer ${token}" \
+            -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json" \
+            "https://ghcr.io/v2/${owner}/${package}/manifests/${tag}") || manifest_code=000
+          jq -r '.manifests[]? | select(.platform.os == "linux" and .platform.architecture != "unknown") | .platform.architecture' \
+            "$RUNNER_TEMP/index.json" > "$RUNNER_TEMP/existing-architectures.txt" 2>/dev/null || : > "$RUNNER_TEMP/existing-architectures.txt"
           found=false
-          if DOCKER_CONFIG="$anon" docker manifest inspect "$REF" \
-              > "$RUNNER_TEMP/existing-manifest.json" 2> "$RUNNER_TEMP/existing-manifest.err"; then
-            jq -r '.manifests[]? | select(.platform.os == "linux") | .platform.architecture' \
-              "$RUNNER_TEMP/existing-manifest.json" > "$RUNNER_TEMP/existing-architectures.txt"
-            if grep -qx amd64 "$RUNNER_TEMP/existing-architectures.txt" \
-                && grep -qx arm64 "$RUNNER_TEMP/existing-architectures.txt"; then
-              found=true
-            fi
+          if [ "$token_code" = "200" ] && [ "$manifest_code" = "200" ] \
+              && grep -qx amd64 "$RUNNER_TEMP/existing-architectures.txt" \
+              && grep -qx arm64 "$RUNNER_TEMP/existing-architectures.txt"; then
+            found=true
           fi
           echo "found=$found" >> "$GITHUB_OUTPUT"
           if [ "$found" = "true" ]; then
             echo "$REF is already published for linux/amd64 and linux/arm64, so it is not rebuilt"
           else
-            echo "$REF is not published anonymously for both architectures, so it is built and pushed"
-            if [ -s "$RUNNER_TEMP/existing-manifest.err" ]; then
-              cat "$RUNNER_TEMP/existing-manifest.err"
-            fi
+            echo "$REF is not published anonymously for both architectures (token http $token_code, manifest http $manifest_code), so it is built and pushed"
           fi
 
       # The buildx startup window. Waits only when the image is being built,
@@ -589,13 +649,27 @@ jobs:
             exit 1
           }
           # Read from the registry, not the local image, because the local one
-          # is whichever leg this runner pulled. Written to a file and then
-          # searched, never piped into grep -q under pipefail.
-          if ! docker manifest inspect "$REF" > "$RUNNER_TEMP/pull-back-manifest.json" 2> "$RUNNER_TEMP/pull-back-manifest.err"; then
-            cat "$RUNNER_TEMP/pull-back-manifest.err"
+          # is whichever leg this runner pulled. The read is anonymous and uses
+          # the index media types, the same path a customer takes. A refused
+          # token or manifest is the private package case, and it fails with
+          # the settings page instead of passing.
+          ref_path="${REF#ghcr.io/}"
+          owner_name="${ref_path%%/*}"
+          rest="${ref_path#*/}"
+          package_name="${rest%%:*}"
+          tag="${rest#*:}"
+          token_code=$(curl -sS -o "$RUNNER_TEMP/pull-back-token.json" -w '%{http_code}' \
+            "https://ghcr.io/token?scope=repository:${owner_name}/${package_name}:pull") || token_code=000
+          token=$(jq -r '.token // empty' "$RUNNER_TEMP/pull-back-token.json" 2>/dev/null || true)
+          manifest_code=$(curl -sS -o "$RUNNER_TEMP/pull-back-manifest.json" -w '%{http_code}' \
+            -H "Authorization: Bearer ${token}" \
+            -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json" \
+            "https://ghcr.io/v2/${owner_name}/${package_name}/manifests/${tag}") || manifest_code=000
+          if [ "$token_code" != "200" ] || [ "$manifest_code" != "200" ]; then
+            echo "the anonymous token request answered http $token_code and the manifest read answered http $manifest_code"
             not_public "manifest read"
           fi
-          jq -r '.manifests[]? | select(.platform.os == "linux") | .platform.architecture' \
+          jq -r '.manifests[]? | select(.platform.os == "linux" and .platform.architecture != "unknown") | .platform.architecture' \
             "$RUNNER_TEMP/pull-back-manifest.json" > "$RUNNER_TEMP/pull-back-architectures.txt"
           for want in amd64 arm64; do
             if grep -qx "$want" "$RUNNER_TEMP/pull-back-architectures.txt"; then
@@ -620,7 +694,7 @@ jobs:
       needs.plan.result == 'success' &&
       needs.plan.outputs.published != 'true' &&
       needs.build.result == 'success' &&
-      needs.sidecar.result == 'success'
+      (needs.sidecar.result == 'success' || (needs.sidecar.result == 'skipped' && needs.plan.outputs.rehearsal == 'true'))
     runs-on: ubuntu-latest
     # The only job that writes anything back to the repository.
     #
@@ -706,6 +780,7 @@ jobs:
           cosign-release: v3.0.6
 
       - name: Sign the checksums and the bill of materials
+        if: needs.plan.outputs.rehearsal != 'true'
         # One signature over checksums.txt covers every archive, because the
         # file names each one by hash. The bundle carries the signature, the
         # certificate and the transparency log entry in one file.
@@ -718,6 +793,7 @@ jobs:
             dist/sbom.spdx.json
 
       - name: The signature verifies, and a changed byte does not
+        if: needs.plan.outputs.rehearsal != 'true'
         # Both controls run here. The positive one is the exact command the
         # release notes give a person, with the identity bound to this
         # workflow on main. The negative one flips a byte in a copy and
@@ -751,11 +827,82 @@ jobs:
           echo "a tampered checksums.txt was rejected, as it must be"
           rm -f tampered.txt
 
-          # The other half of what a person is told to do: the archives match
-          # the checksums that were signed.
+
+      # The other half of what a person is told to do: the archives match the
+      # checksums that were signed. Runs for a rehearsal too.
+      - name: The checksums match the archives
+        run: |
+          set -euo pipefail
           (cd dist && sha256sum --check --ignore-missing checksums.txt)
 
+      # A rehearsal proves the signing and verifying steps work, without a
+      # release. It must never publish a signature anybody could trust, so the
+      # key is made here under RUNNER_TEMP, never uploaded, and discarded at the
+      # end. The password is random for each run. The rehearsal is not verified
+      # by CI, and the artifact says so. Signatures are not written to the public
+      # transparency log, which is why the tlog flags below are off.
+      - name: 'Rehearsal: throwaway key'
+        if: needs.plan.outputs.rehearsal == 'true'
+        run: |
+          set -euo pipefail
+          keydir="$RUNNER_TEMP/rehearsal-key"
+          mkdir -p "$keydir"
+          openssl rand -hex 32 > "$keydir/password"
+          chmod 600 "$keydir/password"
+          cd "$keydir"
+          COSIGN_PASSWORD="$(cat password)" cosign generate-key-pair
+
+      - name: 'Rehearsal: sign with the throwaway key'
+        if: needs.plan.outputs.rehearsal == 'true'
+        run: |
+          set -euo pipefail
+          keydir="$RUNNER_TEMP/rehearsal-key"
+          COSIGN_PASSWORD=$(cat "$keydir/password")
+          export COSIGN_PASSWORD
+          for blob in checksums.txt sbom.spdx.json; do
+            cosign sign-blob --yes --key "$keydir/cosign.key" --use-signing-config=false --tlog-upload=false \
+              --bundle "dist/$blob.sigstore.json" "dist/$blob"
+          done
+
+      - name: 'Rehearsal: verify with the throwaway key, and a changed byte fails'
+        if: needs.plan.outputs.rehearsal == 'true'
+        run: |
+          set -euo pipefail
+          keydir="$RUNNER_TEMP/rehearsal-key"
+          for blob in checksums.txt sbom.spdx.json; do
+            cosign verify-blob --key "$keydir/cosign.pub" --insecure-ignore-tlog=true \
+              --bundle "dist/$blob.sigstore.json" "dist/$blob"
+          done
+          cp dist/checksums.txt tampered.txt
+          printf 'x' >> tampered.txt
+          if cosign verify-blob --key "$keydir/cosign.pub" --insecure-ignore-tlog=true \
+              --bundle dist/checksums.txt.sigstore.json tampered.txt 2>/dev/null; then
+            echo "cosign accepted a file that does not match its signature." >&2
+            exit 1
+          fi
+          echo "a tampered checksums.txt was rejected, as it must be"
+          rm -f tampered.txt
+
+      - name: 'Rehearsal: label the artifacts'
+        if: needs.plan.outputs.rehearsal == 'true'
+        run: |
+          printf '%s\n' 'rehearsal, not verified by CI, signed with a throwaway key, not a release' > dist/REHEARSAL.txt
+
+      - name: 'Rehearsal: upload for three days'
+        if: needs.plan.outputs.rehearsal == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rehearsal-${{ needs.plan.outputs.id }}
+          path: dist
+          retention-days: 3
+          if-no-files-found: error
+
+      - name: 'Rehearsal: discard the throwaway key'
+        if: always() && needs.plan.outputs.rehearsal == 'true'
+        run: rm -rf "$RUNNER_TEMP/rehearsal-key"
+
       - name: The release notes
+        if: needs.plan.outputs.rehearsal != 'true'
         # Written inline, and this step refuses nothing by itself. The notes
         # carry the verification instructions, so the file must exist and must
         # say what the release is. Escaped backticks and line continuations
@@ -791,6 +938,7 @@ jobs:
           cat release-notes.md
 
       - name: Release
+        if: needs.plan.outputs.rehearsal != 'true'
         # Created as a draft with the tag and the commit named, so the release
         # is complete before anybody can see it. It is a prerelease and never
         # the latest, which is the pointer promotion moves later.
@@ -816,6 +964,7 @@ jobs:
           body_path: release-notes.md
 
       - name: The draft has every asset, then it is published as a prerelease
+        if: needs.plan.outputs.rehearsal != 'true'
         # Eleven assets: six archives, checksums.txt and its bundle, the SBOM
         # and its bundle, and the notices. A count that is short means a
         # platform is missing, so the release stays a draft.
@@ -845,6 +994,7 @@ jobs:
     if: >-
       !cancelled() &&
       needs.plan.result == 'success' &&
+      needs.plan.outputs.rehearsal != 'true' &&
       needs.sidecar.result == 'success' &&
       (needs.publish.result == 'success' || (needs.publish.result == 'skipped' && needs.plan.outputs.published == 'true'))
     runs-on: ubuntu-latest
