@@ -1,0 +1,802 @@
+name: Publish
+
+# WHY THIS WORKFLOW EXISTS.
+#
+# Every green commit on main is what customers get. This workflow turns each
+# one into a build: six platform archives, the egress sidecar image, the
+# checksums, the bill of materials, and the signatures, all published as one
+# release named by the build id. The release.yml workflow it replaces only cut
+# a release from a tag a person pushed, so most commits never reached anyone.
+#
+# NOTHING PUBLISHES WITHOUT CI GREEN ON THE EXACT SHA. The run starts from a
+# completed CI run on main, and the plan job asks GitHub two more questions
+# before it builds: the commit is on main, and tools/cigate says CI passed on
+# that commit. A manual run is held to the same two questions.
+#
+# THE POINTER IS THE LATEST RELEASE FLAG. The installer and `af update` read
+# GitHub's latest release. A build is created as a draft, its assets are
+# uploaded, and it is published as a prerelease, which the latest flag ignores.
+# Only the promote job moves that flag, and it does so only when the build is
+# ahead of the current latest on main.
+#
+# AN OLDER BUILD NEVER OVERWRITES A NEWER POINTER. Promotion compares the two
+# commits by ancestry, not by time, so a build that finishes late but was cut
+# from an older commit is left published and not promoted. The promote step
+# re-reads the latest before it writes, and the publish-pointer group runs
+# promotions one at a time, so two builds racing for the flag cannot both win.
+#
+# A FAILURE BEFORE PROMOTION LEAVES THE LAST GOOD BUILD SERVING. Each step up
+# to promotion can fail without changing what customers see. A red build is a
+# draft or a prerelease nobody is pointed at.
+#
+# THE CHANNEL. A test build is published and proven but never promoted. A live
+# build is promoted. Automatic runs use the AF_CHANNEL constant below. A manual
+# run uses the channel it was given.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: 'Full commit sha to publish. Empty means the head of main.'
+        required: false
+        default: ''
+        type: string
+      channel:
+        description: 'test publishes a prerelease that is never promoted. live promotes it.'
+        required: false
+        default: test
+        type: choice
+        options: [test, live]
+
+# Read by default. Each job asks for what it needs and nothing more.
+permissions:
+  contents: read
+
+# The channel for automatic runs. The orchestrator changes this to live after
+# the test channel has been proven. A manual run ignores it and uses its input.
+env:
+  AF_CHANNEL: test
+
+# Two runs for one commit must not race each other. Different commits run in
+# parallel, and promotion is serialized separately by its own group below.
+concurrency:
+  group: publish-${{ github.event.workflow_run.head_sha || inputs.sha || github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  # Decides what this run is about. Builds nothing and publishes nothing.
+  plan:
+    name: plan
+    runs-on: ubuntu-latest
+    if: github.repository == 'antifailure/antifailure' && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository))
+    permissions:
+      contents: read
+      # Reading CI runs for the commit, which cigate asks about.
+      actions: read
+    outputs:
+      sha: ${{ steps.resolve.outputs.sha }}
+      id: ${{ steps.buildid.outputs.id }}
+      tag: ${{ steps.buildid.outputs.tag }}
+      channel: ${{ steps.resolve.outputs.channel }}
+      published: ${{ steps.release.outputs.published }}
+    steps:
+      # Runs before checkout, because checkout needs the full sha. A short
+      # sha typed into the input is expanded here, and anything that does not
+      # name a commit stops the run.
+      - name: Resolve the commit and the channel
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          REPO: ${{ github.repository }}
+          REQUESTED: ${{ github.event.workflow_run.head_sha || inputs.sha || github.sha }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
+          AUTO_CHANNEL: ${{ env.AF_CHANNEL }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = "workflow_dispatch" ] && [ "$REF" != "refs/heads/main" ]; then
+            echo "::error::A manual publish runs from main only. This run is on $REF."
+            exit 1
+          fi
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            channel="$INPUT_CHANNEL"
+          else
+            channel="$AUTO_CHANNEL"
+          fi
+          case "$channel" in
+            test|live) ;;
+            *) echo "::error::channel must be test or live, and it is '$channel'."; exit 1 ;;
+          esac
+          sha=$(gh api "repos/$REPO/commits/$REQUESTED" --jq .sha)
+          if ! grep -Eq '^[0-9a-f]{40}$' <<< "$sha"; then
+            echo "::error::GitHub did not return a full commit sha for '$REQUESTED'."
+            exit 1
+          fi
+          echo "publishing $sha on the $channel channel"
+          {
+            echo "sha=$sha"
+            echo "channel=$channel"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.resolve.outputs.sha }}
+          fetch-depth: 1
+
+      - name: The commit is on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ steps.resolve.outputs.sha }}
+        run: |
+          set -euo pipefail
+          # The compare asks where the commit sits relative to main. Behind
+          # means it is an ancestor of main, identical means it is main's
+          # head. Anything else is a commit main does not contain.
+          status=$(gh api "repos/$REPO/compare/main...$SHA" --jq .status)
+          case "$status" in
+            behind|identical) echo "$SHA is $status against main, so it is on main." ;;
+            *)
+              echo "::error::$SHA is '$status' against main. Only commits on main publish."
+              exit 1
+              ;;
+          esac
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: tools/go.mod
+          cache-dependency-path: tools/go.sum
+
+      - name: CI is green on the commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ steps.resolve.outputs.sha }}
+        # This is the belt for a manual run and the suspenders for a run that
+        # CI itself started. cigate refuses cancelled and skipped runs as well
+        # as red ones, for the reasons its tests record.
+        run: |
+          GOTOOLCHAIN=local go run ./tools/cigate -repo "$REPO" -sha "$SHA"
+
+      - name: The build id and tag
+        id: buildid
+        env:
+          SHA: ${{ steps.resolve.outputs.sha }}
+        run: |
+          set -euo pipefail
+          out=$(GOTOOLCHAIN=local go run ./tools/buildid -repo . -commit "$SHA")
+          id=$(sed -n 's/^id=//p' <<< "$out")
+          tag=$(sed -n 's/^tag=//p' <<< "$out")
+          if ! grep -Eq '^[0-9]{8}-[0-9]{6}-[0-9a-f]{7}$' <<< "$id"; then
+            echo "::error::buildid returned '$id', which is not a build id."
+            exit 1
+          fi
+          if [ "$tag" != "build-$id" ]; then
+            echo "::error::buildid returned tag '$tag' for id '$id'."
+            exit 1
+          fi
+          {
+            echo "id=$id"
+            echo "tag=$tag"
+          } >> "$GITHUB_OUTPUT"
+          echo "build $id is $tag"
+
+      # A release that already exists and is not a draft is a build that was
+      # published before, so nothing is rebuilt. Only promotion is considered.
+      # A draft is treated as not published, so a build that failed half way
+      # is built again and its draft is replaced. A failure to ask GitHub is a
+      # failure of this step, never a reason to rebuild.
+      - name: Is this build already published
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ steps.buildid.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if draft=$(gh release view "$TAG" --repo "$REPO" --json isDraft --jq .isDraft 2> "$RUNNER_TEMP/release-view.err"); then
+            if [ "$draft" = "false" ]; then published=true; else published=false; fi
+          elif grep -qi 'not found' "$RUNNER_TEMP/release-view.err"; then
+            published=false
+          else
+            cat "$RUNNER_TEMP/release-view.err"
+            echo "::error::could not ask GitHub about release $TAG"
+            exit 1
+          fi
+          echo "published=$published" >> "$GITHUB_OUTPUT"
+          echo "$TAG published=$published"
+
+  build:
+    name: build ${{ matrix.os }}-${{ matrix.arch }}
+    needs: plan
+    if: needs.plan.outputs.published != 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - { os: darwin, arch: arm64 }
+          - { os: darwin, arch: amd64 }
+          - { os: linux,  arch: amd64 }
+          - { os: linux,  arch: arm64 }
+          - { os: windows, arch: amd64 }
+          - { os: windows, arch: arm64 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: engine/go.mod
+          cache-dependency-path: engine/go.sum
+
+      - name: Build and package
+        # The version is the build id and the commit is the sha the plan job
+        # resolved, so every binary says which build it is.
+        env:
+          VERSION: ${{ needs.plan.outputs.id }}
+          COMMIT: ${{ needs.plan.outputs.sha }}
+        run: |
+          ./tools/release/build.sh \
+            "${{ matrix.os }}" "${{ matrix.arch }}" \
+            "$VERSION" "$COMMIT" "$(git show -s --format=%cI HEAD)" \
+            dist stage
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.os }}-${{ matrix.arch }}
+          # Both shapes, and fail if neither matched, so a platform cannot be
+          # missing from the release without the run going red.
+          path: |
+            dist/*.tar.gz*
+            dist/*.zip*
+          if-no-files-found: error
+
+  # The egress sidecar image. Its name is a content digest of its sources, so
+  # an image that already exists with both architectures is the right image,
+  # and the job only builds and pushes when it is missing. The anonymous pull
+  # back runs every time, so a re-run still proves what a customer will pull.
+  sidecar:
+    name: the egress sidecar image
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: engine/go.mod
+          cache-dependency-path: engine/go.sum
+
+      # QEMU for the arm64 leg and buildx for the manifest list. Both pinned to
+      # a commit like every other action here.
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        id: buildx
+
+      # The reference the engine will ask for, and the context it would build.
+      # Computed by the same function the engine calls, so this job cannot
+      # publish under a name nothing looks for.
+      - name: The reference the engine will ask for, and the context it would build
+        id: image
+        run: |
+          set -euo pipefail
+          cd engine
+          GOTOOLCHAIN=local go run ./cmd/sidecarimage \
+            -context "$RUNNER_TEMP/sidecar-context.tar" | tee "$GITHUB_OUTPUT"
+          ls -l "$RUNNER_TEMP/sidecar-context.tar"
+
+      # A fork must not push under this repository's name, and the constant
+      # must not quietly stop naming what gets published.
+      - name: The published reference belongs to this repository's owner
+        env:
+          PUBLISHED: ${{ steps.image.outputs.published }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          expected="ghcr.io/${OWNER}/"
+          case "$PUBLISHED" in
+            "$expected"*) echo "$PUBLISHED is published by $OWNER" ;;
+            *)
+              echo "::error::proxyimage.PublishedRepository names $PUBLISHED, which is not under $expected."
+              echo "::error::The engine pulls that reference, so publishing anywhere else means every"
+              echo "::error::first run falls back to compiling the sidecar with nothing saying why."
+              exit 1
+              ;;
+          esac
+
+      # Asks the registry the way a customer would: anonymously, with an empty
+      # Docker config that hides any credentials this runner holds. An image
+      # that is already there with both architectures is the right image,
+      # because its name is the digest of its sources. found=false means the
+      # image must be built and pushed. Any answer that is not a complete list
+      # with both architectures is found=false, and the push then runs.
+      - name: Is the image already published, anonymously
+        id: existing
+        env:
+          REF: ${{ steps.image.outputs.published }}
+        run: |
+          set -euo pipefail
+          docker logout ghcr.io >/dev/null 2>&1 || true
+          anon="$(mktemp -d)"
+          found=false
+          if DOCKER_CONFIG="$anon" docker manifest inspect "$REF" \
+              > "$RUNNER_TEMP/existing-manifest.json" 2> "$RUNNER_TEMP/existing-manifest.err"; then
+            jq -r '.manifests[]? | select(.platform.os == "linux") | .platform.architecture' \
+              "$RUNNER_TEMP/existing-manifest.json" > "$RUNNER_TEMP/existing-architectures.txt"
+            if grep -qx amd64 "$RUNNER_TEMP/existing-architectures.txt" \
+                && grep -qx arm64 "$RUNNER_TEMP/existing-architectures.txt"; then
+              found=true
+            fi
+          fi
+          echo "found=$found" >> "$GITHUB_OUTPUT"
+          if [ "$found" = "true" ]; then
+            echo "$REF is already published for linux/amd64 and linux/arm64, so it is not rebuilt"
+          else
+            echo "$REF is not published anonymously for both architectures, so it is built and pushed"
+            if [ -s "$RUNNER_TEMP/existing-manifest.err" ]; then
+              cat "$RUNNER_TEMP/existing-manifest.err"
+            fi
+          fi
+
+      # The buildx startup window. Waits only when the image is being built,
+      # because a found image is not pushed through buildx at all.
+      - name: Wait until buildx no longer cuts its own connection short
+        if: steps.existing.outputs.found != 'true'
+        env:
+          BUILDER: ${{ steps.buildx.outputs.name }}
+        run: |
+          set -euo pipefail
+          docker buildx version
+          if [ -z "$BUILDER" ]; then
+            echo "::error::setup-buildx-action reported no builder name, so there is no builder container to wait on."
+            exit 1
+          fi
+          container="buildx_buildkit_${BUILDER}0"
+          if ! started=$(docker inspect -f '{{.State.StartedAt}}' "$container" 2>&1); then
+            echo "::error::could not read the start time of $container: $started"
+            echo "::error::Refusing to skip the wait, because skipping it is how the v1.4.0 push failed."
+            exit 1
+          fi
+          if ! started_epoch=$(date -u -d "$started" +%s 2>&1); then
+            echo "::error::$container reported a start time that does not parse: $started"
+            exit 1
+          fi
+          age() { echo $(( $(date -u +%s) - started_epoch )); }
+          before=$(age)
+          echo "$container started at $started, ${before}s ago"
+          if [ "$before" -lt 22 ]; then
+            echo "waiting $(( 22 - before ))s for buildx's 20 second startup window to close"
+            sleep $(( 22 - before ))
+          fi
+          echo "$container is now $(age)s old, outside buildx's 20 second startup window"
+
+      - name: Build for this runner
+        if: steps.existing.outputs.found != 'true'
+        env:
+          REF: ${{ steps.image.outputs.published }}
+          LABEL: ${{ steps.image.outputs.label }}
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          docker buildx build \
+            --platform linux/amd64 \
+            --label "${LABEL}=${DIGEST}" \
+            --tag "$REF" \
+            --load \
+            - < "$RUNNER_TEMP/sidecar-context.tar"
+
+      # The label is the invariant. The engine treats the tag as how an image
+      # is found and this label as how it is believed, and refuses any image
+      # whose label is not the digest of the sidecar source it carries.
+      - name: The image says which sidecar source it was built from
+        if: steps.existing.outputs.found != 'true'
+        env:
+          REF: ${{ steps.image.outputs.published }}
+          LABEL: ${{ steps.image.outputs.label }}
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          got=$(docker image inspect -f "{{index .Config.Labels \"${LABEL}\"}}" "$REF")
+          if [ "$got" != "$DIGEST" ]; then
+            echo "::error::$REF carries ${LABEL}=${got:-nothing} and the engine will look for $DIGEST."
+            echo "::error::Every engine that pulled it would refuse it and compile the sidecar instead."
+            exit 1
+          fi
+          echo "$REF declares sidecar source $got"
+
+      # The runtime stage is scratch, so this is also the only proof that the
+      # binary is statically linked. With no configuration it must exit non
+      # zero and name itself, and both halves are asserted.
+      - name: The image is the sidecar and refuses to run with no policy
+        if: steps.existing.outputs.found != 'true'
+        env:
+          REF: ${{ steps.image.outputs.published }}
+        run: |
+          set -euo pipefail
+          out=$(docker run --rm "$REF" 2>&1) && rc=0 || rc=$?
+          if [ "$rc" -eq 0 ]; then
+            echo "::error::the sidecar started with no configuration file, which would mean an"
+            echo "::error::environment whose egress policy is whatever the binary defaults to."
+            exit 1
+          fi
+          case "$out" in
+            *af-proxy*) echo "the sidecar refuses with no policy: $out" ;;
+            *)
+              echo "::error::that container is not the sidecar. It said: $out"
+              exit 1
+              ;;
+          esac
+
+      - name: Log in to ghcr.io
+        if: steps.existing.outputs.found != 'true'
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      # No moving tag. The reference is the content, so a floating tag would be
+      # a way to serve a sidecar that does not match its source.
+      - name: Push both architectures
+        if: steps.existing.outputs.found != 'true'
+        env:
+          REF: ${{ steps.image.outputs.published }}
+          LABEL: ${{ steps.image.outputs.label }}
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          docker buildx build \
+            --platform linux/amd64,linux/arm64 \
+            --label "${LABEL}=${DIGEST}" \
+            --tag "$REF" \
+            --push \
+            - < "$RUNNER_TEMP/sidecar-context.tar"
+
+      # The assertion that is not structural. The local copy is removed, the
+      # reference is pulled back anonymously, and the label and both
+      # architectures have to survive the round trip. This runs whether the
+      # image was just pushed or was already there, so a re-run proves it too.
+      - name: Pulling it back is what a customer's first af up does
+        env:
+          REF: ${{ steps.image.outputs.published }}
+          LABEL: ${{ steps.image.outputs.label }}
+          DIGEST: ${{ steps.image.outputs.digest }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          package="${REF#ghcr.io/*/}"
+          package="${package%%:*}"
+          settings="https://github.com/orgs/${OWNER}/packages/container/${package}/settings"
+          # A package is private on its first publish and GitHub offers no API
+          # to change that, only the settings page. It is also one way, so a
+          # person makes it public once and then the job is run again.
+          not_public() {
+            echo "::error::an anonymous $1 of $REF was refused, and anonymous is how every customer's af up asks."
+            echo "::error::A package is private on its first publish. Make it public once, in the web UI, at"
+            echo "::error::$settings (Danger Zone, Change visibility, Public),"
+            echo "::error::then re-run this failed sidecar job. publish needs it, so nothing is released and"
+            echo "::error::latest does not move until then. If the package is already public, the output above says why."
+            exit 1
+          }
+          docker logout ghcr.io
+          DOCKER_CONFIG="$(mktemp -d)"
+          export DOCKER_CONFIG
+          docker image rm -f "$REF" >/dev/null
+          if ! docker pull "$REF" > "$RUNNER_TEMP/pull-back.log" 2>&1; then
+            cat "$RUNNER_TEMP/pull-back.log"
+            not_public pull
+          fi
+          cat "$RUNNER_TEMP/pull-back.log"
+          got=$(docker image inspect -f "{{index .Config.Labels \"${LABEL}\"}}" "$REF")
+          test "$got" = "$DIGEST" || {
+            echo "::error::the published $REF declares ${got:-nothing}, not $DIGEST"
+            exit 1
+          }
+          # Read from the registry, not the local image, because the local one
+          # is whichever leg this runner pulled. Written to a file and then
+          # searched, never piped into grep -q under pipefail.
+          if ! docker manifest inspect "$REF" > "$RUNNER_TEMP/pull-back-manifest.json" 2> "$RUNNER_TEMP/pull-back-manifest.err"; then
+            cat "$RUNNER_TEMP/pull-back-manifest.err"
+            not_public "manifest read"
+          fi
+          jq -r '.manifests[]? | select(.platform.os == "linux") | .platform.architecture' \
+            "$RUNNER_TEMP/pull-back-manifest.json" > "$RUNNER_TEMP/pull-back-architectures.txt"
+          for want in amd64 arm64; do
+            if grep -qx "$want" "$RUNNER_TEMP/pull-back-architectures.txt"; then
+              echo "linux/$want is published"
+            else
+              echo "::error::the published manifest list has no linux/$want entry, so every engine"
+              echo "::error::on that architecture falls back to compiling the sidecar."
+              exit 1
+            fi
+          done
+          {
+            echo "### The egress sidecar image"
+            echo ''
+            echo "Published \`$REF\`, linux/amd64 and linux/arm64, declaring sidecar source \`$DIGEST\`."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    name: publish
+    needs: [plan, build, sidecar]
+    if: >-
+      !cancelled() &&
+      needs.plan.result == 'success' &&
+      needs.plan.outputs.published != 'true' &&
+      needs.build.result == 'success' &&
+      needs.sidecar.result == 'success'
+    runs-on: ubuntu-latest
+    # The only job that writes anything back to the repository.
+    permissions:
+      contents: write
+      # Keyless signing. cosign asks GitHub for a short lived OIDC token and
+      # gets a certificate for the length of the signing operation. There is
+      # no signing key to store, leak, or rotate.
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { path: dist, merge-multiple: true }
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: engine/go.mod
+          cache-dependency-path: engine/go.sum
+
+      # Node and npm, because the notices generator needs them to replay the
+      # console build. It fails rather than fall back to a lockfile without them.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+
+      - name: Third party notices
+        # Generated from what is linked and installed, and the platforms come
+        # from this workflow's own build matrix, so the notices list the modules
+        # of exactly the archives this build ships.
+        run: go run ./tools/notices -workflow .github/workflows/publish.yml -out THIRD_PARTY_NOTICES.md
+
+      - name: Checksums
+        run: |
+          cd dist
+          cat *.sha256 > checksums.txt
+          rm -f *.sha256
+
+      - name: Unpack the archives so the bill of materials can read the binaries
+        # The bill of materials has to read the binaries, not the archives. A
+        # directory scan of dist/ finds one package, the directory itself, and
+        # produces a valid looking document that describes nothing.
+        run: |
+          mkdir -p unpacked
+          for archive in dist/*.tar.gz; do
+            tar -C unpacked -xzf "$archive"
+          done
+          for archive in dist/*.zip; do
+            unzip -q -o "$archive" -d unpacked
+          done
+          find unpacked \( -name af -o -name af.exe \) -type f | sort
+
+      - name: Software bill of materials
+        # Read from the built binaries, so it answers what actually shipped.
+        uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+        with:
+          path: unpacked
+          format: spdx-json
+          output-file: dist/sbom.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+
+      - name: The bill of materials describes this release
+        # The document must be SPDX and must record the SHA256 of every binary
+        # that ships. An empty document passes the first and fails the second.
+        run: go run ./tools/sbomcheck -sbom dist/sbom.spdx.json -artifacts unpacked
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+        with:
+          # Pinned. cosign v3 changed what sign-blob produces, and an unpinned
+          # installer would change the artifact shape on a day nobody touched
+          # this file.
+          cosign-release: v3.0.6
+
+      - name: Sign the checksums and the bill of materials
+        # One signature over checksums.txt covers every archive, because the
+        # file names each one by hash. The bundle carries the signature, the
+        # certificate and the transparency log entry in one file.
+        run: |
+          cosign sign-blob --yes \
+            --bundle dist/checksums.txt.sigstore.json \
+            dist/checksums.txt
+          cosign sign-blob --yes \
+            --bundle dist/sbom.spdx.json.sigstore.json \
+            dist/sbom.spdx.json
+
+      - name: The signature verifies, and a changed byte does not
+        # Both controls run here. The positive one is the exact command the
+        # release notes give a person, with the identity bound to this
+        # workflow on main. The negative one flips a byte in a copy and
+        # requires the check to fail.
+        env:
+          IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/publish.yml@refs/heads/main
+          ISSUER: https://token.actions.githubusercontent.com
+        run: |
+          set -euo pipefail
+
+          for blob in checksums.txt sbom.spdx.json; do
+            echo "verifying $blob"
+            cosign verify-blob \
+              --bundle "dist/$blob.sigstore.json" \
+              --certificate-identity "$IDENTITY" \
+              --certificate-oidc-issuer "$ISSUER" \
+              "dist/$blob"
+          done
+
+          cp dist/checksums.txt tampered.txt
+          printf 'x' >> tampered.txt
+          if cosign verify-blob \
+              --bundle dist/checksums.txt.sigstore.json \
+              --certificate-identity "$IDENTITY" \
+              --certificate-oidc-issuer "$ISSUER" \
+              tampered.txt 2>/dev/null; then
+            echo "cosign accepted a file that does not match its signature." >&2
+            echo "Every verification instruction we publish is worthless while that is true." >&2
+            exit 1
+          fi
+          echo "a tampered checksums.txt was rejected, as it must be"
+          rm -f tampered.txt
+
+          # The other half of what a person is told to do: the archives match
+          # the checksums that were signed.
+          (cd dist && sha256sum --check --ignore-missing checksums.txt)
+
+      - name: The release notes
+        # Written inline, and this step refuses nothing by itself. The notes
+        # carry the verification instructions, so the file must exist and must
+        # say what the release is. Escaped backticks and line continuations
+        # are literal in this heredoc, and the variables are expanded.
+        env:
+          ID: ${{ needs.plan.outputs.id }}
+          SHA: ${{ needs.plan.outputs.sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cat > release-notes.md <<NOTES
+          Build ${ID}, made from commit [\`${SHA}\`](https://github.com/${REPO}/commit/${SHA}).
+
+          Install it:
+
+          \`\`\`sh
+          curl -fsSL https://antifailure.dev/install.sh | AF_VERSION=build-${ID} sh
+          \`\`\`
+
+          Verify the checksums file, which names every archive by hash:
+
+          \`\`\`sh
+          cosign verify-blob \\
+            --bundle checksums.txt.sigstore.json \\
+            --certificate-identity "https://github.com/${REPO}/.github/workflows/publish.yml@refs/heads/main" \\
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \\
+            checksums.txt
+          sha256sum --check --ignore-missing checksums.txt
+          \`\`\`
+
+          Rebuild it: \`git checkout ${SHA}\` and run \`./tools/release/build.sh <os> <arch> ${ID} ${SHA} <commit date> dist stage\`, then compare the sha256 of the archive with checksums.txt.
+          NOTES
+          cat release-notes.md
+
+      - name: Release
+        # Created as a draft with the tag and the commit named, so the release
+        # is complete before anybody can see it. It is a prerelease and never
+        # the latest, which is the pointer promotion moves later.
+        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
+        with:
+          tag_name: ${{ needs.plan.outputs.tag }}
+          target_commitish: ${{ needs.plan.outputs.sha }}
+          name: ${{ needs.plan.outputs.id }}
+          draft: true
+          prerelease: true
+          make_latest: false
+          files: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/checksums.txt
+            dist/checksums.txt.sigstore.json
+            dist/sbom.spdx.json
+            dist/sbom.spdx.json.sigstore.json
+            THIRD_PARTY_NOTICES.md
+          # A pattern that matches nothing must fail the release, not warn.
+          fail_on_unmatched_files: true
+          generate_release_notes: false
+          body_path: release-notes.md
+
+      - name: The draft has every asset, then it is published as a prerelease
+        # Eleven assets: six archives, checksums.txt and its bundle, the SBOM
+        # and its bundle, and the notices. A count that is short means a
+        # platform is missing, so the release stays a draft.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          set -euo pipefail
+          assets=$(gh release view "$TAG" --repo "$REPO" --json assets --jq '.assets[].name' | sort)
+          count=$(printf '%s\n' "$assets" | grep -c . || true)
+          echo "$TAG has $count assets:"
+          printf '%s\n' "$assets"
+          if [ "$count" != "11" ]; then
+            echo "::error::$TAG has $count assets and needs 11. It stays a draft."
+            exit 1
+          fi
+          gh release edit "$TAG" --repo "$REPO" --draft=false --prerelease=true --latest=false
+          echo "$TAG is published as a prerelease and is not the latest release"
+
+  # Moves the latest flag and the v1 tag, but only when the build is ahead of
+  # the current latest on main. Serialized by its own group, so two promotions
+  # never run at once. A test build is only reported, never promoted.
+  promote:
+    name: promote
+    needs: [plan, sidecar, publish]
+    if: >-
+      !cancelled() &&
+      needs.plan.result == 'success' &&
+      needs.sidecar.result == 'success' &&
+      (needs.publish.result == 'success' || (needs.publish.result == 'skipped' && needs.plan.outputs.published == 'true'))
+    runs-on: ubuntu-latest
+    concurrency:
+      group: publish-pointer
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: tools/go.mod
+          cache-dependency-path: tools/go.sum
+
+      - name: Promote or report
+        id: apply
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ needs.plan.outputs.sha }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          CHANNEL: ${{ needs.plan.outputs.channel }}
+        run: |
+          set -euo pipefail
+          GOTOOLCHAIN=local go run ./tools/promote apply \
+            -repo "$REPO" -sha "$SHA" -tag "$TAG" -channel "$CHANNEL" -move-tag v1 \
+            | tee "$RUNNER_TEMP/promote.log"
+
+      - name: Prune old builds
+        # Keeps the newest 50 builds and any that are pinned. Runs on the test
+        # channel too, because test builds are builds and they accumulate.
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          GOTOOLCHAIN=local go run ./tools/promote prune -repo "$REPO" -keep 50
+
+      - name: The decision
+        if: always()
+        env:
+          CHANNEL: ${{ needs.plan.outputs.channel }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          {
+            echo "### Promotion of $TAG on the $CHANNEL channel"
+            echo ''
+            echo '```'
+            if [ -f "$RUNNER_TEMP/promote.log" ]; then cat "$RUNNER_TEMP/promote.log"; else echo "no decision was made"; fi
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -138,6 +138,7 @@ runner/artifacts/
 # line here and no reason recorded for not having one, and
 # TestNoCompiledBinaryIsTracked remains the backstop for when one lands anyway.
 /azguard
+/buildid
 /cigate
 /claimcheck
 /actioncheck
@@ -186,6 +187,7 @@ runner/artifacts/
 /readability
 /release
 /releasecheck
+/promote
 /relnotes
 /relpack
 /reltar
