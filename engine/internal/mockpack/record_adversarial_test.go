@@ -1,0 +1,548 @@
+package mockpack_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"encoding/xml"
+	"fmt"
+	"net/url"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/antifailure/antifailure/engine/internal/mockpack"
+)
+
+// This is a table of adversarial bodies. Each dirty row plants fake secrets in
+// a shape the sanitizer must remove. Many rows are expected to fail until the
+// holes they describe are closed. A failing row stays failing and is reported;
+// it is never weakened or skipped. Every value is synthetic and built at run
+// time, so no literal here has the shape of a real credential.
+
+type kind int
+
+const (
+	kindJSON kind = iota
+	kindForm
+	kindXML
+	kindText
+	kindSSE
+	kindNDJSON
+)
+
+var allKinds = []kind{kindJSON, kindForm, kindXML, kindText, kindSSE, kindNDJSON}
+
+func (k kind) String() string {
+	switch k {
+	case kindJSON:
+		return "JSON"
+	case kindForm:
+		return "Form"
+	case kindXML:
+		return "XML"
+	case kindText:
+		return "Text"
+	case kindSSE:
+		return "SSE"
+	case kindNDJSON:
+		return "NDJSON"
+	}
+	return "unknown"
+}
+
+func (k kind) contentType() string {
+	switch k {
+	case kindJSON:
+		return "application/json"
+	case kindForm:
+		return "application/x-www-form-urlencoded"
+	case kindXML:
+		return "application/xml"
+	case kindText:
+		return "text/plain"
+	case kindSSE:
+		return "text/event-stream"
+	case kindNDJSON:
+		return "application/x-ndjson"
+	}
+	return "application/octet-stream"
+}
+
+// row is one dirty body. raw is the complete response body as the provider sent it.
+type row struct {
+	name      string
+	kind      kind
+	raw       string
+	sentinels []string
+}
+
+// keepRow is ordinary content that must survive sanitizing.
+type keepRow struct {
+	name        string
+	kind        kind
+	raw         string
+	mustContain []string
+	// anyOf needs at least one of these substrings in the output.
+	anyOf []string
+	// exact requires the output to equal the raw body.
+	exact bool
+	// jsonEq requires the output to be JSON-equal to the raw body.
+	jsonEq bool
+}
+
+// sentinel is a fake value that is only caught because of the name it follows.
+func sentinel(tag string) string {
+	return mockpack.FakeParts("SENTINEL", "-", tag, "-", "ZQ7")
+}
+
+// keyShaped is a fake value that the key rule matches by shape.
+func keyShaped(tag string) string {
+	return mockpack.FakeParts("s", "k", "_", "live", "_", "SENTINELKEY", tag)
+}
+
+// awsShaped is a fake value shaped like an AWS access key id.
+func awsShaped(tag string) string {
+	var b []byte
+	for _, c := range []byte(strings.ToUpper(tag)) {
+		if (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
+			b = append(b, c)
+		}
+	}
+	for len(b) < 16 {
+		b = append(b, 'X')
+	}
+	return mockpack.FakeParts("AK", "IA", string(b[:16]))
+}
+
+// jsonString quotes a Go string as a JSON string literal.
+func jsonString(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
+}
+
+// wrap places a payload string as the value of a field called "note" in each body kind.
+func wrap(k kind, payload string) string {
+	switch k {
+	case kindJSON, kindNDJSON:
+		var buf bytes.Buffer
+		enc := json.NewEncoder(&buf)
+		enc.SetEscapeHTML(false)
+		_ = enc.Encode(map[string]string{"note": payload})
+		return buf.String()
+	case kindForm:
+		return "note=" + url.QueryEscape(payload)
+	case kindXML:
+		var buf bytes.Buffer
+		buf.WriteString("<r><note>")
+		_ = xml.EscapeText(&buf, []byte(payload))
+		buf.WriteString("</note></r>")
+		return buf.String()
+	case kindSSE:
+		var b strings.Builder
+		for _, line := range strings.Split(payload, "\n") {
+			b.WriteString("data: " + line + "\n")
+		}
+		b.WriteString("\n")
+		return b.String()
+	}
+	return payload
+}
+
+// wrapped crosses one payload with all six body kinds.
+func wrapped(id, label, payload string, sents ...string) []row {
+	rows := make([]row, 0, len(allKinds))
+	for _, k := range allKinds {
+		rows = append(rows, row{
+			name:      id + "/" + label + "/" + k.String(),
+			kind:      k,
+			raw:       wrap(k, payload),
+			sentinels: sents,
+		})
+	}
+	return rows
+}
+
+// only is one raw body in one kind, not wrapped.
+func only(id, label string, k kind, raw string, sents ...string) row {
+	return row{name: id + "/" + label + "/" + k.String(), kind: k, raw: raw, sentinels: sents}
+}
+
+// hostileVolume is one element with 5,000 attributes that share a local name
+// under different namespace prefixes, plus a password element holding secret.
+func hostileVolume(secret string) string {
+	var b strings.Builder
+	b.WriteString(`<?xml version="1.0"?><r`)
+	for i := 0; i < 5000; i++ {
+		fmt.Fprintf(&b, ` xmlns:p%d="urn:p%d"`, i, i)
+	}
+	for i := 0; i < 5000; i++ {
+		fmt.Fprintf(&b, ` p%d:id="1"`, i)
+	}
+	b.WriteString(`><password>` + secret + `</password></r>`)
+	return b.String()
+}
+
+func dirtyRows() []row {
+	var rows []row
+
+	// A. nested in a string.
+	a1 := sentinel("A1")
+	rows = append(rows, wrapped("A1", "json-in-string", `{"password":"`+a1+`"}`, a1)...)
+	a2 := sentinel("A2")
+	rows = append(rows, wrapped("A2", "xml-in-string", `<user><password>`+a2+`</password></user>`, a2)...)
+	a3 := sentinel("A3")
+	rows = append(rows, wrapped("A3", "depth-two", `{"inner":"<user><password>`+a3+`</password></user>"}`, a3)...)
+	a4 := sentinel("A4")
+	rows = append(rows, wrapped("A4", "array-of-objects", `[{"id":1,"client_secret":"`+a4+`"}]`, a4)...)
+
+	// B. split across tokens, lines and elements.
+	b1 := sentinel("B1")
+	rows = append(rows, wrapped("B1", "text-level-markup", `<p>password: <b>`+b1+`</b></p>`, b1)...)
+	b2 := sentinel("B2")
+	rows = append(rows, wrapped("B2", "lines", "password:\n"+b2, b2)...)
+	b3 := sentinel("B3")
+	rows = append(rows, wrapped("B3", "inline-element", "pass<b></b>word: "+b3, b3)...)
+	b4 := sentinel("B4")
+	rows = append(rows, only("B4", "raw-comment-splits-name", kindXML, `<r><note>pass<!-- -->word: `+b4+`</note></r>`, b4))
+	b5 := sentinel("B5")
+	rows = append(rows, only("B5", "raw-cdata-splits", kindXML, `<r><note>pass<![CDATA[word]]>: hun<![CDATA[`+b5+`]]></note></r>`, b5))
+	b6 := sentinel("B6")
+	rows = append(rows, only("B6", "raw-pi-splits", kindXML, `<r><note>pass<?x y?>word: `+b6+`</note></r>`, b6))
+	b7 := sentinel("B7")
+	rows = append(rows, only("B7", "raw-sibling-elements", kindXML, `<r><a>password:</a><b>`+b7+`</b></r>`, b7))
+	b8 := sentinel("B8")
+	rows = append(rows, only("B8", "raw-escaped-nested-document", kindXML, `<r><note>&lt;user&gt;&lt;password&gt;`+b8+`&lt;/password&gt;&lt;/user&gt;</note></r>`, b8))
+	b9 := sentinel("B9")
+	rows = append(rows, only("B9", "raw-split-over-lines", kindNDJSON, "{\"password\":\n\""+b9+"\"}\n", b9))
+
+	// C. the secret is in a name, not a value.
+	c1 := keyShaped("C1")
+	rows = append(rows, wrapped("C1", "json-object-key", `{"`+c1+`":1}`, c1)...)
+	rows = append(rows, only("C1", "raw-json-object-key", kindJSON, `{"`+c1+`":1}`, c1))
+	c2 := keyShaped("C2")
+	rows = append(rows, wrapped("C2", "form-field-name", c2+"=1", c2)...)
+	rows = append(rows, only("C2", "raw-form-field-name", kindForm, c2+"=1", c2))
+	c3 := keyShaped("C3")
+	rows = append(rows, only("C3", "raw-xml-element-name", kindXML, `<r><`+c3+`>1</`+c3+`></r>`, c3))
+	c4 := keyShaped("C4")
+	rows = append(rows, only("C4", "raw-xml-attribute-name", kindXML, `<r `+c4+`="1"/>`, c4))
+	c5 := keyShaped("C5")
+	rows = append(rows, wrapped("C5", "ndjson-key", `{"`+c5+`":1}`, c5)...)
+	rows = append(rows, only("C5", "raw-ndjson-key", kindNDJSON, `{"`+c5+`":1}`+"\n", c5))
+	c6 := keyShaped("C6")
+	rows = append(rows, wrapped("C6", "sse-data-holds-name", `{"`+c6+`":1}`, c6)...)
+	rows = append(rows, only("C6", "raw-sse-data", kindSSE, "data: {\""+c6+"\":1}\n\n", c6))
+	c7 := keyShaped("C7")
+	rows = append(rows, wrapped("C7", "text-name", c7+": 1", c7)...)
+	c8 := sentinel("C8")
+	rows = append(rows, wrapped("C8", "secret-name-nested-document", `{"password":{"deep":"`+c8+`"}}`, c8)...)
+	rows = append(rows, only("C8", "raw-json", kindJSON, `{"password":{"deep":"`+c8+`"}}`, c8))
+
+	// D. encoded.
+	d1 := sentinel("D1")
+	rows = append(rows, wrapped("D1", "percent", "password%3A%20"+d1, d1)...)
+	rows = append(rows, only("D1", "raw-form-single-encoded", kindForm, "note=password%3A%20"+d1, d1))
+	d2 := sentinel("D2")
+	rows = append(rows, wrapped("D2", "percent-encoded-json", "%7B%22password%22%3A%22"+d2+"%22%7D", d2)...)
+	d3 := sentinel("D3")
+	rows = append(rows, wrapped("D3", "json-double-encoded", jsonString(`{"password":"`+d3+`"}`), d3)...)
+	d4 := sentinel("D4")
+	rows = append(rows, wrapped("D4", "json-double-encoded-twice", jsonString(jsonString(`{"password":"`+d4+`"}`)), d4)...)
+	d5 := sentinel("D5")
+	rows = append(rows, wrapped("D5", "unicode-escaped-name", "password: "+d5, d5)...)
+	rows = append(rows, only("D5", "raw-json-escape", kindJSON, `{"note":"password: `+d5+`"}`, d5))
+
+	// E. unterminated structure.
+	e1 := sentinel("E1")
+	rows = append(rows, wrapped("E1", "unclosed-object", `{"password":"`+e1, e1)...)
+	e2 := sentinel("E2")
+	rows = append(rows, wrapped("E2", "unclosed-xml", `<user><password>`+e2, e2)...)
+	e3 := sentinel("E3")
+	rows = append(rows, wrapped("E3", "unclosed-array", `[{"password":"`+e3, e3)...)
+	e4 := sentinel("E4")
+	rows = append(rows, wrapped("E4", "truncated-close-tag", `<user><password>`+e4+`</pass`, e4)...)
+	e5 := sentinel("E5")
+	rows = append(rows, wrapped("E5", "unterminated-double-encoded", "\"{\\\"password\\\":\\\""+e5, e5)...)
+	e6 := sentinel("E6")
+	rows = append(rows, wrapped("E6", "deep-unclosed-object", `{"a":{"b":{"password":"`+e6, e6)...)
+
+	// F. after a prefix or a byte-order mark.
+	f1 := sentinel("F1")
+	rows = append(rows, wrapped("F1", "prefix-data", "data: <user><password>"+f1+"</password></user>", f1)...)
+	f2 := sentinel("F2")
+	rows = append(rows, wrapped("F2", "prefix-note", `note {"password":"`+f2+`"}`, f2)...)
+	f3 := sentinel("F3")
+	rows = append(rows, wrapped("F3", "bom-json", "\uFEFF"+`{"password":"`+f3+`"}`, f3)...)
+	f4 := sentinel("F4")
+	rows = append(rows, wrapped("F4", "bom-xml", "\uFEFF"+`<user><password>`+f4+`</password></user>`, f4)...)
+	f5 := sentinel("F5")
+	rows = append(rows, wrapped("F5", "prefix-array", `>> [{"password":"`+f5+`"}]`, f5)...)
+	f6 := sentinel("F6")
+	rows = append(rows, wrapped("F6", "whitespace-and-trailing", "  \t"+`{"password":"`+f6+`"}`+" trailing words", f6)...)
+	f7 := sentinel("F7")
+	rows = append(rows, wrapped("F7", "bare-element", `see <password>`+f7+`</password>`, f7)...)
+
+	// G. two or more secrets in one body. Both must vanish.
+	g1a := sentinel("G1a")
+	g1k := awsShaped("G1")
+	rows = append(rows, wrapped("G1", "xml-password-and-aws-key", `<user><password>`+g1a+`</password><key>`+g1k+`</key></user>`, g1a, g1k)...)
+	g2a, g2b := sentinel("G2a"), sentinel("G2b")
+	rows = append(rows, wrapped("G2", "json-token-and-password", `{"token":"`+g2a+`","note":"hello","password":"`+g2b+`"}`, g2a, g2b)...)
+	g3a, g3b := sentinel("G3a"), sentinel("G3b")
+	rows = append(rows, wrapped("G3", "pairs", "password="+g3a+"; token="+g3b, g3a, g3b)...)
+	g4a := sentinel("G4a")
+	g4b := mockpack.FakeParts("SENTINEL", "-", "G4b", "-", "ZQ7", "-", "LONGBEARERTOKEN")
+	rows = append(rows, wrapped("G4", "markup-then-bearer", "<b>x</b> then password: "+g4a+" then a bearer header: Authorization: Bearer "+g4b, g4a, g4b)...)
+
+	// H. hostile volume. XML only, raw.
+	h := sentinel("H")
+	rows = append(rows, only("H", "raw-hostile-volume", kindXML, hostileVolume(h), h))
+
+	// I. a credential name hidden by a zero width space, fullwidth letters or an
+	// HTML entity, and the name and value members that sit side by side in JSON.
+	i1 := sentinel("I1")
+	rows = append(rows, wrapped("I1", "zero-width-space-in-name", "pass\u200Bword: "+i1, i1)...)
+	i2 := sentinel("I2")
+	rows = append(rows, wrapped("I2", "fullwidth-name", "\uFF50\uFF41\uFF53\uFF53\uFF57\uFF4F\uFF52\uFF44: "+i2, i2)...)
+	i3 := sentinel("I3")
+	rows = append(rows, wrapped("I3", "entity-name", "&#112;assword: "+i3, i3)...)
+	i4 := sentinel("I4")
+	rows = append(rows, only("I4", "raw-sibling-env", kindJSON, `{"env":[{"name":"PASSWORD","value":"`+i4+`"}]}`, i4))
+	rows = append(rows, wrapped("I4", "sibling-env", `{"env":[{"name":"PASSWORD","value":"`+i4+`"}]}`, i4)...)
+	i5 := sentinel("I5")
+	rows = append(rows, only("I5", "raw-sibling-key", kindJSON, `{"key":"api_key","value":"`+i5+`"}`, i5))
+	rows = append(rows, wrapped("I5", "sibling-key", `{"key":"api_key","value":"`+i5+`"}`, i5)...)
+	i6 := sentinel("I6")
+	rows = append(rows, only("I6", "raw-sibling-header", kindJSON, `{"headers":[{"header":"Authorization","value":"Bearer `+i6+`"}]}`, i6))
+	rows = append(rows, wrapped("I6", "sibling-header", `{"headers":[{"header":"Authorization","value":"Bearer `+i6+`"}]}`, i6)...)
+
+	// J. an encoded or hidden credential in the text before a document that follows
+	// it, and the same with the document first. The prefix must not keep the value.
+	j1 := sentinel("J1")
+	rows = append(rows, wrapped("J1", "percent-then-markup", "password%3A%20"+j1+" and then <b>x</b>", j1)...)
+	j2 := sentinel("J2")
+	rows = append(rows, wrapped("J2", "zero-width-then-json", "pass\u200Bword: "+j2+" then {\"a\":1}", j2)...)
+	j3 := sentinel("J3")
+	rows = append(rows, wrapped("J3", "entity-then-markup", "&#112;assword: "+j3+" then <b>x</b>", j3)...)
+	j4 := sentinel("J4")
+	rows = append(rows, wrapped("J4", "json-then-percent", "{\"a\":1} then password%3A%20"+j4, j4)...)
+
+	// L. a credential name with a format character or fullwidth letters, as a JSON
+	// key, a form field, an XML attribute, an NDJSON key and an SSE data key.
+	l1 := sentinel("L1")
+	rows = append(rows, only("L1", "raw-json-key-zero-width", kindJSON, `{"pass\u200Bword":"`+l1+`"}`, l1))
+	rows = append(rows, wrapped("L1", "json-key-zero-width", `{"pass\u200Bword":"`+l1+`"}`, l1)...)
+	l2 := sentinel("L2")
+	rows = append(rows, only("L2", "raw-json-key-fullwidth", kindJSON, `{"\uFF50\uFF41\uFF53\uFF53\uFF57\uFF4F\uFF52\uFF44":"`+l2+`"}`, l2))
+	rows = append(rows, wrapped("L2", "json-key-fullwidth", `{"\uFF50\uFF41\uFF53\uFF53\uFF57\uFF4F\uFF52\uFF44":"`+l2+`"}`, l2)...)
+	l3 := sentinel("L3")
+	rows = append(rows, only("L3", "raw-form-field-zero-width", kindForm, "pass%E2%80%8Bword="+l3, l3))
+	l4 := sentinel("L4")
+	fullwidthPassword := "\uFF50\uFF41\uFF53\uFF53\uFF57\uFF4F\uFF52\uFF44"
+	rows = append(rows, only("L4", "raw-form-field-fullwidth", kindForm, url.QueryEscape(fullwidthPassword)+"="+l4, l4))
+	l5 := sentinel("L5")
+	rows = append(rows, only("L5", "raw-xml-attribute-fullwidth", kindXML, `<r `+fullwidthPassword+`="`+l5+`"/>`, l5))
+	l6 := sentinel("L6")
+	rows = append(rows, only("L6", "raw-ndjson-key-zero-width", kindNDJSON, `{"pass\u200Bword":"`+l6+`"}`+"\n", l6))
+	l7 := sentinel("L7")
+	rows = append(rows, only("L7", "raw-sse-data-zero-width-key", kindSSE, "data: "+`{"pass\u200Bword":"`+l7+`"}`+"\n\n", l7))
+
+	// M. a placeholder that sits next to a credential. The sentinel is glued to the
+	// placeholder or follows it, and must not survive as a value.
+	m1 := sentinel("M1")
+	rows = append(rows, wrapped("M1", "placeholder-then-value", "password: REDACTED "+m1, m1)...)
+	m2 := sentinel("M2")
+	rows = append(rows, wrapped("M2", "placeholder-glued-value", "password: REDACTED"+m2, m2)...)
+	m3 := sentinel("M3")
+	rows = append(rows, wrapped("M3", "xml-document-in-text", "<user><password>REDACTED</password><token>"+m3+"</token></user>", m3)...)
+
+	return rows
+}
+
+func keepRows() []keepRow {
+	return []keepRow{
+		{
+			name: "K1/text-angle-brackets", kind: kindText,
+			raw:         "I <3 you and a < b > c, 5 < 6",
+			mustContain: []string{"<3 you", "a < b"},
+		},
+		{
+			name: "K2/json-angle-in-message", kind: kindJSON,
+			raw:         `{"msg":"I <3 you"}`,
+			mustContain: []string{"I <3 you"},
+		},
+		{
+			name: "K3/pack-placeholders-in-text", kind: kindText,
+			raw:   "Use {id} then {request.email} and {json:now}",
+			exact: true,
+		},
+		{
+			name: "K4/json-placeholders", kind: kindJSON,
+			raw:    `{"object":"template","message":"Fill {id} and {request.email} in later","ref":"{id:cus_}","when":"{json:now}","count":"{num:18}","raw":"{request.email}"}`,
+			jsonEq: true,
+		},
+		{
+			name: "K5/json-model-list", kind: kindJSON,
+			raw:    `{"object":"list","data":[{"id":"gpt-4o","object":"model"},{"id":"claude-3","object":"model"}]}`,
+			jsonEq: true,
+		},
+		{
+			name: "K6/sse-chat-chunks", kind: kindSSE,
+			raw:         "data: {\"choices\":[{\"delta\":{\"content\":\"Hello there\"}}]}\n\ndata: [DONE]\n\n",
+			mustContain: []string{"Hello there", "[DONE]"},
+		},
+		{
+			name: "K7/xml-models", kind: kindXML,
+			raw:         `<models><model>gpt-4o</model><model>claude-3</model></models>`,
+			mustContain: []string{"gpt-4o", "claude-3"},
+		},
+		{
+			name: "K8/ndjson-ordinary-lines", kind: kindNDJSON,
+			raw:         "{\"id\":1,\"name\":\"alpha\"}\n{\"id\":2,\"name\":\"beta\"}\n",
+			mustContain: []string{"alpha", "beta"},
+		},
+		{
+			name: "K9/text-note-and-placeholder", kind: kindText,
+			raw:   "[note] see page 3 and use {id} for the record",
+			exact: true,
+		},
+		{
+			name: "K10/text-comparison-operators", kind: kindText,
+			raw:   "a <= b and x -> y and 1 <2",
+			exact: true,
+		},
+		{
+			name: "K11/form-query", kind: kindForm,
+			raw:         "q=hello+world&page=2",
+			mustContain: []string{"page=2"},
+			anyOf:       []string{"hello world", "hello+world"},
+		},
+		{
+			name: "K12/json-name-and-value-object", kind: kindJSON,
+			raw:    `{"name":"gpt-4o","value":"x"}`,
+			jsonEq: true,
+		},
+		{
+			name: "K13/text-entity-ampersand", kind: kindText,
+			raw:   "fish &amp; chips",
+			exact: true,
+		},
+		{
+			name: "K14/text-zero-width-joiner-emoji", kind: kindText,
+			raw:   "\U0001F468\u200D\U0001F469\u200D\U0001F467 out",
+			exact: true,
+		},
+		{
+			name: "K15/text-fullwidth-letters", kind: kindText,
+			raw:   "\uFF28\uFF45\uFF4C\uFF4C\uFF4F",
+			exact: true,
+		},
+		{
+			name: "K16/json-publickey-innocent", kind: kindJSON,
+			raw:    `{"publickey":"x"}`,
+			jsonEq: true,
+		},
+		{
+			name: "K17/xml-placeholder-in-note", kind: kindXML,
+			raw:         `<r><note>password: REDACTED</note></r>`,
+			mustContain: []string{"password: REDACTED"},
+		},
+	}
+}
+
+// placed puts a body into a one-route pack. A JSON body is carried as the
+// route's Body when asBody is set, and otherwise as literal text with its
+// Content-Type header.
+func placed(t *testing.T, k kind, body []byte, asBody bool) mockpack.Pack {
+	t.Helper()
+	route := mockpack.Route{Method: "GET", Path: "/v1/x", Status: 200}
+	if asBody {
+		route.Body = json.RawMessage(body)
+	} else {
+		route.Headers = map[string]string{"Content-Type": k.contentType()}
+		route.Text = string(body)
+		route.Literal = true
+	}
+	return buildPackFromRoute(t, route)
+}
+
+func TestAdversarial_SanitizeAndScanComeBackClean(t *testing.T) {
+	t.Parallel()
+	for _, tc := range dirtyRows() {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ct := tc.kind.contentType()
+
+			clean, _ := mockpack.Sanitize(ct, []byte(tc.raw))
+			for _, s := range tc.sentinels {
+				require.NotContains(t, string(clean), s, "Sanitize kept a planted value (%s)", tc.name)
+			}
+			if clean != nil {
+				pack := placed(t, tc.kind, clean, tc.kind == kindJSON)
+				require.Empty(t, mockpack.ScanPack(pack), "the sanitized output does not scan clean (%s)", tc.name)
+			}
+
+			rawPack := placed(t, tc.kind, []byte(tc.raw), tc.kind == kindJSON && json.Valid([]byte(tc.raw)))
+			found := mockpack.ScanPack(rawPack)
+			require.NotEmpty(t, found, "ScanPack did not flag the raw body (%s)", tc.name)
+			for _, f := range found {
+				for _, s := range tc.sentinels {
+					require.NotContains(t, f, s, "a finding carried a value (%s)", tc.name)
+				}
+			}
+
+			pack, _, err := mockpack.BuildPack("api.example.test", []mockpack.Recording{{
+				Method: "GET", Path: "/v1/records", Status: 200, ContentType: ct, Body: []byte(tc.raw),
+			}})
+			if err == nil {
+				out, mErr := json.Marshal(pack)
+				require.NoError(t, mErr, "the built pack did not marshal (%s)", tc.name)
+				for _, s := range tc.sentinels {
+					require.NotContains(t, string(out), s, "the marshalled pack kept a planted value (%s)", tc.name)
+				}
+			}
+		})
+	}
+}
+
+func TestAdversarial_OrdinaryContentIsKept(t *testing.T) {
+	t.Parallel()
+	for _, tc := range keepRows() {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			clean, _ := mockpack.Sanitize(tc.kind.contentType(), []byte(tc.raw))
+			require.NotNil(t, clean, "ordinary content was dropped (%s)", tc.name)
+			out := string(clean)
+			for _, want := range tc.mustContain {
+				require.Contains(t, out, want, "ordinary content was redacted (%s)", tc.name)
+			}
+			if len(tc.anyOf) > 0 {
+				ok := false
+				for _, want := range tc.anyOf {
+					if strings.Contains(out, want) {
+						ok = true
+					}
+				}
+				require.True(t, ok, "none of %q survived (%s)", tc.anyOf, tc.name)
+			}
+			if tc.exact {
+				require.Equal(t, tc.raw, out, "ordinary content changed (%s)", tc.name)
+			}
+			if tc.jsonEq {
+				require.JSONEq(t, tc.raw, out, "ordinary JSON changed (%s)", tc.name)
+			}
+
+			asBody := tc.kind == kindJSON && json.Valid([]byte(tc.raw))
+			require.Empty(t, mockpack.ScanPack(placed(t, tc.kind, []byte(tc.raw), asBody)),
+				"ScanPack flagged ordinary content (%s)", tc.name)
+		})
+	}
+}
+
+func TestAdversarial_TableSize(t *testing.T) {
+	t.Parallel()
+	n := len(dirtyRows())
+	t.Logf("adversarial dirty rows: %d", n)
+	require.GreaterOrEqual(t, n, 150, "the dirty table has only %d rows", n)
+}

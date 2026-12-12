@@ -6,6 +6,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"mime"
 	"net/url"
@@ -13,6 +14,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Recording is one response observed on the wire, reduced to what a fixture
@@ -184,6 +187,19 @@ var jsonMemberPattern = regexp.MustCompile(`"\s*:`)
 // must stay unchanged).
 var xmlTagPattern = regexp.MustCompile(`<[A-Za-z_][^<>]*>`)
 
+// bracePlaceholder is the strict grammar of the brace placeholders the pack and
+// the mock engine itself emit and read: {id}, {id2}, {id:cus_}, {tok1}, {num:18},
+// {json:now}, {json:name|1}, {request.email} and {items}. It is derived from
+// templatePath, the engine's placeholder readers in mockpack.go and
+// TestBuildPack_BracePlaceholdersComeBackVerbatim. Anything else in braces is
+// not a placeholder, so a brace that does not match it marks a structure.
+var bracePlaceholder = regexp.MustCompile(`^\{(?:id\d*(?::[A-Za-z0-9_]{0,24})?|tok\d*|num:[A-Za-z0-9_]{1,24}|json:[a-z_][a-z0-9_]{0,24}(?:\|[0-9]{1,3})?|request\.[a-z_][a-z0-9_]{0,40}|items)\}`)
+
+// tagOpening matches the start of a tag: a less-than sign, then an optional
+// slash, question mark or bang, then a letter or underscore. "<3 you", "a < b",
+// "<=" and "<2" do not match, so ordinary text with a less-than sign is kept.
+var tagOpening = regexp.MustCompile(`<[/?!]?[\p{L}_]`)
+
 const (
 	hexChars    = "0123456789abcdefABCDEF"
 	digitChars  = "0123456789"
@@ -196,11 +212,64 @@ const (
 // When depth reaches this limit, a structured-looking value is replaced whole.
 const maxNestDepth = 8
 
-// sanitizer carries the counts and the key numbering of one sanitizing run.
+// maxXMLAttrs bounds the attributes of one element, not counting namespace
+// declarations. An element with more is refused whole, so renaming repeated
+// attribute names stays cheap.
+const maxXMLAttrs = 1000
+
+// countXMLAttrs counts the attributes of an element that are not namespace
+// declarations, which are dropped from the output.
+func countXMLAttrs(attrs []xml.Attr) int {
+	n := 0
+	for _, a := range attrs {
+		if a.Name.Space == "xmlns" || (a.Name.Space == "" && a.Name.Local == "xmlns") {
+			continue
+		}
+		n++
+	}
+	return n
+}
+
+// sanitizer carries the counts and the key numbering of one sanitizing run. The
+// deadline and the step count let the token and attribute loops stop a run that
+// has gone past its time, long before the outer timer in Sanitize fires.
 type sanitizer struct {
-	report Redactions
-	keySeq int
-	depth  int
+	report   Redactions
+	keySeq   int
+	depth    int
+	deadline time.Time
+	steps    int
+	stopped  bool
+	// renames counts the iterations of the attribute rename loop, so a test can
+	// check that renaming stays linear in the attributes.
+	renames int
+	// clock reads the time that tick compares with the deadline. Nil means the
+	// wall clock. A test sets it to control when a run is past its time.
+	clock func() time.Time
+}
+
+// tick counts one step of a run and reports whether the run may go on. The clock
+// is read on the first step and on every 64th, so the check stays cheap. Once
+// the deadline has passed, every later call reports false. A zero deadline is
+// never reached.
+func (s *sanitizer) tick() bool {
+	s.steps++
+	if s.stopped {
+		return false
+	}
+	if (s.steps == 1 || s.steps%64 == 0) && !s.deadline.IsZero() && s.now().After(s.deadline) {
+		s.stopped = true
+	}
+	return !s.stopped
+}
+
+// now returns the time tick compares with the deadline: the clock field when a
+// test set one, and the wall clock otherwise.
+func (s *sanitizer) now() time.Time {
+	if s.clock != nil {
+		return s.clock()
+	}
+	return time.Now()
 }
 
 // leaks reports whether a string still holds a credential or personal shape. It
@@ -226,11 +295,28 @@ func leaks(s string) bool {
 	}
 	for _, span := range credentialValues(s) {
 		value := s[span[0]:span[1]]
-		if first := firstToken(value); first != "" && first != secretPlaceholder {
+		skipped := skipValueLead(value)
+		// A value that runs to the end of its line in markup, such as REDACTED</note>
+		// left by the sanitizer itself, is the placeholder followed by closing tags.
+		if placeholderTail.MatchString(skipped) {
+			continue
+		}
+		first := firstToken(skipped)
+		if first != "" && first != secretPlaceholder {
 			return true
 		}
+		// The placeholder followed by more words on the same value, such as
+		// REDACTED hunter2, is not ours: the sanitizer replaces a value to the end
+		// of its line, so it never leaves words after the placeholder.
+		if first == secretPlaceholder {
+			if rest := skipped[len(first):]; rest != "" && isSpaceByte(rest[0]) && strings.TrimSpace(rest) != "" {
+				return true
+			}
+		}
 	}
-	return false
+	// A named element whose text is a credential or a personal value is a leak,
+	// the same as elementValues would replace it.
+	return len(secretElementSpans(s)) > 0
 }
 
 // firstToken returns the part of a value before the first quote, separator or
@@ -240,6 +326,49 @@ func firstToken(value string) string {
 		return value[:i]
 	}
 	return value
+}
+
+// placeholderTail matches the placeholder followed only by closing tags and
+// spaces. A credential value runs to the end of its line, so a placeholder that
+// sits before closing markup on the same line reads as this, and is not a leak.
+var placeholderTail = regexp.MustCompile("^" + regexp.QuoteMeta(secretPlaceholder) + `(?:\s*</[A-Za-z_][A-Za-z0-9_.:-]*\s*>)*\s*$`)
+
+// sseFieldPrefixes are the server-sent event field names that can open a value
+// on the line after its credential name, such as "password:" followed by a
+// "data:" line. Only one of them is skipped in a value.
+var sseFieldPrefixes = []string{"data:", "event:", "id:", "retry:"}
+
+// skipValueLead returns a credential value without its leading run of things
+// that are not the value itself: the two-character escapes \n, \r and \t,
+// whitespace, and one server-sent event field prefix. The first token of what is
+// left is the value, so "password:" followed by "data: SECRET" reads as SECRET
+// and a raw secret after the run is still a leak.
+func skipValueLead(value string) string {
+	prefixed := false
+	for {
+		switch {
+		case len(value) >= 2 && value[0] == '\\' && strings.IndexByte("ntr", value[1]) >= 0:
+			value = value[2:]
+		case value != "" && isSpaceByte(value[0]):
+			value = value[1:]
+		case !prefixed && sseFieldPrefixLen(value) > 0:
+			value = value[sseFieldPrefixLen(value):]
+			prefixed = true
+		default:
+			return value
+		}
+	}
+}
+
+// sseFieldPrefixLen returns the length of the server-sent event field prefix that
+// value starts with, or 0 when it starts with none.
+func sseFieldPrefixLen(value string) int {
+	for _, prefix := range sseFieldPrefixes {
+		if strings.HasPrefix(value, prefix) {
+			return len(prefix)
+		}
+	}
+	return 0
 }
 
 // Sanitize returns the response body with credentials and personal data
@@ -257,9 +386,12 @@ func Sanitize(contentType string, body []byte) ([]byte, Redactions) {
 		out    []byte
 		report Redactions
 	}
+	// The deadline is read here, not in the worker, so the worker never reads
+	// sanitizeTimeout, which a test may change while a run is still going.
+	deadline := time.Now().Add(sanitizeTimeout)
 	done := make(chan result, 1)
 	go func() {
-		out, report := sanitize(contentType, body)
+		out, report := sanitizeWith(&sanitizer{deadline: deadline}, contentType, body)
 		done <- result{out, report}
 	}()
 	timer := time.NewTimer(sanitizeTimeout)
@@ -279,9 +411,9 @@ func Sanitize(contentType string, body []byte) ([]byte, Redactions) {
 // shorten it.
 var sanitizeTimeout = 2 * time.Second * sanitizeSlowdown
 
-// sanitize is the work of Sanitize, without the time limit.
-func sanitize(contentType string, body []byte) ([]byte, Redactions) {
-	s := &sanitizer{}
+// sanitizeWith is the work of Sanitize, without the time limit. The caller sets
+// the deadline of s, which the token and attribute loops check.
+func sanitizeWith(s *sanitizer, contentType string, body []byte) ([]byte, Redactions) {
 	var out []byte
 	ok := false
 	switch kindOf(contentType, body) {
@@ -445,11 +577,98 @@ func (s *sanitizer) object(m map[string]any) map[string]any {
 	}
 	sort.Strings(names)
 	out := make(map[string]any, len(m))
+	keys := make(map[string]string, len(m))
 	for _, name := range names {
 		key := s.memberName(name, out)
+		keys[name] = key
 		out[key] = s.field(name, m[name])
 	}
+	s.applySiblings(m, keys, out)
 	return out
+}
+
+// siblingNameKeys are member names that hold the name of a credential or a
+// personal field in a sibling member, such as {"name":"PASSWORD","value":"x"}.
+var siblingNameKeys = map[string]bool{
+	"name": true, "key": true, "header": true, "field": true, "variable": true,
+	"param": true, "parameter": true, "property": true, "setting": true,
+}
+
+// siblingValueKeys are member names that hold the value a name member names.
+var siblingValueKeys = map[string]bool{
+	"value": true, "val": true, "content": true, "data": true, "text": true, "string": true,
+}
+
+// siblingRule reads the name members of one JSON object. A name member whose
+// string value is a credential name makes the value members take the credential
+// placeholder, whatever their type. A name member whose string value is a
+// personal field name makes the string value members take that field's
+// replacement. A credential name wins over a personal one. The bool reports
+// whether the replacement is for a credential, and ok is false when no name
+// member names either kind of field.
+func siblingRule(m map[string]any) (replacement string, secret, ok bool) {
+	names := make([]string, 0, len(m))
+	for name := range m {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if !siblingNameKeys[normalizeName(name)] {
+			continue
+		}
+		value, isString := m[name].(string)
+		if !isString {
+			continue
+		}
+		named := normalizeName(value)
+		if isSecretName(named) {
+			return secretPlaceholder, true, true
+		}
+		if personal, isPersonal := personalReplacement(named); isPersonal && !ok {
+			replacement, ok = personal, true
+		}
+	}
+	return replacement, false, ok
+}
+
+// applySiblings replaces the value members that a sibling name member names, as
+// siblingRule reads them. keys maps each original member name to the name it
+// keeps in out. A value already holding the replacement is left alone, and every
+// replacement is counted.
+func (s *sanitizer) applySiblings(m map[string]any, keys map[string]string, out map[string]any) {
+	replacement, secret, ok := siblingRule(m)
+	if !ok {
+		return
+	}
+	for name, key := range keys {
+		if !siblingValueKeys[normalizeName(name)] {
+			continue
+		}
+		if _, isString := m[name].(string); !secret && !isString {
+			continue
+		}
+		if current, _ := out[key].(string); current == replacement {
+			continue
+		}
+		out[key] = replacement
+		if secret {
+			s.report.Secrets++
+		} else {
+			s.report.Personal++
+		}
+	}
+}
+
+// siblingMismatch reports whether a value member that a sibling name member names
+// is not what applySiblings leaves. A credential value must be the placeholder,
+// whatever its type. A personal value that is a string must be the replacement,
+// and any other type is left as it is.
+func siblingMismatch(child any, replacement string, secret bool) bool {
+	current, isString := child.(string)
+	if secret {
+		return current != secretPlaceholder
+	}
+	return isString && current != replacement
 }
 
 // memberName returns the name a member keeps in the output, given the names
@@ -605,10 +824,13 @@ func isSecretName(key string) bool {
 	return false
 }
 
-// normalizeName lowercases a field name and drops the separators, so that
-// access_token, access-token, accessToken and access.token all read as one name.
+// normalizeName folds a field name, lowercases it and drops the separators, so
+// that access_token, access-token, accessToken and access.token all read as one
+// name. The fold removes format characters and maps fullwidth letters to ASCII
+// (foldEncoding), so a name with a zero width space or fullwidth letters reads
+// as the plain name it spells.
 func normalizeName(name string) string {
-	lower := strings.ToLower(name)
+	lower := strings.ToLower(foldEncoding(name))
 	return strings.NewReplacer("-", "", "_", "", ".", "", " ", "").Replace(lower)
 }
 
@@ -619,6 +841,7 @@ func normalizeName(name string) string {
 func (s *sanitizer) text(in string) string {
 	out := urlPattern.ReplaceAllStringFunc(in, s.urlText)
 	out = s.keyValues(out)
+	out = s.elementValues(out)
 	for _, rule := range valueRules {
 		out = rule.re.ReplaceAllStringFunc(out, func(match string) string {
 			if skipMatch(rule, match) {
@@ -631,41 +854,252 @@ func (s *sanitizer) text(in string) string {
 	return out
 }
 
+// bracesAllPlaceholders reports whether every brace in s starts a placeholder
+// the pack emits or reads (bracePlaceholder). A string with no brace is true. A
+// brace that starts anything else, such as {password:x}, {unknown} or a lone {,
+// makes it false.
+func bracesAllPlaceholders(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] == '{' && !bracePlaceholder.MatchString(s[i:]) {
+			return false
+		}
+	}
+	return true
+}
+
+// structuredMarkers reports whether a value that failed to parse holds a marker
+// of a document rather than text: a JSON-style member, a brace that is not a
+// placeholder, or a tag opening.
+func structuredMarkers(trimmed string) bool {
+	return jsonMemberPattern.MatchString(trimmed) || !bracesAllPlaceholders(trimmed) || tagOpening.MatchString(trimmed)
+}
+
 // looksStructuredAfterFailedParse reports whether a trimmed value that failed to
-// parse as JSON or XML should be replaced whole (it names a JSON member or holds
-// an XML tag) or fall through to text sanitization (brace placeholder text like
-// {request.email} and {num:18} must come back verbatim, and a string like <3
-// you must stay unchanged). The check switches on the first byte of the trimmed
-// value.
+// parse as JSON or XML should be replaced whole or fall through to text
+// sanitization. A value starting with { or [, or with a double quote, is replaced
+// whole when structuredMarkers holds. Brace placeholder text like {request.email}
+// and {num:18} comes back verbatim, and so does a string like [note] see page 3.
+// A value starting with < is replaced whole when it holds a tag-shaped string
+// (xmlTagPattern) or a tag opening, so a string like <3 you stays unchanged. The
+// check switches on the first byte of the trimmed value.
 func looksStructuredAfterFailedParse(trimmed string) bool {
 	if len(trimmed) == 0 {
 		return false
 	}
 	switch trimmed[0] {
-	case '{', '[':
-		// Replace whole only if it holds a JSON-style member ("key":).
-		return jsonMemberPattern.MatchString(trimmed)
+	case '{', '[', '"':
+		return structuredMarkers(trimmed)
 	case '<':
-		// Replace whole only if it holds something tag-shaped.
-		return xmlTagPattern.MatchString(trimmed)
+		return xmlTagPattern.MatchString(trimmed) || tagOpening.MatchString(trimmed)
 	}
 	return false
+}
+
+// embeddedMarker stands in for an embedded document while the text before it is
+// checked. It is a plain word, so a credential name that takes it as its value
+// removes it along with the document.
+const embeddedMarker = "EMBEDDEDDOC"
+
+// embeddedOpener matches the start of a JSON object or array inside a string:
+// an opening brace or bracket followed by a quote, a brace, a bracket or, for an
+// object, a closing brace.
+var embeddedOpener = regexp.MustCompile(`\{\s*["{\[}]|\[\s*["{\[]`)
+
+// embeddedStart returns the smallest index in v of a tag opening or of a
+// JSON-looking opener, or -1 when v has neither.
+func embeddedStart(v string) int {
+	start := -1
+	if loc := tagOpening.FindStringIndex(v); loc != nil {
+		start = loc[0]
+	}
+	if loc := embeddedOpener.FindStringIndex(v); loc != nil && (start < 0 || loc[0] < start) {
+		start = loc[0]
+	}
+	return start
+}
+
+// percentEscape matches one percent-encoded byte.
+var percentEscape = regexp.MustCompile(`%[0-9A-Fa-f]{2}`)
+
+// lenientPercent decodes nothing itself. It writes every percent sign that does
+// not start a valid escape as %25, so url.PathUnescape never fails on a stray
+// sign. Without it, one bad sign after a real escape would hide the rest.
+func lenientPercent(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '%' && (i+2 < len(s) && isHexByte(s[i+1]) && isHexByte(s[i+2])) {
+			b.WriteByte('%')
+			continue
+		}
+		if s[i] == '%' {
+			b.WriteString("%25")
+			continue
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+// isHexByte reports whether c is a hexadecimal digit.
+func isHexByte(c byte) bool {
+	return strings.IndexByte(hexChars, c) >= 0
+}
+
+// percentDecoded returns s with its percent escapes decoded, or s itself when it
+// holds none. A stray percent sign is kept as it is.
+func percentDecoded(s string) string {
+	if !percentEscape.MatchString(s) {
+		return s
+	}
+	d, err := url.PathUnescape(lenientPercent(s))
+	if err != nil {
+		// lenientPercent leaves no sign that PathUnescape rejects, so this is not
+		// reached. If it were, the value is kept and probed as it is.
+		return s
+	}
+	return d
+}
+
+// foldEncoding returns s with the format characters removed (zero width space,
+// zero width joiner, word joiner, byte order mark and the like) and the fullwidth
+// forms U+FF01 to U+FF5E folded to their ASCII letters. Bytes that are not UTF-8
+// are kept as they are, so the result is never longer than s.
+func foldEncoding(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if size == 1 && r == utf8.RuneError {
+			b.WriteByte(s[i])
+			i++
+			continue
+		}
+		i += size
+		if unicode.Is(unicode.Cf, r) {
+			continue
+		}
+		if r >= 0xFF01 && r <= 0xFF5E {
+			r -= 0xFEE0
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// encodingDecodings returns the forms a value takes once one layer of encoding
+// is removed: its folded form (foldEncoding), and that folded form with its
+// percent escapes and entities decoded. The second form covers a value that has
+// only escapes or only entities, because folding leaves such a value as it is.
+// A form equal to the value is left out. Each form returned is shorter than the
+// value, so probing one always ends.
+func encodingDecodings(s string) []string {
+	var out []string
+	add := func(d string) {
+		if d != s {
+			out = append(out, d)
+		}
+	}
+	folded := foldEncoding(s)
+	add(folded)
+	add(html.UnescapeString(percentDecoded(folded)))
+	return out
+}
+
+// hiddenByEncoding reports whether a value holds a credential or personal shape
+// only once one of its encodings is removed: percent escapes such as
+// password%3A%20x, HTML entities such as &#112;assword, format characters such as
+// a zero width space inside a name, or fullwidth letters. Up to three layers are
+// peeled, so a double-encoded value is found too. Each decoded form is probed by
+// the sanitizer's own nested check, and a form that still holds a percent escape
+// is decoded again before it is probed. The value itself is never changed here.
+func hiddenByEncoding(in string) bool {
+	level := []string{in}
+	seen := map[string]bool{in: true}
+	for round := 0; round < 3 && len(level) > 0; round++ {
+		var next []string
+		for _, cur := range level {
+			for _, d := range encodingDecodings(cur) {
+				if seen[d] {
+					continue
+				}
+				seen[d] = true
+				if !percentEscape.MatchString(d) {
+					probe := &sanitizer{}
+					_ = probe.nested(d)
+					if probe.report.Secrets+probe.report.Personal+probe.report.Patterns > 0 {
+						return true
+					}
+				}
+				next = append(next, d)
+			}
+		}
+		level = next
+	}
+	return false
+}
+
+// namedElement matches an element with text that holds no tag: the open name,
+// the inner text, and the close name. The names are compared in code, because
+// RE2 has no backreferences.
+var namedElement = regexp.MustCompile(`<([A-Za-z_][A-Za-z0-9_.:-]*)(?:\s[^<>]*)?>([^<>]*)</([A-Za-z_][A-Za-z0-9_.:-]*)\s*>`)
+
+// elementSpan is the inner text of a named element that holds a credential or a
+// personal value, with the text that replaces it.
+type elementSpan struct {
+	start, end  int
+	replacement string
+}
+
+// secretElementSpans returns the inner text of each element whose name is a
+// credential or a personal field, such as <password>x</password> or
+// <Email>a@b.co</Email>. Blank text and text that is already the replacement are
+// left out, so sanitized output is not reported again.
+func secretElementSpans(in string) []elementSpan {
+	var spans []elementSpan
+	for _, m := range namedElement.FindAllStringSubmatchIndex(in, -1) {
+		open, closing := in[m[2]:m[3]], in[m[6]:m[7]]
+		if !strings.EqualFold(open, closing) {
+			continue
+		}
+		inner := in[m[4]:m[5]]
+		if strings.TrimSpace(inner) == "" {
+			continue
+		}
+		key := normalizeName(open)
+		replacement := secretPlaceholder
+		if !isSecretName(key) {
+			personal, ok := personalReplacement(key)
+			if !ok {
+				continue
+			}
+			replacement = personal
+		}
+		if inner == replacement || inner == secretPlaceholder {
+			continue
+		}
+		spans = append(spans, elementSpan{start: m[4], end: m[5], replacement: replacement})
+	}
+	return spans
 }
 
 // nested sanitizes a string value that may itself hold a structured document
 // (JSON or XML). It is called at every point where free text is sanitized and
 // the value could carry a document: JSON string values, form values, XML
 // character data, XML attribute values, and plain-text bodies.
-// If the trimmed value starts with { or [, it is parsed as JSON; if it starts
-// with <, it is parsed as XML. On parse success the clean compact document is
-// returned. On parse failure of a value starting with { or [: replace whole with
-// REDACTED only if the value holds a JSON-style member (matches jsonMemberPattern);
-// otherwise fall through to text sanitization. On parse failure of a value
-// starting with <: replace whole only if it holds something tag-shaped (matches
-// xmlTagPattern); otherwise fall through to text sanitization. Past maxNestDepth
-// a structured-looking value is still replaced whole. Otherwise the value is
-// sanitized as free text.
+// A byte order mark is dropped first. If the trimmed value starts with { or [, it
+// is parsed as JSON; if it starts with <, it is parsed as XML; if it starts with
+// a double quote, it is parsed as a JSON string and its inner text is sanitized.
+// On parse success the clean document is returned. On parse failure, the value
+// is replaced whole with REDACTED when structuredMarkers holds for a { [ or "
+// value (a JSON-style member, a brace that is not a placeholder, or a tag
+// opening), and when looksStructuredAfterFailedParse holds for a < value;
+// otherwise it falls through. A document that follows plain text is sanitized as
+// a document after its prefix. Past maxNestDepth a structured-looking value is
+// still replaced whole. Whatever is left is sanitized as free text, after a
+// encoded form has been checked (hiddenByEncoding).
 func (s *sanitizer) nested(v string) string {
+	// A byte order mark in front of a document is not part of the text, so it is
+	// dropped before the structure is read.
+	v = strings.ReplaceAll(v, "\ufeff", "")
 	trimmed := strings.TrimSpace(v)
 	if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
 		if s.depth >= maxNestDepth {
@@ -709,7 +1143,68 @@ func (s *sanitizer) nested(v string) string {
 		}
 		return s.text(v)
 	}
+	if strings.HasPrefix(trimmed, `"`) {
+		if s.depth >= maxNestDepth {
+			s.report.Patterns++
+			return secretPlaceholder
+		}
+		// A JSON string that holds a JSON string, such as "{\"password\":\"x\"}",
+		// is decoded once, sanitized as its inner text and encoded again.
+		var decoded string
+		if err := json.Unmarshal([]byte(trimmed), &decoded); err == nil {
+			s.depth++
+			inner := s.nested(decoded)
+			s.depth--
+			if inner == decoded {
+				return s.text(v)
+			}
+			clean, err := marshalCompact(inner)
+			if err != nil {
+				s.report.Patterns++
+				return secretPlaceholder
+			}
+			return string(clean)
+		}
+		// Not a valid JSON string. Replace whole only if it holds a document marker.
+		if looksStructuredAfterFailedParse(trimmed) {
+			s.report.Patterns++
+			return secretPlaceholder
+		}
+	}
+	// A document that follows plain text, such as note {"password":"x"} or
+	// data: <user>...</user>, is sanitized as a document. The prefix is checked
+	// as text with a marker in place of the document, so a credential name that
+	// takes the document as its value (password: {...}) swallows the whole value.
+	// An encoded credential is checked before a document that follows it, so the
+	// prefix cannot keep the encoded value when the document is split off.
+	if hiddenByEncoding(v) {
+		s.report.Patterns++
+		return secretPlaceholder
+	}
+	if i := embeddedStart(v); i > 0 {
+		prefix, rest := v[:i], v[i:]
+		masked := s.text(prefix + embeddedMarker)
+		if !strings.HasSuffix(masked, embeddedMarker) {
+			return strings.ReplaceAll(masked, embeddedMarker, "")
+		}
+		// rest starts with a delimiter, so nested takes a structural branch here
+		// and cannot come back to this one.
+		return strings.TrimSuffix(masked, embeddedMarker) + s.nested(rest)
+	}
 	return s.text(v)
+}
+
+// elementValues replaces the text of each named element that is a credential or
+// a personal field, such as <password>x</password>. The spans are replaced last
+// first, so the offsets of the earlier spans still hold.
+func (s *sanitizer) elementValues(in string) string {
+	spans := secretElementSpans(in)
+	for i := len(spans) - 1; i >= 0; i-- {
+		span := spans[i]
+		s.report.Patterns++
+		in = in[:span.start] + span.replacement + in[span.end:]
+	}
+	return in
 }
 
 // keyValues replaces the value of every name that is a credential by name, in
@@ -936,17 +1431,69 @@ func (s *sanitizer) xmlDocument(body []byte) ([]byte, bool) {
 	var names []string
 	sawElement := false
 	outsideText := false
+	// pending is the character data of the current run. Adjacent character data
+	// is one run: a comment, a CDATA section or a processing instruction between
+	// two pieces does not end it. The run is handled whole when the next start or
+	// end tag comes, or at the end, while the stack still holds the element the
+	// text belongs to.
+	var pending strings.Builder
+	hasPending := false
+	flush := func() bool {
+		if !hasPending {
+			return true
+		}
+		text := pending.String()
+		pending.Reset()
+		hasPending = false
+		var level xmlLevel
+		if len(stack) > 0 {
+			level = stack[len(stack)-1]
+		}
+		if len(stack) == 0 && strings.TrimSpace(text) != "" {
+			// Text outside the root is not kept in place. A body with elements
+			// that has it is dropped at the end, since it cannot be checked here.
+			outsideText = true
+			return true
+		}
+		switch {
+		case level.secret:
+			if strings.TrimSpace(text) != "" {
+				s.report.Secrets++
+				text = secretPlaceholder
+			}
+		case level.personal != "":
+			if strings.TrimSpace(text) != "" {
+				s.report.Personal++
+				text = level.personal
+			}
+		default:
+			text = s.nested(text)
+		}
+		return enc.EncodeToken(xml.CharData(text)) == nil
+	}
 	for {
 		tok, err := dec.Token()
 		if errors.Is(err, io.EOF) {
+			if !flush() {
+				return nil, false
+			}
 			break
 		}
 		if err != nil {
 			return nil, false
 		}
+		if !s.tick() {
+			return nil, false
+		}
 		switch t := tok.(type) {
 		case xml.StartElement:
+			if !flush() {
+				return nil, false
+			}
 			sawElement = true
+			if countXMLAttrs(t.Attr) > maxXMLAttrs {
+				return nil, false
+			}
 			// A child of a credential or personal element is inside it, so it
 			// inherits the flag and the placeholder.
 			var level xmlLevel
@@ -970,7 +1517,13 @@ func (s *sanitizer) xmlDocument(body []byte) ([]byte, bool) {
 			names = append(names, emitted)
 			attrs := make([]xml.Attr, 0, len(t.Attr))
 			used := map[string]bool{}
+			// next holds, per base name, the next numeric suffix to try, so renaming
+			// k repeated names costs k steps rather than a rescan of every suffix.
+			next := map[string]int{}
 			for _, a := range t.Attr {
+				if !s.tick() {
+					return nil, false
+				}
 				if a.Name.Space == "xmlns" || (a.Name.Space == "" && a.Name.Local == "xmlns") {
 					continue
 				}
@@ -983,9 +1536,16 @@ func (s *sanitizer) xmlDocument(body []byte) ([]byte, bool) {
 				// Two attributes can end with one name once the prefixes are dropped,
 				// such as a:id and b:id, so a repeat gets a numeric suffix.
 				base := attrName
-				for n := 2; used[attrName]; n++ {
-					attrName = fmt.Sprintf("%s_%d", base, n)
+				n := next[base]
+				if n < 2 {
+					n = 2
 				}
+				for used[attrName] {
+					s.renames++
+					attrName = fmt.Sprintf("%s_%d", base, n)
+					n++
+				}
+				next[base] = n
 				used[attrName] = true
 				attrs = append(attrs, xml.Attr{
 					Name:  xml.Name{Local: attrName},
@@ -996,6 +1556,9 @@ func (s *sanitizer) xmlDocument(body []byte) ([]byte, bool) {
 				return nil, false
 			}
 		case xml.EndElement:
+			if !flush() {
+				return nil, false
+			}
 			if len(stack) > 0 {
 				stack = stack[:len(stack)-1]
 			}
@@ -1008,35 +1571,12 @@ func (s *sanitizer) xmlDocument(body []byte) ([]byte, bool) {
 				return nil, false
 			}
 		case xml.CharData:
-			text := string(t)
-			var level xmlLevel
-			if len(stack) > 0 {
-				level = stack[len(stack)-1]
-			}
-			if len(stack) == 0 && strings.TrimSpace(text) != "" {
-				// Text outside the root is not kept in place. A body with elements
-				// that has it is dropped at the end, since it cannot be checked here.
-				outsideText = true
-				continue
-			}
-			switch {
-			case level.secret:
-				if strings.TrimSpace(text) != "" {
-					s.report.Secrets++
-					text = secretPlaceholder
-				}
-			case level.personal != "":
-				if strings.TrimSpace(text) != "" {
-					s.report.Personal++
-					text = level.personal
-				}
-			default:
-				text = s.nested(text)
-			}
-			if err := enc.EncodeToken(xml.CharData(text)); err != nil {
-				return nil, false
-			}
+			// Character data joins the pending run; it is handled by flush.
+			pending.Write(t)
+			hasPending = true
 		}
+		// Comments, processing instructions and directives are dropped, and they
+		// do not end a run of character data.
 	}
 	if sawElement && outsideText {
 		return nil, false
@@ -1171,9 +1711,27 @@ func (s *sanitizer) sseData(payloads []string) []string {
 	return strings.Split(s.nested(joined), "\n")
 }
 
-// ndjsonBody sanitizes a newline-delimited JSON body one line at a time. A
-// line that starts like JSON and does not parse is replaced whole.
+// ndjsonSplit reports whether a line of a newline-delimited body opens a JSON
+// document that it does not close. Such a body may be one document split over
+// lines, which a line-by-line read cannot sanitize.
+func ndjsonSplit(body []byte) bool {
+	for _, line := range strings.Split(string(body), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if (strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[")) && !json.Valid([]byte(trimmed)) {
+			return true
+		}
+	}
+	return false
+}
+
+// ndjsonBody sanitizes a newline-delimited JSON body one line at a time. When a
+// line opens a document it does not close, the body is read as one document
+// instead: it is kept only when the whole body is one JSON value, and otherwise
+// the body is dropped.
 func (s *sanitizer) ndjsonBody(body []byte) ([]byte, bool) {
+	if ndjsonSplit(body) {
+		return s.jsonDocument(body)
+	}
 	lines := strings.Split(string(body), "\n")
 	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
@@ -1181,12 +1739,11 @@ func (s *sanitizer) ndjsonBody(body []byte) ([]byte, bool) {
 		case trimmed == "":
 			lines[i] = ""
 		case strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "["):
-			if clean, ok := s.jsonDocument([]byte(trimmed)); ok {
-				lines[i] = string(clean)
-			} else {
-				s.report.Patterns++
-				lines[i] = secretPlaceholder
+			clean, ok := s.jsonDocument([]byte(trimmed))
+			if !ok {
+				return nil, false
 			}
+			lines[i] = string(clean)
 		default:
 			lines[i] = s.nested(line)
 		}
@@ -1656,10 +2213,22 @@ func ScanPack(p Pack) []string {
 		// route text, and the kind-specific checks are IN ADDITION to it.
 		contentType := contentTypeOf(r.Headers)
 		kind := kindOf(contentType, []byte(r.Text))
-		if leaks(r.Text) || xmlTextLeaks(r.Headers, r.Text) {
+		textLeaks := leaks(r.Text) || xmlTextLeaks(r.Headers, r.Text)
+		if textLeaks {
 			found = append(found, base+"/text")
 		}
 		switch kind {
+		case kindJSON:
+			// A route whose Content-Type reads as JSON, including text/plain that
+			// holds valid JSON, keeps its payload in the text. The text is scanned as
+			// the JSON it is, and text that does not parse is a finding.
+			if r.Text != "" {
+				if json.Valid([]byte(r.Text)) {
+					found = append(found, scanBody(json.RawMessage(r.Text), base+"/text")...)
+				} else if !textLeaks {
+					found = append(found, base+"/text")
+				}
+			}
 		case kindText:
 			if nested := scanNested(r.Text, base+"/text", 0); nested != nil {
 				found = append(found, nested...)
@@ -1671,6 +2240,11 @@ func ScanPack(p Pack) []string {
 		case kindSSE:
 			found = append(found, scanSSE(r.Text, base+"/text")...)
 		case kindNDJSON:
+			// A body whose line opens a document it does not close is dropped by the
+			// sanitizer, so it is a finding here.
+			if ndjsonSplit([]byte(r.Text)) {
+				found = append(found, base+"/text")
+			}
 			for _, line := range strings.Split(r.Text, "\n") {
 				if strings.TrimSpace(line) == "" {
 					continue
@@ -1681,7 +2255,7 @@ func ScanPack(p Pack) []string {
 			}
 		case kindForm:
 			// Decode form fields and check each value with scanNested.
-			for _, part := range strings.Split(r.Text, "&") {
+			for idx, part := range strings.Split(r.Text, "&") {
 				if part == "" {
 					continue
 				}
@@ -1698,6 +2272,9 @@ func ScanPack(p Pack) []string {
 				}
 				fieldPath := base + "/text/" + escapePointer(name)
 				if leaks(name) {
+					// A field name that leaks is reported by its position, so the name is
+					// not repeated in the path.
+					fieldPath = fmt.Sprintf("%s/text/<field %d>", base, idx)
 					found = append(found, fieldPath)
 				}
 				key := normalizeName(name)
@@ -1753,13 +2330,16 @@ func scanValue(v any, at string) []string {
 // scanNested checks a string value that may hold a nested document (JSON or XML)
 // for leaks, mirroring the sanitizer's nested() method. It returns the field paths
 // of any leaks found, or nil if clean. The depth parameter bounds recursion.
-// On parse failure of a value starting with { or [: flag as leak only if the
-// value holds a JSON-style member (matches jsonMemberPattern); otherwise fall
-// through to leaks(value). On parse failure of a value starting with <: flag as
-// leak only if it holds something tag-shaped (matches xmlTagPattern); otherwise
-// fall through to leaks(value). Past maxNestDepth a structured-looking value is
-// still flagged.
+// A byte order mark is dropped first, and a double-quoted value is decoded once
+// and its inner text checked. On parse failure, a { [ or " value is flagged when
+// structuredMarkers holds, and a < value when looksStructuredAfterFailedParse
+// holds; otherwise the value falls through. A document that follows plain text
+// is checked as a document after its prefix. Past maxNestDepth a
+// structured-looking value is still flagged. The value is finally checked as
+// text, and in its encoded forms (hiddenByEncoding).
 func scanNested(value, at string, depth int) []string {
+	// The same byte order mark the sanitizer drops is dropped before the read.
+	value = strings.ReplaceAll(value, "\ufeff", "")
 	trimmed := strings.TrimSpace(value)
 	if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
 		if depth >= maxNestDepth {
@@ -1772,7 +2352,7 @@ func scanNested(value, at string, depth int) []string {
 			found := scanValueUnder(nested, at, "", depth+1)
 			// Text after the JSON value is not part of the structure, so it is
 			// checked as text.
-			if rest := trimmed[dec.InputOffset():]; leaks(rest) {
+			if rest := trimmed[dec.InputOffset():]; leaks(rest) || hiddenByEncoding(rest) {
 				found = append(found, at)
 			}
 			return found
@@ -1813,6 +2393,35 @@ func scanNested(value, at string, depth int) []string {
 		}
 		return nil
 	}
+	if strings.HasPrefix(trimmed, `"`) {
+		if depth >= maxNestDepth {
+			return []string{at}
+		}
+		var decoded string
+		if err := json.Unmarshal([]byte(trimmed), &decoded); err == nil {
+			// The inner text of a JSON string is checked as the sanitizer checks it.
+			if found := scanNested(decoded, at, depth+1); found != nil {
+				return found
+			}
+		} else if looksStructuredAfterFailedParse(trimmed) {
+			return []string{at}
+		}
+	}
+	// Mirror of the embedded-document pass in nested: the prefix, with a marker
+	// in place of the document, must not leak, and the document is checked as a
+	// document.
+	if hiddenByEncoding(value) {
+		return []string{at}
+	}
+	if i := embeddedStart(value); i > 0 {
+		prefix, rest := value[:i], value[i:]
+		if leaks(prefix + embeddedMarker) {
+			return []string{at}
+		}
+		if found := scanNested(rest, at, depth); found != nil {
+			return found
+		}
+	}
 	if leaks(value) {
 		return []string{at}
 	}
@@ -1831,6 +2440,9 @@ func scanValueUnder(v any, at string, repl string, depth int) []string {
 			names = append(names, name)
 		}
 		sort.Strings(names)
+		// A sibling name member names a credential or a personal field for the value
+		// members beside it, which the sanitizer replaces (siblingRule).
+		replacement, secret, hasSibling := siblingRule(value)
 		var found []string
 		for idx, name := range names {
 			child := value[name]
@@ -1841,6 +2453,9 @@ func scanValueUnder(v any, at string, repl string, depth int) []string {
 			}
 			key := normalizeName(name)
 			if isSecretName(key) && child != nil && !isUsageCount(key, child) && !isRedacted(child) {
+				found = append(found, childPath)
+			}
+			if hasSibling && siblingValueKeys[key] && siblingMismatch(child, replacement, secret) {
 				found = append(found, childPath)
 			}
 			childRepl := repl
@@ -1901,9 +2516,46 @@ func xmlDocLeaks(text, at string, depth int) ([]string, error) {
 	// its position. outside is set by non-whitespace text outside the root.
 	elements := 0
 	outside := false
+	// pending is the character data of the current run, which is checked whole
+	// when the next start or end tag comes or at the end, the same runs that the
+	// sanitizer joins. Comments and other markup do not end a run.
+	var pending strings.Builder
+	hasPending := false
+	flush := func() {
+		if !hasPending {
+			return
+		}
+		text := pending.String()
+		pending.Reset()
+		hasPending = false
+		trimmed := strings.TrimSpace(text)
+		if len(stack) == 0 {
+			if trimmed != "" {
+				outside = true
+			}
+			return
+		}
+		level := stack[len(stack)-1]
+		charPath := at + "/text()"
+		switch {
+		case level.secret:
+			if trimmed != "" && trimmed != secretPlaceholder {
+				found = append(found, charPath)
+			}
+		case level.personal != "":
+			if trimmed != "" && trimmed != level.personal {
+				found = append(found, charPath)
+			}
+		default:
+			if nested := scanNested(text, charPath, depth); nested != nil {
+				found = append(found, nested...)
+			}
+		}
+	}
 	for {
 		tok, err := dec.Token()
 		if errors.Is(err, io.EOF) {
+			flush()
 			// The sanitizer keeps no text outside the root of a document with elements.
 			if elements > 0 && outside {
 				found = append(found, at+"/text()")
@@ -1915,6 +2567,7 @@ func xmlDocLeaks(text, at string, depth int) ([]string, error) {
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
+			flush()
 			elements++
 			var level xmlLevel
 			if len(stack) > 0 {
@@ -1929,7 +2582,14 @@ func xmlDocLeaks(text, at string, depth int) ([]string, error) {
 			if leaks(t.Name.Local) {
 				found = append(found, fmt.Sprintf("%s/<element %d>", at, elements))
 			}
-			for idx, a := range t.Attr {
+			// An element with more attributes than the sanitizer keeps is refused
+			// whole there, so it is reported here and its attributes are not walked.
+			attrs := t.Attr
+			if countXMLAttrs(attrs) > maxXMLAttrs {
+				found = append(found, at+"/<attributes>")
+				attrs = nil
+			}
+			for idx, a := range attrs {
 				if a.Name.Space == "xmlns" || (a.Name.Space == "" && a.Name.Local == "xmlns") {
 					continue
 				}
@@ -1954,33 +2614,14 @@ func xmlDocLeaks(text, at string, depth int) ([]string, error) {
 				}
 			}
 		case xml.EndElement:
+			flush()
 			if len(stack) > 0 {
 				stack = stack[:len(stack)-1]
 			}
 		case xml.CharData:
-			if len(stack) == 0 {
-				if strings.TrimSpace(string(t)) != "" {
-					outside = true
-				}
-				continue
-			}
-			level := stack[len(stack)-1]
-			trimmed := strings.TrimSpace(string(t))
-			charPath := at + "/text()"
-			switch {
-			case level.secret:
-				if trimmed != "" && trimmed != secretPlaceholder {
-					found = append(found, charPath)
-				}
-			case level.personal != "":
-				if trimmed != "" && trimmed != level.personal {
-					found = append(found, charPath)
-				}
-			default:
-				if nested := scanNested(string(t), charPath, depth); nested != nil {
-					found = append(found, nested...)
-				}
-			}
+			// Character data joins the pending run; flush checks it.
+			pending.Write(t)
+			hasPending = true
 		case xml.Comment:
 			// The sanitizer drops every comment, so any comment left in a route is
 			// reported, whatever it says.
