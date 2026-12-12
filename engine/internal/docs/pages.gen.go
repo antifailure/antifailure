@@ -23871,7 +23871,7 @@ people learn to ignore the results. Only a real failure exits non zero.
 
 The manifest's checks run after the workflows, each one a plain command judged
 by its exit status. A check that fails fails the run only when policy.check_failed
-is fail; a check that cannot start is blocked and counts against nothing. A
+is fail; a check that cannot start is blocked, and a blocked check or an invariant that could not be evaluated fails the run unless policy.unevaluated is warn or ignore. A
 manifest with checks and no workflows runs no browser at all, and needs no
 environment, when it declares nothing else that needs one.
 
@@ -28242,6 +28242,20 @@ The guide, [Antifailure for a CLI or library](/docs/guides/cli-or-library),
 covers the verdicts, the cache and the rules for ` + "`" + `inputs` + "`" + `. The guide
 [Testing a background worker](/docs/guides/background-workers) shows a check
 that runs inside a worker's container.
+
+### What a check can reach
+
+The environment handed to a check, to a terminal workflow's program and to a
+desktop application is filtered: it holds the names a toolchain needs to run and
+none of the engine's credentials, and a check that names a credential in ` + "`" + `env` + "`" + `
+is blocked. That is not a sandbox. These programs run as the same user as the
+engine, on the same machine, so on Linux they can read the engine's own
+environment through ` + "`" + `/proc` + "`" + `, and on any system they can read the user's files.
+A check that sets ` + "`" + `service` + "`" + ` runs inside that service's container instead. A
+pull request from an untrusted fork must not run host checks or terminal
+workflows while secrets are present: ` + "`" + `fork_policy: label` + "`" + `, the default, holds
+every fork pull request until a maintainer reads it and adds the label, and the
+policy is read from the base branch, not from the pull request.
 
 ### ` + "`" + `check_failed` + "`" + `
 
