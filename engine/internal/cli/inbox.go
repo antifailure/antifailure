@@ -42,6 +42,62 @@ func messageJSON(m local.Message) MessageJSON {
 	}
 }
 
+// revealHelp is the help text of the reveal flag on every command that can
+// print a single use value. Shared so the three commands cannot drift apart.
+const revealHelp = "Print codes, links and message bodies. Off by default so a log never holds a single use value"
+
+// redactedValue stands in for a single use value in JSON output without the
+// reveal flag. A consumer can still tell that a code or link exists.
+const redactedValue = "[redacted]"
+
+// hiddenNote is the hint printed after a value that was not printed.
+const hiddenNote = "(use --reveal to print it)"
+
+// messageDoc is the JSON document for one message: exactly messageJSON when
+// reveal is set, and the redacted form otherwise.
+func messageDoc(m local.Message, reveal bool) MessageJSON {
+	doc := messageJSON(m)
+	if !reveal {
+		doc = redactedMessageJSON(doc)
+	}
+	return doc
+}
+
+// listDocs is the JSON array that `af inbox list -o json` prints.
+func listDocs(msgs []local.Message, reveal bool) []MessageJSON {
+	docs := listJSON(msgs)
+	if !reveal {
+		for i := range docs {
+			docs[i] = redactedMessageJSON(docs[i])
+		}
+	}
+	return docs
+}
+
+// redactedMessageJSON replaces every single use value that is set with
+// redactedValue. Empty fields stay empty and are omitted as before, so a
+// consumer sees the same shape and can still tell a code or link exists.
+func redactedMessageJSON(doc MessageJSON) MessageJSON {
+	redact := func(s string) string {
+		if s == "" {
+			return ""
+		}
+		return redactedValue
+	}
+	doc.Code = redact(doc.Code)
+	doc.Link = redact(doc.Link)
+	doc.Text = redact(doc.Text)
+	doc.HTML = redact(doc.HTML)
+	if doc.Links != nil {
+		links := make([]string, len(doc.Links))
+		for i := range links {
+			links[i] = redactedValue
+		}
+		doc.Links = links
+	}
+	return doc
+}
+
 func newInboxCommand(env *Env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "inbox",
@@ -63,6 +119,7 @@ link should not have to parse HTML to find it.`),
 func newInboxListCommand(env *Env) *cobra.Command {
 	var limit int
 	var branch, to string
+	var reveal bool
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List what the environment sent",
@@ -75,7 +132,7 @@ func newInboxListCommand(env *Env) *cobra.Command {
 			msgs = filterTo(msgs, to)
 
 			if env.Out.Format == FormatJSON {
-				return env.Out.JSON(listJSON(msgs))
+				return env.Out.JSON(listDocs(msgs, reveal))
 			}
 			if len(msgs) == 0 {
 				env.Out.Empty(
@@ -88,7 +145,7 @@ func newInboxListCommand(env *Env) *cobra.Command {
 			for _, m := range msgs {
 				rows = append(rows, []string{
 					fmt.Sprint(m.Seq), shortTime(m.AtRaw), m.Provider,
-					m.Recipient(), truncate(m.Subject, 40), summarize(m),
+					m.Recipient(), truncate(m.Subject, 40), containsColumn(m, reveal),
 				})
 			}
 			env.Out.Table([]Column{
@@ -103,11 +160,13 @@ func newInboxListCommand(env *Env) *cobra.Command {
 	cmd.Flags().IntVar(&limit, "limit", 50, "How many messages to show")
 	cmd.Flags().StringVar(&to, "to", "", "Only messages addressed to this recipient")
 	cmd.Flags().StringVar(&branch, "branch", "", "Branch to read, defaulting to the checked out one")
+	cmd.Flags().BoolVar(&reveal, "reveal", false, revealHelp)
 	return cmd
 }
 
 func newInboxGetCommand(env *Env) *cobra.Command {
 	var branch string
+	var reveal bool
 	cmd := &cobra.Command{
 		Use:   "get <number>",
 		Short: "Show one message in full",
@@ -129,36 +188,60 @@ func newInboxGetCommand(env *Env) *cobra.Command {
 					"match", "message "+args[0], "timeout", "0s")
 			}
 			if env.Out.Format == FormatJSON {
-				return env.Out.JSON(messageJSON(*found))
+				return env.Out.JSON(messageDoc(*found, reveal))
 			}
-
-			env.Out.Section(orPlaceholder(found.Subject, "(no subject)"))
-			env.Out.Printf("  From     %s\n", found.From)
-			env.Out.Printf("  To       %s\n", strings.Join(found.To, ", "))
-			env.Out.Printf("  Sent     %s via %s\n", shortTime(found.AtRaw), found.Provider)
-			if found.Code != "" {
-				env.Out.Printf("  Code     %s\n", env.Out.S(StyleBold, found.Code))
-			}
-			for i, link := range found.Links {
-				label := "Links"
-				if i > 0 {
-					label = ""
-				}
-				env.Out.Printf("  %-8s %s\n", label, link)
-			}
-			env.Out.Println("")
-			body := found.Text
-			if body == "" {
-				body = htmlToText(found.HTML)
-			}
-			for _, line := range strings.Split(strings.TrimSpace(body), "\n") {
-				env.Out.Printf("  %s\n", line)
-			}
+			writeGet(env.Out, *found, reveal)
 			return nil
 		},
 	}
 	cmd.Flags().StringVar(&branch, "branch", "", "Branch to read, defaulting to the checked out one")
+	cmd.Flags().BoolVar(&reveal, "reveal", false, revealHelp)
 	return cmd
+}
+
+// writeGet prints one message for `af inbox get`. Without reveal the code and
+// links are counted and the body is not printed, so the text output never holds
+// a single use value.
+func writeGet(out *Output, m local.Message, reveal bool) {
+	out.Section(orPlaceholder(m.Subject, "(no subject)"))
+	out.Printf("  From     %s\n", m.From)
+	out.Printf("  To       %s\n", strings.Join(m.To, ", "))
+	out.Printf("  Sent     %s via %s\n", shortTime(m.AtRaw), m.Provider)
+	if !reveal {
+		if m.Code != "" {
+			out.Printf("  %-8s %s\n", "Code", "hidden")
+		}
+		if n := len(m.Links); n > 0 {
+			out.Printf("  %-8s %d hidden\n", "Links", n)
+		}
+		out.Println("")
+		if strings.TrimSpace(bodyText(m)) != "" {
+			out.Printf("  Body hidden. Rerun with --reveal to print it.\n")
+		}
+		return
+	}
+	if m.Code != "" {
+		out.Printf("  Code     %s\n", out.S(StyleBold, m.Code))
+	}
+	for i, link := range m.Links {
+		label := "Links"
+		if i > 0 {
+			label = ""
+		}
+		out.Printf("  %-8s %s\n", label, link)
+	}
+	out.Println("")
+	for _, line := range strings.Split(strings.TrimSpace(bodyText(m)), "\n") {
+		out.Printf("  %s\n", line)
+	}
+}
+
+// bodyText is the readable body of a message: its text, or its HTML as text.
+func bodyText(m local.Message) string {
+	if m.Text != "" {
+		return m.Text
+	}
+	return htmlToText(m.HTML)
 }
 
 // ValidateWaitSelector returns an error when both --to and --persona are set.
@@ -172,7 +255,7 @@ func ValidateWaitSelector(to, persona string) error {
 func NewInboxWaitCommand(env *Env) *cobra.Command {
 	var branch, to, subject, persona string
 	var since uint64
-	var noMint bool
+	var noMint, reveal bool
 	var timeout time.Duration
 	cmd := &cobra.Command{
 		Use:   "wait",
@@ -210,16 +293,13 @@ within timeout. af inbox list never makes a code.`),
 				return err
 			}
 			if env.Out.Format == FormatJSON {
-				return env.Out.JSON(messageJSON(msg))
+				return env.Out.JSON(messageDoc(msg, reveal))
 			}
-			env.Out.Status(env.Out.S(StyleGood, SymbolOK),
-				orPlaceholder(msg.Subject, "(no subject)"), "to "+msg.Recipient())
-			if msg.Link() != "" {
-				env.Out.Printf("  Link  %s\n", msg.Link())
+			now := time.Now()
+			if env.Clock != nil {
+				now = env.Clock.Now()
 			}
-			if msg.Code != "" {
-				env.Out.Printf("  Code  %s\n", msg.Code)
-			}
+			writeWait(env.Out, msg, reveal, now)
 			return nil
 		},
 	}
@@ -230,7 +310,47 @@ within timeout. af inbox list never makes a code.`),
 	cmd.Flags().BoolVar(&noMint, "no-mint", false, "Only wait for what already arrived, do not mint a code")
 	cmd.Flags().DurationVar(&timeout, "timeout", 60*time.Second, "How long to wait")
 	cmd.Flags().StringVar(&branch, "branch", "", "Branch to read, defaulting to the checked out one")
+	cmd.Flags().BoolVar(&reveal, "reveal", false, revealHelp)
 	return cmd
+}
+
+// writeWait prints the message a wait found. Without reveal the link and code
+// are named but not printed, and the age of the message stands in for them.
+func writeWait(out *Output, m local.Message, reveal bool, now time.Time) {
+	out.Status(out.S(StyleGood, SymbolOK),
+		orPlaceholder(m.Subject, "(no subject)"), "to "+m.Recipient())
+	if !reveal {
+		if ago := issuedAgo(m, now); ago != "" {
+			out.Printf("  Issued  %s\n", ago)
+		}
+		if m.Link() != "" {
+			out.Printf("  Link  hidden %s\n", hiddenNote)
+		}
+		if m.Code != "" {
+			out.Printf("  Code  hidden %s\n", hiddenNote)
+		}
+		return
+	}
+	if m.Link() != "" {
+		out.Printf("  Link  %s\n", m.Link())
+	}
+	if m.Code != "" {
+		out.Printf("  Code  %s\n", m.Code)
+	}
+}
+
+// issuedAgo says how long ago the message was captured, such as "4s ago". It is
+// empty when the capture time cannot be read, and never negative.
+func issuedAgo(m local.Message, now time.Time) string {
+	at := m.At()
+	if at.IsZero() {
+		return ""
+	}
+	d := now.Sub(at).Round(time.Second)
+	if d < 0 {
+		d = 0
+	}
+	return d.String() + " ago"
 }
 
 func readMessages(cmd *cobra.Command, env *Env, branch string, limit int) ([]local.Message, error) {
@@ -279,6 +399,29 @@ func summarize(m local.Message) string {
 		parts = append(parts, "1 link")
 	} else if n > 1 {
 		parts = append(parts, fmt.Sprintf("%d links", n))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// containsColumn is the CONTAINS column of `af inbox list`.
+func containsColumn(m local.Message, reveal bool) string {
+	if reveal {
+		return summarize(m)
+	}
+	return summarizeHidden(m)
+}
+
+// summarizeHidden says what is in a message without printing any of it. A code
+// is never shown even in part, so the text names it and nothing else.
+func summarizeHidden(m local.Message) string {
+	var parts []string
+	if m.Code != "" {
+		parts = append(parts, "code (hidden)")
+	}
+	if n := len(m.Links); n == 1 {
+		parts = append(parts, "1 link (hidden)")
+	} else if n > 1 {
+		parts = append(parts, fmt.Sprintf("%d links (hidden)", n))
 	}
 	return strings.Join(parts, ", ")
 }

@@ -38,8 +38,14 @@ looks forward is how a test passes on a slow machine and fails on a fast one.
 af inbox wait --to owner@example.test --subject Verify --timeout 90s
 ```
 
-It prints the message, so a script can pull a code or a link out of it with
-whatever it already uses for that.
+With `--reveal` it prints the message, so a script can pull a code or a link out
+of it with whatever it already uses for that.
+
+Values are hidden by default. Text output from `af inbox list`, `af inbox get`
+and `af inbox wait` never prints a code, a link or a message body; it says that
+one is there, and JSON output keeps each field with its value replaced by
+`[redacted]`. Add `--reveal` to print them. A script that needs the value should
+use `-o json --reveal`, and keep that output out of logs.
 
 ## Nothing arrived
 

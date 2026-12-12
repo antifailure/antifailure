@@ -899,6 +899,7 @@ af inbox get 1
 | Flag | Default | What it does |
 | --- | --- | --- |
 | `--branch` | - | Branch to read, defaulting to the checked out one. |
+| `--reveal` | `false` | Print codes, links and message bodies. Off by default so a log never holds a single use value. |
 
 ### `af inbox list`
 
@@ -917,6 +918,7 @@ af inbox list --to ada@example.com --limit 5
 | --- | --- | --- |
 | `--branch` | - | Branch to read, defaulting to the checked out one. |
 | `--limit` | `50` | How many messages to show. |
+| `--reveal` | `false` | Print codes, links and message bodies. Off by default so a log never holds a single use value. |
 | `--to` | - | Only messages addressed to this recipient. |
 
 ### `af inbox wait`
@@ -949,6 +951,7 @@ af inbox wait --subject 'Verify your email' --timeout 60s
 | `--branch` | - | Branch to read, defaulting to the checked out one. |
 | `--no-mint` | `false` | Only wait for what already arrived, do not mint a code. |
 | `--persona` | - | Wait for a message for this persona by name. |
+| `--reveal` | `false` | Print codes, links and message bodies. Off by default so a log never holds a single use value. |
 | `--since` | `0` | Only messages with sequence greater than this. |
 | `--subject` | - | Wait for a subject containing this text. |
 | `--timeout` | `1m0s` | How long to wait. |

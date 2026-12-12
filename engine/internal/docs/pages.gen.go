@@ -12034,8 +12034,14 @@ looks forward is how a test passes on a slow machine and fails on a fast one.
 af inbox wait --to owner@example.test --subject Verify --timeout 90s
 ` + "`" + "`" + "`" + `
 
-It prints the message, so a script can pull a code or a link out of it with
-whatever it already uses for that.
+With ` + "`" + `--reveal` + "`" + ` it prints the message, so a script can pull a code or a link out
+of it with whatever it already uses for that.
+
+Values are hidden by default. Text output from ` + "`" + `af inbox list` + "`" + `, ` + "`" + `af inbox get` + "`" + `
+and ` + "`" + `af inbox wait` + "`" + ` never prints a code, a link or a message body; it says that
+one is there, and JSON output keeps each field with its value replaced by
+` + "`" + `[redacted]` + "`" + `. Add ` + "`" + `--reveal` + "`" + ` to print them. A script that needs the value should
+use ` + "`" + `-o json --reveal` + "`" + `, and keep that output out of logs.
 
 ## Nothing arrived
 
@@ -20713,6 +20719,7 @@ af inbox get 1
 | Flag | Default | What it does |
 | --- | --- | --- |
 | ` + "`" + `--branch` + "`" + ` | - | Branch to read, defaulting to the checked out one. |
+| ` + "`" + `--reveal` + "`" + ` | ` + "`" + `false` + "`" + ` | Print codes, links and message bodies. Off by default so a log never holds a single use value. |
 
 ### ` + "`" + `af inbox list` + "`" + `
 
@@ -20731,6 +20738,7 @@ af inbox list --to ada@example.com --limit 5
 | --- | --- | --- |
 | ` + "`" + `--branch` + "`" + ` | - | Branch to read, defaulting to the checked out one. |
 | ` + "`" + `--limit` + "`" + ` | ` + "`" + `50` + "`" + ` | How many messages to show. |
+| ` + "`" + `--reveal` + "`" + ` | ` + "`" + `false` + "`" + ` | Print codes, links and message bodies. Off by default so a log never holds a single use value. |
 | ` + "`" + `--to` + "`" + ` | - | Only messages addressed to this recipient. |
 
 ### ` + "`" + `af inbox wait` + "`" + `
@@ -20763,6 +20771,7 @@ af inbox wait --subject 'Verify your email' --timeout 60s
 | ` + "`" + `--branch` + "`" + ` | - | Branch to read, defaulting to the checked out one. |
 | ` + "`" + `--no-mint` + "`" + ` | ` + "`" + `false` + "`" + ` | Only wait for what already arrived, do not mint a code. |
 | ` + "`" + `--persona` + "`" + ` | - | Wait for a message for this persona by name. |
+| ` + "`" + `--reveal` + "`" + ` | ` + "`" + `false` + "`" + ` | Print codes, links and message bodies. Off by default so a log never holds a single use value. |
 | ` + "`" + `--since` + "`" + ` | ` + "`" + `0` + "`" + ` | Only messages with sequence greater than this. |
 | ` + "`" + `--subject` + "`" + ` | - | Wait for a subject containing this text. |
 | ` + "`" + `--timeout` + "`" + ` | ` + "`" + `1m0s` + "`" + ` | How long to wait. |
