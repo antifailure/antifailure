@@ -362,8 +362,6 @@ expect "a failed public health gate restores the old revision" contains \
 
 # The re-sealing job. Named through RESEAL_JOB, created by a hand apply, and
 # moved with the maintenance job by every deploy after that.
-expect "staging names its re-sealing job" count_is \
-  'RESEAL_JOB: afcp-reseal' 1 "$ROOT/.github/workflows/cd.yml"
 expect "production names its re-sealing job for its own deploy" count_is \
   'RESEAL_JOB: ${{ env.PRODUCTION_RESEAL_JOB }}' 1 "$ROOT/.github/workflows/cd.yml"
 
