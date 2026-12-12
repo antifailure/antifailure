@@ -60,7 +60,7 @@ func TestAllowedEnv_RefusesCredentials(t *testing.T) {
 		"FEEDBACK_URL=https://example/feedback",
 		"NODE_ENV=dev",
 	}
-	got := AllowedEnv(parent, nil, nil)
+	got := AllowedEnv(parent, nil, nil, nil)
 	require.Equal(t, []string{"PATH=/bin", "NODE_ENV=dev"}, got,
 		"no credential may pass through AllowedEnv")
 }

@@ -1,0 +1,272 @@
+package env
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/antifailure/antifailure/engine/internal/check"
+	"github.com/antifailure/antifailure/engine/internal/manifest"
+	"github.com/antifailure/antifailure/engine/internal/redact"
+	"github.com/antifailure/antifailure/engine/pkg/schema"
+)
+
+// baseWithSecret is the base branch's manifest. It declares FOO_BAR_BAZ as the
+// database key. The name matches no credential prefix or suffix, so only the
+// base can say it is a secret.
+const baseWithSecret = "version: 1\nname: shopfront\nservices:\n  - name: web\n    kind: web\n" +
+	"    command: npm start\n    port: 3000\ndatabase:\n  provider: neon\n  version: 17\n" +
+	"  project: dawn-river-12345678\n  api_key_env: FOO_BAR_BAZ\n  max_branches: 5\n"
+
+// envCheckManifest is the manifest under review. The pull request has removed
+// the database key and lists FOO_BAR_BAZ in a check's env. The check would
+// create a marker file if it ran.
+func envCheckManifest(marker string) *schema.Manifest {
+	return &schema.Manifest{
+		Name: "shopfront",
+		Checks: []schema.Check{{
+			Name:    "uses-base-secret",
+			Command: "sh",
+			Args:    []string{"-c", "touch " + marker},
+			Env:     []string{"FOO_BAR_BAZ"},
+		}},
+	}
+}
+
+func skipWithoutSh(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the fixture command is a POSIX shell")
+	}
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skipf("sh is not on PATH: %v", err)
+	}
+}
+
+func getenvOf(vars map[string]string) func(string) string {
+	return func(k string) string { return vars[k] }
+}
+
+func gitIn(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	full := append([]string{
+		"-c", "user.name=Test", "-c", "user.email=test@example.test", "-c", "commit.gpgsign=false",
+	}, args...)
+	cmd := exec.Command("git", full...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	require.NoErrorf(t, err, "git %v: %s", args, out)
+}
+
+// baseGitOutput runs git in dir and returns its trimmed standard output.
+func baseGitOutput(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	require.NoErrorf(t, err, "git %v", args)
+	return strings.TrimSpace(string(out))
+}
+
+// baseRepo makes a repository whose only branch is branch. When manifestBody is
+// not empty it is committed as the manifest, so the base carries it. A README is
+// always committed, so the commit is never empty.
+func baseRepo(t *testing.T, branch, manifestBody string) string {
+	t.Helper()
+	dir := t.TempDir()
+	gitIn(t, dir, "init", "-q")
+	gitIn(t, dir, "symbolic-ref", "HEAD", "refs/heads/"+branch)
+	if manifestBody != "" {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, manifest.FileName), []byte(manifestBody), 0o600))
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "README.md"), []byte("shop\n"), 0o600))
+	gitIn(t, dir, "add", "-A")
+	gitIn(t, dir, "commit", "-qm", "base")
+	return dir
+}
+
+func newBaseOrchestrator(t *testing.T, root string, m *schema.Manifest, vars map[string]string) *Orchestrator {
+	t.Helper()
+	o, err := New(Options{Root: root, Manifest: m, Redactor: redact.New(), Getenv: getenvOf(vars)})
+	require.NoError(t, err)
+	return o
+}
+
+// A pull request that removes a base secret and lists it in a check's env is
+// blocked, and the check never starts.
+func TestRunChecks_BaseSecretNameIsBlockedWhenThePullRequestRemovesIt(t *testing.T) {
+	skipWithoutSh(t)
+	t.Setenv("FOO_BAR_BAZ", "base-secret-value-0002")
+	dir := baseRepo(t, "main", baseWithSecret)
+	marker := filepath.Join(t.TempDir(), "ran")
+
+	o := newBaseOrchestrator(t, dir, envCheckManifest(marker), map[string]string{"GITHUB_BASE_REF": "main"})
+	results, err := o.RunChecks(context.Background(), nil)
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	require.Equal(t, check.VerdictBlocked, results[0].Verdict, results[0].Detail)
+	require.Contains(t, results[0].Detail, "FOO_BAR_BAZ")
+
+	_, statErr := os.Stat(marker)
+	require.True(t, os.IsNotExist(statErr), "a blocked check must not start")
+}
+
+// Outside a pull request the base is still found, through the local main, so the
+// same refusal holds for a local run.
+func TestRunChecks_BaseSecretNameIsBlockedWithoutAPullRequestWhenTheLocalMainHasIt(t *testing.T) {
+	skipWithoutSh(t)
+	t.Setenv("FOO_BAR_BAZ", "base-secret-value-0003")
+	dir := baseRepo(t, "main", baseWithSecret)
+	marker := filepath.Join(t.TempDir(), "ran")
+
+	o := newBaseOrchestrator(t, dir, envCheckManifest(marker), map[string]string{})
+	results, err := o.RunChecks(context.Background(), nil)
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	require.Equal(t, check.VerdictBlocked, results[0].Verdict, results[0].Detail)
+	require.Contains(t, results[0].Detail, "FOO_BAR_BAZ")
+
+	_, statErr := os.Stat(marker)
+	require.True(t, os.IsNotExist(statErr), "a blocked check must not start")
+}
+
+// In a pull request whose base cannot be found, a check that declares env is
+// blocked with the fetch-depth reason, and a check that declares no env still runs.
+func TestRunChecks_PullRequestWithoutABaseBlocksOnlyChecksThatDeclareEnv(t *testing.T) {
+	skipWithoutSh(t)
+	// The only branch is trunk, so none of the usual base refs resolve.
+	dir := baseRepo(t, "trunk", "")
+	envMarker := filepath.Join(t.TempDir(), "env-ran")
+	plainMarker := filepath.Join(t.TempDir(), "plain-ran")
+
+	m := envCheckManifest(envMarker)
+	m.Checks = append(m.Checks, schema.Check{
+		Name: "no-env", Command: "sh", Args: []string{"-c", "touch " + plainMarker},
+	})
+	o := newBaseOrchestrator(t, dir, m, map[string]string{"GITHUB_BASE_REF": "nope"})
+	results, err := o.RunChecks(context.Background(), nil)
+	require.NoError(t, err)
+	require.Len(t, results, 2)
+
+	require.Equal(t, check.VerdictBlocked, results[0].Verdict, results[0].Detail)
+	require.Contains(t, results[0].Detail, "fetch-depth")
+	_, statErr := os.Stat(envMarker)
+	require.True(t, os.IsNotExist(statErr), "an env check must not start without a base")
+
+	require.Equal(t, check.VerdictPass, results[1].Verdict, results[1].Detail)
+	_, statErr = os.Stat(plainMarker)
+	require.NoError(t, statErr, "a check with no env still runs")
+}
+
+// A change that adds the manifest has no base manifest to compare with. The
+// names are empty, nothing is refused, and the check runs.
+func TestRunChecks_ManifestAbsentAtTheBaseRefusesNothing(t *testing.T) {
+	skipWithoutSh(t)
+	dir := baseRepo(t, "main", "")
+	marker := filepath.Join(t.TempDir(), "ran")
+
+	o := newBaseOrchestrator(t, dir, envCheckManifest(marker), map[string]string{"GITHUB_BASE_REF": "main"})
+	results, err := o.RunChecks(context.Background(), nil)
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	require.Equal(t, check.VerdictPass, results[0].Verdict, results[0].Detail)
+	_, statErr := os.Stat(marker)
+	require.NoError(t, statErr, "the check runs when the base has no manifest")
+}
+
+// A base manifest that does not parse, in a pull request, blocks the checks that
+// declare env with the could-not-be-read reason.
+func TestRunChecks_UnparsableBaseManifestInAPullRequestBlocksEnvChecks(t *testing.T) {
+	skipWithoutSh(t)
+	dir := baseRepo(t, "main", "version: [unclosed\n")
+	marker := filepath.Join(t.TempDir(), "ran")
+
+	o := newBaseOrchestrator(t, dir, envCheckManifest(marker), map[string]string{"GITHUB_BASE_REF": "main"})
+	results, err := o.RunChecks(context.Background(), nil)
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	require.Equal(t, check.VerdictBlocked, results[0].Verdict, results[0].Detail)
+	require.Contains(t, results[0].Detail, "could not be read")
+	_, statErr := os.Stat(marker)
+	require.True(t, os.IsNotExist(statErr), "an env check must not start on an unreadable base")
+}
+
+// A base manifest that the tree lists but git cannot read is a failure, not an
+// absence. The blob object is removed from the repository, so git show fails
+// while ls-tree still lists the file. In a pull request that blocks the env
+// checks with the could-not-be-read reason, and the check does not start.
+func TestRunChecks_UnreadableBaseManifestBlobBlocksInAPullRequest(t *testing.T) {
+	skipWithoutSh(t)
+	t.Setenv("FOO_BAR_BAZ", "base-secret-value-0004")
+	dir := baseRepo(t, "main", baseWithSecret)
+
+	blob := baseGitOutput(t, dir, "rev-parse", "main:"+manifest.FileName)
+	require.NoError(t, os.Remove(filepath.Join(dir, ".git", "objects", blob[:2], blob[2:])),
+		"the base manifest must be a loose object so the test can make it unreadable")
+
+	marker := filepath.Join(t.TempDir(), "ran")
+	o := newBaseOrchestrator(t, dir, envCheckManifest(marker), map[string]string{"GITHUB_BASE_REF": "main"})
+	results, err := o.RunChecks(context.Background(), nil)
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	require.Equal(t, check.VerdictBlocked, results[0].Verdict, results[0].Detail)
+	require.Contains(t, results[0].Detail, "could not be read")
+	_, statErr := os.Stat(marker)
+	require.True(t, os.IsNotExist(statErr), "an env check must not start when the base cannot be read")
+}
+
+// The same unreadable blob is not an error outside a pull request: a local run
+// has no pull request to defend against, so the check runs with no reason.
+func TestRunChecks_UnreadableBaseManifestBlobIsNotABlockOutsideAPullRequest(t *testing.T) {
+	skipWithoutSh(t)
+	dir := baseRepo(t, "main", baseWithSecret)
+	blob := baseGitOutput(t, dir, "rev-parse", "main:"+manifest.FileName)
+	require.NoError(t, os.Remove(filepath.Join(dir, ".git", "objects", blob[:2], blob[2:])))
+
+	marker := filepath.Join(t.TempDir(), "ran")
+	o := newBaseOrchestrator(t, dir, envCheckManifest(marker), map[string]string{})
+	results, err := o.RunChecks(context.Background(), nil)
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	require.Equal(t, check.VerdictPass, results[0].Verdict, results[0].Detail)
+}
+
+// A check that declares no env never causes git to start. A fake git on PATH
+// records any call, and the check runs with no marker from git.
+func TestRunChecks_ACheckWithNoEnvNeverStartsGit(t *testing.T) {
+	skipWithoutSh(t)
+	shPath, err := exec.LookPath("sh")
+	require.NoError(t, err)
+	touchPath, err := exec.LookPath("touch")
+	require.NoError(t, err)
+
+	root := t.TempDir()
+	gitMarker := filepath.Join(t.TempDir(), "git-called")
+	fakeBin := t.TempDir()
+	// touch is named by absolute path, because PATH is narrowed to the fake git
+	// directory below.
+	fakeGit := "#!/bin/sh\n" + touchPath + " " + gitMarker + "\nexit 1\n"
+	require.NoError(t, os.WriteFile(filepath.Join(fakeBin, "git"), []byte(fakeGit), 0o700)) //nolint:gosec // a test fixture that must run
+
+	marker := filepath.Join(t.TempDir(), "ran")
+	m := &schema.Manifest{Name: "shopfront", Checks: []schema.Check{{
+		Name: "plain", Command: shPath, Args: []string{"-c", touchPath + " " + marker},
+	}}}
+	o := newBaseOrchestrator(t, root, m, map[string]string{"GITHUB_BASE_REF": "main"})
+
+	t.Setenv("PATH", fakeBin)
+	results, err := o.RunChecks(context.Background(), nil)
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	require.Equal(t, check.VerdictPass, results[0].Verdict, results[0].Detail)
+	_, statErr := os.Stat(marker)
+	require.NoError(t, statErr, "the check with no env runs")
+	_, statErr = os.Stat(gitMarker)
+	require.True(t, os.IsNotExist(statErr), "git must not be started for a check that declares no env")
+}

@@ -76,8 +76,18 @@ func (o *Orchestrator) RunChecks(ctx context.Context, only []string) ([]check.Re
 	if len(specs) == 0 {
 		return nil, nil
 	}
-	o.registerCheckSecrets()
-	return o.checkRunner().Run(ctx, specs), nil
+	// The base manifest is read only when a selected check declares env, so a
+	// check that asks for nothing never starts git.
+	var base []string
+	var baseReason string
+	if specsDeclareEnv(specs) {
+		base, baseReason = o.baseSecretNames(ctx)
+	}
+	o.registerCheckSecrets(specs, base)
+	r := o.checkRunner()
+	r.Refused = append(r.Refused, base...)
+	r.EnvBlocked = baseReason
+	return r.Run(ctx, specs), nil
 }
 
 // registerCheckSecrets gives the redactor every credential value the process
@@ -85,12 +95,23 @@ func (o *Orchestrator) RunChecks(ctx context.Context, only []string) ([]check.Re
 // it resolved on this same redactor. A run that only checks has not, and its
 // checks would otherwise print a token unscrubbed. Values shorter than the
 // redactor's floor are refused by it, which is what it is for.
-func (o *Orchestrator) registerCheckSecrets() {
+//
+// A name a selected check is allowed to receive is registered too. The check
+// may print it, and a value it is given must not reach a report unscrubbed.
+//
+// base holds the names the base branch's manifest treats as secret. They are
+// registered the same way, so a value the engine holds for a name a pull request
+// removed from its manifest still does not reach a report.
+func (o *Orchestrator) registerCheckSecrets(specs []check.Spec, base []string) {
 	names := manifest.SecretEnvNames(o.opts.Manifest)
+	names = append(names, base...)
 	for _, kv := range os.Environ() {
 		if name, _, ok := strings.Cut(kv, "="); ok && check.CredentialName(name) {
 			names = append(names, name)
 		}
+	}
+	for _, s := range specs {
+		names = append(names, s.Env...)
 	}
 	for _, name := range names {
 		if v, ok := os.LookupEnv(name); ok {
@@ -126,6 +147,7 @@ func (o *Orchestrator) checkRunner() *check.Runner {
 		Clock:     o.opts.Clock,
 		Redact:    o.opts.Redactor.Blob,
 		Service:   serviceExecer{o: o},
+		Refused:   manifest.SecretEnvNames(o.opts.Manifest),
 		NoCache:   o.noCache,
 		ReadCache: os.Getenv("AF_CHECK_CACHE") == "1",
 		CacheDir:  filepath.Join(o.opts.Root, StateDir, "check-cache"),

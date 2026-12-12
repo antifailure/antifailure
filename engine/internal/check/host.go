@@ -22,6 +22,20 @@ const killGrace = 5 * time.Second
 // so an argument containing a space, a quote or a semicolon arrives as exactly
 // one argument and nothing in it is interpreted.
 func (r *Runner) runOnHost(ctx context.Context, s Spec) outcome {
+	// The environment is judged before anything starts. A check that names a
+	// secret, or a name the engine treats as a credential, is not run at all: the
+	// manifest is untrusted on a pull request, so the allowlist alone is not the
+	// only line.
+	if r.EnvBlocked != "" && len(s.Env) > 0 {
+		return outcome{blocked: r.EnvBlocked}
+	}
+	for _, name := range s.Env {
+		if isRefusedName(name, r.Refused) || CredentialName(name) {
+			return outcome{blocked: fmt.Sprintf(
+				"the check names %s in env, which is one of the engine's own credentials, so it was not run", name)}
+		}
+	}
+
 	dir, err := resolveCwd(r.Root, s.Cwd)
 	if err != nil {
 		return outcome{blocked: err.Error()}
@@ -37,7 +51,7 @@ func (r *Runner) runOnHost(ctx context.Context, s Spec) outcome {
 	var out Output
 	cmd := exec.CommandContext(cctx, s.Command, s.Args...)
 	cmd.Dir = dir
-	cmd.Env = AllowedEnv(os.Environ(), s.Env, r.Env)
+	cmd.Env = AllowedEnv(os.Environ(), s.Env, r.Env, r.Refused)
 	// Stdin is left nil, which os/exec connects to the null device. A check that
 	// waits for input would otherwise hang until its timeout, and a prompt that
 	// nobody can answer is a hang, not a finding.

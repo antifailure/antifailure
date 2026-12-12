@@ -145,7 +145,11 @@ func isConnectionStringCredential(u string) bool {
 // allowlisted names from parent, then injected (what the runner adds itself),
 // then the names the check declares, read from parent. A declared name that
 // parent does not hold is simply absent.
-func AllowedEnv(parent, declared, injected []string) []string {
+//
+// refused is the manifest's secret names. A name in refused is neither inherited
+// through the allowlist nor passed as a declared name. A declared name for which
+// CredentialName is true is never passed either, even when parent holds it.
+func AllowedEnv(parent, declared, injected, refused []string) []string {
 	values := map[string]string{}
 	var out []string
 	for _, kv := range parent {
@@ -154,16 +158,17 @@ func AllowedEnv(parent, declared, injected []string) []string {
 			continue
 		}
 		values[name] = value
-		if allowedName(name) {
+		if allowedName(name) && !isRefusedName(name, refused) {
 			out = append(out, kv)
 		}
 	}
 	out = append(out, injected...)
 	for _, name := range declared {
-		// A declared name is refused when it is a credential, even though the
-		// parent holds it. The inherited path above already refuses credentials;
-		// this keeps a check from being handed one by name.
-		if CredentialName(name) {
+		// A declared name is refused when it is a credential, holds a secret word,
+		// or is one of the manifest's secret names, even though the parent holds
+		// it. The inherited path above already refuses credentials; this keeps a
+		// check from being handed one by name.
+		if isRefusedName(name, refused) || isSecretWord(name) || CredentialName(name) {
 			continue
 		}
 		if value, ok := values[name]; ok {
@@ -198,6 +203,18 @@ func isSecretWord(name string) bool {
 	u := strings.ToUpper(name)
 	for _, w := range secretWords {
 		if strings.Contains(u, w) {
+			return true
+		}
+	}
+	return false
+}
+
+// isRefusedName reports whether name is one of the refused names. The match is
+// exact, and ignores case only on Windows, as allowedName does.
+func isRefusedName(name string, refused []string) bool {
+	key := normalise(name)
+	for _, r := range refused {
+		if key == normalise(r) {
 			return true
 		}
 	}

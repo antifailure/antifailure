@@ -145,6 +145,15 @@ type Runner struct {
 	// check gets the engine's variables only through its allowlist and its own
 	// env list, see AllowedEnv.
 	Env []string
+	// Refused names the environment variables a check may never be given: the
+	// manifest's secret names. The environment fills it. A check that declares one
+	// of them in its env list is blocked, and the name is never inherited through
+	// the allowlist.
+	Refused []string
+	// EnvBlocked, when set, blocks every host check that declares env with this
+	// reason. It is used when the set of secret names cannot be established, so a
+	// check that asks for the environment is never run on a guess.
+	EnvBlocked string
 	// NoCache asks for every check to run again even when its inputs have not
 	// changed. It skips the read of the cache only: a check that passes is still
 	// recorded, so the run after this one can be answered from it. A check with

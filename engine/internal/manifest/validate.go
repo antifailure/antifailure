@@ -19,6 +19,8 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/antifailure/antifailure/engine/internal/check"
+	"github.com/antifailure/antifailure/engine/internal/db/pgurl"
+	"github.com/antifailure/antifailure/engine/internal/db/xata"
 	"github.com/antifailure/antifailure/engine/internal/oracle"
 	"github.com/antifailure/antifailure/engine/internal/policy"
 	"github.com/antifailure/antifailure/engine/pkg/livekey"
@@ -4051,41 +4053,99 @@ const (
 // checkEnvName is the shape of a variable name a check may name in env.
 var checkEnvName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-// SecretEnvNames returns the environment variable names the manifest declares
-// anywhere: every field whose key ends in _env holds the name of a variable the
-// engine reads, such as database.source_url_env. The walk is over the manifest's
-// JSON form, so a field added later is covered without a new case here.
+// providerDefaultKeyNames is the variable each hosted database provider reads
+// its API key from when database.api_key_env is left out. The engine reads
+// these names in newDatabaseProvider (env.go); they are secrets whether or not
+// the manifest spells them out, so SecretEnvNames must count them too.
+//
+// env.go and env/missingsecrets.go hold the same map for the other half of the
+// job. The parity test in env/missingsecrets_names_test.go holds the two
+// together.
+var providerDefaultKeyNames = map[schema.DBProvider]string{
+	schema.DBNeon:     "NEON_API_KEY",
+	schema.DBXata:     xata.DefaultAPIKeyVariable,
+	schema.DBSupabase: "SUPABASE_ACCESS_TOKEN",
+	schema.DBDBLab:    "DBLAB_VERIFICATION_TOKEN",
+	schema.DBPgURL:    pgurl.DefaultVariable,
+}
+
+// SecretEnvNames returns, de-duplicated and sorted, the environment variable
+// names the manifest treats as secrets. A check may not receive any of them.
+//
+// The names come from five places:
+//
+//   - Every field whose key ends in _env, such as database.source_url_env and
+//     auth.token_env. The walk is over the manifest's JSON form, so a field
+//     added later is covered without a new case here.
+//   - The default key variable of each hosted database provider, for a
+//     provider whose api_key_env is left out. An explicit api_key_env replaces
+//     the default and the default is then not a secret the engine reads.
+//   - The credential of every egress rule.
+//   - The variable a service is read from (from), wherever it is set.
+//   - The name of a service env entry that has no literal value, or that is
+//     a sandbox value. A literal value is in the repository and is not a
+//     secret, unless it is handed to the sandbox.
+//
+// Egress and service names are the ones change.go (manifestSecrets) exports
+// to a job. Every name that function returns must appear here too, or a check
+// could receive a secret the job did not export, or the reverse.
 func SecretEnvNames(m *schema.Manifest) []string {
 	if m == nil {
 		return nil
 	}
-	raw, err := json.Marshal(m)
-	if err != nil {
-		return nil
-	}
-	var doc any
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		return nil
-	}
-	var names []string
-	var walk func(any)
-	walk = func(n any) {
-		switch x := n.(type) {
-		case map[string]any:
-			for k, val := range x {
-				if s, ok := val.(string); ok && strings.HasSuffix(k, "_env") && s != "" {
-					names = append(names, s)
-				}
-				walk(val)
-			}
-		case []any:
-			for _, e := range x {
-				walk(e)
-			}
+	seen := map[string]bool{}
+	add := func(name string) {
+		if name != "" {
+			seen[name] = true
 		}
 	}
-	walk(doc)
-	return names
+
+	if raw, err := json.Marshal(m); err == nil {
+		var doc any
+		if err := json.Unmarshal(raw, &doc); err == nil {
+			var walk func(any)
+			walk = func(n any) {
+				switch x := n.(type) {
+				case map[string]any:
+					for k, val := range x {
+						if s, ok := val.(string); ok && strings.HasSuffix(k, "_env") {
+							add(s)
+						}
+						walk(val)
+					}
+				case []any:
+					for _, e := range x {
+						walk(e)
+					}
+				}
+			}
+			walk(doc)
+		}
+	}
+
+	if db := m.Database; db != nil && db.APIKeyEnv == "" {
+		add(providerDefaultKeyNames[db.Provider])
+	}
+	if m.Egress != nil {
+		for _, r := range m.Egress.Rules {
+			add(r.Credential)
+		}
+	}
+	for _, s := range m.Services {
+		for _, v := range s.Env {
+			if v.Value == "" || v.Sandbox {
+				add(v.Name)
+			}
+			add(v.From)
+		}
+	}
+
+	out := make([]string, 0, len(seen))
+	for name := range seen {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
 }
 
 func stringSet(names []string) map[string]bool {

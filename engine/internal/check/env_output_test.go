@@ -112,7 +112,7 @@ func TestAllowedEnv_Table(t *testing.T) {
 		"SUPABASE_ACCESS_TOKEN=s", "npm_config_cache=/c", "npm_config__authToken=x",
 		"GOPATH=/g", "AF_TOKEN=t", "FOO=bar", "MISSING_FROM_PARENT_IS_OK=1",
 	}
-	got := AllowedEnv(parent, []string{"FOO", "NOT_SET_ANYWHERE"}, []string{"AF_CHECK_HELPER=1"})
+	got := AllowedEnv(parent, []string{"FOO", "NOT_SET_ANYWHERE"}, []string{"AF_CHECK_HELPER=1"}, nil)
 	require.Equal(t, []string{
 		"PATH=/bin", "HOME=/h", "NODE_ENV=dev", "LC_ALL=C",
 		"npm_config_cache=/c", "GOPATH=/g",
@@ -121,12 +121,12 @@ func TestAllowedEnv_Table(t *testing.T) {
 }
 
 func TestAllowedEnv_PrefixMustStartTheName(t *testing.T) {
-	got := AllowedEnv([]string{"XNODE_ENV=1", "MYLC_ALL=1", "NOTCGO_X=1", "CGO_ENABLED=0"}, nil, nil)
+	got := AllowedEnv([]string{"XNODE_ENV=1", "MYLC_ALL=1", "NOTCGO_X=1", "CGO_ENABLED=0"}, nil, nil, nil)
 	require.Equal(t, []string{"CGO_ENABLED=0"}, got, "a name that only contains an allowed prefix is not allowed")
 }
 
 func TestAllowedEnv_NoCredentialIsAllowedEvenByPrefix(t *testing.T) {
-	got := AllowedEnv([]string{"NODE_AUTH_TOKEN=x", "npm_config__authtoken=y", "CARGO_HOME=/c"}, nil, nil)
+	got := AllowedEnv([]string{"NODE_AUTH_TOKEN=x", "npm_config__authtoken=y", "CARGO_HOME=/c"}, nil, nil, nil)
 	require.Equal(t, []string{"CARGO_HOME=/c"}, got, "a toolchain prefix must not carry a token through")
 }
 
