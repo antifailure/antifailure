@@ -46,14 +46,29 @@ var credentialExact = []string{
 var credentialPrefixes = []string{
 	"SUPABASE_", "AF_", "ANTIFAILURE_", "ANTHROPIC_", "OPENAI_", "GITHUB_PAT",
 	"AWS_", "AZURE_", "ARM_", "GOOGLE_", "GCP_", "GCLOUD_", "STRIPE_", "VERCEL_",
-	"NEON_", "POSTGRES",
+	"NEON_", "POSTGRES", "PGURL_", "OTEL_EXPORTER_OTLP_", "XATA_", "DBLAB_",
 }
 
 // credentialSuffixes mark a name that holds a secret whatever provider it
 // belongs to.
 var credentialSuffixes = []string{
 	"_TOKEN", "_SECRET", "_PASSWORD", "_API_KEY", "_ACCESS_KEY", "_PRIVATE_KEY",
+	"_SECRET_KEY", "_SERVICE_KEY", "_SIGNING_KEY", "_ENCRYPTION_KEY", "_MASTER_KEY",
+	"_AUTH_KEY", "_PASSPHRASE", "_CREDENTIALS", "_CREDENTIAL", "_JWT",
+	"_SERVICE_ROLE",
 }
+
+// connectionStringSuffixes are the shapes of a connection string name. A name
+// ending in one of them is refused only when it also names a database or a
+// direct connection, so API_URL and FEEDBACK_URL are not credentials.
+var connectionStringSuffixes = []string{"_URL", "_URI", "_DSN"}
+
+// connectionStringWords name a database inside a connection string name.
+var connectionStringWords = []string{"DATABASE", "POSTGRES", "REDIS", "MONGO"}
+
+// connectionStringTokens are whole underscore-separated tokens that name a
+// database or a direct connection.
+var connectionStringTokens = []string{"DB", "PG", "DIRECT", "POOLER", "SQL"}
 
 // secretWords mark a name that may hold a credential when it is one of the
 // toolchain's own names. The allowlist refuses those, so a prefix such as
@@ -81,6 +96,40 @@ func CredentialName(name string) bool {
 	for _, s := range credentialSuffixes {
 		if strings.HasSuffix(u, s) {
 			return true
+		}
+	}
+	return isConnectionStringCredential(u)
+}
+
+// hasSuffixAny reports whether name ends in one of suffixes.
+func hasSuffixAny(name string, suffixes []string) bool {
+	for _, s := range suffixes {
+		if strings.HasSuffix(name, s) {
+			return true
+		}
+	}
+	return false
+}
+
+// isConnectionStringCredential reports whether name is a connection string to a
+// database or to a direct connection, such as DATABASE_URL or DIRECT_URL. The
+// name must end in _URL, _URI or _DSN and also contain DATABASE, POSTGRES,
+// REDIS or MONGO, or one of the tokens DB, PG, DIRECT, POOLER, SQL as a whole
+// underscore-separated token. API_URL is not a credential.
+func isConnectionStringCredential(u string) bool {
+	if !hasSuffixAny(u, connectionStringSuffixes) {
+		return false
+	}
+	for _, word := range connectionStringWords {
+		if strings.Contains(u, word) {
+			return true
+		}
+	}
+	for _, token := range strings.Split(u, "_") {
+		for _, wanted := range connectionStringTokens {
+			if token == wanted {
+				return true
+			}
 		}
 	}
 	return false

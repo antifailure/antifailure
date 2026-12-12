@@ -1,0 +1,63 @@
+package check
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+// TestCredentialName_Hardened covers the credential rules added in the security
+// hardening: provider prefixes, secret suffixes and connection string names.
+func TestCredentialName_Hardened(t *testing.T) {
+	for _, name := range []string{
+		// provider and engine prefixes
+		"PGURL_ADMIN_URL", "pgurl_admin_url",
+		"OTEL_EXPORTER_OTLP_HEADERS", "OTEL_EXPORTER_OTLP_ENDPOINT",
+		"XATA_API_KEY", "DBLAB_VERIFICATION_TOKEN",
+		// secret suffixes
+		"STRIPE_SECRET_KEY", "X_SERVICE_KEY", "X_SIGNING_KEY",
+		"X_ENCRYPTION_KEY", "X_MASTER_KEY", "X_AUTH_KEY", "X_PASSPHRASE",
+		"X_CREDENTIALS", "X_CREDENTIAL", "X_JWT", "SUPABASE_SERVICE_ROLE_KEY",
+		// connection strings: suffix plus a database word or token
+		"PRODUCTION_DATABASE_URL", "SUPABASE_DB_URL", "APP_PG_URL", "DIRECT_URL",
+		"DATABASE_URL", "MYAPP_DB_DSN", "REDIS_URI", "MONGO_URL", "POSTGRES_URL",
+	} {
+		require.True(t, CredentialName(name), "%s is a credential", name)
+	}
+	for _, name := range []string{
+		// connection string shape, but no database word or token
+		"SENTRY_DSN", "API_URL", "REDIRECT_URL", "FEEDBACK_URL",
+		"SHIPMENT_URI",
+		// ordinary configuration
+		"NODE_ENV", "PATH", "GOFLAGS", "LC_ALL", "X_TOKENIZER", "TOKEN_COUNT",
+	} {
+		require.False(t, CredentialName(name), "%s is not refused", name)
+	}
+}
+
+// TestAllowedEnv_RefusesCredentials never passes a credential through, even when
+// the parent holds it, and still passes the allowlisted names such as PATH.
+func TestAllowedEnv_RefusesCredentials(t *testing.T) {
+	parent := []string{
+		"PATH=/bin",
+		"PGURL_ADMIN_URL=postgres://localhost:5432/db",
+		"OTEL_EXPORTER_OTLP_HEADERS=Bearer abc",
+		"OTEL_EXPORTER_OTLP_ENDPOINT=https://collector.example/in",
+		"STRIPE_SECRET_KEY=sk_test_abc",
+		"SUPABASE_SERVICE_ROLE_KEY=secret",
+		"PRODUCTION_DATABASE_URL=postgres://localhost:5432/prod",
+		"SUPABASE_DB_URL=postgres://localhost:5432/supabase",
+		"APP_PG_URL=postgres://localhost:5432/app",
+		"DIRECT_URL=postgres://localhost:5432/direct",
+		"DATABASE_URL=postgres://localhost:5432/db",
+		"MYAPP_DB_DSN=postgres://localhost:5432/myapp",
+		"SENTRY_DSN=https://sentry.example/1",
+		"API_URL=https://api.example",
+		"REDIRECT_URL=https://example/redirect",
+		"FEEDBACK_URL=https://example/feedback",
+		"NODE_ENV=dev",
+	}
+	got := AllowedEnv(parent, nil, nil)
+	require.Equal(t, []string{"PATH=/bin", "NODE_ENV=dev"}, got,
+		"no credential may pass through AllowedEnv")
+}

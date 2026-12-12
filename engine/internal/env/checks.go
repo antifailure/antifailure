@@ -124,7 +124,7 @@ func (o *Orchestrator) checkRunner() *check.Runner {
 	return &check.Runner{
 		Root:      o.opts.Root,
 		Clock:     o.opts.Clock,
-		Redact:    o.opts.Redactor.String,
+		Redact:    o.opts.Redactor.Blob,
 		Service:   serviceExecer{o: o},
 		NoCache:   o.noCache,
 		ReadCache: os.Getenv("AF_CHECK_CACHE") == "1",
