@@ -483,6 +483,26 @@ jobs:
         # next step is a golden whose attestation was signed.
         run: ./bin/af -C . golden refresh
 
+      - name: Buildx with a builder that can keep a build cache
+        # The default Buildx builder cannot write a cache, and only a
+        # docker-container builder can. The engine builds through this one
+        # when the cache variables on the check step are set.
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          name: af-cache
+          driver: docker-container
+
+      - name: The build cache the last run left
+        # Restored before the check, so a service whose inputs did not change
+        # comes from the cache rather than being built again. The key moves
+        # with the two inputs that change most often, and restore-keys falls
+        # back to the newest cache when they do.
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/af-build-cache
+          key: af-build-${{ runner.os }}-${{ hashFiles('web/package-lock.json', 'deploy/docker/control-plane.Dockerfile') }}
+          restore-keys: af-build-${{ runner.os }}-
+
       - name: The whole check, the way a customer runs it
         # tools/dogfood runs `af ci` and nothing else of substance. What it
         # adds is a budget per step, taken from the environment's own event
@@ -504,6 +524,13 @@ jobs:
           # with itself, and af oracle refuses that with AF-ORC-004, so the
           # oracle is left out of those runs rather than reported as refused.
           BASE_SHA: ${{ steps.merged-into.outputs.sha }}
+          # The builds read the cache the last run left and write a new one
+          # beside it. The new one replaces the old only after the check has
+          # finished, so a run that fails halfway cannot damage the cache the
+          # next run needs.
+          AF_BUILDX_BUILDER: af-cache
+          AF_BUILD_CACHE_FROM: type=local,src=${{ runner.temp }}/af-build-cache
+          AF_BUILD_CACHE_TO: type=local,dest=${{ runner.temp }}/af-build-cache-new,mode=max
         # --scenarios and --oracle-baseline because af ci runs the workflows,
         # the explorations and the load mix, and neither the manifest's ordered
         # load scenarios nor its oracle probes. The manifest declared both and
@@ -525,6 +552,18 @@ jobs:
             --scenarios \
             "${oracle[@]}" \
             --record "$GITHUB_WORKSPACE/dogfood-record.json"
+
+      - name: Keep the build cache
+        # mode=max appends to the cache on every write, so it would grow
+        # without bound if the directory were never replaced. Only a cache the
+        # check actually wrote is swapped in, and always runs so a failed check
+        # still keeps what it built.
+        if: always()
+        run: |
+          if [ -d "$RUNNER_TEMP/af-build-cache-new" ]; then
+            rm -rf "$RUNNER_TEMP/af-build-cache"
+            mv "$RUNNER_TEMP/af-build-cache-new" "$RUNNER_TEMP/af-build-cache"
+          fi
 
       # The verdict, to the check the App posts on this pull request.
       #

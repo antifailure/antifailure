@@ -97,6 +97,9 @@ type DockerBuilder struct {
 	noCache bool
 	// buildKit is whether the daemon was asked for the modern builder.
 	buildKit bool
+	// cache is the Buildx cache and builder from the environment. The zero
+	// value leaves every build as it was before caches existed.
+	cache cacheConfig
 }
 
 // DockerOptions configure the builder.
@@ -124,7 +127,12 @@ func NewDockerBuilder(opts DockerOptions) (*DockerBuilder, error) {
 	if opts.Getenv == nil {
 		opts.Getenv = os.Getenv
 	}
-	b := &DockerBuilder{cli: cli, clock: opts.Clock, redactor: opts.Redactor, noCache: opts.NoCache}
+	cache, err := cacheConfigFromEnv(opts.Getenv)
+	if err != nil {
+		_ = cli.Close()
+		return nil, err
+	}
+	b := &DockerBuilder{cli: cli, clock: opts.Clock, redactor: opts.Redactor, noCache: opts.NoCache, cache: cache}
 	// The 2 second bound in wantsBuildKit limits how long an interrupt during
 	// construction waits for the daemon to answer.
 	b.buildKit = wantsBuildKit(context.Background(), cli, opts.Getenv)
@@ -270,29 +278,45 @@ func (b *DockerBuilder) Build(ctx context.Context, req Request) (Result, error) 
 		Labels:      dockerutil.Managed(dockerutil.KindService, req.EnvID, started),
 	}
 
+	// Only the Buildx CLI can read or write a cache, so a build that names one
+	// goes there before the daemon API. If Buildx cannot be used the build
+	// still runs on the daemon, without the cache, and the operator is told.
+	directTried := false
+	if usesBuildxDirectly(b.cache) {
+		directTried = true
+		dockerPath, available := b.buildxAvailable(ctx)
+		if available {
+			if done, buildxErr := b.buildWithBuildx(ctx, req, opts, extra, ref, &res, started, dockerPath); done {
+				return res, buildxErr
+			}
+		}
+		if ctx.Err() != nil {
+			return res, b.startFailure(ctx.Err(), req)
+		}
+		if req.Progress != nil {
+			req.Progress(cacheNotUsedNotice)
+		}
+	}
+
 	log, buildErr, err := b.attempt(ctx, req, opts, extra, b.buildKit)
 	if err == nil && b.buildKit && needsSession(buildErr) {
 		// A plain Linux daemon requires a BuildKit session. The Docker CLI
 		// knows how to open one, and can read the same bounded tar context this
 		// builder already sent. If Buildx is unavailable or its setup fails,
-		// the slower legacy builder remains the safety net.
-		if dockerPath, available := b.buildxAvailable(ctx); available {
+		// the slower legacy builder remains the safety net. A build that already
+		// tried Buildx above is not sent to it again.
+		var dockerPath string
+		available := false
+		if !directTried {
+			dockerPath, available = b.buildxAvailable(ctx)
+		}
+		if available {
 			if req.Progress != nil {
 				req.Progress("BuildKit needs a session; building with Docker Buildx")
 			}
-			log, buildErr, err = b.attemptBuildx(ctx, dockerPath, req, opts, extra, ref)
-			if err == nil {
-				res.Log = log
-				res.Duration = b.clock.Since(started)
-				if buildErr != nil {
-					return res, buildFailure(buildErr, req, res.Duration.Round(time.Second).String())
-				}
-				if _, inspectErr := b.cli.ImageInspect(ctx, ref); inspectErr == nil {
-					return res, nil
-				}
+			if done, buildxErr := b.buildWithBuildx(ctx, req, opts, extra, ref, &res, started, dockerPath); done {
+				return res, buildxErr
 			}
-			// A CLI infrastructure failure or a missing loaded image must not
-			// break a build the daemon's legacy builder could still complete.
 		}
 		if ctx.Err() != nil {
 			return res, b.startFailure(ctx.Err(), req)
@@ -312,6 +336,31 @@ func (b *DockerBuilder) Build(ctx context.Context, req Request) (Result, error) 
 		return res, buildFailure(buildErr, req, res.Duration.Round(time.Second).String())
 	}
 	return res, nil
+}
+
+// buildWithBuildx runs the build through the Buildx CLI. It reports done when
+// the build has a final answer for the caller: a built image, or a Dockerfile
+// error. A CLI or load problem reports not done, so the daemon may still try.
+func (b *DockerBuilder) buildWithBuildx(
+	ctx context.Context, req Request, opts client.ImageBuildOptions,
+	extra map[string]string, ref string, res *Result, started time.Time, dockerPath string,
+) (bool, error) {
+	log, buildErr, err := b.attemptBuildx(ctx, dockerPath, req, opts, extra, ref)
+	if err != nil {
+		// A CLI infrastructure failure must not break a build the daemon's
+		// legacy builder could still complete.
+		return false, nil
+	}
+	res.Log = log
+	res.Duration = b.clock.Since(started)
+	if buildErr != nil {
+		return true, buildFailure(buildErr, req, res.Duration.Round(time.Second).String())
+	}
+	if _, inspectErr := b.cli.ImageInspect(ctx, ref); inspectErr == nil {
+		return true, nil
+	}
+	// A successful exit with no loaded image is not a result either.
+	return false, nil
 }
 
 // startFailure reports an error returned before Docker opened the response

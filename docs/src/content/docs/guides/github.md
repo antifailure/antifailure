@@ -502,6 +502,91 @@ repository, its state, and a link to the pull request when there is one, so an
 installation that is waiting on a merge or a permission is visible rather than
 silently absent.
 
+## Reusing image layers between runs
+
+Every run builds each service image from its Dockerfile. A run that changes one
+line still rebuilds everything below that line, unless the earlier layers come
+from a cache. Three environment variables tell `af up` and `af ci` to read and
+write one. When none of them is set, nothing changes.
+
+| Variable | What it does |
+| --- | --- |
+| `AF_BUILDX_BUILDER` | The name of a Buildx builder that uses the `docker-container` driver. A cache needs it. |
+| `AF_BUILD_CACHE_FROM` | Cache entries to read from. Separate several entries with a semicolon. |
+| `AF_BUILD_CACHE_TO` | Cache entries to write to. Separate several entries with a semicolon. |
+
+Each entry is a Buildx cache spec, such as `type=local,src=/path/to/cache` or
+`type=registry,ref=ghcr.io/your-org/cache`. Every entry needs a `type=`. An
+empty entry between two semicolons is refused, and so is a cache with no
+builder. Both fail at once with [AF-BLD-014](/docs/reference/errors), before
+any build starts.
+
+**The builder must be a `docker-container` builder.** The default builder cannot
+write a cache. Create one on the machine that runs the build:
+
+```sh
+docker buildx create --name af-cache --driver docker-container
+```
+
+A spec with no `scope` or `ref` is shared by every service in the run. That is
+what you want. BuildKit keys each layer by its content, so two services that
+share a base image reuse the same layers, and nothing gets mixed up.
+
+One caution: services build several at a time, and every build writes to the
+same cache location, so the entry the last build to finish writes is the one
+kept. The cache pays off most for a manifest with one service, or with services
+that share most of their layers.
+
+On GitHub Actions, keep the cache directory between runs with `actions/cache`,
+and read it and write a fresh copy on each run. Write to a new directory, then
+swap it in only when the run produced one. `mode=max` adds to the cache on every
+write, so without the swap it grows without bound.
+
+```yaml
+- uses: docker/setup-buildx-action@v4
+  with:
+    name: af-cache
+    driver: docker-container
+- uses: actions/cache@v5
+  with:
+    path: ${{ runner.temp }}/af-build-cache
+    key: af-build-${{ runner.os }}-${{ hashFiles('Dockerfile') }}
+    restore-keys: af-build-${{ runner.os }}-
+- name: Build with the cache
+  env:
+    AF_BUILDX_BUILDER: af-cache
+    AF_BUILD_CACHE_FROM: type=local,src=${{ runner.temp }}/af-build-cache
+    AF_BUILD_CACHE_TO: type=local,dest=${{ runner.temp }}/af-build-cache-new,mode=max
+  run: af up
+- name: Keep the build cache
+  if: always()
+  run: |
+    if [ -d "$RUNNER_TEMP/af-build-cache-new" ]; then
+      rm -rf "$RUNNER_TEMP/af-build-cache"
+      mv "$RUNNER_TEMP/af-build-cache-new" "$RUNNER_TEMP/af-build-cache"
+    fi
+```
+
+A registry works the same way, and needs no `actions/cache` step. Log in to the
+registry first, then point both variables at it:
+
+```yaml
+- name: Build with a registry cache
+  env:
+    AF_BUILDX_BUILDER: af-cache
+    AF_BUILD_CACHE_FROM: type=registry,ref=ghcr.io/your-org/af-cache
+    AF_BUILD_CACHE_TO: type=registry,ref=ghcr.io/your-org/af-cache,mode=max
+  run: af up
+```
+
+A cache that cannot be used never fails a build. If Buildx cannot start, or the
+registry refuses the cache, the build runs again without it and the output says
+`the build cache could not be used, building without it`. A real Dockerfile
+error still fails the build, and it is never retried.
+
+A first run with an empty cache builds everything, exactly as it did before the
+variables existed. The only extra work is writing the cache at the end.
+
 ## Starting a run from the console
 
 The console's **Create environment**, **Run agents**, **Run load**, **Run

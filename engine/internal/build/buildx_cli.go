@@ -78,24 +78,32 @@ func dockerBuildEnv() []string {
 // attemptBuildx sends the exact context tar and managed labels used by the
 // daemon API. --load is essential: a successful build left only in a Buildx
 // cache is not an image the environment can start or teardown can find.
+//
+// A cache is an optimisation, so a build that failed only because the cache
+// could not be read or written is run once more without it. A Dockerfile
+// failure is returned as it is and never repeated.
 func (b *DockerBuilder) attemptBuildx(
 	ctx context.Context, dockerPath string, req Request, opts client.ImageBuildOptions,
 	extra map[string]string, ref string,
 ) (log []string, buildErr error, err error) {
-	args := []string{"--host", b.cli.DaemonHost(), "build", "--load", "--progress=plain", "--tag", ref, "--file", opts.Dockerfile}
-	if opts.Target != "" {
-		args = append(args, "--target", opts.Target)
+	log, buildErr, err = b.runBuildx(ctx, dockerPath, req, opts, extra, ref, b.cache)
+	if ctx.Err() != nil || !usesCache(b.cache) || (err == nil && buildErr == nil) || !cacheFailure(log) {
+		return log, buildErr, err
 	}
-	if opts.NoCache {
-		args = append(args, "--no-cache")
+	if req.Progress != nil {
+		req.Progress(cacheNotUsedNotice)
 	}
-	for _, key := range sortedKeys(opts.Labels) {
-		args = append(args, "--label", key+"="+opts.Labels[key])
-	}
-	for _, key := range sortedKeys(req.Args) {
-		args = append(args, "--build-arg", key+"="+req.Args[key])
-	}
-	args = append(args, "-")
+	// The builder is kept: only the cache is dropped, so the retry still runs
+	// on the builder the operator chose.
+	return b.runBuildx(ctx, dockerPath, req, opts, extra, ref, cacheConfig{builder: b.cache.builder})
+}
+
+// runBuildx runs one Buildx build with the given cache settings.
+func (b *DockerBuilder) runBuildx(
+	ctx context.Context, dockerPath string, req Request, opts client.ImageBuildOptions,
+	extra map[string]string, ref string, cache cacheConfig,
+) (log []string, buildErr error, err error) {
+	args := buildxArgs(b.cli.DaemonHost(), req, opts, ref, cache)
 	cmd := exec.CommandContext(ctx, dockerPath, args...)
 	cmd.Env = dockerBuildEnv()
 	cmd.Stdin = req.Context.tarWith(extra)
@@ -122,6 +130,40 @@ func (b *DockerBuilder) attemptBuildx(
 		return output.lines, nil, err
 	}
 	return output.lines, nil, nil
+}
+
+// buildxArgs is the argv for one Buildx build. Without a builder or a cache it
+// is the argv the CLI has always been given, byte for byte. A named builder
+// selects `buildx build --builder`, and each cache spec becomes its own flag.
+// The cache flags sit before the trailing "-", which tells the CLI to read the
+// context from stdin, because a flag after it would be read as a path.
+func buildxArgs(host string, req Request, opts client.ImageBuildOptions, ref string, cache cacheConfig) []string {
+	args := []string{"--host", host}
+	if cache.builder != "" {
+		args = append(args, "buildx", "build", "--builder", cache.builder)
+	} else {
+		args = append(args, "build")
+	}
+	args = append(args, "--load", "--progress=plain", "--tag", ref, "--file", opts.Dockerfile)
+	if opts.Target != "" {
+		args = append(args, "--target", opts.Target)
+	}
+	if opts.NoCache {
+		args = append(args, "--no-cache")
+	}
+	for _, key := range sortedKeys(opts.Labels) {
+		args = append(args, "--label", key+"="+opts.Labels[key])
+	}
+	for _, key := range sortedKeys(req.Args) {
+		args = append(args, "--build-arg", key+"="+req.Args[key])
+	}
+	for _, spec := range cache.from {
+		args = append(args, "--cache-from", spec)
+	}
+	for _, spec := range cache.to {
+		args = append(args, "--cache-to", spec)
+	}
+	return append(args, "-")
 }
 
 // CLI/builder setup failures and exits before any build step get a second try

@@ -667,6 +667,13 @@ errors:
     docs: guides/build
     retryable: false
     exit_code: 3
+  - code: AF-BLD-014
+    area: BLD
+    message: "The build cache setting {variable} is not usable: {detail}."
+    next_step: "Give each cache entry a type, such as type=local,src=DIR or type=registry,ref=IMAGE, separate entries with one semicolon, and set AF_BUILDX_BUILDER to a docker-container builder. Unset the cache variables to build without a cache."
+    docs: guides/github
+    retryable: false
+    exit_code: 3
   - code: AF-RUN-001
     area: RUN
     message: "The command '{command}' is not available in this version."

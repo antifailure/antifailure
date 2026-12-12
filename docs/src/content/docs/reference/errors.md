@@ -358,6 +358,18 @@ The migrate command for service {service} runs {binary}, which {image} does not 
 | Retryable | No. Retrying the same operation unchanged will fail the same way. |
 | More | [guides/build](/docs/guides/build) |
 
+### AF-BLD-014
+
+The build cache setting {variable} is not usable: {detail}.
+
+**What to do.** Give each cache entry a type, such as type=local,src=DIR or type=registry,ref=IMAGE, separate entries with one semicolon, and set AF_BUILDX_BUILDER to a docker-container builder. Unset the cache variables to build without a cache.
+
+| | |
+| --- | --- |
+| Exit code | `3` |
+| Retryable | No. Retrying the same operation unchanged will fail the same way. |
+| More | [guides/github](/docs/guides/github) |
+
 ## Fault injection and crash recovery
 
 ### AF-CHS-001

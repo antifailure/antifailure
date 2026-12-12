@@ -300,6 +300,17 @@
       "planned": false
     },
     {
+      "code": "AF-BLD-014",
+      "area": "BLD",
+      "areaName": "Build",
+      "message": "The build cache setting {variable} is not usable: {detail}.",
+      "resolution": "Give each cache entry a type, such as type=local,src=DIR or type=registry,ref=IMAGE, separate entries with one semicolon, and set AF_BUILDX_BUILDER to a docker-container builder. Unset the cache variables to build without a cache.",
+      "docs": "https://antifailure.dev/docs/guides/github",
+      "retryable": false,
+      "exitCode": 3,
+      "planned": false
+    },
+    {
       "code": "AF-CHS-001",
       "area": "CHS",
       "areaName": "Fault injection and crash recovery",

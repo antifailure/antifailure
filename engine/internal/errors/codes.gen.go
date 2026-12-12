@@ -72,6 +72,8 @@ const (
 	// The migrate command for service {service} runs {binary}, which
 	// {image} does not contain.
 	AFBLD013 Code = "AF-BLD-013"
+	// The build cache setting {variable} is not usable: {detail}.
+	AFBLD014 Code = "AF-BLD-014"
 
 	// Fault injection and crash recovery
 	// A fault names the target {target}, which this environment does not
@@ -858,6 +860,15 @@ var catalog = map[Code]Entry{
 		Message:   "The migrate command for service {service} runs {binary}, which {image} does not contain.",
 		NextStep:  "Add a Dockerfile for {service} that installs {binary}, or point build.image at an image that has it, or remove migrate and let the golden carry the schema; af golden refresh brings in newer migrations.",
 		Docs:      "guides/build",
+		Retryable: false,
+		ExitCode:  ExitConfiguration,
+	},
+	AFBLD014: {
+		Code:      AFBLD014,
+		Area:      "BLD",
+		Message:   "The build cache setting {variable} is not usable: {detail}.",
+		NextStep:  "Give each cache entry a type, such as type=local,src=DIR or type=registry,ref=IMAGE, separate entries with one semicolon, and set AF_BUILDX_BUILDER to a docker-container builder. Unset the cache variables to build without a cache.",
+		Docs:      "guides/github",
 		Retryable: false,
 		ExitCode:  ExitConfiguration,
 	},
