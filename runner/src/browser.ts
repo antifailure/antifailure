@@ -248,9 +248,91 @@ export const DEFAULT_VIEWPORT = { width: 1280, height: 800 } as const;
  *  typed here, so it stays one a real phone sends. */
 const PHONE_USER_AGENT = devices['iPhone 13']!.userAgent;
 
+/** How a browser process is started. The default is Playwright's own launch,
+ *  read at call time so a test that swaps `chromium.launch` still sees the swap;
+ *  a test that needs to count launches passes its own. */
+export type BrowserLauncher = (options: { headless: boolean; timeout?: number }) => Promise<Browser>;
+
+/** BrowserHost is one Chromium process shared by every session a run opens.
+ *
+ * A launch per attempt is most of what a suite pays before its first click: a
+ * run of N workflows with two attempts each started up to 2N browser processes.
+ * The host starts one, on first use, and hands the same browser to each session,
+ * which takes its own context on it. The context is the isolation boundary, not
+ * the process: cookies, storage, the HTTP cache and permissions are per context,
+ * so two sessions on one browser see nothing of each other. That is what the
+ * tests for this class prove, because the process is shared and the state is not.
+ *
+ * A browser that dies (a crash, or a close from outside) is not handed out
+ * again: the next get starts a fresh one, so one crash costs the sessions open
+ * on it and nothing after.
+ */
+export class BrowserHost {
+  /** headless is the mode the one browser runs in. Fixed for the host because a
+   *  session cannot share a process whose mode differs from its own. */
+  readonly headless: boolean;
+  /** launchWithinMs bounds the one launch the host makes, when it is set. The
+   *  host is shared by every workflow of a run, so the limit belongs to the run
+   *  and not to whichever workflow happened to start the browser: see run. */
+  readonly #launchWithinMs: number | undefined;
+  readonly #launch: BrowserLauncher;
+  #browser: Browser | undefined;
+  /** The launch in flight, shared by every get that arrives while it runs, so
+   *  sessions that start together launch once. */
+  #launching: Promise<Browser> | undefined;
+  #closed = false;
+
+  constructor(options: { headless?: boolean; launch?: BrowserLauncher; launchWithinMs?: number } = {}) {
+    this.headless = options.headless ?? true;
+    this.#launchWithinMs = options.launchWithinMs;
+    this.#launch = options.launch ?? ((o) => chromium.launch(o));
+  }
+
+  /** get returns the shared browser, starting it on first use. */
+  async get(): Promise<Browser> {
+    if (this.#closed) throw new Error('the browser host is closed');
+    if (this.#launching) return this.#launching;
+    if (this.#browser?.isConnected()) return this.#browser;
+    const launching = this.#launch({
+      headless: this.headless,
+      // The same floor as Session.open: a timeout of 0 means no limit at all.
+      ...(this.#launchWithinMs === undefined
+        ? {}
+        : { timeout: Math.max(1, Math.ceil(this.#launchWithinMs)) }),
+    }).then((browser) => {
+      this.#browser = browser;
+      return browser;
+    });
+    this.#launching = launching;
+    try {
+      return await launching;
+    } finally {
+      // Cleared whether the launch worked or not, so a failed launch is retried
+      // by the next get rather than cached as a failure forever.
+      if (this.#launching === launching) this.#launching = undefined;
+    }
+  }
+
+  /** close stops the shared browser and anything still open on it. Idempotent,
+   *  and never throws: it runs in the run's finally, after the fact, where a
+   *  throw would hide the verdict. A launch still in flight is waited for, so
+   *  the browser it produces is closed too rather than left running. */
+  async close(): Promise<void> {
+    this.#closed = true;
+    const launching = this.#launching;
+    if (launching) await launching.catch(() => undefined);
+    const browser = this.#browser;
+    this.#browser = undefined;
+    if (browser) await browser.close().catch(() => undefined);
+  }
+}
+
 /** Session is one browser, one context, one page, and its evidence. */
 export class Session {
+  /** The browser this session runs in. When the session owns it (no host), close
+   *  closes it. When a host owns it, close leaves it running for the others. */
   readonly #browser: Browser;
+  readonly #ownsBrowser: boolean;
   readonly #context: BrowserContext;
   readonly #page: PWPage;
   readonly #console: string[] = [];
@@ -287,10 +369,11 @@ export class Session {
   #pump: FramePump | undefined;
 
   private constructor(
-    browser: Browser, context: BrowserContext, page: PWPage, artifacts: string,
+    browser: Browser, ownsBrowser: boolean, context: BrowserContext, page: PWPage, artifacts: string,
     viewport: { readonly width: number; readonly height: number },
   ) {
     this.#browser = browser;
+    this.#ownsBrowser = ownsBrowser;
     this.#context = context;
     this.#page = page;
     this.#artifacts = artifacts;
@@ -335,17 +418,38 @@ export class Session {
      *  Once open has returned, the session belongs to whoever closes it and
      *  stop is no longer watched. */
     readonly stop?: AbortSignal;
+    /** host, when given, is the browser this session runs in, shared with the
+     *  other sessions of that host. The session takes its own context on it, so
+     *  nothing a session stores or caches reaches another, and close ends only
+     *  the context: the browser stays up for the next session. Absent, the
+     *  session launches a browser of its own and closes it, as it always has.
+     *  The host decides the mode, so a headless setting that disagrees with it
+     *  is refused rather than quietly ignored. */
+    readonly host?: BrowserHost;
   }): Promise<Session> {
-    const browser = await chromium.launch({
-      headless: options.headless ?? true,
-      // Playwright reads a timeout of 0 as no limit at all, so a budget already
-      // spent is a one millisecond limit rather than the opposite of one.
-      ...(options.launchWithinMs === undefined
-        ? {}
-        : { timeout: Math.max(1, Math.ceil(options.launchWithinMs)) }),
-    });
+    const host = options.host;
+    if (host && options.headless !== undefined && options.headless !== host.headless) {
+      throw new Error('a session cannot be headless differently from the browser host it shares');
+    }
+    const browser = host
+      // The launch is the host's, shared by every workflow waiting on it, so one
+      // workflow's spent budget must not be the limit it is started under: a 50
+      // ms budget would fail the launch for all of them. The budget still ends
+      // this workflow, by the race in run() and by stop, and the host closes
+      // whatever the late launch produced.
+      ? await host.get()
+      : await chromium.launch({
+        headless: options.headless ?? true,
+        // Playwright reads a timeout of 0 as no limit at all, so a budget already
+        // spent is a one millisecond limit rather than the opposite of one.
+        ...(options.launchWithinMs === undefined
+          ? {}
+          : { timeout: Math.max(1, Math.ceil(options.launchWithinMs)) }),
+      });
     if (options.stop?.aborted) {
-      await browser.close().catch(() => undefined);
+      // A shared browser is the host's to close. Nothing of this open exists yet
+      // to clean up, so only an owned browser is closed here.
+      if (!host) await browser.close().catch(() => undefined);
       throw new Error('the browser was stopped while it was still starting');
     }
     // A stop closes the browser AND ends the open, without waiting for
@@ -366,9 +470,38 @@ export class Session {
     // that ended has also left nothing running: the close is bounded by
     // Playwright itself, which kills the browser if it will not close in time,
     // and it is the call that hung that was not.
+    const refuseStopped = () => new Error('the browser was stopped while it was still starting');
+    // With a host, the context this open is making, once it has been asked for.
+    // A stop closes this context and nothing else, because the browser is shared.
+    let contextOf: Promise<BrowserContext | undefined> | undefined;
+    let contextReady = false;
+    let stopFired = false;
+    // Closes this open's context once it exists, and never waits for one that
+    // does not: a call Playwright has not answered may never answer while the
+    // shared browser stays up, and the open must not wait on it.
+    const closeOwnContext = (): Promise<void> => (contextOf
+      ? contextOf.then((c) => c?.close()).then(() => undefined, () => undefined)
+      : Promise.resolve());
     const stopped = () => {
-      void browser.close().catch(() => undefined)
-        .finally(() => refuse(new Error('the browser was stopped while it was still starting')));
+      stopFired = true;
+      if (!host) {
+        void browser.close().catch(() => undefined)
+          .finally(() => refuse(refuseStopped()));
+        return;
+      }
+      // A stop that lands before the context has been asked for has nothing to
+      // close yet. The post-make check below closes it once it exists.
+      if (!contextOf) return;
+      if (contextReady) {
+        // A context that exists is closed before the open is refused, so an
+        // open that rejected has left nothing running.
+        void closeOwnContext().finally(() => refuse(refuseStopped()));
+        return;
+      }
+      // A context still being made is closed as soon as it arrives. The open is
+      // refused now, because the call may be one that never answers.
+      void closeOwnContext();
+      refuse(refuseStopped());
     };
     const step = <T>(work: Promise<T>): Promise<T> => {
       if (!options.stop) return work;
@@ -378,7 +511,7 @@ export class Session {
     };
     options.stop?.addEventListener('abort', stopped, { once: true });
     const viewport = options.viewport ?? DEFAULT_VIEWPORT;
-    const context = await step(browser.newContext({
+    const contextMaking = browser.newContext({
       recordVideo: { dir: options.artifacts },
       viewport,
       ...(options.mobile
@@ -387,11 +520,30 @@ export class Session {
       // A preview environment serves its own certificate for any host the
       // policy inspects, and the browser is inside that environment.
       ignoreHTTPSErrors: true,
-    }));
-    await step(context.tracing.start({ screenshots: true, snapshots: true, sources: false }));
+    });
+    if (host) {
+      contextOf = contextMaking.then((c) => { contextReady = true; return c; }, () => undefined);
+      // A stop can land synchronously inside the call above, before contextOf
+      // existed, so it is replayed here now that there is a context to close.
+      if (stopFired) stopped();
+    }
+    let context: BrowserContext;
+    let page: PWPage;
+    try {
+      context = await step(contextMaking);
+      await step(context.tracing.start({ screenshots: true, snapshots: true, sources: false }));
 
-    const page = await step(context.newPage());
-    const session = new Session(browser, context, page, options.artifacts, viewport);
+      page = await step(context.newPage());
+    } catch (err) {
+      // An owned browser goes down with the open, and takes its context with
+      // it. A shared one does not, so the context this open made is closed here.
+      if (host) {
+        if (contextReady) await closeOwnContext();
+        else void closeOwnContext();
+      }
+      throw err;
+    }
+    const session = new Session(browser, !host, context, page, options.artifacts, viewport);
 
     page.on('request', (r) => {
       session.#inFlight++;
@@ -853,7 +1005,10 @@ export class Session {
       const path = await video.path().catch(() => undefined);
       if (path) evidence.video = path;
     }
-    await this.#browser.close();
+    // A shared browser outlives its sessions: closing it here would end every
+    // other session running on it, so only a browser this session launched is
+    // closed.
+    if (this.#ownsBrowser) await this.#browser.close();
 
     this.#closed = {
       ...evidence,

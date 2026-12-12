@@ -7,7 +7,7 @@
 // problem from reading as an application failure.
 
 import { availableParallelism } from 'node:os';
-import { Session } from './browser.ts';
+import { BrowserHost, Session } from './browser.ts';
 import { signIn, credentialsOf, type Persona, type Page } from './login.ts';
 import type { InboxSource } from './inbox.ts';
 import {
@@ -172,20 +172,55 @@ export async function run(job: Job): Promise<WorkflowResult[]> {
       sink.agent(agentFor(job, workflow, assignment), 'pending');
     }
   }
+  // One browser for the whole run, shared by every session it opens. Each
+  // attempt still gets its own context, so no state carries between attempts or
+  // workflows, but the run starts one Chromium instead of one per attempt. A fake
+  // opener brings its own browser, so none is started for it.
+  const launchWithinMs = launchLimitFor(job.workflows);
+  const host = job.open
+    ? undefined
+    : new BrowserHost({
+      headless: job.headless ?? true,
+      ...(launchWithinMs === undefined ? {} : { launchWithinMs }),
+    });
   const tasks: Task<WorkflowResult>[] = [];
   for (const workflow of job.workflows) {
     for (const assignment of agentsFor(job.diversity, workflow.name)) {
       tasks.push({
         independent: workflow.independent === true,
         locks: locksFor(workflow, job.personas),
-        run: () => runOne(job, workflow, assignment),
+        run: () => runOne(job, workflow, assignment, host),
       });
     }
   }
-  return schedule(
-    tasks,
-    concurrencyFor(job.concurrency, process.env, availableParallelism()),
-  );
+  try {
+    return await schedule(
+      tasks,
+      concurrencyFor(job.concurrency, process.env, availableParallelism()),
+    );
+  } finally {
+    // After every workflow, and on a thrown error too, so the browser never
+    // outlives the run that started it.
+    await host?.close();
+  }
+}
+
+/** launchLimitFor is the limit the run's one shared browser starts under.
+ *
+ *  The launch is shared by every workflow of the run, so no single workflow's
+ *  budget can be its limit: a 50 ms budget would fail the launch for a 60 s
+ *  workflow waiting on it too. The limit is the longest budget plus the grace,
+ *  so the launch is bounded by the run's own time budgets and still outlasts
+ *  the budget of every workflow the run is waiting for. If any workflow has no
+ *  budget, nothing bounds the launch but Playwright's own limit, so none is set. */
+export function launchLimitFor(workflows: readonly Workflow[]): number | undefined {
+  if (workflows.length === 0) return undefined;
+  let longest = 0;
+  for (const workflow of workflows) {
+    if (workflow.maxMs === undefined) return undefined;
+    longest = Math.max(longest, workflow.maxMs);
+  }
+  return longest + LAUNCH_GRACE_MS;
 }
 
 /** locksFor names what a workflow holds while it runs: the name and the address
@@ -209,7 +244,7 @@ function artifactName(workflow: Workflow, assignment: Assignment | undefined, at
 }
 
 async function runOne(
-  job: Job, workflow: Workflow, assignment?: Assignment,
+  job: Job, workflow: Workflow, assignment: Assignment | undefined, host: BrowserHost | undefined,
 ): Promise<WorkflowResult> {
   const started = Date.now();
   const sink = job.live ?? nullSink();
@@ -262,6 +297,7 @@ async function runOne(
             : { launchWithinMs: deadline - Date.now() + LAUNCH_GRACE_MS, stop: stopOpening.signal }),
           ...(job.headless === undefined ? {} : { headless: job.headless }),
           live: { sink, agent: desc.id },
+          ...(host ? { host } : {}),
         });
         session = await opening;
         sink.agent(desc, 'live');
