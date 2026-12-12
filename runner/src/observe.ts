@@ -96,17 +96,32 @@ function decodeSegment(text: string): string {
   }
 }
 
-/** tolerantDecode percent-decodes each run of valid escapes on its own, so one
- *  invalid escape elsewhere in the text cannot stop the rest from being decoded.
- *  A run that cannot be decoded is left as it is. */
+/** tolerantDecode percent-decodes every run of escapes at the byte level, so an
+ *  invalid byte becomes U+FFFD and the valid escapes around it still decode. One
+ *  bad escape or one bad byte cannot stop the rest of the text from being read. */
 function tolerantDecode(text: string): string {
+  const decoder = new TextDecoder('utf-8', { ignoreBOM: true });
   return text.replace(/(?:%[0-9a-fA-F]{2})+/g, (run) => {
-    try {
-      return decodeURIComponent(run);
-    } catch {
-      return run;
-    }
+    const bytes = Uint8Array.from((run.match(/%[0-9a-fA-F]{2}/g) ?? []).map((h) => parseInt(h.slice(1), 16)));
+    return decoder.decode(bytes);
   });
+}
+
+/** secretHaystacks are the readings of text a secret is looked for in, lower
+ *  cased: as written, decoded once, twice and three times (a value escaped more
+ *  than once), and each of those with a plus read as a space, which is how a
+ *  form encodes a space in a query. */
+function secretHaystacks(text: string): string[] {
+  const out = new Set<string>();
+  let current = text;
+  for (let depth = 0; depth < 4; depth += 1) {
+    out.add(current.toLowerCase());
+    out.add(current.replace(/\+/g, ' ').toLowerCase());
+    const next = tolerantDecode(current);
+    if (next === current) break;
+    current = next;
+  }
+  return [...out];
 }
 
 /** strictEncode is encodeURIComponent with the characters it leaves alone,
@@ -131,7 +146,7 @@ function stripTrailing(secret: string): string {
  *  path still matches. Each secret is also tried with its trailing punctuation
  *  removed, if at least MIN_SECRET characters remain. */
 function containsSecret(text: string, secrets: readonly string[]): boolean {
-  const haystacks = [text.toLowerCase(), tolerantDecode(text).toLowerCase()];
+  const haystacks = secretHaystacks(text);
   for (const secret of secrets) {
     for (const candidate of [secret, stripTrailing(secret)]) {
       if (candidate.length < MIN_SECRET) continue;
@@ -200,21 +215,12 @@ export function reduceURL(raw: string, secrets: readonly string[]): string {
     return '';
   }
 
-  // A secret that spans pieces is broken up by the reduction below, so it is
-  // looked for in the address as it came in. A secret held whole by one path
-  // segment, one parameter name, one value or the fragment keeps the usual
-  // treatment (:token, or dropped); a match no single piece holds spans pieces,
-  // and the whole address is replaced.
-  const pieces = [
-    ...u.pathname.split('/'),
-    ...[...u.searchParams.keys()],
-    ...[...u.searchParams.values()],
-    u.hash,
-  ];
-  if (containsSecret(`${u.pathname}${u.search}${u.hash}`, secrets)
-    && !pieces.some((piece) => containsSecret(piece, secrets))) {
-    return SECRET_MARK;
-  }
+  // A secret that spans pieces is broken up by the reduction below. So, for
+  // each secret on its own, the pieces that hold it whole are set aside (they
+  // get the usual treatment below: :token, or dropped) and what remains of the
+  // address as it came in is checked again. A match left over spans pieces, or
+  // sits in a piece and also across pieces, and the whole address is replaced.
+  if (secrets.some((secret) => spansPieces(u, secret))) return SECRET_MARK;
 
   const path = u.pathname
     .split('/')
@@ -239,6 +245,23 @@ export function reduceURL(raw: string, secrets: readonly string[]): string {
   // Fail closed: the reduced address is checked once more.
   const reduced = `${path}${query}`;
   return containsSecret(reduced, secrets) ? SECRET_MARK : reduced;
+}
+
+/** spansPieces is whether one secret is in the address as it came in somewhere
+ *  other than inside a single path segment, parameter name, parameter value or
+ *  the fragment. */
+function spansPieces(u: URL, secret: string): boolean {
+  const own = [secret];
+  if (!containsSecret(`${u.pathname}${u.search}${u.hash}`, own)) return false;
+  const blank = (piece: string): string => (containsSecret(piece, own) ? '\u0000' : piece);
+  const path = u.pathname.split('/').map(blank).join('/');
+  const query = u.search === ''
+    ? ''
+    : `?${u.search.slice(1).split('&').map((pair) => {
+      const at = pair.indexOf('=');
+      return at < 0 ? blank(pair) : `${blank(pair.slice(0, at))}=${blank(pair.slice(at + 1))}`;
+    }).join('&')}`;
+  return containsSecret(`${path}${query}${blank(u.hash)}`, own);
 }
 
 /** identityValues are the string values an identity holds, which are the
