@@ -2,8 +2,16 @@
 #
 # THE SHAPE
 #
-#   merge to main  ->  gate  ->  build  ->  staging          (automatic)
-#   push a v* tag  ->  gate  ->  build  ->  staging  ->  [approval]  ->  production
+#   CI passes on main  ->  plan  ->  build  ->  production  ->  health gate
+#
+# Every commit on main that CI passed is deployed to production, in order. There
+# is no staging hop and no tag, and no human approval is written in this file.
+# The plan job refuses anything CI did not pass on that exact commit, and
+# anything that is not on main. The build job makes one image and records its
+# digest. The production job applies the configuration, creates the new
+# revision at zero traffic, shifts traffic to it, and checks that the public
+# origin answers on that commit. If that check fails, the previous revision gets
+# the traffic back. The rollback lives in deploy/cd/deploy.sh (its step 6).
 #
 # Each deploy is two steps in a fixed order: the CONFIGURATION, then the IMAGE.
 # deploy/cd/apply-config.sh plans the environment's tfvars targeted at the
@@ -17,20 +25,14 @@
 # still needs a person: the runbook's hand apply is how the rest of the stack
 # moves.
 #
-# Staging is not gated by a human because a gate a person clicks through fifty
-# times a day is a gate nobody reads. Production is, and the approval lives in
-# the `production` GitHub environment where the reviewer list is auditable
-# rather than in an `if:` somebody can edit in the same pull request that
-# deploys.
-#
 # WHY IT WAITS FOR CI RATHER THAN CHECKING ANYTHING ITSELF. CI already runs on
 # this push and is the promise the repository makes about itself. Re-running the
 # checks here would double the work and could disagree with the first run, and
-# then nobody knows which verdict was real. So the gate job waits for CI's
+# then nobody knows which verdict was real. So the plan job waits for CI's
 # conclusion on this exact commit and refuses anything but success.
 #
 # The cost is real and was chosen deliberately: while main is red for a reason
-# that has nothing to do with the control plane, staging does not move. Staging
+# that has nothing to do with the control plane, nothing deploys. Production
 # keeps serving the last green build, which is a working system, and the fix is
 # to fix main.
 #
@@ -54,37 +56,37 @@
 #
 # WHY OIDC. There is no Azure credential in this repository. The job exchanges a
 # GitHub-signed token for an Azure one, scoped by the federated credential to
-# `repo:antifailure/antifailure:environment:staging` (and :production), so a
-# workflow running from a fork, a branch, or without the environment cannot get
-# one at all. Nothing here has a lifetime longer than the job.
+# `repo:antifailure/antifailure:environment:production`, so a workflow running
+# from a fork, a branch, or without the environment cannot get one at all.
+# Nothing here has a lifetime longer than the job. The `production` environment
+# is the subject the credential trusts, so the job keeps `environment: production`
+# whatever rules are set on that environment in the repository settings.
 name: cd
 
 on:
-  push:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
     branches: [main]
-    tags: ['v*']
   workflow_dispatch:
     inputs:
-      environment:
-        description: 'Where to deploy'
-        required: true
-        default: staging
-        type: choice
-        options: [staging, production]
+      sha:
+        description: 'Full or short commit sha to deploy. Empty means the head of main.'
+        required: false
+        default: ''
+        type: string
 
-# One deploy at a time, and never cancel one in flight.
+# One run at a time for everything on main, and never cancel one in flight.
 #
 # cancel-in-progress would be wrong here in a way it is not wrong for CI: a
 # cancelled deploy is a half-applied one. It can be cancelled after the
 # migration and before the traffic shift, which leaves the schema ahead of the
 # running code with nothing left to finish the job.
 #
-# THE GROUP IS KEYED ON THE REF, AND A REF IS NOT A DEPLOYMENT TARGET. Two runs
-# on different refs are in different groups and both deploy to the same app. On
-# 2026-09-02 the v1.0.0 tag and the merge that produced the tagged commit were
-# in flight together and both deployed staging. The per-environment guard that
-# actually serializes a deploy is on the staging and production jobs below;
-# this group keeps a single ref's runs in order.
+# Every run in this workflow is on main now, so this group is the whole queue.
+# GitHub keeps one pending run per group, so a newer commit replaces a queued
+# older one and never waits behind it. The production job has its own group on
+# top of this one, which is the guard that names the app it deploys to.
 concurrency:
   group: cd-${{ github.ref }}
   cancel-in-progress: false
@@ -98,15 +100,6 @@ env:
   # every pull request and every tag, because self-hosting/control-plane.md
   # tells operators to run it and the two are one matrix so they cannot drift.
   IMAGE: ghcr.io/${{ github.repository_owner }}/control-plane-enterprise
-  RESOURCE_GROUP: af-cp-centralus
-  APP: afcp-app
-  BOOTSTRAP_JOB: afcp-bootstrap
-  MAINTENANCE_JOB: afcp-maintenance
-  # The re-sealing job, which deploy.sh moves to the tested image with the
-  # maintenance job. Created by one guarded hand apply, so a deploy before that
-  # apply finds none and says so rather than failing.
-  RESEAL_JOB: afcp-reseal
-  STAGING_URL: https://app.dev.antifailure.dev
   # Production, in its own resource group with its own everything. The names
   # come from `name = "afcpprod"` in production.tfvars, and the group is
   # separate on purpose: a blast radius that includes customers' control plane
@@ -115,6 +108,9 @@ env:
   PRODUCTION_APP: afcpprod-app
   PRODUCTION_BOOTSTRAP_JOB: afcpprod-bootstrap
   PRODUCTION_MAINTENANCE_JOB: afcpprod-maintenance
+  # The re-sealing job, which deploy.sh moves to the tested image with the
+  # maintenance job. Created by one guarded hand apply, so a deploy before that
+  # apply finds none and says so rather than failing.
   PRODUCTION_RESEAL_JOB: afcpprod-reseal
   PRODUCTION_URL: https://app.antifailure.dev
   # The same pin as infra.yml, and it has to stay the same: a plan job and an
@@ -125,106 +121,187 @@ env:
 
 jobs:
   # ---------------------------------------------------------------------------
-  # Nothing deploys that would not have merged.
+  # Decides what this run deploys, and refuses anything that should not go.
+  # It builds nothing and deploys nothing.
   # ---------------------------------------------------------------------------
-  gate:
-    name: gate
+  plan:
+    name: plan
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    if: github.repository == 'antifailure/antifailure'
+    # A workflow_run is a CI conclusion for a push to main from this repository,
+    # not from a fork. A manual run is allowed for any sha on main.
+    if: >-
+      github.repository == 'antifailure/antifailure'
+      && (github.event_name == 'workflow_dispatch'
+      || (github.event.workflow_run.conclusion == 'success'
+      && github.event.workflow_run.event == 'push'
+      && github.event.workflow_run.head_repository.full_name == github.repository))
     permissions:
       contents: read
+      # Reading CI runs for the commit, which cigate asks about.
       actions: read
+    outputs:
+      sha: ${{ steps.resolve.outputs.sha }}
+      id: ${{ steps.buildid.outputs.id }}
+      gated: ${{ steps.gate.outputs.gated }}
     steps:
-      # WAIT FOR CI, DO NOT RE-RUN IT.
-      #
-      # The first version of this job ran `just gate` directly and failed with
-      # exit 127 on half of it: `just gate` is a workstation command whose
-      # recipes assume vale, lychee, cspell and an npm install in three
-      # workspaces are already present. ci.yml does not use it for exactly that
-      # reason -- it runs the underlying commands with per-job setup. Copying
-      # the command without its prerequisites produced a gate that failed for
-      # reasons unrelated to the commit, which is the least useful kind of red.
-      #
-      # Waiting is also the better design. CI already runs on this push. Running
-      # it a second time here would double the work and, worse, could disagree
-      # with the first run and leave nobody sure which verdict was real.
-      #
-      # The promise Vir chose holds either way: a red main does not reach
-      # staging. It now holds by deferring to the check that already exists.
-      - name: CI must be green on this commit
+      # Runs before checkout, because checkout needs the full sha. A short sha
+      # typed into the input is expanded here, and anything that does not name a
+      # commit stops the run. The commit CI ran on is the one this deploys, not
+      # whatever main points at by the time the run starts.
+      - name: Resolve the commit
+        id: resolve
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          SHA: ${{ github.sha }}
+          GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          REQUESTED: ${{ github.event.workflow_run.head_sha || inputs.sha || 'main' }}
+        run: |
+          set -euo pipefail
+          sha=$(gh api "repos/$REPO/commits/$REQUESTED" --jq .sha)
+          if ! grep -Eq '^[0-9a-f]{40}$' <<< "$sha"; then
+            echo "::error::GitHub did not return a full commit sha for '$REQUESTED'."
+            exit 1
+          fi
+          echo "deploying $sha"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.resolve.outputs.sha }}
+          fetch-depth: 1
+
+      - name: The commit is on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ steps.resolve.outputs.sha }}
+        run: |
+          set -euo pipefail
+          # The compare asks where the commit sits relative to main. Behind
+          # means it is an ancestor of main, identical means it is main's
+          # head. Anything else is a commit main does not contain.
+          status=$(gh api "repos/$REPO/compare/main...$SHA" --jq .status)
+          case "$status" in
+            behind|identical) echo "$SHA is $status against main, so it is on main." ;;
+            *)
+              echo "::error::$SHA is '$status' against main. Only commits on main deploy."
+              exit 1
+              ;;
+          esac
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: tools/go.mod
+          cache-dependency-path: tools/go.sum
+
+      # THE PRODUCTION ENVIRONMENT'S APPROVAL RULE.
+      #
+      # While the required reviewers rule is on the production environment, every
+      # automatic run would wait for a person and email the reviewers once per
+      # commit. Until the owner removes that rule, an automatic run deploys
+      # nothing, and this step FAILS the run with a named error, so the red is
+      # visible rather than a quiet skip. build and production are then skipped
+      # by their conditions. A manual run (workflow_dispatch) is never stopped
+      # here, because a person started it and the approval is the point of it.
+      #
+      # FAILS OPEN. If the token cannot read the environment's protection rules,
+      # this step assumes there is no gate, says so in a warning, and goes on.
+      # The deploy then waits on the approval itself, as it did before this
+      # check existed, and the notice above is not written.
+      - name: Is production gated by an approval
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
         run: |
           set -uo pipefail
-          # 115 attempts at 20s is about 38 minutes, sized against this job's
-          # own timeout-minutes: 45 rather than picked. The previous 60 was 20
-          # minutes, less than half that timeout, and CI on this repository does
-          # not finish in 20 minutes when the queue is busy: the engine job alone
-          # runs about 14 minutes and control plane is similar, and they queue
-          # behind every other branch in flight.
-          #
-          # The failure that earned this: c5ae4385 merged, the marketing site
-          # deployed, and this gate gave up at 05:28 while CI was still running
-          # engine and control plane with every other job already green. CI then
-          # concluded success. Nothing was wrong with the commit and nothing
-          # reached staging, and the only way it moves after that is somebody
-          # noticing a red check and re-running the workflow by hand.
-          #
-          # Timing out and being red are different states and only one of them
-          # is a verdict about the commit. This keeps refusing a CI that
-          # concluded anything but success, which is the deliberate part, and
-          # stops calling a slow queue a failed one.
-          echo "waiting for CI on $SHA"
-          for attempt in $(seq 1 115); do
-            runs=$(gh api "repos/$REPO/actions/runs?head_sha=$SHA&per_page=50" \
-              --jq '[.workflow_runs[] | select(.name=="CI")] | .[0] | "\(.status) \(.conclusion // "-") \(.html_url)"' 2>/dev/null || true)
-            if [ -z "$runs" ] || [ "$runs" = "null" ]; then
-              echo "attempt $attempt: no CI run for this commit yet"
-              sleep 20
-              continue
-            fi
-            status=$(cut -d' ' -f1 <<<"$runs")
-            conclusion=$(cut -d' ' -f2 <<<"$runs")
-            url=$(cut -d' ' -f3 <<<"$runs")
-            echo "attempt $attempt: CI is $status ($conclusion) $url"
-            if [ "$status" = "completed" ]; then
-              if [ "$conclusion" = "success" ]; then
-                echo "CI is green on $SHA: $url" >> "$GITHUB_STEP_SUMMARY"
-                exit 0
-              fi
-              # Deliberately fatal. Staging keeps serving the last green build,
-              # which is a working system, and the fix is to fix main.
-              echo "::error title=CI is not green::CI concluded '$conclusion' on $SHA. Nothing is deployed. $url"
-              exit 1
-            fi
-            sleep 20
-          done
-          echo "::error title=CI did not finish::No CI conclusion for $SHA within the budget. Nothing is deployed."
-          exit 1
+          if [ "$EVENT" != "workflow_run" ]; then
+            echo "manual run: the approval rule does not stop it"
+            echo "gated=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! gated=$(gh api "repos/$REPO/environments/production" \
+              --jq '[.protection_rules[]?.type] | index("required_reviewers") != null' 2>/dev/null); then
+            gated=unreadable
+          fi
+          if [ "$gated" != "true" ] && [ "$gated" != "false" ]; then
+            echo "::warning::Could not read the protection rules of the production environment. Assuming it is not gated, so the approval rule (if any) will hold the deploy."
+            echo "gated=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "gated=$gated" >> "$GITHUB_OUTPUT"
+          if [ "$gated" = "true" ]; then
+            # The run is red on purpose: a named failure is the honest state
+            # while continuous deploy is switched off. build and production are
+            # skipped because this job failed, and no image is built.
+            {
+              echo "### production"
+              echo
+              echo "Continuous deploy is switched off. The production environment still has a required reviewers rule, so nothing was built or deployed for this commit."
+              echo
+              echo "Remove the rule at https://github.com/antifailure/antifailure/settings/environments. A manual run of this workflow still deploys after approval. Once the rule is gone, deploys begin on the next green commit."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error title=Production deploys wait for an approval::Continuous deploy is switched off until the required reviewers rule on the production environment is removed at https://github.com/antifailure/antifailure/settings/environments. A manual run of this workflow (workflow_dispatch) still deploys after approval. Once the owner removes the rule, deploys begin on the next green commit with no workflow edit."
+            exit 1
+          fi
+
+      - name: CI is green on the commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ steps.resolve.outputs.sha }}
+        # cigate refuses cancelled and skipped runs as well as red ones, for the
+        # reasons its tests record. It waits for a verdict within its own budget,
+        # which is why this job's timeout is 45 minutes.
+        run: |
+          GOTOOLCHAIN=local go run ./tools/cigate -repo "$REPO" -sha "$SHA"
+
+      - name: The build id
+        id: buildid
+        env:
+          SHA: ${{ steps.resolve.outputs.sha }}
+        run: |
+          set -euo pipefail
+          out=$(GOTOOLCHAIN=local go run ./tools/buildid -repo . -commit "$SHA")
+          id=$(sed -n 's/^id=//p' <<< "$out")
+          if ! grep -Eq '^[0-9]{8}-[0-9]{6}-[0-9a-f]{7}$' <<< "$id"; then
+            echo "::error::buildid returned '$id', which is not a build id."
+            exit 1
+          fi
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+          echo "build $id for $SHA"
 
   # ---------------------------------------------------------------------------
   # One image, referenced everywhere afterwards by DIGEST.
   #
-  # A tag can be moved between the build and the deploy, and between staging and
-  # production. A digest cannot, so the thing production promotes is provably the
-  # thing staging tested.
+  # A tag can be moved between the build and the deploy. A digest cannot, so the
+  # thing production promotes is provably the thing the build produced.
   # ---------------------------------------------------------------------------
   build:
     name: build
     runs-on: ubuntu-latest
-    needs: gate
+    needs: plan
+    # Skipped, not failed, while an automatic run is gated by the approval rule.
+    # success() stays in the condition: an `if` without a status function would
+    # otherwise run this job even when plan failed.
+    if: ${{ success() && (needs.plan.outputs.gated != 'true' || github.event_name == 'workflow_dispatch') }}
     timeout-minutes: 20
     permissions:
       contents: read
       packages: write
+    # The commit and the build id come from the plan job. GITHUB_SHA is not the
+    # commit here: a workflow_run runs on main's head, which may be newer.
+    env:
+      SHA: ${{ needs.plan.outputs.sha }}
+      BUILD_ID: ${{ needs.plan.outputs.id }}
     outputs:
       digest: ${{ steps.push.outputs.digest }}
       ref: ${{ steps.push.outputs.ref }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
 
       - name: Log in to ghcr.io
         run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
@@ -233,19 +310,19 @@ jobs:
         id: push
         run: |
           set -euo pipefail
-          tag="cd-${GITHUB_SHA::12}"
+          tag="cd-${SHA::12}"
           docker build \
             -f deploy/docker/control-plane-enterprise.Dockerfile \
             -t "${IMAGE}:${tag}" \
-            --build-arg AF_VERSION="${GITHUB_REF_NAME}" \
-            --build-arg AF_COMMIT="${GITHUB_SHA}" \
+            --build-arg AF_VERSION="${BUILD_ID}" \
+            --build-arg AF_COMMIT="${SHA}" \
             --build-arg AF_BUILD_DATE="$(git show -s --format=%cI HEAD)" \
             .
           docker push "${IMAGE}:${tag}"
           digest="$(docker inspect --format '{{index .RepoDigests 0}}' "${IMAGE}:${tag}")"
           echo "digest=${digest}" >> "$GITHUB_OUTPUT"
           echo "ref=${digest}" >> "$GITHUB_OUTPUT"
-          echo "built ${digest}" >> "$GITHUB_STEP_SUMMARY"
+          echo "built ${BUILD_ID} as ${digest}" >> "$GITHUB_STEP_SUMMARY"
 
       # The image has to be able to do what the deployment depends on before it
       # is allowed near a running system. Same two checks as
@@ -254,7 +331,7 @@ jobs:
       - name: The entrypoints exist and refuse cleanly
         run: |
           set -euo pipefail
-          img="${IMAGE}:cd-${GITHUB_SHA::12}"
+          img="${IMAGE}:cd-${SHA::12}"
           test "$(docker run --rm --entrypoint sh "$img" -c 'ls bootstrap.mjs maintenance.mjs | wc -l')" = "2"
           out="$(docker run --rm "$img" node bootstrap.mjs 2>&1)" && { echo "FAIL: bootstrap exited 0 with no credential"; exit 1; }
           case "$out" in
@@ -276,7 +353,7 @@ jobs:
       - name: The image is the enterprise edition
         run: |
           set -euo pipefail
-          img="${IMAGE}:cd-${GITHUB_SHA::12}"
+          img="${IMAGE}:cd-${SHA::12}"
           cmd="$(docker inspect --format '{{json .Config.Cmd}}' "$img")"
           if [ "$cmd" != '["node","/app/ee/web/server/src/main.ts"]' ]; then
             echo "FAIL: this image starts ${cmd}, which is not the enterprise entry point."
@@ -306,187 +383,46 @@ jobs:
           echo "the re-sealing launcher lists: $(printf '%s' "$tables" | tr '\n' ' ')"
 
   # ---------------------------------------------------------------------------
-  # Staging. Automatic, on every merge to main.
-  # ---------------------------------------------------------------------------
-  staging:
-    name: staging
-    runs-on: ubuntu-latest
-    needs: build
-    timeout-minutes: 30
-    if: github.event_name != 'workflow_dispatch' || inputs.environment == 'staging'
-    # ONE DEPLOY AT A TIME TO THIS APP, WHATEVER REF ASKED FOR IT.
-    #
-    # The workflow group above cannot do this: it is keyed on github.ref, so a
-    # tag run and a branch run are in different groups and deploy together. That
-    # happened. Both created a revision on afcp-app within a minute, and the
-    # first one to finish reaped the other one's live revision out from under it.
-    #
-    # Deliberately not keyed on anything: this is the name of the environment,
-    # and the point is that every run that deploys staging queues on it.
-    #
-    # cancel-in-progress: false, for the reason the workflow group gives. A
-    # cancelled deploy is a half-applied one, and this job migrates before it
-    # moves traffic. The cost of queueing rather than cancelling is that a third
-    # run arriving while one is queued replaces the queued one, so a commit can
-    # be skipped over. That is the right trade for staging: the run that does
-    # deploy carries the skipped commit as an ancestor, and gate has already
-    # refused anything CI did not pass.
-    concurrency:
-      group: cd-deploy-staging
-      cancel-in-progress: false
-    environment:
-      name: staging
-      url: https://app.dev.antifailure.dev
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
-        with:
-          client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-
-      # The boundary, enforced rather than trusted. azguard refuses any command
-      # whose resource group is not one this project owns, and it fails closed.
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version-file: tools/go.mod
-          cache-dependency-path: tools/go.sum
-
-      - name: The target group is ours
-        run: GOTOOLCHAIN=local go run ./tools/azguard check --tags "${RESOURCE_GROUP}"
-
-      # THE CONFIGURATION, BEFORE THE IMAGE. See the header. This plans
-      # staging.tfvars targeted at the container app, applies it only if the
-      # plan is an env or secret reference change and nothing else, and leaves
-      # the new revision at zero traffic for deploy.sh to supersede. The
-      # credential is the same OIDC login as the deploy; the state account's
-      # names arrive from the two repository secrets infra.yml's plan job
-      # already reads, and ci_principal_id is pinned for the reason infra.yml
-      # gives: a plan run with different inputs is a plan about a different
-      # desired state.
-      - name: Install Terraform
-        run: |
-          set -euo pipefail
-          url="https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
-          curl -fsSL -o /tmp/tf.zip "$url"
-          echo "${TERRAFORM_SHA256}  /tmp/tf.zip" | sha256sum -c -
-          sudo unzip -o -q /tmp/tf.zip -d /usr/local/bin
-
-      - name: Apply configuration
-        env:
-          ARM_USE_OIDC: "true"
-          ARM_USE_AZUREAD: "true"
-          ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-          ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-          ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-          TF_VAR_subscription_id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-          TF_VAR_ci_principal_id: ${{ vars.AZURE_CI_PRINCIPAL_ID }}
-          AF_TFSTATE_RG: ${{ secrets.AZURE_TFSTATE_RG }}
-          AF_TFSTATE_ACCOUNT: ${{ secrets.AZURE_TFSTATE_ACCOUNT }}
-        run: deploy/cd/apply-config.sh staging
-
-      # THE EDITION IS CONFIGURED, BEFORE THE IMAGE MOVES.
-      #
-      # deploy.sh creates its revision with `az containerapp update --image`,
-      # which inherits the template the apply above just wrote. The enterprise
-      # entry point exits before it listens without AF_EE_SSO_KEY, whatever the
-      # licence says, so an environment whose tfvars have not been switched over
-      # or whose vault has not been given the two secrets is refused here, with
-      # the app untouched, instead of five minutes later as a candidate revision
-      # that never reaches Running and a message about the platform.
-      - name: The enterprise edition is configured
-        run: deploy/cd/edition-check.sh configured "${RESOURCE_GROUP}" "${APP}"
-
-      # The digest goes through the environment rather than being interpolated
-      # into the script text. It comes from `docker inspect` and is therefore
-      # trustworthy today, but a template expansion inside `run:` is a shell
-      # injection the moment the value's provenance changes, and the provenance
-      # of a value is not visible at the place it is used.
-      - name: Deploy
-        env:
-          IMAGE_DIGEST: ${{ needs.build.outputs.digest }}
-        run: |
-          deploy/cd/deploy.sh \
-            "${RESOURCE_GROUP}" "${APP}" "${BOOTSTRAP_JOB}" "${MAINTENANCE_JOB}" \
-            "${IMAGE_DIGEST}" "${GITHUB_SHA}" "${STAGING_URL}"
-
-      # READY IS NOT THE SAME CLAIM AS LICENSED AND MOUNTED, and the deploy is
-      # not finished until the second one is made. health-gate.sh has already
-      # proved the origin is ready on this commit; the community image would
-      # satisfy that and answer 404 on everything the enterprise plan sells.
-      # This asks for one route of each feature. It never rolls back: the
-      # application is healthy, and what is wrong is the edition or the licence.
-      - name: The deployed edition serves what the plan sells
-        run: deploy/cd/edition-check.sh serving "${STAGING_URL}"
-
-      - name: What is serving
-        if: always()
-        run: |
-          {
-            echo "### staging"
-            echo
-            echo '```'
-            curl -sS -m 10 "${STAGING_URL}/readyz" || echo "no answer from ${STAGING_URL}/readyz"
-            echo
-            echo '```'
-            az containerapp ingress traffic show -n "${APP}" -g "${RESOURCE_GROUP}" -o table || true
-          } >> "$GITHUB_STEP_SUMMARY"
-
-  # ---------------------------------------------------------------------------
-  # Production. Only on a version tag, and only after somebody approves it.
+  # Production. Every commit on main that CI passed, in order, with no approval
+  # written here. The health gate is the check that matters: it runs after the
+  # traffic shift, and a failed gate puts the previous revision back.
   #
-  # The approval is a deployment protection rule on the `production` environment,
-  # so this job does not start until a reviewer clicks it. It deploys the same
-  # DIGEST staging tested, which is the entire reason build outputs a digest.
+  # WHY THE JOB ASKS WHETHER A NEWER COMMIT IS ALREADY LIVE.
   #
-  # WHY THE CONDITION NAMES EVERY DEPENDENCY'S RESULT INSTEAD OF SAYING WHEN.
+  # CI for commit A can finish after CI for the newer commit B. Then the run for
+  # A starts after B is live, and deploying A would move production backwards
+  # to an older build that CI also passed. The first step after login asks
+  # production what it serves and where that sits against this commit. A commit
+  # behind the live one deploys nothing, and every step after that step is
+  # skipped.
   #
-  # It used to say only when: a version tag, or a manual run asking for
-  # production. That read correctly and gave this job two ways in, and one of
-  # them could never be taken. A job with `needs` and no status function in its
-  # `if` gets an implicit success(), and GitHub skips a job whose needed job was
-  # skipped, not only one whose needed job failed. `staging` skips itself on a
-  # manual run asking for production, which is right, so `production` was
-  # skipped with it. Nobody had noticed because no manual run has ever been
-  # started: the only escape hatch for shipping production without cutting a tag
-  # has never worked, and would have been reached for on a day somebody needed
-  # it and could not wait.
-  #
-  # So the guard is spelled out. `build` still has to have succeeded. `staging`
-  # has to have succeeded OR to have been deliberately skipped, which is the one
-  # case above and not a case where staging failed. The tag path is unchanged:
-  # staging runs on a tag push, so `success` is the only result that lets
-  # production through.
+  # The group below is the other half of the ordering. Only the newest pending
+  # run in the group is kept, so a queued older commit is replaced by a newer
+  # one, and a deploy in flight is never cancelled.
   # ---------------------------------------------------------------------------
   production:
     name: production
     runs-on: ubuntu-latest
-    needs: [build, staging]
+    needs: [plan, build]
+    # The same condition as build, with success() for the same reason.
+    if: ${{ success() && (needs.plan.outputs.gated != 'true' || github.event_name == 'workflow_dispatch') }}
     timeout-minutes: 30
-    if: >-
-      !cancelled()
-      && needs.build.result == 'success'
-      && (needs.staging.result == 'success' || needs.staging.result == 'skipped')
-      && (startsWith(github.ref, 'refs/tags/v')
-      || (github.event_name == 'workflow_dispatch' && inputs.environment == 'production'))
-    # The same guard as staging, on its own environment. Production deploys are
-    # rare enough that this has never collided, which is not a reason to leave
-    # the one place it would matter most without it.
     concurrency:
       group: cd-deploy-production
       cancel-in-progress: false
     environment:
       name: production
       url: https://app.antifailure.dev
+    # The commit this run deploys, from the plan job. GITHUB_SHA is not it here.
+    env:
+      SHA: ${{ needs.plan.outputs.sha }}
     permissions:
       contents: read
       id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
 
       - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
@@ -494,52 +430,107 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
-      # REFUSES UNTIL PRODUCTION EXISTS, BY ASKING RATHER THAN BY ASSERTING.
+      # A NEWER COMMIT IS NOT ALREADY LIVE.
       #
-      # This step used to be an unconditional `exit 1` saying production
-      # infrastructure did not exist. That was true and it was also a thing
-      # somebody would have to remember to delete, under pressure, on the day of
-      # the first release. Asking Azure instead means the refusal stops the
-      # moment the apply has happened and no workflow edit is needed to make it
-      # stop.
+      # readyz reports the commit the production origin serves, which is the
+      # AF_COMMIT the image was built with (the "commit" field that
+      # deploy/cd/health-gate.sh reads). Compared against this commit with the
+      # compare API, the answer decides the run:
       #
-      # infra/terraform/stacks/control-plane/production.tfvars is the apply.
-      # docs/src/content/docs/self-hosting/production.md is the order it and the
-      # things Terraform cannot do have to happen in.
+      #   ahead      this commit is newer than the live one: deploy it
+      #   identical  this commit is already live: a redeploy, which is harmless
+      #   behind    a newer commit is live: deploy nothing, skip what follows
+      #   diverged   the two are not on one line of main: refuse
+      #
+      # If readyz does not answer or names no commit, the run goes on. The health
+      # gate in deploy.sh is the real check, and a deploy is never blocked by a
+      # status page that is down.
+      - name: A newer commit is not already live
+        id: fresh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -uo pipefail
+          # Not curl -f: a 503 from a not-yet-ready origin still names its commit,
+          # and a commit named in the body is what this step needs.
+          body="$(curl -sS -m 10 "${PRODUCTION_URL}/readyz" 2>/dev/null || true)"
+          live="$(printf '%s' "$body" | sed -n 's/.*"commit"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')"
+          if ! grep -Eq '^[0-9a-f]{7,40}$' <<< "$live"; then
+            echo "production names no commit (readyz did not answer or reports none). Going on; the health gate decides."
+            exit 0
+          fi
+          status="$(gh api "repos/$REPO/compare/${live}...${SHA}" --jq .status)" || {
+            echo "::error::Could not compare the live commit $live with $SHA."
+            exit 1
+          }
+          case "$status" in
+            ahead)
+              echo "$SHA is ahead of the live commit $live. Deploying it."
+              ;;
+            identical)
+              echo "$SHA is already live. Deploying it again, which is a redeploy."
+              ;;
+            behind)
+              echo "$live is live and is newer than $SHA. Nothing is deployed."
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              {
+                echo "### production"
+                echo
+                echo "Skipped. $live is live and is newer than $SHA, so this run would have moved production backwards."
+              } >> "$GITHUB_STEP_SUMMARY"
+              ;;
+            diverged)
+              echo "::error::The live commit $live and $SHA have diverged on main. Refusing to deploy over it."
+              exit 1
+              ;;
+            *)
+              echo "::error::Unexpected compare status '$status' for $live...$SHA."
+              exit 1
+              ;;
+          esac
+
+      # Everything below is skipped when a newer commit is already live. The
+      # summary at the end keeps running, so a skipped run still says what it
+      # saw, and it reads only the origin.
       - name: Production infrastructure exists
+        if: steps.fresh.outputs.skip != 'true'
         run: |
           if ! az containerapp show \
                 -n "${PRODUCTION_APP}" -g "${PRODUCTION_RESOURCE_GROUP}" \
                 --query id -o tsv >/dev/null 2>&1; then
-            echo "::error title=No production environment::${PRODUCTION_APP} does not exist in ${PRODUCTION_RESOURCE_GROUP}. The deploy path is wired end to end, approval, OIDC and the digest staging tested, and the infrastructure has not been applied. See docs/src/content/docs/self-hosting/production.md."
+            echo "::error title=No production environment::${PRODUCTION_APP} does not exist in ${PRODUCTION_RESOURCE_GROUP}. The deploy path is wired end to end, OIDC and the digest, and the infrastructure has not been applied. See docs/src/content/docs/self-hosting/production.md."
             exit 1
           fi
 
-      # The boundary, enforced rather than trusted, exactly as staging does it.
-      # azguard refuses any command whose resource group is not one this project
-      # owns, offline, and it fails closed.
+      # The boundary, enforced rather than trusted. azguard refuses any command
+      # whose resource group is not one this project owns, offline, and it fails
+      # closed.
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        if: steps.fresh.outputs.skip != 'true'
         with:
           go-version-file: tools/go.mod
           cache-dependency-path: tools/go.sum
 
       - name: The target group is ours
+        if: steps.fresh.outputs.skip != 'true'
         run: GOTOOLCHAIN=local go run ./tools/azguard check --tags "${PRODUCTION_RESOURCE_GROUP}"
 
-      # THE CONFIGURATION, AFTER THE APPROVAL AND BEFORE THE IMAGE. This is the
-      # step that was a person at a terminal on 2026-09-05, three times. It
-      # plans production.tfvars targeted at the container app, against the
-      # production state blob, with the alert receivers read back out of that
-      # state so the action group is a no-op, and applies only an env or secret
-      # reference change. The revision it makes sits at zero traffic until
-      # deploy.sh, two steps down, creates the one that takes traffic from the
-      # same template. It never shifts traffic and it never touches the image.
+      # THE CONFIGURATION, BEFORE THE IMAGE. This is the step that was a person
+      # at a terminal on 2026-09-05, three times. It plans production.tfvars
+      # targeted at the container app, against the production state blob, with
+      # the alert receivers read back out of that state so the action group is a
+      # no-op, and applies only an env or secret reference change. The revision
+      # it makes sits at zero traffic until deploy.sh, two steps down, creates the
+      # one that takes traffic from the same template. It never shifts traffic and
+      # it never touches the image.
       #
-      # The identity refreshes the app's dependencies to plan, and those
-      # include the vault secrets the app references, so it holds Key Vault
-      # Secrets User on afcpprod-kv-centralus; ci.tf declares that grant beside
-      # the Contributor one.
+      # The identity refreshes the app's dependencies to plan, and those include
+      # the vault secrets the app references, so it holds Key Vault Secrets User
+      # on afcpprod-kv-centralus; ci.tf declares that grant beside the Contributor
+      # one.
       - name: Install Terraform
+        if: steps.fresh.outputs.skip != 'true'
         run: |
           set -euo pipefail
           url="https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
@@ -548,6 +539,7 @@ jobs:
           sudo unzip -o -q /tmp/tf.zip -d /usr/local/bin
 
       - name: Apply configuration
+        if: steps.fresh.outputs.skip != 'true'
         env:
           ARM_USE_OIDC: "true"
           ARM_USE_AZUREAD: "true"
@@ -560,17 +552,22 @@ jobs:
           AF_TFSTATE_ACCOUNT: ${{ secrets.AZURE_TFSTATE_ACCOUNT }}
         run: deploy/cd/apply-config.sh production
 
-      # The same refusal as staging, and production is where it earns its place:
-      # the sealing key, the licence and the three tfvars lines are a one-time
-      # hand step per environment, and a release that reached this job with them
-      # missing would otherwise spend its approval on a revision that cannot
-      # start. Production keeps serving whatever it was serving.
+      # THE EDITION IS CONFIGURED, BEFORE THE IMAGE MOVES. The enterprise entry
+      # point exits before it listens without its single sign-on key, whatever
+      # the licence says. A production whose tfvars have not been switched over,
+      # or whose vault has not been given the secrets, is refused here, with the
+      # app untouched, instead of as a candidate revision that never reaches
+      # Running. Production keeps serving whatever it was serving.
       - name: The enterprise edition is configured
+        if: steps.fresh.outputs.skip != 'true'
         run: deploy/cd/edition-check.sh configured "${PRODUCTION_RESOURCE_GROUP}" "${PRODUCTION_APP}"
 
-      # The same digest staging tested, which is the entire reason build outputs
-      # one. A tag can be moved between the two deploys and a digest cannot.
+      # The digest goes through the environment rather than being interpolated
+      # into the script text. It comes from `docker inspect` and is therefore
+      # trustworthy today, but a template expansion inside `run:` is a shell
+      # injection the moment the value's provenance changes.
       - name: Deploy
+        if: steps.fresh.outputs.skip != 'true'
         env:
           IMAGE_DIGEST: ${{ needs.build.outputs.digest }}
           RESEAL_JOB: ${{ env.PRODUCTION_RESEAL_JOB }}
@@ -578,13 +575,20 @@ jobs:
           deploy/cd/deploy.sh \
             "${PRODUCTION_RESOURCE_GROUP}" "${PRODUCTION_APP}" \
             "${PRODUCTION_BOOTSTRAP_JOB}" "${PRODUCTION_MAINTENANCE_JOB}" \
-            "${IMAGE_DIGEST}" "${GITHUB_SHA}" "${PRODUCTION_URL}"
+            "${IMAGE_DIGEST}" "${SHA}" "${PRODUCTION_URL}"
 
+      # READY IS NOT THE SAME CLAIM AS LICENSED AND MOUNTED, and the deploy is
+      # not finished until the second one is made. health-gate.sh has already
+      # proved the origin is ready on this commit; the community image would
+      # satisfy that and answer 404 on everything the enterprise plan sells.
+      # This asks for one route of each feature. It never rolls back: the
+      # application is healthy, and what is wrong is the edition or the licence.
       - name: The deployed edition serves what the plan sells
+        if: steps.fresh.outputs.skip != 'true'
         run: deploy/cd/edition-check.sh serving "${PRODUCTION_URL}"
 
       - name: What is serving
-        if: always()
+        if: always() && steps.fresh.outputs.skip != 'true'
         run: |
           {
             echo "### production"
