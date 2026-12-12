@@ -33,6 +33,8 @@ export interface SiteOptions {
   readonly alsoReach?: readonly Reach[];
   /** The requests the page could not make, as the evidence lists them. */
   readonly failed?: readonly string[];
+  /** The browser's console text, which a page can print an address into. */
+  readonly console?: readonly string[];
   /** Whether a sign in's page shows its signed in state. False means the page
    *  shows neither outcome, which is the sign in that did not settle. */
   readonly settles?: boolean;
@@ -105,7 +107,7 @@ export class SiteSession {
   }
 
   async close(): Promise<Evidence> {
-    return { console: [], failed: [...(this.#options.failed ?? [])], dom: [], responses: [] };
+    return { console: [...(this.#options.console ?? [])], failed: [...(this.#options.failed ?? [])], dom: [], responses: [] };
   }
 
   /** As the Session type the runner's functions accept. */

@@ -24,7 +24,7 @@ test('reduceURL matches the shared golden table the engine is held to', () => {
 test('the example from the design: a token value and a fragment both leave', () => {
   assert.equal(
     reduceURL('https://x.test/auth/confirm?token=abc&type=magiclink#access_token=zzz', []),
-    'https://x.test/auth/confirm?token=&type=',
+    '/auth/confirm?token=&type=',
   );
   assert.equal(reduceURL('/v/Zm9vYmFyYmF6cXV4MTIz', []), '/v/:token');
 });
@@ -55,10 +55,20 @@ test('JWT shaped, six digit, UUID and hex segments are replaced; a short number 
   assert.equal(reduceURL('/invoice/INV2026', []), '/invoice/INV2026');
 });
 
-test('absolute input keeps its origin; relative input stays relative', () => {
-  assert.equal(reduceURL('https://x.test:8443/a/b?c=1', []), 'https://x.test:8443/a/b?c=');
+test('absolute input keeps no host, port or scheme: its path and names survive, and relative input stays relative', () => {
+  // A host can itself be sensitive (a per tenant subdomain, a signed storage
+  // host), so an absolute address reduces to the same shape as a relative one.
+  assert.equal(reduceURL('https://x.test:8443/a/b?c=1', []), '/a/b?c=');
+  assert.equal(reduceURL('https://tenant-a.example/a/b?c=1', []), '/a/b?c=');
+  assert.equal(reduceURL('HTTPS://X.TEST/About', []), '/About');
   assert.equal(reduceURL('/a/b?c=1', []), '/a/b?c=');
   assert.equal(reduceURL('?c=1', []), '/?c=');
+});
+
+test('a non web absolute address reduces to nothing, whatever it holds', () => {
+  assert.equal(reduceURL('mailto:ada@x.test', []), '');
+  assert.equal(reduceURL('data:text/html,<b>hi</b>', []), '');
+  assert.equal(reduceURL('javascript:alert(1)', []), '');
 });
 
 test('the query keeps names only, in first seen order, each once', () => {
@@ -69,7 +79,7 @@ test('the query keeps names only, in first seen order, each once', () => {
 
 test('the fragment is never kept, whatever it holds', () => {
   assert.equal(reduceURL('/home#token=abc', []), '/home');
-  assert.equal(reduceURL('https://x.test/home#access_token=zzz&type=bearer', []), 'https://x.test/home');
+  assert.equal(reduceURL('https://x.test/home#access_token=zzz&type=bearer', []), '/home');
 });
 
 test('input that is not a URL reduces to nothing, and empty input too', () => {

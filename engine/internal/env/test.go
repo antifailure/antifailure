@@ -963,6 +963,7 @@ func decodeTestReport(stdout []byte) (*TestReport, error) {
 		r.Outcome.Detail = urlshape.ScrubText(r.Outcome.Detail)
 		r.Outcome.Reproduction = urlshape.ScrubAll(r.Outcome.Reproduction)
 		r.Evidence.Failed = urlshape.ScrubAll(r.Evidence.Failed)
+		r.Evidence.Console = urlshape.ScrubAll(r.Evidence.Console)
 	}
 	return &report, nil
 }

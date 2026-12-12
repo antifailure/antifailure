@@ -352,3 +352,19 @@ func TestObservedRoutes_ReducedAddressesYieldTheSameRoutes(t *testing.T) {
 		Params: []string{"view"},
 	}}, reduced, "a token segment templates to the id it replaced")
 }
+
+// TestObservedRoutes_AbsoluteInputReducedKeepsItsRoute proves that an absolute
+// address, reduced with its host dropped, still yields the route it had. The
+// engine reads a route from the path and the query names, and the reduction
+// keeps both, so the host a tenant's address carried is the only thing lost and
+// no route moves with it.
+func TestObservedRoutes_AbsoluteInputReducedKeepsItsRoute(t *testing.T) {
+	raw := "https://tenant-a.example/api/orders/123?q=chair&limit=10"
+	reduced := urlshape.Reduce(raw)
+	require.Equal(t, "/api/orders/123?q=&limit=", reduced, "the host must not survive the reduction")
+	want := observedRoutes(runWithVisited("http://twin", raw))
+	got := observedRoutes(runWithVisited("http://twin", reduced))
+	require.Equal(t, want, got, "the route read from %q changed once it was reduced", raw)
+	require.Len(t, got, 1)
+	require.Equal(t, "/api/orders/{id}", got[0].Path)
+}

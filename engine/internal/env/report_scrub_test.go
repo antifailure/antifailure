@@ -68,9 +68,9 @@ func TestRunnerWholeDocumentLeavesNoSentinel(t *testing.T) {
 	if strings.Contains(string(body), sentinel) {
 		t.Fatalf("a planted value reached the marshalled runner report: %s", body)
 	}
-	// The address keeps its shape: the origin, the minted segment as a token,
-	// and the query name without its value.
-	if !strings.Contains(string(body), "https://x.test/v/:token?token=") {
+	// The address keeps its shape: the path, the minted segment as a token, and
+	// the query name without its value. The host is not kept.
+	if !strings.Contains(string(body), "/v/:token?token=") {
 		t.Fatalf("the address lost its shape: %s", body)
 	}
 }
@@ -89,7 +89,7 @@ func TestExplorationWholeDocumentLeavesNoSentinel(t *testing.T) {
 	if strings.Contains(string(body), sentinel) {
 		t.Fatalf("a planted value reached the marshalled exploration report: %s", body)
 	}
-	if !strings.Contains(string(body), "https://x.test/v/:token?token=") {
+	if !strings.Contains(string(body), "/v/:token?token=") {
 		t.Fatalf("the journey address lost its shape: %s", body)
 	}
 }

@@ -1,7 +1,7 @@
 // Package urlshape reduces the URLs and paths a browser run reports to the one
-// shape a report may keep: the origin when the address was absolute, the path
-// with every token-shaped segment replaced, and the query's parameter NAMES
-// only. No value and no fragment survives.
+// shape a report may keep: the path with every token-shaped segment replaced,
+// and the query's parameter NAMES only. No scheme, host, port, value or fragment
+// survives, because the host of an address can itself be sensitive.
 //
 // The runner reduces every address it records with the same rules, and it
 // additionally removes the values its sign in holds, which only the runner can
@@ -45,6 +45,70 @@ func ReduceAll(in []string) []string {
 	return out
 }
 
+// ReduceRoute reduces a route template the runner already emitted, such as
+// /orders/{id}, to the shape a report may keep. Reduce cannot do this job: it
+// parses the input as a URL, which escapes the braces of a template, so the
+// template would come back as /orders/%7Bid%7D. This walks the segments instead.
+// A template segment ({id}, :id, [id]) and the TokenSegment are already reduced
+// and kept as written. A segment that looks minted, or that holds anything
+// outside a plain path character set, becomes TokenSegment, so a value written
+// into a route cannot survive. The origin, query and fragment are dropped, the
+// same as Reduce, so a route that somehow carries an address reduces to its
+// path. Anything that reduces to no path at all is the empty string.
+func ReduceRoute(route string) string {
+	if route == "" {
+		return ""
+	}
+	path := route
+	if i := strings.Index(path, "://"); i >= 0 {
+		rest := path[i+3:]
+		slash := strings.IndexByte(rest, '/')
+		if slash < 0 {
+			return ""
+		}
+		path = rest[slash:]
+	}
+	if i := strings.IndexAny(path, "?#"); i >= 0 {
+		path = path[:i]
+	}
+	if path == "" {
+		return ""
+	}
+	segments := strings.Split(path, "/")
+	for i, segment := range segments {
+		if segment == "" || segment == TokenSegment || isRouteParam(segment) {
+			continue
+		}
+		if looksMinted(segment) || !plainRouteSegment.MatchString(segment) {
+			segments[i] = TokenSegment
+		}
+	}
+	return strings.Join(segments, "/")
+}
+
+// plainRouteSegment is the character set a literal route segment may use. A
+// segment outside it, with a space, a plus, an at sign or any other symbol, is
+// treated as a value rather than as part of the route's shape.
+var plainRouteSegment = regexp.MustCompile(`^[A-Za-z0-9._~%-]+$`)
+
+// isRouteParam reports whether a segment is a route parameter: {name}, :name or
+// [name]. The name is letters, digits and underscores only, so a value wrapped in
+// braces does not pass as a parameter.
+func isRouteParam(segment string) bool {
+	if len(segment) > 2 && segment[0] == '{' && segment[len(segment)-1] == '}' {
+		return plainParamName.MatchString(segment[1 : len(segment)-1])
+	}
+	if len(segment) > 2 && segment[0] == '[' && segment[len(segment)-1] == ']' {
+		return plainParamName.MatchString(segment[1 : len(segment)-1])
+	}
+	if len(segment) > 1 && segment[0] == ':' {
+		return plainParamName.MatchString(segment[1:])
+	}
+	return false
+}
+
+var plainParamName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
 // ScrubAll applies ScrubText to each string, in order. A nil input stays nil,
 // so an absent list stays absent, and no string is dropped.
 func ScrubAll(in []string) []string {
@@ -58,8 +122,10 @@ func ScrubAll(in []string) []string {
 	return out
 }
 
-// Reduce returns the shape of a URL or path that a report may keep. Input that
-// cannot be read as a URL reduces to the empty string, which records nothing.
+// Reduce returns the shape of a URL or path that a report may keep: the path and
+// the parameter names, with no scheme, host or port, whether the input was
+// absolute or relative. Input that cannot be read as a web address reduces to the
+// empty string, which records nothing.
 func Reduce(raw string) string {
 	if raw == "" {
 		return ""
@@ -69,15 +135,16 @@ func Reduce(raw string) string {
 		return ""
 	}
 
-	origin := ""
-	if u.Scheme != "" {
-		if u.Host != "" {
-			origin = u.Scheme + "://" + strings.ToLower(u.Host)
-		} else {
-			origin = u.Scheme + ":"
-		}
+	// Only a web address is kept at all. A mailto, data or javascript address has
+	// no path a report could meaningfully keep, and its body can hold anything.
+	if u.Scheme != "" && u.Scheme != "http" && u.Scheme != "https" {
+		return ""
 	}
 
+	// The origin is dropped, for absolute input too. A host can itself be
+	// sensitive: a tenant's subdomain, or a signed storage host whose name is the
+	// credential. A report keeps the path and the parameter names, and nothing that
+	// says which host the address was on.
 	escaped := u.EscapedPath()
 	if escaped == "" {
 		escaped = "/"
@@ -121,23 +188,37 @@ func Reduce(raw string) string {
 	if len(names) > 0 {
 		query = "?" + strings.Join(names, "&")
 	}
-	return origin + path + query
+	return path + query
 }
 
 // urlToken is a URL-looking token in free text: an absolute http or https
-// address, or a path that starts with a slash. A token ends at a space, a quote
-// or an angle bracket. It must match the pattern in runner/src/observe.ts
-// scrubReported, which the scrub golden table holds the two to.
-var urlToken = regexp.MustCompile(`https?://[^\s"'<>]+|/[^\s"'<>]*`)
+// address, or a path that starts with a slash. A token may hold an apostrophe,
+// so it is cut only at a space, a double quote or an angle bracket. It must match
+// the pattern in runner/src/observe.ts, which the scrub golden table holds the two to.
+var urlToken = regexp.MustCompile(`https?://[^\s"<>]+|/[^\s"<>]*`)
 
 // ScrubText reduces every URL-looking token inside free text with Reduce, and
-// leaves the rest of the text as it is. It is what a report applies to the
-// prose a runner wrote (a step, a detail, a reproduction line, a failed request)
-// where an address can sit inside a sentence. It removes no secret: the engine
-// has none, so the runner's scrub is the one that removes a value a sign in
-// minted, and this one reduces what is left to the shape a report may keep.
+// leaves the rest of the text as it is. A trailing apostrophe is given back to
+// the text when an apostrophe before the token is unmatched: the quoting around
+// a quoted address, not part of the address. The engine holds no secrets, so the
+// runner's scrub is the one that removes a value a sign in minted.
 func ScrubText(text string) string {
-	return urlToken.ReplaceAllStringFunc(text, Reduce)
+	var b strings.Builder
+	last := 0
+	for _, loc := range urlToken.FindAllStringIndex(text, -1) {
+		start, end := loc[0], loc[1]
+		token := text[start:end]
+		b.WriteString(text[last:start])
+		if strings.Count(text[:start], "'")%2 == 1 && strings.HasSuffix(token, "'") {
+			b.WriteString(Reduce(token[:len(token)-1]))
+			b.WriteString("'")
+		} else {
+			b.WriteString(Reduce(token))
+		}
+		last = end
+	}
+	b.WriteString(text[last:])
+	return b.String()
 }
 
 var (

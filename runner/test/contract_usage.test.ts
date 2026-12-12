@@ -254,7 +254,7 @@ test('run() reports per workflow usage across attempts, and none when there are 
     }
     // The sign in run reports what it reached, with the values the fake gave it.
     const signIn = allResults.find((r) => r.workflow === 'sign in');
-    assert.deepEqual(signIn?.visited, ['http://127.0.0.1:1/']);
+    assert.deepEqual(signIn?.visited, ['/']);
     assert.deepEqual(signIn?.requests, [
       { method: 'GET', path: '/dashboard' }, { method: 'POST', path: '/api/orders' },
     ]);

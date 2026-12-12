@@ -96,11 +96,15 @@ const PLACEHOLDER_BASE = 'http://placeholder.invalid';
 
 /** reduceURL is the one form of a URL or path a report is allowed to keep.
  *
- * The origin stays when the input was absolute, and a relative path stays
- * relative. Each path segment that holds a secret, or looks minted, becomes
- * ":token". The query keeps its parameter NAMES only, first seen order, each
- * once, rendered "name=", so the shape of a request survives and no value does.
- * The fragment is never kept, because a fragment is where single page
+ * Only the path and the parameter NAMES survive, whether the input was absolute
+ * or relative. The scheme, host and port are dropped too, because a host can
+ * itself be sensitive: a per tenant subdomain, or a signed storage host whose
+ * name is the credential. A non web absolute address (mailto:, data:,
+ * javascript:) reduces to nothing, since it has no path worth keeping and its
+ * body can hold anything. Each path segment that holds a secret, or looks
+ * minted, becomes ":token". The query keeps its parameter NAMES only, first seen
+ * order, each once, rendered "name=", so the shape of a request survives and no
+ * value does. The fragment is never kept, because a fragment is where single page
  * applications put a token they have just received. Input that cannot be read
  * as a URL reduces to the empty string, which is recorded as nothing at all.
  */
@@ -112,6 +116,9 @@ export function reduceURL(raw: string, secrets: readonly string[]): string {
   } catch {
     absolute = undefined;
   }
+  if (absolute !== undefined && absolute.protocol !== 'http:' && absolute.protocol !== 'https:') {
+    return '';
+  }
   let u: URL;
   try {
     u = absolute ?? new URL(raw, PLACEHOLDER_BASE);
@@ -119,9 +126,6 @@ export function reduceURL(raw: string, secrets: readonly string[]): string {
     return '';
   }
 
-  const origin = absolute === undefined
-    ? ''
-    : absolute.host ? `${absolute.protocol}//${absolute.host}` : absolute.protocol;
   const path = u.pathname
     .split('/')
     .map((segment) => (looksMinted(segment) || containsSecret(segment, secrets) ? ':token' : segment))
@@ -139,7 +143,7 @@ export function reduceURL(raw: string, secrets: readonly string[]): string {
     names.push(`${rendered}=`);
   }
   const query = names.length > 0 ? `?${names.join('&')}` : '';
-  return `${origin}${path}${query}`;
+  return `${path}${query}`;
 }
 
 /** identityValues are the string values an identity holds, which are the
@@ -155,7 +159,7 @@ export function identityValues(identity: object): string[] {
  *  URL inside a sentence is found without taking the sentence with it.
  *  engine/internal/urlshape ScrubText matches the same shape, and the scrub
  *  golden table holds the two to it. */
-const URL_TOKEN = /https?:\/\/[^\s"'<>]+|\/[^\s"'<>]*/g;
+const URL_TOKEN = /https?:\/\/[^\s"<>]+|\/[^\s"<>]*/g;
 
 /** The replacement for a secret found in free text. Named, not blank, so a
  *  reader can see that something was removed and where. */
@@ -174,13 +178,45 @@ const SECRET_MARK = '[redacted]';
  *  adds its code and its link once it has them. Navigation keeps the raw address;
  *  only what is reported goes through here. */
 export function scrubReported(text: string, secrets: readonly string[]): string {
-  const withoutURLs = text.replace(URL_TOKEN, (token) => reduceURL(token, secrets));
-  let out = withoutURLs;
+  // Literal secrets go first. A secret that holds a slash, a question mark or a
+  // hash would otherwise be split by the URL reduction and survive in pieces.
+  const literal = removeSecrets(text, secrets);
+  const reduced = scrubTokens(literal, secrets);
+  return removeSecrets(reduced, secrets);
+}
+
+/** scrubTokens reduces every URL-looking token. A token may hold an apostrophe,
+ *  as a path or a fragment can, so it is cut only at a space, a double quote or
+ *  an angle bracket. A trailing apostrophe is given back to the text when the
+ *  text before the token has an unmatched opening apostrophe, which is the
+ *  quoting around a quoted address and not part of the address. */
+function scrubTokens(text: string, secrets: readonly string[]): string {
+  return text.replace(URL_TOKEN, (token: string, offset: number) => {
+    const quoted = countOf(text.slice(0, offset), "'") % 2 === 1;
+    if (quoted && token.endsWith("'")) {
+      return reduceURL(token.slice(0, -1), secrets) + "'";
+    }
+    return reduceURL(token, secrets);
+  });
+}
+
+function countOf(text: string, char: string): number {
+  return text.split(char).length - 1;
+}
+
+/** removeSecrets replaces every secret in text, longest first, in its raw and
+ *  its percent encoded form, matched case insensitively. A secret shorter than
+ *  the minimum is not a secret worth hiding, so it is skipped. */
+function removeSecrets(text: string, secrets: readonly string[]): string {
+  const forms = new Set<string>();
   for (const secret of secrets) {
     if (secret.length < MIN_SECRET) continue;
-    for (const form of new Set([secret, encodeURIComponent(secret)])) {
-      out = out.replace(new RegExp(escapeRegExp(form), 'gi'), SECRET_MARK);
-    }
+    forms.add(secret);
+    forms.add(encodeURIComponent(secret));
+  }
+  let out = text;
+  for (const form of [...forms].sort((a, b) => b.length - a.length)) {
+    out = out.replace(new RegExp(escapeRegExp(form), 'gi'), SECRET_MARK);
   }
   return out;
 }

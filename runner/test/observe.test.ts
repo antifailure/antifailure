@@ -35,8 +35,8 @@ test('visit redacts and dedupes, keeping first seen order', () => {
   o.visit('https://app.test/welcome/a+ops@example.test');
   o.visit('https://app.test/dashboard');
   assert.deepEqual(o.snapshot().visited, [
-    'https://app.test/welcome/[typed]',
-    'https://app.test/dashboard',
+    '/welcome/[typed]',
+    '/dashboard',
   ]);
 });
 
@@ -80,8 +80,8 @@ test('visited is capped at 200 distinct URLs, keeping the first 200 seen', () =>
   o.visit('https://app.test/page/0');
   const visited = o.snapshot().visited!;
   assert.equal(visited.length, 200);
-  assert.equal(visited[0], 'https://app.test/page/0');
-  assert.equal(visited[199], 'https://app.test/page/199');
+  assert.equal(visited[0], '/page/0');
+  assert.equal(visited[199], '/page/199');
 });
 
 test('requests are capped at 500 distinct method and path pairs', () => {
@@ -106,7 +106,7 @@ test('two observations share nothing', () => {
   a.visit('https://app.test/only-a');
   a.request('GET', '/only-a');
   assert.deepEqual(b.snapshot(), {});
-  assert.deepEqual(a.snapshot().visited, ['https://app.test/only-a']);
+  assert.deepEqual(a.snapshot().visited, ['/only-a']);
 });
 
 test('merge carries the already redacted entries across attempts with dedupe and caps', () => {
@@ -123,7 +123,7 @@ test('merge carries the already redacted entries across attempts with dedupe and
   merged.merge(first);
   merged.merge(second);
   assert.deepEqual(merged.snapshot(), {
-    visited: ['https://app.test/x/[typed]', 'https://app.test/dashboard'],
+    visited: ['/x/[typed]', '/dashboard'],
     requests: [
       { method: 'GET', path: '/r' },
       { method: 'POST', path: '/r' },

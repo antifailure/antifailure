@@ -16,17 +16,17 @@
   },
   {
     "in": "Signed in as member: The last address was https://x.test/auth/confirm?token=Zx9Qw3Lp7Rt2Mv8Nb5Kc4&type=magiclink#access_token=abc",
-    "out": "Signed in as member: The last address was https://x.test/auth/confirm?token=&type=",
-    "why": "an absolute address inside a sentence: the token value and the fragment leave"
+    "out": "Signed in as member: The last address was /auth/confirm?token=&type=",
+    "why": "an absolute address inside a sentence keeps its path only: the token value and the fragment leave"
   },
   {
     "in": "Open https://x.test/v/Zx9Qw3Lp7Rt2Mv8Nb5Kc4 please",
-    "out": "Open https://x.test/v/:token please",
+    "out": "Open /v/:token please",
     "why": "a token ends at the space, so the words after it survive"
   },
   {
     "in": "Opened \"https://x.test/a?b=1\" then",
-    "out": "Opened \"https://x.test/a?b=\" then",
+    "out": "Opened \"/a?b=\" then",
     "why": "a token ends at a quote"
   },
   {
@@ -46,12 +46,27 @@
   },
   {
     "in": "Go to https://x.test/a?token=abc and https://x.test/b?token=def",
-    "out": "Go to https://x.test/a?token= and https://x.test/b?token=",
+    "out": "Go to /a?token= and /b?token=",
     "why": "two absolute addresses in one sentence are each reduced"
   },
   {
     "in": "",
     "out": "",
     "why": "empty text stays empty"
+  },
+  {
+    "in": "Open https://x.test/it's/a?b=1 now",
+    "out": "Open /it's/a?b= now",
+    "why": "an apostrophe inside the path is part of the address, not the end of it"
+  },
+  {
+    "in": "Open https://x.test/a?b=1#it's now",
+    "out": "Open /a?b= now",
+    "why": "an apostrophe inside the fragment is dropped with the fragment"
+  },
+  {
+    "in": "Opened 'https://x.test/a?b=1' then",
+    "out": "Opened '/a?b=' then",
+    "why": "a quoted address keeps its closing quote and loses its value"
   }
 ]

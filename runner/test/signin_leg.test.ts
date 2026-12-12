@@ -140,7 +140,7 @@ test('a value in a query, a fragment, a path segment and a request path never re
   assert.ok(!text.includes(SENTINEL), 'a planted value reached a result');
   const result = results[0]!;
   // The page it stands on after the load is the one it reports, the redirect target.
-  assert.deepEqual(result.visited, [`${BASE}/v/:token?token=`]);
+  assert.deepEqual(result.visited, ['/v/:token?token=']);
   assert.deepEqual(result.requests, [
     { method: 'GET', path: '/' },
     { method: 'GET', path: '/v/:token?token=' },
@@ -155,7 +155,7 @@ test('the sign in leg is not reported, and the first page after it is', async ()
   const results = await runJob(job, dir);
   const result = results[0]!;
   assert.ok(!JSON.stringify(results).includes(SENTINEL), 'the sign in leg reached a result');
-  assert.deepEqual(result.visited, [`${BASE}/dashboard?tab=`]);
+  assert.deepEqual(result.visited, ['/dashboard?tab=']);
   assert.deepEqual(result.requests, [{ method: 'GET', path: '/dashboard?tab=' }]);
 });
 

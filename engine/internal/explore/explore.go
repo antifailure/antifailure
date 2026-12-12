@@ -14,6 +14,7 @@
 package explore
 
 import (
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -155,25 +156,8 @@ type Exploration struct {
 	Visited  []string  `json:"visited"`
 	// Missing names what was not explored, and why. An exploration that
 	// refused half the application must never read as a clean bill of health.
-	Missing  []string `json:"missing"`
-	Evidence struct {
-		Video      string   `json:"video"`
-		Trace      string   `json:"trace"`
-		Screenshot string   `json:"screenshot"`
-		Console    []string `json:"console"`
-		Failed     []string `json:"failed"`
-		// DOM and Responses are what the authz and canary_leak families read to
-		// decide whether a persona reached content it should not have: the DOM
-		// the page rendered and the bodies of the responses the browser
-		// received. They are the runner's observations, decoded from the same
-		// JSON as the rest of this struct, and empty is fine for now: the runner
-		// populates them where it is cheap to, and a family that finds them
-		// empty has simply not been handed that evidence rather than been told
-		// there was none. They stay inside the run, against the sanitized twin;
-		// a finding that reads them reports a location and never a body.
-		DOM       []string `json:"dom,omitempty"`
-		Responses []string `json:"responses,omitempty"`
-	} `json:"evidence"`
+	Missing  []string       `json:"missing"`
+	Evidence EvidenceRecord `json:"evidence"`
 	// Observations are the structured per-persona authorization readings the
 	// runner made against the twin: which persona reached which object class at
 	// which route, what the twin answered, and whether the object's planted
@@ -207,6 +191,39 @@ type Exploration struct {
 type Request struct {
 	Method string `json:"method"`
 	Path   string `json:"path"`
+}
+
+// EvidenceRecord is what an exploration kept as evidence. Video, trace and
+// screenshot are file paths the runner wrote; Console and Failed are scrubbed
+// text.
+//
+// DOM and Responses are what the authz and canary_leak families read to decide
+// whether a persona reached content it should not have: the DOM the page
+// rendered and the bodies of the responses the browser received. The runner
+// emits them and they are decoded like the rest, so the security families read
+// them in process. They are never written back out: a finding reports a
+// location and never a body, and the report is what gets stored, so MarshalJSON
+// leaves both out. Empty is fine: a family that finds them empty has not been
+// handed that evidence, which is different from being told there was none.
+type EvidenceRecord struct {
+	Video      string   `json:"video"`
+	Trace      string   `json:"trace"`
+	Screenshot string   `json:"screenshot"`
+	Console    []string `json:"console"`
+	Failed     []string `json:"failed"`
+	DOM        []string `json:"dom,omitempty"`
+	Responses  []string `json:"responses,omitempty"`
+}
+
+// MarshalJSON writes every field but DOM and Responses. The alias type drops the
+// method so the encoder does not recurse, and decoding stays the default: the
+// tags above read the runner's document unchanged.
+func (e EvidenceRecord) MarshalJSON() ([]byte, error) {
+	type plain EvidenceRecord
+	p := plain(e)
+	p.DOM = nil
+	p.Responses = nil
+	return json.Marshal(p)
 }
 
 // Observation is one per-persona authorization reading the runner made against

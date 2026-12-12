@@ -420,11 +420,24 @@ func scrubExploration(x *explore.Exploration) {
 	x.Steps = urlshape.ScrubAll(x.Steps)
 	x.Missing = urlshape.ScrubAll(x.Missing)
 	x.Evidence.Failed = urlshape.ScrubAll(x.Evidence.Failed)
+	x.Evidence.Console = urlshape.ScrubAll(x.Evidence.Console)
 	for i := range x.Journey {
+		// A control's name and a typed value are page and persona text. A move
+		// is replayed from them, so they are scrubbed like the rest of the text.
 		x.Journey[i].URL = urlshape.Reduce(x.Journey[i].URL)
+		x.Journey[i].Field = urlshape.ScrubText(x.Journey[i].Field)
+		x.Journey[i].Value = urlshape.ScrubText(x.Journey[i].Value)
+		x.Journey[i].Control = urlshape.ScrubText(x.Journey[i].Control)
+	}
+	for i := range x.Observations {
+		// A route is a template the runner reduced, so it is reduced structurally
+		// rather than as a URL: Reduce would escape the {id} braces. The rest of
+		// an observation is identity, a label or a flag, not page text.
+		x.Observations[i].Route = urlshape.ReduceRoute(x.Observations[i].Route)
 	}
 	for i := range x.Findings {
 		x.Findings[i].URL = urlshape.Reduce(x.Findings[i].URL)
+		x.Findings[i].Control = urlshape.ScrubText(x.Findings[i].Control)
 		x.Findings[i].Detail = urlshape.ScrubText(x.Findings[i].Detail)
 		x.Findings[i].Fix = urlshape.ScrubText(x.Findings[i].Fix)
 	}

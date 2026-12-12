@@ -28,6 +28,7 @@ test('a workflow document carries no sentinel from its sign in, its pages, its f
     pages: { start: { url: landed, text: 'Welcome.' } },
     alsoReach: [{ method: 'POST', url: `${BASE}/api/session/${SENTINEL}` }],
     failed: [`${BASE}/api/x?key=${SENTINEL}`],
+    console: [`GET ${BASE}/console?key=${SENTINEL} failed`],
   });
   const dir = mkdtempSync(join(tmpdir(), 'af-report-scrub-'));
   const job: Job = {
@@ -50,6 +51,7 @@ test('a workflow document carries no sentinel from its sign in, its pages, its f
     const results = await run(job);
     assert.equal(results[0]!.outcome.verdict, 'pass', JSON.stringify(results[0]!.outcome));
     assert.ok(results[0]!.steps.some((s) => s.startsWith('Sign in as member:')));
+    assert.ok(results[0]!.evidence.console.length > 0, 'the planted console line was not carried');
     assertNoSentinel(results, 'the workflow result');
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -114,6 +116,7 @@ test('an exploration document carries no sentinel, and reports the requests made
     // again after it. Only the one after the sign in may be reported.
     alsoReach: [{ method: 'POST', url: `${BASE}/api/orders` }],
     failed: [`${BASE}/api/x?key=${SENTINEL}`],
+    console: [`GET ${BASE}/console?key=${SENTINEL} failed`],
   });
   const goal: Goal = {
     name: 'checkout', goal: 'Find the details.', seed: 'seed-1', persona: 'member',
@@ -132,7 +135,7 @@ test('an exploration document carries no sentinel, and reports the requests made
   try {
     const [x] = await explore(job);
     assert.equal(x!.persona, 'member', 'the exploration did not sign in');
-    assert.ok(x!.journey.some((m) => m.kind === 'goto' && m.url === `${BASE}/v/:token?token=`),
+    assert.ok(x!.journey.some((m) => m.kind === 'goto' && m.url === '/v/:token?token='),
       `the move back to the sentinel page was not reduced: ${JSON.stringify(x!.journey)}`);
     assert.ok(x!.missing.some((m) => m.includes('Delete account')), 'the refused control was not named');
     const requests = x!.requests.map((r) => `${r.method} ${r.path}`);

@@ -38,6 +38,21 @@ test('a secret shorter than the minimum is not removed, because it would match w
 test('a secret inside an address is reduced by the address rule, not left in the text', () => {
   assert.equal(
     scrubReported('The last address was https://x.test/auth/confirm?token=Zx9Qw3Lp7Rt2Mv8Nb5Kc4', ['Zx9Qw3Lp7Rt2Mv8Nb5Kc4']),
-    'The last address was https://x.test/auth/confirm?token=',
+    'The last address was /auth/confirm?token=',
   );
+});
+
+test('a secret holding a slash, a question mark and a hash is removed whole, not split by the address rule', () => {
+  // Reduced first, the address rule would cut this secret at its slash and its
+  // hash and leave a piece of it in the text. Removed first, it is gone whole.
+  assert.equal(scrubReported('value a/b?c#d end', ['a/b?c#d']), 'value [redacted] end');
+  assert.equal(
+    scrubReported('https://x.test/k/a%2Fb%3Fc%23d?t=1', ['a/b?c#d']),
+    '/k/[redacted]?t=',
+  );
+});
+
+test('an address with an apostrophe in its path or fragment is reduced in full', () => {
+  assert.equal(scrubReported("/reset/it's-again?t=9 ok", []), "/reset/it's-again?t= ok");
+  assert.equal(scrubReported("/reset/it's-Zx9Qw3Lp7Rt2Mv8Nb5Kc4?t=9", []), "/reset/:token?t=");
 });

@@ -948,44 +948,21 @@ async function exploreOne(job: ExploreJob, goal: Goal): Promise<Exploration> {
   const journey: readonly Move[] = (pursuit?.journey ?? []).map((m) =>
     m.kind === 'goto' && pursuit ? { ...m, url: pursuit.explorer.redact(m.url) } : m,
   );
-  // Every free text field is scrubbed here, in one place, by everything the
-  // sign in held or minted. The finding URLs were already reduced by the
-  // explorer, so only the text fields need the scrub.
-  const scrub = (text: string) => scrubReported(text, secrets);
-  const finalOutcome = {
-    ...outcome,
-    detail: scrub(outcome.detail),
-    attempts: outcome.attempts.map((a) => ({ ...a, detail: scrub(a.detail) })),
-  };
-  return {
-    name: goal.name,
-    goal: goal.goal,
-    seed: goal.seed,
-    // Only a persona that signed in is reported, so a run blocked at the sign
-    // in does not read as one that explored as that account.
+  return finaliseExploration({
+    goal,
     persona: signedInAs,
-    startPath: goal.startPath ?? '/',
     viewport,
-    ...(goal.focus ? { focus: goal.focus } : {}),
-    outcome: {
-      ...finalOutcome,
-      reproduction: reproduction(goal, journey, finalOutcome.cause).map(scrub),
-    },
+    outcome,
     reached: pursuit?.explorer.reached ?? false,
-    steps: [...signIns, ...(pursuit?.steps ?? [])].map(scrub),
+    signIns,
+    pursuitSteps: pursuit?.steps ?? [],
     journey,
-    findings: (pursuit?.explorer.findings ?? []).map((f) => ({
-      ...f,
-      detail: scrub(f.detail),
-      fix: scrub(f.fix),
-    })),
+    findings: pursuit?.explorer.findings ?? [],
     visited: pursuit?.explorer.visited ?? [],
-    // An exploration that never started explored nothing, and saying so is the
-    // difference between "no friction here" and "nobody looked".
-    missing: (pursuit
+    missing: pursuit
       ? pursuit.explorer.missing
-      : [`Nothing was explored: ${attempt.detail}`]).map(scrub),
-    evidence: { ...evidence, failed: evidence.failed.map(scrub) },
+      : [`Nothing was explored: ${attempt.detail}`],
+    evidence,
     // The requests the session reached after the sign in, with the sign in leg
     // cleared by markSignedIn. Empty when nothing was explored, which
     // observedRoutes reads as simply no request source to add, never as a
@@ -997,6 +974,82 @@ async function exploreOne(job: ExploreJob, goal: Goal): Promise<Exploration> {
       )
       : [],
     durationMs: clock.monotonicMs() - started,
+  }, secrets);
+}
+
+/** RawExploration is one goal's run before its free text is finalised. */
+export interface RawExploration {
+  readonly goal: Goal;
+  readonly persona: string;
+  readonly viewport: Viewport;
+  readonly outcome: Outcome;
+  readonly reached: boolean;
+  readonly signIns: readonly string[];
+  readonly pursuitSteps: readonly string[];
+  readonly journey: readonly Move[];
+  readonly findings: readonly Finding[];
+  readonly visited: readonly string[];
+  readonly missing: readonly string[];
+  readonly evidence: Exploration['evidence'];
+  readonly requests: readonly Request[];
+  readonly durationMs: number;
+}
+
+/** finaliseExploration is the one place an exploration's free text is scrubbed,
+ *  by everything the sign in held or minted. Pure: the secrets come in, so a
+ *  test can drive every field through it.
+ *
+ *  Two things are passed through on purpose. The evidence's dom and responses
+ *  are raw page text the engine scans for leaked keys (its canary family), so
+ *  scrubbing them here would hide exactly what that scan is for; they never
+ *  reach a person as text. The artifact paths are named by the runner. */
+export function finaliseExploration(raw: RawExploration, secrets: readonly string[]): Exploration {
+  const scrub = (text: string) => scrubReported(text, secrets);
+  const outcome: Outcome = {
+    ...raw.outcome,
+    detail: scrub(raw.outcome.detail),
+    attempts: raw.outcome.attempts.map((a) => ({ ...a, detail: scrub(a.detail) })),
+  };
+  const goal = raw.goal;
+  const scrubMove = (m: Move): Move =>
+    m.kind === 'goto' ? { ...m, url: scrub(m.url) }
+      : m.kind === 'fill' ? { ...m, value: scrub(m.value) }
+        : { ...m, control: scrub(m.control) };
+  return {
+    name: goal.name,
+    goal: goal.goal,
+    seed: goal.seed,
+    // Only a persona that signed in is reported, so a run blocked at the sign
+    // in does not read as one that explored as that account.
+    persona: raw.persona,
+    startPath: goal.startPath ?? '/',
+    viewport: raw.viewport,
+    ...(goal.focus ? { focus: goal.focus } : {}),
+    outcome: {
+      ...outcome,
+      reproduction: reproduction(goal, raw.journey, outcome.cause).map(scrub),
+    },
+    reached: raw.reached,
+    steps: [...raw.signIns, ...raw.pursuitSteps].map(scrub),
+    journey: raw.journey.map(scrubMove),
+    findings: raw.findings.map((f) => ({
+      ...f,
+      url: scrub(f.url),
+      ...(f.control !== undefined ? { control: scrub(f.control) } : {}),
+      detail: scrub(f.detail),
+      fix: scrub(f.fix),
+    })),
+    visited: raw.visited.map(scrub),
+    // An exploration that never started explored nothing, and saying so is the
+    // difference between "no friction here" and "nobody looked".
+    missing: raw.missing.map(scrub),
+    evidence: {
+      ...raw.evidence,
+      console: raw.evidence.console.map(scrub),
+      failed: raw.evidence.failed.map(scrub),
+    },
+    requests: raw.requests.map((r) => ({ ...r, path: scrub(r.path) })),
+    durationMs: raw.durationMs,
   };
 }
 

@@ -15,6 +15,7 @@ import {
   type Action, type Identity, type Planner, type Snapshot, type Workflow,
 } from './workflow.ts';
 import { Observation, reduceURL, scrubReported, type ObservedRequest } from './observe.ts';
+import type { Observed } from './observe.ts';
 import { classify, type Attempt, type Cause, type Outcome } from './verdict.ts';
 import { ModelPlanner } from './model.ts';
 import { UsageMeter, type Usage } from './usage.ts';
@@ -378,33 +379,18 @@ async function runOne(
   // ended and show it. This is the last event an agent sends.
   sink.agent(desc, 'ended', outcome.verdict);
   const usage = meter.snapshot();
-  // The one place a result's free text is finalised. Every string here is text
-  // a page or a sign in produced, so each goes through the same scrub, and no
-  // field is scrubbed by one caller and missed by another.
-  const known = attemptSecrets.flat();
-  const scrub = (text: string) => scrubReported(text, known);
-  // The attempts carry each attempt's own detail, which is the text the sign in
-  // and the page wrote, so they are scrubbed with the outcome that holds them.
-  const finalOutcome = {
-    ...outcome,
-    detail: scrub(outcome.detail),
-    attempts: outcome.attempts.map((a) => ({ ...a, detail: scrub(a.detail) })),
-  };
-  return {
-    workflow: workflow.name,
+  return finaliseWorkflowResult({
+    workflow,
     ...(assignment ? { personality: assignment.personality.id } : {}),
-    outcome: {
-      ...finalOutcome,
-      reproduction: reproduction(workflow, steps, finalOutcome).map(scrub),
-    },
-    steps: steps.map(scrub),
-    evidence: { ...evidence, failed: evidence.failed.map(scrub) },
+    outcome,
+    steps,
+    evidence,
     durationMs: Date.now() - started,
     startedAt: new Date(started).toISOString(),
     finishedAt: new Date().toISOString(),
     ...(usage ? { usage } : {}),
-    ...observedAll.snapshot(),
-  };
+    observed: observedAll.snapshot(),
+  }, attemptSecrets.flat());
 }
 
 interface AttemptResult {
@@ -782,6 +768,65 @@ export function finalJudgement(
 }
 
 /** reproduction turns what the agent did into steps a person can follow. */
+/** RawWorkflowResult is one workflow's run before its free text is finalised. */
+export interface RawWorkflowResult {
+  readonly workflow: Workflow;
+  readonly personality?: string;
+  readonly outcome: Outcome;
+  readonly steps: readonly string[];
+  readonly evidence: WorkflowResult['evidence'];
+  readonly durationMs: number;
+  readonly startedAt: string;
+  readonly finishedAt: string;
+  readonly usage?: Usage;
+  readonly observed: Observed;
+}
+
+/** finaliseWorkflowResult is the one place a workflow result's free text is
+ *  scrubbed. Every string here is text a page or a sign in produced, so every
+ *  field goes through the same scrub, and no field is scrubbed by one caller and
+ *  missed by another. It is pure: the run's secrets come in as `known`, so a
+ *  test can drive every field through it.
+ *
+ *  Artifact file paths are the one thing not scrubbed: the runner names them
+ *  from the workflow and attempt, never from page text. */
+export function finaliseWorkflowResult(raw: RawWorkflowResult, known: readonly string[]): WorkflowResult {
+  const scrub = (text: string) => scrubReported(text, known);
+  // The attempts carry each attempt's own detail, which is the text the sign in
+  // and the page wrote, so they are scrubbed with the outcome that holds them.
+  const scrubbed: Outcome = {
+    ...raw.outcome,
+    detail: scrub(raw.outcome.detail),
+    attempts: raw.outcome.attempts.map((a) => ({ ...a, detail: scrub(a.detail) })),
+  };
+  const observed = raw.observed;
+  return {
+    workflow: raw.workflow.name,
+    ...(raw.personality !== undefined ? { personality: raw.personality } : {}),
+    outcome: {
+      ...scrubbed,
+      reproduction: reproduction(raw.workflow, raw.steps, scrubbed).map(scrub),
+    },
+    steps: raw.steps.map(scrub),
+    evidence: {
+      ...raw.evidence,
+      console: raw.evidence.console.map(scrub),
+      failed: raw.evidence.failed.map(scrub),
+    },
+    durationMs: raw.durationMs,
+    startedAt: raw.startedAt,
+    finishedAt: raw.finishedAt,
+    ...(raw.usage ? { usage: raw.usage } : {}),
+    // The observer reduces these addresses already; scrubbing them again is
+    // what keeps a value the sign in held out of the report if a reduction ever
+    // misses it. The method is a token, not text, so it is left alone.
+    ...(observed.visited ? { visited: observed.visited.map(scrub) } : {}),
+    ...(observed.requests
+      ? { requests: observed.requests.map((r) => ({ ...r, path: scrub(r.path) })) }
+      : {}),
+  };
+}
+
 function reproduction(
   workflow: Workflow, steps: readonly string[], outcome: Outcome,
 ): readonly string[] {

@@ -1,7 +1,7 @@
 [
   {
     "in": "https://x.test/auth/confirm?token=abc&type=magiclink#access_token=zzz",
-    "out": "https://x.test/auth/confirm?token=&type=",
+    "out": "/auth/confirm?token=&type=",
     "why": "the example from the design: a token value and a fragment both leave"
   },
   {
@@ -52,7 +52,7 @@
   {
     "in": "/login?email=a@b.test&next=%2Fhome",
     "out": "/login?email=&next=",
-    "why": "a relative path keeps no origin, and a query keeps names only"
+    "why": "a relative path keeps no host, and a query keeps names only"
   },
   {
     "in": "/s?q=1&q=2&r=3",
@@ -61,13 +61,13 @@
   },
   {
     "in": "https://x.test/about",
-    "out": "https://x.test/about",
-    "why": "an absolute URL with no query keeps its origin and nothing else changes"
+    "out": "/about",
+    "why": "an absolute URL keeps no host: only its path survives"
   },
   {
     "in": "https://x.test",
-    "out": "https://x.test/",
-    "why": "an origin with no path reads as the root"
+    "out": "/",
+    "why": "an address with no path reads as the root"
   },
   {
     "in": "/home#token=abc",
@@ -88,5 +88,45 @@
     "in": "",
     "out": "",
     "why": "an empty input records nothing"
+  },
+  {
+    "in": "https://x.test:8443/a/b?c=1",
+    "out": "/a/b?c=",
+    "why": "a port is dropped with the host, so an absolute address keeps its path and names only"
+  },
+  {
+    "in": "HTTPS://X.TEST/About",
+    "out": "/About",
+    "why": "the scheme and host are dropped whatever their case"
+  },
+  {
+    "in": "mailto:ada@x.test",
+    "out": "",
+    "why": "a mailto address has no path worth keeping and reduces to nothing"
+  },
+  {
+    "in": "data:text/html,<b>hi</b>",
+    "out": "",
+    "why": "a data URL reduces to nothing: its body can hold anything"
+  },
+  {
+    "in": "javascript:alert(1)",
+    "out": "",
+    "why": "a javascript URL reduces to nothing"
+  },
+  {
+    "in": "/reset/it's-again?t=9",
+    "out": "/reset/it's-again?t=",
+    "why": "an apostrophe inside a path is part of the path"
+  },
+  {
+    "in": "/reset/it's-Zx9Qw3Lp7Rt2Mv8Nb5Kc4?t=9",
+    "out": "/reset/:token?t=",
+    "why": "a segment with an apostrophe that is otherwise minted is replaced whole, as any minted segment is"
+  },
+  {
+    "in": "/a?b=1#it's-here",
+    "out": "/a?b=",
+    "why": "an apostrophe inside a fragment is dropped with the fragment"
   }
 ]

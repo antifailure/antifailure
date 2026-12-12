@@ -58,7 +58,7 @@ func TestRunnerResultDecodeLeavesNoValueInAnyAddress(t *testing.T) {
 	}
 
 	r := report.Results[0]
-	wantVisited := []string{"https://x.test/auth/confirm?token=&type=", "https://x.test/v/:token"}
+	wantVisited := []string{"/auth/confirm?token=&type=", "/v/:token"}
 	if strings.Join(r.Visited, "|") != strings.Join(wantVisited, "|") {
 		t.Fatalf("visited = %q, want %q", r.Visited, wantVisited)
 	}
@@ -87,7 +87,7 @@ func TestExplorationDecodeLeavesNoValueInAnyAddress(t *testing.T) {
 		t.Fatalf("a sign in value reached the marshalled exploration: %s", body)
 	}
 	x := report.Explorations[0]
-	if len(x.Visited) != 1 || x.Visited[0] != "https://x.test/auth/confirm?token=" {
+	if len(x.Visited) != 1 || x.Visited[0] != "/auth/confirm?token=" {
 		t.Fatalf("visited = %q", x.Visited)
 	}
 	if len(x.Requests) != 2 || x.Requests[1].Path != "/api/session/:token" {
