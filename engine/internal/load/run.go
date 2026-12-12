@@ -44,6 +44,13 @@ type Options struct {
 	// fired against, and a baseline recorded on another day is a different
 	// claim from one measured in the same file the traffic came from.
 	Baselines string
+	// Cover sends every distinct route of the shape at least once before the
+	// random picker takes over. A smoke sets it: a sample of five requests over
+	// ten seconds can miss a declared route entirely, and a route that was never
+	// sent is one the smoke silently failed to check. Each covering request goes
+	// out at the normal pacing, and a run that is past its duration keeps going
+	// only until the last uncovered route has been sent.
+	Cover bool
 }
 
 // Progress is how far along a run is.
@@ -86,6 +93,14 @@ type Result struct {
 	// Baselines says where the per route p95 comparisons came from, empty when
 	// they came from the shape itself.
 	Baselines string `json:"baselines,omitempty"`
+	// Exercised lists the distinct routes that were sent, sorted. A reader of a
+	// report needs this to tell a run that checked every declared route from one
+	// that checked the root and called it a smoke.
+	Exercised []string `json:"exercised,omitempty"`
+	// Unsent lists the shape's routes that a covering run did not send, which
+	// happens only when the run was cancelled before it reached them. Empty when
+	// coverage was not requested.
+	Unsent []string `json:"unsent,omitempty"`
 
 	// raw is every latency this run measured, per route, kept so that two
 	// runs can be combined into one distribution by Merge. Unexported and so
@@ -201,7 +216,18 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	deadline := started.Add(opts.Duration)
 	reportAt := started.Add(time.Second)
 
-	for opts.Clock.Now().Before(deadline) {
+	// The routes still owed their one covering request, in shape order. They
+	// are taken before the picker is asked anything, so a covered route can never
+	// be skipped by the random draw.
+	var uncovered []Route
+	if opts.Cover {
+		uncovered = distinctRoutes(opts.Shape.Routes)
+	}
+
+	// The loop ends at the deadline, unless a route is still owed a request:
+	// then it runs on until that request has gone, and no further, so an
+	// extension is never longer than the coverage it was granted for.
+	for len(uncovered) > 0 || opts.Clock.Now().Before(deadline) {
 		select {
 		case <-ctx.Done():
 			wg.Wait()
@@ -209,7 +235,12 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 		default:
 		}
 
-		route := picker.Next()
+		var route Route
+		if len(uncovered) > 0 {
+			route, uncovered = uncovered[0], uncovered[1:]
+		} else {
+			route = picker.Next()
+		}
 		sem <- struct{}{}
 		wg.Add(1)
 		go func(r Route) {
@@ -239,6 +270,22 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	}
 	wg.Wait()
 	return finish(m, opts, started), nil
+}
+
+// distinctRoutes returns each route once, in the order the shape lists them.
+// Two entries that name the same method and path are one route to the
+// application, so they are one coverage request, not two.
+func distinctRoutes(routes []Route) []Route {
+	seen := map[string]bool{}
+	var out []Route
+	for _, r := range routes {
+		if seen[r.String()] {
+			continue
+		}
+		seen[r.String()] = true
+		out = append(out, r)
+	}
+	return out
 }
 
 func send(
@@ -366,6 +413,17 @@ func finish(m *meter, opts Options, started time.Time) *Result {
 		Overall: Percentiles(m.all),
 		Errors:  map[string]int{},
 	}
+	for route := range m.counts {
+		res.Exercised = append(res.Exercised, route)
+	}
+	sort.Strings(res.Exercised)
+	if opts.Cover {
+		for _, r := range distinctRoutes(opts.Shape.Routes) {
+			if m.counts[r.String()] == 0 {
+				res.Unsent = append(res.Unsent, r.String())
+			}
+		}
+	}
 	for k, v := range m.errors {
 		res.Errors[k] = v
 	}
@@ -491,6 +549,22 @@ func Merge(parts ...*Result) (*Result, error) {
 	}
 	out.raw = raw
 	out.Routes = routeResults(raw, counts, errsBy)
+	// A route is exercised if any part sent it, and unsent only if no part did.
+	unsent := map[string]bool{}
+	for _, p := range parts {
+		for _, r := range p.Unsent {
+			unsent[r] = true
+		}
+	}
+	for route := range counts {
+		out.Exercised = append(out.Exercised, route)
+		delete(unsent, route)
+	}
+	sort.Strings(out.Exercised)
+	for route := range unsent {
+		out.Unsent = append(out.Unsent, route)
+	}
+	sort.Strings(out.Unsent)
 	return out, nil
 }
 

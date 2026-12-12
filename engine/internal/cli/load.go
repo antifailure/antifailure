@@ -36,6 +36,12 @@ type LoadJSON struct {
 	// evaluated nothing. A consumer that reported breaches as the whole
 	// verdict would otherwise read that run as a clean p95.
 	InertP95 bool `json:"inert_p95_increase,omitempty"`
+	// Exercised is every distinct route that was sent. Read beside Source, it
+	// says whether a default run checked more than the root.
+	Exercised []string `json:"exercised,omitempty"`
+	// Unsent is a route a covering run never reached, which only a cancelled
+	// smoke can leave.
+	Unsent []string `json:"unsent,omitempty"`
 }
 
 func newLoadCommand(e *Env) *cobra.Command {
@@ -61,11 +67,12 @@ is a generator that charges four hundred cards.`),
 }
 
 func newLoadRunCommand(e *Env, smoke bool) *cobra.Command {
-	use, short := "run", "Run the full load profile"
+	use, short, long := "run", "Run the full load profile", ""
 	defaultDuration := 60 * time.Second
 	defaultScale := 1.0
 	if smoke {
 		use, short = "smoke", "Send a short burst, to check the environment answers under any load at all"
+		long = "Every safe route is sent once, so a route you named is checked even when the burst is short."
 		defaultDuration = 10 * time.Second
 		defaultScale = 0.1
 	}
@@ -77,6 +84,7 @@ func newLoadRunCommand(e *Env, smoke bool) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   use,
 		Short: short,
+		Long:  long,
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			// Load is sent AT an environment rather than creating one, so this
@@ -95,6 +103,9 @@ func newLoadRunCommand(e *Env, smoke bool) *cobra.Command {
 
 			opts := loadRate(cmd, duration, scale, defaultDuration, defaultScale, smoke)
 			opts.Seed = seed
+			// A smoke promises that every declared route was answered once, so it
+			// covers the shape rather than sampling it.
+			opts.Cover = smoke
 			opts.Progress = func(p load.Progress) {
 				e.Out.Printf("  %s  %d sent, %d errors, p95 %.0fms, %d in flight\n",
 					p.Elapsed, p.Sent, p.Errors, p.P95Ms, p.Inflight)
@@ -121,6 +132,7 @@ func newLoadRunCommand(e *Env, smoke bool) *cobra.Command {
 					ErrorRate: res.ErrorRate, Overall: res.Overall,
 					Routes: res.Routes, Errors: res.Errors, Breaches: breaches,
 					InertP95: inert, Baselines: res.Baselines,
+					Exercised: res.Exercised, Unsent: res.Unsent,
 				}
 				for _, r := range refused {
 					doc.Refused = append(doc.Refused, r.String())
@@ -148,8 +160,8 @@ func newLoadRunCommand(e *Env, smoke bool) *cobra.Command {
 				// reads exactly like one that found no regression.
 				e.Out.Printf("  %s.\n", e.Out.Wrap(res.Baselines, 2))
 			}
-			e.Out.Printf("  %d requests in %s at %.0f a second, %.1f percent failed.\n",
-				res.Sent, res.Duration.Round(time.Second), res.Rate, res.ErrorRate*100)
+			e.Out.Println(loadSummaryLine(res))
+			printLoadSourceNotes(e.Out, res)
 			e.Out.Printf("  Overall p50 %.0fms, p95 %.0fms, p99 %.0fms.\n\n",
 				res.Overall.P50Ms, res.Overall.P95Ms, res.Overall.P99Ms)
 
@@ -270,6 +282,31 @@ func loadExit(res *load.Result, breaches []load.Breach, p95Increase float64) err
 func inertDetail(res *load.Result) string {
 	return fmt.Sprintf("no baseline for any of the %s the run sent, so nothing was compared",
 		plural(len(res.Routes), "route", "routes"))
+}
+
+// loadSummaryLine says how much a run sent and how fast. The rate keeps one
+// decimal place because a smoke runs at a fraction of a request a second, and a
+// whole number prints 0.4 as "0", which reads as nothing having been sent.
+func loadSummaryLine(res *load.Result) string {
+	return fmt.Sprintf("  %d requests in %s at %.1f a second, %.1f percent failed.",
+		res.Sent, res.Duration.Round(time.Second), res.Rate, res.ErrorRate*100)
+}
+
+// printLoadSourceNotes says what a run did not cover, in the run's own terms.
+//
+// A default shape is a guess that sends the root, and a report that said only
+// "5 requests" would let a reader take that for a check of the application.
+// The sentence names what was actually exercised, so it stays true when a
+// cancelled run sent less than the default would have.
+func printLoadSourceNotes(o *Output, res *load.Result) {
+	if res.Source == "default" {
+		o.Printf("  No safe_routes, load source or traffic profile is configured, so this only exercised %s. Add safe_routes to the manifest to cover more.\n",
+			strings.Join(res.Exercised, ", "))
+	}
+	if len(res.Unsent) > 0 {
+		o.Printf("  %s %d routes were not sent before the run stopped: %s\n",
+			o.S(StyleWarn, SymbolWarn), len(res.Unsent), strings.Join(res.Unsent, ", "))
+	}
 }
 
 func describeRoutes(routes []load.Route, limit int) string {

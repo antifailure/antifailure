@@ -207,7 +207,7 @@ func loadFinding(l *report.Load, p report.Policy) *report.Finding {
 		Count: len(l.Regressed), Where: strings.Join(l.Regressed, ", "),
 		Title: fmt.Sprintf("Load crossed %s the manifest sets.",
 			plural(len(l.Regressed), "threshold", "thresholds")),
-		Detail: fmt.Sprintf("%d requests at %.0f a second, p95 %.0fms, %.1f%% failed.",
+		Detail: fmt.Sprintf("%d requests at %.1f a second, p95 %.0fms, %.1f%% failed.",
 			l.Sent, l.Rate, l.P95Ms, l.ErrorRate*100),
 		Fix: "Raise the threshold in load.thresholds, or fix the regression.",
 	}

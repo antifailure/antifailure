@@ -1453,6 +1453,8 @@ af load scenario --only checkout --concurrency 20
 
 Send a short burst, to check the environment answers under any load at all.
 
+Every safe route is sent once, so a route you named is checked even when the burst is short.
+
 ```
 af load smoke [flags]
 ```

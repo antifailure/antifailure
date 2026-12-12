@@ -1144,6 +1144,10 @@ type LoadOptions struct {
 
 	Seed     int64
 	Progress func(load.Progress)
+	// Cover asks for every route of the shape to be sent at least once. Set by
+	// `af load smoke`, whose promise is that the environment answered each
+	// declared route, which a random sample cannot promise.
+	Cover bool
 }
 
 // ResolveLoadRate settles how long to send for and at what multiple of
@@ -1232,7 +1236,7 @@ func (o *Orchestrator) Load(ctx context.Context, opts LoadOptions) (*load.Result
 	res, err := load.Run(ctx, load.Options{
 		BaseURL: status.URL, Shape: sendable, Scale: scale, Duration: duration,
 		Seed: opts.Seed, Clock: o.opts.Clock, Progress: opts.Progress,
-		Baselines: baselines,
+		Baselines: baselines, Cover: opts.Cover,
 	})
 	return res, refused, err
 }

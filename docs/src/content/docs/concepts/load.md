@@ -48,6 +48,7 @@ the report is inconclusive, not a pass. Each completed route's request and
 error counts appear in the report.
 
 A smoke counts 4xx responses as errors: a literal page you named must exist.
+A smoke sends every route of its shape at least once before it samples the mix, so no safe route is skipped by chance.
 An observed production mix retains its recorded 4xx semantics. Neither generator
 follows redirects, because a response cannot authorize another route
 or an external destination.

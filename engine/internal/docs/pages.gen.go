@@ -2747,6 +2747,7 @@ the report is inconclusive, not a pass. Each completed route's request and
 error counts appear in the report.
 
 A smoke counts 4xx responses as errors: a literal page you named must exist.
+A smoke sends every route of its shape at least once before it samples the mix, so no safe route is skipped by chance.
 An observed production mix retains its recorded 4xx semantics. Neither generator
 follows redirects, because a response cannot authorize another route
 or an external destination.
@@ -21421,6 +21422,8 @@ af load scenario --only checkout --concurrency 20
 ### ` + "`" + `af load smoke` + "`" + `
 
 Send a short burst, to check the environment answers under any load at all.
+
+Every safe route is sent once, so a route you named is checked even when the burst is short.
 
 ` + "`" + "`" + "`" + `
 af load smoke [flags]
