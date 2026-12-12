@@ -47,6 +47,8 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+
+	"github.com/antifailure/antifailure/tools/internal/shard"
 )
 
 // hidden is where `ee` is moved while the community suite runs. A rename keeps
@@ -154,7 +156,38 @@ func main() {
 		*root = args[0]
 	}
 
-	rep, err := check(*root, shell)
+	// Verify mode: works on its own -- no shard spec required, no report
+	// written, no tests run, and ee is not hidden or moved. Handled here
+	// before check is called.
+	verifyDir := os.Getenv("AF_EDITION_SHARD_VERIFY")
+	if verifyDir != "" {
+		if err := verifyInventory(*root, shell, verifyDir); err != nil {
+			fmt.Fprintf(os.Stderr, "editioncheck could not run: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
+
+	// Parse shard spec from environment
+	shardEnv := os.Getenv("AF_EDITION_SHARD")
+	spec, ok, err := shard.Parse(shardEnv)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+
+	// Report directory. AF_SHARD_REPORT is a directory; the file written is
+	// <dir>/shard-<index>.txt.
+	reportDir := os.Getenv("AF_SHARD_REPORT")
+
+	shardSpec := shard.ShardSpec{
+		Spec:      spec,
+		Ok:        ok,
+		ReportDir: reportDir,
+		VerifyDir: verifyDir,
+	}
+
+	rep, err := check(*root, shell, shardSpec)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "editioncheck could not run: %v\n", err)
 		os.Exit(1)
@@ -163,6 +196,29 @@ func main() {
 	if !rep.ok() {
 		os.Exit(1)
 	}
+}
+
+// verifyInventory lists the internal engine packages and verifies that the
+// reports in dir cover them exactly once. It takes the runner so it can be
+// tested with a fake. It does not require AF_EDITION_SHARD, does not write a
+// report, does not run any tests, and does not hide or move ee. The shard
+// count N is read from the reports themselves.
+func verifyInventory(root string, run runner, dir string) error {
+	mod := filepath.Join(root, "engine")
+	listed, ok := run(mod, "go", "list", "./internal/...")
+	if !ok {
+		return fmt.Errorf("listing internal packages: %s", listed)
+	}
+	inventory := strings.Fields(listed)
+	if len(inventory) == 0 {
+		return fmt.Errorf("no internal packages found")
+	}
+	n, err := shard.VerifyReports(dir, inventory)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("editioncheck: %d shards cover all %d packages\n", n, len(inventory))
+	return nil
 }
 
 // shell is the real runner.
@@ -179,7 +235,7 @@ func shell(dir string, args ...string) (string, bool) {
 
 // check hides ee, runs the community build and suite, and attributes every
 // failure it finds. ee is restored before it returns, on every path.
-func check(root string, run runner) (report, error) {
+func check(root string, run runner, spec shard.ShardSpec) (report, error) {
 	sw := &swap{ee: filepath.Join(root, "ee"), away: filepath.Join(root, hidden)}
 	if err := sw.recover(); err != nil {
 		return report{}, err
@@ -187,14 +243,83 @@ func check(root string, run runner) (report, error) {
 	if _, err := os.Stat(sw.ee); err != nil {
 		return report{}, fmt.Errorf("no ee directory at %s, so nothing was taken away and nothing was proved: %w", sw.ee, err)
 	}
+	mod := filepath.Join(root, moduleDir)
+
+	// Without ee. A build failure is classified through the same path as a
+	// test failure, because "it does not compile without ee" and "it does not
+	// compile at all" are the same two answers and only one of them is ours.
+	var failed []string
+	evidence := map[string]string{}
+
+	// Shard listing, partition and report happen BEFORE ee is hidden, so a
+	// failure there never touches the tree, and the report is written there too.
+	// Only the resulting package list (or the scope pattern when unsharded) is
+	// passed into the part of check that runs under hidden ee.
+	var testPackages []string
+	if !spec.Ok {
+		// Unsharded mode: use the original scope pattern
+		testPackages = []string{testScope}
+	} else {
+		// Sharded mode: list packages and partition
+		if spec.Spec.Total < 1 {
+			return report{}, fmt.Errorf("shard total must be at least 1")
+		}
+		if spec.Spec.Index < 1 || spec.Spec.Index > spec.Spec.Total {
+			return report{}, fmt.Errorf("shard index %d out of range 1..%d", spec.Spec.Index, spec.Spec.Total)
+		}
+
+		// List all internal packages
+		listed, ok := run(mod, "go", "list", "./internal/...")
+		if !ok {
+			return report{}, fmt.Errorf("listing internal packages: %s", listed)
+		}
+		allPkgs := strings.Fields(listed)
+		if len(allPkgs) == 0 {
+			return report{}, fmt.Errorf("no internal packages found")
+		}
+
+		// Partition into N bins
+		parts := shard.Partition(allPkgs, shard.Weight, spec.Spec.Total)
+
+		// Verify the partition covers everything exactly once
+		if err := shard.Check(allPkgs, parts); err != nil {
+			return report{}, fmt.Errorf("partition check failed: %w", err)
+		}
+
+		// Write report if requested
+		if spec.ReportDir != "" {
+			reportPath := filepath.Join(spec.ReportDir, fmt.Sprintf("shard-%d.txt", spec.Spec.Index))
+			if err := shard.WriteReport(reportPath, spec.Spec, parts[spec.Spec.Index-1]); err != nil {
+				return report{}, fmt.Errorf("write report: %w", err)
+			}
+		}
+
+		// Verify mode
+		if spec.VerifyDir != "" {
+			n, err := shard.VerifyReports(spec.VerifyDir, allPkgs)
+			if err != nil {
+				return report{}, fmt.Errorf("verify reports: %w", err)
+			}
+			fmt.Printf("editioncheck: %d shards cover all %d packages\n", n, len(allPkgs))
+			return report{}, nil
+		}
+
+		// Get the packages for this shard
+		testPackages = parts[spec.Spec.Index-1]
+		if len(testPackages) == 0 {
+			return report{}, fmt.Errorf("shard %d/%d would run zero packages", spec.Spec.Index, spec.Spec.Total)
+		}
+	}
+
+	// Take ee away now that the shard planning cannot fail. A run that is
+	// interrupted must not leave somebody's enterprise source under a dotted
+	// name. This is why the tree is moved rather than deleted, and the
+	// deletion is what the step this replaces did: on a runner that is thrown
+	// away it costs nothing, and the same command in the justfile would have
+	// destroyed a contributor's working copy.
 	if err := sw.hide(); err != nil {
 		return report{}, fmt.Errorf("could not take ee away: %w", err)
 	}
-	// A run that is interrupted must not leave somebody's enterprise source
-	// under a dotted name. This is why the tree is moved rather than deleted,
-	// and the deletion is what the step this replaces did: on a runner that is
-	// thrown away it costs nothing, and the same command in the justfile would
-	// have destroyed a contributor's working copy.
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(sig)
@@ -210,18 +335,22 @@ func check(root string, run runner) (report, error) {
 	hide := sw.hide
 	defer func() { _ = restore() }()
 
-	mod := filepath.Join(root, moduleDir)
-
-	// Without ee. A build failure is classified through the same path as a
-	// test failure, because "it does not compile without ee" and "it does not
-	// compile at all" are the same two answers and only one of them is ours.
-	var failed []string
-	evidence := map[string]string{}
 	if out, ok := run(mod, "go", "build", "./..."); !ok {
 		failed = append(failed, buildPseudoPackage)
 		evidence[buildPseudoPackage] = out
 	} else {
-		out, ok := run(mod, "go", "test", testScope, "-short", "-count=1", "-timeout", "15m")
+		// Run tests for the determined packages
+		var out string
+		var ok bool
+		if !spec.Ok {
+			// Unsharded: use scope pattern
+			out, ok = run(mod, "go", "test", testScope, "-short", "-count=1", "-timeout", "15m")
+		} else {
+			// Sharded: run specific packages
+			args := append([]string{"go", "test"}, testPackages...)
+			args = append(args, "-short", "-count=1", "-timeout", "15m")
+			out, ok = run(mod, args...)
+		}
 		if !ok {
 			failed = failedPackages(out)
 			if len(failed) == 0 {

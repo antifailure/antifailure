@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/antifailure/antifailure/tools/internal/shard"
 	"github.com/stretchr/testify/require"
 )
 
@@ -74,7 +75,7 @@ func flaky(name string) string {
 
 func TestACleanTreePassesWithEeTakenAway(t *testing.T) {
 	root := tree(t, map[string]string{"clean": passing("clean")})
-	rep, err := check(root, shell)
+	rep, err := check(root, shell, shard.ShardSpec{})
 	require.NoError(t, err)
 	require.True(t, rep.ok(), "a tree that needs nothing from ee must pass: %+v", rep)
 	require.Empty(t, rep.unrelated)
@@ -85,7 +86,7 @@ func TestACleanTreePassesWithEeTakenAway(t *testing.T) {
 // their edition boundary was broken by a stale generated file.
 func TestAPackageThatFailsWithEePresentIsNotAnEditionViolation(t *testing.T) {
 	root := tree(t, map[string]string{"stale": alwaysFails("stale")})
-	rep, err := check(root, shell)
+	rep, err := check(root, shell, shard.ShardSpec{})
 	require.NoError(t, err)
 	require.True(t, rep.ok(),
 		"a failure that reproduces with ee present is not this gate's finding")
@@ -97,7 +98,7 @@ func TestAPackageThatFailsWithEePresentIsNotAnEditionViolation(t *testing.T) {
 // The proof it can still say no.
 func TestAPackageThatReachesIntoEeIsRefused(t *testing.T) {
 	root := tree(t, map[string]string{"reaches": readsEE("reaches")})
-	rep, err := check(root, shell)
+	rep, err := check(root, shell, shard.ShardSpec{})
 	require.NoError(t, err)
 	require.Equal(t, []string{"example/engine/internal/reaches"}, rep.dependent)
 	require.False(t, rep.ok(), "a package that needs ee must fail this gate")
@@ -112,7 +113,7 @@ func TestAnUnrelatedFailureDoesNotHideARealViolation(t *testing.T) {
 		"reaches": readsEE("reaches"),
 		"clean":   passing("clean"),
 	})
-	rep, err := check(root, shell)
+	rep, err := check(root, shell, shard.ShardSpec{})
 	require.NoError(t, err)
 	require.False(t, rep.ok(), "the real violation must still refuse the tree")
 	require.Equal(t, []string{"example/engine/internal/reaches"}, rep.dependent)
@@ -124,7 +125,7 @@ func TestAFlakeIsReportedAsUndecidedRatherThanAsAViolation(t *testing.T) {
 	require.NoError(t, os.WriteFile(
 		filepath.Join(root, moduleDir, "internal", "unsteady", "first-run"), []byte("x"), 0o644))
 
-	rep, err := check(root, shell)
+	rep, err := check(root, shell, shard.ShardSpec{})
 	require.NoError(t, err)
 	require.Equal(t, []string{"example/engine/internal/unsteady"}, rep.unclear)
 	require.Empty(t, rep.dependent, "one failure and one pass is not evidence of a dependency")
@@ -144,7 +145,7 @@ func TestATreeThatOnlyCompilesWithEeIsRefused(t *testing.T) {
 		[]byte("package clean\n\nimport \"example/ee\"\n\nvar _ = ee.Name\n"), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(engine, "go.sum"), nil, 0o644))
 
-	rep, err := check(root, shell)
+	rep, err := check(root, shell, shard.ShardSpec{})
 	require.NoError(t, err)
 	require.Equal(t, []string{buildPseudoPackage}, rep.dependent)
 	require.False(t, rep.ok())
@@ -157,7 +158,7 @@ func TestATreeThatDoesNotCompileEitherWayIsNotAnEditionViolation(t *testing.T) {
 		filepath.Join(root, moduleDir, "internal", "broken", "pkg.go"),
 		[]byte("package broken\n\nthis is not go\n"), 0o644))
 
-	rep, err := check(root, shell)
+	rep, err := check(root, shell, shard.ShardSpec{})
 	require.NoError(t, err)
 	require.Equal(t, []string{buildPseudoPackage}, rep.unrelated)
 	require.Empty(t, rep.dependent)
@@ -173,7 +174,7 @@ func TestEeIsPutBackAfterEveryVerdict(t *testing.T) {
 		"reaches": readsEE("reaches"),
 	} {
 		root := tree(t, map[string]string{name: body})
-		_, err := check(root, shell)
+		_, err := check(root, shell, shard.ShardSpec{})
 		require.NoError(t, err)
 		require.DirExists(t, filepath.Join(root, "ee"), "ee was not put back after %s", name)
 		require.NoDirExists(t, filepath.Join(root, hidden))
@@ -183,7 +184,7 @@ func TestEeIsPutBackAfterEveryVerdict(t *testing.T) {
 func TestARunWithNoEeDirectoryIsAnErrorRatherThanAPass(t *testing.T) {
 	root := tree(t, map[string]string{"clean": passing("clean")})
 	require.NoError(t, os.RemoveAll(filepath.Join(root, "ee")))
-	_, err := check(root, shell)
+	_, err := check(root, shell, shard.ShardSpec{})
 	require.Error(t, err, "nothing was taken away, so nothing was proved")
 	require.Contains(t, err.Error(), "nothing was proved")
 }
@@ -213,7 +214,7 @@ func TestASuiteThatFailsWithoutNamingAPackageIsUndecided(t *testing.T) {
 				return "", true
 			}
 			return "signal: killed\n", false
-		})
+		}, shard.ShardSpec{})
 	require.NoError(t, err)
 	require.False(t, rep.ok(), "a suite that died is not a pass and is not a catch")
 	require.Contains(t, rep.render(), "COULD-NOT-LOOK")
@@ -232,7 +233,7 @@ func TestACouldNotLookVerdictCarriesWhatTheFailingRunPrinted(t *testing.T) {
 	require.NoError(t, os.WriteFile(
 		filepath.Join(root, moduleDir, "internal", "unsteady", "first-run"), []byte("x"), 0o644))
 
-	rep, err := check(root, shell)
+	rep, err := check(root, shell, shard.ShardSpec{})
 	require.NoError(t, err)
 	require.Equal(t, []string{"example/engine/internal/unsteady"}, rep.unclear)
 
@@ -264,7 +265,7 @@ func readsEECounting(name string) string {
 // which ran the package alone, so nothing else on the run can have caused what
 // it printed.
 func TestADependentVerdictCarriesWhatItsReproductionPrinted(t *testing.T) {
-	rep, err := check(tree(t, map[string]string{"reaches": readsEECounting("reaches")}), shell)
+	rep, err := check(tree(t, map[string]string{"reaches": readsEECounting("reaches")}), shell, shard.ShardSpec{})
 	require.NoError(t, err)
 	require.Equal(t, []string{"example/engine/internal/reaches"}, rep.dependent)
 	require.Contains(t, rep.evidence["example/engine/internal/reaches"], "attempt 3:",
@@ -282,7 +283,7 @@ func TestASuiteThatDiesWithoutNamingAPackagePrintsWhatItSaid(t *testing.T) {
 				return "", true
 			}
 			return "panic: test timed out after 15m0s\nsignal: killed\n", false
-		})
+		}, shard.ShardSpec{})
 	require.NoError(t, err)
 	require.Contains(t, rep.render(), "panic: test timed out after 15m0s",
 		"the dead suite's output was not printed")
@@ -291,7 +292,7 @@ func TestASuiteThatDiesWithoutNamingAPackagePrintsWhatItSaid(t *testing.T) {
 // A green run prints no evidence section at all, so the section only ever
 // means something failed.
 func TestAPassingTreePrintsNoEvidence(t *testing.T) {
-	rep, err := check(tree(t, map[string]string{"clean": passing("clean")}), shell)
+	rep, err := check(tree(t, map[string]string{"clean": passing("clean")}), shell, shard.ShardSpec{})
 	require.NoError(t, err)
 	require.True(t, rep.ok())
 	require.NotContains(t, rep.render(), "what go printed",
@@ -351,7 +352,7 @@ func TestATreeLeftAsideByAnInterruptedRunIsPutBack(t *testing.T) {
 	root := tree(t, map[string]string{"clean": passing("clean")})
 	require.NoError(t, os.Rename(filepath.Join(root, "ee"), filepath.Join(root, hidden)))
 
-	rep, err := check(root, shell)
+	rep, err := check(root, shell, shard.ShardSpec{})
 	require.NoError(t, err, "a tree left aside by a killed run must be recovered, not reported as missing")
 	require.True(t, rep.ok())
 	require.DirExists(t, filepath.Join(root, "ee"))
@@ -362,7 +363,415 @@ func TestTwoTreesAreARefusalRatherThanAGuess(t *testing.T) {
 	root := tree(t, map[string]string{"clean": passing("clean")})
 	require.NoError(t, os.MkdirAll(filepath.Join(root, hidden), 0o755))
 
-	_, err := check(root, shell)
+	_, err := check(root, shell, shard.ShardSpec{})
 	require.Error(t, err, "which of the two is the real ee is not something this may guess")
 	require.Contains(t, err.Error(), "cannot tell which tree is the real one")
+}
+
+// Shard tests
+
+func TestShardUnshardedRunUsesScopePattern(t *testing.T) {
+	// Unsharded run should use testScope pattern, not explicit package list
+	var testArgs [][]string
+	root := tree(t, map[string]string{
+		"pkg1": passing("pkg1"),
+		"pkg2": passing("pkg2"),
+	})
+	_, err := check(root, func(dir string, args ...string) (string, bool) {
+		testArgs = append(testArgs, args)
+		if args[1] == "build" {
+			return "", true
+		}
+		if args[1] == "test" && len(args) > 2 && args[2] == testScope {
+			return "ok  \texample/engine/internal/pkg1\t0.001s\nok  \texample/engine/internal/pkg2\t0.001s\n", true
+		}
+		return "", false
+	}, shard.ShardSpec{})
+	require.NoError(t, err)
+	// Check that testScope was used
+	found := false
+	for _, args := range testArgs {
+		if len(args) >= 3 && args[1] == "test" && args[2] == testScope {
+			found = true
+			break
+		}
+	}
+	require.True(t, found, "unsharded run should use testScope pattern")
+}
+
+func TestShardShardedRunIssuesRightGoTestArgs(t *testing.T) {
+	var testArgs [][]string
+	root := tree(t, map[string]string{
+		"pkg1": passing("pkg1"),
+		"pkg2": passing("pkg2"),
+		"pkg3": passing("pkg3"),
+	})
+	spec := shard.ShardSpec{Spec: shard.Spec{Index: 1, Total: 2}, Ok: true}
+	_, err := check(root, func(dir string, args ...string) (string, bool) {
+		testArgs = append(testArgs, args)
+		if args[1] == "build" {
+			return "", true
+		}
+		if args[1] == "list" {
+			return "example/engine/internal/pkg1\nexample/engine/internal/pkg2\nexample/engine/internal/pkg3\n", true
+		}
+		if args[1] == "test" {
+			// Should be explicit package list, not testScope
+			return "ok  \texample/engine/internal/pkg1\t0.001s\nok  \texample/engine/internal/pkg2\t0.001s\n", true
+		}
+		return "", false
+	}, spec)
+	require.NoError(t, err)
+	// Check that explicit packages were used, not testScope
+	foundExplicit := false
+	foundScope := false
+	for _, args := range testArgs {
+		if len(args) >= 3 && args[1] == "test" {
+			if args[2] == testScope {
+				foundScope = true
+			} else if strings.HasPrefix(args[2], "example/engine/internal/") {
+				foundExplicit = true
+			}
+		}
+	}
+	require.True(t, foundExplicit, "sharded run should use explicit package list")
+	require.False(t, foundScope, "sharded run should not use testScope pattern")
+}
+
+func TestShardUnionOverAllShardsEqualsListing(t *testing.T) {
+	for _, N := range []int{2, 3, 4} {
+		t.Run(fmt.Sprintf("N=%d", N), func(t *testing.T) {
+			var allPackages []string
+			for i := 1; i <= N; i++ {
+				spec := shard.ShardSpec{Spec: shard.Spec{Index: i, Total: N}, Ok: true}
+				var testArgs [][]string
+				root := tree(t, map[string]string{
+					"pkg1": passing("pkg1"),
+					"pkg2": passing("pkg2"),
+					"pkg3": passing("pkg3"),
+					"pkg4": passing("pkg4"),
+				})
+				_, err := check(root, func(dir string, args ...string) (string, bool) {
+					testArgs = append(testArgs, args)
+					if args[1] == "build" {
+						return "", true
+					}
+					if args[1] == "list" {
+						return "example/engine/internal/pkg1\nexample/engine/internal/pkg2\nexample/engine/internal/pkg3\nexample/engine/internal/pkg4\n", true
+					}
+					if args[1] == "test" {
+						return "ok  \texample/engine/internal/pkg1\t0.001s\nok  \texample/engine/internal/pkg2\t0.001s\nok  \texample/engine/internal/pkg3\t0.001s\nok  \texample/engine/internal/pkg4\t0.001s\n", true
+					}
+					return "", false
+				}, spec)
+				require.NoError(t, err)
+				// Extract packages from test commands
+				for _, args := range testArgs {
+					if args[1] == "test" {
+						for _, arg := range args[2:] {
+							if strings.HasPrefix(arg, "example/engine/internal/") {
+								allPackages = append(allPackages, arg)
+							}
+						}
+					}
+				}
+			}
+			expected := []string{
+				"example/engine/internal/pkg1",
+				"example/engine/internal/pkg2",
+				"example/engine/internal/pkg3",
+				"example/engine/internal/pkg4",
+			}
+			// Sort and deduplicate
+			seen := map[string]bool{}
+			var unique []string
+			for _, p := range allPackages {
+				if !seen[p] {
+					seen[p] = true
+					unique = append(unique, p)
+				}
+			}
+			sortStrings(unique)
+			sortStrings(expected)
+			require.Equal(t, expected, unique, "union over all shards should equal listing")
+		})
+	}
+}
+
+func TestShardEmptySliceErrors(t *testing.T) {
+	// N=3 with only 2 packages -> 3 bins for 2 packages -> one empty bin
+	spec := shard.ShardSpec{Spec: shard.Spec{Index: 3, Total: 3}, Ok: true}
+	root := tree(t, map[string]string{
+		"pkg1": passing("pkg1"),
+		"pkg2": passing("pkg2"),
+	})
+	_, err := check(root, func(dir string, args ...string) (string, bool) {
+		if args[1] == "build" {
+			return "", true
+		}
+		if args[1] == "list" {
+			return "example/engine/internal/pkg1\nexample/engine/internal/pkg2\n", true
+		}
+		return "", false
+	}, spec)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "zero packages")
+}
+
+func TestShardBadSpecErrors(t *testing.T) {
+	spec := shard.ShardSpec{Spec: shard.Spec{Index: 5, Total: 4}, Ok: true}
+	root := tree(t, map[string]string{"pkg1": passing("pkg1")})
+	_, err := check(root, func(dir string, args ...string) (string, bool) {
+		if args[1] == "build" {
+			return "", true
+		}
+		if args[1] == "list" {
+			return "example/engine/internal/pkg1\n", true
+		}
+		return "", false
+	}, spec)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "index 5 out of range")
+}
+
+func TestShardVerifyModePasses(t *testing.T) {
+	dir := t.TempDir()
+	N := 3
+	// Create report files for all shards
+	universe := []string{
+		"example/engine/internal/pkg1",
+		"example/engine/internal/pkg2",
+		"example/engine/internal/pkg3",
+	}
+	parts := shard.Partition(universe, shard.Weight, N)
+	for i := 1; i <= N; i++ {
+		reportPath := filepath.Join(dir, fmt.Sprintf("shard-%d.txt", i))
+		if err := shard.WriteReport(reportPath, shard.Spec{Index: i, Total: N}, parts[i-1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	spec := shard.ShardSpec{Spec: shard.Spec{Index: 1, Total: N}, Ok: true, VerifyDir: dir}
+	root := tree(t, map[string]string{
+		"pkg1": passing("pkg1"),
+		"pkg2": passing("pkg2"),
+		"pkg3": passing("pkg3"),
+	})
+	_, err := check(root, func(dir string, args ...string) (string, bool) {
+		if args[1] == "build" {
+			return "", true
+		}
+		if args[1] == "list" {
+			return "example/engine/internal/pkg1\nexample/engine/internal/pkg2\nexample/engine/internal/pkg3\n", true
+		}
+		return "", false
+	}, spec)
+	require.NoError(t, err)
+}
+
+func TestShardVerifyModeFailsMissingShard(t *testing.T) {
+	dir := t.TempDir()
+	N := 3
+	// Only create 2 of 3 report files
+	universe := []string{
+		"example/engine/internal/pkg1",
+		"example/engine/internal/pkg2",
+		"example/engine/internal/pkg3",
+	}
+	parts := shard.Partition(universe, shard.Weight, N)
+	for i := 1; i < N; i++ {
+		reportPath := filepath.Join(dir, fmt.Sprintf("shard-%d.txt", i))
+		if err := shard.WriteReport(reportPath, shard.Spec{Index: i, Total: N}, parts[i-1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	spec := shard.ShardSpec{Spec: shard.Spec{Index: 1, Total: N}, Ok: true, VerifyDir: dir}
+	root := tree(t, map[string]string{
+		"pkg1": passing("pkg1"),
+		"pkg2": passing("pkg2"),
+		"pkg3": passing("pkg3"),
+	})
+	_, err := check(root, func(dir string, args ...string) (string, bool) {
+		if args[1] == "build" {
+			return "", true
+		}
+		if args[1] == "list" {
+			return "example/engine/internal/pkg1\nexample/engine/internal/pkg2\nexample/engine/internal/pkg3\n", true
+		}
+		return "", false
+	}, spec)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "expected 3 shards, found 2")
+}
+
+// AF_SHARD_REPORT is a directory; the report file is <dir>/shard-1.txt and it
+// must be written before any test command runs.
+func TestShardReportWrittenBeforeTest(t *testing.T) {
+	reportDir := t.TempDir()
+	spec := shard.ShardSpec{Spec: shard.Spec{Index: 1, Total: 2}, Ok: true, ReportDir: reportDir}
+	var reportWritten bool
+	root := tree(t, map[string]string{
+		"pkg1": passing("pkg1"),
+		"pkg2": passing("pkg2"),
+	})
+	_, err := check(root, func(dir string, args ...string) (string, bool) {
+		if args[1] == "build" {
+			return "", true
+		}
+		if args[1] == "list" {
+			return "example/engine/internal/pkg1\nexample/engine/internal/pkg2\n", true
+		}
+		if args[1] == "test" {
+			// Check if report exists before test runs
+			reportPath := filepath.Join(reportDir, "shard-1.txt")
+			if _, err := os.Stat(reportPath); err == nil {
+				reportWritten = true
+			}
+			return "ok  \texample/engine/internal/pkg1\t0.001s\nok  \texample/engine/internal/pkg2\t0.001s\n", true
+		}
+		return "", false
+	}, spec)
+	require.NoError(t, err)
+	require.True(t, reportWritten, "report file should be written before test command runs")
+}
+
+func TestVerifyInventoryCompleteReportsPass(t *testing.T) {
+	dir := t.TempDir()
+	N := 3
+	universe := []string{
+		"example/engine/internal/pkg1",
+		"example/engine/internal/pkg2",
+		"example/engine/internal/pkg3",
+	}
+	parts := shard.Partition(universe, shard.Weight, N)
+	for i := 1; i <= N; i++ {
+		if err := shard.WriteReport(filepath.Join(dir, fmt.Sprintf("shard-%d.txt", i)), shard.Spec{Index: i, Total: N}, parts[i-1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root := tree(t, map[string]string{
+		"pkg1": passing("pkg1"),
+		"pkg2": passing("pkg2"),
+		"pkg3": passing("pkg3"),
+	})
+	err := verifyInventory(root, func(dir string, args ...string) (string, bool) {
+		if args[1] == "list" {
+			return "example/engine/internal/pkg1\nexample/engine/internal/pkg2\nexample/engine/internal/pkg3\n", true
+		}
+		return "", false
+	}, dir)
+	if err != nil {
+		t.Fatalf("verify inventory should pass: %v", err)
+	}
+}
+
+func TestVerifyInventoryMissingShardFails(t *testing.T) {
+	dir := t.TempDir()
+	N := 3
+	universe := []string{
+		"example/engine/internal/pkg1",
+		"example/engine/internal/pkg2",
+		"example/engine/internal/pkg3",
+	}
+	parts := shard.Partition(universe, shard.Weight, N)
+	for i := 1; i < N; i++ {
+		if err := shard.WriteReport(filepath.Join(dir, fmt.Sprintf("shard-%d.txt", i)), shard.Spec{Index: i, Total: N}, parts[i-1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root := tree(t, map[string]string{
+		"pkg1": passing("pkg1"),
+		"pkg2": passing("pkg2"),
+		"pkg3": passing("pkg3"),
+	})
+	err := verifyInventory(root, func(dir string, args ...string) (string, bool) {
+		if args[1] == "list" {
+			return "example/engine/internal/pkg1\nexample/engine/internal/pkg2\nexample/engine/internal/pkg3\n", true
+		}
+		return "", false
+	}, dir)
+	if err == nil || !strings.Contains(err.Error(), "expected 3 shards, found 2") {
+		t.Fatalf("verify inventory should fail for missing shard: %v", err)
+	}
+}
+
+func TestVerifyInventoryPackageInNoReportFails(t *testing.T) {
+	dir := t.TempDir()
+	if err := shard.WriteReport(filepath.Join(dir, "shard-1.txt"), shard.Spec{Index: 1, Total: 2}, []string{"example/engine/internal/pkg1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := shard.WriteReport(filepath.Join(dir, "shard-2.txt"), shard.Spec{Index: 2, Total: 2}, []string{"example/engine/internal/pkg2"}); err != nil {
+		t.Fatal(err)
+	}
+	root := tree(t, map[string]string{
+		"pkg1": passing("pkg1"),
+		"pkg2": passing("pkg2"),
+		"pkg3": passing("pkg3"),
+	})
+	err := verifyInventory(root, func(dir string, args ...string) (string, bool) {
+		if args[1] == "list" {
+			return "example/engine/internal/pkg1\nexample/engine/internal/pkg2\nexample/engine/internal/pkg3\n", true
+		}
+		return "", false
+	}, dir)
+	if err == nil || !strings.Contains(err.Error(), "missing") {
+		t.Fatalf("verify inventory should fail for package in no report: %v", err)
+	}
+}
+
+func TestVerifyInventoryPackageInTwoReportsFails(t *testing.T) {
+	dir := t.TempDir()
+	if err := shard.WriteReport(filepath.Join(dir, "shard-1.txt"), shard.Spec{Index: 1, Total: 2}, []string{"example/engine/internal/pkg1", "example/engine/internal/pkg2"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := shard.WriteReport(filepath.Join(dir, "shard-2.txt"), shard.Spec{Index: 2, Total: 2}, []string{"example/engine/internal/pkg1", "example/engine/internal/pkg3"}); err != nil {
+		t.Fatal(err)
+	}
+	root := tree(t, map[string]string{
+		"pkg1": passing("pkg1"),
+		"pkg2": passing("pkg2"),
+		"pkg3": passing("pkg3"),
+	})
+	err := verifyInventory(root, func(dir string, args ...string) (string, bool) {
+		if args[1] == "list" {
+			return "example/engine/internal/pkg1\nexample/engine/internal/pkg2\nexample/engine/internal/pkg3\n", true
+		}
+		return "", false
+	}, dir)
+	if err == nil || !strings.Contains(err.Error(), "duplicate") {
+		t.Fatalf("verify inventory should fail for package in two reports: %v", err)
+	}
+}
+
+func TestVerifyInventoryUnknownPackageFails(t *testing.T) {
+	dir := t.TempDir()
+	if err := shard.WriteReport(filepath.Join(dir, "shard-1.txt"), shard.Spec{Index: 1, Total: 2}, []string{"example/engine/internal/pkg1", "example/engine/internal/pkg2", "example/engine/internal/not-in-inventory"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := shard.WriteReport(filepath.Join(dir, "shard-2.txt"), shard.Spec{Index: 2, Total: 2}, []string{"example/engine/internal/pkg3"}); err != nil {
+		t.Fatal(err)
+	}
+	root := tree(t, map[string]string{
+		"pkg1": passing("pkg1"),
+		"pkg2": passing("pkg2"),
+		"pkg3": passing("pkg3"),
+	})
+	err := verifyInventory(root, func(dir string, args ...string) (string, bool) {
+		if args[1] == "list" {
+			return "example/engine/internal/pkg1\nexample/engine/internal/pkg2\nexample/engine/internal/pkg3\n", true
+		}
+		return "", false
+	}, dir)
+	if err == nil || !strings.Contains(err.Error(), "unknown") {
+		t.Fatalf("verify inventory should fail for unknown package: %v", err)
+	}
+}
+
+func sortStrings(s []string) {
+	for i := 0; i < len(s); i++ {
+		for j := i + 1; j < len(s); j++ {
+			if s[i] > s[j] {
+				s[i], s[j] = s[j], s[i]
+			}
+		}
+	}
 }
