@@ -42,9 +42,14 @@ import (
 // Three deliberate simplifications, each because a stricter version would
 // break the unmodified application for no gain inside an environment:
 //
-//   - Keys are not verified. The application presents production keys, and
-//     the sidecar refuses a live key on the tripwire before this is reached.
-//     The role claim of a JWT is read WITHOUT checking its signature, so
+//   - Keys are not verified. The application may present production's key.
+//     It is not stored, logged or sent anywhere: this route is answered in
+//     process and the sentinel address is never dialled. Nothing refuses such
+//     a key before this is reached, on purpose, because a key of this shape
+//     is also the environment's own branch key and a refusal would break
+//     every Supabase environment. What keeps production's key from a real
+//     host is the egress policy: the host scope of a Supabase branch, or the
+//     default block on every other Supabase route. The role claim of a JWT is read WITHOUT checking its signature, so
 //     service_role may read a private bucket and any other caller reads only
 //     public buckets. Supabase's current opaque keys are recognised by their
 //     published prefix, because they carry no role to read: sb_secret_ is
@@ -64,14 +69,111 @@ import (
 const (
 	supaBasePath = "/storage/v1"
 
-	supaMaxObjectBytes = 64 << 20  // 64 MiB per object, the largest one the emulator will hold.
-	supaMaxTotalBytes  = 256 << 20 // 256 MiB across every object.
-	supaMaxBuckets     = 1000
-	supaMaxObjects     = 100000
-	supaMaxPathBytes   = 1024
-	supaMaxSignSeconds = 365 * 24 * 60 * 60
-	supaUploadTTL      = 2 * time.Hour
+	supaMaxObjectBytes   = 64 << 20  // 64 MiB per object, the largest one the emulator will hold.
+	supaMaxTotalBytes    = 256 << 20 // 256 MiB across every object.
+	supaMaxBuckets       = 1000
+	supaMaxObjects       = 100000
+	supaMaxPathBytes     = 1024
+	supaMaxSignSeconds   = 365 * 24 * 60 * 60
+	supaUploadTTL        = 2 * time.Hour
+	supaMaxMimeTypes     = 100                            // maximum entries in a bucket's allowed_mime_types list.
+	supaMaxMimeTypeBytes = 256                            // maximum bytes per allowed_mime_types entry.
+	supaMaxJSONBodyBytes = 1 << 20                        // 1 MiB for non-upload JSON bodies.
+	supaLargeBodyBytes   = supaMaxObjectBytes + (1 << 20) // ~65 MiB for object upload bodies.
 )
+
+// checkMimeTypes validates a bucket's allowed_mime_types list against the
+// emulator's bounds. It is called before taking the store lock so a refused
+// create or update leaves the bucket unchanged. An empty list and a missing
+// field are accepted as they are today; a null value is handled by the caller
+// and is not passed here.
+func checkMimeTypes(list []string) *supaResponse {
+	if len(list) > supaMaxMimeTypes {
+		r := supaErr(http.StatusBadRequest, "InvalidRequest", "invalid_request",
+			"allowed_mime_types holds more than 100 entries")
+		return &r
+	}
+	for _, entry := range list {
+		if len(entry) > supaMaxMimeTypeBytes {
+			r := supaErr(http.StatusBadRequest, "InvalidRequest", "invalid_request",
+				"an allowed_mime_types entry is longer than 256 bytes")
+			return &r
+		}
+	}
+	return nil
+}
+
+// supaBodyLimit returns the body size limit for a method and path. It mirrors
+// the dispatch in route and routeObject exactly. A reserved first segment
+// (list, move, copy, sign, upload, public, authenticated, info) takes its
+// small route only when routeObject's own conditions hold for that method and
+// segment count. Otherwise routeObject falls through to the direct object
+// routes, where the first segment is a bucket name. So the large limit
+// (supaLargeBodyBytes) applies to POST and PUT on /storage/v1/object/{bucket}/
+// {path...}, including a bucket named like a reserved word, and to PUT on
+// /storage/v1/object/upload/sign/{bucket}/{path...} (signedUpload). Everything
+// else gets the small limit (supaMaxJSONBodyBytes).
+//
+// This function and routeObject must be changed together. If a route's
+// conditions change there, change them here too.
+func supaBodyLimit(method, path string) int64 {
+	rest, ok := strings.CutPrefix(path, supaBasePath)
+	if !ok || (rest != "" && rest[0] != '/') {
+		return supaMaxJSONBodyBytes
+	}
+	segs := splitSegments(rest)
+	if len(segs) < 2 || segs[0] != "object" {
+		return supaMaxJSONBodyBytes
+	}
+	rel := segs[1:] // the slice routeObject receives
+
+	switch rel[0] {
+	case "list-v2":
+		return supaMaxJSONBodyBytes
+	case "list":
+		if len(rel) == 2 && method == http.MethodPost {
+			return supaMaxJSONBodyBytes
+		}
+	case "move", "copy":
+		if len(rel) == 1 && method == http.MethodPost {
+			return supaMaxJSONBodyBytes
+		}
+	case "sign":
+		if len(rel) >= 2 && method == http.MethodPost {
+			return supaMaxJSONBodyBytes
+		}
+		if len(rel) >= 3 && method == http.MethodGet {
+			return supaMaxJSONBodyBytes
+		}
+	case "upload":
+		if len(rel) >= 4 && rel[1] == "sign" {
+			switch method {
+			case http.MethodPut:
+				return supaLargeBodyBytes
+			case http.MethodPost:
+				return supaMaxJSONBodyBytes
+			}
+		}
+	case "public", "authenticated":
+		if len(rel) >= 3 && (method == http.MethodGet || method == http.MethodHead) {
+			return supaMaxJSONBodyBytes
+		}
+	case "info":
+		if len(rel) >= 3 && method == http.MethodGet {
+			return supaMaxJSONBodyBytes
+		}
+	}
+
+	// Direct object routes: rel[0] is the bucket.
+	if len(rel) == 1 {
+		// A prefix delete carries a JSON body; otherwise it is a 404.
+		return supaMaxJSONBodyBytes
+	}
+	if method == http.MethodPost || method == http.MethodPut {
+		return supaLargeBodyBytes
+	}
+	return supaMaxJSONBodyBytes
+}
 
 // supaStorage is one emulated Storage service. Every field is guarded by mu
 // except key, which is written once in newSupaStorage and only read after.
@@ -160,6 +262,19 @@ func sharedSupaStorage() *supaStorage {
 // Handle answers one call. It never panics on a malformed request: every
 // decoding failure is a 400 in the Storage error shape.
 func (s *supaStorage) Handle(req supaRequest) supaResponse {
+	// Check body size before routing. This bounds callers that bypass the
+	// adapter (tests, other callers) to the same limits serveSupabaseStorage
+	// enforces.
+	limit := supaBodyLimit(req.Method, req.Path)
+	if int64(len(req.Body)) > limit {
+		var msg string
+		if limit == supaLargeBodyBytes {
+			msg = "The object exceeded the maximum allowed size"
+		} else {
+			msg = "The request body exceeded the maximum allowed size"
+		}
+		return supaErr(http.StatusRequestEntityTooLarge, "EntityTooLarge", "EntityTooLarge", msg)
+	}
 	return s.route(req)
 }
 
@@ -212,6 +327,8 @@ func (s *supaStorage) routeBucket(req supaRequest, segs []string) supaResponse {
 	return supaErr(http.StatusNotFound, "NotFound", "not_found", "Not found")
 }
 
+// routeObject and supaBodyLimit must be changed together: supaBodyLimit
+// sizes each body by these same conditions.
 func (s *supaStorage) routeObject(req supaRequest, segs []string) supaResponse {
 	if len(segs) == 0 {
 		return supaErr(http.StatusNotFound, "NotFound", "not_found", "Not found")
@@ -341,6 +458,9 @@ func (s *supaStorage) createBucket(body []byte) supaResponse {
 	if in.FileSizeLimit < 0 {
 		return supaErr(http.StatusBadRequest, "InvalidRequest", "invalid_request", "file_size_limit cannot be negative")
 	}
+	if err := checkMimeTypes(in.AllowedMimeTypes); err != nil {
+		return *err
+	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -455,6 +575,11 @@ func (s *supaStorage) updateBucket(id string, body []byte) supaResponse {
 				return supaErr(http.StatusBadRequest, "InvalidRequest", "invalid_request", "allowed_mime_types must be a list")
 			}
 			mimes = &list
+		}
+	}
+	if mimes != nil {
+		if err := checkMimeTypes(*mimes); err != nil {
+			return *err
 		}
 	}
 
@@ -1791,11 +1916,11 @@ func serveSupabaseStorage(w io.Writer, req *http.Request, rec *record) {
 			"The storage request could not be answered")
 		_ = writeRawResponse(w, resp.Status, resp.Header, resp.Body)
 	}()
-	const maxBody = supaMaxObjectBytes + (1 << 20)
+	limit := supaBodyLimit(req.Method, req.URL.Path)
 	var body []byte
 	if req.Body != nil {
 		var err error
-		body, err = io.ReadAll(io.LimitReader(req.Body, maxBody+1))
+		body, err = io.ReadAll(io.LimitReader(req.Body, limit+1))
 		_ = req.Body.Close()
 		if err != nil {
 			rec.Error = err.Error()
@@ -1804,9 +1929,14 @@ func serveSupabaseStorage(w io.Writer, req *http.Request, rec *record) {
 		}
 	}
 	var resp supaResponse
-	if len(body) > maxBody {
-		resp = supaErr(http.StatusRequestEntityTooLarge, "EntityTooLarge", "EntityTooLarge",
-			"The object exceeded the maximum allowed size")
+	if int64(len(body)) > limit {
+		var msg string
+		if limit == supaLargeBodyBytes {
+			msg = "The object exceeded the maximum allowed size"
+		} else {
+			msg = "The request body exceeded the maximum allowed size"
+		}
+		resp = supaErr(http.StatusRequestEntityTooLarge, "EntityTooLarge", "EntityTooLarge", msg)
 	} else {
 		resp = sharedSupaStorage().Handle(supaRequest{
 			Method: req.Method,

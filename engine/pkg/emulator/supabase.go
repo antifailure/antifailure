@@ -51,8 +51,10 @@ var supabaseStorage = &Emulator{
 			Hosts: []string{"*.supabase.co"},
 			Proves: "createBucket, upload, download, list, createSignedUrl and remove, " +
 				"through @supabase/supabase-js 2.120.0",
-			Note: "Keys are not verified, because the application presents production keys " +
-				"and the sidecar refuses a live key before this is reached. A JWT's role is " +
+			Note: "Keys are not verified, because the application may present production's key. " +
+				"The key is never stored, logged or sent anywhere, since this route is answered in the sidecar. " +
+				"Production's key is kept from a real host by the egress policy (a Supabase branch's host scope, " +
+				"or the default block on every other Supabase route), not by a check of its shape. A JWT's role is " +
 				"read without checking its signature. A secret key (sb_secret_) reads a private " +
 				"bucket, a publishable key (sb_publishable_) and any other caller read only " +
 				"public buckets. Uploads, moves and deletes are accepted from any caller, " +
