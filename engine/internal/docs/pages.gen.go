@@ -20123,6 +20123,11 @@ policy block, which decides what fails the check and what is only reported.
 Load runs when the manifest enables it. A missing traffic source produces a
 read-only smoke from the literal safe routes, not a production benchmark.
 
+With load.during_agents or --load-during-agents, the load phase runs at the same
+time as the agents, so latency is measured under agent traffic and the agents
+run under load. The database insights then include the queries the load run
+made.
+
 Every phase is timed. The run ends with a table of where the time went, the JSON
 report carries the same list under phases, and each phase is on the event stream
 as phase.started and phase.finished.
@@ -20155,6 +20160,7 @@ af ci --report report.md --report-json report.json --keep
 | ` + "`" + `--docs` + "`" + ` | - | Where documentation links point. |
 | ` + "`" + `--keep` + "`" + ` | ` + "`" + `false` + "`" + ` | Leave the environment up, for debugging a failure. |
 | ` + "`" + `--load` + "`" + ` | ` + "`" + `false` + "`" + ` | Generate load even when the manifest's load block is off. |
+| ` + "`" + `--load-during-agents` + "`" + ` | ` + "`" + `false` + "`" + ` | Run the load phase at the same time as the agents, so each is measured under the other's traffic. Applies when load runs. |
 | ` + "`" + `--report` + "`" + ` | - | Write the report here as well as to the terminal. |
 | ` + "`" + `--report-json` + "`" + ` | - | Write the same report here as JSON, for a program to read. |
 | ` + "`" + `--runner` + "`" + ` | - | Path to the runner's entry point. |
@@ -29193,6 +29199,7 @@ Traffic shaped like production, sent at an environment. Results are never absolu
 | --- | --- | --- | --- |
 | ` + "`" + `comparison` + "`" + ` | object | no | Run this same workload against the base branch too, and difference the two. A second environment is brought up from the base revision and pinned to the candidate's golden, so both sides start from identical rows, and both are sent the same request sequence under the same seed. This is the only part of load that measures a base branch delta. What the seed cannot control is said in the report rather than left implied: two runs against two environments are not a controlled experiment, so a difference is a difference and a threshold is what turns it into a verdict. |
 | ` + "`" + `duration` + "`" + ` | string | no | How long to run. Capped at fifteen minutes. Defaults to ` + "`" + `2m` + "`" + `. Matches ` + "`" + `^[0-9]+(s\|m)$` + "`" + `. |
+| ` + "`" + `during_agents` + "`" + ` | boolean | no | Run the load phase of af ci at the same time as the agents, so latency is measured while the agents drive the environment and the agents run while it is under load. Thresholds apply unchanged. The database insights then include the queries the load run made. Defaults to ` + "`" + `false` + "`" + `. |
 | ` + "`" + `enabled` + "`" + ` | boolean | no | Defaults to ` + "`" + `false` + "`" + `. |
 | ` + "`" + `safe_routes` + "`" + ` | list of string | no | Routes that may be called freely because they do not mutate state. Max items 500. |
 | ` + "`" + `scale` + "`" + ` | number | no | Fraction of production arrival rate to reproduce. Defaults to ` + "`" + `0.05` + "`" + `. Minimum 0.001, maximum 1. |

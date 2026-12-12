@@ -52,7 +52,7 @@ import (
 
 func newCICommand(e *Env) *cobra.Command {
 	var branch, output, jsonOutput, docsBase, runner, baseline, saveBaseline string
-	var skipTeardown, withLoad bool
+	var skipTeardown, withLoad, withLoadDuringAgents bool
 	var timeout time.Duration
 	cmd := &cobra.Command{
 		Use:   "ci",
@@ -67,6 +67,11 @@ policy block, which decides what fails the check and what is only reported.
 
 Load runs when the manifest enables it. A missing traffic source produces a
 read-only smoke from the literal safe routes, not a production benchmark.
+
+With load.during_agents or --load-during-agents, the load phase runs at the same
+time as the agents, so latency is measured under agent traffic and the agents
+run under load. The database insights then include the queries the load run
+made.
 
 Every phase is timed. The run ends with a table of where the time went, the JSON
 report carries the same list under phases, and each phase is on the event stream
@@ -356,7 +361,29 @@ change.`),
 				})
 			}
 
+			// Decided once, here, so the two paths below cannot disagree about
+			// whether load runs and where it runs.
+			concurrentLoad := shouldRunLoad(m, withLoad) && loadDuringAgents(m, withLoadDuringAgents)
+
 			e.Out.Section("Running workflows")
+			// The concurrent load starts before the agents and is joined after
+			// them. Its thresholds are read here and handed over by value, so the
+			// goroutine reads nothing af ci writes. Its phase is recorded from
+			// inside the goroutine, which is what lets the phase table show the
+			// two overlapping.
+			var waitLoad func() loadOutcome
+			if concurrentLoad {
+				e.Out.Section("Generating load")
+				p95, errorRate := o.Thresholds()
+				waitLoad = startLoad(func() loadOutcome {
+					var out loadOutcome
+					_ = rec.Run("load", func() error {
+						out = runLoad(ctx, o, p95, errorRate)
+						return nil
+					})
+					return out
+				})
+			}
 			var test *env.TestReport
 			var testErr error
 			_ = rec.Run("agents", func() error {
@@ -381,6 +408,14 @@ change.`),
 				run.Invariants = append(run.Invariants, reportInvariants(test.Invariants)...)
 			}
 
+			// Joined here, after the agents have returned and before anything
+			// else reads or writes the run. Waiting is unconditional: the load is
+			// not cancelled when the agents fail, so it has to be collected even
+			// when they did.
+			if waitLoad != nil {
+				applyConcurrentLoad(e, &run, waitLoad())
+			}
+
 			// After the workflows, because the query regression and the plan
 			// statements come from what this environment actually ran.
 			_ = rec.Run("db-insights", func() error {
@@ -389,27 +424,11 @@ change.`),
 				return nil
 			})
 
-			if shouldRunLoad(m, withLoad) {
+			if shouldRunLoad(m, withLoad) && !concurrentLoad {
 				_ = rec.Run("load", func() error {
 					e.Out.Section("Generating load")
-					// DefaultDuration rather than Duration, so the manifest's own
-					// load.duration still decides. The hardcoded 30s used to sit
-					// in the slot that overrides it.
-					res, refused, lErr := o.Load(ctx, env.LoadOptions{
-						DefaultDuration: 30 * time.Second, DefaultScale: 1,
-					})
-					switch {
-					case lErr != nil:
-						// The header with nothing under it is how this read
-						// before: a load run that failed outright produced the
-						// section and no finding, and silence is read as success.
-						e.Out.Printf("  %s %s\n", e.Out.S(StyleWarn, SymbolWarn), lErr.Error())
-						run.Notes = append(run.Notes, "the load run did not complete: "+lErr.Error())
-						run.Load = incompleteLoadReport(res, refused, lErr)
-					default:
-						p95, errorRate := o.Thresholds()
-						run.Load = loadReport(res, refused, p95, errorRate, &run)
-					}
+					p95, errorRate := o.Thresholds()
+					applyLoad(e, &run, runLoad(ctx, o, p95, errorRate))
 					return nil
 				})
 			}
@@ -501,6 +520,8 @@ change.`),
 	cmd.Flags().BoolVar(&skipTeardown, "keep", false, "Leave the environment up, for debugging a failure")
 	cmd.Flags().BoolVar(&withLoad, "load", false,
 		"Generate load even when the manifest's load block is off")
+	cmd.Flags().BoolVar(&withLoadDuringAgents, "load-during-agents", false,
+		"Run the load phase at the same time as the agents, so each is measured under the other's traffic. Applies when load runs")
 	cmd.Flags().DurationVar(&timeout, "timeout", 30*time.Minute, "Give up after this long")
 	cmd.Flags().StringVar(&docsBase, "docs", "", "Where documentation links point")
 	cmd.Flags().StringVar(&runner, "runner", "", "Path to the runner's entry point")

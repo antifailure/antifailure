@@ -1647,7 +1647,10 @@ func TestSchemaConstraintReport(t *testing.T) {
 //
 // Then 926. The policy.coverage block adds seven: its type, its level (type and
 // enum) and its minimum (type, minimum, maximum), on top of the 919 above.
-const wantConstraints = 926
+//
+// Then 927: load.during_agents adds one typed property, and its boolean type is
+// the constraint the pass counts for it.
+const wantConstraints = 927
 
 // wantExceptions is how many constraints schemabounds.go deliberately does not
 // enforce. Every one is a published row that is wrong rather than a gap, and

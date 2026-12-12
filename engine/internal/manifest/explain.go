@@ -483,6 +483,9 @@ func Explain(m *schema.Manifest, width int) string {
 		b.WriteString("\nLoad\n")
 		fmt.Fprintf(&b, "  source       %s at %.0f%% of production rate for %s\n",
 			m.Load.Source, m.Load.Scale*100, m.Load.Duration)
+		if m.Load.DuringAgents {
+			fmt.Fprintf(&b, "  during_agents %s\n", value("on, the load phase runs beside the agents", 15, width))
+		}
 	}
 
 	if m.Diversity != nil && m.Diversity.Enabled {

@@ -160,6 +160,11 @@ policy block, which decides what fails the check and what is only reported.
 Load runs when the manifest enables it. A missing traffic source produces a
 read-only smoke from the literal safe routes, not a production benchmark.
 
+With load.during_agents or --load-during-agents, the load phase runs at the same
+time as the agents, so latency is measured under agent traffic and the agents
+run under load. The database insights then include the queries the load run
+made.
+
 Every phase is timed. The run ends with a table of where the time went, the JSON
 report carries the same list under phases, and each phase is on the event stream
 as phase.started and phase.finished.
@@ -192,6 +197,7 @@ af ci --report report.md --report-json report.json --keep
 | `--docs` | - | Where documentation links point. |
 | `--keep` | `false` | Leave the environment up, for debugging a failure. |
 | `--load` | `false` | Generate load even when the manifest's load block is off. |
+| `--load-during-agents` | `false` | Run the load phase at the same time as the agents, so each is measured under the other's traffic. Applies when load runs. |
 | `--report` | - | Write the report here as well as to the terminal. |
 | `--report-json` | - | Write the same report here as JSON, for a program to read. |
 | `--runner` | - | Path to the runner's entry point. |

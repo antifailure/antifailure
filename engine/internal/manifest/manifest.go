@@ -548,7 +548,7 @@ var knownKeys = []string{
 	"migration_rehearsal", "query_regression", "plan_diff", "regression_factor",
 	"regression_min_ms", "large_table_rows", "rolling_compatibility", "when", "against",
 	"source", "source_config", "scale", "safe_routes", "unsafe_routes", "thresholds",
-	"traffic",
+	"traffic", "during_agents",
 	"scenarios", "iterations", "start_after",
 	"p95_increase", "error_rate", "query_count_increase",
 	// The SQL workload block. sql, source, duration, thresholds and enabled

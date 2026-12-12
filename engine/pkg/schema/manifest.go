@@ -1520,7 +1520,12 @@ const (
 
 // Load configures production shaped traffic.
 type Load struct {
-	Enabled      bool              `json:"enabled,omitempty" yaml:"enabled,omitempty"`
+	Enabled bool `json:"enabled,omitempty" yaml:"enabled,omitempty"`
+	// DuringAgents runs the load phase of af ci at the same time as the agents,
+	// so latency is measured while the agents drive the environment and the
+	// agents run while it is under load. Thresholds apply unchanged. Default
+	// false, which keeps the phases in their sequential order.
+	DuringAgents bool              `json:"during_agents,omitempty" yaml:"during_agents,omitempty"`
 	Source       LoadSource        `json:"source,omitempty" yaml:"source,omitempty"`
 	SourceConfig map[string]string `json:"source_config,omitempty" yaml:"source_config,omitempty"`
 	Scale        float64           `json:"scale,omitempty" yaml:"scale,omitempty"`

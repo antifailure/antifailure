@@ -258,6 +258,9 @@ type Load struct {
 	// it. The number of requests cannot show it: sending 500 requests at one
 	// route looks like sending 500 across forty.
 	Refused []string
+	// DuringAgents is set when the load phase ran beside the agents, so the
+	// figures above were taken while the agents were driving the environment.
+	DuringAgents bool `json:"during_agents,omitempty"`
 }
 
 // LoadRoute is the observed request count for one endpoint.
@@ -884,6 +887,9 @@ func (r Run) Markdown() string {
 		}
 		fmt.Fprintf(&b, "Load: %d requests at %.0f a second, p95 %.0fms, %.1f%% failed.\n",
 			l.Sent, l.Rate, l.P95Ms, l.ErrorRate*100)
+		if l.DuringAgents {
+			b.WriteString("Measured while the agents ran.\n")
+		}
 		if l.Source != "" {
 			fmt.Fprintf(&b, "Traffic source: %s.\n", oneLine(l.Source))
 		}

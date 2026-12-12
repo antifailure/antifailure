@@ -1721,6 +1721,11 @@
           "type": "boolean",
           "default": false
         },
+        "during_agents": {
+          "type": "boolean",
+          "default": false,
+          "description": "Run the load phase of af ci at the same time as the agents, so latency is measured while the agents drive the environment and the agents run while it is under load. Thresholds apply unchanged. The database insights then include the queries the load run made."
+        },
         "source": {
           "type": "string",
           "enum": [
