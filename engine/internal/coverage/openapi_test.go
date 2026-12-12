@@ -39,7 +39,7 @@ func TestOpenAPIParseCases(t *testing.T) {
 			name:     "path that is a string is a parse error, not a silent drop",
 			file:     "openapi.yaml",
 			body:     "paths:\n  /ok:\n    get: {}\n  /bad: not-an-object\n",
-			notes:    []string{"openapi.yaml could not be parsed as an OpenAPI document (path /bad is not an object"},
+			notes:    []string{"openapi.yaml could not be parsed as an OpenAPI document; its operations are not in the inventory"},
 			detected: []string{"openapi"},
 		},
 		{

@@ -1150,7 +1150,7 @@ func renderManifestWithNotes(m *schema.Manifest, notes []string) ([]byte, error)
 			if i > 0 {
 				lines = append(lines, "")
 			}
-			lines = append(lines, wrapNote(n, 76)...)
+			lines = append(lines, wrapNote(coverage.Flatten(n), 76)...)
 		}
 		body = noteBefore(body, "services", lines)
 	}

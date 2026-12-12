@@ -123,7 +123,9 @@ func Enumerate(root string, m *schema.Manifest, detectors ...Detector) Inventory
 			inv.Detected = append(inv.Detected, d.Name())
 		}
 		if err != nil {
-			inv.Notes = append(inv.Notes, fmt.Sprintf("%s could not scan %s: %v; its routes are not in the inventory", d.Name(), root, err))
+			// The detector's own error text is left out: it can carry a path or a
+			// fragment of a file, and the note only needs to say what was lost.
+			inv.Notes = append(inv.Notes, fmt.Sprintf("%s could not be scanned; its routes are not in the inventory", d.Name()))
 		}
 	}
 	if m != nil {
@@ -139,6 +141,10 @@ func Enumerate(root string, m *schema.Manifest, detectors ...Detector) Inventory
 		inv.Notes = append(inv.Notes, fmt.Sprintf(noFrameworkNote, root, looked))
 	}
 	kept, crossSource := dedupeRoutes(sortRoutes(inv.Routes))
+	if len(kept) > maxRoutes {
+		kept = kept[:maxRoutes]
+		inv.Notes = append(inv.Notes, fmt.Sprintf("the inventory holds more than %d routes; the rest are not counted", maxRoutes))
+	}
 	inv.Routes = kept
 	if note := sharedRouteNote(crossSource); note != "" {
 		inv.Notes = append(inv.Notes, note)

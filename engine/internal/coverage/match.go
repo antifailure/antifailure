@@ -1,6 +1,10 @@
 package coverage
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/antifailure/antifailure/engine/internal/urlshape"
+)
 
 // This file is the observed side: given a request a test run actually made, which
 // inventory route did it land on? The answer is what lets a run say "N of M
@@ -11,7 +15,8 @@ import "strings"
 // the concrete path. It says yes to every route that could take the request, and
 // Match is the function that chooses between them.
 func (r Route) Matches(method, concretePath string) bool {
-	return r.matchesSegments(method, concreteSegments(concretePath))
+	segs, ok := requestSegments(concretePath)
+	return ok && r.matchesSegments(method, segs)
 }
 
 // matchesSegments is Matches on a path already split into segments. Match splits
@@ -25,7 +30,15 @@ func (r Route) matchesSegments(method string, segs []string) bool {
 	if !strings.HasPrefix(r.Pattern, "/") {
 		return false
 	}
-	return matchSegments(splitPattern(r.Pattern), segs)
+	pat := splitPattern(r.Pattern)
+	// Next takes a catch-all only as the final segment of a route. A catch-all in
+	// any other place matches nothing, rather than guessing where it would end.
+	for i, seg := range pat {
+		if k := segmentKindOf(seg); (k == segCatchAll || k == segOptionalCatchAll) && i != len(pat)-1 {
+			return false
+		}
+	}
+	return matchSegments(pat, segs)
 }
 
 // Match returns the index in routes of the one route a request to concretePath
@@ -43,7 +56,10 @@ func (r Route) matchesSegments(method string, segs []string) bool {
 // serves, and the request is the handler's), and then the earlier index wins so
 // the answer does not depend on map order.
 func Match(routes []Route, method, concretePath string) []int {
-	segs := concreteSegments(concretePath)
+	segs, ok := requestSegments(concretePath)
+	if !ok {
+		return nil
+	}
 	best := -1
 	var bestSpec []int
 	for i, r := range routes {
@@ -162,35 +178,71 @@ func segmentKindOf(seg string) segmentKind {
 }
 
 // matchSegments reports whether a pattern, already split, takes the request's
-// segments. It tries every way a catch-all can take a run of segments, which is
-// what makes an optional catch-all match zero of them. The patterns involved are
-// a handful of segments long, so the search is cheap.
+// segments. A catch-all takes a run of one or more segments, and an optional
+// catch-all takes a run of zero or more, which is what the search tries. The
+// answer for each (pattern index, segment index) pair is computed once and
+// remembered, so a pattern with several catch-alls costs a few hundred steps
+// rather than one step per way the segments could be split.
 func matchSegments(pat, segs []string) bool {
-	if len(pat) == 0 {
-		return len(segs) == 0
+	m := &segMatcher{pat: pat, segs: segs, memo: make([]int8, (len(pat)+1)*(len(segs)+1))}
+	return m.match(0, 0)
+}
+
+// segMatcher holds the memo for matchSegments. memo is indexed by pattern index
+// times the segment count plus one, and holds 0 for not yet computed, 1 for a
+// match and 2 for no match.
+type segMatcher struct {
+	pat  []string
+	segs []string
+	memo []int8
+}
+
+// match reports whether pat[i:] takes segs[j:].
+func (m *segMatcher) match(i, j int) bool {
+	if i == len(m.pat) {
+		return j == len(m.segs)
 	}
-	switch segmentKindOf(pat[0]) {
-	case segStatic:
-		return len(segs) > 0 && segs[0] == pat[0] && matchSegments(pat[1:], segs[1:])
-	case segDynamic:
-		return len(segs) > 0 && segs[0] != "" && matchSegments(pat[1:], segs[1:])
-	case segCatchAll:
-		for k := 1; k <= len(segs) && segs[k-1] != ""; k++ {
-			if matchSegments(pat[1:], segs[k:]) {
-				return true
-			}
-		}
+	key := i*(len(m.segs)+1) + j
+	switch m.memo[key] {
+	case 1:
+		return true
+	case 2:
 		return false
+	}
+	ok := m.step(i, j)
+	if ok {
+		m.memo[key] = 1
+	} else {
+		m.memo[key] = 2
+	}
+	return ok
+}
+
+// step is one state of match, without the memo.
+func (m *segMatcher) step(i, j int) bool {
+	seg := m.pat[i]
+	switch segmentKindOf(seg) {
+	case segStatic:
+		// A :token segment never matches a static name. It stands for a value an
+		// application minted, which no fixed route names.
+		return j < len(m.segs) && m.segs[j] == seg && m.segs[j] != urlshape.TokenSegment && m.match(i+1, j+1)
+	case segDynamic:
+		return j < len(m.segs) && m.segs[j] != "" && m.match(i+1, j+1)
+	case segCatchAll:
+		return m.run(i, j, 1)
 	case segOptionalCatchAll:
-		if matchSegments(pat[1:], segs) {
+		return m.match(i+1, j) || m.run(i, j, 1)
+	}
+	return false
+}
+
+// run tries a catch-all at pattern index i taking the segments from j on, for
+// every length from min upward that is made of non-empty segments.
+func (m *segMatcher) run(i, j, min int) bool {
+	for k := j + min; k <= len(m.segs) && m.segs[k-1] != ""; k++ {
+		if m.match(i+1, k) {
 			return true
 		}
-		for k := 1; k <= len(segs) && segs[k-1] != ""; k++ {
-			if matchSegments(pat[1:], segs[k:]) {
-				return true
-			}
-		}
-		return false
 	}
 	return false
 }
@@ -204,6 +256,14 @@ func splitPattern(pattern string) []string {
 	return strings.Split(p, "/")
 }
 
+// Limits on a request the matcher will read. A longer path matches no route,
+// and it is still reported as observed, so an oversized request never costs more
+// than these bounds in time or memory.
+const (
+	maxRequestSegments = 64
+	maxRequestBytes    = 2048
+)
+
 // concreteSegments is the segments of a request path. It strips the scheme and
 // host, the query string and the fragment, and a trailing slash, so
 // "https://example.com/posts/42/?tab=1" is the same request as "/posts/42". An
@@ -211,22 +271,66 @@ func splitPattern(pattern string) []string {
 // accepts an empty string, so such a request matches nothing rather than
 // matching by accident.
 func concreteSegments(raw string) []string {
+	segs, _ := requestSegments(raw)
+	return segs
+}
+
+// requestSegments is concreteSegments with the limits applied. The second result
+// is false when the path is over a limit, and then no route takes the request.
+//
+// The query and the fragment are cut first, so a question mark or a hash inside
+// them can never be read as the start of a host. What is left is a path when it
+// begins with a single slash. A value that begins with two slashes is
+// protocol-relative: its first segment is a host, which is dropped. A value
+// that carries a scheme and "://" is absolute, and its host is dropped the same
+// way. Anything else is taken as a path as written.
+func requestSegments(raw string) ([]string, bool) {
 	p := raw
-	if i := strings.Index(p, "://"); i >= 0 {
-		rest := p[i+3:]
-		if j := strings.IndexAny(rest, "/?#"); j >= 0 {
-			p = rest[j:]
-		} else {
-			p = "/"
-		}
-	}
 	if i := strings.IndexAny(p, "?#"); i >= 0 {
 		p = p[:i]
 	}
+	switch {
+	case strings.HasPrefix(p, "//"):
+		p = hostlessPath(p[2:])
+	case !strings.HasPrefix(p, "/"):
+		if i := strings.Index(p, "://"); i > 0 && validScheme(p[:i]) {
+			p = hostlessPath(p[i+3:])
+		}
+	}
 	p = strings.TrimRight(p, "/")
 	p = strings.TrimPrefix(p, "/")
-	if p == "" {
-		return nil
+	if len(p) > maxRequestBytes {
+		return nil, false
 	}
-	return strings.Split(p, "/")
+	if p == "" {
+		return nil, true
+	}
+	segs := strings.Split(p, "/")
+	if len(segs) > maxRequestSegments {
+		return nil, false
+	}
+	return segs, true
+}
+
+// hostlessPath is what follows the host in "host/rest". The host ends at the
+// first slash, and a host with no path after it is the root.
+func hostlessPath(afterSlashes string) string {
+	if j := strings.IndexByte(afterSlashes, '/'); j >= 0 {
+		return afterSlashes[j:]
+	}
+	return "/"
+}
+
+// validScheme reports whether s is a URI scheme: a letter, then letters, digits,
+// plus, dot or dash.
+func validScheme(s string) bool {
+	for i, c := range s {
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z':
+		case i > 0 && (c >= '0' && c <= '9' || c == '+' || c == '-' || c == '.'):
+		default:
+			return false
+		}
+	}
+	return s != ""
 }

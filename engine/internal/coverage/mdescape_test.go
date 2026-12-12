@@ -16,7 +16,7 @@ func injectionReport() Report {
 		Notes: []string{"ping @someone | pipe"},
 	}
 	visits := []Visit{
-		{Source: "load", Method: "GET", Path: "/evil\n<img src=x> @someone", Observed: true},
+		{Source: "load", Method: "GET", Path: "/evil/<img>@someone", Observed: true},
 	}
 	return Compute(inv, visits, Options{})
 }
@@ -42,8 +42,10 @@ func TestCoverageMarkdownEscapesHostileValues(t *testing.T) {
 	if !strings.Contains(out, wantRoute) {
 		t.Errorf("route item not escaped as one code span, want line %q:\n%s", wantRoute, out)
 	}
-	if !strings.Contains(out, "- `/evil <img src=x> @\u200Bsomeone`\n") && !strings.Contains(out, "- `GET /evil <img src=x> @\u200Bsomeone`\n") {
-		t.Errorf("unmatched request not escaped as one code span:\n%s", out)
+	// The request is reduced first, so its angle brackets come out
+	// percent-encoded, and the mention still gets its zero width space.
+	if !strings.Contains(out, "- `GET /evil/%3Cimg%3E@\u200Bsomeone`\n") {
+		t.Errorf("unmatched request not reduced and escaped as one code span:\n%s", out)
 	}
 	if !strings.Contains(out, "- ping @\u200Bsomeone \\| pipe\n") {
 		t.Errorf("note not escaped as text:\n%s", out)
@@ -126,5 +128,21 @@ func TestCoverageTextKeepsPlainValues(t *testing.T) {
 	}
 	if !strings.Contains(out, "GET /x [x](https://evil.example) <img src=x> @someone `tick`") {
 		t.Errorf("terminal text changed the route value beyond collapsing control characters:\n%s", out)
+	}
+}
+
+// TestCoverageUnreadableAddressRecordsNothing checks that an observed address
+// with a control character, which no URL parser accepts, is dropped rather than
+// stored with the character in it. The report must not show a line break from a
+// request.
+func TestCoverageUnreadableAddressRecordsNothing(t *testing.T) {
+	inv := Inventory{Routes: []Route{{Kind: KindPage, Method: "GET", Pattern: "/x", Source: "app/x/page.tsx"}}}
+	visits := []Visit{{Source: "load", Method: "GET", Path: "/evil\n<img src=x>", Observed: true}}
+	rep := Compute(inv, visits, Options{})
+	if rep.UnmatchedObservedCount != 0 || len(rep.UnmatchedObserved) != 0 {
+		t.Fatalf("an unreadable address was recorded: %+v", rep.UnmatchedObserved)
+	}
+	if strings.Contains(rep.Markdown(0), "evil") {
+		t.Errorf("an unreadable address reached the Markdown:\n%s", rep.Markdown(0))
 	}
 }

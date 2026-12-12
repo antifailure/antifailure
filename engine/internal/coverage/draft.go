@@ -12,6 +12,8 @@
 package coverage
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -79,7 +81,10 @@ var (
 // read as text and the matcher is found with regular expressions, so a file
 // that builds its matcher in code yields no prefixes rather than a wrong one.
 func ProtectedPrefixes(root string) (prefixes []string, note string) {
-	content, found := readMiddleware(root)
+	content, found, unreadable := readMiddleware(root)
+	if unreadable != "" {
+		return nil, unreadable
+	}
 	if !found {
 		return nil, ""
 	}
@@ -124,7 +129,10 @@ func ProtectedPrefixes(root string) (prefixes []string, note string) {
 // subdirectories of root/apps and root/packages, which is where a monorepo keeps
 // the app that serves a site (apps/web/middleware.ts). Hidden directories and
 // node_modules are never searched. The second result is false when none exists.
-func readMiddleware(root string) (string, bool) {
+// A file that exists but cannot be read, or is over the source cap, ends the
+// search and is named by the third result, so a refused file is never skipped
+// for a lower-priority one.
+func readMiddleware(root string) (content string, found bool, unreadable string) {
 	dirs := []string{root}
 	for _, child := range subdirs(root) {
 		dirs = append(dirs, child)
@@ -134,13 +142,17 @@ func readMiddleware(root string) (string, bool) {
 	}
 	for _, dir := range dirs {
 		for _, rel := range middlewareLocations {
-			data, err := os.ReadFile(filepath.Join(dir, rel))
+			p := filepath.Join(dir, rel)
+			data, err := readProjectFile(root, p, maxSourceBytes)
 			if err == nil {
-				return string(data), true
+				return string(data), true, ""
+			}
+			if !errors.Is(err, fs.ErrNotExist) {
+				return "", true, readFailed(root, p)
 			}
 		}
 	}
-	return "", false
+	return "", false, ""
 }
 
 // subdirs lists the visible subdirectories of dir, in the order ReadDir gives,

@@ -2,8 +2,8 @@ package coverage
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -65,13 +65,21 @@ func (OpenAPI) Detect(root string) ([]Route, []string, bool, error) {
 	var notes []string
 	for _, f := range files {
 		src := relSlash(root, f)
-		ops, err := readOpenAPI(f)
+		ops, err := readOpenAPI(root, f)
 		if err != nil {
-			notes = append(notes, fmt.Sprintf("%s could not be parsed as an OpenAPI document (%v); its operations are not in the inventory", src, err))
+			if errors.Is(err, errUnparsed) {
+				notes = append(notes, src+" could not be parsed as an OpenAPI document; its operations are not in the inventory")
+			} else {
+				notes = append(notes, readFailed(root, f)+"; its operations are not in the inventory")
+			}
 			continue
 		}
 		if len(ops) == 0 {
 			notes = append(notes, fmt.Sprintf("%s declares no operations under paths", src))
+		}
+		if len(ops) > maxOperations {
+			ops = ops[:maxOperations]
+			notes = append(notes, fmt.Sprintf("%s declares more than %d operations; the rest are not in the inventory", src, maxOperations))
 		}
 		for _, op := range ops {
 			routes = append(routes, Route{
@@ -86,17 +94,30 @@ func (OpenAPI) Detect(root string) ([]Route, []string, bool, error) {
 	return routes, notes, len(files) > 0, nil
 }
 
+// errUnparsed marks a document that was read but is not a document this reader
+// can take. Its text is never put in a note.
+var errUnparsed = errors.New("unparsed")
+
 // readOpenAPI parses one document. A .json file is read as JSON and anything
-// else as YAML, which is a superset of JSON for the shapes OpenAPI uses.
-func readOpenAPI(path string) ([]operation, error) {
-	data, err := os.ReadFile(path)
+// else as YAML, which is a superset of JSON for the shapes OpenAPI uses. The
+// file is read through readProjectFile, so a symlink out of the project or a
+// document over the cap is refused before any of it is parsed. A parse failure
+// is returned as errUnparsed, which drops the parser's own message.
+func readOpenAPI(root, path string) ([]operation, error) {
+	data, err := readProjectFile(root, path, maxDocumentBytes)
 	if err != nil {
 		return nil, err
 	}
+	var ops []operation
 	if strings.EqualFold(filepath.Ext(path), ".json") {
-		return parseOpenAPIJSON(data)
+		ops, err = parseOpenAPIJSON(data)
+	} else {
+		ops, err = parseOpenAPIYAML(data)
 	}
-	return parseOpenAPIYAML(data)
+	if err != nil {
+		return nil, errUnparsed
+	}
+	return ops, nil
 }
 
 // parseOpenAPIYAML reads the operations of a YAML document. A path whose item
@@ -167,5 +188,19 @@ func parseOpenAPIJSON(data []byte) ([]operation, error) {
 // openAPIPattern converts an OpenAPI path into the Pattern form: {id} becomes
 // [id], and the result is canonical.
 func openAPIPattern(p string) string {
-	return canonicalPath(reTemplateParam.ReplaceAllString(p, "[$1]"))
+	return canonicalPath(reTemplateParam.ReplaceAllStringFunc(p, func(m string) string {
+		return "[" + templateName(m[1:len(m)-1]) + "]"
+	}))
+}
+
+// reUnsafeName matches a run of the characters that give a dynamic segment
+// meaning as a route: brackets, a dot and a slash. A catch-all is written with
+// dots inside brackets, so a parameter name that carries them could be read as
+// one. Each run becomes a single underscore.
+var reUnsafeName = regexp.MustCompile(`[\[\]./]+`)
+
+// templateName is an OpenAPI parameter name made safe to sit between brackets.
+// {...rest} becomes _rest, so it is one dynamic segment and never a catch-all.
+func templateName(name string) string {
+	return reUnsafeName.ReplaceAllString(name, "_")
 }

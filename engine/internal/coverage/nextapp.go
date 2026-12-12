@@ -2,7 +2,7 @@ package coverage
 
 import (
 	"fmt"
-	"os"
+	"io/fs"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -48,15 +48,17 @@ var (
 
 // Detect scans every app directory the project has. A candidate that is not
 // part of a Next project is skipped with a note, so an unrelated app/ folder
-// is reported as skipped rather than silently counted.
+// is reported as skipped rather than silently counted. Symlinks that resolve
+// outside the project are never followed, and they are reported in one note.
 func (NextApp) Detect(root string) ([]Route, []string, bool, error) {
-	dirs, err := appDirCandidates(root)
+	dirs, notes, err := appDirCandidates(root)
 	if err != nil {
 		return nil, nil, false, err
 	}
 	var routes []Route
-	var notes []string
 	found := false
+	outside := 0
+	firstOutside := ""
 	for _, dir := range dirs {
 		ok, gateNotes := isNextProject(root, dir)
 		notes = append(notes, gateNotes...)
@@ -65,20 +67,28 @@ func (NextApp) Detect(root string) ([]Route, []string, bool, error) {
 			continue
 		}
 		found = true
-		scan := &appScan{root: root}
-		if err := scan.visit(dir, nil); err != nil {
-			notes = append(notes, fmt.Sprintf("could not read %s: %v; its routes are not in the inventory", relSlash(root, dir), err))
+		scan := &appScan{root: root, base: dir}
+		if err := scan.walk(); err != nil {
+			notes = append(notes, fmt.Sprintf("%s could not be read; its routes are not in the inventory", relSlash(root, dir)))
 		}
 		routes = append(routes, scan.routes...)
 		notes = append(notes, scan.notes...)
+		outside += scan.outside
+		if firstOutside == "" {
+			firstOutside = scan.firstOutside
+		}
+	}
+	if outside > 0 {
+		notes = append(notes, fmt.Sprintf("skipped %d symlink(s) under the app directories that resolve outside the project (for example %s); their routes are not in the inventory", outside, firstOutside))
 	}
 	return routes, notes, found, nil
 }
 
 // appDirCandidates lists the app directories under root, in a stable order and
 // without duplicates. root/src/app matches both the fixed path and the */app
-// glob, so the set is what keeps it from being scanned twice.
-func appDirCandidates(root string) ([]string, error) {
+// glob, so the set is what keeps it from being scanned twice. A candidate that
+// resolves outside the project is refused with a note and never read.
+func appDirCandidates(root string) ([]string, []string, error) {
 	fixed := []string{filepath.Join(root, "app"), filepath.Join(root, "src", "app")}
 	esc := globEscape(root)
 	globs := []string{
@@ -86,7 +96,7 @@ func appDirCandidates(root string) ([]string, error) {
 		filepath.Join(esc, "apps", "*", "app"),
 		filepath.Join(esc, "*", "src", "app"),
 	}
-	var dirs []string
+	var dirs, notes []string
 	seen := map[string]bool{}
 	add := func(p string) {
 		p = filepath.Clean(p)
@@ -99,6 +109,10 @@ func appDirCandidates(root string) ([]string, error) {
 			}
 		}
 		seen[p] = true
+		if !insideRoot(root, p) {
+			notes = append(notes, fmt.Sprintf("skipped %s: it resolves outside the project", relSlash(root, p)))
+			return
+		}
 		dirs = append(dirs, p)
 	}
 	for _, p := range fixed {
@@ -107,88 +121,115 @@ func appDirCandidates(root string) ([]string, error) {
 	for _, g := range globs {
 		matches, err := filepath.Glob(g)
 		if err != nil {
-			return nil, fmt.Errorf("list app directories: %w", err)
+			return nil, nil, fmt.Errorf("list app directories: %w", err)
 		}
 		for _, m := range matches {
 			add(m)
 		}
 	}
-	return dirs, nil
+	return dirs, notes, nil
 }
 
-// appScan walks one app directory and accumulates what it finds.
+// appScan walks one app directory and accumulates what it finds. It uses
+// filepath.WalkDir, which does not follow symlinks, so a link is seen as a link
+// and is resolved here before anything is read through it.
 type appScan struct {
-	root   string
-	routes []Route
-	notes  []string
+	root         string
+	base         string
+	routes       []Route
+	notes        []string
+	outside      int
+	firstOutside string
 }
 
-// visit reads dir, whose URL so far is urlSegs. Files in dir are considered
-// before its subdirectories, so the notes come out in a predictable order.
-func (s *appScan) visit(dir string, urlSegs []string) error {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return err
-	}
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
+// walk visits every entry under the app directory. The URL of an entry is worked
+// out from its path, with route groups removed, so the walk needs no state of
+// its own.
+func (s *appScan) walk() error {
+	return filepath.WalkDir(s.base, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if p == s.base {
+				return err
+			}
+			// A directory that cannot be read is a note, and the rest of the app
+			// is still scanned, so one unreadable folder does not empty it.
+			s.notes = append(s.notes, fmt.Sprintf("%s could not be read; its routes are not in the inventory", relSlash(s.root, p)))
+			if d != nil && d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
 		}
-		name := e.Name()
+		if p == s.base {
+			return nil
+		}
+		name := d.Name()
+		if isSymlink(d) && !insideRoot(s.root, p) {
+			if s.outside == 0 {
+				s.firstOutside = relSlash(s.root, p)
+			}
+			s.outside++
+			return nil
+		}
+		if d.IsDir() {
+			switch {
+			case skippedDir(name), strings.HasPrefix(name, "_"):
+				return filepath.SkipDir
+			case strings.HasPrefix(name, "@"):
+				s.notes = append(s.notes, fmt.Sprintf("skipped parallel route slot %s: a slot is not a URL of its own", relSlash(s.root, p)))
+				return filepath.SkipDir
+			case strings.HasPrefix(name, "(."):
+				s.notes = append(s.notes, fmt.Sprintf("skipped intercepting route %s: it shows the route it intercepts, and that route is inventoried at its own path", relSlash(s.root, p)))
+				return filepath.SkipDir
+			}
+			return nil
+		}
 		ext := filepath.Ext(name)
 		stem := strings.TrimSuffix(name, ext)
+		urlSegs := s.urlSegs(filepath.Dir(p))
 		switch {
 		case stem == "page" && appPageExts[ext]:
 			s.routes = append(s.routes, Route{
 				Kind:      KindPage,
 				Method:    "GET",
 				Pattern:   urlPattern(urlSegs),
-				Source:    relSlash(s.root, filepath.Join(dir, name)),
+				Source:    relSlash(s.root, p),
 				Framework: NextApp{}.Name(),
 			})
 		case stem == "route" && appRouteExts[ext]:
-			s.addRouteFile(filepath.Join(dir, name), urlSegs)
+			s.addRouteFile(p, urlSegs)
 		}
-	}
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		name := e.Name()
-		child := filepath.Join(dir, name)
-		switch {
-		case skippedDir(name), strings.HasPrefix(name, "_"):
-			continue
-		case strings.HasPrefix(name, "@"):
-			s.notes = append(s.notes, fmt.Sprintf("skipped parallel route slot %s: a slot is not a URL of its own", relSlash(s.root, child)))
-		case strings.HasPrefix(name, "(."):
-			s.notes = append(s.notes, fmt.Sprintf("skipped intercepting route %s: it shows the route it intercepts, and that route is inventoried at its own path", relSlash(s.root, child)))
-		case len(name) > 2 && strings.HasPrefix(name, "(") && strings.HasSuffix(name, ")"):
-			s.descend(child, urlSegs)
-		default:
-			s.descend(child, append(append([]string{}, urlSegs...), name))
-		}
-	}
-	return nil
+		return nil
+	})
 }
 
-// descend visits a subdirectory. A failure to read one directory is a note and
-// the rest of the app is still scanned, so one unreadable folder does not empty
-// the inventory.
-func (s *appScan) descend(dir string, urlSegs []string) {
-	if err := s.visit(dir, urlSegs); err != nil {
-		s.notes = append(s.notes, fmt.Sprintf("could not read %s: %v; its routes are not in the inventory", relSlash(s.root, dir), err))
+// urlSegs is the URL segments of the directory dir, below the app directory.
+// Route groups, written (name), are removed from the URL, and every other folder
+// name is a segment. Folders that are not part of the URL were already skipped
+// by walk, so none is left to decide here.
+func (s *appScan) urlSegs(dir string) []string {
+	rel, err := filepath.Rel(s.base, dir)
+	if err != nil || rel == "." {
+		return nil
 	}
+	var segs []string
+	for _, part := range strings.Split(filepath.ToSlash(rel), "/") {
+		if len(part) > 2 && strings.HasPrefix(part, "(") && strings.HasSuffix(part, ")") {
+			continue
+		}
+		segs = append(segs, part)
+	}
+	return segs
 }
 
 // addRouteFile records the HTTP methods a route handler file exports. A file
 // that exports none is kept as one route answering every method, with a note,
-// because the framework still routes to it.
+// because the framework still routes to it. A file that cannot be read, or that
+// is over the source cap, is a note and contributes no route.
 func (s *appScan) addRouteFile(path string, urlSegs []string) {
 	src := relSlash(s.root, path)
-	data, err := os.ReadFile(path)
+	data, err := readProjectFile(s.root, path, maxSourceBytes)
 	if err != nil {
-		s.notes = append(s.notes, fmt.Sprintf("could not read %s: %v; its route is not in the inventory", src, err))
+		s.notes = append(s.notes, readFailed(s.root, path)+"; its route is not in the inventory")
 		return
 	}
 	methods := routeExportMethods(string(data))

@@ -3,9 +3,12 @@ package coverage
 import (
 	"fmt"
 	"math"
+	"net/url"
 	"path"
 	"sort"
 	"strings"
+
+	"github.com/antifailure/antifailure/engine/internal/urlshape"
 )
 
 // This file is the report side: an inventory and what a run touched, combined
@@ -169,10 +172,16 @@ func Compute(inv Inventory, visits []Visit, opts Options) Report {
 	unmatched := map[string]bool{}
 	for _, v := range visits {
 		method := normMethod(v.Method)
-		idx := Match(routes, method, v.Path)
+		// A visit's address is reduced before anything else sees it, so a scheme,
+		// a host, a query value or a minted segment never reaches the report.
+		path := ReducePath(v.Path)
+		if path == "" {
+			continue
+		}
+		idx := Match(routes, method, path)
 		if len(idx) == 0 {
-			if v.Observed && !isStaticAsset(v.Path) {
-				unmatched[method+" "+displayPath(v.Path)] = true
+			if v.Observed && !isStaticAsset(path) {
+				unmatched[Sanitize(method+" "+displayPath(path))] = true
 			}
 			continue
 		}
@@ -299,6 +308,9 @@ func Compute(inv Inventory, visits []Visit, opts Options) Report {
 	if profileUnmatched > 0 {
 		notes = append(notes, fmt.Sprintf("%d production route(s) matched no route in the inventory, so their requests are left out of the shares", profileUnmatched))
 	}
+	for i := range notes {
+		notes[i] = Sanitize(notes[i])
+	}
 	rep.Notes = notes
 
 	rep.MinRatio = opts.MinRatio
@@ -369,15 +381,43 @@ func sourcesFor(observed, declared map[string]bool) []string {
 	return append(out, only...)
 }
 
-// displayPath is the request path with its scheme, host, query and fragment
-// removed, in the form an inventory pattern would use. It is what the report
-// shows for an observation.
-func displayPath(raw string) string {
-	segs := concreteSegments(raw)
-	if len(segs) == 0 {
+// ReducePath is the one form a request address takes once it enters a report:
+// the shape urlshape keeps (path with minted segments as ":token", and query
+// parameter names only, no values and no fragment), with the scheme and host
+// removed. It returns "" for an address that cannot be read, and such an address
+// records nothing.
+func ReducePath(raw string) string {
+	reduced := urlshape.Reduce(raw)
+	if reduced == "" {
+		return ""
+	}
+	u, err := url.Parse(reduced)
+	if err != nil {
+		return ""
+	}
+	path := u.EscapedPath()
+	if path == "" {
+		path = "/"
+	}
+	if u.RawQuery != "" {
+		path += "?" + u.RawQuery
+	}
+	return path
+}
+
+// displayPath is the request path with its query removed and no trailing slash,
+// in the form an inventory pattern would use. It is what the report shows for
+// an observation. The input is one ReducePath already made.
+func displayPath(reduced string) string {
+	p := reduced
+	if i := strings.IndexByte(p, '?'); i >= 0 {
+		p = p[:i]
+	}
+	p = strings.TrimRight(p, "/")
+	if p == "" {
 		return "/"
 	}
-	return "/" + strings.Join(segs, "/")
+	return p
 }
 
 // profileTemplate turns a production path into a path Match can take. A segment
@@ -464,7 +504,7 @@ func routeLabel(rs RouteStatus) string {
 	if rs.Share > 0 {
 		s += fmt.Sprintf(" (%.1f%% of production requests)", rs.Share*100)
 	}
-	return collapseControls(s)
+	return Sanitize(s)
 }
 
 // mdRouteLabel is routeLabel for a Markdown list item: the method and pattern
@@ -643,7 +683,7 @@ func (r Report) Text(maxPerKind int) string {
 			b.WriteString("    " + kindLabel(k) + "\n")
 			shown, more := capped(len(list), maxPerKind)
 			for _, rs := range list[:shown] {
-				b.WriteString("      " + collapseControls(rs.Method+" "+rs.Pattern+": "+strings.Join(rs.By, ", ")) + "\n")
+				b.WriteString("      " + Sanitize(rs.Method+" "+rs.Pattern+": "+strings.Join(rs.By, ", ")) + "\n")
 			}
 			if more > 0 {
 				fmt.Fprintf(&b, "      and %d more\n", more)
@@ -654,7 +694,7 @@ func (r Report) Text(maxPerKind int) string {
 	if r.UnmatchedObservedCount > 0 {
 		fmt.Fprintf(&b, "\n  Observed but not in the inventory (%d distinct):\n", r.UnmatchedObservedCount)
 		for _, u := range r.UnmatchedObserved {
-			b.WriteString("    " + collapseControls(u) + "\n")
+			b.WriteString("    " + Sanitize(u) + "\n")
 		}
 		if more := r.UnmatchedObservedCount - len(r.UnmatchedObserved); more > 0 {
 			fmt.Fprintf(&b, "    and %d more\n", more)
@@ -664,7 +704,7 @@ func (r Report) Text(maxPerKind int) string {
 	if len(r.Notes) > 0 {
 		b.WriteString("\n  Notes:\n")
 		for _, n := range r.Notes {
-			b.WriteString("    - " + collapseControls(n) + "\n")
+			b.WriteString("    - " + Sanitize(n) + "\n")
 		}
 	}
 

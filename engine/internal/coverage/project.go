@@ -2,7 +2,6 @@ package coverage
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -42,9 +41,9 @@ func isNextProject(root, dir string) (bool, []string) {
 		pj := filepath.Join(d, "package.json")
 		if fileExists(pj) {
 			projectDir = d
-			ok, err := packageListsNext(pj)
-			if err != nil {
-				notes = append(notes, fmt.Sprintf("could not read %s: %v", relSlash(root, pj), err))
+			ok, note := packageListsNext(root, pj)
+			if note != "" {
+				notes = append(notes, note)
 			}
 			listsNext = ok
 			break
@@ -71,22 +70,23 @@ func isNextProject(root, dir string) (bool, []string) {
 }
 
 // packageListsNext reports whether a package.json names next as a dependency or
-// a development dependency.
-func packageListsNext(path string) (bool, error) {
-	data, err := os.ReadFile(path)
+// a development dependency. The second result is a note when the file could not
+// be read or parsed; it names the file and never the error text.
+func packageListsNext(root, path string) (bool, string) {
+	data, err := readProjectFile(root, path, maxDocumentBytes)
 	if err != nil {
-		return false, err
+		return false, readFailed(root, path)
 	}
 	var pj struct {
 		Dependencies    map[string]json.RawMessage `json:"dependencies"`
 		DevDependencies map[string]json.RawMessage `json:"devDependencies"`
 	}
 	if err := json.Unmarshal(data, &pj); err != nil {
-		return false, err
+		return false, relSlash(root, path) + " could not be parsed"
 	}
 	_, inDeps := pj.Dependencies["next"]
 	_, inDev := pj.DevDependencies["next"]
-	return inDeps || inDev, nil
+	return inDeps || inDev, ""
 }
 
 // fileExists reports whether p is a regular file or a symbolic link to one.

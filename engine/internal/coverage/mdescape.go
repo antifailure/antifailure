@@ -2,7 +2,6 @@ package coverage
 
 import (
 	"strings"
-	"unicode"
 	"unicode/utf8"
 )
 
@@ -24,25 +23,6 @@ const (
 // text. A backslash before each one makes it show as itself.
 const mdTextMeta = "\\`*_{}[]()<>#+-!|~&"
 
-// collapseControls turns each run of control characters and line separators
-// into one space, so a value can never start a new line or a new block.
-func collapseControls(s string) string {
-	var b strings.Builder
-	inRun := false
-	for _, r := range s {
-		if unicode.IsControl(r) || r == ' ' || r == ' ' {
-			if !inRun {
-				b.WriteByte(' ')
-				inRun = true
-			}
-			continue
-		}
-		inRun = false
-		b.WriteRune(r)
-	}
-	return b.String()
-}
-
 // capRunes keeps at most max runes of s, ending a cut value with an ellipsis so
 // the reader can see that it was shortened. The ellipsis counts toward max.
 func capRunes(s string, max int) string {
@@ -60,7 +40,7 @@ func capRunes(s string, max int) string {
 // stays inert. Each @ gets a zero width space after it so a mention in a path
 // cannot notify anyone.
 func mdCode(s string) string {
-	s = capRunes(collapseControls(s), codeMaxRunes)
+	s = capRunes(Sanitize(s), codeMaxRunes)
 	if s == "" {
 		return ""
 	}
@@ -78,7 +58,7 @@ func mdCode(s string) string {
 // with a backslash, and each @ is followed by a zero width space so it cannot
 // notify anyone.
 func mdText(s string) string {
-	s = capRunes(collapseControls(s), textMaxRunes)
+	s = capRunes(Sanitize(s), textMaxRunes)
 	var b strings.Builder
 	for _, r := range s {
 		switch {

@@ -174,6 +174,9 @@ func coverageVisits(m *schema.Manifest, run *report.Run, fires []cronFire) []cov
 				if !ok {
 					continue
 				}
+				if path = coverage.ReducePath(path); path == "" {
+					continue
+				}
 				out = append(out, coverage.Visit{Source: "load", Method: method, Path: path, Observed: true})
 			}
 		}
@@ -193,14 +196,21 @@ func coverageVisits(m *schema.Manifest, run *report.Run, fires []cronFire) []cov
 }
 
 // observedVisits is the visits one source made: each page it navigated to as a
-// GET, and each request it sent with its own method.
+// GET, and each request it sent with its own method. Every address is reduced
+// before it becomes a visit, so only the path and the query parameter names are
+// stored, never a host, a fragment, a query value or a minted segment. An address
+// that cannot be read is dropped.
 func observedVisits(source string, pages []string, requests []explore.Request) []coverage.Visit {
 	out := make([]coverage.Visit, 0, len(pages)+len(requests))
 	for _, p := range pages {
-		out = append(out, coverage.Visit{Source: source, Method: "GET", Path: p, Observed: true})
+		if path := coverage.ReducePath(p); path != "" {
+			out = append(out, coverage.Visit{Source: source, Method: "GET", Path: path, Observed: true})
+		}
 	}
 	for _, r := range requests {
-		out = append(out, coverage.Visit{Source: source, Method: r.Method, Path: r.Path, Observed: true})
+		if path := coverage.ReducePath(r.Path); path != "" {
+			out = append(out, coverage.Visit{Source: source, Method: r.Method, Path: path, Observed: true})
+		}
 	}
 	return out
 }
@@ -489,7 +499,7 @@ drafted; the groups past the cap are counted in the output.`),
 			if e.Out.Format == FormatJSON {
 				return e.Out.JSON(stored.Report)
 			}
-			e.Out.Printf("Generated %s by af %s\n", stored.GeneratedAt.Format(time.RFC3339), stored.Command)
+			e.Out.Printf("Generated %s by af %s\n", stored.GeneratedAt.Format(time.RFC3339), coverage.Sanitize(stored.Command))
 			text := stored.Report.Text(perKind)
 			if text == "" {
 				e.Out.Println("The stored report names no route and no note.")
@@ -555,7 +565,7 @@ func draftCoverage(e *Env, root string, rep coverage.Report, limit int) error {
 	if len(result.Drafts) == 0 {
 		e.Out.Println("No workflow was drafted. The notes say why.")
 		for _, n := range result.Notes {
-			e.Out.Println("  " + n)
+			e.Out.Println("  " + coverage.Sanitize(n))
 		}
 		return nil
 	}
@@ -570,7 +580,7 @@ func draftCoverage(e *Env, root string, rep coverage.Report, limit int) error {
 func renderDrafts(result coverage.DraftResult, path string) ([]byte, error) {
 	var b strings.Builder
 	b.WriteString(draftHeader + "\n")
-	b.WriteString("# Also written to " + path + ".\n")
+	b.WriteString("# Also written to " + coverage.Sanitize(path) + ".\n")
 	if len(result.Drafts) > 0 {
 		workflows := make([]schema.Workflow, 0, len(result.Drafts))
 		for _, d := range result.Drafts {
@@ -591,7 +601,7 @@ func renderDrafts(result coverage.DraftResult, path string) ([]byte, error) {
 	if len(result.Notes) > 0 {
 		b.WriteString("\n# Notes:\n")
 		for _, n := range result.Notes {
-			b.WriteString("# - " + n + "\n")
+			b.WriteString("# - " + coverage.Sanitize(n) + "\n")
 		}
 	}
 	return []byte(b.String()), nil

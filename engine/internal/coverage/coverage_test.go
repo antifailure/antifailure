@@ -98,9 +98,13 @@ func TestEnumerateMergesDetectorsAndDeduplicates(t *testing.T) {
 	checkDetected(t, inv.Detected, []string{"fake-a"})
 	// The two page routes came from different files, so the collapse is also
 	// reported.
-	checkNotes(t, inv.Notes, []string{"fake-b could not scan", "share a method and path"})
-	if !strings.Contains(inv.Notes[0], "boom") {
-		t.Errorf("the error text is missing from the note: %q", inv.Notes[0])
+	checkNotes(t, inv.Notes, []string{"fake-b could not be scanned", "share a method and path"})
+	// The detector's own error text stays out of the note: it can carry a path or
+	// a fragment of a file, and the note only needs to say what was lost.
+	for _, n := range inv.Notes {
+		if strings.Contains(n, "boom") {
+			t.Errorf("the detector's error text reached a note: %q", n)
+		}
 	}
 }
 

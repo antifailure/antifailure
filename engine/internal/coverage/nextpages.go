@@ -2,7 +2,7 @@ package coverage
 
 import (
 	"fmt"
-	"os"
+	"io/fs"
 	"path/filepath"
 	"strings"
 )
@@ -32,13 +32,20 @@ var pagesExts = map[string]bool{".tsx": true, ".ts": true, ".jsx": true, ".js": 
 // its error pages. They are present and they are not inventoried as routes.
 var pagesSpecial = map[string]bool{"_app": true, "_document": true, "_error": true, "404": true, "500": true}
 
-// Detect scans pages/ and src/pages/ for every project that uses Next.
+// Detect scans pages/ and src/pages/ for every project that uses Next. Symlinks
+// that resolve outside the project are not followed and are counted in one note.
 func (NextPages) Detect(root string) ([]Route, []string, bool, error) {
 	var routes []Route
 	var notes []string
 	found := false
+	outside := 0
+	firstOutside := ""
 	for _, dir := range []string{filepath.Join(root, "pages"), filepath.Join(root, "src", "pages")} {
 		if !isDir(dir) {
+			continue
+		}
+		if !insideRoot(root, dir) {
+			notes = append(notes, fmt.Sprintf("skipped %s: it resolves outside the project", relSlash(root, dir)))
 			continue
 		}
 		ok, gateNotes := isNextProject(root, dir)
@@ -49,56 +56,79 @@ func (NextPages) Detect(root string) ([]Route, []string, bool, error) {
 		}
 		found = true
 		scan := &pagesScan{root: root, base: dir}
-		if err := scan.visit(dir, nil); err != nil {
-			notes = append(notes, fmt.Sprintf("could not read %s: %v; its routes are not in the inventory", relSlash(root, dir), err))
+		if err := scan.walk(); err != nil {
+			notes = append(notes, fmt.Sprintf("%s could not be read; its routes are not in the inventory", relSlash(root, dir)))
 		}
 		routes = append(routes, scan.routes...)
 		notes = append(notes, scan.notes...)
+		outside += scan.outside
+		if firstOutside == "" {
+			firstOutside = scan.firstOutside
+		}
+	}
+	if outside > 0 {
+		notes = append(notes, fmt.Sprintf("skipped %d symlink(s) under the pages directories that resolve outside the project (for example %s); their routes are not in the inventory", outside, firstOutside))
 	}
 	return routes, notes, found, nil
 }
 
 // pagesScan walks one pages directory.
 type pagesScan struct {
-	root   string
-	base   string
-	routes []Route
-	notes  []string
+	root         string
+	base         string
+	routes       []Route
+	notes        []string
+	outside      int
+	firstOutside string
 }
 
-// visit reads dir, whose URL so far is urlSegs, and records each page file as
-// a route. A subdirectory that cannot be read is a note, and the rest of the
-// tree is still scanned.
-func (s *pagesScan) visit(dir string, urlSegs []string) error {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return err
-	}
-	for _, e := range entries {
-		name := e.Name()
-		child := filepath.Join(dir, name)
-		if e.IsDir() {
+// walk records each page file under the pages directory as a route, named by its
+// path. It uses filepath.WalkDir, which does not follow symlinks, and a link is
+// resolved before it is counted. A subdirectory that cannot be read is a note,
+// and the rest of the tree is still scanned.
+func (s *pagesScan) walk() error {
+	return filepath.WalkDir(s.base, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if p == s.base {
+				return err
+			}
+			s.notes = append(s.notes, fmt.Sprintf("%s could not be read; its routes are not in the inventory", relSlash(s.root, p)))
+			if d != nil && d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if p == s.base {
+			return nil
+		}
+		name := d.Name()
+		if isSymlink(d) && !insideRoot(s.root, p) {
+			if s.outside == 0 {
+				s.firstOutside = relSlash(s.root, p)
+			}
+			s.outside++
+			return nil
+		}
+		if d.IsDir() {
 			if skippedDir(name) {
-				continue
+				return filepath.SkipDir
 			}
-			if err := s.visit(child, append(append([]string{}, urlSegs...), name)); err != nil {
-				s.notes = append(s.notes, fmt.Sprintf("could not read %s: %v; its routes are not in the inventory", relSlash(s.root, child), err))
-			}
-			continue
+			return nil
 		}
 		ext := filepath.Ext(name)
 		stem := strings.TrimSuffix(name, ext)
 		if !pagesExts[ext] || isTestOrDeclaration(stem) {
-			continue
+			return nil
 		}
-		src := relSlash(s.root, child)
+		src := relSlash(s.root, p)
+		dir := filepath.Dir(p)
 		if dir == s.base && pagesSpecial[stem] {
 			s.notes = append(s.notes, fmt.Sprintf("%s is present but is not a route: Next uses it for the application shell or an error page", src))
-			continue
+			return nil
 		}
-		segs := urlSegs
+		segs := s.urlSegs(dir)
 		if stem != "index" {
-			segs = append(append([]string{}, urlSegs...), stem)
+			segs = append(segs, stem)
 		}
 		route := Route{Kind: KindPage, Method: "GET", Pattern: urlPattern(segs), Source: src, Framework: NextPages{}.Name()}
 		if len(segs) > 0 && segs[0] == "api" {
@@ -106,8 +136,17 @@ func (s *pagesScan) visit(dir string, urlSegs []string) error {
 			route.Method = MethodANY
 		}
 		s.routes = append(s.routes, route)
+		return nil
+	})
+}
+
+// urlSegs is the URL segments of the directory dir, below the pages directory.
+func (s *pagesScan) urlSegs(dir string) []string {
+	rel, err := filepath.Rel(s.base, dir)
+	if err != nil || rel == "." {
+		return nil
 	}
-	return nil
+	return strings.Split(filepath.ToSlash(rel), "/")
 }
 
 // isTestOrDeclaration reports whether a file's stem marks it as something other
