@@ -11,6 +11,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/textproto"
 	"net/url"
 	"os"
 	"strconv"
@@ -1123,15 +1124,17 @@ func TestSupabaseStorage_MultipartNonFilePartsAreChargedToTheStoreAndTheObject(t
 	s := sbStore(t)
 	sbMakeBucket(t, s, "acct", true)
 
-	// The file is 3 bytes, cacheControl 4 and metadata 7: the store holds 14.
+	// The file is 3 bytes. Its part content type is application/octet-stream
+	// (24), cacheControl is 4 and metadata 7: the store holds 38.
 	h, body := sbMultipart(t, "file", []byte("abc"), map[string]string{"cacheControl": "3600", "metadata": `{"a":1}`})
 	require.Equal(t, http.StatusOK, sbCall(s, http.MethodPost, "/object/acct/f.txt", h, nil, body).Status)
-	require.Equal(t, int64(14), sbTotal(s))
+	require.Equal(t, int64(3+24+4+7), sbTotal(s))
 
-	// An upsert with a plain body replaces the object, and its charge with it.
+	// An upsert with a plain body replaces the object, and its charge with it:
+	// 2 bytes of data, text/plain (10) and the default cache control (12).
 	up := http.Header{"Content-Type": {"text/plain"}, "X-Upsert": {"true"}}
 	require.Equal(t, http.StatusOK, sbCall(s, http.MethodPost, "/object/acct/f.txt", up, nil, []byte("zz")).Status)
-	require.Equal(t, int64(2), sbTotal(s))
+	require.Equal(t, int64(2+10+12), sbTotal(s))
 
 	require.Equal(t, http.StatusOK, sbCall(s, http.MethodDelete, "/object/acct/f.txt", nil, nil, nil).Status)
 	require.Equal(t, int64(0), sbTotal(s))
@@ -1143,4 +1146,116 @@ func TestSupabaseStorage_MultipartNonFilePartsAreChargedToTheStoreAndTheObject(t
 	sbError(t, sbCall(s, http.MethodPost, "/object/acct/big.bin", h2, nil, body2),
 		http.StatusRequestEntityTooLarge, "The object exceeded the maximum allowed size")
 	require.Equal(t, int64(0), sbTotal(s))
+}
+
+// sbMultipartWithType builds a multipart body whose file part carries the
+// given content type.
+func sbMultipartWithType(t *testing.T, contentType string, data []byte) (http.Header, []byte) {
+	t.Helper()
+	var buf bytes.Buffer
+	w := multipart.NewWriter(&buf)
+	hdr := textproto.MIMEHeader{}
+	hdr.Set("Content-Disposition", `form-data; name="file"; filename="upload.bin"`)
+	hdr.Set("Content-Type", contentType)
+	part, err := w.CreatePart(hdr)
+	require.NoError(t, err)
+	_, err = part.Write(data)
+	require.NoError(t, err)
+	require.NoError(t, w.Close())
+	h := http.Header{}
+	h.Set("Content-Type", w.FormDataContentType())
+	return h, buf.Bytes()
+}
+
+// nestedMetadata returns a JSON object nested depth levels deep, padded with
+// a string so that its length is exactly n bytes.
+func nestedMetadata(depth, n int) string {
+	wrap := depth - 1
+	prefix := strings.Repeat(`{"a":`, wrap)
+	suffix := strings.Repeat("}", wrap)
+	inner := `{"v":"`
+	fixed := len(prefix) + len(inner) + len(`"}`) + len(suffix)
+	return prefix + inner + strings.Repeat("p", n-fixed) + `"}` + suffix
+}
+
+// The part content type, the raw Content-Type and Cache-Control headers are
+// stored strings, so each is bounded at 1 KiB and counted in the charge.
+func TestSupabaseStorage_StoredStringsAreBoundedAndCharged(t *testing.T) {
+	t.Parallel()
+	s := sbStore(t)
+	sbMakeBucket(t, s, "strs", true)
+
+	long := strings.Repeat("t", 1025)
+	h, body := sbMultipartWithType(t, long, []byte("x"))
+	sbError(t, sbCall(s, http.MethodPost, "/object/strs/ct-big", h, nil, body),
+		http.StatusRequestEntityTooLarge, "The Content-Type part is over its 1024 byte limit")
+	raw := http.Header{"Content-Type": {long}}
+	sbError(t, sbCall(s, http.MethodPost, "/object/strs/raw-ct-big", raw, nil, []byte("x")),
+		http.StatusRequestEntityTooLarge, "The Content-Type part is over its 1024 byte limit")
+	cc := http.Header{"Content-Type": {"text/plain"}, "Cache-Control": {strings.Repeat("c", 1025)}}
+	sbError(t, sbCall(s, http.MethodPost, "/object/strs/cc-big", cc, nil, []byte("x")),
+		http.StatusRequestEntityTooLarge, "The Cache-Control part is over its 1024 byte limit")
+	require.Equal(t, int64(0), sbTotal(s), "refused uploads store nothing")
+
+	h, body = sbMultipartWithType(t, strings.Repeat("t", 1024), []byte("x"))
+	require.Equal(t, http.StatusOK, sbCall(s, http.MethodPost, "/object/strs/ct-ok", h, nil, body).Status)
+	require.Equal(t, int64(1+1024+12), sbTotal(s), "data, content type and the default cache control")
+}
+
+// Metadata is stored as the client sent it, and its length is the charge.
+func TestSupabaseStorage_NestedMetadataNearTheBoundIsStoredAndCharged(t *testing.T) {
+	t.Parallel()
+	s := sbStore(t)
+	sbMakeBucket(t, s, "nest", true)
+
+	doc := nestedMetadata(16, 64<<10)
+	require.Len(t, doc, 64<<10)
+	h, body := sbMultipart(t, "file", []byte("x"), map[string]string{"metadata": doc})
+	require.Equal(t, http.StatusOK, sbCall(s, http.MethodPost, "/object/nest/deep.json", h, nil, body).Status)
+
+	s.mu.Lock()
+	stored := s.objects["nest/deep.json"]
+	s.mu.Unlock()
+	require.Equal(t, doc, string(stored.metadata), "the document is kept exactly as sent")
+	require.Equal(t, int64(len(doc)), stored.overhead-(12+24), "the charge names the stored length")
+	require.Equal(t, int64(1)+stored.overhead, sbTotal(s))
+
+	resp := sbCall(s, http.MethodGet, "/object/info/nest/deep.json", nil, nil, nil)
+	require.Equal(t, http.StatusOK, resp.Status)
+	require.Contains(t, string(resp.Body), `"metadata":`+doc, "objectInfo writes the document as stored")
+
+	// Seventeen levels is refused as a bad request, whatever its length.
+	h, body = sbMultipart(t, "file", []byte("x"), map[string]string{"metadata": nestedMetadata(17, 200)})
+	sbError(t, sbCall(s, http.MethodPost, "/object/nest/too-deep.json", h, nil, body),
+		http.StatusBadRequest, "metadata nests deeper than 16 levels")
+}
+
+func TestSupabaseStorage_MetadataKeysAndShapeAreChecked(t *testing.T) {
+	t.Parallel()
+	s := sbStore(t)
+	sbMakeBucket(t, s, "keys", true)
+	key := func(n int) string { return `{"` + strings.Repeat("k", n) + `":1}` }
+
+	h, body := sbMultipart(t, "file", []byte("x"), map[string]string{"metadata": key(256)})
+	require.Equal(t, http.StatusOK, sbCall(s, http.MethodPost, "/object/keys/ok", h, nil, body).Status)
+
+	h, body = sbMultipart(t, "file", []byte("x"), map[string]string{"metadata": key(257)})
+	sbError(t, sbCall(s, http.MethodPost, "/object/keys/long", h, nil, body),
+		http.StatusBadRequest, "a metadata key is over 256 bytes")
+
+	nested := `{"ok":{"` + strings.Repeat("k", 257) + `":1}}`
+	h, body = sbMultipart(t, "file", []byte("x"), map[string]string{"metadata": nested})
+	sbError(t, sbCall(s, http.MethodPost, "/object/keys/nested", h, nil, body),
+		http.StatusBadRequest, "a metadata key is over 256 bytes")
+
+	h, body = sbMultipart(t, "file", []byte("x"), map[string]string{"metadata": `[1,2]`})
+	sbError(t, sbCall(s, http.MethodPost, "/object/keys/array", h, nil, body),
+		http.StatusBadRequest, "metadata is not a JSON object")
+
+	raw := http.Header{"X-Metadata": {base64.StdEncoding.EncodeToString([]byte(nestedMetadata(17, 200)))}}
+	sbError(t, sbCall(s, http.MethodPost, "/object/keys/raw-deep", raw, nil, []byte("x")),
+		http.StatusBadRequest, "metadata nests deeper than 16 levels")
+	big := http.Header{"X-Metadata": {base64.StdEncoding.EncodeToString([]byte(nestedMetadata(16, 64<<10+1)))}}
+	sbError(t, sbCall(s, http.MethodPost, "/object/keys/raw-big", big, nil, []byte("x")),
+		http.StatusRequestEntityTooLarge, "The x-metadata part is over its 65536 byte limit")
 }

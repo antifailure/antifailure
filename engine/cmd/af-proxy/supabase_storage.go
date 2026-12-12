@@ -101,7 +101,7 @@ type supaObject struct {
 	contentType  string
 	cacheControl string
 	etag         string
-	metadata     map[string]any
+	metadata     json.RawMessage
 	overhead     int64
 	createdAt    time.Time
 	updatedAt    time.Time
@@ -515,15 +515,16 @@ func (s *supaStorage) deleteBucket(id string) supaResponse {
 
 // Uploads
 // supaUpload is one object's bytes and the metadata a client sent with them.
-// overhead is the byte count of the non-file parts that were stored with the
-// object, the cacheControl and metadata values. It is charged to the object
+// metadata is the document exactly as the client sent it, validated and copied.
+// overhead is the byte count of every string and document stored with the
+// object: the content type, the cache control and the metadata. It is charged to the object
 // and to the store's total, so a client cannot park unbounded bytes beside a
 // small file.
 type supaUpload struct {
 	data         []byte
 	contentType  string
 	cacheControl string
-	metadata     map[string]any
+	metadata     json.RawMessage
 	overhead     int64
 }
 
@@ -534,6 +535,9 @@ const (
 	supaMaxCacheControlBytes = 1 << 10  // 1 KiB
 	supaMaxMetadataBytes     = 64 << 10 // 64 KiB
 )
+
+// supaMaxContentTypeBytes bounds a stored content type, from a part or a header.
+const supaMaxContentTypeBytes = 1 << 10 // 1 KiB
 
 // supaPartTooLarge names the multipart part that went over its bound.
 type supaPartTooLarge struct {
@@ -558,13 +562,17 @@ func uploadFailure(err error) supaResponse {
 // the file in a part named "" (supabase-js, from a Blob) or "file" (the
 // released supabase-py), and cacheControl and metadata as fields. Any other
 // body is the object itself, with its own Content-Type, Cache-Control and an
-// optional base64 x-metadata header.
+// optional base64 x-metadata header. Every string and document kept with the
+// object is bounded, and counted in its overhead.
 func parseUpload(h http.Header, body []byte) (supaUpload, error) {
 	up := supaUpload{
 		contentType:  "application/octet-stream",
 		cacheControl: "max-age=3600",
 	}
 	if cc := h.Get("Cache-Control"); cc != "" {
+		if len(cc) > supaMaxCacheControlBytes {
+			return up, supaPartTooLarge{part: "Cache-Control", limit: supaMaxCacheControlBytes}
+		}
 		up.cacheControl = cc
 	}
 	ct := h.Get("Content-Type")
@@ -573,6 +581,9 @@ func parseUpload(h http.Header, body []byte) (supaUpload, error) {
 		return parseMultipartUpload(up, params["boundary"], body)
 	}
 	if ct != "" {
+		if len(ct) > supaMaxContentTypeBytes {
+			return up, supaPartTooLarge{part: "Content-Type", limit: supaMaxContentTypeBytes}
+		}
 		up.contentType = ct
 	}
 	up.data = body
@@ -581,11 +592,22 @@ func parseUpload(h http.Header, body []byte) (supaUpload, error) {
 		if err != nil {
 			return up, errors.New("x-metadata is not base64")
 		}
-		if err := json.Unmarshal(raw, &up.metadata); err != nil {
-			return up, errors.New("x-metadata is not a JSON object")
+		if len(raw) > supaMaxMetadataBytes {
+			return up, supaPartTooLarge{part: "x-metadata", limit: supaMaxMetadataBytes}
 		}
+		kept, err := checkMetadata(raw)
+		if err != nil {
+			return up, err
+		}
+		up.metadata = kept
 	}
+	up.overhead = up.storedBytes()
 	return up, nil
+}
+
+// storedBytes is what the non-file strings and documents of an upload cost.
+func (u supaUpload) storedBytes() int64 {
+	return int64(len(u.contentType) + len(u.cacheControl) + len(u.metadata))
 }
 
 func parseMultipartUpload(up supaUpload, boundary string, body []byte) (supaUpload, error) {
@@ -594,7 +616,6 @@ func parseMultipartUpload(up supaUpload, boundary string, body []byte) (supaUplo
 	}
 	mr := multipart.NewReader(bytes.NewReader(body), boundary)
 	haveFile := false
-	var ccBytes, metaBytes int64
 	for {
 		part, err := mr.NextPart()
 		if errors.Is(err, io.EOF) {
@@ -612,36 +633,38 @@ func parseMultipartUpload(up supaUpload, boundary string, body []byte) (supaUplo
 			if err != nil {
 				return up, errors.New("multipart body is malformed")
 			}
+			ctype := part.Header.Get("Content-Type")
+			if ctype == "" {
+				ctype = "application/octet-stream"
+			}
+			if len(ctype) > supaMaxContentTypeBytes {
+				return up, supaPartTooLarge{part: "Content-Type", limit: supaMaxContentTypeBytes}
+			}
 			haveFile = true
 			up.data = data
-			up.contentType = part.Header.Get("Content-Type")
-			if up.contentType == "" {
-				up.contentType = "application/octet-stream"
-			}
+			up.contentType = ctype
 		case "cacheControl":
 			data, err := readBoundedPart(part, supaMaxCacheControlBytes, "cacheControl")
 			if err != nil {
 				return up, err
 			}
 			up.cacheControl = string(data)
-			ccBytes = int64(len(data))
 		case "metadata":
 			data, err := readBoundedPart(part, supaMaxMetadataBytes, "metadata")
 			if err != nil {
 				return up, err
 			}
-			var meta map[string]any
-			if err := json.Unmarshal(data, &meta); err != nil {
-				return up, errors.New("metadata is not a JSON object")
+			kept, err := checkMetadata(data)
+			if err != nil {
+				return up, err
 			}
-			up.metadata = meta
-			metaBytes = int64(len(data))
+			up.metadata = kept
 		}
 	}
 	if !haveFile {
 		return up, errors.New("multipart body has no file part")
 	}
-	up.overhead = ccBytes + metaBytes
+	up.overhead = up.storedBytes()
 	return up, nil
 }
 
@@ -657,6 +680,88 @@ func readBoundedPart(part *multipart.Part, limit int, name string) ([]byte, erro
 		return nil, supaPartTooLarge{part: name, limit: limit}
 	}
 	return data, nil
+}
+
+// Metadata documents
+const (
+	supaMaxMetadataDepth    = 16
+	supaMaxMetadataKeyBytes = 256
+)
+
+var (
+	errMetadataNotObject  = errors.New("metadata is not a JSON object")
+	errMetadataTooDeep    = errors.New("metadata nests deeper than 16 levels")
+	errMetadataKeyTooLong = errors.New("a metadata key is over 256 bytes")
+)
+
+// checkMetadata validates a metadata document and returns an exact copy of
+// it. The document must be a JSON object, nest no deeper than
+// supaMaxMetadataDepth, and have no key longer than supaMaxMetadataKeyBytes at
+// any level. The check streams tokens and keeps no decoded value, so a
+// document cannot cost more memory to hold than its length is charged.
+func checkMetadata(raw []byte) ([]byte, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' || !json.Valid(trimmed) {
+		return nil, errMetadataNotObject
+	}
+	type frame struct {
+		object  bool // the container is an object
+		keyNext bool // an object's next token is a key
+	}
+	var stack []frame
+	valueDone := func() {
+		if n := len(stack); n > 0 && stack[n-1].object {
+			stack[n-1].keyNext = true
+		}
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	for {
+		tok, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, errMetadataNotObject
+		}
+		switch v := tok.(type) {
+		case json.Delim:
+			switch v {
+			case '{', '[':
+				valueDone()
+				stack = append(stack, frame{object: v == '{', keyNext: v == '{'})
+				if len(stack) > supaMaxMetadataDepth {
+					return nil, errMetadataTooDeep
+				}
+			default:
+				stack = stack[:len(stack)-1]
+				valueDone()
+			}
+		case string:
+			if n := len(stack); n > 0 && stack[n-1].object && stack[n-1].keyNext {
+				if len(v) > supaMaxMetadataKeyBytes {
+					return nil, errMetadataKeyTooLong
+				}
+				stack[n-1].keyNext = false
+			} else {
+				valueDone()
+			}
+		default:
+			valueDone()
+		}
+	}
+	out := make([]byte, len(trimmed))
+	copy(out, trimmed)
+	return out, nil
+}
+
+// storedMetadata is the metadata document as the client sent it, or an empty
+// object when it sent none. It is written as stored, never decoded and encoded
+// again.
+func storedMetadata(o *supaObject) json.RawMessage {
+	if len(o.metadata) == 0 {
+		return json.RawMessage("{}")
+	}
+	return o.metadata
 }
 
 // storeLocked writes one object. The caller holds s.mu.
@@ -728,9 +833,6 @@ func (s *supaStorage) storeLocked(
 	}
 	if exists {
 		obj.createdAt = old.createdAt
-	}
-	if obj.metadata == nil {
-		obj.metadata = map[string]any{}
 	}
 	s.objects[key] = obj
 	s.totalBytes += charged - oldSize
@@ -1146,7 +1248,7 @@ func (s *supaStorage) objectInfo(req supaRequest, bucket, path, mode string) sup
 		"cache_control":    obj.cacheControl,
 		"content_encoding": nil,
 		"etag":             obj.etag,
-		"metadata":         obj.metadata,
+		"metadata":         storedMetadata(obj),
 		"last_modified":    supaTime(obj.updatedAt),
 		"created_at":       supaTime(obj.createdAt),
 		"archived_at":      nil,
