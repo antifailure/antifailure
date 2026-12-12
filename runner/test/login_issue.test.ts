@@ -197,7 +197,7 @@ test('CommandInbox.issue builds correct args and parses JSON', async () => {
 
   const msg = await inbox.issue('owner@example.test', 3, 5000);
 
-  assert.deepEqual(capturedArgs, ['inbox', 'wait', '--to', 'owner@example.test', '--since', '3', '--timeout', '5s', '-o', 'json']);
+  assert.deepEqual(capturedArgs, ['inbox', 'wait', '--to', 'owner@example.test', '--since', '3', '--timeout', '5s', '--reveal', '-o', 'json']);
   assert.equal(msg.seq, 7);
   assert.equal(msg.code, '123456');
 });

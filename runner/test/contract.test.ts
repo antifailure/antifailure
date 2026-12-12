@@ -18,7 +18,7 @@ test('CommandInbox.list returns messages with correct seq and code from inbox_li
   let callCount = 0;
   const inbox = new CommandInbox(async (args) => {
     callCount++;
-    assert.deepEqual(args, ['inbox', 'list', '--limit', '200', '-o', 'json']);
+    assert.deepEqual(args, ['inbox', 'list', '--limit', '200', '--reveal', '-o', 'json']);
     return golden;
   });
 
@@ -51,7 +51,7 @@ test('CommandInbox.issue returns object with golden seq, code, link and passes c
   const message = await inbox.issue('owner@example.test', 1, 5000);
   assert.ok(capturedArgs);
   assert.deepEqual(capturedArgs, [
-    'inbox', 'wait', '--to', 'owner@example.test', '--since', '1', '--timeout', '5s', '-o', 'json'
+    'inbox', 'wait', '--to', 'owner@example.test', '--since', '1', '--timeout', '5s', '--reveal', '-o', 'json'
   ]);
   assert.equal(message.seq, 2);
   const code = message.code;

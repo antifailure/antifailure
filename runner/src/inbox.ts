@@ -110,6 +110,20 @@ export async function waitFor(
   }
 }
 
+/** The stand in the engine prints for a code, link or body when it is not told
+ *  to reveal them. Typed into a sign in form it would fail every sign in with
+ *  no hint why, so a message that carries it is refused outright. */
+export const REDACTED = '[redacted]';
+const REDACTED_MESSAGE =
+  'The engine printed the sign in values as "[redacted]". The runner asks for them with --reveal, ' +
+  'so this engine is not honoring it, or is older or newer than the runner expects.';
+
+/** isRedacted reports whether a message carries the engine's redaction stand in. */
+export function isRedacted(m: Message): boolean {
+  return m.code === REDACTED || m.link === REDACTED || m.text === REDACTED || m.html === REDACTED
+    || (m.links ?? []).includes(REDACTED);
+}
+
 /** EngineOutputError is thrown when the engine's command output cannot be
  * parsed or has an unexpected shape. Its message is fixed and contains no
  * part of the engine's output, because that output can hold codes, tokens,
@@ -177,7 +191,7 @@ export class CommandInbox implements InboxSource {
   async list(limit: number): Promise<readonly Message[]> {
     let out: string;
     try {
-      out = await this.#run(['inbox', 'list', '--limit', String(limit), '-o', 'json']);
+      out = await this.#run(['inbox', 'list', '--limit', String(limit), '--reveal', '-o', 'json']);
     } catch {
       throw new EngineOutputError('The engine could not be asked for the inbox.');
     }
@@ -187,12 +201,14 @@ export class CommandInbox implements InboxSource {
     } catch {
       throw new EngineOutputError('The engine returned an inbox listing in a shape the runner does not know.');
     }
-    return Array.isArray(parsed) ? (parsed as Message[]) : [];
+    const list = Array.isArray(parsed) ? (parsed as Message[]) : [];
+    if (list.some(isRedacted)) throw new EngineOutputError(REDACTED_MESSAGE);
+    return list;
   }
 
   async issue(to: string, since: number, timeoutMs: number): Promise<Message> {
     const timeoutSec = Math.max(1, Math.ceil(timeoutMs / 1000));
-    const args = ['inbox', 'wait', '--to', to, '--since', String(since), '--timeout', `${timeoutSec}s`, '-o', 'json'];
+    const args = ['inbox', 'wait', '--to', to, '--since', String(since), '--timeout', `${timeoutSec}s`, '--reveal', '-o', 'json'];
     let out: string;
     try {
       out = await this.#run(args);
@@ -208,6 +224,7 @@ export class CommandInbox implements InboxSource {
     if (!parsed || typeof parsed !== 'object' || !('seq' in parsed) || typeof (parsed as Record<string, unknown>).seq !== 'number') {
       throw new EngineOutputError('The engine returned a message in a shape the runner does not know.');
     }
+    if (isRedacted(parsed as Message)) throw new EngineOutputError(REDACTED_MESSAGE);
     return parsed as Message;
   }
 
