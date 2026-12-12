@@ -194,7 +194,7 @@ func (p *proxy) serveMock(w io.Writer, req *http.Request, host string, rec *reco
 
 	resp, ok := p.mocks.AnswerRequest(mockpack.Request{
 		Host: host, Method: req.Method, Path: req.URL.Path,
-		Query: req.URL.Query(), Body: body,
+		Query: req.URL.Query(), Header: req.Header, Body: body,
 	})
 	if !ok {
 		_ = req.Body.Close()

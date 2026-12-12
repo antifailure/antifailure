@@ -1,0 +1,99 @@
+{
+  "name": "instagram",
+  "description": "Answers the Instagram Graph API content publishing calls (create a media container, publish it, read its status and the account's publishing quota, and the resumable upload host), so a preview run can publish a reel or a post without reaching a real account. Upload bytes are counted and thrown away. Answered: media container create (single step and resumable), media publish, container status, content publishing limit, and the rupload upload. The resumable upload URL is written with the v27.0 segment whatever version the request used, because the upload host ignores that segment. Unverified: the docs give the publishing quota as 50 per day on one page and 100 on another, so the mock says 50; the status_code vocabulary is documented (EXPIRED, ERROR, FINISHED, IN_PROGRESS, PUBLISHED) and the mock always answers FINISHED, so a polling loop ends at once; the upload host's HTTP status is not documented and is answered 200. Not answered: the /me call, the Facebook Page API, and failure bodies, which are not on the pages checked, so those requests are refused with a skeleton rather than given a guessed error. Parameters are read from the query string or the body, whichever carries them. It keeps no state between requests: a read returns the canned answer, not the object that was created, so none of these packs is stateful.",
+  "hosts": [
+    "graph.facebook.com",
+    "graph.instagram.com",
+    "rupload.facebook.com"
+  ],
+  "sources": [
+    "https://developers.facebook.com/docs/instagram-platform/content-publishing checked 2026-12-11",
+    "https://developers.facebook.com/documentation/instagram-platform/instagram-graph-api/reference/ig-user/media checked 2026-12-11 (media container create, including upload_type=resumable and its id and uri)",
+    "https://developers.facebook.com/documentation/instagram-platform/instagram-graph-api/reference/ig-user/media_publish checked 2026-12-11",
+    "https://developers.facebook.com/documentation/instagram-platform/instagram-graph-api/reference/ig-container checked 2026-12-11 (status_code vocabulary)",
+    "https://developers.facebook.com/documentation/instagram-platform/instagram-graph-api/reference/ig-user/content_publishing_limit checked 2026-12-11 (quota shape)",
+    "https://developers.facebook.com/documentation/instagram-platform/instagram-graph-api/reference/error-codes checked 2026-12-11"
+  ],
+  "routes": [
+    {
+      "method": "POST",
+      "path": "/{version}/{igid}/media",
+      "aliases": [
+        "/{igid}/media"
+      ],
+      "when": {
+        "param.upload_type": "resumable"
+      },
+      "body": {
+        "id": "{id:17}",
+        "uri": "https://rupload.facebook.com/ig-api-upload/v27.0/{id:17}"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/{version}/{igid}/media",
+      "aliases": [
+        "/{igid}/media"
+      ],
+      "body": {
+        "id": "{id:17}"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/{version}/{id}",
+      "aliases": [
+        "/{id}"
+      ],
+      "body": {
+        "id": "{id}",
+        "status_code": "FINISHED",
+        "media_type": "VIDEO",
+        "media_product_type": "REELS",
+        "permalink": "https://www.instagram.com/reel/afmock/",
+        "timestamp": "2026-01-01T00:00:00+0000",
+        "owner": {
+          "id": "17841000000000000"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/{version}/{igid}/media_publish",
+      "aliases": [
+        "/{igid}/media_publish"
+      ],
+      "body": {
+        "id": "{id:17}"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/{version}/{igid}/content_publishing_limit",
+      "aliases": [
+        "/{igid}/content_publishing_limit"
+      ],
+      "body": {
+        "data": [
+          {
+            "quota_usage": 0,
+            "config": {
+              "quota_total": 50,
+              "quota_duration": 86400
+            }
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/ig-api-upload/{version}/{id}",
+      "status": 200,
+      "body": {
+        "success": true,
+        "message": "Upload successful."
+      },
+      "discard": true
+    }
+  ]
+}

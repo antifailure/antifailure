@@ -17,6 +17,7 @@
 package mockpack
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -24,6 +25,7 @@ import (
 	"io"
 	"mime"
 	"mime/multipart"
+	"net/http"
 	"net/url"
 	"sort"
 	"strconv"
@@ -94,9 +96,15 @@ type Route struct {
 	List string `json:"list,omitempty"`
 	// When narrows a route to requests that carry the named values. A key is a
 	// request body field as flatten names it ("stream", "response_format.type",
-	// JSON booleans as "true" or "false"), or "query.NAME" for a URL query
-	// parameter. "*" means present and non-empty; any other value must match
-	// exactly. Every condition must hold.
+	// JSON booleans as "true" or "false"), "query.NAME" for a URL query
+	// parameter, "header.NAME" for a request header (case-insensitive, first
+	// value), or "param.NAME" for a value the body or the query may carry, the
+	// body field first. A value is "*" for present and non-empty, "prefix:X"
+	// for a request value that starts with X, or anything else for an exact
+	// match. Every condition must hold.
+	//
+	// Request headers are read for matching only. They are never stored,
+	// echoed or logged.
 	//
 	// It exists for providers that answer one path differently by what was
 	// asked: a chat endpoint that streams when stream is true and returns JSON
@@ -254,8 +262,10 @@ func checkRoute(pack string, i int, r *Route) error {
 		if key == "" {
 			return fmt.Errorf("%s has an empty when key, so its condition would test nothing", where)
 		}
-		if name, ok := strings.CutPrefix(key, "query."); ok && name == "" {
-			return fmt.Errorf("%s has a when key naming no query parameter", where)
+		for _, kind := range []string{"query", "header", "param"} {
+			if name, ok := strings.CutPrefix(key, kind+"."); ok && name == "" {
+				return fmt.Errorf("%s has a when key naming no %s", where, kind)
+			}
 		}
 	}
 
@@ -362,9 +372,26 @@ type Request struct {
 	Host, Method, Path string
 	// Query is the parsed URL query, which a route's when conditions can read.
 	Query url.Values
+	// Header is the request header, which a when condition can read by name.
+	// The engine never keeps it.
+	Header http.Header
 	// Body is the request body, or the part of it the caller read for
 	// matching. The engine never keeps it.
 	Body []byte
+}
+
+// requestValues is what one request offers to the when conditions and the
+// placeholders of a route: its body fields as flatten names them, its query and
+// its headers. It is built once per request, so every route reads the same
+// values.
+type requestValues struct {
+	fields map[string]string
+	query  url.Values
+	header http.Header
+}
+
+func newRequestValues(req Request) requestValues {
+	return requestValues{fields: fieldsOf(req.Body), query: req.Query, header: req.Header}
 }
 
 // Answer returns the response for a request with no query, and whether any
@@ -391,7 +418,7 @@ func (e *Engine) AnswerRequest(req Request) (Response, bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
-	fields := fieldsOf(req.Body)
+	rv := newRequestValues(req)
 	var best *Match
 	var bestPack Pack
 	for _, p := range e.packs {
@@ -400,7 +427,7 @@ func (e *Engine) AnswerRequest(req Request) (Response, bool) {
 		}
 		var bestHere *Match
 		for _, r := range p.Routes {
-			m, ok := matchRoute(r, req.Method, req.Path, fields, req.Query)
+			m, ok := matchRoute(r, req.Method, req.Path, rv)
 			if !ok {
 				continue
 			}
@@ -419,7 +446,7 @@ func (e *Engine) AnswerRequest(req Request) (Response, bool) {
 	if best == nil {
 		return Response{}, false
 	}
-	return e.respond(bestPack, *best, req.Body), true
+	return e.respond(bestPack, *best, rv), true
 }
 
 // packHosts reports whether a pack answers for a host.
@@ -438,7 +465,7 @@ func packHosts(p Pack, host string) bool {
 // headers, so a body that names {id:cs_} and a Location header that names it
 // too agree. The body is filled before the headers, so identifiers are minted
 // in the same order every run.
-func (e *Engine) respond(p Pack, m Match, requestBody []byte) Response {
+func (e *Engine) respond(p Pack, m Match, rv requestValues) Response {
 	r := m.Route
 	status := r.Status
 	if status == 0 {
@@ -467,7 +494,7 @@ func (e *Engine) respond(p Pack, m Match, requestBody []byte) Response {
 			e.missing(&resp, r)
 			break
 		}
-		merged := merge(stored, e.fillMinted(r.Body, m, requestBody, true, minted))
+		merged := merge(stored, e.fillMinted(r.Body, m, rv, true, minted))
 		e.remember(r.Merge, merged)
 		resp.Body = merged
 
@@ -475,17 +502,17 @@ func (e *Engine) respond(p Pack, m Match, requestBody []byte) Response {
 		resp.Body = e.list(r.List, r.Body, m, minted)
 
 	case r.BodyBase64 != "" || r.Text != "":
-		resp.Body = e.raw(r, m, requestBody, minted)
+		resp.Body = e.raw(r, m, rv, minted)
 
 	default:
-		filled := e.fillMinted(r.Body, m, requestBody, false, minted)
+		filled := e.fillMinted(r.Body, m, rv, false, minted)
 		if r.Store != "" {
 			e.remember(r.Store, filled)
 		}
 		resp.Body = filled
 	}
 
-	resp.Headers = e.headers(r, m, requestBody, minted)
+	resp.Headers = e.headers(r, m, rv, minted)
 	// A raw body has no JSON default to fall back on, so it names its own
 	// type unless the route did. Without this a binary body went out as
 	// application/json and a client decoded it as text.
@@ -514,7 +541,7 @@ func rawDefaultType(r Route) string {
 
 // raw returns a text or binary body. Binary is never substituted, because a
 // placeholder written into bytes that are not text would change them.
-func (e *Engine) raw(r Route, m Match, requestBody []byte, minted map[string]string) []byte {
+func (e *Engine) raw(r Route, m Match, rv requestValues, minted map[string]string) []byte {
 	if r.BodyBase64 != "" {
 		if r.binary != nil {
 			return r.binary
@@ -524,7 +551,7 @@ func (e *Engine) raw(r Route, m Match, requestBody []byte, minted map[string]str
 		decoded, _ := base64.StdEncoding.DecodeString(r.BodyBase64)
 		return decoded
 	}
-	return []byte(e.fillText(r.Text, m, requestBody, minted))
+	return []byte(e.fillText(r.Text, m, rv, minted))
 }
 
 // headers fills the route's response headers.
@@ -534,7 +561,7 @@ func (e *Engine) raw(r Route, m Match, requestBody []byte, minted map[string]str
 // run. A CR or LF that a substitution brings in is removed, because a value
 // from the request body can contain a newline, and a header with one in it
 // would let the request write headers of its own into the response.
-func (e *Engine) headers(r Route, m Match, requestBody []byte, minted map[string]string) map[string]string {
+func (e *Engine) headers(r Route, m Match, rv requestValues, minted map[string]string) map[string]string {
 	if len(r.Headers) == 0 {
 		return nil
 	}
@@ -545,7 +572,7 @@ func (e *Engine) headers(r Route, m Match, requestBody []byte, minted map[string
 	sort.Strings(names)
 	out := make(map[string]string, len(r.Headers))
 	for _, name := range names {
-		value := e.fillText(r.Headers[name], m, requestBody, minted)
+		value := e.fillText(r.Headers[name], m, rv, minted)
 		out[name] = strings.NewReplacer("\r", "", "\n", "").Replace(value)
 	}
 	return out
@@ -561,21 +588,55 @@ func hasHeader(h map[string]string, name string) bool {
 	return false
 }
 
-// fillText substitutes captures, request fields, identifiers and the fixed
+// fillText substitutes captures, request values, identifiers and the fixed
 // instant into a text value. Not the {json:...} scalars, which only mean
 // anything inside a JSON body.
-func (e *Engine) fillText(s string, m Match, requestBody []byte, minted map[string]string) string {
-	fields := fieldsOf(requestBody)
-	out := s
-	for name, value := range m.Captures {
-		out = strings.ReplaceAll(out, "{"+name+"}", value)
-	}
-	out = blankUncaptured(out, m)
-	for name, value := range fields {
-		out = strings.ReplaceAll(out, "{request."+name+"}", value)
-	}
+func (e *Engine) fillText(s string, m Match, rv requestValues, minted map[string]string) string {
+	out := blankUncaptured(s, m)
+	out = rv.substitute(out, m.Captures)
 	out = blankUnfilled(out, "{request.")
+	out = blankUnfilled(out, "{query.")
 	return e.generateWith(out, minted)
+}
+
+// substitute fills the placeholders that name a capture, a query parameter or a
+// body field. Every value is written in escaped form, so a value that carries a
+// quote, a backslash or a line break stays inside the JSON string it is written
+// into, and cannot close the string early and add a field of its own.
+//
+// It is one pass over the text, so a value that happens to contain another
+// placeholder is not filled a second time.
+func (rv requestValues) substitute(s string, captures map[string]string) string {
+	var pairs []string
+	for name, value := range captures {
+		pairs = append(pairs, "{"+name+"}", jsonEscape(value))
+	}
+	for name, values := range rv.query {
+		if len(values) > 0 {
+			pairs = append(pairs, "{query."+name+"}", jsonEscape(values[0]))
+		}
+	}
+	for name, value := range rv.fields {
+		pairs = append(pairs, "{request."+name+"}", jsonEscape(value))
+	}
+	if len(pairs) == 0 {
+		return s
+	}
+	return strings.NewReplacer(pairs...).Replace(s)
+}
+
+// jsonEscape returns a value as it reads inside a JSON string, without the
+// surrounding quotes. HTML characters are left as they are, so an ordinary value
+// reaches the response byte for byte as it always did.
+func jsonEscape(s string) string {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	// Encoding a string cannot fail, and the encoder appends a newline that is
+	// trimmed with the quotes.
+	_ = enc.Encode(s)
+	out := strings.TrimSuffix(b.String(), "\n")
+	return out[1 : len(out)-1]
 }
 
 // missing answers a Load or a Merge that named an object nobody created.
@@ -651,7 +712,7 @@ func (e *Engine) list(collection string, shape json.RawMessage, m Match, minted 
 	if len(shape) == 0 {
 		return data
 	}
-	filled := e.fillMinted(shape, m, nil, false, minted)
+	filled := e.fillMinted(shape, m, requestValues{}, false, minted)
 	// The shape names where the items go with a placeholder, which is
 	// replaced with the array rather than with a string.
 	return json.RawMessage(strings.ReplaceAll(string(filled), `"{items}"`, string(data)))
@@ -679,20 +740,13 @@ const unfilledMark = `"__af_unfilled__"`
 // a name. Blanking it would make every update a partial wipe, and renaming a
 // customer would clear its address.
 func (e *Engine) fillMinted(
-	body json.RawMessage, m Match, requestBody []byte, dropUnsupplied bool, minted map[string]string,
+	body json.RawMessage, m Match, rv requestValues, dropUnsupplied bool, minted map[string]string,
 ) json.RawMessage {
 	if len(body) == 0 {
 		return body
 	}
-	fields := fieldsOf(requestBody)
-	out := string(body)
-	for name, value := range m.Captures {
-		out = strings.ReplaceAll(out, "{"+name+"}", value)
-	}
-	out = blankUncaptured(out, m)
-	for name, value := range fields {
-		out = strings.ReplaceAll(out, "{request."+name+"}", value)
-	}
+	out := blankUncaptured(string(body), m)
+	out = rv.substitute(out, m.Captures)
 	blank := ""
 	if dropUnsupplied {
 		// Only where the placeholder is the WHOLE value. A placeholder inside a
@@ -704,7 +758,8 @@ func (e *Engine) fillMinted(
 	// staying as a brace, because a literal {request.email} in a response is
 	// the placeholder leakage that proves nobody looked at the output.
 	out = blankUnfilled(out, "{request.")
-	out = scalars(out, m.Captures, fields, blank)
+	out = blankUnfilled(out, "{query.")
+	out = scalars(out, m.Captures, rv.fields, blank)
 	out = e.generateWith(out, minted)
 	if dropUnsupplied {
 		out = removeUnfilled(out)
@@ -1043,10 +1098,74 @@ func (e *Engine) generateWith(s string, minted map[string]string) string {
 		}
 		s = s[:start] + id + s[start+end+1:]
 	}
+	s = e.mintNumbers(s, minted)
 	if strings.Contains(s, "{now}") {
 		s = strings.ReplaceAll(s, "{now}", fixedNow)
 	}
 	return s
+}
+
+// mintNumbers fills each {num:PREFIX} whose PREFIX is digits with a number of
+// nineteen digits: the prefix, zeros, and the engine's counter at the end.
+//
+// Some providers name an object by a long integer rather than a string, and an
+// application that reads it into a 64 bit field rejects a short one. A prefix
+// that is not digits is left as written, because a number cannot start with a
+// letter and a brace that looks like a placeholder but is not one is better left
+// visible than guessed at.
+func (e *Engine) mintNumbers(s string, minted map[string]string) string {
+	var b strings.Builder
+	for {
+		start := strings.Index(s, "{num:")
+		if start < 0 {
+			break
+		}
+		end := strings.Index(s[start:], "}")
+		if end < 0 {
+			break
+		}
+		prefix := s[start+5 : start+end]
+		b.WriteString(s[:start])
+		if !isDigits(prefix) {
+			b.WriteString(s[start : start+end+1])
+			s = s[start+end+1:]
+			continue
+		}
+		key := "num:" + prefix
+		value, already := minted[key]
+		if !already {
+			e.counter++
+			value = numberWith(prefix, strconv.Itoa(e.counter))
+			minted[key] = value
+		}
+		b.WriteString(value)
+		s = s[start+end+1:]
+	}
+	b.WriteString(s)
+	return b.String()
+}
+
+// numberWith builds a nineteen digit number from a digit prefix and a counter.
+// A prefix and counter too long for nineteen digits are written whole rather than
+// truncated, so a long counter is never silently wrong.
+func numberWith(prefix, counter string) string {
+	zeros := 19 - len(prefix) - len(counter)
+	if zeros < 0 {
+		zeros = 0
+	}
+	return prefix + strings.Repeat("0", zeros) + counter
+}
+
+func isDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func pad(n int) string {
@@ -1065,7 +1184,7 @@ func pad(n int) string {
 //
 // Aliases are tried after the primary Path; the match with the highest
 // specificity wins, and its captures are used.
-func matchRoute(r Route, method, path string, fields map[string]string, query url.Values) (Match, bool) {
+func matchRoute(r Route, method, path string, rv requestValues) (Match, bool) {
 	if r.Method != "" && !strings.EqualFold(r.Method, method) {
 		return Match{}, false
 	}
@@ -1124,7 +1243,7 @@ func matchRoute(r Route, method, path string, fields map[string]string, query ur
 		}
 		whenOK := true
 		for key, value := range r.When {
-			if !conditionHolds(key, value, fields, query) {
+			if !conditionHolds(key, value, rv) {
 				whenOK = false
 				break
 			}
@@ -1161,26 +1280,52 @@ func blankUncaptured(s string, m Match) string {
 // conditionHolds reports whether one when condition is met by a request.
 //
 // A body field is looked up as flatten names it. A query parameter is any of
-// its values, so a repeated parameter matches when one of them does.
-func conditionHolds(key, want string, fields map[string]string, query url.Values) bool {
+// its values, so a repeated parameter matches when one of them does. A header
+// is read by its first value, because a header is one value in practice and a
+// condition on a repeated one would be guessing which it meant. A param is the
+// body field when the body carries one, and the query parameter otherwise, which
+// is where an API that takes the same argument in either place puts it.
+func conditionHolds(key, want string, rv requestValues) bool {
 	var have []string
-	if name, ok := strings.CutPrefix(key, "query."); ok {
-		have = query[name]
-	} else if v, ok := fields[key]; ok {
-		have = []string{v}
+	switch {
+	case strings.HasPrefix(key, "query."):
+		have = rv.query[strings.TrimPrefix(key, "query.")]
+	case strings.HasPrefix(key, "header."):
+		if values := rv.header.Values(strings.TrimPrefix(key, "header.")); len(values) > 0 {
+			have = values[:1]
+		}
+	case strings.HasPrefix(key, "param."):
+		name := strings.TrimPrefix(key, "param.")
+		if v, ok := rv.fields[name]; ok {
+			have = []string{v}
+		} else {
+			have = rv.query[name]
+		}
+	default:
+		if v, ok := rv.fields[key]; ok {
+			have = []string{v}
+		}
 	}
 	for _, v := range have {
-		if want == "*" {
-			if v != "" {
-				return true
-			}
-			continue
-		}
-		if v == want {
+		if valueMatches(want, v) {
 			return true
 		}
 	}
 	return false
+}
+
+// valueMatches is the comparison a when condition makes. "*" is present and
+// non-empty, "prefix:X" is a value that starts with X, and anything else is an
+// exact match.
+func valueMatches(want, have string) bool {
+	switch {
+	case want == "*":
+		return have != ""
+	case strings.HasPrefix(want, "prefix:"):
+		return strings.HasPrefix(have, strings.TrimPrefix(want, "prefix:"))
+	default:
+		return have == want
+	}
 }
 
 // reservedHeaders are the names a pack may not set. The first three are the

@@ -1,0 +1,116 @@
+{
+  "name": "x",
+  "description": "Answers the X API v2 calls for posting and for media upload, and the account lookup, so a preview run can publish a post and attach an image or video without posting to a real account. Upload bytes are counted and thrown away. Answered: create a post (which echoes its text, as the real API does), the chunked media upload (initialize, append, finalize and status), the simple image upload, and the authenticated user. Limits: every media object reports expires_after_secs 86400, and the mock reports that. Unverified: the current spec names the array edit_history_post_ids and older clients read edit_history_tweet_ids, and the live name could not be confirmed, so both are sent; the append call answers the body the shape gives, and the status it answers with is not verified, so it is sent as 200. Not answered: the token exchange at /2/oauth2/token (its response body is not on any page read), the legacy v1.1 upload endpoints on upload.twitter.com (those requests are refused with a skeleton, not answered), and failure bodies, which are not on the pages checked. It keeps no state between requests: a read returns the canned answer, not the object that was created, so none of these packs is stateful.",
+  "hosts": [
+    "api.x.com",
+    "api.twitter.com",
+    "upload.twitter.com"
+  ],
+  "sources": [
+    "https://docs.x.com/x-api/posts/creation-of-a-post checked 2026-12-11 (create post, its 201 and the echoed text)",
+    "https://docs.x.com/x-api/media/quickstart/media-upload-chunked.md checked 2026-12-11",
+    "https://docs.x.com/x-api/media/initialize-media-upload.md checked 2026-12-11",
+    "https://docs.x.com/x-api/media/append-media-upload.md checked 2026-12-11",
+    "https://docs.x.com/x-api/media/finalize-media-upload.md checked 2026-12-11 (processing_info states: pending, in_progress, succeeded, failed)",
+    "https://docs.x.com/x-api/media/get-media-upload-status.md checked 2026-12-11",
+    "https://docs.x.com/x-api/media/upload-media.md checked 2026-12-11 (simple upload)",
+    "https://docs.x.com/x-api/users/get-my-user.md checked 2026-12-11"
+  ],
+  "routes": [
+    {
+      "method": "POST",
+      "path": "/2/tweets",
+      "status": 201,
+      "body": {
+        "data": {
+          "id": "{num:18}",
+          "text": "{request.text}",
+          "edit_history_tweet_ids": [
+            "{num:18}"
+          ],
+          "edit_history_post_ids": [
+            "{num:18}"
+          ]
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/2/media/upload/initialize",
+      "body": {
+        "data": {
+          "id": "{num:18}",
+          "media_key": "13_{num:18}",
+          "expires_after_secs": 86400
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/2/media/upload/{id}/append",
+      "discard": true,
+      "body": {
+        "data": {
+          "expires_at": 1767312000
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/2/media/upload/{id}/finalize",
+      "body": {
+        "data": {
+          "id": "{id}",
+          "media_key": "13_{id}",
+          "size": 1048576,
+          "expires_after_secs": 86400,
+          "processing_info": {
+            "state": "succeeded"
+          }
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/2/media/upload",
+      "when": {
+        "query.command": "STATUS"
+      },
+      "body": {
+        "data": {
+          "id": "{query.media_id}",
+          "media_key": "13_{query.media_id}",
+          "size": 1048576,
+          "expires_after_secs": 86400,
+          "processing_info": {
+            "state": "succeeded"
+          }
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/2/media/upload",
+      "discard": true,
+      "body": {
+        "data": {
+          "id": "{num:18}",
+          "media_key": "3_{num:18}",
+          "size": 1048576,
+          "expires_after_secs": 86400
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/2/users/me",
+      "body": {
+        "data": {
+          "id": "2244994945",
+          "name": "Antifailure Mock",
+          "username": "afmock"
+        }
+      }
+    }
+  ]
+}

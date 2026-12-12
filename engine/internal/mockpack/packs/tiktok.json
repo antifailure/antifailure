@@ -1,0 +1,179 @@
+{
+  "name": "tiktok",
+  "description": "Answers the TikTok Content Posting API and the user and token endpoints, so a preview run can create a post, read the creator's options, check a publish and refresh a token without publishing to a real account. Video bytes sent to the upload URLs are counted and thrown away, never kept. Answered: creator info, direct post and inbox init (from a file or a URL), the upload PUT, publish status, cancel, the token exchange and refresh, and user info. Not answered: photo posts, and failure bodies, because the pages checked do not show them, so a request that should fail is refused with a skeleton rather than given a guessed error. Unverified: the inbox init from a URL has no example in the docs and is inferred from the direct post one; the PUBLISH_COMPLETE status body is composed from the documented field names, only the FAILED example being verbatim. The creator info example in the docs is not valid JSON (a comma is missing), so the shape here is the documented one written out as valid JSON. The upload PUT always answers 201, because the mock cannot see the Content-Range header; a client that loops over chunks will treat its first chunk as the last. Limits the real API sets and the mock does not enforce: publish_id at most 64 characters, upload_url at most 256, access tokens last 2 hours and refresh tokens 180 days. It keeps no state between requests: a read returns the canned answer, not the object that was created, so none of these packs is stateful.",
+  "hosts": [
+    "open.tiktokapis.com",
+    "open-upload.tiktokapis.com",
+    "upload.us.tiktokapis.com"
+  ],
+  "sources": [
+    "https://developers.tiktok.com/doc/content-posting-api-get-started checked 2026-12-11",
+    "https://developers.tiktok.com/doc/content-posting-api-reference-direct-post checked 2026-12-11 (direct post init and its publish_id and upload_url shapes)",
+    "https://developers.tiktok.com/doc/content-posting-api-reference-upload-video checked 2026-12-11 (the upload PUT and its 201 and 206 statuses)",
+    "https://developers.tiktok.com/doc/content-posting-api-reference-query-creator-info checked 2026-12-11 (creator info keys)",
+    "https://developers.tiktok.com/doc/content-posting-api-reference-get-video-status checked 2026-12-11 (status fetch, the FAILED example is verbatim)",
+    "https://developers.tiktok.com/doc/content-posting-api-media-transfer-guide checked 2026-12-11",
+    "https://developers.tiktok.com/doc/oauth-refresh-a-user-access-token checked 2026-12-11 (token lifetimes and the flat token body)",
+    "https://developers.tiktok.com/doc/tiktok-api-v2-get-user-info checked 2026-12-11 (user info keys)"
+  ],
+  "routes": [
+    {
+      "method": "POST",
+      "path": "/v2/post/publish/creator_info/query/",
+      "body": {
+        "data": {
+          "creator_avatar_url": "https://p16.example.test/avatar.jpeg",
+          "creator_username": "afmock",
+          "creator_nickname": "Antifailure Mock",
+          "privacy_level_options": [
+            "PUBLIC_TO_EVERYONE",
+            "MUTUAL_FOLLOW_FRIENDS",
+            "SELF_ONLY"
+          ],
+          "comment_disabled": false,
+          "duet_disabled": false,
+          "stitch_disabled": false,
+          "max_video_post_duration_sec": 300
+        },
+        "error": {
+          "code": "ok",
+          "message": "",
+          "log_id": "{id:AFMOCK}"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v2/post/publish/video/init/",
+      "when": {
+        "source_info.source": "PULL_FROM_URL"
+      },
+      "body": {
+        "data": {
+          "publish_id": "v_pub_url~v2.{num:71}"
+        },
+        "error": {
+          "code": "ok",
+          "message": "",
+          "log_id": "{id:AFMOCK}"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v2/post/publish/video/init/",
+      "body": {
+        "data": {
+          "publish_id": "v_pub_file~v2-1.{num:71}",
+          "upload_url": "https://open-upload.tiktokapis.com/video/?upload_id={num:67}&upload_token=afmock"
+        },
+        "error": {
+          "code": "ok",
+          "message": "",
+          "log_id": "{id:AFMOCK}"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v2/post/publish/inbox/video/init/",
+      "when": {
+        "source_info.source": "PULL_FROM_URL"
+      },
+      "body": {
+        "data": {
+          "publish_id": "v_inbox_url~v2.{num:71}"
+        },
+        "error": {
+          "code": "ok",
+          "message": "",
+          "log_id": "{id:AFMOCK}"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v2/post/publish/inbox/video/init/",
+      "body": {
+        "data": {
+          "publish_id": "v_inbox_file~v2.{num:71}",
+          "upload_url": "https://open-upload.tiktokapis.com/video/?upload_id={num:67}&upload_token=afmock"
+        },
+        "error": {
+          "code": "ok",
+          "message": "",
+          "log_id": "{id:AFMOCK}"
+        }
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/video/**",
+      "aliases": [
+        "/upload/**"
+      ],
+      "status": 201,
+      "discard": true
+    },
+    {
+      "method": "POST",
+      "path": "/v2/post/publish/status/fetch/",
+      "body": {
+        "data": {
+          "status": "PUBLISH_COMPLETE",
+          "publicaly_available_post_id": [
+            7000000000000000001
+          ],
+          "uploaded_bytes": 0
+        },
+        "error": {
+          "code": "ok",
+          "message": "",
+          "log_id": "{id:AFMOCK}"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v2/post/publish/cancel/",
+      "body": {
+        "error": {
+          "code": "ok",
+          "message": "",
+          "log_id": "{id:AFMOCK}"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v2/oauth/token/",
+      "body": {
+        "access_token": "act.afmock0000000000000000",
+        "expires_in": 7200,
+        "open_id": "afmock-open-id",
+        "refresh_expires_in": 15552000,
+        "refresh_token": "rft.afmock0000000000000000",
+        "scope": "user.info.basic,video.publish,video.upload",
+        "token_type": "Bearer"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v2/user/info/",
+      "body": {
+        "data": {
+          "user": {
+            "avatar_url": "https://p16.example.test/avatar.jpeg",
+            "open_id": "afmock-open-id",
+            "union_id": "afmock-union-id"
+          }
+        },
+        "error": {
+          "code": "ok",
+          "message": "",
+          "log_id": "{id:AFMOCK}"
+        }
+      }
+    }
+  ]
+}

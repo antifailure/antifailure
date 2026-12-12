@@ -1,0 +1,109 @@
+{
+  "name": "linkedin",
+  "description": "Answers the LinkedIn Posts and Videos API calls, the image upload, the member profile and the token exchange, so a preview run can publish a post with a video or an image without posting to a real profile. Upload bytes are counted and thrown away. Answered: create a post (the new post's id comes back in the x-restli-id header), initialize and finalize a video upload, read a video back, initialize an image upload, the upload PUT, the member profile, and the authorization code token exchange. Unverified: only the header of the Posts response is documented, so its body is empty; the video initialize always reports one 4 MiB part whatever the file size, so a larger file gets one part back; the finalize body is not documented and is answered empty; the image upload PUT is not documented, so image and video uploads share one answer. Not answered: the error bodies of the Posts API and the token error JSON, which are not on the pages checked, so those requests are refused with a skeleton rather than given a guessed error. It keeps no state between requests: a read returns the canned answer, not the object that was created, so none of these packs is stateful.",
+  "hosts": [
+    "api.linkedin.com",
+    "www.linkedin.com"
+  ],
+  "sources": [
+    "https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/posts-api checked 2026-12-11 (x-restli-id on create)",
+    "https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/videos-api checked 2026-12-11 (initializeUpload and finalizeUpload)",
+    "https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/images-api checked 2026-12-11 (initializeUpload)",
+    "https://learn.microsoft.com/en-us/linkedin/shared/authentication/authorization-code-flow checked 2026-12-11 (token exchange, the documented sample shape)",
+    "https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/sign-in-with-linkedin-v2 checked 2026-12-11 (userinfo keys)"
+  ],
+  "routes": [
+    {
+      "method": "POST",
+      "path": "/rest/posts",
+      "status": 201,
+      "headers": {
+        "x-restli-id": "urn:li:share:{num:68}"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/rest/videos",
+      "when": {
+        "query.action": "initializeUpload"
+      },
+      "body": {
+        "value": {
+          "uploadUrlsExpireAt": 1767312000000,
+          "video": "urn:li:video:{id:C5505AQH}",
+          "uploadInstructions": [
+            {
+              "uploadUrl": "https://www.linkedin.com/dms-uploads/{id:C5505AQH}/uploadedVideo?sau=afmock",
+              "lastByte": 4194303,
+              "firstByte": 0
+            }
+          ],
+          "uploadToken": ""
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/rest/videos",
+      "when": {
+        "query.action": "finalizeUpload"
+      },
+      "status": 200
+    },
+    {
+      "method": "PUT",
+      "path": "/dms-uploads/**",
+      "status": 200,
+      "headers": {
+        "etag": "afmock-etag-{id:p}"
+      },
+      "discard": true
+    },
+    {
+      "method": "GET",
+      "path": "/rest/videos/{id}",
+      "body": {
+        "duration": 1000,
+        "aspectRatioWidth": 9,
+        "aspectRatioHeight": 16,
+        "owner": "urn:li:person:afmock",
+        "id": "{id}",
+        "status": "AVAILABLE"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/rest/images",
+      "when": {
+        "query.action": "initializeUpload"
+      },
+      "body": {
+        "value": {
+          "uploadUrlExpiresAt": 1767312000000,
+          "uploadUrl": "https://www.linkedin.com/dms-uploads/{id:C4E10AQ}/uploaded-image/0?sau=afmock",
+          "image": "urn:li:image:{id:C4E10AQ}"
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v2/userinfo",
+      "body": {
+        "sub": "afmock",
+        "name": "Antifailure Mock",
+        "given_name": "Antifailure",
+        "family_name": "Mock",
+        "locale": "en-US"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/oauth/v2/accessToken",
+      "body": {
+        "access_token": "AQafmock0000000000000000",
+        "expires_in": 5184000,
+        "scope": "w_member_social"
+      }
+    }
+  ]
+}

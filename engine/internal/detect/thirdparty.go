@@ -218,6 +218,44 @@ var thirdParties = []ThirdParty{
 		Packages: []string{"@upstash/redis", "@upstash/ratelimit", "@upstash/qstash"},
 		EnvHints: []string{"UPSTASH_REDIS_REST_URL", "UPSTASH_REDIS_REST_TOKEN"},
 	},
+	{
+		Name: "TikTok", Hosts: []string{"open.tiktokapis.com", "open-upload.tiktokapis.com", "upload.us.tiktokapis.com"},
+		Mode:     "mock",
+		Why:      "A post from a preview environment would appear on a real TikTok account, so publishing is mocked.",
+		EnvHints: []string{"TIKTOK_CLIENT_KEY", "TIKTOK_CLIENT_SECRET", "TIKTOK_ACCESS_TOKEN"},
+	},
+	{
+		Name: "Instagram (Meta Graph API)", Hosts: []string{"graph.facebook.com", "graph.instagram.com", "rupload.facebook.com"},
+		Mode:     "mock",
+		Why:      "A reel or post from a preview environment would publish to a real Instagram account, so publishing is mocked.",
+		Packages: []string{"facebook-business", "facebook-sdk"},
+		EnvHints: []string{"INSTAGRAM_ACCESS_TOKEN", "META_ACCESS_TOKEN", "FACEBOOK_ACCESS_TOKEN",
+			"INSTAGRAM_BUSINESS_ACCOUNT_ID", "FACEBOOK_APP_SECRET"},
+	},
+	{
+		Name: "YouTube", Hosts: []string{"www.googleapis.com", "youtube.googleapis.com"}, Mode: "mock",
+		// The token endpoint is not listed here on purpose. The Google OAuth
+		// token entry in the cloud section keeps oauth2.googleapis.com blocked
+		// for every Google service, and this entry must not reopen it.
+		Why: "A video uploaded from a preview environment would publish to a real YouTube channel, so " +
+			"uploads are mocked. The token endpoint, oauth2.googleapis.com, stays blocked until the user " +
+			"sets a rule for it, because it is the sign in exchange every Google service shares.",
+		Packages: []string{"@googleapis/youtube"},
+		EnvHints: []string{"YOUTUBE_API_KEY", "YOUTUBE_CLIENT_ID", "YOUTUBE_CLIENT_SECRET", "YOUTUBE_REFRESH_TOKEN"},
+	},
+	{
+		Name: "X", Hosts: []string{"api.x.com", "api.twitter.com", "upload.twitter.com"}, Mode: "mock",
+		Why: "A post from a preview environment would appear on a real X account, so posting is mocked. " +
+			"The legacy v1.1 media upload on upload.twitter.com has no mock, so a request to that path is " +
+			"refused with a skeleton rather than answered.",
+		Packages: []string{"twitter-api-v2", "tweepy", "twitter-api-sdk"},
+		EnvHints: []string{"X_API_KEY", "X_BEARER_TOKEN", "X_ACCESS_TOKEN", "TWITTER_API_KEY", "TWITTER_BEARER_TOKEN"},
+	},
+	{
+		Name: "LinkedIn", Hosts: []string{"api.linkedin.com", "www.linkedin.com"}, Mode: "mock",
+		Why:      "A post from a preview environment would appear on a real LinkedIn profile, so posting is mocked.",
+		EnvHints: []string{"LINKEDIN_CLIENT_ID", "LINKEDIN_CLIENT_SECRET", "LINKEDIN_ACCESS_TOKEN"},
+	},
 
 	// The clouds.
 	//

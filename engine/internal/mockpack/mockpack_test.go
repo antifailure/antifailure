@@ -281,7 +281,10 @@ func TestStateful_SeparatesAMockFromCannedAnswers(t *testing.T) {
 	// Every built in pack has an entry, so a new pack forces a decision about
 	// whether it is stateful. The model packs answer canned shapes: they hold
 	// no objects between requests, and they say so rather than pretend.
-	expectStateful := map[string]bool{"stripe": true, "openai": false, "anthropic": false}
+	expectStateful := map[string]bool{
+		"stripe": true, "openai": false, "anthropic": false,
+		"tiktok": false, "instagram": false, "youtube": false, "x": false, "linkedin": false,
+	}
 	for _, p := range packs {
 		want, known := expectStateful[p.Name]
 		require.Truef(t, known, "the built in pack %s has no stateful decision in this table", p.Name)

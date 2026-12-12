@@ -1,0 +1,215 @@
+{
+  "name": "youtube",
+  "description": "Answers the YouTube Data API upload flow (start a resumable upload, send the bytes, read the video back, set a thumbnail) and the Google token exchange, so a preview run can upload a video without publishing to a real channel. Upload bytes are counted and thrown away. Answered: resumable upload start (the Location header), multipart and media uploads, the upload PUT, videos.list by id, thumbnails.set, and the refresh token exchange at oauth2.googleapis.com. Unverified: the Video resource is composed from the documented field table because the docs have no complete example; the thumbnails.set response's inner fields are not verified, so items is always empty. Limits: a chunked upload that expects 308 Resume Incomplete is not emulated, every PUT is answered as the final one. Not answered: the authorization code exchange body and the YouTube error array, which are not verified, so those requests are refused with a skeleton rather than given a guessed error. The oauth2.googleapis.com host is answered only when a rule sends it to mock; the catalog keeps it blocked by default. The Location header always names www.googleapis.com, whichever host the request came in on. It keeps no state between requests: a read returns the canned answer, not the object that was created, so none of these packs is stateful.",
+  "hosts": [
+    "www.googleapis.com",
+    "youtube.googleapis.com",
+    "oauth2.googleapis.com"
+  ],
+  "sources": [
+    "https://developers.google.com/youtube/v3/guides/using_resumable_upload_protocol checked 2026-12-11 (the Location header of the resumable start and the upload_id)",
+    "https://developers.google.com/youtube/v3/docs/videos/insert checked 2026-12-11",
+    "https://developers.google.com/youtube/v3/docs/videos/list checked 2026-12-11 (pageInfo and items)",
+    "https://developers.google.com/youtube/v3/docs/thumbnails/set checked 2026-12-11",
+    "https://developers.google.com/identity/protocols/oauth2/web-server checked 2026-12-11 (refresh response: access_token, expires_in, scope, token_type)"
+  ],
+  "routes": [
+    {
+      "method": "POST",
+      "path": "/upload/youtube/v3/videos",
+      "when": {
+        "query.uploadType": "resumable"
+      },
+      "status": 200,
+      "headers": {
+        "Location": "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&upload_id=afmock-{id:up}&part=snippet,status"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/upload/youtube/v3/videos",
+      "when": {
+        "query.uploadType": "multipart"
+      },
+      "status": 200,
+      "discard": true,
+      "body": {
+        "kind": "youtube#video",
+        "etag": "afmock-etag",
+        "id": "{id:afmockvid}",
+        "snippet": {
+          "publishedAt": "2026-01-01T00:00:00Z",
+          "channelId": "afmock-channel",
+          "title": "Antifailure mock video",
+          "description": "",
+          "thumbnails": {},
+          "channelTitle": "Antifailure Mock",
+          "categoryId": "22",
+          "liveBroadcastContent": "none"
+        },
+        "status": {
+          "uploadStatus": "uploaded",
+          "privacyStatus": "private",
+          "license": "youtube",
+          "embeddable": true,
+          "publicStatsViewable": true,
+          "madeForKids": false,
+          "selfDeclaredMadeForKids": false
+        },
+        "contentDetails": {
+          "duration": "PT1S",
+          "dimension": "2d",
+          "definition": "hd",
+          "caption": "false",
+          "licensedContent": false,
+          "projection": "rectangular"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/upload/youtube/v3/videos",
+      "when": {
+        "query.uploadType": "media"
+      },
+      "status": 200,
+      "discard": true,
+      "body": {
+        "kind": "youtube#video",
+        "etag": "afmock-etag",
+        "id": "{id:afmockvid}",
+        "snippet": {
+          "publishedAt": "2026-01-01T00:00:00Z",
+          "channelId": "afmock-channel",
+          "title": "Antifailure mock video",
+          "description": "",
+          "thumbnails": {},
+          "channelTitle": "Antifailure Mock",
+          "categoryId": "22",
+          "liveBroadcastContent": "none"
+        },
+        "status": {
+          "uploadStatus": "uploaded",
+          "privacyStatus": "private",
+          "license": "youtube",
+          "embeddable": true,
+          "publicStatsViewable": true,
+          "madeForKids": false,
+          "selfDeclaredMadeForKids": false
+        },
+        "contentDetails": {
+          "duration": "PT1S",
+          "dimension": "2d",
+          "definition": "hd",
+          "caption": "false",
+          "licensedContent": false,
+          "projection": "rectangular"
+        }
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/upload/youtube/v3/videos",
+      "status": 201,
+      "discard": true,
+      "body": {
+        "kind": "youtube#video",
+        "etag": "afmock-etag",
+        "id": "{id:afmockvid}",
+        "snippet": {
+          "publishedAt": "2026-01-01T00:00:00Z",
+          "channelId": "afmock-channel",
+          "title": "Antifailure mock video",
+          "description": "",
+          "thumbnails": {},
+          "channelTitle": "Antifailure Mock",
+          "categoryId": "22",
+          "liveBroadcastContent": "none"
+        },
+        "status": {
+          "uploadStatus": "uploaded",
+          "privacyStatus": "private",
+          "license": "youtube",
+          "embeddable": true,
+          "publicStatsViewable": true,
+          "madeForKids": false,
+          "selfDeclaredMadeForKids": false
+        },
+        "contentDetails": {
+          "duration": "PT1S",
+          "dimension": "2d",
+          "definition": "hd",
+          "caption": "false",
+          "licensedContent": false,
+          "projection": "rectangular"
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/youtube/v3/videos",
+      "body": {
+        "kind": "youtube#videoListResponse",
+        "etag": "afmock-etag",
+        "items": [
+          {
+            "kind": "youtube#video",
+            "etag": "afmock-etag",
+            "id": "{query.id}",
+            "snippet": {
+              "publishedAt": "2026-01-01T00:00:00Z",
+              "channelId": "afmock-channel",
+              "title": "Antifailure mock video",
+              "description": "",
+              "thumbnails": {},
+              "channelTitle": "Antifailure Mock",
+              "categoryId": "22",
+              "liveBroadcastContent": "none"
+            },
+            "status": {
+              "uploadStatus": "processed",
+              "privacyStatus": "private",
+              "license": "youtube",
+              "embeddable": true,
+              "publicStatsViewable": true,
+              "madeForKids": false,
+              "selfDeclaredMadeForKids": false
+            },
+            "contentDetails": {
+              "duration": "PT1S",
+              "dimension": "2d",
+              "definition": "hd",
+              "caption": "false",
+              "licensedContent": false,
+              "projection": "rectangular"
+            }
+          }
+        ],
+        "pageInfo": {
+          "totalResults": 1,
+          "resultsPerPage": 1
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/upload/youtube/v3/thumbnails/set",
+      "discard": true,
+      "body": {
+        "kind": "youtube#thumbnailSetResponse",
+        "etag": "afmock-etag",
+        "items": []
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/token",
+      "body": {
+        "access_token": "ya29.afmock0000000000000000",
+        "expires_in": 3599,
+        "scope": "https://www.googleapis.com/auth/youtube.upload",
+        "token_type": "Bearer"
+      }
+    }
+  ]
+}
