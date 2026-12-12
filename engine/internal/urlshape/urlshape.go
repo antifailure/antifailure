@@ -203,18 +203,20 @@ func Reduce(raw string) string {
 var urlToken = regexp.MustCompile(`https?://[^\s"<>]+|/[^\s"<>]*`)
 
 // trailingChars are the characters a URL-looking token may end with without them
-// being part of the address: a closing quote and the punctuation a sentence may
-// end with. They are cut off the token, the core is reduced, and the run is put
-// back unchanged, so the result never depends on how many apostrophes appeared
-// before the token. A closing bracket is only peeled when the text before it
-// has no unmatched opening bracket, so the secret marker [redacted] keeps its
-// closing bracket.
-const trailingChars = "' ,.:;)]"
+// being part of the address: a closing quote, a backtick, and the punctuation a
+// sentence may end with. They are cut off the token, the core is reduced, and
+// the run is put back unchanged, so the result never depends on how many
+// apostrophes appeared before the token. A closing bracket or brace is only
+// peeled when the text before it has no unmatched opening one, so the secret
+// marker [redacted] and a brace wrapped segment such as {482913} keep their
+// closing character.
+const trailingChars = "' ,.:;)]`}"
 
 // peelTrailing peels the trailing run of trailingChars from token one character
 // at a time from the end. A ']' is peeled only when the text before it has no
 // unmatched '[' (count of '[' in the remaining text is not greater than count
-// of ']' in it). All other trailing characters peel unconditionally.
+// of ']' in it), and a '}' only when it has no unmatched '{' in the same way.
+// All other trailing characters peel unconditionally.
 func peelTrailing(token string) (core, trail string) {
 	end := len(token)
 	for end > 0 {
@@ -222,11 +224,13 @@ func peelTrailing(token string) (core, trail string) {
 		if strings.IndexByte(trailingChars, c) < 0 {
 			break
 		}
-		if c == ']' {
+		if c == ']' || c == '}' {
+			open, closing := "[", "]"
+			if c == '}' {
+				open, closing = "{", "}"
+			}
 			remaining := token[:end-1]
-			openCount := strings.Count(remaining, "[")
-			closeCount := strings.Count(remaining, "]")
-			if openCount > closeCount {
+			if strings.Count(remaining, open) > strings.Count(remaining, closing) {
 				break
 			}
 		}
@@ -270,12 +274,30 @@ var (
 // looksMinted is whether a segment or a parameter name has the shape of a value
 // an application issues rather than a word it names things with. It must agree
 // with looksMinted in runner/src/observe.ts, which the golden table checks.
-// Wrapping punctuation is not part of the shape: leading and trailing
-// non-alphanumeric characters are stripped first, so a value wrapped in brackets
-// or quotes is still minted, and a route word wrapped in them is still a route
-// word.
+//
+// The check runs four ways, and a text is minted if any of them has the shape:
+// as written, with its wrapping punctuation stripped, percent-decoded, and
+// decoded then stripped. Wrapping punctuation is not part of the shape, so a
+// value wrapped in brackets or quotes is still minted, and a route word wrapped
+// in them is still a route word. Decoding means a value escaped into a path,
+// such as %28482913%29, is still a six digit code. The original text is checked
+// as well as the stripped one, so a token ending in '_', '-' or '=' keeps its
+// length: the stripped form of a 20 character token ending in '_' is 19.
 func looksMinted(text string) bool {
-	text = trimNonAlnum(text)
+	if mintedShape(text) || mintedShape(trimNonAlnum(text)) {
+		return true
+	}
+	decoded := text
+	if d, err := url.PathUnescape(text); err == nil {
+		decoded = d
+	}
+	return mintedShape(decoded) || mintedShape(trimNonAlnum(decoded))
+}
+
+// mintedShape is whether text, as given, is a UUID, a long hex run, a JWT, a run
+// of six or more digits, or a run of twenty or more characters that mixes
+// letters and digits.
+func mintedShape(text string) bool {
 	if uuidShape.MatchString(text) || hexShape.MatchString(text) ||
 		jwtShape.MatchString(text) || digitsShape.MatchString(text) {
 		return true

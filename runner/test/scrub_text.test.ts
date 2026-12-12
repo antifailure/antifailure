@@ -58,3 +58,28 @@ test('an address with an apostrophe in its path or fragment is reduced in full',
   assert.equal(scrubReported("/reset/it's-again?t=9 ok", []), "/reset/it's-again?t= ok");
   assert.equal(scrubReported("/reset/it's-Zx9Qw3Lp7Rt2Mv8Nb5Kc4?t=9", []), "/reset/:token?t=");
 });
+
+test('a registered secret that ends in punctuation is removed from a path segment and from a parameter name', () => {
+  assert.equal(scrubReported('open /v/abc123XYZ789! now', ['abc123XYZ789!']), 'open /v/:token now');
+  assert.equal(scrubReported('open /v/abc123XYZ789. now', ['abc123XYZ789.']), 'open /v/:token now');
+  assert.equal(scrubReported('open /s?abc123XYZ789!=1 now', ['abc123XYZ789!']), 'open /s?:token= now');
+});
+
+test('a secret that ends in punctuation is found in a token whose punctuation was peeled off in the address', () => {
+  // The secret is "ab1." with its period. Peeling the period would leave "ab1",
+  // which is too short to match, so the whole token is checked and reduced.
+  assert.equal(scrubReported('see /v/ab%31. ok', ['ab1.']), 'see /v/:token ok');
+  // Without its trailing punctuation the secret is still matched in a token.
+  assert.equal(scrubReported('open /v/secret-key now', ['secret-key.']), 'open /v/:token now');
+});
+
+test('a secret the server encodes in the strict form, with ! ( ) or * percent encoded, is removed', () => {
+  assert.equal(scrubReported('key sec%28ret%21key here', ['sec(ret!key']), 'key [redacted] here');
+  assert.equal(scrubReported('open /v/sec%28ret%21key now', ['sec(ret!key']), 'open /v/:token now');
+});
+
+test('a secret too short once its punctuation is stripped is not treated as a secret', () => {
+  // "ab1." is four characters, but "ab1" is three, below the minimum. The
+  // stripped form does not count, so a path that holds "ab1" is left alone.
+  assert.equal(scrubReported('see /v/ab1 end', ['ab1.']), 'see /v/ab1 end');
+});

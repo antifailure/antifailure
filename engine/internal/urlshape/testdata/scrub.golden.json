@@ -123,5 +123,55 @@
     "in": "See (/a?t=[redacted]).",
     "out": "See (/a?t=).",
     "why": "the secret marker in a query value inside parens keeps its closing bracket, the period is trailing"
+  },
+  {
+    "in": "Open /v/Zx9Qw3Lp7Rt2Mv8Nb5K_ now",
+    "out": "Open /v/:token now",
+    "why": "a 20 character code ending in an underscore is minted: the original text counts, not only the stripped one"
+  },
+  {
+    "in": "Open /v/Zx9Qw3Lp7Rt2Mv8Nb5K- now",
+    "out": "Open /v/:token now",
+    "why": "a 20 character code ending in a hyphen is minted at its full length"
+  },
+  {
+    "in": "Open /v/Zx9Qw3Lp7Rt2Mv8Nb5K= now",
+    "out": "Open /v/:token now",
+    "why": "a padded code ending in an equals sign is minted at its full length"
+  },
+  {
+    "in": "Open /v/%28482913%29/x",
+    "out": "Open /v/:token/x",
+    "why": "a six digit code wrapped in percent-encoded parentheses is minted after decoding"
+  },
+  {
+    "in": "Open /v/{482913}/x",
+    "out": "Open /v/:token/x",
+    "why": "a six digit code in braces is minted: the wrapping braces are stripped before the shape check"
+  },
+  {
+    "in": "Open /v/`482913`/x",
+    "out": "Open /v/:token/x",
+    "why": "a six digit code in backticks is minted; the backtick is not whitespace so it stays inside the token"
+  },
+  {
+    "in": "fetch(`/verify/482913`)",
+    "out": "fetch(`/verify/:token`)",
+    "why": "a backtick after an address is given back, and the closing paren after it too"
+  },
+  {
+    "in": "Open /verify/482913} now",
+    "out": "Open /verify/:token} now",
+    "why": "a closing brace after an address is given back, because no opening brace precedes it"
+  },
+  {
+    "in": "Open /v/{482913}",
+    "out": "Open /v/:token",
+    "why": "a closing brace that closes a brace wrapped segment is part of the segment, not trailing text"
+  },
+  {
+    "in": "fetch({/verify/482913})",
+    "out": "fetch({/verify/:token})",
+    "why": "a closing brace and paren after an address are put back unchanged"
   }
 ]

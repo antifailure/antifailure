@@ -100,3 +100,38 @@ func TestLooksMintedIgnoresWrappingPunctuation(t *testing.T) {
 	require.False(t, looksMinted("(page)"))
 	require.False(t, looksMinted("~INV2026~"))
 }
+
+// A token whose last character is punctuation that is not stripped as a
+// wrapper still counts at its full length: the original text is checked as well
+// as the stripped text, so a 20 character token ending in '_', '-' or '=' is minted.
+func TestLooksMintedChecksTheOriginalAsWellAsTheStrippedText(t *testing.T) {
+	require.True(t, looksMinted("Zx9Qw3Lp7Rt2Mv8Nb5K_"))
+	require.True(t, looksMinted("Zx9Qw3Lp7Rt2Mv8Nb5K-"))
+	require.True(t, looksMinted("Zx9Qw3Lp7Rt2Mv8Nb5K="))
+	require.Equal(t, "/v/:token", Reduce("/v/Zx9Qw3Lp7Rt2Mv8Nb5K_"))
+	require.Equal(t, "/v/:token", Reduce("/v/Zx9Qw3Lp7Rt2Mv8Nb5K="))
+	// Nineteen characters of letters and digits is still a route word.
+	require.False(t, looksMinted("Zx9Qw3Lp7Rt2Mv8Nb5K"))
+}
+
+// A percent-encoded segment is checked decoded as well as raw, and each form is
+// also checked with its wrapping punctuation stripped.
+func TestLooksMintedDecodesThePercentEncodedSegment(t *testing.T) {
+	require.True(t, looksMinted("%28482913%29"))
+	require.True(t, looksMinted("%7B482913%7D"))
+	require.True(t, looksMinted("%60482913%60"))
+	require.Equal(t, "/v/:token/x", Reduce("/v/%28482913%29/x"))
+	require.Equal(t, "/v/:token/x", Reduce("/v/%7B482913%7D/x"))
+	require.Equal(t, "/v/:token/x", Reduce("/v/%60482913%60/x"))
+	// A decoded word that is not minted stays a word.
+	require.Equal(t, "/page/%28invoice%29", Reduce("/page/%28invoice%29"))
+}
+
+// The trailing set takes a backtick and a closing brace, and a brace is peeled
+// only when no unmatched opening brace precedes it.
+func TestScrubTextPeelsBacktickAndBrace(t *testing.T) {
+	require.Equal(t, "fetch(`/verify/:token`)", ScrubText("fetch(`/verify/482913`)"))
+	require.Equal(t, "Open /verify/:token} now", ScrubText("Open /verify/482913} now"))
+	require.Equal(t, "Open /v/:token", ScrubText("Open /v/{482913}"))
+	require.Equal(t, "fetch({/verify/:token})", ScrubText("fetch({/verify/482913})"))
+}

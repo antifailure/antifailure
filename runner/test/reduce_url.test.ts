@@ -102,3 +102,10 @@ test('wrapping punctuation is stripped before the minted check, and does not fak
   assert.equal(reduceURL('/page/(INV2026)', []), '/page/(INV2026)');
   assert.equal(reduceURL('/page/~invoice~', []), '/page/~invoice~');
 });
+
+test('a secret in strict form is matched in a segment that cannot be percent-decoded', () => {
+  // The malformed %zz stops decodeURIComponent, so only the segment as written
+  // is checked, and the secret is found there in its strict form alone: ! ( ) and *
+  // are percent encoded, which encodeURIComponent would leave alone.
+  assert.equal(reduceURL('/v/sec%28ret%21key%zz', ['sec(ret!key']), '/v/:token');
+});

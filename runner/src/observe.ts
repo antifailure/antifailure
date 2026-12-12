@@ -68,28 +68,64 @@ const DIGITS6 = /^\d{6,}$/;
  *  brackets or quotes is still minted, and a route word wrapped in them is still
  *  a route word. */
 function looksMinted(text: string): boolean {
-  const trimmed = text.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, '')
-  if (UUID.test(trimmed) || HEX16.test(trimmed) || JWT.test(trimmed) || DIGITS6.test(trimmed)) return true;
-  return trimmed.length >= 20 && /[A-Za-z]/.test(trimmed) && /\d/.test(trimmed);
+  const decoded = decodeSegment(text);
+  return [text, trimNonAlnum(text), decoded, trimNonAlnum(decoded)].some((form) => mintedShape(form));
 }
 
-/** containsSecret is whether text holds a secret, in its raw form or in its
- *  encoded form, matched case insensitively. Text is checked both as written
- *  and decoded, so a secret that was escaped into a path still matches. */
-function containsSecret(text: string, secrets: readonly string[]): boolean {
-  let decoded = text;
+/** mintedShape is whether text, as given, is a UUID, a long hex run, a JWT, a
+ *  run of six or more digits, or a run of twenty or more characters that mixes
+ *  letters and digits. looksMinted runs it on each form of a segment. */
+function mintedShape(text: string): boolean {
+  if (UUID.test(text) || HEX16.test(text) || JWT.test(text) || DIGITS6.test(text)) return true;
+  return text.length >= 20 && /[A-Za-z]/.test(text) && /\d/.test(text);
+}
+
+/** trimNonAlnum strips leading and trailing characters that are not ASCII
+ *  letters or digits, the wrapping punctuation looksMinted ignores. */
+function trimNonAlnum(text: string): string {
+  return text.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, '');
+}
+
+/** decodeSegment percent-decodes a segment, or returns it as it is when it
+ *  cannot be decoded, the same fallback the engine's url.PathUnescape takes. */
+function decodeSegment(text: string): string {
   try {
-    decoded = decodeURIComponent(text);
+    return decodeURIComponent(text);
   } catch {
-    decoded = text;
+    return text;
   }
-  const haystacks = [text.toLowerCase(), decoded.toLowerCase()];
+}
+
+/** strictEncode is encodeURIComponent with the characters it leaves alone,
+ *  ! ' ( ) and *, also percent encoded. A server may escape a secret this way,
+ *  so the secret is matched in this form too. */
+function strictEncode(text: string): string {
+  return encodeURIComponent(text).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+}
+
+/** stripTrailing removes the trailing run of TRAILING_CHARS from a secret. A
+ *  secret that ends in a sentence's punctuation is also matched without it,
+ *  because the address it sits in may have had that punctuation cut off. */
+function stripTrailing(secret: string): string {
+  let end = secret.length;
+  while (end > 0 && TRAILING_CHARS.includes(secret[end - 1])) end -= 1;
+  return secret.slice(0, end);
+}
+
+/** containsSecret is whether text holds a secret, in its raw form, its
+ *  encodeURIComponent form or its strict form, matched case insensitively. Text
+ *  is checked both as written and decoded, so a secret that was escaped into a
+ *  path still matches. Each secret is also tried with its trailing punctuation
+ *  removed, if at least MIN_SECRET characters remain. */
+function containsSecret(text: string, secrets: readonly string[]): boolean {
+  const haystacks = [text.toLowerCase(), decodeSegment(text).toLowerCase()];
   for (const secret of secrets) {
-    if (secret.length < MIN_SECRET) continue;
-    const raw = secret.toLowerCase();
-    const escaped = encodeURIComponent(secret).toLowerCase();
-    for (const hay of haystacks) {
-      if (hay.includes(raw) || hay.includes(escaped)) return true;
+    for (const candidate of [secret, stripTrailing(secret)]) {
+      if (candidate.length < MIN_SECRET) continue;
+      const forms = [candidate, encodeURIComponent(candidate), strictEncode(candidate)].map((f) => f.toLowerCase());
+      for (const hay of haystacks) {
+        if (forms.some((form) => hay.includes(form))) return true;
+      }
     }
   }
   return false;
@@ -218,24 +254,27 @@ export function scrubReported(text: string, secrets: readonly string[]): string 
  *  sentence may end with. They are cut off the token, the core is reduced, and
  *  the run is put back unchanged, so the result never depends on how many
  *  apostrophes appeared before the token. A closing bracket is only peeled when
- *  the text before it has no unmatched opening bracket, so the secret marker
- *  [redacted] keeps its closing bracket. */
-const TRAILING_CHARS = "' ,.:;)]";
+ *  the text before it has no unmatched opening bracket or brace, so the secret
+ *  marker [redacted] and a brace wrapped segment {482913} keep their closing
+ *  character. A backtick is trailing too, so a code quoted in backticks is
+ *  reduced without its closing backtick. */
+const TRAILING_CHARS = "' ,.:;)]`}";
 
 /** peelTrailing peels the trailing run of TRAILING_CHARS from token one
  *  character at a time from the end. A ']' is peeled only when the text before
  *  it has no unmatched '[' (count of '[' in the remaining text is not greater
- *  than count of ']' in it). All other trailing characters peel
- *  unconditionally. */
+ *  than count of ']' in it), and a '}' only when it has no unmatched '{' in the
+ *  same way. All other trailing characters peel unconditionally. */
 function peelTrailing(token: string): { core: string; trail: string } {
   let end = token.length;
   while (end > 0) {
     const c = token[end - 1];
     if (!TRAILING_CHARS.includes(c)) break;
-    if (c === ']') {
+    if (c === ']' || c === '}') {
+      const [open, closing] = c === ']' ? ['[', ']'] : ['{', '}'];
       const remaining = token.slice(0, end - 1);
-      const openCount = (remaining.match(/\[/g) ?? []).length;
-      const closeCount = (remaining.match(/\]/g) ?? []).length;
+      const openCount = remaining.split(open).length - 1;
+      const closeCount = remaining.split(closing).length - 1;
       if (openCount > closeCount) break;
     }
     end--;
@@ -250,7 +289,11 @@ function peelTrailing(token: string): { core: string; trail: string } {
  *  back unchanged, so the quoting around an address never depends on how many
  *  apostrophes appeared before the token. */
 function scrubTokens(text: string, secrets: readonly string[]): string {
-  return text.replace(URL_TOKEN, (token: string, offset: number) => {
+  return text.replace(URL_TOKEN, (token: string) => {
+    // A secret that ends in punctuation is matched in the whole token first. Peeling
+    // the punctuation off would cut the secret short, so the whole token is reduced
+    // and the trailing run is not put back.
+    if (containsSecret(token, secrets)) return reduceURL(token, secrets);
     const { core, trail } = peelTrailing(token);
     return reduceURL(core, secrets) + trail;
   });
@@ -265,6 +308,7 @@ function removeSecrets(text: string, secrets: readonly string[]): string {
     if (secret.length < MIN_SECRET) continue;
     forms.add(secret);
     forms.add(encodeURIComponent(secret));
+    forms.add(strictEncode(secret));
   }
   let out = text;
   for (const form of [...forms].sort((a, b) => b.length - a.length)) {
