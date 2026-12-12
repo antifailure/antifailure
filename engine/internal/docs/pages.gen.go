@@ -8772,20 +8772,18 @@ with one, every environment holds a masked copy of that database, and without
 one it holds the schema your migrations create. It does not need an account, a
 control plane, or a cloud provider.
 
-The whole sequence:
+One command takes a repository from nothing to a passing ` + "`" + `af test` + "`" + `:
 
 ` + "`" + "`" + "`" + `bash
 curl -fsSL https://antifailure.dev/install.sh | sh
-af runner install  # the agent runner, which drives a real browser and needs node
-af init            # reads your repo, writes antifailure.yaml
-af golden refresh  # only if the manifest names a production database: set
-                   # that variable first, and this makes the masked copy once
-af up              # database branch from the golden, built services, sealed network
-af test            # agents run your workflows and return verdicts with evidence
-af down            # every resource it created, gone
+af setup
 ` + "`" + "`" + "`" + `
 
-` + "`" + `af start` + "`" + ` says whether the refresh, the one conditional step, is yours.
+` + "`" + `af setup` + "`" + ` does everything below in order, looks at the machine before each step,
+and says "already done" for what is already there, so you can run it again after any
+interruption and it carries on where it stopped. The rest of this page is the same
+sequence one command at a time, for when you want to run a single step or see what
+one of them does.
 
 ## Install
 
@@ -8936,6 +8934,85 @@ curl -fsSL https://antifailure.dev/install.sh | sh
 
 ` + "`" + `install.sh` + "`" + ` run from Git Bash, MSYS2 or Cygwin is not Linux, and it points
 you at ` + "`" + `install.ps1` + "`" + ` rather than installing anything.
+
+## One command: af setup
+
+` + "`" + `af setup --plan` + "`" + ` prints the steps and what it saw on this machine, and runs nothing
+and writes nothing. This is the real output on a Next.js repository that has never
+seen Antifailure:
+
+` + "`" + "`" + "`" + `
+Setup would run these steps, in order
+  ok    this machine                 version 29.10.2, linux containers; would
+                                     stop here if Docker is not reachable; setup
+                                     never installs it
+  ...   the agent runner             runner: no runner at
+                                     ~/.antifailure/runner; would install the
+                                     runner when it is not there
+  ...   the manifest                 no antifailure.yaml here or in any parent
+                                     directory; would draft antifailure.yaml
+                                     from the repository when there is none
+  ...   the database                 after the manifest; would ask whether
+                                     production is copied, and which variable
+                                     holds it
+  ...   values the application needs not checked until it runs; would make the
+                                     values it can make, and ask once for the
+                                     rest
+  ...   masking rules                after the manifest; would write
+                                     masking.yaml when absent, then ask about
+                                     each undecided column
+  ...   a masked copy                after the manifest; would refresh the
+                                     masked copy unless a verified one exists
+  ...   the environment              after the manifest; would bring the
+                                     environment up unless it is running
+  ...   workflows                    not checked until it runs; would run every
+                                     workflow, unless --skip-test
+
+  Nothing was run or written. Run the steps with: af setup
+` + "`" + "`" + "`" + `
+
+Then ` + "`" + `af setup` + "`" + ` runs them. The values it makes for you, such as a signing key, are
+random, kept in ` + "`" + `.antifailure/generated.env` + "`" + ` (a directory git ignores), and never
+printed or copied from production or from your own ` + "`" + `.env` + "`" + `. A value only you can give,
+such as a provider key, is asked for with a hidden prompt, or, when there is no
+terminal, the run stops and names the variable. A masking decision is never guessed:
+a column af cannot decide is asked about, with the answer to give written out.
+
+When a step needs you, the run stops, says exactly what it needs, and exits with
+status 3. This is the real stop on a machine whose browser libraries are missing:
+
+` + "`" + "`" + "`" + `
+  ...   the agent runner             the browser cannot start (1s)
+
+Needs you
+  the browser cannot start (browserType.launch: Target page, context or
+    browser has been closed). Install them with: cd
+    '~/.antifailure/runner' && sudo npx playwright install-deps chromium: run
+    that, then af setup again, it continues here
+
+Next
+  Settle the item above, then run this again; it continues where it stopped:
+    af setup
+` + "`" + "`" + "`" + `
+
+Fix it, run ` + "`" + `af setup` + "`" + ` again, and it starts at the runner step instead of the top.
+
+Useful flags:
+
+- ` + "`" + `--yes` + "`" + ` accepts the default of every question that has one. A question with no
+  default, and every masking decision, still stops the run and prints the ` + "`" + `--answer` + "`" + `
+  line that settles it.
+- ` + "`" + `--answers FILE` + "`" + ` and ` + "`" + `--answer key=value` + "`" + ` give those answers for scripts and CI.
+  A key that holds a secret is refused: secrets come from the environment or a
+  hidden prompt, never from a file.
+- ` + "`" + `--skip-test` + "`" + ` stops once the environment is up. ` + "`" + `--down` + "`" + ` tears it down at the end.
+- ` + "`" + `-o json` + "`" + ` prints one document, for an agent to read.
+
+Exit status is 0 when every step is done and no workflow failed, 3 when a step needs
+something only you can give, and 8 when a workflow failed. The summary always
+prints, including after a stop.
+
+The sections that follow are the same steps, one at a time.
 
 ## Find out where you are
 
