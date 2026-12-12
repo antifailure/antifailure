@@ -400,6 +400,8 @@ One read only statement that must hold after every workflow. Invariants are the 
 | `description` | string | no | What is wrong when this fails, in one sentence. It becomes the failure message. Max length 512. |
 | `name` | string | **yes** | Max length 64, matches `^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$`. |
 | `sql` | string | **yes** | A single read only statement. It runs inside a read only transaction with a statement timeout, so a write is refused by Postgres as well as by validation. The invariant fails when the statement returns any row, so write it to select the violations. Min length 6, max length 4000. |
+| `timeout` | string | no | How long, counted from the first check, the invariant may take to hold, as a duration such as 30s or 5m, at most 30m. Setting it makes the invariant eventual: it is checked again after each wait until it returns no rows or the timeout has passed, and a final check is always made at the timeout, so a row that appears in time is seen. Left out, the invariant is checked once after every workflow, exactly as before, and nothing about polling appears in any output. Error policy: a SQL error on a check fails the invariant at once and is never retried; a lost or refused database connection is retried until the timeout; a statement timeout and a write attempt are never retried. The statement is run again and again, so it must be a pure read of data that something else will change, never a statement with side effects. Max length 16. |
+| `wait` | string | no | The pause between checks of an eventual invariant, as a duration such as 500ms or 2s. It means something only with timeout, and a wait without one is refused. Default 1s. It must be at least 100ms and shorter than the timeout. Max length 16. |
 
 ## Load
 

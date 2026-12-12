@@ -1121,6 +1121,13 @@ type invariantResultDoc struct {
 	Columns    []string `json:"columns,omitempty"`
 	Error      string   `json:"error,omitempty"`
 	DurationMS int64    `json:"duration_ms"`
+	// Checks is how many times a polled invariant was evaluated, present only
+	// for one with a timeout. TimedOut says the timeout passed while the
+	// invariant still returned rows, and WaitedMS is the time from the first
+	// check to the verdict.
+	Checks   int   `json:"checks,omitempty"`
+	WaitedMS int64 `json:"waited_ms,omitempty"`
+	TimedOut bool  `json:"timed_out,omitempty"`
 }
 
 func checkInvariants(ctx context.Context, p *Project, run runInvariants) (any, *Fault) {
@@ -1160,6 +1167,7 @@ func checkInvariants(ctx context.Context, p *Project, run runInvariants) (any, *
 			// manifest. Bounded and stripped of structure, never quoted whole.
 			Error:      neutralize(r.Error, maxDetailBytes),
 			DurationMS: r.DurationMs,
+			Checks:     r.Attempts, WaitedMS: r.WaitedMs, TimedOut: r.TimedOut,
 		}
 		for i, c := range r.Columns {
 			if i >= 32 {

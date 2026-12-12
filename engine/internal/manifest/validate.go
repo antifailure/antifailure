@@ -1914,6 +1914,65 @@ func (v *validator) invariants(m *schema.Manifest) {
 				fmt.Sprintf("The invariant %q counts the violations instead of returning them, so it can never hold.", inv.Name),
 				"An invariant holds when its statement returns no rows, and a bare count returns one row saying zero. Select the offending rows themselves: SELECT id FROM ... WHERE ... rather than SELECT count(*) FROM ... WHERE ....")
 		}
+		v.invariantPolling(base, inv)
+	}
+}
+
+// Bounds for an eventual invariant. The floor keeps a wait from polling faster
+// than a read can finish, which would only load the database. The ceiling keeps
+// a correctness check from holding a run for longer than a person will wait
+// for a verdict, and the statement timeout already caps each individual read.
+const (
+	minInvariantWait    = 100 * time.Millisecond
+	maxInvariantTimeout = 30 * time.Minute
+)
+
+// invariantPolling checks the wait and timeout that make an invariant eventual.
+//
+// Each rule is refused at load time because the alternative is a run that waits
+// far longer than asked or a wait that never fires. A wait with no timeout is
+// refused rather than ignored: the author meant the invariant to be eventual,
+// and silently checking it once would hide that the check is not what they
+// think it is.
+func (v *validator) invariantPolling(base string, inv *schema.Invariant) {
+	if inv.Timeout == "" {
+		if inv.Wait != "" {
+			v.add(base+".wait",
+				fmt.Sprintf("The invariant %q sets a wait but no timeout.", inv.Name),
+				"wait only means something with timeout: it is the pause between checks of an invariant that is allowed to take a while. Add a timeout, or remove the wait.")
+		}
+		return
+	}
+
+	timeout, err := ParseDuration(inv.Timeout)
+	switch {
+	case err != nil:
+		v.add(base+".timeout",
+			fmt.Sprintf("The timeout of invariant %q is not a duration: %s.", inv.Name, inv.Timeout),
+			"Write it as a number with ms, s, m, h, or d, such as 30s or 5m.")
+	case timeout <= 0 || timeout > maxInvariantTimeout:
+		v.add(base+".timeout",
+			fmt.Sprintf("The timeout of invariant %q is %s, which is outside the range this allows.", inv.Name, inv.Timeout),
+			"Use a timeout longer than zero and no longer than 30m. An invariant that needs more time than that is a workflow's job to wait for, not a check on the data.")
+	}
+
+	if inv.Wait == "" {
+		return
+	}
+	wait, err := ParseDuration(inv.Wait)
+	switch {
+	case err != nil:
+		v.add(base+".wait",
+			fmt.Sprintf("The wait of invariant %q is not a duration: %s.", inv.Name, inv.Wait),
+			"Write it as a number with ms, s, m, h, or d, such as 500ms or 2s.")
+	case wait < minInvariantWait:
+		v.add(base+".wait",
+			fmt.Sprintf("The wait of invariant %q is %s, which polls faster than a read can finish.", inv.Name, inv.Wait),
+			"Use a wait of at least 100ms. Polling faster than that asks the database the same question again before it has had time to change its answer.")
+	case timeout > 0 && wait >= timeout:
+		v.add(base+".wait",
+			fmt.Sprintf("The wait of invariant %q is %s, which is not shorter than its timeout of %s.", inv.Name, inv.Wait, inv.Timeout),
+			"The wait is the pause between checks, so it has to be shorter than the timeout or the invariant is checked once at the boundary and never polled.")
 	}
 }
 
