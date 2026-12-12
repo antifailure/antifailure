@@ -42,29 +42,15 @@ func run(root string, call invoke, spec shard.ShardSpec) error {
 	if !seen[storage] || len(parallel) == 0 {
 		return fmt.Errorf("the package inventory must contain the Docker database package and the remaining engine packages")
 	}
-	inventory := strings.Fields(listed)
 
-	external, err := classify(root, call, inventory)
-	if err != nil {
-		return fmt.Errorf("classifying engine packages: %w", err)
-	}
-
-	// If no shard spec, run everything (unsharded mode). External packages run
-	// first, then cached ones, then the Docker database package alone.
+	// If no shard spec, run everything as before (unsharded mode)
 	if !spec.Ok {
-		ext, cached := splitByClass(parallel, external)
-		printClassLine(len(ext)+1, len(cached))
-		if len(ext) > 0 {
-			if _, err := call(dir, externalArgs(ext)...); err != nil {
-				return fmt.Errorf("engine package batch: %w", err)
-			}
+		args := append([]string{"test"}, parallel...)
+		args = append(args, "-race", "-count=1", "-timeout=30m")
+		if _, err := call(dir, args...); err != nil {
+			return fmt.Errorf("engine package batch: %w", err)
 		}
-		if len(cached) > 0 {
-			if _, err := call(dir, cachedArgs(cached)...); err != nil {
-				return fmt.Errorf("cached engine package batch: %w", err)
-			}
-		}
-		if _, err := call(dir, externalArgs([]string{storage})...); err != nil {
+		if _, err := call(dir, "test", storage, "-race", "-count=1", "-timeout=30m"); err != nil {
 			return fmt.Errorf("isolated Docker database suite: %w", err)
 		}
 		fmt.Printf("enginetest: all %d packages passed; Docker database tests ran separately with unchanged thresholds\n", len(seen))
@@ -109,44 +95,25 @@ func run(root string, call invoke, spec shard.ShardSpec) error {
 		return fmt.Errorf("shard %d/%d would run zero packages", spec.Spec.Index, spec.Spec.Total)
 	}
 
-	// The storage shard keeps its own invocation, which never uses the cache.
+	// Check if this is the storage shard
 	isStorageShard := spec.Spec.Index == spec.Spec.Total
-	fmt.Printf("enginetest: shard %d/%d runs %d of %d packages\n", spec.Spec.Index, spec.Spec.Total, len(myBin), len(universe))
+	var args []string
 	if isStorageShard {
-		printClassLine(1, 0)
-		if _, err := call(dir, externalArgs([]string{storage})...); err != nil {
+		args = []string{"test", storage, "-race", "-count=1", "-timeout=30m"}
+	} else {
+		args = append([]string{"test"}, myBin...)
+		args = append(args, "-race", "-count=1", "-timeout=30m")
+	}
+
+	fmt.Printf("enginetest: shard %d/%d runs %d of %d packages\n", spec.Spec.Index, spec.Spec.Total, len(myBin), len(universe))
+
+	if _, err := call(dir, args...); err != nil {
+		if isStorageShard {
 			return fmt.Errorf("isolated Docker database suite: %w", err)
 		}
-		return nil
-	}
-
-	ext, cached := splitByClass(myBin, external)
-	printClassLine(len(ext), len(cached))
-	if len(ext) > 0 {
-		if _, err := call(dir, externalArgs(ext)...); err != nil {
-			return fmt.Errorf("engine package batch: %w", err)
-		}
-	}
-	if len(cached) > 0 {
-		if _, err := call(dir, cachedArgs(cached)...); err != nil {
-			return fmt.Errorf("cached engine package batch: %w", err)
-		}
+		return fmt.Errorf("engine package batch: %w", err)
 	}
 	return nil
-}
-
-// realCall runs the go command in dir. Only list output is captured; other
-// commands stream to the terminal so test output stays visible.
-func realCall(dir string, args ...string) (string, error) {
-	command := exec.Command("go", args...)
-	command.Dir = dir
-	command.Stderr = os.Stderr
-	if args[0] == "list" {
-		out, err := command.Output()
-		return string(out), err
-	}
-	command.Stdout = os.Stdout
-	return "", command.Run()
 }
 
 func main() {
@@ -154,7 +121,17 @@ func main() {
 	if len(os.Args) > 1 {
 		root = os.Args[1]
 	}
-	call := invoke(realCall)
+	call := func(dir string, args ...string) (string, error) {
+		command := exec.Command("go", args...)
+		command.Dir = dir
+		command.Stderr = os.Stderr
+		if args[0] == "list" {
+			out, err := command.Output()
+			return string(out), err
+		}
+		command.Stdout = os.Stdout
+		return "", command.Run()
+	}
 
 	// Verify mode: works on its own -- no shard spec required, no report
 	// written, no tests run. Handled here before run is called.

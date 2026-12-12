@@ -19,7 +19,7 @@ func TestEveryPackageRunsExactlyOnceAndStorageRunsAlone(t *testing.T) {
 			t.Fatalf("wrong directory: %s", dir)
 		}
 		commands = append(commands, args)
-		if args[0] == "list" && args[1] == "./..." {
+		if args[0] == "list" {
 			return "one\n" + storage + "\ntwo\n", nil
 		}
 		return "", nil
@@ -27,14 +27,7 @@ func TestEveryPackageRunsExactlyOnceAndStorageRunsAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The fake lists no test binaries, so both packages are cached, and the
-	// storage package keeps its own uncached invocation.
-	want := [][]string{
-		{"list", "./..."},
-		{"list", "-deps", "-test", "-f", listFormat, "./..."},
-		{"test", "one", "two", "-race", "-timeout=30m"},
-		{"test", storage, "-race", "-count=1", "-timeout=30m"},
-	}
+	want := [][]string{{"list", "./..."}, {"test", "one", "two", "-race", "-count=1", "-timeout=30m"}, {"test", storage, "-race", "-count=1", "-timeout=30m"}}
 	if !reflect.DeepEqual(commands, want) {
 		t.Fatalf("commands = %#v, want %#v", commands, want)
 	}
@@ -51,20 +44,15 @@ func TestIncompleteOrDuplicateInventoriesAreRefused(t *testing.T) {
 }
 
 func TestACommandFailureCannotBecomeAPass(t *testing.T) {
-	// Calls in order: the inventory, the test-binary listing, the cached batch
-	// (the fake lists no test binaries, so "one" is cached), then storage.
-	for failure := 1; failure <= 4; failure++ {
+	for failure := 1; failure <= 3; failure++ {
 		calls := 0
 		want := errors.New("command failed")
-		err := run("repo", func(_ string, args ...string) (string, error) {
+		err := run("repo", func(_ string, _ ...string) (string, error) {
 			calls++
 			if calls == failure {
 				return "", want
 			}
-			if args[0] == "list" && args[1] == "./..." {
-				return "one\n" + storage, nil
-			}
-			return "", nil
+			return "one\n" + storage, nil
 		}, shard.ShardSpec{})
 		if !errors.Is(err, want) || calls != failure {
 			t.Fatalf("failure %d was lost: err=%v calls=%d", failure, err, calls)
@@ -83,7 +71,7 @@ func TestShardEveryShardRunsDisjointUnion(t *testing.T) {
 				commands := [][]string{}
 				err := run("repo", func(dir string, args ...string) (string, error) {
 					commands = append(commands, args)
-					if args[0] == "list" && args[1] == "./..." {
+					if args[0] == "list" {
 						return "pkg1\npkg2\npkg3\n" + storage + "\npkg4\n", nil
 					}
 					return "", nil
@@ -119,7 +107,7 @@ func TestShardStorageNeverWithOthers(t *testing.T) {
 		commands := [][]string{}
 		err := run("repo", func(dir string, args ...string) (string, error) {
 			commands = append(commands, args)
-			if args[0] == "list" && args[1] == "./..." {
+			if args[0] == "list" {
 				return "pkg1\npkg2\n" + storage, nil
 			}
 			return "", nil
@@ -147,7 +135,7 @@ func TestShardEmptySliceErrors(t *testing.T) {
 	// N=3 with only storage and one other package -> N-1=2 bins for 1 package -> one empty bin (shard 2)
 	spec := shard.ShardSpec{Spec: shard.Spec{Index: 2, Total: 3}, Ok: true}
 	err := run("repo", func(dir string, args ...string) (string, error) {
-		if args[0] == "list" && args[1] == "./..." {
+		if args[0] == "list" {
 			return "pkg1\n" + storage, nil
 		}
 		return "", nil
@@ -160,7 +148,7 @@ func TestShardEmptySliceErrors(t *testing.T) {
 func TestShardBadSpecErrors(t *testing.T) {
 	spec := shard.ShardSpec{Spec: shard.Spec{Index: 5, Total: 4}, Ok: true}
 	err := run("repo", func(dir string, args ...string) (string, error) {
-		if args[0] == "list" && args[1] == "./..." {
+		if args[0] == "list" {
 			return "pkg1\n" + storage, nil
 		}
 		return "", nil
@@ -186,7 +174,7 @@ func TestShardVerifyModePasses(t *testing.T) {
 	}
 	spec := shard.ShardSpec{Spec: shard.Spec{Index: 1, Total: N}, Ok: true, VerifyDir: dir}
 	err := run("repo", func(dir string, args ...string) (string, error) {
-		if args[0] == "list" && args[1] == "./..." {
+		if args[0] == "list" {
 			return "pkg1\npkg2\npkg3\n" + storage, nil
 		}
 		return "", nil
@@ -212,7 +200,7 @@ func TestShardVerifyModeFailsMissingShard(t *testing.T) {
 	}
 	spec := shard.ShardSpec{Spec: shard.Spec{Index: 1, Total: N}, Ok: true, VerifyDir: dir}
 	err := run("repo", func(dir string, args ...string) (string, error) {
-		if args[0] == "list" && args[1] == "./..." {
+		if args[0] == "list" {
 			return "pkg1\npkg2\npkg3\n" + storage, nil
 		}
 		return "", nil
@@ -229,7 +217,7 @@ func TestShardReportWrittenBeforeTest(t *testing.T) {
 	spec := shard.ShardSpec{Spec: shard.Spec{Index: 1, Total: 2}, Ok: true, ReportDir: reportDir}
 	var reportWritten bool
 	err := run("repo", func(dir string, args ...string) (string, error) {
-		if args[0] == "list" && args[1] == "./..." {
+		if args[0] == "list" {
 			return "pkg1\n" + storage, nil
 		}
 		// Check if report exists before test runs
@@ -260,7 +248,7 @@ func TestVerifyInventoryCompleteReportsPass(t *testing.T) {
 		}
 	}
 	err := verifyInventory("repo", func(dir string, args ...string) (string, error) {
-		if args[0] == "list" && args[1] == "./..." {
+		if args[0] == "list" {
 			return "pkg1\npkg2\npkg3\n" + storage + "\n", nil
 		}
 		return "", nil
@@ -283,7 +271,7 @@ func TestVerifyInventoryMissingShardFails(t *testing.T) {
 		}
 	}
 	err := verifyInventory("repo", func(dir string, args ...string) (string, error) {
-		if args[0] == "list" && args[1] == "./..." {
+		if args[0] == "list" {
 			return "pkg1\npkg2\npkg3\n" + storage + "\n", nil
 		}
 		return "", nil
@@ -302,7 +290,7 @@ func TestVerifyInventoryPackageInNoReportFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	err := verifyInventory("repo", func(dir string, args ...string) (string, error) {
-		if args[0] == "list" && args[1] == "./..." {
+		if args[0] == "list" {
 			return "pkg1\npkg2\npkg3\n" + storage + "\n", nil
 		}
 		return "", nil
@@ -321,7 +309,7 @@ func TestVerifyInventoryPackageInTwoReportsFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	err := verifyInventory("repo", func(dir string, args ...string) (string, error) {
-		if args[0] == "list" && args[1] == "./..." {
+		if args[0] == "list" {
 			return "pkg1\npkg2\npkg3\n" + storage + "\n", nil
 		}
 		return "", nil
@@ -340,7 +328,7 @@ func TestVerifyInventoryUnknownPackageFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	err := verifyInventory("repo", func(dir string, args ...string) (string, error) {
-		if args[0] == "list" && args[1] == "./..." {
+		if args[0] == "list" {
 			return "pkg1\npkg2\npkg3\n" + storage + "\n", nil
 		}
 		return "", nil
