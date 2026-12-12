@@ -11,8 +11,9 @@ import { signIn, type Persona, type Page } from './login.ts';
 import type { InboxSource } from './inbox.ts';
 import {
   DeterministicPlanner, failureSentence, freshIdentity, judgeAll, notFound, observed, unmatchable,
-  type Action, type Planner, type Snapshot, type Workflow,
+  type Action, type Identity, type Planner, type Snapshot, type Workflow,
 } from './workflow.ts';
+import { Observation, type ObservedRequest } from './observe.ts';
 import { classify, type Attempt, type Cause, type Outcome } from './verdict.ts';
 import { ModelPlanner } from './model.ts';
 import { UsageMeter, type Usage } from './usage.ts';
@@ -79,6 +80,13 @@ export interface WorkflowResult {
    *  Absent when the workflow never called the model: no usage field is not
    *  a free call, it is no call at all. */
   readonly usage?: Usage;
+  /** The document URLs the page stood on across every attempt, with every
+   *  value the run typed removed, in first seen order. Absent when nothing was
+   *  observed, which reads as no observation rather than an empty page. */
+  readonly visited?: string[];
+  /** The requests the application received across every attempt, by method and
+   *  path, with every typed value removed. Absent when nothing was observed. */
+  readonly requests?: ObservedRequest[];
 }
 
 const MAX_STEPS = 40;
@@ -164,6 +172,9 @@ async function runOne(
   // One meter per workflow and assignment, shared by every attempt, so the
   // usage on the result is this workflow's total across its retries.
   const meter = new UsageMeter();
+  // What the workflow observed, merged across its attempts. Local to this run,
+  // never module level, so workflows driven at the same time share nothing.
+  const observedAll = new Observation();
 
   const total = job.attempts ?? 2;
   // The time budget covers the whole workflow, retries included, because it is
@@ -179,6 +190,11 @@ async function runOne(
     let interrupted = false;
     const stopOpening = new AbortController();
     const taken: string[] = [];
+    // A fresh identity per attempt, so a retry of a sign up is a sign up rather
+    // than a duplicate address the application rightly refuses. It is made here
+    // so the observation of this attempt can redact what this attempt typed.
+    const identity = freshIdentity(`${workflow.name}-${attempt}-${Date.now()}`);
+    const observed = new Observation(identity);
     try {
       const attemptRun = (async () => {
         sink.agent(desc, 'connecting');
@@ -193,7 +209,8 @@ async function runOne(
         session = await opening;
         sink.agent(desc, 'live');
         return attemptOnce(job, workflow, session, attempt, taken, assignment, (text, url, action) =>
-          sink.step(desc.id, { text, ...(url ? { url } : {}), ...(action ? { action } : {}) }), meter);
+          sink.step(desc.id, { text, ...(url ? { url } : {}), ...(action ? { action } : {}) }), meter,
+        identity, observed);
       })();
       // Raced rather than checked between steps, because a check between
       // steps is not a cap: one page that never answers holds the workflow for
@@ -237,6 +254,8 @@ async function runOne(
       });
     } finally {
       if (session) {
+        // Collected before the close, while the session still holds what it reached.
+        observed.reached(session.reached());
         evidence = await session.close(`${workflow.name}-${attempt}`, { interrupted })
           .catch(() => evidence);
       } else if (interrupted && opening) {
@@ -246,9 +265,13 @@ async function runOne(
         // became a runner that never exited. Wait for the launch and close what
         // it produced.
         await opening
-          .then((late) => late.close(`${workflow.name}-${attempt}`, { interrupted: true }))
+          .then((late) => {
+            observed.reached(late.reached());
+            return late.close(`${workflow.name}-${attempt}`, { interrupted: true });
+          })
           .catch(() => undefined);
       }
+      observedAll.merge(observed);
     }
   }
 
@@ -267,6 +290,7 @@ async function runOne(
     startedAt: new Date(started).toISOString(),
     finishedAt: new Date().toISOString(),
     ...(usage ? { usage } : {}),
+    ...observedAll.snapshot(),
   };
 }
 
@@ -283,9 +307,11 @@ type EmitStep = (text: string, url?: string, action?: string) => void;
 
 async function attemptOnce(
   job: Job, workflow: Workflow, session: Session, attempt: number, taken: string[],
-  assignment?: Assignment,
-  emit: EmitStep = () => {},
-  meter?: UsageMeter,
+  assignment: Assignment | undefined,
+  emit: EmitStep,
+  meter: UsageMeter | undefined,
+  identity: Identity,
+  observed: Observation,
 ): Promise<AttemptResult> {
   const page = session.page();
   // Every step is pushed to the transcript and streamed to a watcher in one
@@ -320,6 +346,7 @@ async function attemptOnce(
       ...(job.inbox ? { inbox: job.inbox } : {}),
     });
     record(`Sign in as ${persona.name}: ${login.detail}`, 'signin');
+    observed.visit(page.url());
     if (!login.ok) {
       return {
         cause: login.blocked ? 'environment-incomplete' : 'application-error',
@@ -330,13 +357,10 @@ async function attemptOnce(
   }
 
   await page.goto(join(job.baseURL, workflow.startPath ?? '/'));
+  observed.visit(page.url());
   record(`Open ${join(job.baseURL, workflow.startPath ?? '/')}`, 'goto');
 
-  // A fresh identity per attempt, so a retry of a sign up is a sign up rather
-  // than a duplicate address the application rightly refuses.
-  const deterministic = new DeterministicPlanner(
-    freshIdentity(`${workflow.name}-${attempt}-${Date.now()}`),
-  );
+  const deterministic = new DeterministicPlanner(identity);
   // A model reads the page when a key is available, and the deterministic
   // planner is its fallback rather than its replacement: a model that is
   // unreachable mid run should not end the workflow, and the shapes every
@@ -354,6 +378,7 @@ async function attemptOnce(
   const limit = workflow.maxSteps ?? MAX_STEPS;
   for (let step = 0; step < limit; step++) {
     const snapshot = await session.snapshot();
+    observed.visit(snapshot.url);
     const action = await planner.next(workflow, snapshot, history);
     history.push(action);
 
@@ -376,12 +401,14 @@ async function attemptOnce(
         break;
       case 'goto':
         await page.goto(action.url);
+        observed.visit(page.url());
         record(`Open ${action.url}: ${action.why}`, 'goto');
         break;
     }
   }
 
   const snapshot = await session.snapshot();
+  observed.visit(snapshot.url);
   return stepsExhausted(workflow, snapshot, limit, taken);
 }
 

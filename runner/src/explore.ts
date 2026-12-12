@@ -36,6 +36,7 @@ import {
 } from './workflow.ts';
 import { classify, type Attempt, type Cause, type Outcome } from './verdict.ts';
 import { nullSink, type LiveSink } from './live.ts';
+import { redactTyped } from './observe.ts';
 
 /** What an exploration is asked to pursue. */
 export interface Goal {
@@ -341,14 +342,7 @@ export class Explorer {
    * removal is precise rather than a guess at what looks sensitive.
    */
   redact(url: string): string {
-    let out = url;
-    for (const value of Object.values(this.#identity)) {
-      if (!value) continue;
-      for (const form of [value, encodeURIComponent(value)]) {
-        out = out.split(form).join('[typed]');
-      }
-    }
-    return out;
+    return redactTyped(this.#identity, url);
   }
 
   get findings(): readonly Finding[] { return this.#findings; }

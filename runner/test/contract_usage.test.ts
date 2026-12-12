@@ -30,6 +30,39 @@ function sortedKeys(value: unknown): string[] {
   return Object.keys(value as Record<string, unknown>).slice().sort();
 }
 
+// The observation fields: present on the result exactly when the golden has
+// them, with the same element keys and value types. A workflow that observed
+// nothing has the keys absent on both sides, never an empty array.
+function assertObservationShape(mine: object, golden: object, where: string): void {
+  for (const key of ['visited', 'requests']) {
+    assert.equal(
+      Object.hasOwn(mine, key), Object.hasOwn(golden, key),
+      `${key} presence for ${where} does not match the golden`,
+    );
+  }
+  const m = mine as Record<string, unknown>;
+  const g = golden as Record<string, unknown>;
+  if (Array.isArray(g.visited)) {
+    assert.ok(Array.isArray(m.visited), `visited for ${where} is not an array`);
+    for (const url of m.visited) {
+      assert.equal(typeof url, 'string', `visited entry for ${where} is not a string`);
+    }
+  }
+  if (Array.isArray(g.requests)) {
+    assert.ok(Array.isArray(m.requests), `requests for ${where} is not an array`);
+    const goldenShape = sortedKeys(g.requests[0]);
+    for (const request of m.requests as unknown[]) {
+      assert.deepEqual(sortedKeys(request), goldenShape, `request keys for ${where} do not match the golden`);
+      for (const key of goldenShape) {
+        assert.equal(
+          typeof (request as Record<string, unknown>)[key], typeof (g.requests[0] as Record<string, unknown>)[key],
+          `request.${key} for ${where} has the wrong type`,
+        );
+      }
+    }
+  }
+}
+
 function assertUsageShape(actual: unknown, expected: unknown, where: string): void {
   assert.equal(
     actual === undefined, expected === undefined,
@@ -54,6 +87,10 @@ function assertUsageShape(actual: unknown, expected: unknown, where: string): vo
 // needing Playwright's Chromium downloaded. Session.open is what a checkout
 // should not require for that.
 class FakePage implements Page {
+  readonly #url: string;
+  constructor(url: string) {
+    this.#url = url;
+  }
   async goto(): Promise<void> {}
   async fill(): Promise<void> {}
   async check(): Promise<void> {}
@@ -61,22 +98,35 @@ class FakePage implements Page {
   async has(): Promise<boolean> { return false; }
   async waitForAny(): Promise<RegExp | null> { return null; }
   async text(): Promise<string> { return ''; }
-  url(): string { return 'http://127.0.0.1:1/'; }
+  url(): string { return this.#url; }
 }
 
+// The fake is keyed by the workflow it serves, which the runner passes as the
+// live agent id. 'sign in' reaches two requests on one document. The cassette
+// replay has no document at all, so it observes nothing: its result must carry
+// neither visited nor requests, which the golden pins.
 class FakeSession {
-  #text: string;
-  constructor(text: string) {
+  readonly #text: string;
+  readonly #url: string;
+  readonly #requests: { method: string; path: string }[];
+  constructor(text: string, workflow: string) {
     this.#text = text;
+    this.#url = workflow === 'replay the cassette' ? '' : 'http://127.0.0.1:1/';
+    this.#requests = workflow === 'sign in'
+      ? [{ method: 'GET', path: '/dashboard' }, { method: 'POST', path: '/api/orders' }]
+      : [];
   }
   page(): Page {
-    return new FakePage();
+    return new FakePage(this.#url);
   }
   async snapshot(): Promise<Snapshot> {
     return {
-      url: 'http://127.0.0.1:1/', title: 'The page', fields: [], controls: [],
+      url: this.#url, title: 'The page', fields: [], controls: [],
       submits: [], unnamed: 0, text: this.#text,
     };
+  }
+  reached(): { method: string; path: string }[] {
+    return this.#requests;
   }
   async close(): Promise<Evidence> {
     return { console: [], failed: [], dom: [], responses: [] };
@@ -85,14 +135,14 @@ class FakeSession {
 
 test('run() reports per workflow usage across attempts, and none when there are no calls', async () => {
   const golden = readGolden('runner_result_usage.golden.json') as {
-    results: Array<{ workflow: string; usage?: unknown }>;
+    results: Array<{ workflow: string; usage?: unknown; visited?: unknown; requests?: unknown }>;
     usage?: unknown;
   };
 
   const artifacts = mkdtempSync(join(tmpdir(), 'af-contract-usage-'));
   let sessionText = 'Sign in to continue.';
-  const restore = overrideOpenSessionForTests(async (): Promise<Session> =>
-    new FakeSession(sessionText) as unknown as Session);
+  const restore = overrideOpenSessionForTests(async (options): Promise<Session> =>
+    new FakeSession(sessionText, options.live?.agent ?? '') as unknown as Session);
 
   try {
     let calls = 0;
@@ -173,7 +223,14 @@ test('run() reports per workflow usage across attempts, and none when there are 
       const mine = allResults.find((r) => r.workflow === goldenResult.workflow);
       assert.ok(mine, `no result for workflow ${goldenResult.workflow}`);
       assertUsageShape(mine.usage, (goldenResult as { usage?: unknown }).usage, goldenResult.workflow);
+      assertObservationShape(mine, goldenResult, goldenResult.workflow);
     }
+    // The sign in run reports what it reached, with the values the fake gave it.
+    const signIn = allResults.find((r) => r.workflow === 'sign in');
+    assert.deepEqual(signIn?.visited, ['http://127.0.0.1:1/']);
+    assert.deepEqual(signIn?.requests, [
+      { method: 'GET', path: '/dashboard' }, { method: 'POST', path: '/api/orders' },
+    ]);
     assertUsageShape(totalUsage, golden.usage, 'top level');
   } finally {
     restore();

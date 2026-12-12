@@ -55,3 +55,40 @@ func TestRunnerResultUsageGoldenCarriesEveryUsageNumber(t *testing.T) {
 	require.Equal(t, 0, report.Blocked)
 	require.Equal(t, 0, report.Unverified)
 }
+
+// The observation fixture the runner builds too: the same golden carries
+// visited and requests on the sign in workflow and neither on the replayed
+// one. An absent field has to stay absent, so a reader can tell "nothing
+// observed" from an empty list.
+func TestRunnerResultObservationGoldenCarriesVisitedAndRequests(t *testing.T) {
+	t.Parallel()
+	body, err := os.ReadFile(filepath.Join("testdata", "runner_result_usage.golden.json"))
+	require.NoError(t, err, "the golden fixture has to be readable beside its test")
+
+	var report TestReport
+	require.NoError(t, json.Unmarshal(body, &report), "the golden has to decode into a TestReport")
+	require.Len(t, report.Results, 2)
+
+	signIn := report.Results[0]
+	require.Equal(t, []string{"https://app.example.test/dashboard"}, signIn.Visited)
+	require.Equal(t, []ObservedRequest{
+		{Method: "GET", Path: "/dashboard"},
+		{Method: "POST", Path: "/api/orders"},
+	}, signIn.Requests)
+
+	// The replayed workflow observed nothing: both fields decode to nil, and
+	// the raw JSON has no such keys at all.
+	replay := report.Results[1]
+	require.Nil(t, replay.Visited, "a workflow that observed nothing has no visited")
+	require.Nil(t, replay.Requests, "a workflow that observed nothing has no requests")
+
+	var raw struct {
+		Results []map[string]json.RawMessage `json:"results"`
+	}
+	require.NoError(t, json.Unmarshal(body, &raw))
+	require.Len(t, raw.Results, 2)
+	require.Contains(t, raw.Results[0], "visited")
+	require.Contains(t, raw.Results[0], "requests")
+	require.NotContains(t, raw.Results[1], "visited", "the key must be absent, not an empty array")
+	require.NotContains(t, raw.Results[1], "requests", "the key must be absent, not an empty array")
+}

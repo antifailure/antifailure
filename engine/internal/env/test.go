@@ -150,6 +150,21 @@ type WorkflowResult struct {
 	// attempt. Absent when the workflow never called the model: no usage
 	// field is not a free call, it is no call at all.
 	Usage *Usage `json:"usage,omitempty"`
+	// Visited is the document URLs the page stood on across every attempt, with
+	// every typed value removed, in first seen order. Absent when the runner
+	// observed nothing, which reads as no observation rather than an empty page.
+	Visited []string `json:"visited,omitempty"`
+	// Requests is the requests the application received across every attempt,
+	// by method and path, with every typed value removed. Absent when nothing
+	// was observed.
+	Requests []ObservedRequest `json:"requests,omitempty"`
+}
+
+// ObservedRequest is one request the application received while a workflow
+// ran: its method and its path, with the query kept.
+type ObservedRequest struct {
+	Method string `json:"method"`
+	Path   string `json:"path"`
 }
 
 // AnyFailed reports whether anything counted against the application.

@@ -25,7 +25,20 @@
         "calls": 19,
         "unreportedCalls": 0,
         "source": "provider"
-      }
+      },
+      "visited": [
+        "https://app.example.test/dashboard"
+      ],
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/dashboard"
+        },
+        {
+          "method": "POST",
+          "path": "/api/orders"
+        }
+      ]
     },
     {
       "workflow": "replay the cassette",
