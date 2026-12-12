@@ -146,6 +146,42 @@ func makeList(n int, s string) []string {
 	return out
 }
 
+// TestSupabaseStorage_CreateBucketCompactMimeTypes tests that createBucket
+// stores a compact copy of allowed_mime_types so duplicate JSON keys cannot
+// leave oversized backing arrays.
+func TestSupabaseStorage_CreateBucketCompactMimeTypes(t *testing.T) {
+	t.Parallel()
+	s := sbStore(t)
+
+	// Duplicate key: first 100 entries, then one entry "image/png".
+	// Build body as a raw string so the duplicate key survives JSON marshaling.
+	body := `{"id":"dup-mimes","name":"dup-mimes","public":true,"allowed_mime_types":[` + strings.Repeat(`"x",`, 100) + `"image/png"],"allowed_mime_types":["image/png"]}`
+	resp := sbCall(s, http.MethodPost, "/bucket", nil, nil, []byte(body))
+	require.Equal(t, http.StatusOK, resp.Status, "%s", resp.Body)
+
+	// Inspect the stored bucket directly.
+	s.mu.Lock()
+	b := s.buckets["dup-mimes"]
+	mimes := b.allowedMimeTypes
+	s.mu.Unlock()
+
+	require.Len(t, mimes, 1)
+	require.Equal(t, "image/png", mimes[0])
+	require.LessOrEqual(t, cap(mimes), 1, "cap must be bounded to len (cap=%d)", cap(mimes))
+
+	// Second subtest: bucket without allowed_mime_types keeps a nil slice.
+	body2 := `{"id":"no-mimes","name":"no-mimes","public":true}`
+	resp = sbCall(s, http.MethodPost, "/bucket", nil, nil, []byte(body2))
+	require.Equal(t, http.StatusOK, resp.Status, "%s", resp.Body)
+
+	s.mu.Lock()
+	b2 := s.buckets["no-mimes"]
+	mimes2 := b2.allowedMimeTypes
+	s.mu.Unlock()
+
+	require.Nil(t, mimes2, "nil input must stay nil")
+}
+
 // TestSupabaseStorage_supaBodyLimitTable tests supaBodyLimit against every
 // route class to ensure it matches routeObject's dispatch.
 func TestSupabaseStorage_supaBodyLimitTable(t *testing.T) {

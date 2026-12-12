@@ -82,6 +82,21 @@ const (
 	supaLargeBodyBytes   = supaMaxObjectBytes + (1 << 20) // ~65 MiB for object upload bodies.
 )
 
+// compactStrings returns a compact copy of the input slice. It returns nil
+// for a nil input. Otherwise it allocates a new slice of the same length and
+// clones each string so the result does not share backing arrays with the
+// input.
+func compactStrings(in []string) []string {
+	if in == nil {
+		return nil
+	}
+	out := make([]string, len(in))
+	for i, s := range in {
+		out[i] = strings.Clone(s)
+	}
+	return out
+}
+
 // checkMimeTypes validates a bucket's allowed_mime_types list against the
 // emulator's bounds. It is called before taking the store lock so a refused
 // create or update leaves the bucket unchanged. An empty list and a missing
@@ -475,7 +490,7 @@ func (s *supaStorage) createBucket(body []byte) supaResponse {
 		id:               id,
 		public:           in.Public,
 		fileSizeLimit:    in.FileSizeLimit,
-		allowedMimeTypes: in.AllowedMimeTypes,
+		allowedMimeTypes: compactStrings(in.AllowedMimeTypes),
 		createdAt:        now,
 		updatedAt:        now,
 	}
