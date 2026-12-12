@@ -44,16 +44,52 @@ func containerName(envID, service string, ordinal int) string {
 	return name + "-" + strconv.Itoa(ordinal)
 }
 
-// startService creates, starts, and waits for every instance of one service.
-//
-// One migration, one ingress, N containers. Each of those counts is a decision
-// rather than an accident of the loop:
+// migrateService runs a service's schema migration, once, before its containers start.
 //
 // The migration runs ONCE. It is the schema change the service needs, not
 // something each copy of the service does for itself, and three containers
 // racing the same migration is a failure people have shipped to production
 // often enough that it is one of the bugs this field exists to reproduce, not
 // one to reproduce inside the runtime.
+//
+// The scheduler runs this on its own goroutine and holds it back until every
+// earlier service's migration has finished, so the schema moves in the order
+// the serial start moved it. A service with no migration returns a zero value
+// and no error.
+func (r *Runtime) migrateService(
+	ctx context.Context,
+	spec provider.EnvSpec,
+	s provider.ServiceSpec,
+	nets networks,
+	proxyIP string,
+	journal func(string, string) error,
+	progress func(string),
+) (provider.RunningService, error) {
+	if s.Migrate == "" {
+		return provider.RunningService{}, nil
+	}
+	progress(fmt.Sprintf("%s: running migrations", s.Name))
+	// The migration gets its own connection string when the provider
+	// offers a pooled one, because a migration must not go through a
+	// transaction pooler. Everything else about the container is the same,
+	// so this is the spec with one field swapped rather than a second path.
+	migrateSpec := spec
+	if !spec.MigrationDatabaseURL.IsZero() {
+		migrateSpec.DatabaseURL = spec.MigrationDatabaseURL
+	}
+	if err := r.runOnce(ctx, migrateSpec, s, nets, proxyIP, s.Migrate, journal); err != nil {
+		return provider.RunningService{
+			Name: s.Name, Kind: s.Kind, State: "migration failed", Detail: err.Error(),
+		}, err
+	}
+	return provider.RunningService{}, nil
+}
+
+// launchService creates, starts, and waits for every instance of one service.
+//
+// One ingress, N containers. Each of those counts is a decision rather than an
+// accident of the loop. The migration is not here: migrateService runs it
+// first, once, and every instance of this service starts on the schema it made.
 //
 // The ingress is ONE forwarder for the service, not one per instance. It
 // forwards to the service's name, which every instance answers to, and it
@@ -74,7 +110,7 @@ func containerName(envID, service string, ordinal int) string {
 // limit, because a readiness probe is evaluated per pod. Closing it here needs
 // a probe that runs inside the environment and addresses one container, which
 // is a bigger change than this and belongs with whoever wants it.
-func (r *Runtime) startService(
+func (r *Runtime) launchService(
 	ctx context.Context,
 	spec provider.EnvSpec,
 	s provider.ServiceSpec,
@@ -85,23 +121,6 @@ func (r *Runtime) startService(
 ) (provider.RunningService, error) {
 	want := s.Instances()
 	running := provider.RunningService{Name: s.Name, Kind: s.Kind}
-
-	if s.Migrate != "" {
-		progress(fmt.Sprintf("%s: running migrations", s.Name))
-		// The migration gets its own connection string when the provider
-		// offers a pooled one, because a migration must not go through a
-		// transaction pooler. Everything else about the container is the same,
-		// so this is the spec with one field swapped rather than a second path.
-		migrateSpec := spec
-		if !spec.MigrationDatabaseURL.IsZero() {
-			migrateSpec.DatabaseURL = spec.MigrationDatabaseURL
-		}
-		if err := r.runOnce(ctx, migrateSpec, s, nets, proxyIP, s.Migrate, journal); err != nil {
-			running.State = "migration failed"
-			running.Detail = err.Error()
-			return running, err
-		}
-	}
 
 	ids := make([]string, 0, want)
 	for ordinal := 1; ordinal <= want; ordinal++ {
@@ -430,7 +449,7 @@ func (r *Runtime) startIngress(
 
 	// Falling back to allocating one here keeps a caller that did not reserve
 	// working.
-	hostPort, reserved := spec.PublicPorts[s.Name]
+	hostPort, reserved := r.publicPort(spec, s.Name)
 	for attempt := 0; ; attempt++ {
 		if !reserved {
 			var err error
@@ -444,9 +463,7 @@ func (r *Runtime) startIngress(
 			// Written back so that the caller's own record of the address, and
 			// every service created after this one, name the port the daemon
 			// actually bound rather than the one that was asked for.
-			if spec.PublicPorts != nil {
-				spec.PublicPorts[s.Name] = hostPort
-			}
+			r.setPublicPort(spec, s.Name, hostPort)
 			return hostPort, nil
 		}
 		if !dockerutil.IsPortTaken(err) {
@@ -568,6 +585,31 @@ func publishedPort(ports network.PortMap) (int, bool) {
 	return 0, false
 }
 
+// publicPort reads the port a service was given.
+//
+// The map is shared by every service start in one Up, and those starts run at
+// the same time, so every read and write goes through the runtime's lock. A
+// map read during a write is a fatal error in Go, not a stale answer, so this
+// is not optional even though each service touches only its own key.
+func (r *Runtime) publicPort(spec provider.EnvSpec, name string) (int, bool) {
+	r.portsMu.Lock()
+	defer r.portsMu.Unlock()
+	p, ok := spec.PublicPorts[name]
+	return p, ok
+}
+
+// setPublicPort records the port a service was bound to, so that the services
+// started after it are told the address that really answers. A nil map has
+// nothing reserved in it, so there is nothing to keep in step and it is left
+// alone.
+func (r *Runtime) setPublicPort(spec provider.EnvSpec, name string, p int) {
+	r.portsMu.Lock()
+	defer r.portsMu.Unlock()
+	if spec.PublicPorts != nil {
+		spec.PublicPorts[name] = p
+	}
+}
+
 // envList builds the environment a service receives.
 //
 // The order is fixed by sorting, so that two runs produce identical container
@@ -584,7 +626,7 @@ func (r *Runtime) envList(spec provider.EnvSpec, s provider.ServiceSpec) []strin
 	// that works from a browser is the one the runtime published. Nothing told
 	// it before this, so every such application sent a link to its own
 	// container port.
-	if p, ok := spec.PublicPorts[s.Name]; ok && p > 0 {
+	if p, ok := r.publicPort(spec, s.Name); ok && p > 0 {
 		public := fmt.Sprintf("http://127.0.0.1:%d", p)
 		vars["AF_PUBLIC_URL"] = public
 		// The conventional names too, because most frameworks already read
@@ -600,7 +642,7 @@ func (r *Runtime) envList(spec provider.EnvSpec, s provider.ServiceSpec) []strin
 	// mails the sign in link and the web application serves the page it lands
 	// on. Every container gets the same answer, which is the address `af up`
 	// prints and a pull request comment links to.
-	if url := environmentURL(spec); url != "" {
+	if url := r.environmentURL(spec); url != "" {
 		vars["AF_ENV_URL"] = url
 	}
 	if s.Port > 0 {
@@ -786,6 +828,26 @@ func (r *Runtime) runOnceAs(
 	return nil
 }
 
+// Readiness is polled on a backoff. The first wait is short, because a service
+// that is already listening should be reported ready as soon as it is, and the
+// wait grows by half again each time up to a cap, so a slow service is not
+// probed several times a second for minutes. readyReportEvery is how often the
+// still waiting line appears, in clock time rather than in polls.
+const (
+	readyFirstWait   = 100 * time.Millisecond
+	readyMaxWait     = 500 * time.Millisecond
+	readyReportEvery = 10 * time.Second
+)
+
+// nextReadyWait is the wait after d: one and a half times d, capped.
+func nextReadyWait(d time.Duration) time.Duration {
+	next := d * 3 / 2
+	if next > readyMaxWait {
+		return readyMaxWait
+	}
+	return next
+}
+
 // waitReady blocks until the service answers, or reports why it did not.
 func (r *Runtime) waitReady(
 	ctx context.Context,
@@ -804,7 +866,8 @@ func (r *Runtime) waitReady(
 
 	deadline := r.clock.Now().Add(timeout)
 	hc := airgap.Client(airgap.SiteServiceProbe, 5*time.Second)
-	attempt := 0
+	wait := readyFirstWait
+	lastReport := r.clock.Now()
 	for {
 		if err := r.confirmStillRunning(ctx, s, id); err != nil {
 			return err
@@ -812,9 +875,12 @@ func (r *Runtime) waitReady(
 		if r.probe(ctx, hc, s, hostPort) {
 			return nil
 		}
-		attempt++
-		if attempt%20 == 0 {
+		// Measured on the clock, so the line means ten seconds of waiting
+		// whatever the poll interval has grown to. Counting polls would make it
+		// appear at a different time for every interval.
+		if now := r.clock.Now(); now.Sub(lastReport) >= readyReportEvery {
 			progress(fmt.Sprintf("%s: still waiting", s.Name))
+			lastReport = now
 		}
 		if !r.clock.Now().Before(deadline) {
 			health := s.HealthPath
@@ -828,8 +894,9 @@ func (r *Runtime) waitReady(
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-r.clock.After(500 * time.Millisecond):
+		case <-r.clock.After(wait):
 		}
+		wait = nextReadyWait(wait)
 	}
 }
 
@@ -943,12 +1010,12 @@ func stripDockerLogFraming(s string) string {
 // The same rule Env.URL uses, applied before anything is running, because the
 // containers have to be told it at creation time and the running environment
 // does not exist yet.
-func environmentURL(spec provider.EnvSpec) string {
+func (r *Runtime) environmentURL(spec provider.EnvSpec) string {
 	for _, s := range spec.Services {
 		if s.Kind != "web" || s.Port <= 0 {
 			continue
 		}
-		if p, ok := spec.PublicPorts[s.Name]; ok && p > 0 {
+		if p, ok := r.publicPort(spec, s.Name); ok && p > 0 {
 			return fmt.Sprintf("http://127.0.0.1:%d", p)
 		}
 	}

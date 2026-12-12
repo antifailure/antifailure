@@ -25,6 +25,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	cerrdefs "github.com/containerd/errdefs"
@@ -62,6 +63,9 @@ type Runtime struct {
 	readyTimeout time.Duration
 	// ttl is how long an environment this runtime creates may live.
 	ttl time.Duration
+	// portsMu guards the map of published ports one Up shares among the
+	// services it starts at the same time. See publicPort.
+	portsMu sync.Mutex
 }
 
 // Options configure the runtime.
@@ -302,15 +306,45 @@ func (r *Runtime) Up(ctx context.Context, spec provider.EnvSpec) (provider.Env, 
 		}
 		spec.PublicPorts[s.Name] = p
 	}
-	for _, s := range order {
-		running, err := r.startService(ctx, spec, s, nets, proxyIP, journal, progress)
-		env.Services = append(env.Services, running)
-		if err != nil {
-			// Returned with what came up so far, not with nothing. The
-			// containers that started are the evidence, and teardown finds
-			// them by label whether or not this function reports them.
-			return env, err
+	// Services start at the same time wherever their dependencies and the
+	// schema order allow it, which is what makes a stack come up in the time of
+	// its slowest service rather than the sum of all of them. The rules are in
+	// runScheduled.
+	items := make([]schedItem, len(order))
+	for i, s := range order {
+		items[i] = schedItem{Name: s.Name, DependsOn: s.DependsOn, HasMigration: s.Migrate != ""}
+	}
+	// Each step writes only its own index, and runScheduled does not return
+	// until every step has finished, so reading the slots below needs no lock.
+	results := make([]provider.RunningService, len(order))
+	reported := make([]bool, len(order))
+	_, startErr := runScheduled(ctx, items, schedFuncs{
+		Migrate: func(ctx context.Context, i int) error {
+			failed, err := r.migrateService(ctx, spec, order[i], nets, proxyIP, journal, progress)
+			if err != nil {
+				results[i], reported[i] = failed, true
+			}
+			return err
+		},
+		Launch: func(ctx context.Context, i int) error {
+			running, err := r.launchService(ctx, spec, order[i], nets, proxyIP, journal, progress)
+			results[i], reported[i] = running, true
+			return err
+		},
+	})
+	// Assembled in the dependency order, as the serial start did, so the list
+	// says the same thing whichever way the services raced. A service that was
+	// never reached is not in it, because nothing was started for it.
+	for i := range order {
+		if reported[i] {
+			env.Services = append(env.Services, results[i])
 		}
+	}
+	if startErr != nil {
+		// Returned with what came up so far, not with nothing. The
+		// containers that started are the evidence, and teardown finds
+		// them by label whether or not this function reports them.
+		return env, startErr
 	}
 	// Every service is up, so every store a stance job talks to is listening.
 	//
