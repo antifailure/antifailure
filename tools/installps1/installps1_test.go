@@ -33,7 +33,7 @@ func TestTheNewestReleaseInstallsAndRuns(t *testing.T) {
 		s := newSession(t, host)
 		r := s.succeeds()
 
-		for _, want := range []string{"Checksum verified", "Installed " + version} {
+		for _, want := range []string{"Checksum verified", "Installed antifailure 9.9.9 to "} {
 			if !strings.Contains(r.out, want) {
 				t.Errorf("the install did not say %q:\n%s", want, r.out)
 			}
@@ -72,7 +72,7 @@ func TestARequestedVersionIsInstalledWithoutAskingWhichIsNewest(t *testing.T) {
 		// the lookup was not made rather than that it happened to work.
 		s.github.set(func(g *githubStandIn) { g.status = 403 })
 		r := s.succeeds()
-		if !strings.Contains(r.out, "Installed "+version) {
+		if !strings.Contains(r.out, "Installed antifailure 9.9.9 to ") {
 			t.Errorf("the requested version was not installed:\n%s", r.out)
 		}
 	})
@@ -139,7 +139,7 @@ func TestNothingAnsweringIsNotReportedAsNoRelease(t *testing.T) {
 		s := newSession(t, host)
 		s.env["AF_GITHUB"] = deadAddress(t)
 		r := s.refuses("nothing answered")
-		if strings.Contains(r.out, "published no release") {
+		if strings.Contains(r.out, "published no build") {
 			t.Errorf("an unreachable github.com was reported as a repository with no release:\n%s", r.out)
 		}
 	})
@@ -157,7 +157,7 @@ func TestARepositoryWithNoReleaseSaysSo(t *testing.T) {
 	eachHost(t, func(t *testing.T, host string) {
 		s := newSession(t, host)
 		s.github.set(func(g *githubStandIn) { g.tag = "" })
-		s.refuses("has published no release")
+		s.refuses("has published no build")
 	})
 }
 
@@ -167,7 +167,7 @@ func TestARedirectToSomethingThatIsNotATagIsRefused(t *testing.T) {
 	eachHost(t, func(t *testing.T, host string) {
 		s := newSession(t, host)
 		s.github.set(func(g *githubStandIn) { g.tag = "v1%3Fx=1" })
-		s.refuses("not a release tag")
+		s.refuses("not a build or release tag")
 	})
 }
 

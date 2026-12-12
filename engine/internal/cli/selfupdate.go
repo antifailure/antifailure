@@ -55,7 +55,7 @@ func newUpdateCommand(env *Env) *cobra.Command {
 				return env.Out.JSON(result)
 			}
 			if !result.Applied {
-				env.Out.Printf("Latest stable release: %s. Installed version: %s. Nothing changed.\n", result.Version, Version)
+				env.Out.Printf("Newest build: %s. Installed version: %s. Nothing changed.\n", result.Version, Version)
 			} else {
 				env.Out.Printf("Installed %s to %s, with its checksum verified.\nShell profiles and project files were left alone.\nRun 'af runner install' to refresh the agent runner, then 'af doctor'.\n", result.Version, result.InstalledPath)
 			}
@@ -143,28 +143,19 @@ func performUpdate(ctx context.Context, executable, installPrefix, current, goos
 	if err := json.Unmarshal([]byte(metadata.String()), &release); err != nil {
 		return r, err
 	}
-	if _, valid := stableVersion(release.Tag); !valid || release.Draft || release.Prerelease {
-		return r, errors.New("release metadata did not name a published stable version")
+	if !knownVersion(release.Tag) || release.Draft || release.Prerelease {
+		return r, errors.New("release metadata did not name a published build or stable version")
 	}
 	r.Version = release.Tag
 	if check {
 		return r, nil
 	}
-	if installed, valid := stableVersion(current); valid {
-		latest, _ := stableVersion(release.Tag)
-		order := 0
-		for i := range installed {
-			if installed[i] < latest[i] {
-				order = -1
-				break
-			}
-			if installed[i] > latest[i] {
-				order = 1
-				break
-			}
-		}
+	if order, comparable := compareVersions(current, release.Tag); comparable {
 		if order > 0 {
-			return r, errors.New("the installed version is newer than the latest stable release; refusing to downgrade")
+			if _, build := parseBuild(current); build {
+				return r, errors.New("the installed build is newer than the newest published build; refusing to downgrade")
+			}
+			return r, errors.New("the installed version is newer than the newest published build; refusing to downgrade")
 		}
 		if order == 0 {
 			return r, nil
@@ -180,7 +171,7 @@ func performUpdate(ctx context.Context, executable, installPrefix, current, goos
 			_ = os.RemoveAll(stage)
 		}
 	}()
-	name := "antifailure_" + strings.TrimPrefix(release.Tag, "v") + "_" + goos + "_" + goarch
+	name := "antifailure_" + bareVersion(release.Tag) + "_" + goos + "_" + goarch
 	archiveName := name + releaseArchiveExt(goos)
 	base := downloadURL + "/" + release.Tag
 	var sums strings.Builder

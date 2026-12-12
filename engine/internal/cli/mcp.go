@@ -98,8 +98,8 @@ func diagnose(ctx context.Context, env *Env) (mcp.Diagnosis, error) {
 	return out, nil
 }
 
-// upgradeInPlace applies, or with check only reports, the latest release for
-// the MCP upgrade tool.
+// upgradeInPlace applies, or with check only reports, the newest published
+// build for the MCP upgrade tool.
 //
 // It is the same performUpdate af update runs, wired to the same release
 // metadata and download endpoints with the same two minute budget, so a tool

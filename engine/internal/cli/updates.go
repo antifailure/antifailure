@@ -77,13 +77,12 @@ func stableVersion(v string) ([3]uint64, bool) {
 
 func releaseCheck(ctx context.Context, current, endpoint string, client *http.Client) CheckResult {
 	r := CheckResult{Name: "CLI version", Status: CheckWarn,
-		Remediation: "Run 'af update' to install the latest release. It verifies the published checksum before replacing this binary."}
-	installed, ok := stableVersion(current)
-	if !ok {
-		r.Detail = current + ": not a stable release version, so freshness cannot be checked"
+		Remediation: "Run 'af update' to install the newest build. It verifies the published checksum before replacing this binary."}
+	if !knownVersion(current) {
+		r.Detail = current + ": not a published build, so freshness cannot be checked"
 		return r
 	}
-	r.Detail = current + ": could not check the latest release"
+	r.Detail = current + ": could not check the newest build"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return r
@@ -108,30 +107,32 @@ func releaseCheck(ctx context.Context, current, endpoint string, client *http.Cl
 		r.Detail += ": invalid release response"
 		return r
 	}
-	latest, valid := stableVersion(release.Tag)
-	if !valid || release.Draft || release.Prerelease {
-		r.Detail += ": response did not name a published stable release"
+	if !knownVersion(release.Tag) || release.Draft || release.Prerelease {
+		r.Detail += ": response did not name a published build"
 		return r
 	}
-	for i := range latest {
-		if installed[i] < latest[i] {
-			r.Status = CheckFail
-			r.Detail = current + " is older than the latest release, " + release.Tag
-			return r
-		}
-		if installed[i] > latest[i] {
-			r.Detail = current + " is newer than the published release, " + release.Tag
-			r.Remediation = "This version is not the latest published stable release. Check its provenance with 'af version'; 'af update' refuses to downgrade it."
-			return r
-		}
+	order, comparable := compareVersions(current, release.Tag)
+	if !comparable {
+		r.Detail += ": response did not name a published build"
+		return r
+	}
+	switch {
+	case order < 0:
+		r.Status = CheckFail
+		r.Detail = current + " is older than the newest build, " + release.Tag
+		return r
+	case order > 0:
+		r.Detail = current + " is newer than the newest published build, " + release.Tag
+		r.Remediation = "This version is not the newest published build. Check its provenance with 'af version'; 'af update' refuses to downgrade it."
+		return r
 	}
 	r.Status = CheckPass
-	r.Detail = current + " matches the latest release"
+	r.Detail = current + " matches the newest build"
 	// The remediation the failing paths carry says to run 'af update', and
 	// leaving it on the passing one told somebody already on the newest release
 	// to install it. Text mode prints remediations for problems only, so it was
 	// invisible there and shipped in the JSON every script reads.
-	r.Remediation = "No action needed. This is the latest published stable release."
+	r.Remediation = "No action needed. This is the newest published build."
 	return r
 }
 

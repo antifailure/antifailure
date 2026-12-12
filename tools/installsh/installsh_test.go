@@ -29,10 +29,29 @@ import (
 
 const version = "v9.9.9"
 
-// name is what install.sh builds from uname, which for the platforms this
+// release is one published release as the fixture and the stand in know it.
+// tag is the release tag, which is the download path segment. bare is the version
+// token in the archive name, which is the build id for a build and the semver for
+// a release from before builds existed.
+type release struct {
+	tag  string
+	bare string
+}
+
+var (
+	legacyRelease = release{tag: "v9.9.9", bare: "9.9.9"}
+	buildRelease  = release{tag: "build-20261212-153045-1a2b3c4", bare: "20261212-153045-1a2b3c4"}
+)
+
+// archiveName is what install.sh builds from uname, which for the platforms this
 // release supports is exactly GOOS and GOARCH.
+func archiveName(bare string) string {
+	return fmt.Sprintf("antifailure_%s_%s_%s", bare, runtime.GOOS, runtime.GOARCH)
+}
+
+// name is the archive stem of the legacy release every older test installs.
 func name() string {
-	return fmt.Sprintf("antifailure_9.9.9_%s_%s", runtime.GOOS, runtime.GOARCH)
+	return archiveName(legacyRelease.bare)
 }
 
 func repoRoot(t *testing.T) string {
@@ -61,10 +80,10 @@ func repoRoot(t *testing.T) string {
 // matches. The checksum has to be real, because refusing a download that does
 // not match its checksum is behaviour worth keeping and a fixture that failed
 // it would be indistinguishable from a break.
-func fixture(t *testing.T) string {
+func fixture(t *testing.T, rel release) string {
 	t.Helper()
 	dir := t.TempDir()
-	stage := filepath.Join(dir, name())
+	stage := filepath.Join(dir, archiveName(rel.bare))
 	if err := os.MkdirAll(filepath.Join(stage, "runner", "src"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +93,7 @@ func fixture(t *testing.T) string {
 	if err := os.WriteFile(filepath.Join(stage, "runner", "src", "main.ts"), []byte("// fixture\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	af := "#!/bin/sh\necho \"antifailure 9.9.9 (fixture)\"\n"
+	af := fmt.Sprintf("#!/bin/sh\necho \"antifailure %s (fixture)\"\n", rel.bare)
 	if err := os.WriteFile(filepath.Join(stage, "af"), []byte(af), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -88,8 +107,8 @@ func fixture(t *testing.T) string {
 		t.Fatal(err)
 	}
 
-	tarball := name() + ".tar.gz"
-	cmd := exec.Command("tar", "-C", dir, "-czf", filepath.Join(dir, tarball), name())
+	tarball := archiveName(rel.bare) + ".tar.gz"
+	cmd := exec.Command("tar", "-C", dir, "-czf", filepath.Join(dir, tarball), archiveName(rel.bare))
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("tar: %v: %s", err, out)
 	}
@@ -129,11 +148,25 @@ type session struct {
 	// resolves "latest" itself. Every session used to set it, so the resolution
 	// was the one part of this installer no test could reach.
 	asked string
+	// rel is the release this session's fixture and stand in serve.
+	rel release
 }
+
+// archive is the archive file name this session's release is published under.
+func (s *session) archive() string { return archiveName(s.rel.bare) + ".tar.gz" }
 
 func newSession(t *testing.T) *session {
 	t.Helper()
-	fx := fixture(t)
+	return newSessionFor(t, legacyRelease)
+}
+
+// newSessionFor is a session that serves rel as the newest release and pins
+// nothing: the asked field is set to the release's own tag, so an install asks
+// for exactly what the fixture holds. A test that means to resolve latest clears
+// it, as the latest tests do.
+func newSessionFor(t *testing.T, rel release) *session {
+	t.Helper()
+	fx := fixture(t, rel)
 	s := &session{
 		t:        t,
 		home:     t.TempDir(),
@@ -141,9 +174,11 @@ func newSession(t *testing.T) *session {
 		stubs:    t.TempDir(),
 		root:     repoRoot(t),
 		env:      map[string]string{"SHELL": "/bin/zsh"},
-		asked:    version,
+		asked:    rel.tag,
+		rel:      rel,
 	}
 	s.github = newStandIn(t, fx)
+	s.github.set(func(g *githubStandIn) { g.tag = rel.tag })
 	writeWrappers(t, s.stubs, s.github.base())
 	s.path = s.stubs + ":/usr/bin:/bin:/usr/sbin:/sbin"
 	return s

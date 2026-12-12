@@ -40,7 +40,7 @@ import (
 type UpgradeOutcome struct {
 	// Current is the version running before any swap.
 	Current string
-	// Latest is the latest published stable release the runner saw.
+	// Latest is the newest published build the runner saw.
 	Latest string
 	// Applied is true only when the files on disk were actually replaced.
 	Applied bool
@@ -158,9 +158,9 @@ func upgradeProjection(checkedOnly bool, o UpgradeOutcome) any {
 		delete(doc, "installed_path")
 		if o.Current != "" && o.Current == o.Latest {
 			doc["summary"] = "The installed version " + o.Current +
-				" is the latest stable release. Nothing to upgrade."
+				" is the newest published build. Nothing to upgrade."
 		} else {
-			doc["summary"] = "The latest stable release is " + o.Latest +
+			doc["summary"] = "The newest published build is " + o.Latest +
 				", and the installed version is " + o.Current +
 				". Run this tool without the check option to install it."
 		}
@@ -170,7 +170,7 @@ func upgradeProjection(checkedOnly bool, o UpgradeOutcome) any {
 			"the MCP server is restarted; then run 'af runner install' and 'af doctor'."
 	default:
 		doc["summary"] = "The installed version " + o.Current +
-			" is already the latest stable release. Nothing was downloaded and nothing changed."
+			" is already the newest published build. Nothing was downloaded and nothing changed."
 	}
 	return doc
 }

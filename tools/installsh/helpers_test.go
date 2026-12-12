@@ -103,7 +103,7 @@ func onPathIn(path, tool string) bool {
 // second test of the checksum.
 func rechecksum(t *testing.T, s *session) {
 	t.Helper()
-	tarball := name() + ".tar.gz"
+	tarball := s.archive()
 	blob, err := os.ReadFile(filepath.Join(s.fixtures, tarball))
 	if err != nil {
 		t.Fatal(err)
@@ -123,12 +123,13 @@ func repack(t *testing.T, s *session, mutate func(stage string)) {
 	t.Helper()
 	work := t.TempDir()
 	if out, err := exec.Command("tar", "-C", work, "-xzf",
-		filepath.Join(s.fixtures, name()+".tar.gz")).CombinedOutput(); err != nil {
+		filepath.Join(s.fixtures, s.archive())).CombinedOutput(); err != nil {
 		t.Fatalf("unpacking the fixture: %v: %s", err, out)
 	}
-	mutate(filepath.Join(work, name()))
+	stem := archiveName(s.rel.bare)
+	mutate(filepath.Join(work, stem))
 	if out, err := exec.Command("tar", "-C", work, "-czf",
-		filepath.Join(s.fixtures, name()+".tar.gz"), name()).CombinedOutput(); err != nil {
+		filepath.Join(s.fixtures, s.archive()), stem).CombinedOutput(); err != nil {
 		t.Fatalf("repacking the fixture: %v: %s", err, out)
 	}
 	rechecksum(t, s)

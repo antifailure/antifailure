@@ -140,15 +140,22 @@ func defaultEntries(t *testing.T) []entry {
 	}
 }
 
-// publish writes both Windows archives and a checksums.txt that matches them.
-// The checksum is real, because refusing a download that does not match is the
-// behaviour most worth keeping, and a fixture that failed it would look exactly
-// like a break.
+// publish writes both Windows archives of the legacy release and a checksums.txt
+// that matches them. The checksum is real, because refusing a download that does
+// not match is the behaviour most worth keeping, and a fixture that failed it
+// would look exactly like a break.
 func publish(t *testing.T, dir string, entries []entry) {
+	t.Helper()
+	publishBare(t, dir, "9.9.9", entries)
+}
+
+// publishBare is publish for a release whose archives carry the given version
+// token, which is the build id for a build.
+func publishBare(t *testing.T, dir, bare string, entries []entry) {
 	t.Helper()
 	var sums strings.Builder
 	for _, arch := range []string{"amd64", "arm64"} {
-		name := archiveName(arch)
+		name := fmt.Sprintf("antifailure_%s_windows_%s", bare, arch)
 		var buf bytes.Buffer
 		zw := zip.NewWriter(&buf)
 		for _, e := range entries {
@@ -190,13 +197,20 @@ type session struct {
 
 func newSession(t *testing.T, host string) *session {
 	t.Helper()
+	return newSessionFor(t, host, version, "9.9.9")
+}
+
+// newSessionFor is a session whose stand in serves the release tag as the newest
+// one, with archives carrying the bare version token.
+func newSessionFor(t *testing.T, host, tag, bare string) *session {
+	t.Helper()
 	fixtures := t.TempDir()
-	publish(t, fixtures, defaultEntries(t))
+	publishBare(t, fixtures, bare, defaultEntries(t))
 	s := &session{
 		t:      t,
 		host:   host,
 		script: filepath.Join(repoRoot(t), "install.ps1"),
-		github: newStandIn(t, fixtures, version),
+		github: newStandIn(t, fixtures, tag),
 		prefix: filepath.Join(t.TempDir(), "antifailure"),
 		env:    map[string]string{},
 	}

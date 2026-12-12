@@ -75,7 +75,7 @@ func TestLatestIsResolvedFromTheRedirectAndInstalled(t *testing.T) {
 
 	contains(t, out, "Downloading "+name())
 	contains(t, out, "Checksum verified")
-	contains(t, out, "Installed "+version)
+	contains(t, out, "Installed antifailure "+legacyRelease.bare+" to ")
 	if _, err := os.Stat(filepath.Join(s.binDir(), "af")); err != nil {
 		t.Fatalf("af was not installed: %v", err)
 	}
@@ -121,7 +121,7 @@ func TestARateLimitedLookupSaysSoRatherThanDenyingTheRelease(t *testing.T) {
 				// The two facts it must not assert, because it established
 				// neither: that the repository has no release, and that there
 				// is no repository.
-				[]string{"published no release", "there is no " + repo})
+				[]string{"published no build", "there is no " + repo})
 			// The remedy has to be in the message, because it is the only way
 			// through for somebody who needs the install now.
 			contains(t, out, "https://github.com/"+repo+"/releases")
@@ -138,7 +138,7 @@ func TestARepositoryWithNoReleaseSaysThatAndNothingElse(t *testing.T) {
 	s.github.set(func(g *githubStandIn) { g.tag = "" })
 
 	refusesToResolve(t, s,
-		[]string{"published no release", "AF_VERSION"},
+		[]string{"published no build", "AF_VERSION"},
 		[]string{"asked for too much", "nothing answered"})
 }
 
@@ -152,7 +152,7 @@ func TestAGithubNothingAnswersForSaysItCouldNotAsk(t *testing.T) {
 
 	refusesToResolve(t, s,
 		[]string{"nothing answered at", "can reach github.com", "AF_VERSION"},
-		[]string{"published no release", "asked for too much"})
+		[]string{"published no build", "asked for too much"})
 }
 
 // A 404 on the releases page is the repository being absent or private, which is
@@ -164,7 +164,7 @@ func TestA404SaysThereIsNoSuchRepository(t *testing.T) {
 
 	refusesToResolve(t, s,
 		[]string{"404", "there is no " + repo},
-		[]string{"published no release", "asked for too much", "nothing answered"})
+		[]string{"published no build", "asked for too much", "nothing answered"})
 }
 
 // A redirect that lands anywhere but the releases pages says nothing about the
@@ -178,7 +178,7 @@ func TestARedirectSomewhereElseIsNotEvidenceAboutTheRepository(t *testing.T) {
 
 	refusesToResolve(t, s,
 		[]string{"a proxy or a sign-in portal", "AF_VERSION"},
-		[]string{"published no release", "asked for too much", "nothing answered"})
+		[]string{"published no build", "asked for too much", "nothing answered"})
 }
 
 // An answer with no redirect in it at all has a second way to be answered, and
@@ -193,7 +193,7 @@ func TestAnAnswerWithNoRedirectFallsBackToThePublishedChecksums(t *testing.T) {
 	s.github.set(func(g *githubStandIn) { g.status = 200 })
 
 	out := s.install()
-	contains(t, out, "Installed "+version)
+	contains(t, out, "Installed antifailure "+legacyRelease.bare+" to ")
 	asked := false
 	for _, p := range s.github.paths() {
 		if p == "/"+repo+"/releases/latest/download/checksums.txt" {
@@ -216,8 +216,8 @@ func TestAnAnswerWithNoRedirectAndNoChecksumsNamesNoRelease(t *testing.T) {
 	}
 
 	refusesToResolve(t, s,
-		[]string{"named no release", "AF_VERSION"},
-		[]string{"published no release", "a proxy or a sign-in portal"})
+		[]string{"named no build", "AF_VERSION"},
+		[]string{"published no build", "a proxy or a sign-in portal"})
 }
 
 // A BARE ALPINE CONTAINER, which this script's own header names as a machine
@@ -234,7 +234,7 @@ func TestABusyBoxWgetStillResolvesLatest(t *testing.T) {
 	s.onlyBusyBoxWget(t)
 
 	out := s.install()
-	contains(t, out, "Installed "+version)
+	contains(t, out, "Installed antifailure "+legacyRelease.bare+" to ")
 	contains(t, out, "Checksum verified")
 	if _, err := os.Stat(filepath.Join(s.binDir(), "af")); err != nil {
 		t.Fatalf("af was not installed on a machine whose only fetcher is a BusyBox wget: %v", err)
@@ -252,7 +252,7 @@ func TestABusyBoxWgetReportsARateLimitRatherThanAnAbsence(t *testing.T) {
 
 	refusesToResolve(t, s,
 		[]string{"403", "asked for too much"},
-		[]string{"published no release", "named no release"})
+		[]string{"published no build", "named no build"})
 }
 
 // And the Alpine machine that gets PAST the version lookup and is refused the
@@ -298,8 +298,8 @@ func TestARedirectToSomethingThatIsNotATagIsRefused(t *testing.T) {
 			s.github.set(func(g *githubStandIn) { g.tag = tag })
 
 			out := refusesToResolve(t, s,
-				[]string{"not a release tag"},
-				[]string{"published no release"})
+				[]string{"not a build or release tag"},
+				[]string{"published no build"})
 			// The refused text is not echoed. A redirect carrying terminal
 			// escapes would otherwise be printed to a terminal by an installer
 			// running as the reader.
@@ -319,7 +319,7 @@ func TestTheWgetImplementationResolvesLatestAndReportsARateLimit(t *testing.T) {
 		s.asked = ""
 		s.onlyWget(t)
 		out := s.install()
-		contains(t, out, "Installed "+version)
+		contains(t, out, "Installed antifailure "+legacyRelease.bare+" to ")
 		wgetDidTheAsking(t, s)
 	})
 
@@ -330,7 +330,7 @@ func TestTheWgetImplementationResolvesLatestAndReportsARateLimit(t *testing.T) {
 		s.github.set(func(g *githubStandIn) { g.status = 403 })
 		refusesToResolve(t, s,
 			[]string{"403", "asked for too much"},
-			[]string{"published no release"})
+			[]string{"published no build"})
 		wgetDidTheAsking(t, s)
 	})
 
@@ -341,7 +341,7 @@ func TestTheWgetImplementationResolvesLatestAndReportsARateLimit(t *testing.T) {
 		s.pointAt(deadAddress(t))
 		refusesToResolve(t, s,
 			[]string{"nothing answered at"},
-			[]string{"published no release"})
+			[]string{"published no build"})
 	})
 }
 

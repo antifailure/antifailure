@@ -1,8 +1,9 @@
 #!/bin/sh
 # Antifailure installer.
 #
-# Downloads the release for this platform, checks it against the published
-# checksum, and puts the binary and the runner where af expects them.
+# Downloads the newest build for this platform (or the one AF_VERSION names),
+# checks it against the published checksum, and puts the binary and the runner
+# where af expects them.
 #
 # Written in POSIX sh rather than bash, because the machine somebody pipes this
 # into is as likely to be an Alpine container as a laptop, and a script that
@@ -11,6 +12,9 @@
 set -eu
 
 REPO="antifailure/antifailure"
+# AF_VERSION is latest (the default), a build id, or an older release tag. The
+# version block below says what each one resolves to, and refuses anything else
+# before a single request is made.
 VERSION="${AF_VERSION:-latest}"
 PREFIX="${AF_PREFIX:-$HOME/.antifailure}"
 BIN_DIR="${AF_BIN_DIR:-$PREFIX/bin}"
@@ -139,13 +143,13 @@ why_not() {
       # is this whole change's defect in a smaller sentence. The release page
       # answers which it is, and asking costs one request on a path that has
       # already failed.
-      wn_tag=$(probe_url "https://github.com/$REPO/releases/tag/$VERSION") || wn_tag=""
+      wn_tag=$(probe_url "https://github.com/$REPO/releases/tag/$TAG") || wn_tag=""
       case "$(status_of "$wn_tag")" in
         404)
-          printf '%s' "there is no release $VERSION: github.com answered 404 for $wn_url and for https://github.com/$REPO/releases/tag/$VERSION, and $wn_then. The releases that do exist are listed at https://github.com/$REPO/releases"
+          printf '%s' "there is no release $TAG: github.com answered 404 for $wn_url and for https://github.com/$REPO/releases/tag/$TAG, and $wn_then. The releases that do exist are listed at https://github.com/$REPO/releases"
           ;;
         2*|3*)
-          printf '%s' "github.com answered 404 for $wn_url, so release $VERSION does not include $wn_what and $wn_then. What it does include is listed at https://github.com/$REPO/releases/tag/$VERSION"
+          printf '%s' "github.com answered 404 for $wn_url, so release $TAG does not include $wn_what and $wn_then. What it does include is listed at https://github.com/$REPO/releases/tag/$TAG"
           ;;
         *)
           # The release page could not be read either, so which of the two this
@@ -185,7 +189,7 @@ tmp=$(mktemp -d)
 # /tmp is the kind of thing somebody finds a year later and cannot explain.
 #
 # Made here rather than after the version is known, because the second way of
-# asking which release is the newest needs somewhere to put a file.
+# asking which build is the newest needs somewhere to put a file.
 #
 # CTRL-C STOPS THE INSTALLER, and it used to be a pause. This was one trap for
 # EXIT, INT and TERM, and a trap that does not exit is a handler that RESUMES:
@@ -231,6 +235,48 @@ abandon() {
   fi
 }
 
+# Which build is the newest, and what each kind of version token names.
+#
+# Two shapes of token name a release here, and the download needs two facts from
+# either one. TAG is the release tag the download URL is built from. BARE is the
+# version part of the archive name, antifailure_<BARE>_<os>_<arch>.tar.gz.
+#
+#   build-<id>   a build of one commit on main, for example
+#                build-20261212-153045-1a2b3c4. BARE is the bare id.
+#   v<semver>    a release from before builds existed, for example v1.10.0. BARE
+#                is the semver without its v, 1.10.0.
+#
+# The id is YYYYMMDD-HHMMSS-<sha7>, from the commit's committer date and the first
+# seven hex digits of its sha. Every green commit on main is published as a build
+# and promoted to latest, so latest is the newest build. The older semver releases
+# stay published as history, which is why they still resolve and still pin.
+#
+# is_build_id and set_tag_fields check the shape only. set_tag_fields sets TAG and
+# BARE for a tag of either shape and returns 1 for anything else. Every value that
+# reaches it has already been checked against the characters a tag is made of,
+# because the result is pasted into a URL below.
+is_build_id() {
+  case "$1" in
+    [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+set_tag_fields() {
+  case "$1" in
+    build-*)
+      stf_bare=${1#build-}
+      is_build_id "$stf_bare" || return 1
+      ;;
+    v[0-9]*.*)
+      stf_bare=${1#v}
+      case "$stf_bare" in *[!0-9A-Za-z._+-]*) return 1 ;; esac
+      ;;
+    *) return 1 ;;
+  esac
+  TAG=$1
+  BARE=$stf_bare
+}
+
 # Resolving "latest" without asking a rate limited API.
 #
 # THIS TOLD PEOPLE THERE WAS NO RELEASE WHEN THE TRUTH WAS THAT WE COULD NOT ASK.
@@ -254,12 +300,13 @@ abandon() {
 # and it carries no per address budget, so the case that broke cannot happen.
 #
 # Serving the version from antifailure.dev instead was considered and refused.
-# The site is a static export deployed when a merge lands on main, and a release
-# is published when a v* tag is pushed; those are different events in different
-# workflows, so a version file written at site build time is wrong for every
-# release until the next unrelated merge happens to rebuild it. An installer that
-# silently installs a version older than the one it was asked for is worse than
-# one that says it could not ask.
+# Every green commit on main is published as a build and promoted to latest, so
+# releases/latest is already the newest build, and a version file on the site
+# would be a second copy of that same fact, written at a different moment. An
+# installer that quietly installs a build older than the one it was asked for is
+# worse than one that says it could not ask.
+TAG=""
+BARE=""
 if [ "$VERSION" = "latest" ]; then
   latest_url="https://github.com/$REPO/releases/latest"
   # `|| answer=` rather than a bare assignment: an assignment from a command
@@ -274,8 +321,8 @@ if [ "$VERSION" = "latest" ]; then
   # used to build URLs on github.com that this script composes itself, and the
   # archive is still checked against its published checksum either way, but a
   # segment carrying a slash or a query string would compose a URL nobody
-  # intended. Anything outside the characters a git tag is made of is no answer.
-  VERSION=""
+  # intended. Anything outside the characters a git tag is made of is no answer,
+  # and so is a tag that is neither a build tag nor a semver release tag.
   refused=0
   # Where the redirect landed, because the three places it can land are three
   # different facts. A tag is the answer. The releases page is a repository that
@@ -289,7 +336,7 @@ if [ "$VERSION" = "latest" ]; then
       tag=${location##*/}
       case "$tag" in
         *[!0-9A-Za-z._+-]*) refused=1 ;;
-        *) VERSION=$tag ;;
+        *) set_tag_fields "$tag" || refused=1 ;;
       esac
       ;;
     */releases|*/releases/) landed=index ;;
@@ -307,22 +354,28 @@ if [ "$VERSION" = "latest" ]; then
   # github.com serves the newest release's own assets under
   # releases/latest/download/<name>, so checksums.txt for that release arrives
   # through a redirect any tool follows silently, with no header reading and no
-  # API. Every archive it names carries the version in its file name, in the same
-  # convention this script composes the download URL from, so nothing new is
-  # assumed about the release. Tags here are v prefixed, which is what puts the v
-  # back; a release tagged without one would compose a download URL that answers
-  # 404 and says so.
+  # API. Every archive it names carries the version token in its file name, in the
+  # same convention the download URL is composed from, so that token is the
+  # answer. A build id is the token of a build and a semver is the token of a
+  # legacy release, and set_tag_fields tells them apart exactly as it does for the
+  # redirect. A token that is neither is no answer.
   #
   # It is also what answers if the redirect ever stops being a redirect, which is
   # why the trigger is an answer with no tag in it rather than a particular tool.
-  if [ -z "$VERSION" ] && [ "$refused" = 0 ] && [ -z "$landed" ]; then
+  if [ -z "$TAG" ] && [ "$refused" = 0 ] && [ -z "$landed" ]; then
     case "$status" in
       2*|3*)
         if fetch "https://github.com/$REPO/releases/latest/download/checksums.txt" \
             "$tmp/latest-checksums.txt" 2>/dev/null; then
-          tag=$(sed -n 's/^[0-9a-f]\{64\}  *antifailure_\([0-9][0-9A-Za-z.+-]*\)_[a-z0-9]*_[a-z0-9]*\.tar\.gz$/\1/p' \
+          tok=$(sed -n 's/^[0-9a-f]\{64\}  *antifailure_\([0-9][0-9A-Za-z.+-]*\)_[a-z0-9]*_[a-z0-9]*\.tar\.gz$/\1/p' \
             "$tmp/latest-checksums.txt" | head -1)
-          [ -z "$tag" ] || VERSION="v$tag"
+          if [ -n "$tok" ]; then
+            if is_build_id "$tok"; then
+              set_tag_fields "build-$tok" || :
+            else
+              set_tag_fields "v$tok" || :
+            fi
+          fi
         fi
         ;;
     esac
@@ -330,19 +383,19 @@ if [ "$VERSION" = "latest" ]; then
 
   # Every answer gets its own sentence. They used to share one, and the one they
   # shared named the single thing that was never true when it printed.
-  if [ -z "$VERSION" ]; then
-    pick="Set AF_VERSION to a tag from https://github.com/$REPO/releases to install a specific release"
+  if [ -z "$TAG" ]; then
+    pick="Set AF_VERSION to a build id or a release tag from https://github.com/$REPO/releases to install a specific one"
     # What was refused is deliberately not quoted back. It came from a redirect,
     # so it is somebody else's bytes, and an installer that prints them to a
     # terminal prints whatever control characters they hold.
     [ "$refused" = 0 ] \
-      || die "$latest_url pointed at something that is not a release tag, so which release is the newest could not be established. $pick"
+      || die "$latest_url pointed at something that is not a build or release tag, so which build is the newest could not be established. $pick"
     case "$status" in
       000)
-        die "nothing answered at $latest_url, so which release is the newest could not be established. Check that this machine can reach github.com, then run this again. $pick"
+        die "nothing answered at $latest_url, so which build is the newest could not be established. Check that this machine can reach github.com, then run this again. $pick"
         ;;
       403|429)
-        die "github.com answered $status for $latest_url, which is what it tells an address that has asked for too much, so which release is the newest could not be established. Wait and run this again. $pick"
+        die "github.com answered $status for $latest_url, which is what it tells an address that has asked for too much, so which build is the newest could not be established. Wait and run this again. $pick"
         ;;
       404)
         die "github.com answered 404 for $latest_url, so there is no $REPO to install from, or it is not public"
@@ -350,23 +403,42 @@ if [ "$VERSION" = "latest" ]; then
       *)
         case "$landed" in
           index)
-            die "github.com answered $status for $latest_url and pointed at the list of releases rather than at one, so $REPO has published no release to install. $pick"
+            die "github.com answered $status for $latest_url and pointed at the list of releases rather than at one, so $REPO has published no build to install. $pick"
             ;;
           elsewhere)
-            die "$latest_url was answered with $status and a redirect to somewhere that is not a release, which is what a proxy or a sign-in portal in front of this network answers with, so which release is the newest could not be established. $pick"
+            die "$latest_url was answered with $status and a redirect to somewhere that is not a release, which is what a proxy or a sign-in portal in front of this network answers with, so which build is the newest could not be established. $pick"
             ;;
           *)
-            die "github.com answered $status for $latest_url and named no release, so which release is the newest could not be established. $pick"
+            die "github.com answered $status for $latest_url and named no build, so which build is the newest could not be established. $pick"
             ;;
         esac
         ;;
     esac
   fi
+else
+  # A pin. Both spellings of a build id are accepted, and so is a bare semver,
+  # which gets the v its release tag carries. Anything else is refused here,
+  # before any request is made, because the value is pasted into URLs below.
+  pin=$VERSION
+  if is_build_id "$pin"; then
+    pin="build-$pin"
+  fi
+  case "$pin" in
+    [0-9]*.*) pin="v$pin" ;;
+  esac
+  set_tag_fields "$pin" \
+    || die "AF_VERSION=$VERSION is not a version this installer can install. Use latest, a build id such as 20261212-153045-1a2b3c4 (with or without its build- prefix), or an older release tag such as v1.10.0 (with or without the v)."
 fi
-bare="${VERSION#v}"
 
-name="antifailure_${bare}_${os}_${arch}"
-base="https://github.com/$REPO/releases/download/$VERSION"
+# A build is the newest thing this installer can install, and the message that
+# says what was installed depends on which kind it was.
+case "$TAG" in
+  build-*) is_build=1 ;;
+  *) is_build=0 ;;
+esac
+
+name="antifailure_${BARE}_${os}_${arch}"
+base="https://github.com/$REPO/releases/download/$TAG"
 
 say "Downloading $name"
 # The third answer this script used to collapse into one: a release that exists
@@ -432,7 +504,7 @@ fetch "$base/checksums.txt" "$tmp/checksums.txt" 2>/dev/null \
 
 expected=$(grep " $name.tar.gz\$" "$tmp/checksums.txt" | awk '{print $1}' | head -1)
 [ -n "$expected" ] \
-  || die "checksums.txt for $VERSION names no $name.tar.gz, so the download cannot be verified; refusing to install"
+  || die "checksums.txt for $TAG names no $name.tar.gz, so the download cannot be verified; refusing to install"
 
 actual=$(need_sum "$tmp/$name.tar.gz") \
   || die "no sha256 tool was found, so the download cannot be verified; install one of shasum, sha256sum or openssl and run this again"
@@ -450,7 +522,7 @@ say "Checksum verified"
 # be true either. `A || { B && C; }` is an AND-OR list, and this machine's
 # /bin/sh does not apply -e to it at all: with no af inside the archive, cp
 # printed "No such file or directory" and the script went on to print
-# "Installed $VERSION to $BIN_DIR/af", write the profile line, and exit 0. So a
+# "Installed ... to $BIN_DIR/af", write the profile line, and exit 0. So a
 # release assembled wrong reported a successful install of a file that was not
 # there. Each step is an explicit `if !` now, for that reason.
 tar -C "$tmp" -xzf "$tmp/$name.tar.gz" 2>/dev/null \
@@ -565,10 +637,15 @@ if [ -d "$PREFIX/runner" ] && [ ! -d "$PREFIX/runner/node_modules" ] \
 fi
 
 say ""
-say "Installed $VERSION to $BIN_DIR/af"
+if [ "$is_build" = 1 ]; then
+  say "Installed antifailure build $BARE to $BIN_DIR/af"
+else
+  say "Installed antifailure $BARE to $BIN_DIR/af"
+fi
+say "To pin this build later: AF_VERSION=$TAG (curl -fsSL https://antifailure.dev/install.sh | sh)"
 if [ "$unpinned" = 1 ]; then
   say ""
-  say "warning: $VERSION shipped no runner/package-lock.json, so af runner install"
+  say "warning: $TAG shipped no runner/package-lock.json, so af runner install"
   say "will resolve the runner's dependency ranges as they are today rather than"
   say "installing what this release was tested with. af runner check reports it."
 fi

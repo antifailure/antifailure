@@ -68,7 +68,7 @@ func TestUpgrade_CheckOnAlreadyLatestSaysSo(t *testing.T) {
 	doc, fault := callUpgrade(t, fake.run, map[string]any{"project_id": "repo", "check": true})
 	require.Nil(t, fault)
 	require.Equal(t, false, doc["applied"])
-	require.Contains(t, doc["summary"], "latest stable release")
+	require.Contains(t, doc["summary"], "newest published build")
 	require.Contains(t, doc["summary"], "Nothing to upgrade")
 }
 
@@ -97,7 +97,7 @@ func TestUpgrade_AlreadyLatestApplyChangesNothing(t *testing.T) {
 	require.Nil(t, fault)
 	require.Equal(t, false, doc["applied"])
 	require.Equal(t, false, doc["restart_required"])
-	require.Contains(t, doc["summary"], "already the latest")
+	require.Contains(t, doc["summary"], "already the newest published build")
 }
 
 func TestUpgrade_RunnerErrorIsARefusalThatChangedNothing(t *testing.T) {

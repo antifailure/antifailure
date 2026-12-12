@@ -2,8 +2,9 @@
 #
 #   irm https://antifailure.dev/install.ps1 | iex
 #
-# Downloads the release for this machine, checks it against the published
-# checksum, and puts af.exe and the runner where af expects them. It is the
+# Downloads the newest build for this machine (or the one AF_VERSION names),
+# checks it against the published checksum, and puts af.exe and the runner
+# where af expects them. It is the
 # Windows twin of install.sh and makes the same promises, in the same order:
 # a version is resolved without the rate limited API, nothing unverified is
 # ever installed, every failure says what the server actually answered, and the
@@ -26,7 +27,9 @@
 #
 # Settings, all optional:
 #
-#   AF_VERSION         a release tag to install, rather than the newest
+#   AF_VERSION         latest (the default), a build id such as
+#                      20261212-153045-1a2b3c4 (build- is optional), or an
+#                      older release tag such as v1.10.0
 #   AF_PREFIX          where to install, default %USERPROFILE%\.antifailure
 #   AF_BIN_DIR         where af.exe goes, default <AF_PREFIX>\bin
 #   AF_NO_MODIFY_PATH  set to anything to leave the user PATH alone
@@ -106,7 +109,7 @@
   $client.DefaultRequestHeaders.UserAgent.ParseAdd($agent)
 
   # The probe asks what a URL answers WITHOUT following a redirect, because a
-  # redirect is the answer to "which release is the newest", and it is bounded
+  # redirect is the answer to "which build is the newest", and it is bounded
   # at thirty seconds because it runs to explain a failure and an explanation
   # that hangs is worse than the failure.
   $probeHandler = New-Object System.Net.Http.HttpClientHandler
@@ -170,13 +173,13 @@
       # A 404 on an asset has two causes that send the reader in opposite
       # directions: there is no such release, or the release has no build for
       # this machine. The release page says which.
-      $tagUrl = "$GitHub/$Repo/releases/tag/$Version"
-      $tag = (Probe $tagUrl).Status
-      if ($tag -eq 404) {
-        return "there is no release ${Version}: github.com answered 404 for $Url and for $tagUrl, and $Then. The releases that do exist are listed at $GitHub/$Repo/releases"
+      $tagUrl = "$GitHub/$Repo/releases/tag/$Tag"
+      $tagStatus = (Probe $tagUrl).Status
+      if ($tagStatus -eq 404) {
+        return "there is no release ${Tag}: github.com answered 404 for $Url and for $tagUrl, and $Then. The releases that do exist are listed at $GitHub/$Repo/releases"
       }
-      if ($tag -ge 200 -and $tag -lt 400) {
-        return "github.com answered 404 for $Url, so release $Version does not include $What and $Then. What it does include is listed at $tagUrl"
+      if ($tagStatus -ge 200 -and $tagStatus -lt 400) {
+        return "github.com answered 404 for $Url, so release $Tag does not include $What and $Then. What it does include is listed at $tagUrl"
       }
       return "github.com answered 404 for $Url, so $What did not arrive and $Then"
     }
@@ -187,78 +190,105 @@
   New-Item -ItemType Directory -Path $tmp -Force | Out-Null
 
   try {
-    # Resolving "latest" without asking the API, which allows sixty
-    # unauthenticated requests an hour per address and is spent by anybody
-    # behind a shared NAT. github.com/<repo>/releases/latest answers the same
-    # question with a redirect to releases/tag/<tag> and carries no budget.
-    # install.sh explains the history in full; this is the same lookup.
+    # Which build is the newest. latest resolves to a build tag (build-<id>) or,
+    # for the old history, to a v<semver> tag. A pin is checked before any request
+    # is made. BareOfTag is the one place that says which shapes exist, so the
+    # redirect, the checksums fallback and a pin all agree with install.sh.
+    function BareOfTag([string]$Candidate) {
+      if ($Candidate -cmatch '^build-([0-9]{8}-[0-9]{6}-[0-9a-f]{7})\z') { return $Matches[1] }
+      if ($Candidate -cmatch '^v([0-9][0-9A-Za-z._+-]*\.[0-9A-Za-z._+-]*)\z') { return $Matches[1] }
+      return $null
+    }
+
+    $Tag = ''
     if ($Version -eq 'latest') {
       $latestUrl = "$GitHub/$Repo/releases/latest"
       $answer = Probe $latestUrl
       $status = $answer.Status
       $location = $answer.Location
-      $Version = ''
       $refused = $false
       $landed = ''
 
       # The redirect is the one part of this exchange the far end chooses, so
-      # it is treated as input: anything outside the characters a tag is made
-      # of is no answer, because it is only ever used to compose URLs here.
+      # it is treated as input: a candidate must be made of the characters a tag
+      # is made of and must be a tag this installer knows, because it is only
+      # ever used to compose URLs here.
       if ($location -match '/releases/tag/([^/]+)$') {
-        $tag = $Matches[1]
-        if ($tag -match '^[0-9A-Za-z._+-]+$') { $Version = $tag } else { $refused = $true }
+        $candidate = $Matches[1]
+        if ($candidate -match '^[0-9A-Za-z._+-]+\z' -and (BareOfTag $candidate)) { $Tag = $candidate } else { $refused = $true }
       } elseif ($location -match '/releases/?$') {
         $landed = 'index'
       } elseif ($location) {
         $landed = 'elsewhere'
       }
 
-      # A second way to ask, for an answer that carried no redirect to read:
-      # the newest release's own checksums.txt, which names every archive with
-      # its version in the file name.
-      if (-not $Version -and -not $refused -and -not $landed -and $status -ge 200 -and $status -lt 400) {
+      # A second way to ask, for an answer that carried no redirect to read: the
+      # newest release's own checksums.txt, which names every archive with its
+      # version token in the file name. A build id is the token of a build and a
+      # semver is the token of a legacy release, and BareOfTag tells them apart.
+      if (-not $Tag -and -not $refused -and -not $landed -and $status -ge 200 -and $status -lt 400) {
         $latestSums = Join-Path $tmp 'latest-checksums.txt'
         if (Fetch "$GitHub/$Repo/releases/latest/download/checksums.txt" $latestSums) {
           foreach ($line in [System.IO.File]::ReadAllLines($latestSums)) {
-            if ($line -match '^[0-9a-f]{64}\s+antifailure_([0-9][0-9A-Za-z.+-]*)_[a-z0-9]+_[a-z0-9]+\.(tar\.gz|zip)$') {
-              $Version = 'v' + $Matches[1]
+            if ($line -match '^[0-9a-f]{64}\s+antifailure_([0-9][0-9A-Za-z.+-]*)_[a-z0-9]+_[a-z0-9]+\.(tar\.gz|zip)\z') {
+              $token = $Matches[1]
+              if (BareOfTag ('build-' + $token)) {
+                $Tag = 'build-' + $token
+              } elseif (BareOfTag ('v' + $token)) {
+                $Tag = 'v' + $token
+              }
               break
             }
           }
         }
       }
 
-      if (-not $Version) {
-        $pick = "Set AF_VERSION to a tag from $GitHub/$Repo/releases to install a specific release"
+      if (-not $Tag) {
+        $pick = "Set AF_VERSION to a build id or a release tag from $GitHub/$Repo/releases to install a specific one"
         # What was refused is not quoted back: it is somebody else's bytes, and
         # a terminal prints whatever control characters they hold.
         if ($refused) {
-          Fail "$latestUrl pointed at something that is not a release tag, so which release is the newest could not be established. $pick"
+          Fail "$latestUrl pointed at something that is not a build or release tag, so which build is the newest could not be established. $pick"
         }
         if ($status -eq 0) {
-          Fail "nothing answered at $latestUrl, so which release is the newest could not be established. Check that this machine can reach github.com, then run this again. $pick"
+          Fail "nothing answered at $latestUrl, so which build is the newest could not be established. Check that this machine can reach github.com, then run this again. $pick"
         }
         if ($status -eq 403 -or $status -eq 429) {
-          Fail "github.com answered $status for $latestUrl, which is what it tells an address that has asked for too much, so which release is the newest could not be established. Wait and run this again. $pick"
+          Fail "github.com answered $status for $latestUrl, which is what it tells an address that has asked for too much, so which build is the newest could not be established. Wait and run this again. $pick"
         }
         if ($status -eq 404) {
           Fail "github.com answered 404 for $latestUrl, so there is no $Repo to install from, or it is not public"
         }
         if ($landed -eq 'index') {
-          Fail "github.com answered $status for $latestUrl and pointed at the list of releases rather than at one, so $Repo has published no release to install. $pick"
+          Fail "github.com answered $status for $latestUrl and pointed at the list of releases rather than at one, so $Repo has published no build to install. $pick"
         }
         if ($landed -eq 'elsewhere') {
-          Fail "$latestUrl was answered with $status and a redirect to somewhere that is not a release, which is what a proxy or a sign-in portal in front of this network answers with, so which release is the newest could not be established. $pick"
+          Fail "$latestUrl was answered with $status and a redirect to somewhere that is not a release, which is what a proxy or a sign-in portal in front of this network answers with, so which build is the newest could not be established. $pick"
         }
-        Fail "github.com answered $status for $latestUrl and named no release, so which release is the newest could not be established. $pick"
+        Fail "github.com answered $status for $latestUrl and named no build, so which build is the newest could not be established. $pick"
+      }
+    } else {
+      # A pin. Both spellings of a build id are accepted, and so is a bare semver,
+      # which gets the v its release tag carries. Anything else is refused here,
+      # before any request is made.
+      $pin = $Version
+      if ($pin -cmatch '^[0-9]{8}-[0-9]{6}-[0-9a-f]{7}\z') {
+        $pin = 'build-' + $pin
+      } elseif ($pin -cmatch '^[0-9][0-9A-Za-z._+-]*\.[0-9A-Za-z._+-]*\z') {
+        $pin = 'v' + $pin
+      }
+      if (BareOfTag $pin) {
+        $Tag = $pin
+      } else {
+        Fail "AF_VERSION=$Version is not a version this installer can install. Use latest, a build id such as 20261212-153045-1a2b3c4 (with or without its build- prefix), or an older release tag such as v1.10.0 (with or without the v)."
       }
     }
 
-    $bare = $Version
-    if ($bare.StartsWith('v')) { $bare = $bare.Substring(1) }
-    $name = "antifailure_${bare}_windows_$arch"
+    $Bare = BareOfTag $Tag
+    $isBuild = $Tag.StartsWith('build-')
+    $name = "antifailure_${Bare}_windows_$arch"
     $archive = "$name.zip"
-    $base = "$GitHub/$Repo/releases/download/$Version"
+    $base = "$GitHub/$Repo/releases/download/$Tag"
     $zipPath = Join-Path $tmp $archive
 
     Say "Downloading $name"
@@ -284,7 +314,7 @@
       }
     }
     if (-not $expected) {
-      Fail "checksums.txt for $Version names no $archive, so the download cannot be verified; refusing to install"
+      Fail "checksums.txt for $Tag names no $archive, so the download cannot be verified; refusing to install"
     }
 
     # .NET's own SHA256 rather than Get-FileHash, which lives in a module a
@@ -430,10 +460,15 @@
     }
 
     Say ''
-    Say "Installed $Version to $target"
+    if ($isBuild) {
+      Say "Installed antifailure build $Bare to $target"
+    } else {
+      Say "Installed antifailure $Bare to $target"
+    }
+    Say "To pin this build later: AF_VERSION=$Tag (irm https://antifailure.dev/install.ps1 | iex)"
     if ($unpinned) {
       Say ''
-      Say "warning: $Version shipped no runner/package-lock.json, so af runner install"
+      Say "warning: $Tag shipped no runner/package-lock.json, so af runner install"
       Say 'will resolve the runner''s dependency ranges as they are today rather than'
       Say 'installing what this release was tested with. af runner check reports it.'
     }
