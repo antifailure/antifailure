@@ -261,7 +261,7 @@ test('it explores a real application, finds friction, and replays from the seed'
     const inert = run1.findings.find((f) => f.kind === 'no_effect');
     assert.ok(inert, `no no_effect finding in ${run1.findings.map((f) => f.kind).join(', ')}`);
     assert.equal(inert.control, 'Upgrade plan');
-    assert.equal(inert.url, `${baseURL}/`);
+    assert.equal(inert.url, '/');
 
     // The link whose only content is an image with no alt text.
     const nameless = run1.findings.find((f) => f.kind === 'unnamed_control');
@@ -862,7 +862,7 @@ test('an exploration pointed at a persona, a page and a phone is run exactly tha
 
     // The page: the browser stood on it first, not on the front page.
     assert.equal(x!.startPath, '/settings/billing');
-    assert.equal(x!.visited[0], `${baseURL}/settings/billing`);
+    assert.equal(x!.visited[0], '/settings/billing');
 
     // The phone, as the page itself saw it: a touch screen, 390 wide, and a
     // phone's user agent. A window resized to 390 alone would say mouse and
@@ -894,7 +894,7 @@ test('the same exploration unsteered runs as the first persona, from the front p
     assert.equal(x!.outcome.cause, 'explored', JSON.stringify(x!.outcome, null, 2));
     assert.equal(x!.persona, 'owner');
     assert.equal(x!.startPath, '/');
-    assert.equal(x!.visited[0], `${baseURL}/`);
+    assert.equal(x!.visited[0], '/');
     const click = x!.journey.find((m) => m.kind === 'click');
     assert.equal(click?.kind === 'click' ? click.control : '', 'Report mouse 1280 desktop');
     assert.deepEqual(x!.viewport, { name: '', width: 1280, height: 800, mobile: false });

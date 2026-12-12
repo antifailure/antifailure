@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -123,7 +124,9 @@ document.getElementById('report').textContent = ['Report',
 // engine's own decoder.
 func TestExplore_TheSteeringTheEngineSendsIsTheSteeringTheBrowserRuns(t *testing.T) {
 	runner := requireRunner(t)
+	var served sync.Map // paths the browser really requested: what it executed
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		served.Store(r.URL.Path, true)
 		w.Header().Set("Content-Type", "text/html")
 		_, _ = fmt.Fprintf(w, devicePage, html.EscapeString(r.URL.Path))
 	}))
@@ -155,7 +158,11 @@ func TestExplore_TheSteeringTheEngineSendsIsTheSteeringTheBrowserRuns(t *testing
 	require.Equal(t, "viewer", x.Persona)
 	require.Equal(t, "/settings/billing", x.StartPath)
 	require.NotEmpty(t, x.Visited)
-	require.Equal(t, srv.URL+"/settings/billing", x.Visited[0])
+	// The reported address is reduced to its path; what the browser actually
+	// requested was the full address the engine sent.
+	require.Equal(t, "/settings/billing", x.Visited[0])
+	_, requested := served.Load("/settings/billing")
+	require.True(t, requested, "the browser must have requested the start path it was sent")
 	require.Equal(t, explore.Viewport{Name: "phone", Width: 390, Height: 844, Mobile: true}, x.Viewport)
 
 	var pressed string
