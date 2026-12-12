@@ -53,6 +53,7 @@ func TestEveryStateGitHubCanReport(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			got, why, _ := decide([]run{{
 				Path:       ciWorkflow,
+				Event:      "push",
 				Status:     c.status,
 				Conclusion: c.conclusion,
 				CreatedAt:  time.Unix(1, 0),
@@ -76,7 +77,7 @@ func TestEveryStateGitHubCanReport(t *testing.T) {
 // pressed a button and that is the least likely of the three.
 func TestCancelledRefusesAndNamesMoreThanOneCause(t *testing.T) {
 	got, why, _ := decide([]run{{
-		Path: ciWorkflow, Status: "completed", Conclusion: "cancelled", CreatedAt: time.Unix(1, 0),
+		Path: ciWorkflow, Event: "push", Status: "completed", Conclusion: "cancelled", CreatedAt: time.Unix(1, 0),
 	}}, ciWorkflow)
 	if got != refuse {
 		t.Fatalf("a cancelled CI run was treated as %s", got)
@@ -92,7 +93,7 @@ func TestCancelledRefusesAndNamesMoreThanOneCause(t *testing.T) {
 // be counted as evidence.
 func TestSkippedIsNotEvidenceOfAnything(t *testing.T) {
 	got, why, _ := decide([]run{{
-		Path: ciWorkflow, Status: "completed", Conclusion: "skipped", CreatedAt: time.Unix(1, 0),
+		Path: ciWorkflow, Event: "push", Status: "completed", Conclusion: "skipped", CreatedAt: time.Unix(1, 0),
 	}}, ciWorkflow)
 	if got != refuse {
 		t.Fatalf("a skipped CI run was treated as %s", got)
@@ -136,8 +137,8 @@ func TestAnotherWorkflowsGreenRunIsNotCIsVerdict(t *testing.T) {
 // answer, and the ordering is computed here rather than taken from the
 // response, because the endpoint's ordering is a convention and not a promise.
 func TestTheNewestRunIsTheAnswerWhicheverOrderTheyArriveIn(t *testing.T) {
-	older := run{Path: ciWorkflow, ID: 1, Status: "completed", Conclusion: "success", CreatedAt: time.Unix(100, 0)}
-	newer := run{Path: ciWorkflow, ID: 2, Status: "completed", Conclusion: "cancelled", CreatedAt: time.Unix(200, 0)}
+	older := run{Path: ciWorkflow, Event: "push", ID: 1, Status: "completed", Conclusion: "success", CreatedAt: time.Unix(100, 0)}
+	newer := run{Path: ciWorkflow, Event: "push", ID: 2, Status: "completed", Conclusion: "cancelled", CreatedAt: time.Unix(200, 0)}
 
 	for _, order := range [][]run{{newer, older}, {older, newer}} {
 		got, _, r := decide(order, ciWorkflow)
@@ -165,8 +166,8 @@ func TestTheNewestRunIsTheAnswerWhicheverOrderTheyArriveIn(t *testing.T) {
 func TestRunsCreatedInTheSameSecondAreOrderedByID(t *testing.T) {
 	same := time.Unix(300, 0)
 	got, _, r := decide([]run{
-		{Path: ciWorkflow, ID: 7, Status: "completed", Conclusion: "success", CreatedAt: same},
-		{Path: ciWorkflow, ID: 8, Status: "completed", Conclusion: "failure", CreatedAt: same},
+		{Path: ciWorkflow, Event: "push", ID: 7, Status: "completed", Conclusion: "success", CreatedAt: same},
+		{Path: ciWorkflow, Event: "push", ID: 8, Status: "completed", Conclusion: "failure", CreatedAt: same},
 	}, ciWorkflow)
 	if got != refuse || r.ID != 8 {
 		t.Fatalf("got %s on run %+v, want a refusal on run 8", got, r)
@@ -196,11 +197,11 @@ func (s *scripted) runs(string) ([]run, error) {
 }
 
 func completed(conclusion string) []run {
-	return []run{{Path: ciWorkflow, ID: 1, Status: "completed", Conclusion: conclusion, CreatedAt: time.Unix(1, 0)}}
+	return []run{{Path: ciWorkflow, Event: "push", ID: 1, Status: "completed", Conclusion: conclusion, CreatedAt: time.Unix(1, 0)}}
 }
 
 func running() []run {
-	return []run{{Path: ciWorkflow, ID: 1, Status: "in_progress", CreatedAt: time.Unix(1, 0)}}
+	return []run{{Path: ciWorkflow, Event: "push", ID: 1, Status: "in_progress", CreatedAt: time.Unix(1, 0)}}
 }
 
 func TestItWaitsThroughAQueueAndThenPasses(t *testing.T) {
@@ -364,7 +365,7 @@ func TestEveryRefusalCarriesItsOwnSentence(t *testing.T) {
 			t.Errorf("%q refuses with no explanation", conclusion)
 		}
 		v, got, _ := decide([]run{{
-			Path: ciWorkflow, Status: "completed", Conclusion: conclusion, CreatedAt: time.Unix(1, 0),
+			Path: ciWorkflow, Event: "push", Status: "completed", Conclusion: conclusion, CreatedAt: time.Unix(1, 0),
 		}}, ciWorkflow)
 		if v != refuse {
 			t.Errorf("%q is in the refusal table and returned %s", conclusion, v)
@@ -375,5 +376,21 @@ func TestEveryRefusalCarriesItsOwnSentence(t *testing.T) {
 	}
 	if _, ok := refusals["success"]; ok {
 		t.Error("success is in the refusal table, so nothing could ever be released")
+	}
+}
+
+// A scheduled or manual run of ci.yml is not the verdict on a push, however
+// green it is, because it can carry fewer checks than the push run does.
+func TestOnlyThePushRunSpeaksForACommit(t *testing.T) {
+	runs := []run{
+		{Path: ciWorkflow, Event: "schedule", ID: 9, Status: "completed", Conclusion: "success", CreatedAt: time.Unix(500, 0)},
+		{Path: ciWorkflow, Event: "workflow_dispatch", ID: 10, Status: "completed", Conclusion: "success", CreatedAt: time.Unix(600, 0)},
+	}
+	if v, _, _ := decide(runs, ciWorkflow); v != wait {
+		t.Fatalf("non push runs were taken as a verdict: %v", v)
+	}
+	runs = append(runs, run{Path: ciWorkflow, Event: "push", ID: 1, Status: "completed", Conclusion: "failure", CreatedAt: time.Unix(1, 0)})
+	if v, _, _ := decide(runs, ciWorkflow); v == pass {
+		t.Fatal("a green dispatch run stood in for a failed push run")
 	}
 }

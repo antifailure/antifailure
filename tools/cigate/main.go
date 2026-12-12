@@ -178,7 +178,10 @@ var refusals = map[string]string{
 func decide(runs []run, workflow string) (verdict, string, *run) {
 	matching := make([]run, 0, len(runs))
 	for _, r := range runs {
-		if r.Path == workflow {
+		// Only the push run speaks for a commit on main. A schedule or manual
+		// run of the same file may carry fewer checks and must never stand in
+		// for it.
+		if r.Path == workflow && r.Event == "push" {
 			matching = append(matching, r)
 		}
 	}

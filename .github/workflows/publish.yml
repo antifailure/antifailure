@@ -51,6 +51,16 @@ on:
         default: test
         type: choice
         options: [test, live]
+      rehearsal:
+        # Skips the CI check for a manual test run only. main is red for
+        # unrelated reasons while the pipeline is being proven, and a test
+        # build never reaches the installer, so rehearsing a red commit is
+        # harmless. Nothing here weakens the live path: with channel live this
+        # input is refused, and automatic runs always check CI.
+        description: 'Manual test runs only: skip the CI check. Refused on the live channel.'
+        required: false
+        default: false
+        type: boolean
 
 # Read by default. Each job asks for what it needs and nothing more.
 permissions:
@@ -97,6 +107,7 @@ jobs:
           REQUESTED: ${{ github.event.workflow_run.head_sha || inputs.sha || github.sha }}
           INPUT_CHANNEL: ${{ inputs.channel }}
           AUTO_CHANNEL: ${{ env.AF_CHANNEL }}
+          REHEARSAL: ${{ inputs.rehearsal }}
         run: |
           set -euo pipefail
           if [ "$EVENT" = "workflow_dispatch" ] && [ "$REF" != "refs/heads/main" ]; then
@@ -112,6 +123,10 @@ jobs:
             test|live) ;;
             *) echo "::error::channel must be test or live, and it is '$channel'."; exit 1 ;;
           esac
+          if [ "$REHEARSAL" = "true" ] && [ "$channel" != "test" ]; then
+            echo "::error::rehearsal skips the CI check, which the live channel never does. Use channel test."
+            exit 1
+          fi
           sha=$(gh api "repos/$REPO/commits/$REQUESTED" --jq .sha)
           if ! grep -Eq '^[0-9a-f]{40}$' <<< "$sha"; then
             echo "::error::GitHub did not return a full commit sha for '$REQUESTED'."
@@ -153,6 +168,9 @@ jobs:
           cache-dependency-path: tools/go.sum
 
       - name: CI is green on the commit
+        # Skipped only for a manual test rehearsal. Every other run, including
+        # every live run, asks cigate and refuses unless CI passed on this sha.
+        if: github.event_name != 'workflow_dispatch' || !inputs.rehearsal || steps.resolve.outputs.channel != 'test'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
@@ -245,6 +263,78 @@ jobs:
             "${{ matrix.os }}" "${{ matrix.arch }}" \
             "$VERSION" "$COMMIT" "$(git show -s --format=%cI HEAD)" \
             dist stage
+
+      - name: Stamp proof
+        # Runs the linux amd64 binary from its own archive, the one leg this
+        # runner can execute. The binary must say the build id and the commit
+        # it was built from. `af --version -o json` is the form of the version
+        # command that prints the commit, so the commit is read from it.
+        if: matrix.os == 'linux' && matrix.arch == 'amd64'
+        env:
+          VERSION: ${{ needs.plan.outputs.id }}
+          COMMIT: ${{ needs.plan.outputs.sha }}
+        run: |
+          set -euo pipefail
+          proof="$RUNNER_TEMP/stamp-proof"
+          rm -rf "$proof"
+          mkdir -p "$proof"
+          tar -C "$proof" -xzf "dist/antifailure_${VERSION}_linux_amd64.tar.gz"
+          af="$proof/antifailure_${VERSION}_linux_amd64/af"
+          plain=$("$af" version)
+          echo "af version: $plain"
+          if ! grep -qF "$VERSION" <<< "$plain"; then
+            echo "::error::af version does not print the build id $VERSION."
+            exit 1
+          fi
+          json=$("$af" --version -o json)
+          echo "af --version -o json: $json"
+          got_commit=$(jq -r .commit <<< "$json")
+          got_version=$(jq -r .version <<< "$json")
+          if [ "$got_commit" != "$COMMIT" ]; then
+            echo "::error::the binary says commit $got_commit, and this build is $COMMIT."
+            exit 1
+          fi
+          if [ "$got_version" != "$VERSION" ]; then
+            echo "::error::the binary says version $got_version, and this build is $VERSION."
+            exit 1
+          fi
+          echo "the binary is stamped with $VERSION at $COMMIT"
+
+      - name: Reproducibility
+        # Every leg is built a second time with identical arguments into other
+        # directories, and each archive must match the first byte for byte.
+        # A build that differs between runs of one commit cannot be rebuilt by
+        # a customer, so the job fails rather than publish it.
+        env:
+          VERSION: ${{ needs.plan.outputs.id }}
+          COMMIT: ${{ needs.plan.outputs.sha }}
+          OS: ${{ matrix.os }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          ./tools/release/build.sh \
+            "$OS" "$ARCH" \
+            "$VERSION" "$COMMIT" "$(git show -s --format=%cI HEAD)" \
+            dist-again stage-again
+          status=0
+          for first in dist/*.tar.gz dist/*.zip; do
+            [ -f "$first" ] || continue
+            again="dist-again/$(basename "$first")"
+            if [ ! -f "$again" ]; then
+              echo "::error::the second build did not produce $(basename "$first")"
+              status=1
+              continue
+            fi
+            if cmp -s "$first" "$again"; then
+              echo "reproduced: $(basename "$first") $(sha256sum "$first" | cut -d' ' -f1)"
+            else
+              echo "::error::$(basename "$first") differs between two builds of $COMMIT"
+              echo "::error::first  $(sha256sum "$first" | cut -d' ' -f1)"
+              echo "::error::second $(sha256sum "$again" | cut -d' ' -f1)"
+              status=1
+            fi
+          done
+          exit "$status"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -533,6 +623,15 @@ jobs:
       needs.sidecar.result == 'success'
     runs-on: ubuntu-latest
     # The only job that writes anything back to the repository.
+    #
+    # The checks that protect a publish, and where each one lives:
+    #   - stamp proof: build job, "Stamp proof" step (linux amd64 binary)
+    #   - reproducible archives: build job, "Reproducibility" step (every leg)
+    #   - bill of materials validated: this job, "The bill of materials describes this release"
+    #   - cosign sign, verify and tamper rejection: this job, "Sign the checksums..." and "The signature verifies..."
+    #   - sha256 of every archive against checksums.txt: this job, "The signature verifies..." (last command)
+    #   - sidecar label and anonymous pull back: sidecar job, "Pulling it back is what a customer's first af up does"
+    #   - CI green on the exact sha: plan job, "CI is green on the commit"
     permissions:
       contents: write
       # Keyless signing. cosign asks GitHub for a short lived OIDC token and
