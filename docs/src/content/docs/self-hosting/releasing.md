@@ -89,6 +89,13 @@ The `tagName` you see should be the build you just pushed, with
 `prerelease=false`. The `promote` job's log in the publish run says what it did
 and why, in one line, including the reason it skipped a build that was behind.
 
+When a build is promoted on the live channel, the same job also gives the
+control plane images that build. It waits up to 20 minutes for each image's
+`main-<sha7>` tag and then adds `latest` and `build-<id>` to that image with a
+registry retag, not a rebuild. If a tag never appears, the job fails and names
+the image, and the latest release stays the promoted build, so check the
+control plane tags before you rely on them.
+
 ## Installing a build
 
 The newest build is the default everywhere:

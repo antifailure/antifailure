@@ -1003,6 +1003,8 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: write
+      # Tagging the control plane images in ghcr.io, which is a registry write.
+      packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1025,6 +1027,111 @@ jobs:
           GOTOOLCHAIN=local go run ./tools/promote apply \
             -repo "$REPO" -sha "$SHA" -tag "$TAG" -channel "$CHANNEL" -move-tag v1 \
             | tee "$RUNNER_TEMP/promote.log"
+          # live=true means this build is the latest release now. Either the
+          # apply just promoted it, or it was already the latest. A line that
+          # starts with "promoted " is the success line; the already live line
+          # is the one apply prints when the build is already serving.
+          if grep -Eq '^promoted |already the latest release' "$RUNNER_TEMP/promote.log"; then
+            echo "live=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "live=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Gives the control plane images the same build, by a registry retag and
+      # never a rebuild. Runs only when this build is the latest on the live
+      # channel. On the test channel it runs in dry mode, which resolves the
+      # source tags and prints the exact command, and writes nothing.
+      #
+      # The source tag is main-<sha7> for BOTH images. control-plane-image.yml
+      # builds both editions on every push to main and tags them that way. The
+      # cd.yml tag cd-<sha12> is a deploy tag for the enterprise image only, so
+      # it is not used here.
+      #
+      # The pointer has already moved when this step runs. If a source tag never
+      # appears, the step fails and names the image, and the latest release stays
+      # the promoted build. Nothing is rolled back.
+      - name: Tag the control plane images
+        if: >-
+          needs.plan.outputs.channel == 'test' ||
+          (needs.plan.outputs.channel == 'live' && steps.apply.outputs.live == 'true')
+        continue-on-error: false
+        env:
+          OWNER: ${{ github.repository_owner }}
+          BUILD_ID: ${{ needs.plan.outputs.id }}
+          SOURCE_SHA: ${{ needs.plan.outputs.sha }}
+          CHANNEL: ${{ needs.plan.outputs.channel }}
+          REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+          REGISTRY_USER: ${{ github.actor }}
+        run: |
+          set -uo pipefail
+          sha7="${SOURCE_SHA:0:7}"
+          source_tag="main-${sha7}"
+          dry=false
+          attempts=40
+          if [ "$CHANNEL" != "live" ]; then
+            dry=true
+            attempts=1
+          fi
+
+          # Anonymous read of one tag, the same way the sidecar check reads its
+          # image. A 200 on the manifest means the tag exists.
+          tag_exists() {
+            local repo="$1" tag="$2" token code
+            token=$(curl -sS "https://ghcr.io/token?scope=repository:${repo}:pull" | jq -r '.token // empty') || token=""
+            code=$(curl -sS -o /dev/null -w '%{http_code}' -I               -H "Authorization: Bearer ${token}"               -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json"               "https://ghcr.io/v2/${repo}/manifests/${tag}") || code=000
+            [ "$code" = "200" ]
+          }
+
+          if [ "$dry" = "false" ]; then
+            if ! printf '%s' "$REGISTRY_PASSWORD" | docker login ghcr.io -u "$REGISTRY_USER" --password-stdin > /dev/null; then
+              echo "::error title=Could not log in to ghcr.io::the control plane images were not tagged for $BUILD_ID"
+              exit 1
+            fi
+          fi
+
+          failed=""
+          for name in control-plane control-plane-enterprise; do
+            repo="${OWNER}/${name}"
+            image="ghcr.io/${repo}"
+            found=false
+            for ((i = 1; i <= attempts; i++)); do
+              if tag_exists "$repo" "$source_tag"; then
+                found=true
+                break
+              fi
+              if [ "$dry" = "false" ] && [ "$i" -lt "$attempts" ]; then
+                sleep 30
+              fi
+            done
+            if [ "$found" != "true" ]; then
+              if [ "$dry" = "true" ]; then
+                echo "dry run: ${image}:${source_tag} does not exist yet, so a live run would wait for it"
+              else
+                echo "::error title=Control plane tag missing::${image}:${source_tag} did not appear within 20 minutes. ${image}:latest and ${image}:build-${BUILD_ID} were NOT moved for this image. The latest release is still ${BUILD_ID}."
+                failed="${failed} ${name}"
+                continue
+              fi
+            fi
+            cmd=(docker buildx imagetools create
+              -t "${image}:latest"
+              -t "${image}:build-${BUILD_ID}"
+              "${image}:${source_tag}")
+            if [ "$dry" = "true" ]; then
+              echo "dry run, not run: ${cmd[*]}"
+              continue
+            fi
+            if "${cmd[@]}"; then
+              echo "tagged ${image}:${source_tag} as latest and build-${BUILD_ID}"
+            else
+              echo "::error title=Control plane tagging failed::imagetools could not tag ${image}:${source_tag} for ${BUILD_ID}"
+              failed="${failed} ${name}"
+            fi
+          done
+
+          if [ -n "$failed" ]; then
+            echo "::error::these images were not tagged for ${BUILD_ID}:${failed}"
+            exit 1
+          fi
 
       - name: Prune old builds
         # Keeps the newest 50 builds and any that are pinned. Runs on the test

@@ -44,8 +44,11 @@ curl -s "https://ghcr.io/token?scope=repository:antifailure/control-plane:pull&s
     https://ghcr.io/v2/antifailure/control-plane/tags/list
 ```
 
-**Pin a `main-<sha>` tag, not `:latest` or a version tag.** A sha tag names the
-commit it was built from, which is what lets `tools/claimcheck` fail the build
+Each promoted build also tags the control plane images `latest` and
+`build-<id>`, pointing at the same image that was built for that commit.
+`latest` follows the newest promoted build, so it moves. Pin a `main-<sha>` or
+`build-<id>` tag in production, not `:latest` or a version tag. A sha tag names
+the commit it was built from, which is what lets `tools/claimcheck` fail the build
 if the pinned image cannot run the steps below. `:latest` moves, and the
 `:v0.1.1` image was published from a different commit than the `v0.1.1` git tag,
 so neither names anything checkable.

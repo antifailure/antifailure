@@ -32581,8 +32581,11 @@ curl -s "https://ghcr.io/token?scope=repository:antifailure/control-plane:pull&s
     https://ghcr.io/v2/antifailure/control-plane/tags/list
 ` + "`" + "`" + "`" + `
 
-**Pin a ` + "`" + `main-<sha>` + "`" + ` tag, not ` + "`" + `:latest` + "`" + ` or a version tag.** A sha tag names the
-commit it was built from, which is what lets ` + "`" + `tools/claimcheck` + "`" + ` fail the build
+Each promoted build also tags the control plane images ` + "`" + `latest` + "`" + ` and
+` + "`" + `build-<id>` + "`" + `, pointing at the same image that was built for that commit.
+` + "`" + `latest` + "`" + ` follows the newest promoted build, so it moves. Pin a ` + "`" + `main-<sha>` + "`" + ` or
+` + "`" + `build-<id>` + "`" + ` tag in production, not ` + "`" + `:latest` + "`" + ` or a version tag. A sha tag names
+the commit it was built from, which is what lets ` + "`" + `tools/claimcheck` + "`" + ` fail the build
 if the pinned image cannot run the steps below. ` + "`" + `:latest` + "`" + ` moves, and the
 ` + "`" + `:v0.1.1` + "`" + ` image was published from a different commit than the ` + "`" + `v0.1.1` + "`" + ` git tag,
 so neither names anything checkable.
@@ -34386,6 +34389,13 @@ gh release view --repo antifailure/antifailure --json tagName,isPrerelease \
 The ` + "`" + `tagName` + "`" + ` you see should be the build you just pushed, with
 ` + "`" + `prerelease=false` + "`" + `. The ` + "`" + `promote` + "`" + ` job's log in the publish run says what it did
 and why, in one line, including the reason it skipped a build that was behind.
+
+When a build is promoted on the live channel, the same job also gives the
+control plane images that build. It waits up to 20 minutes for each image's
+` + "`" + `main-<sha7>` + "`" + ` tag and then adds ` + "`" + `latest` + "`" + ` and ` + "`" + `build-<id>` + "`" + ` to that image with a
+registry retag, not a rebuild. If a tag never appears, the job fails and names
+the image, and the latest release stays the promoted build, so check the
+control plane tags before you rely on them.
 
 ## Installing a build
 

@@ -1,0 +1,54 @@
+name: Environment rule probe
+
+# A read only probe of the production environment's protection rules. It prints
+# the rule type names and whether required reviewers is one of them, so a person
+# can see what the environment enforces without opening the settings page. It
+# never prints reviewer names, and it changes nothing.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: read the production environment rules
+    runs-on: ubuntu-latest
+    steps:
+      - name: Read the rule types on the production environment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -uo pipefail
+          err="$RUNNER_TEMP/envprobe.err"
+          if out=$(gh api "repos/$REPO/environments/production" --jq '[.protection_rules[]?.type]' 2> "$err"); then
+            rc=0
+          else
+            rc=$?
+          fi
+          if [ "$rc" -ne 0 ]; then
+            # Only the status and the first line of the message, never the body.
+            status=$(grep -oE 'HTTP [0-9]+' "$err" | head -n 1)
+            message=$(head -n 1 "$err" | sed -E 's/ *\(HTTP [0-9]+\)$//')
+            echo "the environment could not be read: exit $rc, ${status:-no HTTP status}, ${message:-no message}"
+            echo "required_reviewers=unreadable"
+            exit "$rc"
+          fi
+          if ! jq -e . <<< "$out" > /dev/null 2>&1; then
+            echo "the environment answer was not a list of rule types"
+            echo "required_reviewers=unreadable"
+            exit 1
+          fi
+          echo "protection rule types:"
+          if [ "$(jq 'length' <<< "$out")" = "0" ]; then
+            echo "  (none)"
+          else
+            jq -r '.[] | "  " + .' <<< "$out"
+          fi
+          if jq -e 'index("required_reviewers") != null' <<< "$out" > /dev/null; then
+            echo "required_reviewers=true"
+          else
+            echo "required_reviewers=false"
+          fi

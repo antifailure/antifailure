@@ -3,6 +3,14 @@
 Thank you for being here. This document is short on ceremony and long on the
 few things that actually matter for a project that touches production data.
 
+## How a change ships
+
+1. Push to `main`, or merge a pull request into it.
+2. The one check, CI's blocking lane, must pass on that commit. `just gate` runs the same gates before you push.
+3. The build is published and deployed: it is named `build-<id>`, promoted to latest, and the hosted control plane deploys from the same commit.
+4. To pin a build, set `AF_VERSION=build-<id>`. To roll back, pin the previous id from `gh release list --exclude-pre-releases`.
+5. To pause live publishing, add a line starting `hold:` with a reason to `.github/publish-hold.txt`. Remove that line to resume.
+
 ## The one command
 
 ```

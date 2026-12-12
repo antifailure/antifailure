@@ -29,6 +29,9 @@
   <a href="LICENSING.md"><img src="https://img.shields.io/badge/license-MIT%20except%20ee%2F-101014" alt="MIT licensed, except the ee directory" /></a>
 </p>
 
+Changes ship from `main`. Every green commit is built, published and deployed,
+and [How a change ships](CONTRIBUTING.md#how-a-change-ships) says what to check.
+
 ---
 
 ## Why it exists
