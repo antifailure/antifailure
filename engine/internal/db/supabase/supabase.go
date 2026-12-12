@@ -541,7 +541,7 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 		if filled {
 			return b, nil
 		}
-		if err := p.fill(ctx, b, version); err != nil {
+		if err := p.fill(ctx, b, version, nil); err != nil {
 			return b, err
 		}
 		return b, nil
@@ -580,6 +580,14 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 		}
 	}
 
+	// The golden's dump starts here, before the branch exists, so the slowest
+	// read of the copy runs while the create and its waits are running. Every
+	// refusal above has already happened, so nothing is dumped for a request
+	// that would not have created a branch. discard stops the dump and removes
+	// what it made on every return path, including a failed create.
+	dump := p.startGoldenDump(ctx, version)
+	defer dump.discard()
+
 	created, err := stageValue(ctx, "create", func() (Branch, error) {
 		return p.client.CreateBranch(ctx, CreateBranchRequest{
 			Name:           name,
@@ -617,7 +625,7 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 	b := provider.Branch{
 		EnvID: envID, From: version, ProviderRef: created.ID, CreatedAt: created.CreatedAt,
 	}
-	if err := p.fill(ctx, b, version); err != nil {
+	if err := p.fill(ctx, b, version, dump); err != nil {
 		// The branch exists and is empty. It is reported by Inventory and it
 		// carries the environment's identity, so the caller can destroy it and
 		// the leak detector can see it if the caller does not.
@@ -674,8 +682,11 @@ const (
 )
 
 // fill copies a golden into a branch, which is what makes it an environment's
-// database rather than an empty project.
-func (p *Provider) fill(ctx context.Context, b provider.Branch, version string) error {
+// database rather than an empty project. A non-nil dump is the golden's dump
+// started by Branch while the branch was being created; fill waits for it and
+// restores it, and when it failed the copy dumps the golden itself, as it
+// always has.
+func (p *Provider) fill(ctx context.Context, b provider.Branch, version string, dump *goldenDump) error {
 	target, err := p.branchConn(ctx, b.ProviderRef)
 	if err != nil {
 		return err
@@ -689,7 +700,74 @@ func (p *Provider) fill(ctx context.Context, b provider.Branch, version string) 
 	if err != nil {
 		return err
 	}
-	return p.restore(ctx, golden, target)
+	return p.restore(ctx, golden, target, dump.take())
+}
+
+// goldenDump is a dump of a golden started while a branch is being created. It
+// runs on its own goroutine with a context of its own, so the caller decides
+// when it stops and when its archive is removed.
+type goldenDump struct {
+	cancel  context.CancelFunc
+	done    chan struct{}
+	archive *pgcopy.Archive // set when the dump succeeded
+	err     error           // set when it failed; the restore then dumps for itself
+}
+
+// startGoldenDump starts dumping the golden for version. The context keeps the
+// values of ctx, so the dump is recorded under the caller's phase recorder.
+func (p *Provider) startGoldenDump(ctx context.Context, version string) *goldenDump {
+	dctx, cancel := context.WithCancel(ctx)
+	d := &goldenDump{cancel: cancel, done: make(chan struct{})}
+	go func() {
+		defer close(d.done)
+		d.archive, d.err = p.dumpGolden(dctx, version)
+	}()
+	return d
+}
+
+// dumpGolden resolves the golden and dumps it with the options restoreOnce
+// uses. It reads only the golden, never the branch being created.
+func (p *Provider) dumpGolden(ctx context.Context, version string) (*pgcopy.Archive, error) {
+	golden, err := p.findGolden(ctx, version)
+	if err != nil {
+		return nil, err
+	}
+	detail, err := p.client.WaitReady(ctx, golden.ID)
+	if err != nil {
+		return nil, err
+	}
+	conn := p.directConn(ctx, detail)
+	excluded, err := p.managedSchemasIn(ctx, conn)
+	if err != nil {
+		return nil, err
+	}
+	return pgcopy.DumpArchive(ctx, conn, restoreCopyOptions(excluded))
+}
+
+// take waits for the dump to finish and returns its archive. It returns nil
+// when there is no dump, or when the dump failed, so the caller restores
+// exactly as it would have without one.
+func (d *goldenDump) take() *pgcopy.Archive {
+	if d == nil {
+		return nil
+	}
+	<-d.done
+	if d.err != nil {
+		return nil
+	}
+	return d.archive
+}
+
+// discard stops the dump if it is still running, waits until its goroutine has
+// returned, which means its pg_dump process has been reaped, and removes the
+// archive. It is safe on a nil dump and to call more than once.
+func (d *goldenDump) discard() {
+	if d == nil {
+		return
+	}
+	d.cancel()
+	<-d.done
+	_ = d.archive.Close()
 }
 
 // Reset returns a branch to its golden's state, sequences included.
@@ -718,7 +796,7 @@ func (p *Provider) Reset(ctx context.Context, b provider.Branch) error {
 		return aferrors.Coded(aferrors.AFDB004,
 			"version", "the one branch "+b.ProviderRef+" was created from, which it does not record")
 	}
-	return p.fill(ctx, b, version)
+	return p.fill(ctx, b, version, nil)
 }
 
 // Destroy removes a branch. Removing one that is already gone succeeds.
@@ -1099,15 +1177,24 @@ func (p *Provider) branchConn(ctx context.Context, id string) (secrets.Value, er
 }
 
 func (p *Provider) goldenConn(ctx context.Context, version string) (secrets.Value, error) {
-	branches, err := p.client.ownBranches(ctx)
+	golden, err := p.findGolden(ctx, version)
 	if err != nil {
 		return secrets.Value{}, err
 	}
+	return p.branchConn(ctx, golden.ID)
+}
+
+// findGolden returns the golden branch published under version.
+func (p *Provider) findGolden(ctx context.Context, version string) (Branch, error) {
+	branches, err := p.client.ownBranches(ctx)
+	if err != nil {
+		return Branch{}, err
+	}
 	golden, ok := findNamed(branches, PrefixGolden+version)
 	if !ok {
-		return secrets.Value{}, aferrors.Coded(aferrors.AFDB004, "version", version)
+		return Branch{}, aferrors.Coded(aferrors.AFDB004, "version", version)
 	}
-	return p.branchConn(ctx, golden.ID)
+	return golden, nil
 }
 
 func (p *Provider) loadSource(ctx context.Context, target secrets.Value, spec provider.GoldenSpec) error {
@@ -1116,7 +1203,7 @@ func (p *Provider) loadSource(ctx context.Context, target secrets.Value, spec pr
 		// needs a schema to branch, and the seed is what provides it.
 		return pgcopy.Exec(ctx, target, p.seedSQL)
 	}
-	return p.restore(ctx, spec.SourceURL, target)
+	return p.restore(ctx, spec.SourceURL, target, nil)
 }
 
 // writeMeta records what was verified, inside the golden itself.

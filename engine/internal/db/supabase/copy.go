@@ -104,7 +104,7 @@ var archiveKindsTheTargetAlreadyHas = []string{"EVENT TRIGGER"}
 // RetryStage wrapper in restore repeats the whole stage when the server
 // restarts, and emptyAndVerify re-checks emptiness before the first copy so
 // that objects recreated by the replay are removed before pg_restore runs.
-func (p *Provider) restoreOnce(ctx context.Context, source, target secrets.Value) error {
+func (p *Provider) restoreOnce(ctx context.Context, source, target secrets.Value, prefetched *pgcopy.Archive) error {
 	excluded, err := p.managedSchemasIn(ctx, source)
 	if err != nil {
 		return err
@@ -121,21 +121,33 @@ func (p *Provider) restoreOnce(ctx context.Context, source, target secrets.Value
 	}); err != nil {
 		return fmt.Errorf("db.supabase: copy the carried platform rows: %w", err)
 	}
-	err = pgcopy.CopyWith(ctx, source, target, pgcopy.CopyOptions{
-		ExcludeSchemas:      excluded,
-		ExcludeArchiveKinds: archiveKindsTheTargetAlreadyHas,
-	})
+	copyOpts := restoreCopyOptions(excluded)
+	copyOpts.Prefetched = prefetched
+	err = pgcopy.CopyWith(ctx, source, target, copyOpts)
 	if err != nil {
 		return fmt.Errorf("db.supabase: copy the application schemas: %w", err)
 	}
 	return nil
 }
 
+// restoreCopyOptions is the copy restoreOnce makes, given the schemas to leave
+// out. A prefetched dump must be made with these same options, so both the
+// prefetch and the restore build them here and cannot drift apart.
+func restoreCopyOptions(excluded []string) pgcopy.CopyOptions {
+	return pgcopy.CopyOptions{
+		ExcludeSchemas:      excluded,
+		ExcludeArchiveKinds: archiveKindsTheTargetAlreadyHas,
+	}
+}
+
 // restore wraps restoreOnce with pgcopy.RetryStage so that a stage killed by
 // a server restart (SQLSTATE 57P01) is repeated from the beginning. The stage
-// is safe to repeat because restoreOnce begins by emptying the target.
-func (p *Provider) restore(ctx context.Context, source, target secrets.Value) error {
-	stage := p.restoreOnce
+// is safe to repeat because restoreOnce begins by emptying the target. A
+// prefetched archive is restored on every repeat; it is not consumed.
+func (p *Provider) restore(ctx context.Context, source, target secrets.Value, prefetched *pgcopy.Archive) error {
+	stage := func(ctx context.Context, source, target secrets.Value) error {
+		return p.restoreOnce(ctx, source, target, prefetched)
+	}
 	if p.restoreStage != nil {
 		stage = p.restoreStage
 	}

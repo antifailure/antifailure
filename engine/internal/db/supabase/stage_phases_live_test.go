@@ -183,11 +183,25 @@ func TestBranchRecordsItsStagesInOrderUnderTheDatabasePhase(t *testing.T) {
 		"database/golden-conn",
 		"database/empty",
 		"database/carried-rows",
-		"database/dump",
 		"database/restore",
 		"database/analyze",
 	}
 	requireStagesInOrder(t, rec.Timings(), want)
+
+	// The dump is not in the order above: Branch starts it while the create is
+	// running, so it is recorded earlier than the stages after it. It must still
+	// be recorded exactly once, because the restore uses that one dump.
+	require.Equal(t, 1, countStage(rec.Timings(), "database/dump"))
+}
+
+func countStage(ts []phasetime.Timing, name string) int {
+	n := 0
+	for _, tm := range ts {
+		if tm.Phase == name {
+			n++
+		}
+	}
+	return n
 }
 
 // TestRefreshGoldenRecordsItsStagesInOrderUnderTheGoldenPhase builds a golden

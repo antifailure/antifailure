@@ -20,6 +20,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the pgx driver
@@ -151,6 +152,11 @@ type CopyOptions struct {
 	// can be loaded into them, and copying the rows as well would be copying
 	// the thing the subset exists to avoid copying.
 	SchemaOnly bool
+	// Prefetched is an archive already dumped from the source with these same
+	// options by DumpArchive. When it is set the copy restores it instead of
+	// dumping again, and it is restored as many times as the caller repeats the
+	// copy. CopyWith never closes it: the owner of the archive does.
+	Prefetched *Archive
 }
 
 // Copy copies a source database into a target.
@@ -373,7 +379,7 @@ func CopyWith(ctx context.Context, source, target secrets.Value, opts CopyOption
 		return err
 	}
 
-	if len(opts.ExcludeArchiveKinds) > 0 {
+	if len(opts.ExcludeArchiveKinds) > 0 || opts.Prefetched != nil {
 		err = copyThroughArchive(ctx, source, target, opts)
 	} else {
 		err = copyThroughPipe(ctx, source, target, opts)
@@ -506,46 +512,111 @@ func restoreJobs() int {
 }
 
 // copyThroughArchive dumps to a file, filters the archive's table of contents,
-// and restores what is left.
+// and restores what is left. A prefetched archive is restored as it is.
 //
 // Slower than the pipe by one write of the dump to local disk, and the only way
 // to leave out an object kind pg_dump has no flag for. The restore runs several
 // jobs to recover some of that gap.
 func copyThroughArchive(ctx context.Context, source, target secrets.Value, opts CopyOptions) error {
+	if opts.Prefetched != nil {
+		return RestoreArchive(ctx, source, target, opts.Prefetched, opts)
+	}
+	a, err := DumpArchive(ctx, source, opts)
+	if err != nil {
+		return err
+	}
+	// The archive holds the source's data, so it is removed whatever happens,
+	// including when the restore fails and the caller is about to report why.
+	defer func() { _ = a.Close() }()
+	return RestoreArchive(ctx, source, target, a, opts)
+}
+
+// Archive is a dump of a source database, held in a private temporary
+// directory until Close removes it.
+type Archive struct {
+	// Path is the dump file, in the custom format pg_restore reads.
+	Path string
+
+	dir         string
+	restorePath string
+
+	mu     sync.Mutex
+	closed bool
+}
+
+// Close removes the archive's directory. It is safe to call more than once and
+// from more than one goroutine: only the first call removes anything.
+func (a *Archive) Close() error {
+	if a == nil {
+		return nil
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.closed {
+		return nil
+	}
+	a.closed = true
+	return os.RemoveAll(a.dir)
+}
+
+func (a *Archive) isClosed() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.closed
+}
+
+// DumpArchive dumps source into a new archive with the same pg_dump flags a
+// copy through the archive uses, under the dump stage of ctx's recorder. The
+// caller owns the result and must Close it. A failed dump leaves nothing behind.
+//
+// It is split from RestoreArchive so that a caller can start the dump early,
+// while the target is still being made ready, and restore it later.
+func DumpArchive(ctx context.Context, source secrets.Value, opts CopyOptions) (*Archive, error) {
 	want := serverMajor(ctx, source)
 	dumpPath, dumpMajor, err := toolFor("pg_dump", want)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if want > 0 && dumpMajor < want {
-		return tooOld("pg_dump", dumpMajor, want)
+		return nil, tooOld("pg_dump", dumpMajor, want)
 	}
 	restorePath, _, err := toolFor("pg_restore", want)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	dir, err := os.MkdirTemp("", "af-pgcopy-")
 	if err != nil {
-		return fmt.Errorf("pgcopy: make a working directory: %w", err)
+		return nil, fmt.Errorf("pgcopy: make a working directory: %w", err)
 	}
-	// The archive holds the source's data, so it is removed whatever happens,
-	// including when the restore fails and the caller is about to report why.
-	defer func() { _ = os.RemoveAll(dir) }()
-	archive := filepath.Join(dir, "source.dump")
+	a := &Archive{Path: filepath.Join(dir, "source.dump"), dir: dir, restorePath: restorePath}
 
 	dump := exec.CommandContext(ctx, dumpPath,
-		append(dumpArgs(opts), "--file="+archive, "--dbname="+source.Reveal())...)
+		append(dumpArgs(opts), "--file="+a.Path, "--dbname="+source.Reveal())...)
 	dump.Env = []string{"PGCONNECT_TIMEOUT=30"}
 	var dumpErr strings.Builder
 	dump.Stderr = &dumpErr
 	if err := phasetime.Stage(ctx, "dump", dump.Run); err != nil {
-		return transcriptError(ctx, source, "pg_dump", dumpErr.String())
+		_ = a.Close()
+		return nil, transcriptError(ctx, source, "pg_dump", dumpErr.String())
 	}
+	return a, nil
+}
 
+// RestoreArchive reads an archive's table of contents, removes the entries
+// opts excludes, and restores what is left into target, as one restore stage.
+// It does not consume the archive: restoring it again is allowed, which is what
+// a retried stage does. source is only used to scrub error transcripts.
+func RestoreArchive(ctx context.Context, source, target secrets.Value, a *Archive, opts CopyOptions) error {
+	if a == nil {
+		return fmt.Errorf("pgcopy: restore: there is no archive to restore")
+	}
+	if a.isClosed() {
+		return fmt.Errorf("pgcopy: restore: the archive was closed before it was restored")
+	}
 	// The table of contents read, the filter and the restore, as one stage.
 	return phasetime.Stage(ctx, "restore", func() error {
-		list := exec.CommandContext(ctx, restorePath, "--list", archive)
+		list := exec.CommandContext(ctx, a.restorePath, "--list", a.Path)
 		var listing, listErr strings.Builder
 		list.Stdout = &listing
 		list.Stderr = &listErr
@@ -553,17 +624,17 @@ func copyThroughArchive(ctx context.Context, source, target secrets.Value, opts 
 			return fmt.Errorf("pgcopy: read the archive's table of contents: %s", Tail(listErr.String()))
 		}
 
-		toc := filepath.Join(dir, "restore.toc")
+		toc := filepath.Join(a.dir, "restore.toc")
 		if err := os.WriteFile(toc, []byte(filterTOC(listing.String(), opts.ExcludeArchiveKinds)), 0o600); err != nil {
 			return fmt.Errorf("pgcopy: write the filtered table of contents: %w", err)
 		}
 
-		restore := exec.CommandContext(ctx, restorePath,
+		restore := exec.CommandContext(ctx, a.restorePath,
 			append(restoreArgs(),
 				"--jobs="+strconv.Itoa(restoreJobs()),
 				"--use-list="+toc,
 				"--dbname="+target.Reveal(),
-				archive)...)
+				a.Path)...)
 		restore.Env = []string{"PGCONNECT_TIMEOUT=30"}
 		var restoreErr strings.Builder
 		restore.Stderr = &restoreErr

@@ -115,7 +115,7 @@ func TestPrepareBranchRetryStage(t *testing.T) {
 
 			done := make(chan error, 1)
 			go func() {
-				done <- p.restore(context.Background(), source, target)
+				done <- p.restore(context.Background(), source, target, nil)
 			}()
 
 			// Advance the fake clock to unblock sleeps in RetryStage.

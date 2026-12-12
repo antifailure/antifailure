@@ -459,6 +459,31 @@ func (c *Client) pollInterval() time.Duration {
 	return time.Second
 }
 
+// firstPollWait is the shortest wait between two polls of a branch that is
+// still coming up. A branch that is a moment from healthy should not cost a
+// full poll interval of idle time on every create, so the waits start here and
+// double.
+const firstPollWait = 100 * time.Millisecond
+
+// pollBackoff is the wait before poll number attempt, counting from zero. It
+// starts at the smaller of firstPollWait and the poll interval, doubles on each
+// poll, and never exceeds the poll interval. With the default one second
+// interval the waits are 100ms, 200ms, 400ms, 800ms and then 1s.
+func (c *Client) pollBackoff(attempt int) time.Duration {
+	ceiling := c.pollInterval()
+	d := firstPollWait
+	if d > ceiling {
+		d = ceiling
+	}
+	for i := 0; i < attempt && d < ceiling; i++ {
+		d *= 2
+	}
+	if d > ceiling {
+		d = ceiling
+	}
+	return d
+}
+
 func (c *Client) pollTimeout() time.Duration {
 	if c.PollTimeout > 0 {
 		return c.PollTimeout
@@ -934,7 +959,7 @@ func (c *Client) DeleteBranch(ctx context.Context, id string) error {
 // one carrying the awaited name is not a golden that has been published.
 func (c *Client) WaitNamed(ctx context.Context, name string) error {
 	deadline := time.Now().Add(c.visibleTimeout())
-	for {
+	for attempt := 0; ; attempt++ {
 		branches, err := c.ownBranches(ctx)
 		if err != nil {
 			return err
@@ -949,7 +974,7 @@ func (c *Client) WaitNamed(ctx context.Context, name string) error {
 				"supabase: branch %s did not appear in the project's branch listing within %s",
 				name, c.visibleTimeout())
 		}
-		if err := c.sleep(ctx, c.pollInterval()); err != nil {
+		if err := c.sleep(ctx, c.pollBackoff(attempt)); err != nil {
 			return err
 		}
 	}
@@ -987,7 +1012,7 @@ func (c *Client) WaitReady(ctx context.Context, id string) (Detail, error) {
 	start := time.Now()
 	deadline := start.Add(c.pollTimeout())
 	var last Detail
-	for {
+	for attempt := 0; ; attempt++ {
 		detail, err := c.GetDetail(ctx, id)
 		if err != nil {
 			// A branch that was created seconds ago is not always readable
@@ -1000,7 +1025,7 @@ func (c *Client) WaitReady(ctx context.Context, id string) (Detail, error) {
 			// provisioning deadline, so that asking about a branch which really
 			// is gone still fails in seconds instead of hanging for minutes.
 			if NotFound(err) && time.Since(start) < c.visibleTimeout() {
-				if err := c.sleep(ctx, c.pollInterval()); err != nil {
+				if err := c.sleep(ctx, c.pollBackoff(attempt)); err != nil {
 					return Detail{}, err
 				}
 				continue
@@ -1019,7 +1044,7 @@ func (c *Client) WaitReady(ctx context.Context, id string) (Detail, error) {
 			return last, fmt.Errorf("supabase: branch %s was still %s after %s",
 				id, last.Status, c.pollTimeout())
 		}
-		if err := c.sleep(ctx, c.pollInterval()); err != nil {
+		if err := c.sleep(ctx, c.pollBackoff(attempt)); err != nil {
 			return last, err
 		}
 	}
