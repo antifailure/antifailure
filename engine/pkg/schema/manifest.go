@@ -663,6 +663,16 @@ type EgressRule struct {
 	// nothing is how somebody comes to believe an environment was tested
 	// against S3.
 	Emulator string `json:"emulator,omitempty" yaml:"emulator,omitempty"`
+	// Record keeps a copy of each response this rule lets through, so that
+	// af net record can turn what the real service answered into a fixture
+	// pack. Off by default, because a copy of a real response is data about a
+	// third party, even sanitized, and nothing should keep one without a rule
+	// asking for it.
+	//
+	// Valid only on allow and sandbox. Those are the two modes that make a real
+	// call, and a recording of anything else would copy a fixture or an invented
+	// answer back into a fixture.
+	Record bool `json:"record,omitempty" yaml:"record,omitempty"`
 }
 
 // LoginStrategy is how a persona signs in.

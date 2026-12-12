@@ -100,6 +100,10 @@ type Decision struct {
 	// declared, and the registration is what the engine checked the digest
 	// and the hosts of.
 	Emulator string
+	// Record says the matched rule asks for a copy of each real response, so
+	// that af net record can build a fixture pack from it. The sidecar acts on
+	// it only for allow and sandbox, the two modes that make a real call.
+	Record bool
 
 	// why records what matched. It is a value rather than a sentence because
 	// building the sentence allocates, and Evaluate runs on every outbound
@@ -1065,6 +1069,7 @@ func (e *Engine) Evaluate(req Request) Decision {
 			Fixtures:    c.rule.Fixtures,
 			WebhookPath: c.rule.WebhookPath,
 			Emulator:    c.rule.Emulator,
+			Record:      c.rule.Record,
 			why:         why,
 			host:        host,
 			note:        c.rule.Note,

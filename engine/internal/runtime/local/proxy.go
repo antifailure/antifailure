@@ -567,11 +567,89 @@ func (r *Runtime) Messages(ctx context.Context, envID string, limit int) ([]Mess
 	if limit <= 0 {
 		limit = 100
 	}
-	lines, err := r.sidecarLines(ctx, envID, limit*4)
+	lines, _, err := r.sidecarLines(ctx, envID, strconv.Itoa(limit*4), messageLogLimit)
 	if err != nil {
 		return nil, err
 	}
 	return parseMessages(lines, limit), nil
+}
+
+// messageLogLimit bounds how much sidecar log one message read takes.
+const messageLogLimit = 32 << 20
+
+// recordingLogLimit bounds how much sidecar log a recording read takes. It is
+// larger than a message read because a recording is a whole response, up to
+// 256 KiB of it after escaping, and 200 of them per host can fill the message
+// limit before the list is complete.
+const recordingLogLimit = 256 << 20
+
+// Recording is one response the sidecar kept for af net record. Its body is
+// already sanitized in the sidecar, before the line was written, so a reader of
+// this value never sees a credential the sidecar removed.
+type Recording struct {
+	Event       string `json:"event"`
+	AtRaw       string `json:"at"`
+	Host        string `json:"host"`
+	Method      string `json:"method"`
+	Path        string `json:"path"`
+	Status      int    `json:"status"`
+	ContentType string `json:"content_type"`
+	Body        string `json:"body"`
+	Truncated   bool   `json:"truncated"`
+	BodyOmitted bool   `json:"body_omitted"`
+}
+
+// Recordings reads the responses the sidecar kept for an environment, one per
+// host, method, path and status. It answers an empty, non-nil list when the
+// sidecar ran and kept none, and nil when there was no sidecar to read.
+func (r *Runtime) Recordings(ctx context.Context, envID string) ([]Recording, error) {
+	lines, overflow, err := r.sidecarLines(ctx, envID, "all", recordingLogLimit)
+	if err != nil {
+		return nil, err
+	}
+	if overflow {
+		// A cut log ends in a half line, which would read as corruption, so the
+		// reason is said here rather than left to the parser.
+		return nil, fmt.Errorf("egress recording log exceeds the %d MiB inspection limit", recordingLogLimit>>20)
+	}
+	return parseRecordings(lines)
+}
+
+// ParseRecordings reads recording lines from a sidecar log, the same way
+// Recordings does, for a caller that already holds the log.
+func ParseRecordings(body []byte) ([]Recording, error) {
+	return parseRecordings(sidecarLinesFrom(body))
+}
+
+// parseRecordings keeps the recording events and ignores every other kind of
+// line. A malformed line is an error rather than a skipped one, for the reason
+// parseDecisions gives: a recording that was silently lost is a fixture that
+// quietly answers less than the service did.
+func parseRecordings(lines []string) ([]Recording, error) {
+	if lines == nil {
+		return nil, nil
+	}
+	out := []Recording{}
+	for _, line := range lines {
+		// The event is read first, so that a decision or a message that shares
+		// a field name with a recording with another type is never decoded as
+		// one.
+		var kind struct {
+			Event string `json:"event"`
+		}
+		if err := json.Unmarshal([]byte(line), &kind); err != nil {
+			return nil, fmt.Errorf("sidecar recording log contains incomplete JSON: %w", err)
+		}
+		if kind.Event != "recording" {
+			continue
+		}
+		var rec Recording
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			return nil, fmt.Errorf("sidecar recording log contains incomplete JSON: %w", err)
+		}
+		out = append(out, rec)
+	}
+	return out, nil
 }
 
 // parseMessages keeps the two answers apart that its readers depend on: nil
@@ -595,31 +673,38 @@ func parseMessages(lines []string, limit int) []Message {
 	return out
 }
 
-// sidecarLines reads the tail of the sidecar's output.
-func (r *Runtime) sidecarLines(ctx context.Context, envID string, tail int) ([]string, error) {
+// sidecarLines reads the tail of the sidecar's output. It reports overflow when
+// the log was longer than maxBytes, so a caller that cannot use a cut log can
+// say so instead of reading the cut as corruption.
+func (r *Runtime) sidecarLines(ctx context.Context, envID, tail string, maxBytes int64) ([]string, bool, error) {
 	id := proxyName(envID)
 	if _, err := r.cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{}); err != nil {
 		if cerrdefs.IsNotFound(err) {
 			// Nothing running is not an error. Somebody asking what arrived
 			// before bringing the environment up should be told that, not
 			// handed a Docker error.
-			return nil, nil
+			return nil, false, nil
 		}
-		return nil, aferrors.Wrap(err, aferrors.AFRUN040, "detail", err.Error())
+		return nil, false, aferrors.Wrap(err, aferrors.AFRUN040, "detail", err.Error())
 	}
 	rc, err := r.cli.ContainerLogs(ctx, id, client.ContainerLogsOptions{
-		ShowStdout: true, ShowStderr: true, Tail: strconv.Itoa(tail),
+		ShowStdout: true, ShowStderr: true, Tail: tail,
 	})
 	if err != nil {
-		return nil, aferrors.Wrap(err, aferrors.AFRUN040, "detail", err.Error())
+		return nil, false, aferrors.Wrap(err, aferrors.AFRUN040, "detail", err.Error())
 	}
 	defer func() { _ = rc.Close() }()
 
-	body, err := io.ReadAll(io.LimitReader(rc, 32<<20))
+	// One byte past the limit is read so that a log which is exactly at the
+	// limit is told apart from one that was longer.
+	body, err := io.ReadAll(io.LimitReader(rc, maxBytes+1))
 	if err != nil && !errors.Is(err, io.EOF) {
-		return nil, aferrors.Wrap(err, aferrors.AFRUN040, "detail", err.Error())
+		return nil, false, aferrors.Wrap(err, aferrors.AFRUN040, "detail", err.Error())
 	}
-	return sidecarLinesFrom(body), nil
+	if int64(len(body)) > maxBytes {
+		return sidecarLinesFrom(body[:maxBytes]), true, nil
+	}
+	return sidecarLinesFrom(body), false, nil
 }
 
 // sidecarLinesFrom picks the JSON lines out of a sidecar log that was read. It

@@ -3,8 +3,10 @@ package mockpack
 import (
 	"bytes"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
+	"io"
 	"mime"
 	"net/url"
 	"regexp"
@@ -25,6 +27,10 @@ type Recording struct {
 	Body        []byte
 	// Truncated is set when the capture stopped before the response ended.
 	Truncated bool
+	// Omitted is set when the response had a body the sidecar did not keep,
+	// because its type or its encoding is one a fixture cannot hold. The
+	// pack says so rather than answering with an empty body and no reason.
+	Omitted bool
 }
 
 // Redactions counts what Sanitize replaced, by kind. It never records a value,
@@ -36,7 +42,8 @@ type Redactions struct {
 	// Personal is the number of personal data fields replaced by name.
 	Personal int
 	// Patterns is the number of secret or personal shapes found in free text,
-	// such as a token, an email address or a signed URL parameter.
+	// such as a token, an email address, a URL credential or a signed URL
+	// parameter.
 	Patterns int
 }
 
@@ -48,19 +55,34 @@ const maxBodyBytes = 256 << 10
 // value, so a reader of the fixture can see that something was removed.
 const secretPlaceholder = "REDACTED"
 
-// secretFragments mark a field name as holding a credential when they appear
-// anywhere in the normalized name, so access_token, clientSecret and
-// x-api-token are all caught.
+// placeholderEmail replaces an email address. The email rule matches it too,
+// so ScanPack must not read it as a leak. The scan compares a value with its
+// own sanitized form, and this value is unchanged by the sanitizer.
+const placeholderEmail = "user@example.test"
+
+// secretEndings mark a normalized field name as a credential when it ends in
+// one of them, so access_token, clientSecret, idempotency_key and api_key are
+// all caught. The list is a deliberate superset: a name that merely ends in
+// key is treated as a credential.
+var secretEndings = []string{
+	"key", "token", "tokens", "secret", "password", "passphrase", "pwd", "otp",
+	"auth", "authorization", "credential", "credentials", "signature", "session",
+	"cookie", "bearer", "jwt", "dsn",
+}
+
+// secretFragments mark a field name as a credential when they appear anywhere
+// in it. They are kept from the earlier rule, so names such as sessionid and
+// clientToken keep matching.
 var secretFragments = []string{
 	"token", "secret", "password", "passwd", "apikey", "authorization", "cookie",
 	"credential", "privatekey", "signature", "bearer", "sessionid", "jwt",
 }
 
-// secretNames mark a field name as a credential only when they are the whole
-// normalized name. "key" and "auth" appear inside too many innocent names to
-// match them as fragments.
-var secretNames = map[string]bool{
-	"key": true, "accesskey": true, "secretkey": true, "clientkey": true, "auth": true,
+// innocentKeyNames end in key but name a key that is not a credential.
+var innocentKeyNames = map[string]bool{
+	"publickey": true, "primarykey": true, "foreignkey": true, "sortkey": true,
+	"partitionkey": true, "cachekey": true, "keyname": true, "keyid": true,
+	"keytype": true,
 }
 
 // personalNames replace a string value by field name, with a value that is
@@ -81,27 +103,51 @@ var personalNames = map[string]string{
 
 // valueRule is one shape found anywhere in a string value, whatever the field
 // it sits in. The replacement is fixed per rule, so the output never depends on
-// the value it removed.
+// the value it removed, and a replacement matches its own rule's output.
 type valueRule struct {
 	re          *regexp.Regexp
 	replacement string
+	// mixed makes a match count only when it holds both a letter and a digit,
+	// so a long plain word is not taken for a credential.
+	mixed bool
 }
 
 var valueRules = []valueRule{
-	{regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----`), secretPlaceholder},
-	{regexp.MustCompile(`eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+`), "REDACTED.JWT"},
-	{regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{8,}`), secretPlaceholder},
-	{regexp.MustCompile(`\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{8,}`), secretPlaceholder},
-	{regexp.MustCompile(`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`), secretPlaceholder},
-	{regexp.MustCompile(`\bgh[pousr]_[A-Za-z0-9]{20,}|\bgithub_pat_[A-Za-z0-9_]{20,}`), secretPlaceholder},
-	{regexp.MustCompile(`\bxox[abprs]-[A-Za-z0-9-]{10,}`), secretPlaceholder},
-	{regexp.MustCompile(`(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{3,}`), "Bearer REDACTED"},
-	{regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}`), "user@example.test"},
+	{regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----`), secretPlaceholder, false},
+	{regexp.MustCompile(`eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+`), "REDACTED.JWT", false},
+	{regexp.MustCompile(`\bsk[-_][A-Za-z0-9_-]{8,}`), secretPlaceholder, false},
+	{regexp.MustCompile(`\b(?:pk|rk)_(?:live|test)_[A-Za-z0-9]{8,}`), secretPlaceholder, false},
+	{regexp.MustCompile(`\bwhsec_[A-Za-z0-9_]{8,}`), secretPlaceholder, false},
+	{regexp.MustCompile(`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`), secretPlaceholder, false},
+	{regexp.MustCompile(`\bgh[pousr]_[A-Za-z0-9]{20,}|\bgithub_pat_[A-Za-z0-9_]{20,}`), secretPlaceholder, false},
+	{regexp.MustCompile(`\bxox[abprs]-[A-Za-z0-9-]{10,}`), secretPlaceholder, false},
+	{regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{20,}`), secretPlaceholder, false},
+	{regexp.MustCompile(`\bya29\.[0-9A-Za-z_-]{10,}`), secretPlaceholder, false},
+	{regexp.MustCompile(`\bglpat-[0-9A-Za-z_-]{10,}`), secretPlaceholder, false},
+	{regexp.MustCompile(`\bnpm_[A-Za-z0-9]{20,}`), secretPlaceholder, false},
+	{regexp.MustCompile(`\bshpat_[0-9A-Za-z]{10,}`), secretPlaceholder, false},
+	{regexp.MustCompile(`\bSG\.[A-Za-z0-9_-]{16,}`), secretPlaceholder, false},
+	{regexp.MustCompile(`\bkey-[A-Za-z0-9]{20,}`), secretPlaceholder, false},
+	{regexp.MustCompile(`(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{3,}`), "Bearer REDACTED", false},
+	{regexp.MustCompile(`(?i)\bbasic\s+[A-Za-z0-9+/]{8,}={0,2}`), "Basic REDACTED", false},
+	{regexp.MustCompile(`\b[0-9a-fA-F]{32,}\b`), secretPlaceholder, false},
+	{regexp.MustCompile(`[A-Za-z0-9+/]{32,}={0,2}`), secretPlaceholder, true},
+	{regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}`), placeholderEmail, false},
 }
 
-// urlPattern finds a URL inside free text. A query string runs to whitespace or
-// the quote that closes it.
-var urlPattern = regexp.MustCompile(`https?://[^\s"'<>]+`)
+// urlPattern finds a URL of any scheme inside free text. It runs to whitespace
+// or the quote that closes it.
+var urlPattern = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s"'<>]+`)
+
+// keyValuePattern finds a name, a separator and the rest of its line in free
+// text, such as token: value, "password": "value", password='value' or
+// api_key=value. The rest of the line is the value, so "Basic abc" after a
+// header name is removed whole, and so is a value with commas in it.
+var keyValuePattern = regexp.MustCompile(`([A-Za-z][A-Za-z0-9_.-]{1,60})(["']?\s*[:=]\s*)(["']?)([^\r\n]*)`)
+
+// placeholderSegment matches the capture placeholders the path sanitizer and
+// templatePath produce. Only these are exempt from the path scan.
+var placeholderSegment = regexp.MustCompile(`^\{(?:tok|id)\d*\}$`)
 
 // Shapes that identify a path segment as a record id rather than a name.
 var (
@@ -110,36 +156,91 @@ var (
 	digitSegment = regexp.MustCompile(`^[0-9]{8,}$`)
 )
 
+const (
+	hexChars    = "0123456789abcdefABCDEF"
+	digitChars  = "0123456789"
+	tokenChars  = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"
+	base64Chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/="
+	letterChars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+)
+
+// sanitizer carries the counts and the key numbering of one sanitizing run.
+type sanitizer struct {
+	report Redactions
+	keySeq int
+}
+
+// leaks reports whether a string still holds a credential or personal shape. It
+// is read-only, and a value that already reads as a placeholder is not a leak,
+// so sanitized output is not flagged when it is checked again. A credential
+// name whose value does not start with the placeholder is a leak, and so is a
+// URL with userinfo or a sensitive parameter, and a value-rule match that is
+// not its own replacement.
+func leaks(s string) bool {
+	probe := &sanitizer{}
+	if urlPattern.ReplaceAllStringFunc(s, probe.urlText) != s {
+		return true
+	}
+	for _, rule := range valueRules {
+		for _, m := range rule.re.FindAllString(s, -1) {
+			if rule.mixed && !hasLetterAndDigit(m) {
+				continue
+			}
+			if m != rule.replacement {
+				return true
+			}
+		}
+	}
+	for _, span := range credentialValues(s) {
+		value := s[span[0]:span[1]]
+		if first := firstToken(value); first != "" && first != secretPlaceholder {
+			return true
+		}
+	}
+	return false
+}
+
+// firstToken returns the part of a value before the first quote, separator or
+// space, which is the part a credential replacement covers.
+func firstToken(value string) string {
+	if i := strings.IndexAny(value, "\"', ;&}]\t"); i >= 0 {
+		return value[:i]
+	}
+	return value
+}
+
 // Sanitize returns the response body with credentials and personal data
-// removed, and counts what it replaced. A JSON body keeps its structure, a text
-// body keeps its text, and a type that is neither returns nothing, because
-// there is no safe way to keep it.
+// removed, and counts what it replaced. JSON keeps its structure, and a string
+// inside JSON that is itself JSON is sanitized as JSON. Plain text, XML, form
+// bodies, server-sent events and newline-delimited JSON are kept line by line or
+// node by node. A type that is none of these returns nothing, and so does a body
+// that cannot be parsed as its type, because there is no safe way to keep it.
 //
 // The field name is checked before the value, so a credential is removed even
 // when the value would not match any pattern. The patterns then run over every
-// remaining string, so a token in a field called note is removed too.
+// remaining string, whatever its field name.
 func Sanitize(contentType string, body []byte) ([]byte, Redactions) {
-	var report Redactions
+	s := &sanitizer{}
+	var out []byte
+	ok := false
 	switch kindOf(contentType, body) {
 	case kindJSON:
-		if !json.Valid(body) {
-			return []byte(redactText(string(body), &report)), report
-		}
-		dec := json.NewDecoder(bytes.NewReader(body))
-		dec.UseNumber()
-		var value any
-		if err := dec.Decode(&value); err != nil {
-			return []byte(redactText(string(body), &report)), report
-		}
-		clean, err := marshalCompact(redactValue(value, &report))
-		if err != nil {
-			return nil, report
-		}
-		return clean, report
+		out, ok = s.jsonDocument(body)
 	case kindText:
-		return []byte(redactText(string(body), &report)), report
+		out, ok = []byte(s.text(string(body))), true
+	case kindXML:
+		out, ok = s.xmlDocument(body)
+	case kindForm:
+		out, ok = s.formBody(body)
+	case kindSSE:
+		out, ok = s.sseBody(body)
+	case kindNDJSON:
+		out, ok = s.ndjsonBody(body)
 	}
-	return nil, report
+	if !ok {
+		return nil, s.report
+	}
+	return out, s.report
 }
 
 // bodyKind says how a response body is kept.
@@ -149,11 +250,15 @@ const (
 	kindUnknown bodyKind = iota
 	kindJSON
 	kindText
+	kindXML
+	kindForm
+	kindSSE
+	kindNDJSON
 )
 
-// kindOf reads a response's content type. Only JSON and text are kept. A
-// text/plain body that is valid JSON is kept as JSON, because a provider that
-// labels its JSON as plain text is still returning JSON.
+// kindOf reads a response's content type. A text/plain body that is valid JSON
+// is kept as JSON, because a provider that labels its JSON as plain text is
+// still returning JSON. Anything not listed here is unknown, and is dropped.
 func kindOf(contentType string, body []byte) bodyKind {
 	mediaType, _, err := mime.ParseMediaType(contentType)
 	if err != nil {
@@ -167,43 +272,112 @@ func kindOf(contentType string, body []byte) bodyKind {
 			return kindJSON
 		}
 		return kindText
-	case strings.HasPrefix(mediaType, "text/"),
-		mediaType == "application/xml",
-		mediaType == "application/x-www-form-urlencoded":
-		return kindText
+	case mediaType == "application/xml" || mediaType == "text/xml" || strings.HasSuffix(mediaType, "+xml"):
+		return kindXML
+	case mediaType == "application/x-www-form-urlencoded":
+		return kindForm
+	case mediaType == "text/event-stream":
+		return kindSSE
+	case mediaType == "application/x-ndjson", mediaType == "application/ndjson",
+		mediaType == "application/jsonl", mediaType == "application/x-jsonlines":
+		return kindNDJSON
 	}
 	return kindUnknown
 }
 
-// redactValue walks a decoded JSON value and sanitizes every string in it.
-func redactValue(v any, report *Redactions) any {
+// jsonDocument sanitizes a JSON document and returns it compact. It reports
+// false when the bytes are not one JSON value.
+func (s *sanitizer) jsonDocument(body []byte) ([]byte, bool) {
+	if !json.Valid(body) {
+		return nil, false
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return nil, false
+	}
+	clean, err := marshalCompact(s.value(v))
+	if err != nil {
+		return nil, false
+	}
+	return clean, true
+}
+
+// value walks a decoded JSON value and sanitizes every string in it.
+func (s *sanitizer) value(v any) any {
 	switch value := v.(type) {
 	case map[string]any:
-		for name, inner := range value {
-			value[name] = redactField(name, inner, report)
-		}
-		return value
+		return s.object(value)
 	case []any:
-		for i, inner := range value {
-			value[i] = redactValue(inner, report)
+		for i := range value {
+			value[i] = s.value(value[i])
 		}
 		return value
 	case string:
-		return redactText(value, report)
+		return s.str(value)
 	}
 	return v
 }
 
-// redactField decides what a single object member becomes. The name is checked
+// str sanitizes a JSON string. A string that holds a JSON object or array is
+// sanitized as that structure, so a credential inside a JSON document carried
+// as a string is removed as a field, not only as text.
+func (s *sanitizer) str(v string) any {
+	trimmed := strings.TrimSpace(v)
+	if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
+		if clean, ok := s.jsonDocument([]byte(trimmed)); ok {
+			return string(clean)
+		}
+	}
+	return s.text(v)
+}
+
+// object sanitizes the members of a JSON object. A member name that holds a
+// credential or personal shape is renamed REDACTED_KEY_n, and a name that
+// collides with another is given a numeric suffix.
+func (s *sanitizer) object(m map[string]any) map[string]any {
+	names := make([]string, 0, len(m))
+	for name := range m {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	out := make(map[string]any, len(m))
+	for _, name := range names {
+		key := s.memberName(name, out)
+		out[key] = s.field(name, m[name])
+	}
+	return out
+}
+
+// memberName returns the name a member keeps in the output, given the names
+// already taken in out.
+func (s *sanitizer) memberName(name string, out map[string]any) string {
+	key := name
+	if leaks(name) {
+		s.keySeq++
+		s.report.Patterns++
+		key = fmt.Sprintf("REDACTED_KEY_%d", s.keySeq)
+	}
+	base := key
+	for n := 2; ; n++ {
+		if _, taken := out[key]; !taken {
+			return key
+		}
+		key = fmt.Sprintf("%s_%d", base, n)
+	}
+}
+
+// field decides what a single object member becomes. The name is checked
 // first, so a credential or a personal field is replaced whatever its value
 // looks like.
-func redactField(name string, v any, report *Redactions) any {
-	key := normalizeName(name)
+func (s *sanitizer) field(name string, v any) any {
 	if v == nil {
 		return nil
 	}
+	key := normalizeName(name)
 	if isSecretName(key) && !isUsageCount(key, v) {
-		report.Secrets++
+		s.report.Secrets++
 		switch v.(type) {
 		case json.Number, bool:
 			return nil
@@ -211,13 +385,84 @@ func redactField(name string, v any, report *Redactions) any {
 			return secretPlaceholder
 		}
 	}
-	if replacement, ok := personalNames[key]; ok {
-		if _, isString := v.(string); isString {
-			report.Personal++
-			return replacement
+	if replacement, ok := personalReplacement(key); ok {
+		if out, done := s.personal(v, replacement); done {
+			return out
 		}
 	}
-	return redactValue(v, report)
+	return s.value(v)
+}
+
+// personal replaces a personal value with its placeholder. A string becomes the
+// placeholder, a number is removed, and each string in an array is replaced.
+// The bool is false when the value is none of these, and then the caller keeps
+// walking it.
+func (s *sanitizer) personal(v any, replacement string) (any, bool) {
+	switch value := v.(type) {
+	case string:
+		s.report.Personal++
+		return replacement, true
+	case json.Number:
+		s.report.Personal++
+		return nil, true
+	case []any:
+		for i := range value {
+			if out, done := s.personal(value[i], replacement); done {
+				value[i] = out
+			} else {
+				value[i] = s.value(value[i])
+			}
+		}
+		return value, true
+	case map[string]any:
+		// Every value under a personal name is personal, however its inner keys
+		// are named, so an address object is replaced leaf by leaf.
+		for name := range value {
+			if out, done := s.personal(value[name], replacement); done {
+				value[name] = out
+			} else {
+				value[name] = s.value(value[name])
+			}
+		}
+		return value, true
+	}
+	return nil, false
+}
+
+// personalSuffixes replace a personal field whose normalized name ends in the
+// suffix, so mobile_phone, home_telephone and client_ip are caught as phone and
+// address fields are. Matching is by suffix and not by fragment, so a name such
+// as zip or ship is not taken for an address.
+var personalSuffixes = []struct{ suffix, replacement string }{
+	{"email", "user@example.test"}, {"emails", "user@example.test"},
+	{"phone", "+15555550100"}, {"phones", "+15555550100"}, {"mobile", "+15555550100"},
+	{"cell", "+15555550100"},
+	{"firstname", "Test"}, {"givenname", "Test"},
+	{"lastname", "User"}, {"familyname", "User"}, {"surname", "User"},
+	{"fullname", "Test User"}, {"displayname", "Test User"},
+	{"address", "1 Example Street"}, {"street", "1 Example Street"},
+	{"ipaddress", "192.0.2.1"}, {"clientip", "192.0.2.1"}, {"remoteip", "192.0.2.1"},
+	{"userip", "192.0.2.1"}, {"sourceip", "192.0.2.1"},
+	{"birthday", secretPlaceholder}, {"birthdate", secretPlaceholder},
+}
+
+// personalReplacement returns the placeholder for a personal field name, and
+// false when the name is not personal.
+func personalReplacement(key string) (string, bool) {
+	if replacement, ok := personalNames[key]; ok {
+		return replacement, true
+	}
+	// The longest matching suffix wins, so ip_address takes the IP placeholder
+	// rather than the street one.
+	best := -1
+	replacement := ""
+	for _, p := range personalSuffixes {
+		if strings.HasSuffix(key, p.suffix) && len(p.suffix) > best {
+			best = len(p.suffix)
+			replacement = p.replacement
+		}
+	}
+	return replacement, best >= 0
 }
 
 // isUsageCount reports whether a value under a secret-looking name is only a
@@ -229,9 +474,17 @@ func isUsageCount(key string, v any) bool {
 	return isNumber && strings.HasSuffix(key, "tokens")
 }
 
+// isSecretName reports whether a normalized name holds a credential. The name
+// must not be on the innocent list, and must either end in a secret ending or
+// contain a secret fragment.
 func isSecretName(key string) bool {
-	if secretNames[key] {
-		return true
+	if innocentKeyNames[key] {
+		return false
+	}
+	for _, ending := range secretEndings {
+		if strings.HasSuffix(key, ending) {
+			return true
+		}
 	}
 	for _, fragment := range secretFragments {
 		if strings.Contains(key, fragment) {
@@ -242,57 +495,117 @@ func isSecretName(key string) bool {
 }
 
 // normalizeName lowercases a field name and drops the separators, so that
-// access_token, access-token and accessToken all read as one name.
+// access_token, access-token, accessToken and access.token all read as one name.
 func normalizeName(name string) string {
 	lower := strings.ToLower(name)
-	return strings.NewReplacer("-", "", "_", "").Replace(lower)
+	return strings.NewReplacer("-", "", "_", "", ".", "", " ", "").Replace(lower)
 }
 
-// redactText removes credentials and personal data from free text. The URL
-// step runs first so that the query parameters of a signed URL are handled as
-// parameters, and the value patterns then catch anything else in the text.
-func redactText(s string, report *Redactions) string {
-	s = redactSignedURLs(s, report)
+// text removes credentials and personal data from free text. URLs run first,
+// so that a URL's userinfo and sensitive parameters are handled as URL parts.
+// The name and value rule runs next, and the shape rules then catch anything
+// else in the text.
+func (s *sanitizer) text(in string) string {
+	out := urlPattern.ReplaceAllStringFunc(in, s.urlText)
+	out = s.keyValues(out)
 	for _, rule := range valueRules {
-		s = rule.re.ReplaceAllStringFunc(s, func(string) string {
-			report.Patterns++
+		out = rule.re.ReplaceAllStringFunc(out, func(match string) string {
+			if rule.mixed && !hasLetterAndDigit(match) {
+				return match
+			}
+			s.report.Patterns++
 			return rule.replacement
 		})
 	}
-	return s
+	return out
 }
 
-// redactSignedURLs replaces the value of every sensitive query parameter in a
-// URL, and keeps the rest of the URL, so the fixture still shows what was asked
-// for without the credential that authorised it.
-func redactSignedURLs(s string, report *Redactions) string {
-	return urlPattern.ReplaceAllStringFunc(s, func(raw string) string {
-		base, query, hasQuery := strings.Cut(raw, "?")
-		if !hasQuery {
-			return raw
-		}
-		query, fragment, hasFragment := strings.Cut(query, "#")
-		params := strings.Split(query, "&")
-		for i, pair := range params {
-			name, _, hasValue := strings.Cut(pair, "=")
-			if !hasValue {
-				continue
-			}
-			if isSensitiveParam(name) {
-				params[i] = name + "=" + secretPlaceholder
-				report.Patterns++
-			}
-		}
-		out := base + "?" + strings.Join(params, "&")
-		if hasFragment {
-			out += "#" + fragment
-		}
-		return out
-	})
+// keyValues replaces the value of every name that is a credential by name, in
+// text, such as "password: value" or "x-api-token=value".
+func (s *sanitizer) keyValues(in string) string {
+	var b strings.Builder
+	last := 0
+	for _, span := range credentialValues(in) {
+		s.report.Patterns++
+		b.WriteString(in[last:span[0]])
+		b.WriteString(secretPlaceholder)
+		last = span[1]
+	}
+	b.WriteString(in[last:])
+	return b.String()
 }
 
-// isSensitiveParam reports whether a query parameter carries a credential. The
-// "sig" fragment covers signature as well as the short signed-URL forms.
+// credentialValues returns the spans of the values that belong to credential
+// names in text, as start and end offsets. A value runs to the end of its line.
+// A plain name is scanned again inside its value, so a credential name that
+// follows it on the same line is still found.
+func credentialValues(in string) [][2]int {
+	var spans [][2]int
+	pos := 0
+	for pos < len(in) {
+		loc := keyValuePattern.FindStringSubmatchIndex(in[pos:])
+		if loc == nil {
+			break
+		}
+		at := func(i int) int {
+			if loc[i] < 0 {
+				return -1
+			}
+			return loc[i] + pos
+		}
+		if isSecretName(normalizeName(in[at(2):at(3)])) {
+			spans = append(spans, [2]int{at(8), at(9)})
+			pos = at(9)
+			continue
+		}
+		pos = at(8)
+	}
+	return spans
+}
+
+// urlText sanitizes one URL of any scheme. It always removes userinfo, such as
+// user:pass@, and replaces the value of each sensitive parameter in the query
+// and in the fragment, including a URL that has no query string.
+func (s *sanitizer) urlText(raw string) string {
+	scheme, rest, _ := strings.Cut(raw, "://")
+	end := strings.IndexAny(rest, "/?#")
+	if end < 0 {
+		end = len(rest)
+	}
+	authority, tail := rest[:end], rest[end:]
+	if at := strings.LastIndex(authority, "@"); at >= 0 {
+		authority = authority[at+1:]
+		s.report.Patterns++
+	}
+	head, fragment, hasFragment := strings.Cut(tail, "#")
+	base, query, hasQuery := strings.Cut(head, "?")
+	out := scheme + "://" + authority + base
+	if hasQuery {
+		out += "?" + s.params(query)
+	}
+	if hasFragment {
+		out += "#" + s.params(fragment)
+	}
+	return out
+}
+
+// params replaces the value of every sensitive name in a query string or a
+// fragment, and keeps the rest, so the fixture still shows what was asked for.
+func (s *sanitizer) params(q string) string {
+	parts := strings.Split(q, "&")
+	for i, pair := range parts {
+		name, _, hasValue := strings.Cut(pair, "=")
+		if hasValue && isSensitiveParam(name) {
+			parts[i] = name + "=" + secretPlaceholder
+			s.report.Patterns++
+		}
+	}
+	return strings.Join(parts, "&")
+}
+
+// isSensitiveParam reports whether a query parameter or fragment name carries a
+// credential. The "sig" fragment covers signature as well as the short
+// signed-URL forms.
 func isSensitiveParam(name string) bool {
 	decoded, err := url.QueryUnescape(name)
 	if err != nil {
@@ -310,26 +623,227 @@ func isSensitiveParam(name string) bool {
 	return false
 }
 
-// marshalCompact writes JSON without the trailing newline an encoder adds, and
-// without escaping the characters a fixture is likelier to contain as text.
-func marshalCompact(v any) ([]byte, error) {
+// xmlDocument sanitizes an XML document by re-emitting its token stream. A
+// credential-named element has its text replaced, and a credential-named
+// attribute has its value replaced. Comments, processing instructions and
+// directives are dropped, because a DTD can hold a secret. Namespace prefixes are
+// dropped too, so the output is well formed without the declarations.
+func (s *sanitizer) xmlDocument(body []byte) ([]byte, bool) {
+	dec := xml.NewDecoder(bytes.NewReader(body))
 	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(v); err != nil {
-		return nil, err
+	enc := xml.NewEncoder(&buf)
+	var secret []bool
+	for {
+		tok, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, false
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			// A child of a credential element is inside the credential, so it
+			// inherits the flag.
+			inside := len(secret) > 0 && secret[len(secret)-1]
+			secret = append(secret, inside || isSecretName(normalizeName(t.Name.Local)))
+			attrs := make([]xml.Attr, 0, len(t.Attr))
+			for _, a := range t.Attr {
+				if a.Name.Space == "xmlns" || (a.Name.Space == "" && a.Name.Local == "xmlns") {
+					continue
+				}
+				attrs = append(attrs, xml.Attr{
+					Name:  xml.Name{Local: a.Name.Local},
+					Value: s.xmlAttr(a.Name.Local, a.Value),
+				})
+			}
+			if err := enc.EncodeToken(xml.StartElement{Name: xml.Name{Local: t.Name.Local}, Attr: attrs}); err != nil {
+				return nil, false
+			}
+		case xml.EndElement:
+			if len(secret) > 0 {
+				secret = secret[:len(secret)-1]
+			}
+			if err := enc.EncodeToken(xml.EndElement{Name: xml.Name{Local: t.Name.Local}}); err != nil {
+				return nil, false
+			}
+		case xml.CharData:
+			text := string(t)
+			switch {
+			case len(secret) > 0 && secret[len(secret)-1]:
+				if strings.TrimSpace(text) != "" {
+					s.report.Secrets++
+					text = secretPlaceholder
+				}
+			default:
+				text = s.text(text)
+			}
+			if err := enc.EncodeToken(xml.CharData(text)); err != nil {
+				return nil, false
+			}
+		}
 	}
-	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
+	if err := enc.Flush(); err != nil {
+		return nil, false
+	}
+	return buf.Bytes(), true
+}
+
+// xmlAttr sanitizes one attribute value by its name, then by its text.
+func (s *sanitizer) xmlAttr(name, value string) string {
+	if isSecretName(normalizeName(name)) {
+		s.report.Secrets++
+		return secretPlaceholder
+	}
+	return s.text(value)
+}
+
+// formBody sanitizes an application/x-www-form-urlencoded body, field by field,
+// and keeps the order of the fields. It reports false when a field cannot be
+// decoded.
+func (s *sanitizer) formBody(body []byte) ([]byte, bool) {
+	var out []string
+	for _, part := range strings.Split(string(body), "&") {
+		if part == "" {
+			continue
+		}
+		rawName, rawValue, _ := strings.Cut(part, "=")
+		name, err := url.QueryUnescape(rawName)
+		if err != nil {
+			return nil, false
+		}
+		value, err := url.QueryUnescape(rawValue)
+		if err != nil {
+			return nil, false
+		}
+		key := name
+		if leaks(name) {
+			s.keySeq++
+			s.report.Patterns++
+			key = fmt.Sprintf("REDACTED_KEY_%d", s.keySeq)
+		}
+		out = append(out, url.QueryEscape(key)+"="+url.QueryEscape(s.formField(name, value)))
+	}
+	return []byte(strings.Join(out, "&")), true
+}
+
+// formField sanitizes one form value by its field name, then by its text. A
+// usage count such as prompt_tokens=12 is kept, as it is in JSON.
+func (s *sanitizer) formField(name, value string) string {
+	key := normalizeName(name)
+	usageCount := strings.HasSuffix(key, "tokens") && allOf(value, digitChars)
+	if isSecretName(key) && !usageCount {
+		s.report.Secrets++
+		return secretPlaceholder
+	}
+	if replacement, ok := personalReplacement(key); ok {
+		s.report.Personal++
+		return replacement
+	}
+	return s.text(value)
+}
+
+// sseBody sanitizes a text/event-stream body. Each event is one block, and the
+// data lines of a block are read together, as the protocol reads them, so a
+// JSON document split over several data lines is still sanitized as JSON.
+func (s *sanitizer) sseBody(body []byte) ([]byte, bool) {
+	blocks := strings.Split(strings.ReplaceAll(string(body), "\r\n", "\n"), "\n\n")
+	for i, block := range blocks {
+		blocks[i] = s.sseBlock(block)
+	}
+	return []byte(strings.Join(blocks, "\n\n")), true
+}
+
+// sseBlock sanitizes one event. Its data lines become one line of sanitized
+// JSON, or the sanitized text of each line when the data is not JSON.
+func (s *sanitizer) sseBlock(block string) string {
+	var out []string
+	var data []string
+	at := -1
+	for _, line := range strings.Split(block, "\n") {
+		payload, isData := strings.CutPrefix(line, "data:")
+		if !isData {
+			out = append(out, s.text(line))
+			continue
+		}
+		if at < 0 {
+			at = len(out)
+			out = append(out, "")
+		}
+		data = append(data, strings.TrimPrefix(payload, " "))
+	}
+	if at < 0 {
+		return strings.Join(out, "\n")
+	}
+	rebuilt := append([]string{}, out[:at]...)
+	for _, line := range s.sseData(data) {
+		rebuilt = append(rebuilt, "data: "+line)
+	}
+	rebuilt = append(rebuilt, out[at+1:]...)
+	return strings.Join(rebuilt, "\n")
+}
+
+// sseData sanitizes the joined data of one event. JSON becomes one compact line.
+// Data that starts like JSON but does not parse is replaced whole, since its
+// shape cannot be checked. [DONE], the end marker of a streamed completion, is
+// kept as it is.
+func (s *sanitizer) sseData(payloads []string) []string {
+	joined := strings.Join(payloads, "\n")
+	trimmed := strings.TrimSpace(joined)
+	switch {
+	case trimmed == "[DONE]":
+		return []string{trimmed}
+	case strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "["):
+		if clean, ok := s.jsonDocument([]byte(trimmed)); ok {
+			return []string{string(clean)}
+		}
+		s.report.Patterns++
+		return []string{secretPlaceholder}
+	}
+	lines := make([]string, 0, len(payloads))
+	for _, p := range payloads {
+		lines = append(lines, s.text(p))
+	}
+	return lines
+}
+
+// ndjsonBody sanitizes a newline-delimited JSON body one line at a time. A
+// line that starts like JSON and does not parse is replaced whole.
+func (s *sanitizer) ndjsonBody(body []byte) ([]byte, bool) {
+	lines := strings.Split(string(body), "\n")
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		switch {
+		case trimmed == "":
+			lines[i] = ""
+		case strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "["):
+			if clean, ok := s.jsonDocument([]byte(trimmed)); ok {
+				lines[i] = string(clean)
+			} else {
+				s.report.Patterns++
+				lines[i] = secretPlaceholder
+			}
+		default:
+			lines[i] = s.text(line)
+		}
+	}
+	return []byte(strings.Join(lines, "\n")), true
 }
 
 // BuildPack turns recordings of one host into a pack that answers the same
 // requests with the same responses. Each route is literal, so a recorded body
 // that happens to contain brace text comes back as it was recorded.
 //
+// Every path is sanitized again here, and every answer goes through Sanitize.
+// The finished pack is then scanned by ScanPack, and a pack that still holds a
+// value to remove is not returned at all.
+//
 // The warnings say in plain words what was kept less of than was recorded: a
 // body that was dropped, a type that was not kept, and a repeated request whose
-// later recordings were left out. An error means the host is not a bare name or
-// that no recording could be turned into a route.
+// later recordings were left out. An error means the host is not a bare name,
+// that no recording could be turned into a route, or that the pack still holds a
+// value that must not be written. The error names field paths only, never a
+// value.
 func BuildPack(host string, recs []Recording) (Pack, []string, error) {
 	host = strings.ToLower(host)
 	if err := checkHost(host); err != nil {
@@ -351,7 +865,7 @@ func BuildPack(host string, recs []Recording) (Pack, []string, error) {
 
 	for _, rec := range recs {
 		method := strings.ToUpper(strings.TrimSpace(rec.Method))
-		path, _, _ := strings.Cut(rec.Path, "?")
+		path := SanitizeHostPath(host, rec.Path)
 		label := strings.TrimSpace(method + " " + path)
 		switch {
 		case method == "":
@@ -411,13 +925,28 @@ func BuildPack(host string, recs []Recording) (Pack, []string, error) {
 			"Recorded from %s and sanitized. Only the method, path and response were kept, never the request headers, request body or query values.",
 			host),
 	}
+	if leaked := ScanPack(pack); len(leaked) > 0 {
+		return Pack{}, warnings, fmt.Errorf(
+			"the pack built from the recordings still holds a value that must not be written, at %s", strings.Join(leaked, ", "))
+	}
 	return pack, warnings, nil
 }
+
+// sanitizeAnswer is the sanitizer fillAnswer uses. It is a variable only so a
+// test can replace it with one that removes nothing, to prove that ScanPack
+// stops a pack before it is returned.
+var sanitizeAnswer = Sanitize
 
 // fillAnswer sets a route's response from a recording and returns warnings for
 // anything that could not be kept. A route with no body is left bodyless and is
 // not literal, because Parse refuses a literal route with nothing to answer.
 func fillAnswer(route *Route, rec Recording, label string) []string {
+	mediaType := safeText(mediaTypeOf(rec.ContentType))
+	if rec.Omitted {
+		return []string{fmt.Sprintf(
+			"%s: the recorded body was left out, because a fixture holds only uncompressed JSON and text; the recorded type was %q",
+			label, mediaType)}
+	}
 	if len(rec.Body) == 0 && !rec.Truncated {
 		return nil
 	}
@@ -427,13 +956,17 @@ func fillAnswer(route *Route, rec Recording, label string) []string {
 	}
 	kind := kindOf(rec.ContentType, rec.Body)
 	if kind == kindUnknown {
-		what := fmt.Sprintf("the recorded type %q", mediaTypeOf(rec.ContentType))
+		what := fmt.Sprintf("the recorded type %q", mediaType)
 		if rec.ContentType == "" {
 			what = "a response with no content type"
 		}
 		return []string{fmt.Sprintf("%s: %s is binary or not one a fixture can hold, so no body was kept", label, what)}
 	}
-	clean, _ := Sanitize(rec.ContentType, rec.Body)
+	clean, _ := sanitizeAnswer(rec.ContentType, rec.Body)
+	if clean == nil {
+		return []string{fmt.Sprintf(
+			"%s: the recorded body could not be read as %s, so no body was kept", label, mediaType)}
+	}
 	if len(clean) == 0 {
 		return nil
 	}
@@ -447,12 +980,18 @@ func fillAnswer(route *Route, rec Recording, label string) []string {
 	}
 	route.Literal = true
 
-	if mediaType := mediaTypeOf(rec.ContentType); mediaType != "application/json" {
-		route.Headers = map[string]string{
-			"Content-Type": strings.NewReplacer("\r", "", "\n", "").Replace(rec.ContentType),
-		}
+	if mediaType != "application/json" {
+		header := strings.NewReplacer("\r", "", "\n", "").Replace(rec.ContentType)
+		route.Headers = map[string]string{"Content-Type": safeText(header)}
 	}
 	return nil
+}
+
+// safeText runs the text rules over a string that is about to be shown or
+// written, such as a media type in a warning.
+func safeText(s string) string {
+	probe := &sanitizer{}
+	return probe.text(s)
 }
 
 // mediaTypeOf returns the lowercased media type without its parameters, or the
@@ -520,4 +1059,267 @@ func plural(n int, one, many string) string {
 		return one
 	}
 	return many
+}
+
+// SanitizePath removes credentials and personal data from a request path that
+// has no host to check it against. It is SanitizeHostPath with an empty host.
+func SanitizePath(path string) string {
+	return SanitizeHostPath("", path)
+}
+
+// SanitizeHostPath removes credentials and personal data from a request path.
+// The query string and the fragment are dropped, because a fixture does not
+// match on them. Each segment is URL-decoded and then checked. A segment that
+// matches a value rule, or that is long and token-like, becomes a capture
+// placeholder {tokN}, so the route still matches any value in that position.
+// A UUID segment is left for templatePath, because it is the shape of a record
+// id, not a credential.
+//
+// Some paths hold a credential as their whole tail. Everything after
+// /services/ (Slack incoming webhooks), /webhook/ (Outlook and Teams) and
+// /api/webhooks/<id>/ (Discord) is treated as secret, and so is every segment
+// on a *.webhook.office.com host.
+func SanitizeHostPath(host, path string) string {
+	p := path
+	if i := strings.IndexAny(p, "?#"); i >= 0 {
+		p = p[:i]
+	}
+	segs := strings.Split(p, "/")
+	from := credentialPathStart(strings.ToLower(host), segs)
+	n := 0
+	for i, seg := range segs {
+		if seg == "" {
+			continue
+		}
+		if from >= 0 && i >= from {
+			n++
+			segs[i] = fmt.Sprintf("{tok%d}", n)
+			continue
+		}
+		if needsTokenPlaceholder(seg) {
+			n++
+			segs[i] = fmt.Sprintf("{tok%d}", n)
+		}
+	}
+	return strings.Join(segs, "/")
+}
+
+// credentialPathStart returns the index of the first segment that is secret by
+// its place in the path or its host, or -1 when none is. The prefixes are
+// matched without regard to case, and a versioned Discord path such as
+// /api/v10/webhooks/ is matched as well as /api/webhooks/.
+func credentialPathStart(host string, segs []string) int {
+	if strings.HasSuffix(host, ".webhook.office.com") {
+		return 1
+	}
+	at := -1
+	consider := func(i int) {
+		if at < 0 || i < at {
+			at = i
+		}
+	}
+	if len(segs) > 2 {
+		switch strings.ToLower(segs[1]) {
+		case "services", "webhook", "webhookb2":
+			consider(2)
+		case "api":
+			for _, idx := range []int{2, 3} {
+				if len(segs) > idx+1 && strings.ToLower(segs[idx]) == "webhooks" {
+					consider(idx + 1)
+				}
+			}
+		}
+	}
+	return at
+}
+
+// needsTokenPlaceholder reports whether a path segment must not be kept as
+// written. It is decoded first, so an encoded credential is seen too.
+func needsTokenPlaceholder(seg string) bool {
+	decoded, err := url.PathUnescape(seg)
+	if err != nil {
+		decoded = seg
+	}
+	if uuidSegment.MatchString(decoded) {
+		return false
+	}
+	return isTokenLike(decoded) || leaks(decoded) || leaks(seg)
+}
+
+// isTokenLike reports whether a segment looks like a token: at least 20 letters,
+// digits, underscores and hyphens with both a letter and a digit, or a hex or
+// base64 run of 24 characters or more.
+func isTokenLike(s string) bool {
+	n := len(s)
+	switch {
+	case n >= 24 && allOf(s, hexChars):
+		return true
+	case n >= 20 && allOf(s, tokenChars) && hasLetterAndDigit(s):
+		return true
+	case n >= 24 && allOf(s, base64Chars) && hasLetterAndDigit(s):
+		return true
+	}
+	return false
+}
+
+// ScanPack returns the field paths of every string in a pack's routes that
+// still holds a credential or personal shape, and every member named like a
+// credential that still holds a value. The paths are JSON-pointer-like, such as
+// /routes/0/body/access_token. The scan never returns a value. A member whose
+// name is itself a credential shape is reported by position, so the name is
+// not repeated either. An empty result means the pack is clean.
+func ScanPack(p Pack) []string {
+	var found []string
+	for i, r := range p.Routes {
+		base := fmt.Sprintf("/routes/%d", i)
+		if pathLeaks(r.Path) {
+			found = append(found, base+"/path")
+		}
+		for j, alias := range r.Aliases {
+			if pathLeaks(alias) {
+				found = append(found, fmt.Sprintf("%s/aliases/%d", base, j))
+			}
+		}
+		headers := make([]string, 0, len(r.Headers))
+		for name := range r.Headers {
+			headers = append(headers, name)
+		}
+		sort.Strings(headers)
+		for _, name := range headers {
+			if leaks(r.Headers[name]) {
+				found = append(found, base+"/headers/"+escapePointer(name))
+			}
+		}
+		if leaks(r.Text) {
+			found = append(found, base+"/text")
+		}
+		if len(r.Body) > 0 {
+			found = append(found, scanBody(r.Body, base+"/body")...)
+		}
+	}
+	return found
+}
+
+// pathLeaks reports whether a route path holds a token-like segment or a
+// segment the text rules would change. A capture placeholder is not a leak.
+func pathLeaks(p string) bool {
+	for _, seg := range strings.Split(p, "/") {
+		if seg == "" || placeholderSegment.MatchString(seg) {
+			continue
+		}
+		decoded, err := url.PathUnescape(seg)
+		if err != nil {
+			decoded = seg
+		}
+		if isTokenLike(decoded) || leaks(decoded) || leaks(seg) {
+			return true
+		}
+	}
+	return false
+}
+
+// scanBody walks a route body and returns the paths of what still holds a value.
+func scanBody(raw json.RawMessage, at string) []string {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return []string{at}
+	}
+	return scanValue(v, at)
+}
+
+// scanValue returns the paths under one decoded JSON value that still hold a
+// credential or personal shape.
+func scanValue(v any, at string) []string {
+	switch value := v.(type) {
+	case map[string]any:
+		names := make([]string, 0, len(value))
+		for name := range value {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		var found []string
+		for idx, name := range names {
+			child := value[name]
+			childPath := at + "/" + escapePointer(name)
+			if leaks(name) {
+				childPath = fmt.Sprintf("%s/<member %d>", at, idx)
+				found = append(found, childPath)
+			}
+			key := normalizeName(name)
+			if isSecretName(key) && child != nil && !isUsageCount(key, child) && !isRedacted(child) {
+				found = append(found, childPath)
+			}
+			found = append(found, scanValue(child, childPath)...)
+		}
+		return found
+	case []any:
+		var found []string
+		for i, child := range value {
+			found = append(found, scanValue(child, fmt.Sprintf("%s/%d", at, i))...)
+		}
+		return found
+	case string:
+		trimmed := strings.TrimSpace(value)
+		if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
+			dec := json.NewDecoder(strings.NewReader(trimmed))
+			dec.UseNumber()
+			var nested any
+			if err := dec.Decode(&nested); err == nil {
+				found := scanValue(nested, at)
+				// Text after the JSON value is not part of the structure, so it is
+				// checked as text.
+				if rest := trimmed[dec.InputOffset():]; leaks(rest) {
+					found = append(found, at)
+				}
+				return found
+			}
+		}
+		if leaks(value) {
+			return []string{at}
+		}
+	}
+	return nil
+}
+
+// isRedacted reports whether a value is the placeholder a credential becomes.
+func isRedacted(v any) bool {
+	s, ok := v.(string)
+	return ok && s == secretPlaceholder
+}
+
+// escapePointer escapes a name for use in a JSON pointer.
+func escapePointer(s string) string {
+	return strings.NewReplacer("~", "~0", "/", "~1").Replace(s)
+}
+
+// hasLetterAndDigit reports whether a string holds both a letter and a digit.
+func hasLetterAndDigit(s string) bool {
+	return strings.ContainsAny(s, letterChars) && strings.ContainsAny(s, digitChars)
+}
+
+// allOf reports whether every character of s is in set, and whether s is not empty.
+func allOf(s, set string) bool {
+	if s == "" {
+		return false
+	}
+	for _, c := range s {
+		if !strings.ContainsRune(set, c) {
+			return false
+		}
+	}
+	return true
+}
+
+// marshalCompact writes JSON without the trailing newline an encoder adds, and
+// without escaping the characters a fixture is likelier to contain as text.
+func marshalCompact(v any) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
 }

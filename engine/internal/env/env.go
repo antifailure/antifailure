@@ -3812,6 +3812,17 @@ func (o *Orchestrator) Messages(ctx context.Context, limit int) ([]local.Message
 	return rt.Messages(ctx, o.envID, limit)
 }
 
+// Recordings returns the responses the egress sidecar kept for rules that ask
+// for it, sanitized in the sidecar before they were written to the log.
+func (o *Orchestrator) Recordings(ctx context.Context) ([]local.Recording, error) {
+	rt, err := o.sidecarRuntime(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer rt.close()
+	return rt.Recordings(ctx, o.envID)
+}
+
 // WaitForMessage blocks until a matching message arrives.
 // It keeps its signature and calls WaitForMessageSince with since=nil, mint=true.
 func (o *Orchestrator) WaitForMessage(
@@ -3916,6 +3927,7 @@ func (o *Orchestrator) unreadableService(service string) error {
 type sidecarObserver interface {
 	Decisions(ctx context.Context, envID string, limit int) ([]local.Decision, error)
 	Messages(ctx context.Context, envID string, limit int) ([]local.Message, error)
+	Recordings(ctx context.Context, envID string) ([]local.Recording, error)
 	WaitForMessage(ctx context.Context, envID string, match func(local.Message) bool,
 		timeout time.Duration) (local.Message, error)
 	Deliver(ctx context.Context, envID, service, path string, body []byte,

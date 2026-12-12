@@ -357,6 +357,7 @@ func (p *proxy) serveInspected(w net.Conn, req *http.Request, host string) bool 
 		return false
 	}
 	defer func() { _ = resp.Body.Close() }()
+	p.recordResponse(d, host, req.Method, req.URL.Path, resp)
 
 	rec.Status = resp.StatusCode
 	// Written with Write rather than by hand, so that chunked encoding,

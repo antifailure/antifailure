@@ -2066,6 +2066,7 @@ Subcommands:
 - [`af net explain`](#af-net-explain) Say what would happen to one request, and which rule decides it.
 - [`af net log`](#af-net-log) Show what the environment tried to reach, and what happened.
 - [`af net policy`](#af-net-policy) Show the effective policy, in the order that decides.
+- [`af net record`](#af-net-record) Build a fixture pack from what a real service answered.
 
 ### `af net explain`
 
@@ -2125,6 +2126,39 @@ af net policy
 ```
 af net policy
 ```
+
+### `af net record`
+
+Build a fixture pack from what a real service answered.
+
+Turns the responses a rule with record: true let through into a fixture pack,
+so the next run answers from the pack instead of the real service.
+
+The responses are kept by the egress sidecar while the environment runs, with
+credentials and personal data removed before anything is written. This command
+reads them, merges them into .antifailure/recordings/<host>.jsonl under the
+repository, and writes the pack to fixtures/<host>.json unless --out says
+otherwise. An existing pack is kept unless --force is given.
+
+Only method, path, status, the media type and the sanitized body are kept. Query
+strings and request headers and bodies are never read.
+
+```
+af net record [flags]
+```
+
+```
+af net record --host api.example.com
+af net record --host api.example.com --dry-run
+```
+
+| Flag | Default | What it does |
+| --- | --- | --- |
+| `--branch` | - | Branch to read, defaulting to the checked out one. |
+| `--dry-run` | `false` | Build and report the pack without writing anything. |
+| `--force` | `false` | Replace an existing pack at the output path. |
+| `--host` | - | The host whose recorded responses become a pack. |
+| `--out` | - | Where to write the pack, relative to the repository root (default fixtures/<host>.json). |
 
 ### `af oracle`
 

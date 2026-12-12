@@ -293,6 +293,7 @@ func (p *proxy) decideH2(
 		return
 	}
 	defer func() { _ = resp.Body.Close() }()
+	p.recordResponse(d, host, r.Method, r.URL.Path, resp)
 
 	rec.Status = resp.StatusCode
 	rec.Bytes = relayH2Response(w, resp)

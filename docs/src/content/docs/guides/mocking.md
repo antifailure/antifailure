@@ -19,13 +19,23 @@ egress:
 
 ## Fixture packs
 
-A pack is a directory of recorded request and response pairs. Packs for common
-APIs ship with the engine and need no `fixtures` path; a pack in the repository
-is for your own third parties and for cases the shipped ones do not cover.
+A pack is one JSON file, named by `fixtures`, that holds a list of routes. Each
+route is a method, a path, a status and an answer. Packs for common APIs ship
+with the engine and need no `fixtures` path; a pack in the repository is for
+your own third parties and for cases the shipped ones do not cover.
 
-Matching is by method, path, and where it matters the body. The most specific
-match wins, so a general fixture for `GET /v1/people/*` and a specific one for
-one identifier can coexist.
+A route matches on method and path, and on any `when` conditions it names. A
+condition can test a request body field, a query parameter (`query.NAME`), a
+request header (`header.NAME`) or a value from either (`param.NAME`), and each
+value is `*` for present, `prefix:X` for a value that starts with X, or an exact
+match. The most specific route wins, so a general route for `GET /v1/people/{id}`
+and one with a `when` on a body field can coexist.
+
+A route answers with `body` (JSON), `text` (verbatim, for server sent events and
+other text that is not one JSON value), or `body_base64` (for binary). `headers`
+adds response headers. `literal` answers exactly as written, with no placeholder
+filled in. `discard` drains an upload and keeps none of it, so the decision log
+records how many bytes arrived and their type.
 
 ## Nothing matched
 
@@ -44,9 +54,57 @@ your application does when the service is unavailable.
 
 ## Recording
 
-Point a rule at a real sandbox in `sandbox` mode, run the flow, and read
-`af net log`: every request and response is there, which is the material a
-fixture is made from.
+A pack can be made from what the real service answered, so a fixture is never
+written by hand from a guess. Set `record: true` on a rule in `allow` or
+`sandbox` mode, run the flow, then run:
+
+```
+af net record --host api.clearbit.com
+```
+
+The command reads what the sidecar kept for that host, writes
+`fixtures/api.clearbit.com.json` and prints the rule to use. Put that rule in
+place of the recording rule, or remove `record: true`, and the next run answers
+from the pack instead of reaching the service. `--out` writes the pack somewhere
+else, `--force` replaces an existing pack, and `--dry-run` builds the pack and
+writes nothing.
+
+Nothing is recorded unless a rule asks for it. `record` is refused on `mock`,
+`capture`, `block`, `emulate` and `synth`, because those modes do not make a
+real call, so there is no real response to keep.
+
+**What is kept.** The method, the path, the status, the media type and the
+response body. The query string is dropped from the path, so a route answers
+every query for that path. One response is kept per method, path and status, and
+the first one wins: recording the same route again does not change a fixture you
+have already reviewed. The sidecar keeps at most 200 responses per host in one
+run.
+
+**What is never kept.** Request headers, request bodies and query values are
+never read, so a credential in them cannot reach a recording. Response headers
+are not kept either, except the media type.
+
+**Which bodies are kept.** Text, JSON, XML and form encoded responses, and a
+response compressed with gzip, which is decoded for the copy only. The copy is
+capped at 256 KiB. A body over the cap, or one in another type such as an image
+or a PDF, is not kept: the route answers with no body, and the command says which
+route and why. A body in a type the sanitizer cannot read as structure is dropped
+the same way, because a stub is safe to commit and a leaked token is not.
+
+**Paths.** A path segment that looks like a credential or a long token, and the
+tail of a Slack, Discord or Teams webhook path, becomes a placeholder, and a UUID
+becomes `{id}`. This over-redacts: a segment such as a long model name can be
+replaced too, and the route then matches any value in that position.
+
+**Secrets and personal data.** The sidecar removes them before anything is
+written. A field named like a credential (token, secret, password, cookie, api
+key and similar) is replaced, and so is a value that has the shape of one, such
+as a Stripe or OpenAI style key, a JSON web token, a private key or a signed URL
+parameter. Email addresses, phone numbers, names and postal addresses are
+replaced with obviously fake values. The replacement is made in the sidecar, so
+a credential never reaches the container log, and the copy kept under
+`.antifailure/recordings` is already clean. The sanitizer works from shapes, so
+read the pack before you commit it.
 
 ## Mock and capture
 

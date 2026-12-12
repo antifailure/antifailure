@@ -233,6 +233,21 @@ func TestEvaluate_TieBreaksOnManifestOrder(t *testing.T) {
 	require.Equal(t, 0, chain[0].Index)
 }
 
+func TestEvaluate_CarriesTheRecordFlagFromTheRuleThatDecides(t *testing.T) {
+	t.Parallel()
+	recorded := rule("api.example.test", schema.ModeAllow, func(r *schema.EgressRule) { r.Record = true })
+	e := engine(t, schema.ModeBlock, recorded, rule("plain.example.test", schema.ModeAllow))
+
+	d := e.Evaluate(Request{Host: "api.example.test", TLS: true})
+	require.True(t, d.Record, "the matched rule asked for a copy of its responses")
+
+	plain := e.Evaluate(Request{Host: "plain.example.test", TLS: true})
+	require.False(t, plain.Record, "a rule that does not ask for recording records nothing")
+
+	fallback := e.Evaluate(Request{Host: "elsewhere.example.test", TLS: true})
+	require.False(t, fallback.Record, "the default never records")
+}
+
 func TestEvaluate_CarriesTheRulesAttachments(t *testing.T) {
 	t.Parallel()
 	r := rule("api.stripe.com", schema.ModeSandbox)

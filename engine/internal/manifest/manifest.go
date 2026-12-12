@@ -528,7 +528,7 @@ var knownKeys = []string{
 	"enabled", "seed_table", "seed_where", "max_rows", "follow_dependents",
 	"virtual_relationships", "default", "allow_ipv6", "rules",
 	"host", "mode", "paths", "methods", "rate_limit", "credential", "fixtures",
-	"webhook_path", "note", "emulator",
+	"webhook_path", "note", "emulator", "record",
 	"email", "phone", "role", "login", "mfa", "attributes", "sign_in_path", "session_storage",
 	"description", "persona", "start_path", "independent", "budget", "expect", "tags",
 	"steps", "usd", "duration", "sql",

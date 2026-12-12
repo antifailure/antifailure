@@ -1213,6 +1213,15 @@ func (v *validator) egress(m *schema.Manifest) {
 			v.add(base+".emulator",
 				fmt.Sprintf("An emulator is only used in emulate mode, and this rule is %s.", r.Mode), "")
 		}
+		// Recording copies a real response, so the rule has to make a real call.
+		// Anything else would keep a fixture or an invented answer as if the
+		// service had said it.
+		if r.Record && r.Mode != schema.ModeAllow && r.Mode != schema.ModeSandbox {
+			v.add(base+".record",
+				fmt.Sprintf("Recording keeps a copy of a real response, so the rule must make a real call, and this rule is %s.", r.Mode),
+				"Use mode allow or sandbox for the rule that records, or remove record: true. "+
+					"The other modes do not reach the real service, so there is no real response to keep.")
+		}
 		if r.RateLimit != "" {
 			if _, _, err := ParseRate(r.RateLimit); err != nil {
 				v.add(base+".rate_limit",

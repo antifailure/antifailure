@@ -379,3 +379,18 @@ func TestRecording_HasNoFieldThatCouldCarryARequest(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildPack_AnOmittedBodyIsBodilessWithAWarningNamingTheType(t *testing.T) {
+	t.Parallel()
+	pack, warnings, err := mockpack.BuildPack("api.example.test", []mockpack.Recording{{
+		Method: "GET", Path: "/v1/files/report", Status: 200,
+		ContentType: "application/pdf", Omitted: true,
+	}})
+	require.NoError(t, err)
+	require.Len(t, pack.Routes, 1)
+	require.Empty(t, pack.Routes[0].Body)
+	require.False(t, pack.Routes[0].Literal, "a bodyless route is not literal, because Parse refuses one")
+	require.Len(t, warnings, 1)
+	require.Contains(t, warnings[0], "application/pdf")
+	require.Contains(t, warnings[0], "left out")
+}

@@ -289,6 +289,7 @@ What the environment may do with one host. A rule is per host because that is th
 | `note` | string | no | Why this rule exists. Rendered in the network policy view, because a rule nobody can explain is a rule nobody dares remove. Max length 512. |
 | `paths` | list of string | no | Restrict the rule to these path prefixes. Anything else on the same host falls through to the next rule. Max items 100. |
 | `rate_limit` | string | no | Token bucket rate, for example 10/s or 600/m. Applies to allow and sandbox. Matches `^[0-9]+/(s\|m\|h)$`. |
+| `record` | boolean | no | Keep a sanitized copy of each response this rule lets through, so af net record can build a fixture pack from it. Valid only on allow and sandbox, because those are the modes that make a real call. Off by default. |
 | `webhook_path` | string | no | Path on the application that this provider posts webhooks to. The sandbox forwarder and the offline pack both deliver here. Max length 512. |
 
 ## Environment variable

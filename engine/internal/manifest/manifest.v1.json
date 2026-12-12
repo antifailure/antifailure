@@ -881,6 +881,10 @@
           "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
           "maxLength": 63,
           "description": "Name of the registered emulator that answers this host, for a rule in emulate mode. Required there and refused on every other mode. A name this build has not registered is refused rather than falling through to block."
+        },
+        "record": {
+          "type": "boolean",
+          "description": "Keep a sanitized copy of each response this rule lets through, so af net record can build a fixture pack from it. Valid only on allow and sandbox, because those are the modes that make a real call. Off by default."
         }
       }
     },

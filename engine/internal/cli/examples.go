@@ -217,6 +217,9 @@ var commandExamples = map[string]string{
 		"af net log\n" +
 		"af net log --blocked --limit 20",
 	"af net policy": "af net policy",
+	"af net record": "" +
+		"af net record --host api.example.com\n" +
+		"af net record --host api.example.com --dry-run",
 	"af oracle": "" +
 		"# Runs this change beside the version it replaces and diffs both.\n" +
 		"af oracle\n" +

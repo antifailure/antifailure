@@ -813,6 +813,7 @@ const defaultTuning = `{
         "datastores[].topics",
         "egress.rules[].credential",
         "egress.rules[].emulator",
+        "egress.rules[].record",
         "egress.rules[].rate_limit",
         "services[].port",
         "services[].build.image",
@@ -966,6 +967,7 @@ const defaultTuning = `{
         "datastores[].topics",
         "datastores[].rebuild",
         "egress.rules[].fixtures",
+        "egress.rules[].record",
         "egress.rules[].credential",
         "egress.rules[].rate_limit",
         "services[].schedule",
@@ -1684,7 +1686,10 @@ func TestSchemaConstraintReport(t *testing.T) {
 // 967 is 931 plus the 37 the plain command block adds, less the one row
 // services.minItems withdrew: the checks list, the check definition and its
 // fields, and the check_failed policy key.
-const wantConstraints = 973
+// 974 is 973 plus the record flag on an egress rule. It is a boolean, so it adds
+// one type constraint. The seed and emulate bases prune it, because their modes
+// refuse record.
+const wantConstraints = 974
 
 // wantExceptions is how many constraints schemabounds.go deliberately does not
 // enforce. Every one is a published row that is wrong rather than a gap, and

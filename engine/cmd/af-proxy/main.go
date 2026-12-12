@@ -499,6 +499,8 @@ type proxy struct {
 	evidenceInstance string
 	activeEvidence   uint64
 	evidenceWork     uint64
+	// records remembers which responses are already kept, for af net record.
+	records recordState
 	// mu serialises writes to the encoder. A JSON encoder is not safe for
 	// concurrent use, and every request writes a line, so without it a busy
 	// environment produces a decision log with interleaved bytes: the one
@@ -847,6 +849,7 @@ func (p *proxy) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { _ = resp.Body.Close() }()
+	p.recordResponse(d, host, r.Method, r.URL.Path, resp)
 
 	for k, vs := range resp.Header {
 		for _, v := range vs {

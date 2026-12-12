@@ -78,6 +78,10 @@ preview from looking like an attack to somebody's rate limiter.
 `fixtures` names a pack for `mock` mode. `emulator` names the emulator for
 `emulate` mode, and is required there and refused everywhere else.
 
+`record: true` keeps a sanitized copy of each real response on an `allow` or
+`sandbox` rule, so `af net record` can build a fixture pack from it. Nothing is
+kept unless a rule asks, and the other modes refuse it.
+
 ## Matching a host
 
 A rule names one host, or a shape that several hosts share.

@@ -83,6 +83,9 @@ type ExplainJSON struct {
 	Fixtures    string `json:"fixtures,omitempty"`
 	WebhookPath string `json:"webhook_path,omitempty"`
 	Emulator    string `json:"emulator,omitempty"`
+	// Record is true when the rule that decided keeps a copy of each real
+	// response for af net record.
+	Record bool `json:"record,omitempty"`
 	// Caution is the sentence the text form prints under the reason when the
 	// rule that decided lets the request out without naming its host. A
 	// script reading allowed: true for *.zapier.com is owed the same warning
@@ -127,6 +130,7 @@ needing an environment to be running.`),
 	cmd.AddCommand(newNetPolicyCommand(env))
 	cmd.AddCommand(newNetExplainCommand(env))
 	cmd.AddCommand(newNetLogCommand(env))
+	cmd.AddCommand(newNetRecordCommand(env))
 	return cmd
 }
 
@@ -355,7 +359,7 @@ matched, so a surprising answer is diagnosable rather than mysterious.`),
 					Request: req.String(), Mode: string(d.Mode), Allowed: d.Allowed(),
 					Rule: d.RuleHost, Reason: d.Reason(), RateLimit: d.RateLimit,
 					Credential: d.Credential, Fixtures: d.Fixtures, WebhookPath: d.WebhookPath,
-					Emulator: d.Emulator, Caution: caution,
+					Emulator: d.Emulator, Record: d.Record, Caution: caution,
 					Matched: make([]ExplainMatchJSON, 0, len(chain)),
 				}
 				for i, m := range chain {
@@ -397,6 +401,10 @@ matched, so a surprising answer is diagnosable rather than mysterious.`),
 				detail = append(detail, [2]string{"Emulator",
 					d.Emulator + " answers inside the environment, at the provider's own hostname, " +
 						"so the application reaches it with no endpoint override."})
+			}
+			if d.Record {
+				detail = append(detail, [2]string{"Recording",
+					"each real response is kept, sanitized, for af net record."})
 			}
 			if d.WebhookPath != "" {
 				detail = append(detail, [2]string{"Webhooks", "delivered to " + d.WebhookPath})
