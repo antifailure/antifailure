@@ -426,6 +426,21 @@ func TestSetup_AQuestionWithNoDefaultStopsAndNamesTheAnswer(t *testing.T) {
 	require.Equal(t, "3000", f.draftAnswers["service.web.port"])
 }
 
+// --down after a run that stopped for an answer must not try to take down an
+// environment that was never made: af down would fail on the missing manifest
+// and print that instead of the question.
+func TestSetup_DownIsNotRunAfterAStopThatNeedsAnAnswer(t *testing.T) {
+	t.Parallel()
+	dir := setupTempDir(t)
+	f := newFakeSetup(t, dir, FormatText)
+	f.draftNeeds = "service.web.port"
+	f.stages = setupStages(nil)
+
+	err := runSetup(context.Background(), f.env, setupOptions{down: true}, f.deps())
+	require.Equal(t, int(aferrors.ExitConfiguration), setupCodeOf(err))
+	require.Zero(t, f.downCalls, "nothing was brought up, so nothing is taken down")
+}
+
 // The sandbox key is never generated; a generated name is; and a name that is
 // not synthesizable is never generated, whatever its shape.
 func TestSetup_SecretsAreGeneratedOnlyWhereAfMayMakeThem(t *testing.T) {

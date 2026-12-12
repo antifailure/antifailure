@@ -206,7 +206,10 @@ func (r *setupRun) stage(name string) stage {
 
 func (r *setupRun) execute(ctx context.Context) error {
 	err := r.runSteps(ctx)
-	if err == nil && r.opts.down {
+	// Not after a stop that needs the person: nothing was brought up, so there is
+	// nothing to remove, and af down would fail on the manifest that is not
+	// there yet and bury the real reason the run stopped.
+	if err == nil && r.opts.down && len(r.needs) == 0 {
 		err = r.tearDown(ctx)
 	}
 	return r.finish(err)
