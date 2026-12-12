@@ -425,7 +425,7 @@ func sanitizeWith(s *sanitizer, contentType string, body []byte) ([]byte, Redact
 	case kindText:
 		out, ok = []byte(s.nested(string(body))), true
 	case kindXML:
-		if !s.noEncoding && xmlRawSplitHit(body) {
+		if !s.noEncoding && xmlRawSplitHit(body, s.encodedHit) {
 			out, ok = nil, false
 			break
 		}
@@ -543,20 +543,15 @@ func xmlSplitLeaks(doc string, enc bool) bool {
 
 // xmlRawSplitHit reports whether the character data of an XML body, read joined
 // and spaced, is hidden by an encoding, such as a percent escape or a format
-// character inside a name split over elements. Such a body is dropped before it
-// is sanitized. Plain splits are not dropped here: the sanitizer joins them and
-// replaces them in place.
-func xmlRawSplitHit(body []byte) bool {
+// character inside a name split over elements. hidden is the encoding check to
+// use. Such a body is dropped before it is sanitized. Plain splits are not dropped
+// here: the sanitizer joins them and replaces them in place.
+func xmlRawSplitHit(body []byte, hidden func(string) bool) bool {
 	joined, spaced, ok := xmlCharData(string(body))
 	if !ok {
 		return false
 	}
-	for _, t := range []string{joined, spaced} {
-		if hiddenByEncoding(t) {
-			return true
-		}
-	}
-	return false
+	return hidden(joined) || hidden(spaced)
 }
 
 // jsonDocument sanitizes a JSON document and returns it compact. It reports
@@ -1231,8 +1226,14 @@ func (s *sanitizer) nested(v string) string {
 			s.report.Patterns++
 			return secretPlaceholder
 		}
+		// An encoded name split over elements is dropped before the walk, the same as
+		// a top-level XML body.
+		if xmlRawSplitHit([]byte(trimmed), s.encodedHit) {
+			s.report.Patterns++
+			return secretPlaceholder
+		}
 		s.depth++
-		clean, ok := s.xmlDocument([]byte(trimmed))
+		clean, ok := s.xmlWalk([]byte(trimmed), true)
 		s.depth--
 		if ok {
 			// A secret split over several elements survives the element walk, so the
@@ -1263,6 +1264,7 @@ func (s *sanitizer) nested(v string) string {
 			inner := s.nested(decoded)
 			s.depth--
 			if inner == decoded {
+				// Redundant when nested(decoded) found nothing hidden; kept so v is checked as written. No known input depends on it.
 				return s.textChecked(v)
 			}
 			clean, err := marshalCompact(inner)
@@ -1527,14 +1529,22 @@ type xmlLevel struct {
 	personal string
 }
 
-// xmlDocument sanitizes an XML document by re-emitting its token stream. A
-// credential-named element has its text replaced, and a credential-named
+// xmlWalk sanitizes an XML document or fragment by re-emitting its token stream.
+// When fragment is false (top-level document), it behaves exactly as xmlDocument did:
+// text outside the root sets outsideText and causes the walk to fail at the end.
+// When fragment is true:
+//   - Character data at stack depth zero (outside any element) is sanitized as a
+//     normal text run (s.nested(text)) and does NOT set outsideText.
+//   - An end tag with no open element (stack empty) makes the walk FAIL immediately
+//     (return nil, false) so the caller replaces the whole input.
+//
+// A credential-named element has its text replaced, and a credential-named
 // attribute has its value replaced. A personal-named element or attribute has
 // its text replaced by the personal placeholder, the same as a personal JSON
 // field. Comments, processing instructions and directives are dropped, because a
 // DTD can hold a secret. Namespace prefixes are dropped too, so the output is
 // well formed without the declarations.
-func (s *sanitizer) xmlDocument(body []byte) ([]byte, bool) {
+func (s *sanitizer) xmlWalk(body []byte, fragment bool) ([]byte, bool) {
 	dec := xml.NewDecoder(bytes.NewReader(body))
 	var buf bytes.Buffer
 	enc := xml.NewEncoder(&buf)
@@ -1563,6 +1573,12 @@ func (s *sanitizer) xmlDocument(body []byte) ([]byte, bool) {
 			level = stack[len(stack)-1]
 		}
 		if len(stack) == 0 && strings.TrimSpace(text) != "" {
+			if fragment {
+				// In fragment mode, text outside any element is sanitized as a
+				// normal text run and does not cause a failure.
+				text = s.nested(text)
+				return enc.EncodeToken(xml.CharData(text)) == nil
+			}
 			// Text outside the root is not kept in place. A body with elements
 			// that has it is dropped at the end, since it cannot be checked here.
 			outsideText = true
@@ -1672,7 +1688,14 @@ func (s *sanitizer) xmlDocument(body []byte) ([]byte, bool) {
 			if !flush() {
 				return nil, false
 			}
-			if len(stack) > 0 {
+			if len(stack) == 0 {
+				// Stray end tag at depth zero: in fragment mode this is a failure,
+				// so the caller replaces the whole input. In document mode the decoder
+				// already errors on mismatched end tags, but we guard anyway.
+				if fragment {
+					return nil, false
+				}
+			} else {
 				stack = stack[:len(stack)-1]
 			}
 			emitted := t.Name.Local
@@ -1698,6 +1721,12 @@ func (s *sanitizer) xmlDocument(body []byte) ([]byte, bool) {
 		return nil, false
 	}
 	return buf.Bytes(), true
+}
+
+// xmlDocument sanitizes an XML document by re-emitting its token stream.
+// It is a thin wrapper around xmlWalk with fragment=false.
+func (s *sanitizer) xmlDocument(body []byte) ([]byte, bool) {
+	return s.xmlWalk(body, false)
 }
 
 // xmlAttr sanitizes one attribute value by its name, then by its text. The
@@ -2483,8 +2512,13 @@ func scanNested(value, at string, depth int) []string {
 		if depth >= maxNestDepth {
 			return []string{at}
 		}
-		// Walk XML with depth tracking.
-		xmlLeaks, err := xmlDocLeaks(trimmed, at, depth+1)
+		// Early exit: a hit here is also flagged by the walk or the split check below.
+		if xmlRawSplitHit([]byte(trimmed), hiddenByEncoding) {
+			return []string{at}
+		}
+		// Walk XML with depth tracking. In scanNested, XML that starts with < is
+		// always treated as fragment mode (text outside root is scanned, stray end tag is a finding).
+		xmlLeaks, err := xmlDocLeaks(trimmed, at, depth+1, true)
 		if err != nil {
 			// XML parse failed. Flag as leak only if it looks like a tag.
 			if looksStructuredAfterFailedParse(trimmed) {
@@ -2616,12 +2650,14 @@ func contentTypeOf(headers map[string]string) string {
 	return ""
 }
 
-// xmlDocLeaks walks an XML document string and returns the field paths of any
-// leaks found, or nil if clean. It mirrors the sanitizer's xmlDocument logic
+// xmlDocLeaks walks an XML document or fragment string and returns the field paths
+// of any leaks found, or nil if clean. It mirrors the sanitizer's xmlWalk logic
 // but uses scanNested for character data and non-secret attribute values.
 // depth tracks nested document recursion.
+// fragment: when true, text outside the root is scanned as normal text (not flagged
+// as "outside"), and a stray end tag at depth zero is a finding.
 // Returns (leaks, parseError). parseError is non-nil if the XML failed to parse.
-func xmlDocLeaks(text, at string, depth int) ([]string, error) {
+func xmlDocLeaks(text, at string, depth int, fragment bool) ([]string, error) {
 	if depth >= maxNestDepth {
 		return []string{at}, nil
 	}
@@ -2629,7 +2665,7 @@ func xmlDocLeaks(text, at string, depth int) ([]string, error) {
 	var stack []xmlLevel
 	var found []string
 	// elements counts the start tags, so a leaking element name is reported by
-	// its position. outside is set by non-whitespace text outside the root.
+	// its position. outside is set by non-whitespace text outside the root (document mode only).
 	elements := 0
 	outside := false
 	// pending is the character data of the current run, which is checked whole
@@ -2647,7 +2683,14 @@ func xmlDocLeaks(text, at string, depth int) ([]string, error) {
 		trimmed := strings.TrimSpace(text)
 		if len(stack) == 0 {
 			if trimmed != "" {
-				outside = true
+				if fragment {
+					// In fragment mode, text outside any element is scanned as normal text.
+					if nested := scanNested(text, at+"/text()", depth); nested != nil {
+						found = append(found, nested...)
+					}
+				} else {
+					outside = true
+				}
 			}
 			return
 		}
@@ -2673,7 +2716,8 @@ func xmlDocLeaks(text, at string, depth int) ([]string, error) {
 		if errors.Is(err, io.EOF) {
 			flush()
 			// The sanitizer keeps no text outside the root of a document with elements.
-			if elements > 0 && outside {
+			// In fragment mode this check is skipped; text outside is handled in flush.
+			if !fragment && elements > 0 && outside {
 				found = append(found, at+"/text()")
 			}
 			return found, nil
@@ -2731,7 +2775,12 @@ func xmlDocLeaks(text, at string, depth int) ([]string, error) {
 			}
 		case xml.EndElement:
 			flush()
-			if len(stack) > 0 {
+			if len(stack) == 0 {
+				// Stray end tag at depth zero: in fragment mode this is a finding.
+				if fragment {
+					found = append(found, at+"/<stray-end>")
+				}
+			} else {
 				stack = stack[:len(stack)-1]
 			}
 		case xml.CharData:
@@ -2762,7 +2811,7 @@ func xmlTextLeaks(headers map[string]string, text string) bool {
 	if text == "" || kindOf(contentType, []byte(text)) != kindXML {
 		return false
 	}
-	leaks, err := xmlDocLeaks(text, "", 0)
+	leaks, err := xmlDocLeaks(text, "", 0, false)
 	if err != nil {
 		// Unparsable XML in a route body is a leak.
 		return true

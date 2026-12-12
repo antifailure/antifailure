@@ -376,11 +376,14 @@ func dirtyRows() []row {
 	n8 := sentinel("N8")
 	rows = append(rows, only("N8", "text-note-then-percent", kindText, "[note] password%3A%20"+n8, n8))
 	n9 := sentinel("N9")
-	rows = append(rows, only("N9", "xml-split-percent-name", kindXML, "<r><a>password%3A</a><b>"+n9+"</b></r>", n9))
+	rows = append(rows, wrapped("N9", "xml-split-percent-name", "<r><a>password%3A</a><b>"+n9+"</b></r>", n9)...)
+	rows = append(rows, only("N9r", "xml-split-percent-name-raw", kindXML, "<r><a>password%3A</a><b>"+n9+"</b></r>", n9))
 	n10 := sentinel("N10")
-	rows = append(rows, only("N10", "xml-split-percent-letter", kindXML, "<r><a>pass%77ord:</a><b>"+n10+"</b></r>", n10))
+	rows = append(rows, wrapped("N10", "xml-split-percent-letter", "<r><a>pass%77ord:</a><b>"+n10+"</b></r>", n10)...)
+	rows = append(rows, only("N10r", "xml-split-percent-letter-raw", kindXML, "<r><a>pass%77ord:</a><b>"+n10+"</b></r>", n10))
 	n11 := sentinel("N11")
-	rows = append(rows, only("N11", "xml-split-zero-width-entity", kindXML, "<r><a>pass&#8203;word:</a><b>"+n11+"</b></r>", n11))
+	rows = append(rows, wrapped("N11", "xml-split-zero-width-entity", "<r><a>pass&#8203;word:</a><b>"+n11+"</b></r>", n11)...)
+	rows = append(rows, only("N11r", "xml-split-zero-width-entity-raw", kindXML, "<r><a>pass&#8203;word:</a><b>"+n11+"</b></r>", n11))
 
 	// P. the unterminated and quoted forms of a credential, which take the text
 	// route of the sanitizer and the scan when the markup does not parse.
@@ -390,6 +393,28 @@ func dirtyRows() []row {
 	rows = append(rows, wrapped("P2", "unterminated-quote", `"password%3A%20`+p2, p2)...)
 	p3 := sentinel("P3")
 	rows = append(rows, wrapped("P3", "quoted-string", `"password%3A%20`+p3+`"`, p3)...)
+
+	// Q. markup that is not one XML document: text after a tag, an unclosed tag, and
+	// a credential split across tags with text outside them.
+	q1 := sentinel("Q1")
+	rows = append(rows, wrapped("Q1", "split-tag-name", "pass<b>word</b>: "+q1, q1)...)
+	q2 := sentinel("Q2")
+	rows = append(rows, wrapped("Q2", "value-inside-tag", "password: <i>"+q2+"</i> ok", q2)...)
+	q3 := sentinel("Q3")
+	rows = append(rows, wrapped("Q3", "unterminated-tag", "<b>unterminated and password: "+q3, q3)...)
+	q4 := sentinel("Q4")
+	rows = append(rows, wrapped("Q4", "text-after-tag-encoded", "x <b>y</b> password%3A%20"+q4, q4)...)
+	q5 := sentinel("Q5")
+	rows = append(rows, wrapped("Q5", "sibling-paragraphs", "<p>password:</p> <p>"+q5+"</p>", q5)...)
+
+	// R. markup that starts with a tag, so the fragment path decides. The split
+	// check on the cleaned output catches a name that the walk leaves whole.
+	r1 := sentinel("R1")
+	rows = append(rows, wrapped("R1", "tag-then-split-name", "<b>pass</b>word: "+r1, r1)...)
+	r2 := sentinel("R2")
+	rows = append(rows, wrapped("R2", "tag-then-value-in-tag", "<i>x</i>password: <b>"+r2+"</b>", r2)...)
+	r3 := sentinel("R3")
+	rows = append(rows, wrapped("R3", "tag-then-encoded-name", "<b>password%3A</b> "+r3, r3)...)
 
 	return rows
 }
@@ -484,7 +509,17 @@ func keepRows() []keepRow {
 		},
 		{
 			name: "K19/text-ordinary-markup", kind: kindText,
-			raw:   "Use <b>bold</b>",
+			raw:   "Use <b>bold</b> text",
+			exact: true,
+		},
+		{
+			name: "K20/text-fragment-paragraphs", kind: kindText,
+			raw:   "<p>Hello</p> and <i>more</i> after",
+			exact: true,
+		},
+		{
+			name: "K21/text-price-markup", kind: kindText,
+			raw:   "Price: <b>10</b> USD",
 			exact: true,
 		},
 		{
