@@ -6,6 +6,11 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Nightly and manual runs hold the slow lane. A push or a pull request runs
+  # the fast lane only.
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
 
 # A second push cancels the first run on a BRANCH, because the answer about the
 # older commit stopped mattering the moment the newer one arrived. On main
@@ -78,13 +83,13 @@ jobs:
   # piece would have failed. Measured: Test 21m, fuzz 2.5m, generators 2.3m,
   # gates 1.5m, Vet+Lint 1.4m, other gates ~2m.
   engine-tests:
-    name: engine tests ${{ matrix.shard }}/6
+    name: engine tests ${{ matrix.shard }}/5
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5]
     steps:
       # Full history, for the same reason the secrets job takes it. `just
       # test-tools` below runs claimcheck's own tests, and two of them resolve
@@ -167,11 +172,11 @@ jobs:
           # One variable for all three, named for the resource, because three
           # variables is three chances to wire two and forget the third.
           AF_REQUIRE_OBJECT_STORE: '1'
-          # Sharding: each shard runs 1/6 of the engine packages. Shard 6 holds
+          # Sharding: each shard runs 1/5 of the engine packages. Shard 5 holds
           # the Docker database package alone because its storage timings must
           # not compete with other suites for one Docker daemon; with one shard
           # per machine that isolation is now free.
-          AF_ENGINE_SHARD: ${{ matrix.shard }}/6
+          AF_ENGINE_SHARD: ${{ matrix.shard }}/5
           AF_SHARD_REPORT: ${{ runner.temp }}/shard-reports
 
       - name: Nothing was left behind
@@ -311,10 +316,13 @@ jobs:
             ~/go/pkg/mod
           key: gocache-engine-test-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('engine/go.sum', 'tools/go.sum', 'go.work.sum') }}-${{ steps.day.outputs.day }}
 
-  engine-generated:
-    name: engine generated files
+  # Four static stages share this job, one checkout and one Go cache between
+  # them. Each step keeps the name it had, so a failure still says which stage
+  # failed.
+  engine-static:
+    name: engine static checks
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       # Full history, for the same reason the secrets job takes it. `just
       # test-tools` below runs claimcheck's own tests, and two of them resolve
@@ -351,10 +359,11 @@ jobs:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: gocache-engine-generated-${{ runner.os }}-${{ hashFiles('engine/go.sum', 'tools/go.sum', 'go.work.sum') }}-${{ steps.day.outputs.day }}
+          key: gocache-engine-static-${{ runner.os }}-${{ hashFiles('engine/go.sum', 'tools/go.sum', 'go.work.sum') }}-${{ steps.day.outputs.day }}
           restore-keys: |
-            gocache-engine-generated-${{ runner.os }}-${{ hashFiles('engine/go.sum', 'tools/go.sum', 'go.work.sum') }}-
-            gocache-engine-generated-${{ runner.os }}-
+            gocache-engine-static-${{ runner.os }}-${{ hashFiles('engine/go.sum', 'tools/go.sum', 'go.work.sum') }}-
+            gocache-engine-static-${{ runner.os }}-
+
       - name: The generators run, most of them with the tests of the packages they live in
         # The error catalog and the sidecar's packaged source are generated and
         # checked in. A drift between the generator and what is committed is
@@ -446,130 +455,6 @@ jobs:
         # commits.
         run: go run ./tools/gendrift -strict .
 
-      # Save Go build cache at the end of the job (only on main, only on cache miss)
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: github.ref == 'refs/heads/main' && steps.gocache.outputs.cache-hit != 'true' && success()
-        with:
-          path: |
-            ~/.cache/go-build
-            ~/go/pkg/mod
-          key: gocache-engine-generated-${{ runner.os }}-${{ hashFiles('engine/go.sum', 'tools/go.sum', 'go.work.sum') }}-${{ steps.day.outputs.day }}
-
-  engine-fuzz:
-    name: engine fuzz
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      # Full history, for the same reason the secrets job takes it. `just
-      # test-tools` below runs claimcheck's own tests, and two of them resolve
-      # the control plane image tag the self-hosting pages pin back to the
-      # commit it was built from. That commit is reachable from main and a
-      # depth-1 checkout cannot see it, so the tests failed here while the
-      # claimcheck binary passed in the job that had the history. They fail
-      # rather than skip on purpose: a check that cannot find its answer and
-      # reports green is the false green this repository has produced twice.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # Full history, for the claimcheck tests described above.
-          fetch-depth: 0
-          # The tags, which a checkout does not fetch by default. tools/tagsync
-          # compares a version pin against the tags that exist, and against an
-          # empty tag list every pin would look unpublished. It refuses to run
-          # on an empty list rather than passing over nothing, so without this
-          # the job fails loudly instead of checking quietly, which is the right
-          # direction and still not the one anybody wants.
-          fetch-tags: true
-
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version-file: engine/go.mod
-          cache: false
-
-      # Go build cache: the key moves once a day so the cache is rewritten at
-      # most once a day per job, branches only read main's cache, and the go
-      # build cache is content addressed so an older cache is always safe to
-      # restore.
-      - id: day
-        shell: bash
-        run: echo "day=$(date -u +%F)" >> $GITHUB_OUTPUT
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: gocache
-        with:
-          path: |
-            ~/.cache/go-build
-            ~/go/pkg/mod
-          key: gocache-engine-fuzz-${{ runner.os }}-${{ hashFiles('engine/go.sum', 'tools/go.sum', 'go.work.sum') }}-${{ steps.day.outputs.day }}
-          restore-keys: |
-            gocache-engine-fuzz-${{ runner.os }}-${{ hashFiles('engine/go.sum', 'tools/go.sum', 'go.work.sum') }}-
-            gocache-engine-fuzz-${{ runner.os }}-
-      - name: The engine's parsers survive arbitrary input
-        # The manifest is a file from the repository under test, and the
-        # detection engine reads that repository's contents, so both parse
-        # bytes somebody else wrote. C.7 says the customer's repository is data
-        # and never code, and a parser that panics on a crafted file is the
-        # cheapest way to break that promise.
-        #
-        # Both targets existed before this step and neither was ever fuzzed.
-        # `go test ./...` runs a fuzz target against its committed seed corpus
-        # and nothing else, which passes while exploring no input at all.
-        run: |
-          cd engine
-          go test ./internal/manifest -run FuzzParse -fuzz FuzzParse -fuzztime 60s
-          go test ./internal/detect -run FuzzAnalyzers -fuzz FuzzAnalyzers -fuzztime 60s
-
-      # Save Go build cache at the end of the job (only on main, only on cache miss)
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: github.ref == 'refs/heads/main' && steps.gocache.outputs.cache-hit != 'true' && success()
-        with:
-          path: |
-            ~/.cache/go-build
-            ~/go/pkg/mod
-          key: gocache-engine-fuzz-${{ runner.os }}-${{ hashFiles('engine/go.sum', 'tools/go.sum', 'go.work.sum') }}-${{ steps.day.outputs.day }}
-
-  engine-checks:
-    name: engine static checks
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      # Full history, for the same reason the secrets job takes it. `just
-      # test-tools` below runs claimcheck's own tests, and two of them resolve
-      # the control plane image tag the self-hosting pages pin back to the
-      # commit it was built from. That commit is reachable from main and a
-      # depth-1 checkout cannot see it, so the tests failed here while the
-      # claimcheck binary passed in the job that had the history. They fail
-      # rather than skip on purpose: a check that cannot find its answer and
-      # reports green is the false green this repository has produced twice.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # Full history, for the claimcheck tests described above.
-          fetch-depth: 0
-          # The tags, which a checkout does not fetch by default. tools/tagsync
-          # compares a version pin against the tags that exist, and against an
-          # empty tag list every pin would look unpublished. It refuses to run
-          # on an empty list rather than passing over nothing, so without this
-          # the job fails loudly instead of checking quietly, which is the right
-          # direction and still not the one anybody wants.
-          fetch-tags: true
-
-      - uses: ./.github/actions/engine-env
-
-      # Go build cache: the key moves once a day so the cache is rewritten at
-      # most once a day per job, branches only read main's cache, and the go
-      # build cache is content addressed so an older cache is always safe to
-      # restore.
-      - id: day
-        shell: bash
-        run: echo "day=$(date -u +%F)" >> $GITHUB_OUTPUT
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: gocache
-        with:
-          path: |
-            ~/.cache/go-build
-            ~/go/pkg/mod
-          key: gocache-engine-checks-${{ runner.os }}-${{ hashFiles('engine/go.sum', 'tools/go.sum', 'go.work.sum') }}-${{ steps.day.outputs.day }}
-          restore-keys: |
-            gocache-engine-checks-${{ runner.os }}-${{ hashFiles('engine/go.sum', 'tools/go.sum', 'go.work.sum') }}-
-            gocache-engine-checks-${{ runner.os }}-
       - name: The release stamps a version that exists
         # The linker accepts -X for a symbol it cannot find and says nothing.
         # v0.1.0 shipped with every version flag pointing at main, where the
@@ -852,62 +737,6 @@ jobs:
         # having never started a second one.
         run: go run ./tools/fieldsweep -root . -ambiguous
 
-      # Save Go build cache at the end of the job (only on main, only on cache miss)
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: github.ref == 'refs/heads/main' && steps.gocache.outputs.cache-hit != 'true' && success()
-        with:
-          path: |
-            ~/.cache/go-build
-            ~/go/pkg/mod
-          key: gocache-engine-checks-${{ runner.os }}-${{ hashFiles('engine/go.sum', 'tools/go.sum', 'go.work.sum') }}-${{ steps.day.outputs.day }}
-
-  engine-lint:
-    name: engine lint and vet
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      # Full history, for the same reason the secrets job takes it. `just
-      # test-tools` below runs claimcheck's own tests, and two of them resolve
-      # the control plane image tag the self-hosting pages pin back to the
-      # commit it was built from. That commit is reachable from main and a
-      # depth-1 checkout cannot see it, so the tests failed here while the
-      # claimcheck binary passed in the job that had the history. They fail
-      # rather than skip on purpose: a check that cannot find its answer and
-      # reports green is the false green this repository has produced twice.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # Full history, for the claimcheck tests described above.
-          fetch-depth: 0
-          # The tags, which a checkout does not fetch by default. tools/tagsync
-          # compares a version pin against the tags that exist, and against an
-          # empty tag list every pin would look unpublished. It refuses to run
-          # on an empty list rather than passing over nothing, so without this
-          # the job fails loudly instead of checking quietly, which is the right
-          # direction and still not the one anybody wants.
-          fetch-tags: true
-
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version-file: engine/go.mod
-          cache: false
-
-      # Go build cache: the key moves once a day so the cache is rewritten at
-      # most once a day per job, branches only read main's cache, and the go
-      # build cache is content addressed so an older cache is always safe to
-      # restore.
-      - id: day
-        shell: bash
-        run: echo "day=$(date -u +%F)" >> $GITHUB_OUTPUT
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: gocache
-        with:
-          path: |
-            ~/.cache/go-build
-            ~/go/pkg/mod
-          key: gocache-engine-lint-${{ runner.os }}-${{ hashFiles('engine/go.sum', 'tools/go.sum', 'go.work.sum') }}-${{ steps.day.outputs.day }}
-          restore-keys: |
-            gocache-engine-lint-${{ runner.os }}-${{ hashFiles('engine/go.sum', 'tools/go.sum', 'go.work.sum') }}-
-            gocache-engine-lint-${{ runner.os }}-
       - name: Vet
         run: cd engine && go vet ./...
 
@@ -951,6 +780,15 @@ jobs:
             echo "These files are not formatted:"; echo "$unformatted"; exit 1
           fi
 
+      - name: The gates themselves
+        # errcheck, ldcheck and the generators decide whether a build is
+        # allowed to ship, and their own tests were never run here. A gate
+        # nobody tests is a gate that passes everything the day it breaks.
+        # -count=1: the cache cannot see files these read outside tools/,
+        # and tools/installsh runs install.sh through sh, so a broken installer
+        # was reported ok from cache. See the justfile recipe.
+        run: cd tools && go test ./... -count=1 -timeout 5m
+
       # Save Go build cache at the end of the job (only on main, only on cache miss)
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: github.ref == 'refs/heads/main' && steps.gocache.outputs.cache-hit != 'true' && success()
@@ -958,12 +796,16 @@ jobs:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: gocache-engine-lint-${{ runner.os }}-${{ hashFiles('engine/go.sum', 'tools/go.sum', 'go.work.sum') }}-${{ steps.day.outputs.day }}
+          key: gocache-engine-static-${{ runner.os }}-${{ hashFiles('engine/go.sum', 'tools/go.sum', 'go.work.sum') }}-${{ steps.day.outputs.day }}
 
-  engine-gates:
-    name: engine gate tests
+  # The slow lane. On a push or a pull request these jobs are skipped, and a
+  # skipped job counts as satisfied for a required check, so nothing here gates a
+  # merge. The nightly run and a manual run are where they gate.
+  engine-fuzz:
+    name: engine fuzz
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     steps:
       # Full history, for the same reason the secrets job takes it. `just
       # test-tools` below runs claimcheck's own tests, and two of them resolve
@@ -985,7 +827,10 @@ jobs:
           # direction and still not the one anybody wants.
           fetch-tags: true
 
-      - uses: ./.github/actions/engine-env
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: engine/go.mod
+          cache: false
 
       # Go build cache: the key moves once a day so the cache is rewritten at
       # most once a day per job, branches only read main's cache, and the go
@@ -1000,18 +845,24 @@ jobs:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: gocache-engine-gates-${{ runner.os }}-${{ hashFiles('engine/go.sum', 'tools/go.sum', 'go.work.sum') }}-${{ steps.day.outputs.day }}
+          key: gocache-engine-fuzz-${{ runner.os }}-${{ hashFiles('engine/go.sum', 'tools/go.sum', 'go.work.sum') }}-${{ steps.day.outputs.day }}
           restore-keys: |
-            gocache-engine-gates-${{ runner.os }}-${{ hashFiles('engine/go.sum', 'tools/go.sum', 'go.work.sum') }}-
-            gocache-engine-gates-${{ runner.os }}-
-      - name: The gates themselves
-        # errcheck, ldcheck and the generators decide whether a build is
-        # allowed to ship, and their own tests were never run here. A gate
-        # nobody tests is a gate that passes everything the day it breaks.
-        # -count=1: the cache cannot see files these read outside tools/,
-        # and tools/installsh runs install.sh through sh, so a broken installer
-        # was reported ok from cache. See the justfile recipe.
-        run: cd tools && go test ./... -count=1 -timeout 5m
+            gocache-engine-fuzz-${{ runner.os }}-${{ hashFiles('engine/go.sum', 'tools/go.sum', 'go.work.sum') }}-
+            gocache-engine-fuzz-${{ runner.os }}-
+      - name: The engine's parsers survive arbitrary input
+        # The manifest is a file from the repository under test, and the
+        # detection engine reads that repository's contents, so both parse
+        # bytes somebody else wrote. C.7 says the customer's repository is data
+        # and never code, and a parser that panics on a crafted file is the
+        # cheapest way to break that promise.
+        #
+        # Both targets existed before this step and neither was ever fuzzed.
+        # `go test ./...` runs a fuzz target against its committed seed corpus
+        # and nothing else, which passes while exploring no input at all.
+        run: |
+          cd engine
+          go test ./internal/manifest -run FuzzParse -fuzz FuzzParse -fuzztime 60s
+          go test ./internal/detect -run FuzzAnalyzers -fuzz FuzzAnalyzers -fuzztime 60s
 
       # Save Go build cache at the end of the job (only on main, only on cache miss)
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -1020,7 +871,7 @@ jobs:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: gocache-engine-gates-${{ runner.os }}-${{ hashFiles('engine/go.sum', 'tools/go.sum', 'go.work.sum') }}-${{ steps.day.outputs.day }}
+          key: gocache-engine-fuzz-${{ runner.os }}-${{ hashFiles('engine/go.sum', 'tools/go.sum', 'go.work.sum') }}-${{ steps.day.outputs.day }}
 
   engine-live:
     name: engine live checks
@@ -1271,11 +1122,7 @@ jobs:
     timeout-minutes: 10
     needs:
       - engine-tests
-      - engine-generated
-      - engine-fuzz
-      - engine-checks
-      - engine-lint
-      - engine-gates
+      - engine-static
       - engine-live
     if: always()
     steps:
@@ -1319,6 +1166,7 @@ jobs:
         env:
           AF_ENGINE_SHARD_VERIFY: ${{ runner.temp }}/shard-reports
           GOTOOLCHAIN: local
+
   runner:
     name: runner
     runs-on: ubuntu-latest
@@ -1369,6 +1217,7 @@ jobs:
     name: agent replay
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
@@ -1782,13 +1631,13 @@ jobs:
           retention-days: 14
 
   control-plane-tests:
-    name: control plane tests ${{ matrix.shard }}/5
+    name: control plane tests ${{ matrix.shard }}/2
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5]
+        shard: [1, 2]
 
     # A real Postgres, because the thing under test is what Postgres enforces.
     # Row-level security cannot be tested against a fake: the whole property is
@@ -1851,14 +1700,14 @@ jobs:
 
       - name: Test
         # The original single control-plane job (9.7 minutes for Test alone)
-        # was split so the 121 api test files run five ways in parallel, each
+        # was split so the 121 api test files run two ways in parallel, each
         # against its own Postgres. The test-shard selector reads
-        # AF_TEST_SHARD=I/5 and runs only the files whose sorted index mod 5
+        # AF_TEST_SHARD=I/2 and runs only the files whose sorted index mod 2
         # equals I-1 in each workspace.
         run: npm test --workspaces --if-present
         working-directory: web
         env:
-          AF_TEST_SHARD: ${{ matrix.shard }}/5
+          AF_TEST_SHARD: ${{ matrix.shard }}/2
           AF_SHARD_REPORT: ${{ runner.temp }}/web-shard-reports
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -2044,7 +1893,7 @@ jobs:
           fi
 
           cd "${RUNNER_TEMP}/web-shard-reports"
-          # Check each report has correct header and all shards 1..5 appear once
+          # Check each report has correct header and all shards 1..2 appear once
           total=0
           for f in web-shard-*.txt; do
             [ -f "$f" ] || continue
@@ -2098,7 +1947,7 @@ jobs:
             echo "test file coverage mismatch" >&2
             exit 1
           fi
-          echo "All $(wc -l < "$expected") test files accounted for across 5 shards"
+          echo "All $(wc -l < "$expected") test files accounted for across 2 shards"
 
   edition-boundary-tests:
     name: edition boundary tests ${{ matrix.shard }}/3
@@ -2112,6 +1961,7 @@ jobs:
     # and the aggregate job proves the slices cover every package.
     # The second look with ee present still happens inside each slice when a
     # package fails without it.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -2203,6 +2053,7 @@ jobs:
     name: edition boundary binary
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -2298,7 +2149,7 @@ jobs:
     needs:
       - edition-boundary-tests
       - edition-boundary-binary
-    if: always()
+    if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     steps:
       # Shallow checkout is enough for the aggregate job; it only downloads
       # artifacts and checks their results.
@@ -2380,6 +2231,7 @@ jobs:
       # having run none of them.
       AF_REQUIRE_DATABASE: '1'
 
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -2523,6 +2375,7 @@ jobs:
       # having run none of them.
       AF_REQUIRE_DATABASE: '1'
 
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -2636,6 +2489,7 @@ jobs:
       # having run none of them.
       AF_REQUIRE_DATABASE: '1'
 
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -2686,7 +2540,7 @@ jobs:
       - enterprise-go
       - enterprise-web
       - enterprise-fuzz
-    if: always()
+    if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     steps:
       # A skipped or cancelled needed job reports success to a required check
       # unless `if: always()` and an explicit result check are used.
@@ -2704,6 +2558,7 @@ jobs:
     name: the release rebuilds to the same bytes
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     steps:
       # Full history, because the build stamps the commit date and a shallow
       # checkout of a merge commit does not have the one the release would use.
@@ -2751,6 +2606,7 @@ jobs:
     name: the documents and the site tell the truth
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     steps:
       # Full history. claimcheck resolves the control plane image tag the
       # self-hosting pages pin back to the commit it was built from, and then
@@ -3740,3 +3596,31 @@ jobs:
             "af change --write report.md" \
             "af ci --report report.md --report-json report.json"
           exit "$status"
+
+  # This one check name is what the publish gate waits on. Every fast-lane job
+  # that runs on each push is listed here or reached through a job listed here.
+  # mergefields runs only on a pull request, so it is not in this list. A failed,
+  # skipped or cancelled job in the list fails this check.
+  blocking-lane:
+    name: blocking lane
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs:
+      - engine
+      - control-plane
+      - runner
+      - www
+      - credentials
+      - authorship
+      - action
+    if: always()
+    steps:
+      - name: Every blocking job passed
+        run: |
+          echo "$NEEDS" | jq -e 'to_entries | all(.value.result == "success")' || {
+            echo "One or more blocking jobs failed or were skipped:"
+            echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+            exit 1
+          }
+        env:
+          NEEDS: ${{ toJSON(needs) }}
