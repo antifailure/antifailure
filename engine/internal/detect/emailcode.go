@@ -53,11 +53,19 @@ func (a *EmailCodeAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, erro
 	}
 	var out []Finding
 	if code != "" {
+		extra := map[string]string{}
+		if route := SignInRoute(r, code); route != "" {
+			extra["route"] = route
+		}
+		if storage := detectSessionStorageFromDeps(r); storage != "" {
+			extra["storage"] = storage
+		}
 		out = append(out, Finding{
 			Kind: KindEmailCodeSignIn, Subject: "supabase-otp", Value: "email_code",
 			Confidence: High, Evidence: code,
 			Detail:   fmt.Sprintf("%s asks Supabase Auth to mail a sign in code or link.", code),
 			Analyzer: a.Name(),
+			Extra:    extra,
 		})
 	}
 	if password != "" {
@@ -84,4 +92,32 @@ func mentionsAny(body string, names []string) bool {
 // either, and a code sent by sms is a different persona login.
 func usesEmail(body string) bool {
 	return strings.Contains(strings.ToLower(body), "email")
+}
+
+// detectSessionStorageFromDeps checks the repository's package.json files
+// (root and one level of subdirectories) for Supabase auth library dependencies
+// and returns the session storage mode: "cookie" for @supabase/ssr or auth helpers,
+// "local_storage" for @supabase/supabase-js only, or "" if none found.
+func detectSessionStorageFromDeps(r *Repo) string {
+	deps := collectDependencies(r)
+	// Check for cookie-based libraries first (they take precedence)
+	cookieLibs := map[string]bool{
+		"@supabase/ssr":                    true,
+		"@supabase/auth-helpers-nextjs":    true,
+		"@supabase/auth-helpers-sveltekit": true,
+		"@supabase/auth-helpers-remix":     true,
+	}
+	hasSupabaseJS := false
+	for name := range deps {
+		if cookieLibs[name] {
+			return "cookie"
+		}
+		if name == "@supabase/supabase-js" {
+			hasSupabaseJS = true
+		}
+	}
+	if hasSupabaseJS {
+		return "local_storage"
+	}
+	return ""
 }

@@ -466,9 +466,18 @@ func assumedByConstruction(draft *schema.Manifest) map[string]string {
 		// nobody can sign in as. A reader who does have a sign in page needs
 		// to know that line is there and that it is a guess.
 		how := "they sign in with a password"
-		if signsInByEmailedCode(draft.Personas) {
+		if allPersonasAreSession(draft.Personas) {
+			how = "they are signed in by the environment itself (login: session): the engine verifies a code it makes against the branch's own auth and the runner installs the session, because a Supabase branch's mailer cannot send the code the page asks for (to drive the page's own code step instead, set login: email_code and give the branch a working mailer)"
+		} else if signsInByEmailedCode(draft.Personas) {
 			how = "they sign in with an emailed code, read from the environment's inbox, because this " +
 				"repository's sign in asks for one (if it also has a password form, change login to password)"
+			// Append caveat if any persona lacks sign_in_path
+			for _, p := range draft.Personas {
+				if p.Login == schema.LoginEmailCode && p.SignInPath == "" {
+					how += " (sign_in_path could not be determined from the source: set it if the form is not at the workflow's start path)"
+					break
+				}
+			}
 		}
 		if noPersonaSignsIn(draft.Personas) {
 			how = "they never sign in (login: none), because nothing here declares a users table " +
@@ -485,11 +494,21 @@ func assumedByConstruction(draft *schema.Manifest) map[string]string {
 	return out
 }
 
+// allPersonasAreSession reports whether every drafted persona uses login: session.
+func allPersonasAreSession(list []schema.Persona) bool {
+	for _, p := range list {
+		if p.Login != schema.LoginSession {
+			return false
+		}
+	}
+	return len(list) > 0
+}
+
 // signsInByEmailedCode reports whether every drafted persona signs in by a
-// mailed code or link.
+// mailed code or link, or by a session installed by the environment.
 func signsInByEmailedCode(list []schema.Persona) bool {
 	for _, p := range list {
-		if p.Login != schema.LoginEmailCode && p.Login != schema.LoginMagicLink {
+		if p.Login != schema.LoginEmailCode && p.Login != schema.LoginMagicLink && p.Login != schema.LoginSession {
 			return false
 		}
 	}
@@ -547,8 +566,12 @@ func resolveQuestions(env *Env, res *detect.Result, opts initOptions, assumed ma
 		// it had already done. AF-DET-004 names the question and the flag that
 		// answers it instead.
 		if answer == "" && q.Default == "" {
+			prompt := q.Prompt
+			if len(q.Options) > 0 {
+				prompt = q.Prompt + " (one of: " + strings.Join(q.Options, ", ") + ")"
+			}
 			return aferrors.Coded(aferrors.AFDET004,
-				"question", q.Prompt,
+				"question", prompt,
 				"id", q.ID)
 		}
 		if q.Migration != "" {
@@ -964,6 +987,27 @@ func renderManifestWithNotes(m *schema.Manifest, notes []string) ([]byte, error)
 		"yours does. Read each one as a sentence and rewrite it to match a real task,",
 		"or delete it. af test refuses a manifest with none rather than reporting a run",
 		"that examined nothing.",
+	}
+	if allPersonasAreSession(m.Personas) {
+		personaNote = []string{
+			"Starting points, not detected. Nothing in a repository says who its users are,",
+			"so these two are written for every project: an admin and an ordinary member.",
+			"Change the addresses and roles to ones your application would accept.",
+			"They use 'login: session' because this is a Supabase project where the",
+			"branch's mailer cannot send the code the sign in page asks for. The engine",
+			"mints a code, verifies it against the branch's own auth, and the runner",
+			"installs the session. To use the page's own code flow instead, change to",
+			"'login: email_code' and give the branch a working mailer.",
+		}
+	} else if signsInByEmailedCode(m.Personas) {
+		personaNote = []string{
+			"Starting points, not detected. Nothing in a repository says who its users are,",
+			"so these two are written for every project: an admin and an ordinary member.",
+			"Change the addresses and roles to ones your application would accept.",
+			"They use 'login: email_code' because this repository's sign in asks for a",
+			"code mailed by Supabase Auth. The code is read from the environment's inbox.",
+			"If the application also has a password form, change to 'login: password'.",
+		}
 	}
 	if noPersonaSignsIn(m.Personas) {
 		// Why they are written this way, in the file, for the reader who never

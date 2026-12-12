@@ -1109,8 +1109,66 @@ func defaultPersonas(findings []Finding) []schema.Persona {
 	// a password). The code path is the one the application's own sign in page
 	// leads with when it has both, and it needs no password this tool would have
 	// to guess; the draft says so, and says how to switch.
-	if len(OfKind(findings, KindEmailCodeSignIn)) > 0 {
-		login = schema.LoginEmailCode
+	emailCodeFindings := OfKind(findings, KindEmailCodeSignIn)
+	if len(emailCodeFindings) > 0 {
+		// Check for Supabase project (has supabase/config.toml)
+		hasSupabaseProject := false
+		for _, f := range OfKind(findings, KindDatabase) {
+			if f.Value == "supabase" {
+				hasSupabaseProject = true
+				break
+			}
+		}
+		if hasSupabaseProject {
+			// Use login: session with session_storage from the finding's Extra
+			storage := ""
+			for _, f := range emailCodeFindings {
+				if f.Extra != nil {
+					if s := f.Extra["storage"]; s != "" {
+						storage = s
+						break
+					}
+				}
+			}
+			var personas []schema.Persona
+			for _, name := range []string{"owner", "member"} {
+				p := schema.Persona{
+					Name:  name,
+					Email: name + "@example.test",
+					Role:  map[string]string{"owner": "admin", "member": "member"}[name],
+					Login: schema.LoginSession,
+				}
+				if storage != "" {
+					p.SessionStorage = storage
+				}
+				personas = append(personas, p)
+			}
+			return personas
+		}
+		// No Supabase project: use login: email_code with sign_in_path from finding's Extra
+		signInPath := ""
+		for _, f := range emailCodeFindings {
+			if f.Extra != nil {
+				if p := f.Extra["route"]; p != "" {
+					signInPath = p
+					break
+				}
+			}
+		}
+		var personas []schema.Persona
+		for _, name := range []string{"owner", "member"} {
+			p := schema.Persona{
+				Name:  name,
+				Email: name + "@example.test",
+				Role:  map[string]string{"owner": "admin", "member": "member"}[name],
+				Login: schema.LoginEmailCode,
+			}
+			if signInPath != "" {
+				p.SignInPath = signInPath
+			}
+			personas = append(personas, p)
+		}
+		return personas
 	}
 	return []schema.Persona{
 		{Name: "owner", Email: "owner@example.test", Role: "admin", Login: login},
