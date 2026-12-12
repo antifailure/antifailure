@@ -264,6 +264,12 @@ func (f *fakeService) Exec(_ context.Context, service string, argv []string, cwd
 	return f.result, f.err
 }
 
+// ImageDigest is the digest the fake reports for any service. A test that does
+// not set one gets the empty digest, which the cache treats as unknown.
+func (f *fakeService) ImageDigest(_ context.Context, _ string) (string, error) {
+	return "", nil
+}
+
 func TestRun_ServiceCheckGoesThroughTheExecerWithArgvAsWritten(t *testing.T) {
 	fake := &fakeService{result: ExecResult{ExitCode: 0, Output: "ok", ImageDigest: "sha256:abc"}}
 	r := runner(t)

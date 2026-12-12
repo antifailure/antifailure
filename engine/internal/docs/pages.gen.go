@@ -653,6 +653,7 @@ describes itself, in the files you use to run it.
 | Migration directories | The migrate command |
 | ` + "`" + `vercel.json` + "`" + ` and ` + "`" + `vercel.ts` + "`" + ` crons and schedules | Scheduled routes, fired with [` + "`" + `af cron run` + "`" + `](/docs/guides/webhooks#scheduled-routes) |
 | ` + "`" + `*.tf` + "`" + ` files | The Terraform root modules, which become [` + "`" + `infrastructure.stacks` + "`" + `](/docs/reference/manifest#infrastructure) |
+| Test scripts, ` + "`" + `go.mod` + "`" + ` with tests, pytest configuration, ` + "`" + `Cargo.toml` + "`" + ` | [Checks](/docs/guides/cli-or-library), drafted only when the repository has no web service |
 
 The dependency list is the one that surprises people. A ` + "`" + `stripe` + "`" + ` dependency
 produces an egress rule for ` + "`" + `api.stripe.com` + "`" + ` in sandbox mode, a ` + "`" + `resend` + "`" + `
@@ -9935,6 +9936,241 @@ addressing the account is in the hostname, and Azurite then refuses a path that
 also names the account, with a bare ` + "`" + `400` + "`" + ` and an empty body. The path is
 ` + "`" + `/<container>` + "`" + ` and not ` + "`" + `/devstoreaccount1/<container>` + "`" + `.
 `,
+	"guides/background-workers.md": `---
+title: Testing a background worker
+description: A web request that hands work to a worker, and an invariant that waits for the worker to finish it.
+sidebar:
+  order: 32
+---
+
+A web request often does not finish the work it starts. It writes a job to a
+table and returns, and a worker picks the job up a moment later. A workflow that
+checks the page right after the request sees a page that is correct. The data
+is not finished yet, and that is the part that can be wrong.
+
+This guide builds a small system of that shape and tests it end to end. The
+worker is a process the environment runs, so the test exercises the real
+claim-and-finish loop, not a copy of it.
+
+## The manifest
+
+The API serves a form at ` + "`" + `/jobs/new` + "`" + ` and accepts the submission at ` + "`" + `POST /jobs` + "`" + `,
+which inserts a row with status ` + "`" + `queued` + "`" + `. The worker claims queued rows, does
+the work and writes the result. The ` + "`" + `database` + "`" + ` block gives both services a
+` + "`" + `DATABASE_URL` + "`" + ` for the branch.
+
+` + "`" + "`" + "`" + `yaml
+version: 1
+name: jobs-demo
+
+services:
+  - name: api
+    kind: web
+    path: api
+    port: 8000
+    health_path: /health
+    command: python app.py
+    migrate: "python migrate.py"
+
+  - name: worker
+    kind: worker
+    path: worker
+    command: python worker.py
+    depends_on: [api]
+
+database:
+  provider: docker
+  version: 17
+
+personas:
+  - name: visitor
+    email: visitor@example.test
+    role: customer
+    login: none
+
+workflows:
+  - name: submit-job
+    description: >
+      As the visitor, open the job form, type a value and submit it. The page
+      should confirm that the job was queued.
+    persona: visitor
+    start_path: /jobs/new
+    expect:
+      - "Job queued"
+
+invariants:
+  - name: every-job-finishes
+    description: Every queued job has a result within a minute.
+    sql: SELECT id, status FROM jobs WHERE status <> 'done'
+    wait: 1s
+    timeout: 60s
+
+  - name: finished-jobs-are-right
+    description: A finished job holds the upper case of its payload.
+    sql: SELECT id, payload, result FROM jobs WHERE status = 'done' AND result IS DISTINCT FROM upper(payload)
+` + "`" + "`" + "`" + `
+
+` + "`" + `migrate` + "`" + ` runs once for the ` + "`" + `api` + "`" + ` service, against the branch. The worker
+declares ` + "`" + `depends_on: [api]` + "`" + `, so it starts after ` + "`" + `api` + "`" + ` and not beside it.
+
+## The table and the worker
+
+The migration creates the table. ` + "`" + `payload` + "`" + ` holds what the visitor typed, and
+` + "`" + `result` + "`" + ` is filled in by the worker:
+
+` + "`" + "`" + "`" + `python
+# migrate.py
+import os
+
+import psycopg
+
+with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS jobs (
+            id      bigserial PRIMARY KEY,
+            payload text NOT NULL,
+            status  text NOT NULL DEFAULT 'queued',
+            result  text
+        )
+    """)
+` + "`" + "`" + "`" + `
+
+The worker claims one job in a transaction, marks it ` + "`" + `running` + "`" + ` and commits. It
+does the work outside that transaction, then writes the result:
+
+` + "`" + "`" + "`" + `python
+# worker.py
+import os
+import time
+
+import psycopg
+
+
+def claim(conn):
+    """Take one queued job, or return None when there is none.
+
+    FOR UPDATE SKIP LOCKED is what lets several workers drain the same table:
+    a row another worker has locked is passed over, not waited for. The status
+    change is committed with the lock, so no other worker can claim it again.
+    """
+    with conn.transaction():
+        row = conn.execute(
+            "SELECT id, payload FROM jobs WHERE status = 'queued' "
+            "ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED"
+        ).fetchone()
+        if row is None:
+            return None
+        conn.execute("UPDATE jobs SET status = 'running' WHERE id = %s", (row[0],))
+        return row
+
+
+def main():
+    with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
+        while True:
+            job = claim(conn)
+            if job is None:
+                time.sleep(0.5)
+                continue
+            job_id, payload = job
+            result = payload.upper()
+            with conn.transaction():
+                conn.execute(
+                    "UPDATE jobs SET status = 'done', result = %s WHERE id = %s",
+                    (result, job_id),
+                )
+
+
+if __name__ == "__main__":
+    main()
+` + "`" + "`" + "`" + `
+
+A worker that dies while it has a job leaves that row ` + "`" + `running` + "`" + `. That is the
+right outcome for this test, because the invariant below reports it.
+
+## Why one check at the end is wrong here
+
+Without ` + "`" + `timeout` + "`" + `, an invariant is asked once, after the workflows. The
+` + "`" + `submit-job` + "`" + ` workflow returns as soon as the page says the job was queued. At
+that moment the worker may not have claimed the job yet. A single check would
+find ` + "`" + `queued` + "`" + ` and report a violation on a system that is working.
+
+` + "`" + `timeout` + "`" + ` makes the invariant eventual. The statement is asked every ` + "`" + `wait` + "`" + `
+until it returns no rows or ` + "`" + `timeout` + "`" + ` passes. The
+[invariants guide](/docs/guides/invariants#waiting-for-a-background-worker)
+describes the rules, including which errors are retried.
+
+## What the report says when the worker is dead
+
+Stop the worker and run the test. The ` + "`" + `every-job-finishes` + "`" + ` invariant keeps
+returning the stuck row. After a minute it gives up:
+
+` + "`" + "`" + "`" + `
+  invariants
+  fail  every-job-finishes           does not hold after 60s (61 checks)
+      Every queued job has a result within a minute.
+      id  status
+      17  queued
+` + "`" + "`" + "`" + `
+
+The row is the evidence. Its status says how far the job got, and its id finds
+it in the table. The ` + "`" + `(61 checks)` + "`" + ` count shows that the invariant was asked at
+every second, not once.
+
+## Find out why
+
+Read what the worker printed:
+
+` + "`" + "`" + "`" + `
+af logs worker
+` + "`" + "`" + "`" + `
+
+` + "`" + `af logs` + "`" + ` shows every service's output, and ` + "`" + `af logs worker` + "`" + ` narrows it to the
+worker. A traceback there is usually the answer. A worker that printed nothing
+at all was probably never started, so check that its command is right.
+
+## Check the result, not just the status
+
+` + "`" + `every-job-finishes` + "`" + ` proves that jobs finish. It does not prove that they finish
+with the right answer. The second invariant in the manifest does that. It does
+not wait, because a finished job is finished. It asks for finished rows whose
+result is not the upper case of the payload. An empty result is the pass.
+
+Break the worker on purpose, for example by writing ` + "`" + `payload.lower()` + "`" + `, and run
+the test. The report then names the rows with the wrong result:
+
+` + "`" + "`" + "`" + `
+  fail  finished-jobs-are-right      does not hold
+      A finished job holds the upper case of its payload.
+      id  payload  result
+      17  hello    hello
+` + "`" + "`" + "`" + `
+
+Each invariant tests one thing. Keep the wait on the one that needs it.
+
+## When the worker needs a trigger from a check
+
+Sometimes a test should make the worker do something a request cannot, such as
+a one-shot drain command that empties the queue at a known point. A check can
+run a command inside a running worker's container. Name the service with
+` + "`" + `service` + "`" + `:
+
+` + "`" + "`" + "`" + `yaml
+checks:
+  - name: drain-queue
+    description: Run the worker's drain command inside the worker container.
+    command: python
+    args: ["drain.py"]
+    service: worker
+` + "`" + "`" + "`" + `
+
+` + "`" + `service` + "`" + ` must name a web or worker service. A cron service has no container
+to run the command in. Running inside a container needs the local Docker
+runtime, so the check is blocked anywhere else. The
+[CLI or library guide](/docs/guides/cli-or-library) describes checks in full.
+
+Related: [invariants](/docs/guides/invariants), [terminal workflows](/docs/guides/terminal),
+[the manifest reference](/docs/reference/manifest).
+`,
 	"guides/build.md": `---
 title: Building services
 description: How an image is produced for each service, and what to do when it will not build.
@@ -10540,6 +10776,235 @@ see [Network delay](#network-delay) for what it needs. A declared fault that
 silently did nothing would be worse than an absent one, so a kind exists only
 when it is implemented and read back. ` + "`" + `network_partition` + "`" + ` remains the fault
 that takes a container off the network entirely.
+`,
+	"guides/cli-or-library.md": `---
+title: Antifailure for a CLI or library
+description: Running the tests, type checker and linter of a project that has no server, with checks in the same verdict as everything else.
+sidebar:
+  order: 31
+---
+
+Most of what Antifailure does needs a running application: a database to
+branch, services to start, a page to drive. A command line tool or a library
+has none of that. Its proof is a test suite, a type checker and a linter, and
+until now those had to be wrapped in a terminal workflow that judged their
+printed text.
+
+` + "`" + `checks` + "`" + ` is the direct answer. Each entry is one command, and its exit status
+decides whether it passed. A project with nothing but checks brings no
+environment up, so there is no Docker, no database and nothing to tear down.
+
+## A Go library
+
+` + "`" + "`" + "`" + `yaml
+version: 1
+name: mathx
+
+checks:
+  - name: unit-tests
+    description: Every package's tests pass.
+    command: go
+    args: ["test", "./..."]
+    inputs: ["*.go", "*/*.go", "go.mod", "go.sum"]
+
+  - name: vet
+    description: The standard static checks report nothing.
+    command: go
+    args: ["vet", "./..."]
+    inputs: ["*.go", "*/*.go", "go.mod", "go.sum"]
+` + "`" + "`" + "`" + `
+
+` + "`" + `command` + "`" + ` is the program and ` + "`" + `args` + "`" + ` are its arguments, one per entry. Nothing
+is passed through a shell, so a pipe, a redirect or ` + "`" + `&&` + "`" + ` will not work. If a
+check needs one, put the steps in a script and name the script as the command.
+
+The ` + "`" + `inputs` + "`" + ` lines are explained in the cache section below. They tell
+Antifailure which files a check's result depends on, and they are optional.
+
+## A Node package
+
+` + "`" + "`" + "`" + `yaml
+version: 1
+name: slugify-kit
+
+checks:
+  - name: unit-tests
+    description: The test suite passes.
+    command: npm
+    args: ["test"]
+    inputs: ["src/*.ts", "test/*.ts", "package.json", "package-lock.json"]
+
+  - name: types
+    description: The type checker accepts every file.
+    command: npx
+    args: ["tsc", "--noEmit"]
+    inputs: ["src/*.ts", "tsconfig.json", "package.json"]
+` + "`" + "`" + "`" + `
+
+A check runs the one program it names, and nothing before it. The packages a
+test needs have to be installed by the time it runs, so either install them in
+the workflow before ` + "`" + `af ci` + "`" + ` or put the install in a script that the check runs.
+
+## What ` + "`" + `af ci` + "`" + ` does with checks only
+
+With checks and nothing else, ` + "`" + `af ci` + "`" + `:
+
+1. Reads the manifest and checks it the same way it does for any project.
+2. Does not bring an environment up. No container is started, no database is
+   branched, and there is nothing to tear down afterwards.
+3. Runs each check in the order it is declared, one at a time, in the
+   directory that holds the manifest, or in ` + "`" + `cwd` + "`" + ` when a check sets one.
+4. Writes one report with every check's verdict and exits.
+
+Each check ends in one of three verdicts:
+
+| Verdict | What it means | Counts against the change? |
+| --- | --- | --- |
+| ` + "`" + `pass` + "`" + ` | The command exited with its ` + "`" + `expect_exit` + "`" + `, which is ` + "`" + `0` + "`" + ` unless set. | No. |
+| ` + "`" + `fail` + "`" + ` | The command exited with another status, or it ran past its ` + "`" + `timeout` + "`" + `. | Yes. The run fails with AF-AGT-026, exit code 8. |
+| ` + "`" + `blocked` + "`" + ` | The command could not start, so nothing was learned about the change. | No. It is reported, and it counts for nothing either way. |
+
+` + "`" + `policy.check_failed` + "`" + ` decides what a ` + "`" + `fail` + "`" + ` does to the pull request. It
+defaults to ` + "`" + `fail` + "`" + `. Set it to ` + "`" + `warn` + "`" + ` to record a failing check without blocking
+the merge:
+
+` + "`" + "`" + "`" + `yaml
+policy:
+  check_failed: warn
+` + "`" + "`" + "`" + `
+
+Run one check by name with the ` + "`" + `--only` + "`" + ` flag, for example ` + "`" + `af test --only unit-tests` + "`" + `.
+
+## A CLI with screens or prompts
+
+Some command line tools take over the terminal. They draw menus, read single
+keystrokes, or ask questions and wait. A check cannot drive those, because a
+check only looks at the exit status. Keep the checks for everything the tool
+does without a screen, and add a [terminal workflow](/docs/guides/terminal) for
+the screens:
+
+` + "`" + "`" + "`" + `yaml
+checks:
+  - name: unit-tests
+    command: go
+    args: ["test", "./..."]
+    inputs: ["*.go", "*/*.go", "go.mod", "go.sum"]
+
+terminal_workflows:
+  - name: menu-opens
+    description: >
+      Start the tool. The main menu should appear with the list of commands.
+    command: ./bin/mytool
+    screen:
+      rows: 24
+      cols: 80
+    input: ["<down>", "<enter>"]
+    expect:
+      - '"Choose a command"'
+` + "`" + "`" + "`" + `
+
+One thing changes when a manifest has a terminal workflow. A manifest with
+any workflow, terminal workflow or service is no longer checks only, so ` + "`" + `af ci` + "`" + `
+brings the environment up for it as it does for any other project. Keep the
+terminal workflows out of the manifest that holds the library's checks if
+those checks should stay environment free.
+
+## Reading the report
+
+A passing run looks like this:
+
+` + "`" + "`" + "`" + `
+  checks
+  pass  unit-tests      go test ./...           4.1s
+  pass  vet             go vet ./...            1.7s
+
+  2 passed, 0 failed, 0 blocked
+` + "`" + "`" + "`" + `
+
+A failing check names the command it ran and the status it got:
+
+` + "`" + "`" + "`" + `
+  checks
+  fail  unit-tests      go test ./...           4.1s
+      exit status 1, expected 0
+
+  1 passed, 1 failed, 0 blocked
+` + "`" + "`" + "`" + `
+
+The sample above is the shape of the output, not a recording. The exact layout
+can change between releases.
+
+Run the same command with the same arguments yourself to see the same failure.
+A check is a command that you could run by hand, and that is the reason it is
+trustworthy.
+
+## Adopting it in GitHub Actions
+
+A project with only checks uses the same workflow file as any other project.
+Add the file the [GitHub guide](/docs/guides/github) describes. Nothing about the
+checks changes the workflow.
+
+## The result cache
+
+A check that declares ` + "`" + `inputs` + "`" + ` is cached. Antifailure keys the result on:
+
+- the contents of every file that matches an input, and the paths of those
+  files,
+- the ` + "`" + `command` + "`" + `, ` + "`" + `args` + "`" + `, ` + "`" + `cwd` + "`" + `, ` + "`" + `service` + "`" + ` and ` + "`" + `expect_exit` + "`" + `,
+- and, for a check that runs in a service, the digest of that service's image.
+
+When the key has not changed since a passing run, the check is not run again.
+The report says so and when the earlier run happened:
+
+` + "`" + "`" + "`" + `
+  pass  unit-tests      passed (cached: ran 3h ago on a1b2c3d, inputs unchanged)
+` + "`" + "`" + "`" + `
+
+Only passes are cached. A failing check runs every time, so a fix is seen at
+once. Pass ` + "`" + `--no-cache` + "`" + ` to force every check to run.
+
+Three rules for ` + "`" + `inputs` + "`" + `:
+
+- Each entry is a glob relative to the directory that holds the manifest.
+  ` + "`" + `*` + "`" + ` matches within one directory, so ` + "`" + `**` + "`" + ` does not reach into subdirectories.
+  List each directory depth your code uses, as the Go example does with ` + "`" + `*.go` + "`" + `
+  and ` + "`" + `*/*.go` + "`" + `.
+- A glob that matches no files blocks the check. A check with nothing to
+  watch cannot say whether anything changed.
+- A check with no ` + "`" + `inputs` + "`" + ` is never cached, so it runs every time.
+
+**Declare ` + "`" + `inputs` + "`" + ` only on checks whose result depends on nothing outside
+those files.** The cache cannot see a database, the network, the clock,
+environment variables, or any file that is not in ` + "`" + `inputs` + "`" + `. A test that reads
+a database, calls an API, or depends on the current time gives a different
+answer on a later run with the same key, and the cache will keep the old
+answer. Declare inputs on pure checks: unit tests of source code, a type checker,
+and a linter run over source. Leave them off anything else.
+
+## Troubleshooting
+
+**` + "`" + `check could not start: command not found` + "`" + `**
+
+The program named in ` + "`" + `command` + "`" + ` is not on the ` + "`" + `PATH` + "`" + ` of the machine running
+` + "`" + `af ci` + "`" + `. The check is ` + "`" + `blocked` + "`" + `, which means it counts for nothing. Install the
+program, or give its full path. A check runs the program directly, so ` + "`" + `npm` + "`" + `
+must be installed for a Node check, and ` + "`" + `go` + "`" + ` for a Go one.
+
+**` + "`" + `inputs matched no files` + "`" + `**
+
+A glob in ` + "`" + `inputs` + "`" + ` matched nothing, so the check was blocked rather than run.
+Usually the path is wrong, or the directory layout is one level deeper than the
+glob expects. Check each entry against the directory that holds the manifest.
+
+**` + "`" + `check timed out` + "`" + `**
+
+The command ran past its ` + "`" + `timeout` + "`" + `, which is ten minutes unless set. The check
+is ` + "`" + `fail` + "`" + `, because a command that hangs is a finding. If the suite is honestly
+slower than that, raise ` + "`" + `timeout` + "`" + `, up to two hours. A check that needs longer
+than that is a job, not a check.
+
+Related: [terminal workflows](/docs/guides/terminal), [GitHub](/docs/guides/github),
+[the manifest reference](/docs/reference/manifest), [the CLI reference](/docs/reference/cli).
 `,
 	"guides/dashboard.md": `---
 title: Watching a run
@@ -12419,6 +12884,79 @@ $ af invariants
 
 A violated invariant fails the run, and the pull request comment says so on its
 first line rather than reporting that every workflow passed.
+
+## Waiting for a background worker
+
+Some data changes after the workflows return. A web request can enqueue a job
+that a worker picks up a moment later, so a check made the instant the workflows
+finish can see the job still waiting and report a correct system as broken. Add
+` + "`" + `timeout` + "`" + ` to make the invariant eventual, and the statement is asked again until
+it holds or the time runs out:
+
+` + "`" + "`" + "`" + `yaml
+invariants:
+  - name: every-job-finishes
+    description: Every queued job has a result within a minute.
+    sql: SELECT id, status FROM jobs WHERE status <> 'done'
+    wait: 1s
+    timeout: 60s
+` + "`" + "`" + "`" + `
+
+Without ` + "`" + `timeout` + "`" + ` the invariant is asked once, as shown above. With it:
+
+- The statement is asked first. If it returns no rows, the invariant holds and
+  the run moves on.
+- If it still returns rows, it is asked again after ` + "`" + `wait` + "`" + `. The default ` + "`" + `wait` + "`" + `
+  is ` + "`" + `1s` + "`" + `, the shortest allowed is ` + "`" + `100ms` + "`" + `, and it must be shorter than
+  ` + "`" + `timeout` + "`" + `.
+- Polling stops as soon as a check returns no rows. The last check is always
+  made at the ` + "`" + `timeout` + "`" + `, so a row that appears just in time is seen.
+- ` + "`" + `timeout` + "`" + ` is measured from the first check, and it can be at most ` + "`" + `30m` + "`" + `.
+
+A SQL error ends the wait at once, and that error is the invariant's failure.
+The one exception is a lost or refused connection, or a database that is
+restarting (SQLSTATE classes ` + "`" + `08` + "`" + `, ` + "`" + `57P01` + "`" + ` and ` + "`" + `57P03` + "`" + `). Those are retried until
+the timeout, so a database that restarts mid-wait does not make a true invariant
+look broken. A statement that runs past its own limit (AF-AGT-010) and a write
+attempt (AF-AGT-011) are never retried.
+
+Cancelling the run stops the polling. The invariant is reported as not run to
+completion. It is never reported as violated, because nothing was shown to be
+wrong.
+
+The report says what happened. A worker that finishes in time reads:
+
+` + "`" + "`" + "`" + `
+  invariants
+  ok    every-job-finishes           held after 3 checks in 2.4s
+` + "`" + "`" + "`" + `
+
+A worker that is not running reads:
+
+` + "`" + "`" + "`" + `
+  invariants
+  fail  every-job-finishes           does not hold after 60s (61 checks)
+      Every queued job has a result within a minute.
+      id  status
+      17  queued
+` + "`" + "`" + "`" + `
+
+The rows shown are the rows of the last check only. Earlier checks are not kept,
+so the rows answer "what was still stuck at the end", which is the question that
+matters.
+
+Two rules keep an eventual invariant honest:
+
+- **The statement must be a pure read of something that will change.** It runs
+  many times. A statement with side effects is a write attempt, and one that
+  reads a value that never changes waits the full timeout and then reports the
+  same thing it would have reported at once.
+- **The timeout is part of the run's cost.** A run in which the invariant never
+  holds waits for the whole timeout before it fails. Set the timeout to the
+  longest delay the system is allowed to have, and no longer.
+
+For a worker you write yourself, [Testing a background worker](/docs/guides/background-workers)
+walks through a complete example.
 
 ## Return the rows, not a count
 
@@ -20317,6 +20855,7 @@ af ci --report report.md --report-json report.json --keep
 | ` + "`" + `--keep` + "`" + ` | ` + "`" + `false` + "`" + ` | Leave the environment up, for debugging a failure. |
 | ` + "`" + `--load` + "`" + ` | ` + "`" + `false` + "`" + ` | Generate load even when the manifest's load block is off. |
 | ` + "`" + `--load-during-agents` + "`" + ` | ` + "`" + `false` + "`" + ` | Run the load phase at the same time as the agents, so each is measured under the other's traffic. Applies when load runs. |
+| ` + "`" + `--no-cache` + "`" + ` | ` + "`" + `false` + "`" + ` | Run every check again, even when nothing it reads has changed since its last run. |
 | ` + "`" + `--report` + "`" + ` | - | Write the report here as well as to the terminal. |
 | ` + "`" + `--report-json` + "`" + ` | - | Write the same report here as JSON, for a program to read. |
 | ` + "`" + `--runner` + "`" + ` | - | Path to the runner's entry point. |
@@ -22782,6 +23321,12 @@ crashed, a page that never loaded, or a persona with no password is not
 evidence about the application, and charging it to the application is how
 people learn to ignore the results. Only a real failure exits non zero.
 
+The manifest's checks run after the workflows, each one a plain command judged
+by its exit status. A check that fails fails the run only when policy.check_failed
+is fail; a check that cannot start is blocked and counts against nothing. A
+manifest with checks and no workflows runs no browser at all, and needs no
+environment, when it declares nothing else that needs one.
+
 A run that reports to a control plane uploads each workflow's video, trace and
 screenshot once it finishes, if the organization has turned on artifact
 storage, and the run's page in the console shows them. AF_ARTIFACTS=local keeps
@@ -22802,6 +23347,7 @@ af test --only checkout --headed
 | ` + "`" + `--branch` + "`" + ` | - | Branch to run against, defaulting to the checked out one. |
 | ` + "`" + `--concurrency` + "`" + ` | ` + "`" + `0` + "`" + ` | At most this many workflows marked independent run at once. 0 uses the runner's default: the smaller of 4 and the CPU count, or AF_CONCURRENCY when that is set. |
 | ` + "`" + `--headed` + "`" + ` | ` + "`" + `false` + "`" + ` | Show the browser rather than running it hidden. |
+| ` + "`" + `--no-cache` + "`" + ` | ` + "`" + `false` + "`" + ` | Run every check again, even when nothing it reads has changed since its last run. |
 | ` + "`" + `--only` + "`" + ` | - | Run just these workflows, by name, from either list. |
 | ` + "`" + `--runner` + "`" + ` | - | Path to the runner's entry point. |
 
@@ -24508,6 +25054,18 @@ The agent runner's browser cannot start: {detail}
 | Exit code | ` + "`" + `3` + "`" + ` |
 | Retryable | No. Retrying the same operation unchanged will fail the same way. |
 | More | [concepts/agents](/docs/concepts/agents) |
+
+### AF-AGT-026
+
+Check {check} failed: {detail}
+
+**What to do.** Run the same command with the same arguments yourself and read its output. A failing check is evidence about the change, so fix the code or the expectation; 'policy.check_failed: warn' records an accepted failure.
+
+| | |
+| --- | --- |
+| Exit code | ` + "`" + `8` + "`" + ` |
+| Retryable | No. Retrying the same operation unchanged will fail the same way. |
+| More | [guides/cli-or-library](/docs/guides/cli-or-library) |
 
 ## Build
 
@@ -26850,6 +27408,7 @@ what it deliberately does not cover.
 | ` + "`" + `personas` + "`" + ` | list | Users the agents sign in as. |
 | ` + "`" + `workflows` + "`" + ` | list | What the agents do. |
 | ` + "`" + `terminal_workflows` + "`" + ` | list | What the agents do at a command line. |
+| ` + "`" + `checks` + "`" + ` | list | Plain commands, such as a unit suite, a type checker or a linter, whose exit status counts toward the verdict. A project with only checks brings no environment up. |
 | ` + "`" + `desktop` + "`" + ` | block | The application the workflows driving the desktop surface are driven in. |
 | ` + "`" + `invariants` + "`" + ` | list | Statements about the data that must stay true. |
 | ` + "`" + `insights` + "`" + ` | block | The Postgres native checks. |
@@ -27110,6 +27669,37 @@ A ` + "`" + `workflows` + "`" + ` entry names what it drives with
 [` + "`" + `surface` + "`" + `](/docs/guides/workflows), one of ` + "`" + `web` + "`" + `, ` + "`" + `terminal` + "`" + `, ` + "`" + `desktop` + "`" + `, ` + "`" + `ios` + "`" + `
 or ` + "`" + `android` + "`" + `, defaulting to ` + "`" + `web` + "`" + `. All five may be written; a build refuses the
 ones it carries no driver for, by name.
+
+## ` + "`" + `checks` + "`" + `
+
+Plain commands whose exit status counts toward the verdict: a unit suite, a
+type checker, a linter. Each one runs as a program, never through a shell, and
+passes when it exits with its ` + "`" + `expect_exit` + "`" + `. Checks run in ` + "`" + `af test` + "`" + ` and
+` + "`" + `af ci` + "`" + ` after the workflows, one at a time, in the order they are declared. A
+manifest with only checks brings no environment up.
+
+| Key | Type | Notes |
+| --- | --- | --- |
+| ` + "`" + `name` + "`" + ` | string | Required. Unique across ` + "`" + `checks` + "`" + `, ` + "`" + `workflows` + "`" + ` and ` + "`" + `terminal_workflows` + "`" + `, because ` + "`" + `--only` + "`" + ` selects by it. |
+| ` + "`" + `description` + "`" + ` | string | What the check proves, in words a reader of the report can use. |
+| ` + "`" + `command` + "`" + ` | string | Required. The program, with no arguments in it. A command line is refused. |
+| ` + "`" + `args` + "`" + ` | list | Its arguments, one per entry, passed as written. |
+| ` + "`" + `cwd` + "`" + ` | string | Where it runs, relative to the manifest, without a ` + "`" + `..` + "`" + ` segment. |
+| ` + "`" + `service` + "`" + ` | string | A web or worker service whose container runs the command. Local Docker runtime only. |
+| ` + "`" + `timeout` + "`" + ` | string | Above zero and at most ` + "`" + `2h` + "`" + `. Default ` + "`" + `10m` + "`" + `. A check that runs past it is ` + "`" + `fail` + "`" + `. |
+| ` + "`" + `expect_exit` + "`" + ` | integer | The status that counts as a pass. Default ` + "`" + `0` + "`" + `. |
+| ` + "`" + `inputs` + "`" + ` | list | Globs, relative to the manifest, of the files the result depends on. Declaring them makes the result cacheable. A glob that matches nothing blocks the check. |
+
+The guide, [Antifailure for a CLI or library](/docs/guides/cli-or-library),
+covers the verdicts, the cache and the rules for ` + "`" + `inputs` + "`" + `. The guide
+[Testing a background worker](/docs/guides/background-workers) shows a check
+that runs inside a worker's container.
+
+### ` + "`" + `check_failed` + "`" + `
+
+The [` + "`" + `policy` + "`" + `](#policy) key that decides what a failing check does. It defaults
+to ` + "`" + `fail` + "`" + `, and takes ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + ` or ` + "`" + `fail` + "`" + `. A check that timed out or could
+not start is ` + "`" + `blocked` + "`" + ` and never reaches this key.
 
 ## ` + "`" + `desktop` + "`" + `
 
@@ -27447,6 +28037,7 @@ refused at the line rather than treated as the weakest one.
 | ` + "`" + `cleanup` + "`" + ` | ` + "`" + `fail` + "`" + ` | Teardown left a resource behind. |
 | ` + "`" + `workflows_unverified` + "`" + ` | ` + "`" + `fail` + "`" + ` | No workflow reached a verdict about the application, because every one was blocked or unverified or because none was declared. |
 | ` + "`" + `coverage` + "`" + ` | ` + "`" + `level: warn` + "`" + `, no ` + "`" + `min_ratio` + "`" + ` | How the route coverage report counts against the check. It only ever raises a finding when ` + "`" + `min_ratio` + "`" + ` is set and the share of routes the run exercised is below it. Without ` + "`" + `min_ratio` + "`" + ` the report is shown and nothing fails. |
+| ` + "`" + `check_failed` + "`" + ` | ` + "`" + `fail` + "`" + ` | A check exited with a status other than its ` + "`" + `expect_exit` + "`" + `. A check that could not start is blocked and is never counted here. One that timed out is a failure and is counted. |
 | ` + "`" + `review` + "`" + ` | ` + "`" + `warn` + "`" + ` | The static code reviewer flagged a correctness defect in the change's added lines. Advisory by default because the reviewer is model backed; runs only when a model key is configured. |
 | ` + "`" + `chaos_failure` + "`" + ` | ` + "`" + `fail` + "`" + ` | A fault's recovery was wrong: a commit the client was told was committed is gone, a row is present that no client wrote, a replay stopped short, a heap and an index disagree, or one of this project's own ` + "`" + `invariants` + "`" + ` held before the fault and does not hold after the recovery. |
 | ` + "`" + `chaos_unverified` + "`" + ` | ` + "`" + `warn` + "`" + ` | A fault run could not establish what it set out to: nothing crashed, no replay is recorded, the control file would not parse, ` + "`" + `amcheck` + "`" + ` is absent, an invariant could not be asked, or an invariant was already violated before the fault so nothing after it is attributable to the fault. A separate key because a check that found a problem and a check that could not look are different facts. |
@@ -28984,6 +29575,7 @@ This page is generated from ` + "`" + `schemas/manifest.v1.json` + "`" + `. Edit
 | ` + "`" + `auth` + "`" + ` | [auth](#auth) | no | How personas come to exist. |
 | ` + "`" + `change` + "`" + ` | [Change](#change) | no | How a pull request's diff is classified. |
 | ` + "`" + `chaos` + "`" + ` | [Chaos](#chaos) | no | Faults a rehearsal may inject into the environment, and the recovery it proves afterwards. |
+| ` + "`" + `checks` + "`" + ` | list of [Check](#check) | no | Plain commands whose exit status counts toward the verdict: a unit test suite, a type checker, a linter. Each runs as a process, never through a shell, and passes when it exits with the status it expects. A project with only these has nothing to start, so no environment is brought up for it. Names are one namespace with workflows and terminal_workflows, because the name is what --only selects and what the report prints. Max items 200. |
 | ` + "`" + `database` + "`" + ` | [Database](#database) | no | Where the environment's Postgres comes from, and how the production copy is made safe before anyone can branch from it. |
 | ` + "`" + `datastores` + "`" + ` | list of [Datastore](#datastore) | no | Every store the environment holds, and what is done about each one's contents. The database: block above normalizes into the entry named primary, so a manifest that declares only database: already has this list and does not have to write it. A stance is declared rather than defaulted, because an empty ClickHouse nobody chose looks exactly like an empty ClickHouse somebody decided on. Max items 25. |
 | ` + "`" + `desktop` + "`" + ` | [Desktop application](#desktop-application) | no | Which application the desktop workflows drive, declared once because a manifest describes one product. |
@@ -29003,7 +29595,7 @@ This page is generated from ` + "`" + `schemas/manifest.v1.json` + "`" + `. Edit
 | ` + "`" + `policy` + "`" + ` | [Policy](#policy) | no | What each class of finding does to the pull request check. |
 | ` + "`" + `runtime` + "`" + ` | [Runtime](#runtime) | no | Where and how long the environment runs. |
 | ` + "`" + `security` + "`" + ` | [Security](#security) | no | Fixtures the dynamic security suite needs and the engine cannot infer from a diff. |
-| ` + "`" + `services` + "`" + ` | list of [Service](#service) | no | Every process the environment runs: web servers, API servers, background workers, and scheduled jobs. Min items 1, max items 50. |
+| ` + "`" + `services` + "`" + ` | list of [Service](#service) | no | Every process the environment runs: web servers, API servers, background workers, and scheduled jobs. Max items 50. |
 | ` + "`" + `terminal_workflows` + "`" + ` | list of [Terminal workflow](#terminal-workflow) | no | What the agents do at a command line. Written the same way a browser workflow is, as a goal and what proves it happened, and run in the same ` + "`" + `af test` + "`" + ` against the same environment, so a terminal result is counted and reported exactly like a browser one. Max items 200. |
 | ` + "`" + `version` + "`" + ` | ` + "`" + `1` + "`" + ` | no | The manifest schema version. Increment only for a breaking change; the engine refuses a version it does not understand rather than guessing. |
 | ` + "`" + `workflows` + "`" + ` | list of [Workflow](#workflow) | no | What the agents do, written as sentences. A workflow is a goal, not a script: the runner decides the actions and verifies the outcome. Max items 200. |
@@ -29106,6 +29698,22 @@ Faults a rehearsal may inject into the environment, and the recovery it proves a
 | ` + "`" + `crash_recovery` + "`" + ` | [Crash recovery](#crash-recovery) | no | The durability proof run around a fault: concurrent writers commit to a schema of the engine's own while the fault lands, and afterwards every commit the client was told was committed must still be there and nothing may be there that no client ever wrote. |
 | ` + "`" + `enabled` + "`" + ` | boolean | no | Whether faults are injected. Off is today's behavior: the environment is built, tested and torn down with nothing broken on purpose. Defaults to ` + "`" + `false` + "`" + `. |
 | ` + "`" + `faults` + "`" + ` | list of [Fault](#fault) | no | The faults to inject, in the order they are written. Each one is applied, held for its own duration, and then undone before the next begins, so a report says which fault a finding came from rather than which combination. Max items 20. |
+
+## Check
+
+One command the verdict counts. The command is argv[0] and is run directly, never through a shell, so pipes, redirects and && are not available: put them in a script and name the script. A check that exits with expect_exit passes; any other status fails. A check that runs past its timeout fails. A check that cannot start is blocked and is never counted as a failure of the change.
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| ` + "`" + `args` + "`" + ` | list of string | no | The arguments, one per entry, passed to the program exactly as written. A space inside an entry stays inside that argument, and nothing is expanded behind your back. Max items 100. |
+| ` + "`" + `command` + "`" + ` | string | **yes** | The program to run, as argv[0]. A single word with no whitespace and no shell metacharacter, because it names an executable rather than a command line. Resolved against the PATH the engine runs with, so ./node_modules/.bin/tsc and go both work. The arguments go in args. Min length 1, max length 512, matches ` + "`" + `^[^\s\|&;<>$` + "`" + `(){}*?!\\"'~]+$` + "`" + `. |
+| ` + "`" + `cwd` + "`" + ` | string | no | Where the command runs, relative to the directory holding the manifest. It may not be absolute and may not climb out with a .. segment. Empty is the manifest's own directory. Max length 512. |
+| ` + "`" + `description` + "`" + ` | string | no | What the check proves, in words a reader of the report can use. Optional, because the command is usually description enough. Max length 512. |
+| ` + "`" + `expect_exit` + "`" + ` | integer | no | The exit status that means the check passed. Zero unless the program is one that reports success some other way. Defaults to ` + "`" + `0` + "`" + `. Minimum 0, maximum 255. |
+| ` + "`" + `inputs` + "`" + ` | list of string | no | Globs, relative to the manifest directory, of the files the result depends on. Declaring them makes the result cacheable: a later run whose inputs are unchanged reuses the last recorded pass, and the report says so. A glob that matches no files blocks the check. Do not declare inputs on a check that depends on a database, the network, the clock, environment variables or any file outside inputs, because the cache cannot see those changes and would keep answering with a stale pass. Declare them on pure checks such as unit tests, a type checker or a linter run over source files. A service check that declares inputs is also keyed on its image digest, but a service check usually talks to the database, so it should not declare inputs. Max items 50. |
+| ` + "`" + `name` + "`" + ` | string | **yes** | What the report calls the check and what --only selects. Unique across checks, workflows and terminal_workflows together. Max length 64, matches ` + "`" + `^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$` + "`" + `. |
+| ` + "`" + `service` + "`" + ` | string | no | Runs the command inside this service's container instead of on the host, for a check that needs the toolchain the image was built with. Must name a web or worker service, because a cron has no container of its own to run anything in. Max length 40, matches ` + "`" + `^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$` + "`" + `. |
+| ` + "`" + `timeout` + "`" + ` | string | no | How long the command may run before it is stopped and the check fails, as a duration such as 90s or 15m, at most 2h. Default 10m. Max length 16. |
 
 ## Crash recovery
 
@@ -29522,6 +30130,7 @@ What each class of finding does to the pull request check. A finding at 'fail' f
 | --- | --- | --- | --- |
 | ` + "`" + `chaos_failure` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A fault whose recovery was wrong: a transaction the client was told was committed that is gone after recovery, a row present that no client ever wrote, a replay that stopped short of what the client saw flushed, or a heap and an index that no longer agree. It defaults to fail, unlike almost everything else here, because none of those is a matter of taste: a commit that returned success and is not there is a durability failure whatever the project's appetite. Defaults to ` + "`" + `fail` + "`" + `. |
 | ` + "`" + `chaos_unverified` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A fault run that could not establish what it set out to: it was declared as a crash and nothing crashed, the write ahead log carries no replay, the control file could not be read, or the amcheck extension is not installed so a damaged index would not have been seen. It is a separate key from chaos_failure because a check that found a problem and a check that could not look are different facts, and reporting the second as the first is how a project learns to ignore both. Defaults to ` + "`" + `warn` + "`" + `. |
+| ` + "`" + `check_failed` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A check that exited with a status other than its expect_exit. A check that could not start is blocked and is never counted here. One that timed out is a failure and is counted. Defaults to fail, so a declared check that fails stops the merge. Defaults to ` + "`" + `fail` + "`" + `. |
 | ` + "`" + `cleanup` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | Teardown left a resource behind. The journal remembers what is left, so 'af down' can finish the job. Defaults to ` + "`" + `fail` + "`" + `. |
 | ` + "`" + `coverage` + "`" + ` | object | no | How the route coverage report counts against the check. It only ever raises a finding when min_ratio is set and the share of routes the run exercised is below it. Without min_ratio the report is shown and nothing fails. |
 | ` + "`" + `egress_surprise` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | The environment tried to reach a host the manifest does not mention. The request was refused either way; this decides whether the attempt stops the merge. Defaults to ` + "`" + `fail` + "`" + `. |

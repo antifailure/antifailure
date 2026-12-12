@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/antifailure/antifailure/engine/internal/check"
@@ -99,11 +100,12 @@ func selectChecks(checks []schema.Check, only []string) []check.Spec {
 // same rules as every log and artifact the run writes.
 func (o *Orchestrator) checkRunner() *check.Runner {
 	return &check.Runner{
-		Root:    o.opts.Root,
-		Clock:   o.opts.Clock,
-		Redact:  o.opts.Redactor.String,
-		Service: serviceExecer{o: o},
-		NoCache: o.noCache,
+		Root:     o.opts.Root,
+		Clock:    o.opts.Clock,
+		Redact:   o.opts.Redactor.String,
+		Service:  serviceExecer{o: o},
+		NoCache:  o.noCache,
+		CacheDir: filepath.Join(o.opts.Root, StateDir, "check-cache"),
 	}
 }
 
@@ -118,31 +120,11 @@ type serviceExecer struct{ o *Orchestrator }
 func (s serviceExecer) Exec(
 	ctx context.Context, service string, argv []string, cwd string, timeout time.Duration,
 ) (check.ExecResult, error) {
-	rt, err := s.o.newRuntime(ctx)
+	lr, containerID, done, err := s.container(ctx, service)
 	if err != nil {
 		return check.ExecResult{}, err
 	}
-	defer func() { _ = rt.Close() }()
-
-	lr, ok := rt.(*local.Runtime)
-	if !ok {
-		return check.ExecResult{}, fmt.Errorf(
-			"service checks run in the local runtime; this environment uses %s", s.o.runtimeKind())
-	}
-	running, err := rt.Status(ctx, s.o.envID)
-	if err != nil {
-		return check.ExecResult{}, err
-	}
-	containerID := ""
-	for _, svc := range running.Services {
-		if svc.Name == service {
-			containerID = svc.ContainerID
-			break
-		}
-	}
-	if containerID == "" {
-		return check.ExecResult{}, fmt.Errorf("service %q is not running in this environment", service)
-	}
+	defer done()
 
 	var out check.Output
 	oc, err := lr.ExecInContainer(ctx, containerID, argv, cwd, timeout, &out)
@@ -152,6 +134,56 @@ func (s serviceExecer) Exec(
 	return check.ExecResult{
 		ExitCode: oc.ExitCode, Output: out.String(), ImageDigest: oc.ImageID, TimedOut: oc.TimedOut,
 	}, nil
+}
+
+// ImageDigest is the image the service's container was created from. The check
+// cache asks for it before the command runs, so it can be part of the key. It is
+// the same value Exec reports as the image of the run, which is what makes a
+// digest read before a run comparable with the one the run reports.
+func (s serviceExecer) ImageDigest(ctx context.Context, service string) (string, error) {
+	lr, containerID, done, err := s.container(ctx, service)
+	if err != nil {
+		return "", err
+	}
+	defer done()
+	return lr.ContainerImageID(ctx, containerID)
+}
+
+// container finds the running container of a service and the local runtime that
+// reaches it. done releases the runtime and must be called once the caller is
+// finished with the container. Anything other than the local runtime, or a
+// service with no running container, is an error that blocks the check.
+func (s serviceExecer) container(
+	ctx context.Context, service string,
+) (lr *local.Runtime, containerID string, done func(), err error) {
+	rt, err := s.o.newRuntime(ctx)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	release := func() { _ = rt.Close() }
+
+	lr, ok := rt.(*local.Runtime)
+	if !ok {
+		release()
+		return nil, "", nil, fmt.Errorf(
+			"service checks run in the local runtime; this environment uses %s", s.o.runtimeKind())
+	}
+	running, err := rt.Status(ctx, s.o.envID)
+	if err != nil {
+		release()
+		return nil, "", nil, err
+	}
+	for _, svc := range running.Services {
+		if svc.Name == service {
+			containerID = svc.ContainerID
+			break
+		}
+	}
+	if containerID == "" {
+		release()
+		return nil, "", nil, fmt.Errorf("service %q is not running in this environment", service)
+	}
+	return lr, containerID, release, nil
 }
 
 // runtimeKind names the runtime this environment runs on, the way newRuntime

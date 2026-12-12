@@ -679,12 +679,13 @@ func (r Run) Headline() string {
 // had.
 func (r Run) passHeadline() string {
 	passed := r.checksWith(VerdictPass)
+	cached := r.cachedPasses()
 	var lead string
 	var rest []string
 	if len(r.Workflows) > 0 {
 		lead = fmt.Sprintf("All %d workflows passed", len(r.Workflows))
 		if passed > 0 {
-			rest = append(rest, fmt.Sprintf("%s passed", plural(passed, "check", "checks")))
+			rest = append(rest, fmt.Sprintf("%s passed%s", plural(passed, "check", "checks"), cachedClause(cached)))
 		}
 	} else {
 		// Checks alone verified the application, which is what the stand in
@@ -698,7 +699,7 @@ func (r Run) passHeadline() string {
 		case passed == 1:
 			lead = "The check passed"
 		default:
-			lead = fmt.Sprintf("All %d checks passed", passed)
+			lead = fmt.Sprintf("All %d checks passed%s", passed, cachedClause(cached))
 		}
 	}
 	if n := len(r.Invariants); n > 0 {
@@ -712,6 +713,28 @@ func (r Run) passHeadline() string {
 	default:
 		return lead + ", " + strings.Join(rest[:len(rest)-1], ", ") + ", and " + rest[len(rest)-1] + "."
 	}
+}
+
+// cachedPasses counts the checks that passed by being answered from the cache.
+// They are still passes, and the headline says how many were reused, so a reader
+// can tell a run that executed everything from one that reused its answers.
+func (r Run) cachedPasses() int {
+	n := 0
+	for _, c := range r.Checks {
+		if read(c.Verdict) == VerdictPass && c.Cached {
+			n++
+		}
+	}
+	return n
+}
+
+// cachedClause is the parenthesis after a count of passed checks that says how many
+// of them were reused from the cache. Empty when none were.
+func cachedClause(cached int) string {
+	if cached == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" (%d cached)", cached)
 }
 
 // checksBlockedHeadline is the first line of a run whose only blocked results

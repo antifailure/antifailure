@@ -1251,7 +1251,7 @@
             "minLength": 1,
             "maxLength": 512
           },
-          "description": "Globs, relative to the manifest directory, of the files the result depends on. Declaring them makes the result cacheable: a later run whose inputs are unchanged reuses the recorded result, and the report says so. Do not declare them for a check whose result depends on a database or a network, because its inputs are then not the whole of what it depends on and a cached pass would be a stale one."
+          "description": "Globs, relative to the manifest directory, of the files the result depends on. Declaring them makes the result cacheable: a later run whose inputs are unchanged reuses the last recorded pass, and the report says so. A glob that matches no files blocks the check. Do not declare inputs on a check that depends on a database, the network, the clock, environment variables or any file outside inputs, because the cache cannot see those changes and would keep answering with a stale pass. Declare them on pure checks such as unit tests, a type checker or a linter run over source files. A service check that declares inputs is also keyed on its image digest, but a service check usually talks to the database, so it should not declare inputs."
         }
       }
     },

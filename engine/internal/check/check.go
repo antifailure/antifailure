@@ -16,6 +16,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/antifailure/antifailure/engine/internal/clock"
@@ -46,8 +47,8 @@ type Spec struct {
 	Timeout time.Duration
 	// ExpectExit is the status that means the check passed.
 	ExpectExit int
-	// Inputs are the globs the result depends on. Carried through so the cache
-	// can key on them; the runner itself does not read them.
+	// Inputs are the globs, relative to Root, of the files the result depends on.
+	// A check with inputs is cached: see Runner.CacheDir and cacheKey.
 	Inputs []string
 }
 
@@ -85,7 +86,7 @@ type Result struct {
 	// last part of it, with a marker for what was dropped between them.
 	Output string
 	// Cached reports that the result was reused from an earlier run whose inputs
-	// were identical. Always a pass. Filled by the cache, which is not wired yet.
+	// were identical. Always a pass, and Duration is zero because nothing ran.
 	Cached    bool
 	CachedAt  time.Time
 	CachedSHA string
@@ -112,6 +113,12 @@ type ExecResult struct {
 // with a fake and so the host path never depends on Docker.
 type ServiceExecer interface {
 	Exec(ctx context.Context, service string, argv []string, cwd string, timeout time.Duration) (ExecResult, error)
+	// ImageDigest is the image the named service's container was created from.
+	// The cache asks for it before a service check runs, because the digest is
+	// part of the key that decides whether the check can be answered from an
+	// earlier pass. An error means the digest is unknown, and the check then runs
+	// without the cache.
+	ImageDigest(ctx context.Context, service string) (string, error)
 }
 
 // Runner runs checks against a repository.
@@ -132,9 +139,20 @@ type Runner struct {
 	// Env is added to the process environment of host checks.
 	Env []string
 	// NoCache asks for every check to run again even when its inputs have not
-	// changed. The cache reads it; until the cache lands it has no effect beyond
-	// being carried to the runner, which is what the flag's test asserts.
+	// changed. It skips the read of the cache only: a check that passes is still
+	// recorded, so the run after this one can be answered from it. A check with
+	// no inputs is never cached, so NoCache changes nothing for it.
 	NoCache bool
+	// CacheDir is the directory the result cache keeps its entries in. Empty turns
+	// the cache off, so every check runs as it did before the cache existed. The
+	// environment passes Root/.antifailure/check-cache. The directory is passed in
+	// rather than derived here so this package does not depend on the state layout.
+	CacheDir string
+
+	// headOnce and headSHA hold the commit Root is checked out at, read once for
+	// the whole Runner so a run of many checks does not start git once per check.
+	headOnce sync.Once
+	headSHA  string
 }
 
 // Run executes the specs in order and returns one result per spec, in the same
@@ -148,8 +166,7 @@ func (r *Runner) Run(ctx context.Context, specs []Spec) []Result {
 			results = append(results, r.finish(s, outcome{blocked: "was not run: " + err.Error()}, r.now()))
 			continue
 		}
-		start := r.now()
-		results = append(results, r.finish(s, r.runOne(ctx, s), start))
+		results = append(results, r.runSpec(ctx, s))
 	}
 	return results
 }

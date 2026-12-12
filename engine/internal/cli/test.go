@@ -97,7 +97,11 @@ them on this machine whatever the organization decided.`),
 			}
 			// Coverage never fails the command: it is a report about the run, and
 			// the run's verdict is decided by the workflows alone.
-			cov := testCoverage(e, m, rep.Results, started)
+			// A project with only checks has no routes and no workflows to count.
+			var cov *coverage.Report
+			if !m.ChecksOnly() {
+				cov = testCoverage(e, m, rep.Results, started)
+			}
 			checks, err := o.RunChecks(cmd.Context(), only)
 			if err != nil {
 				return err
@@ -183,7 +187,8 @@ them on this machine whatever the organization decided.`),
 			if len(checks) > 0 {
 				printChecksSummary(e, checks)
 			}
-			if text := cov.Text(10); text != "" {
+			if cov == nil {
+			} else if text := cov.Text(10); text != "" {
 				e.Out.Println("")
 				e.Out.Raw(text)
 			}

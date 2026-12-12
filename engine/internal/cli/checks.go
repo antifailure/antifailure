@@ -52,7 +52,7 @@ func reportChecks(results []check.Result, now time.Time) []report.Check {
 	return out
 }
 
-// checkAgo says how long ago a cached result was recorded, in the words a report
+// checkAgo says how long ago a cached result was recorded, in words a report
 // reads. The cache is what reads it; the wording lives here with the report.
 func checkAgo(d time.Duration) string {
 	switch {
@@ -67,6 +67,41 @@ func checkAgo(d time.Duration) string {
 	}
 }
 
+// shortAgo is checkAgo in the form a terminal row takes: "12m ago", "3h ago",
+// "2 days ago". It is the form the cached row reads, so a row that says it ran
+// "3h ago" is the one the documentation shows.
+func shortAgo(d time.Duration) string {
+	switch {
+	case d < time.Minute:
+		return "under a minute ago"
+	case d < time.Hour:
+		return fmt.Sprintf("%dm ago", int(d/time.Minute))
+	case d < 24*time.Hour:
+		return fmt.Sprintf("%dh ago", int(d/time.Hour))
+	default:
+		return fmt.Sprintf("%s ago", plural(int(d/(24*time.Hour)), "day", "days"))
+	}
+}
+
+// cachedText is the row for a check answered from the cache. It says when the
+// recorded pass ran, the commit it ran at when one is known, and that the inputs
+// are unchanged, which is why the command did not run again.
+func cachedText(word string, r check.Result, now time.Time) string {
+	ran := "ran " + shortAgo(now.Sub(r.CachedAt))
+	if r.CachedSHA != "" {
+		ran += " on " + shortSHA(r.CachedSHA)
+	}
+	return fmt.Sprintf("%s (cached: %s, inputs unchanged)", word, ran)
+}
+
+// shortSHA is the seven character form of a commit, the one a person reads.
+func shortSHA(sha string) string {
+	if len(sha) > 7 {
+		return sha[:7]
+	}
+	return sha
+}
+
 // printCheckRows writes one row per check under a heading the caller prints. A
 // failure or a block shows its detail beneath it, indented as the workflows'
 // detail is, so the output that explains the verdict is the output that reads
@@ -79,7 +114,7 @@ func printCheckRows(e *Env, results []check.Result, now time.Time) {
 			text = fmt.Sprintf("%s in %s", word, r.Duration.Round(time.Millisecond))
 		}
 		if r.Cached {
-			text = fmt.Sprintf("%s (cached, recorded %s)", word, checkAgo(now.Sub(r.CachedAt)))
+			text = cachedText(word, r, now)
 		}
 		e.Out.Status(symbol, r.Name, text)
 		if r.Verdict != check.VerdictPass && r.Detail != "" {

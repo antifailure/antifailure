@@ -198,6 +198,7 @@ af ci --report report.md --report-json report.json --keep
 | `--keep` | `false` | Leave the environment up, for debugging a failure. |
 | `--load` | `false` | Generate load even when the manifest's load block is off. |
 | `--load-during-agents` | `false` | Run the load phase at the same time as the agents, so each is measured under the other's traffic. Applies when load runs. |
+| `--no-cache` | `false` | Run every check again, even when nothing it reads has changed since its last run. |
 | `--report` | - | Write the report here as well as to the terminal. |
 | `--report-json` | - | Write the same report here as JSON, for a program to read. |
 | `--runner` | - | Path to the runner's entry point. |
@@ -2663,6 +2664,12 @@ crashed, a page that never loaded, or a persona with no password is not
 evidence about the application, and charging it to the application is how
 people learn to ignore the results. Only a real failure exits non zero.
 
+The manifest's checks run after the workflows, each one a plain command judged
+by its exit status. A check that fails fails the run only when policy.check_failed
+is fail; a check that cannot start is blocked and counts against nothing. A
+manifest with checks and no workflows runs no browser at all, and needs no
+environment, when it declares nothing else that needs one.
+
 A run that reports to a control plane uploads each workflow's video, trace and
 screenshot once it finishes, if the organization has turned on artifact
 storage, and the run's page in the console shows them. AF_ARTIFACTS=local keeps
@@ -2683,6 +2690,7 @@ af test --only checkout --headed
 | `--branch` | - | Branch to run against, defaulting to the checked out one. |
 | `--concurrency` | `0` | At most this many workflows marked independent run at once. 0 uses the runner's default: the smaller of 4 and the CPU count, or AF_CONCURRENCY when that is set. |
 | `--headed` | `false` | Show the browser rather than running it hidden. |
+| `--no-cache` | `false` | Run every check again, even when nothing it reads has changed since its last run. |
 | `--only` | - | Run just these workflows, by name, from either list. |
 | `--runner` | - | Path to the runner's entry point. |
 

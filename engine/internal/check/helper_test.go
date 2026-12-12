@@ -57,6 +57,20 @@ func TestHelperProcess(t *testing.T) {
 		_, _ = f.WriteString(args[2] + "\n")
 		_ = f.Close()
 		os.Exit(0)
+	case "flagged":
+		// Appends its name to the counter file, then fails while the flag file
+		// exists. The cache tests use it to get a failure from the same inputs
+		// that earlier passed.
+		f, err := os.OpenFile(args[2], os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+		if err != nil {
+			os.Exit(3)
+		}
+		_, _ = f.WriteString(args[3] + "\n")
+		_ = f.Close()
+		if _, err := os.Stat(args[1]); err == nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
 	case "sleep":
 		d, _ := time.ParseDuration(args[1])
 		time.Sleep(d)

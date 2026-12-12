@@ -1030,8 +1030,17 @@ type Check struct {
 	ExpectExit int `json:"expect_exit,omitempty" yaml:"expect_exit,omitempty"`
 	// Inputs are globs, relative to the manifest directory, of the files whose
 	// contents the result depends on. Declaring them is what makes the result
-	// cacheable: a later run whose inputs hash the same is answered from the
-	// recorded result, and the report says so.
+	// cacheable: a later run whose inputs hash the same is answered from the last
+	// recorded pass, and the report says so. A glob that matches no files blocks
+	// the check, because there is nothing to key the cache on.
+	//
+	// Do not declare inputs on a check that depends on a database, the network,
+	// the clock, environment variables, or any file outside inputs. The cache
+	// cannot see those changes, so it would keep answering with a stale pass.
+	// Declare them on pure checks such as unit tests, a type checker, or a linter
+	// run over source files. A service check that declares inputs is also keyed
+	// on its image digest, but a service check usually talks to the database, so
+	// it should not declare inputs at all.
 	Inputs []string `json:"inputs,omitempty" yaml:"inputs,omitempty"`
 }
 

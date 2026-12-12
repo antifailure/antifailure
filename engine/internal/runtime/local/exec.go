@@ -133,3 +133,14 @@ func execCallFailed(parent, ectx context.Context, image string, err error) (Exec
 	}
 	return ExecOutcome{ImageID: image}, aferrors.Wrap(err, aferrors.AFRUN002, "endpoint", dockerutil.Host())
 }
+
+// ContainerImageID is the image a container was created from, as the daemon
+// names it. It is the digest a check result records, read without running
+// anything, so a check can be keyed on the build of the toolchain it would run in.
+func (r *Runtime) ContainerImageID(ctx context.Context, containerID string) (string, error) {
+	insp, err := r.cli.ContainerInspect(ctx, containerID, client.ContainerInspectOptions{})
+	if err != nil {
+		return "", aferrors.Wrap(err, aferrors.AFRUN002, "endpoint", dockerutil.Host())
+	}
+	return insp.Container.Image, nil
+}
