@@ -80,11 +80,11 @@ func Parse(s string) (Spec, bool, error) {
 	}
 	index, err := strconv.Atoi(parts[0])
 	if err != nil {
-		return Spec{}, false, fmt.Errorf("shard spec %q has invalid index: %v", s, err)
+		return Spec{}, false, fmt.Errorf("shard spec %q has invalid index: %w", s, err)
 	}
 	total, err := strconv.Atoi(parts[1])
 	if err != nil {
-		return Spec{}, false, fmt.Errorf("shard spec %q has invalid total: %v", s, err)
+		return Spec{}, false, fmt.Errorf("shard spec %q has invalid total: %w", s, err)
 	}
 	if index < 1 {
 		return Spec{}, false, fmt.Errorf("shard spec %q: index must be at least 1", s)
@@ -236,9 +236,7 @@ func WriteReport(path string, spec Spec, pkgs []string) error {
 	}
 	var lines []string
 	lines = append(lines, fmt.Sprintf("shard %d/%d", spec.Index, spec.Total))
-	for _, pkg := range pkgs {
-		lines = append(lines, pkg)
-	}
+	lines = append(lines, pkgs...)
 	return os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644)
 }
 

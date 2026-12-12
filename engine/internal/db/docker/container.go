@@ -176,6 +176,12 @@ func (p *Provider) startWithRetry(
 		if isNoSpace(err) {
 			return started{}, aferrors.Wrap(err, aferrors.AFRUN020, "detail", err.Error())
 		}
+		if ctx.Err() != nil {
+			// The create was interrupted, and the daemon may still finish it.
+			cleanupCtx, cancel := dockerutil.CleanupContext(ctx)
+			defer cancel()
+			p.removeAbandonedCreate(cleanupCtx, name)
+		}
 		return started{}, fmt.Errorf("db.docker: create the container %s: %w", name, err)
 	}
 
@@ -414,6 +420,46 @@ func (p *Provider) remove(ctx context.Context, ref string) error {
 		return p.waitForRemoval(ctx, ref)
 	}
 	return fmt.Errorf("db.docker: remove %s: %w", ref, err)
+}
+
+// createSettlePoll is how often removeAbandonedCreate looks for a container
+// the daemon is still creating. createSettleLimit is how long it looks.
+// Both are variables so a test can shorten them.
+var (
+	createSettlePoll  = 100 * time.Millisecond
+	createSettleLimit = 3 * time.Second
+)
+
+// removeAbandonedCreate cleans up after a ContainerCreate whose client gave up
+// on it. The daemon finishes a create after the client has stopped waiting, so
+// the container can appear a moment later, after the caller has already looked
+// and found nothing, and nothing else holds its identifier. This polls for the
+// container for up to createSettleLimit and removes it if it shows up.
+//
+// Best effort: its errors are not returned, because the create error is what
+// the caller reports.
+func (p *Provider) removeAbandonedCreate(ctx context.Context, name string) {
+	deadline := time.NewTimer(createSettleLimit)
+	defer deadline.Stop()
+	ticker := time.NewTicker(createSettlePoll)
+	defer ticker.Stop()
+	for {
+		_, err := p.cli.ContainerInspect(ctx, name, client.ContainerInspectOptions{})
+		if err == nil {
+			_ = p.remove(ctx, name)
+			return
+		}
+		if !cerrdefs.IsNotFound(err) {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-deadline.C:
+			return
+		case <-ticker.C:
+		}
+	}
 }
 
 // waitForRemoval polls until the daemon reports the container gone. It returns
