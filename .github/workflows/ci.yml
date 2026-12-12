@@ -3607,6 +3607,10 @@ jobs:
     permissions:
       contents: read
       id-token: write
+      # Dogfood's comment job asks for this, and a called workflow may not ask
+      # for more than its caller grants, even for a job that never runs on a
+      # push: the whole run was refused at startup without it.
+      pull-requests: write
 
   # This one check name is what the publish gate waits on. Every fast-lane job
   # that runs on each push is listed here or reached through a job listed here.
