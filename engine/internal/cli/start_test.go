@@ -995,3 +995,32 @@ func TestTheMaskingRulesRungComesRightAfterTheSource(t *testing.T) {
 	}
 	t.Fatal("no source rung")
 }
+
+// af start asked for SUPABASE_API_KEY, a name the Supabase provider never
+// reads, so a person who set it was still refused by af up. The name asked for
+// is the one the provider reads, and a manifest's own api_key_env still wins.
+func TestStartAsksForTheKeyTheProviderReads(t *testing.T) {
+	cases := []struct {
+		name, apiKeyEnv, want string
+	}{
+		{"default", "", "SUPABASE_ACCESS_TOKEN"},
+		{"manifest choice", "MY_SUPABASE_TOKEN", "MY_SUPABASE_TOKEN"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			e := &Env{Out: NewOutput(&bytes.Buffer{}, &bytes.Buffer{}), WorkDir: t.TempDir(), Getenv: func(string) string { return "" }}
+			m := &schema.Manifest{Database: &schema.Database{Provider: schema.DBSupabase, Project: "abcdefghijklmnop", APIKeyEnv: c.apiKeyEnv}}
+			s := databaseState(t.Context(), e, m, goldenFinding{})
+			if s.state != StageBlocked {
+				t.Fatalf("state %q (%s), want blocked on the missing key", s.state, s.detail)
+			}
+			if !strings.Contains(s.detail, c.want+" was not found") || strings.Contains(s.detail, "SUPABASE_API_KEY") {
+				t.Errorf("detail %q does not name %s", s.detail, c.want)
+			}
+			if s.command != "af secret set "+c.want {
+				t.Errorf("command %q, want af secret set %s", s.command, c.want)
+			}
+		})
+	}
+}

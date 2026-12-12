@@ -583,7 +583,7 @@ func databaseState(ctx context.Context, e *Env, m *schema.Manifest, g goldenFind
 		s.command = "af explain"
 		return s
 	}
-	name := m.Database.APIKeyEnv
+	name := env.ProviderKeyName(m.Database)
 	if name == "" {
 		name = strings.ToUpper(string(provider)) + "_API_KEY"
 	}

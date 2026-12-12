@@ -124,6 +124,21 @@ func requiredSecretCandidates(m *schema.Manifest) []MissingSecret {
 	return out
 }
 
+// ProviderKeyName is the variable a hosted database provider reads its key
+// from: the manifest's api_key_env when it sets one, otherwise the provider's
+// own default. It is empty for a provider that reads no key. af start used to
+// build the name from the provider (SUPABASE_API_KEY) and so asked for a
+// variable the provider never reads.
+func ProviderKeyName(db *schema.Database) string {
+	if db == nil {
+		return ""
+	}
+	if db.APIKeyEnv != "" {
+		return db.APIKeyEnv
+	}
+	return providerKeyNames[db.Provider]
+}
+
 func databaseSecretCandidates(db *schema.Database) []MissingSecret {
 	if db == nil {
 		return nil
