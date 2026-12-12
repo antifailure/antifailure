@@ -342,6 +342,7 @@ var doctorChecks = []doctorCheck{
 	checkPostgresClient,
 	checkModelKey,
 	checkWebhookDelivery,
+	checkAuthMail,
 	checkLeftoverEnvironments,
 }
 
