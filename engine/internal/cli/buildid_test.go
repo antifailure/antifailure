@@ -170,7 +170,7 @@ func buildTestArchive(t *testing.T, root string) []byte {
 // updateAgainst runs performUpdate on a fake release source that publishes one
 // release with the given metadata. It returns the result, the error, every
 // path the source was asked for, and the installed binary's path.
-func updateAgainst(t *testing.T, current, tag string, draft, prerelease bool) (updateResult, error, []string, string) {
+func updateAgainst(t *testing.T, current, tag string, draft, prerelease bool) (updateResult, []string, string, error) {
 	t.Helper()
 	executable, _ := updateInstallation(t)
 	archiveName := "antifailure_" + bareVersion(tag) + "_linux_amd64"
@@ -199,12 +199,12 @@ func updateAgainst(t *testing.T, current, tag string, draft, prerelease bool) (u
 	result, err := performUpdate(context.Background(), executable, "", current, "linux", "amd64", s.URL+"/latest", s.URL, s.Client(), false)
 	mu.Lock()
 	defer mu.Unlock()
-	return result, err, append([]string(nil), requested...), executable
+	return result, append([]string(nil), requested...), executable, err
 }
 
 func TestUpdateFromLegacyToBuild(t *testing.T) {
 	tag := "build-" + newerBuildID
-	result, err, requested, executable := updateAgainst(t, "v1.10.0", tag, false, false)
+	result, requested, executable, err := updateAgainst(t, "v1.10.0", tag, false, false)
 	if err != nil {
 		t.Fatalf("a legacy install did not update to a build: %v", err)
 	}
@@ -223,7 +223,7 @@ func TestUpdateFromLegacyToBuild(t *testing.T) {
 
 func TestUpdateFromOlderBuildToNewerBuild(t *testing.T) {
 	tag := "build-" + newerBuildID
-	result, err, _, executable := updateAgainst(t, "build-"+olderBuildID, tag, false, false)
+	result, _, executable, err := updateAgainst(t, "build-"+olderBuildID, tag, false, false)
 	if err != nil {
 		t.Fatalf("an older build did not update to a newer one: %v", err)
 	}
@@ -237,7 +237,7 @@ func TestUpdateFromOlderBuildToNewerBuild(t *testing.T) {
 }
 
 func TestUpdateRefusesToDowngradeToOlderBuild(t *testing.T) {
-	result, err, requested, executable := updateAgainst(t, "build-"+newerBuildID, "build-"+olderBuildID, false, false)
+	result, requested, executable, err := updateAgainst(t, "build-"+newerBuildID, "build-"+olderBuildID, false, false)
 	if err == nil || !strings.Contains(err.Error(), "the installed build is newer than the newest published build; refusing to downgrade") {
 		t.Fatalf("a newer build was not refused as a downgrade: %v", err)
 	}
@@ -255,7 +255,7 @@ func TestUpdateRefusesToDowngradeToOlderBuild(t *testing.T) {
 
 func TestUpdateOfEqualBuildIsANoOp(t *testing.T) {
 	tag := "build-" + newerBuildID
-	result, err, requested, executable := updateAgainst(t, tag, tag, false, false)
+	result, requested, executable, err := updateAgainst(t, tag, tag, false, false)
 	if err != nil {
 		t.Fatalf("the current build should be a no-op: %v", err)
 	}
@@ -272,7 +272,7 @@ func TestUpdateOfEqualBuildIsANoOp(t *testing.T) {
 }
 
 func TestUpdateToLegacyLatestStillWorks(t *testing.T) {
-	result, err, requested, _ := updateAgainst(t, "v1.10.0", "v1.10.1", false, false)
+	result, requested, _, err := updateAgainst(t, "v1.10.0", "v1.10.1", false, false)
 	if err != nil {
 		t.Fatalf("the legacy release path failed: %v", err)
 	}
@@ -285,7 +285,7 @@ func TestUpdateToLegacyLatestStillWorks(t *testing.T) {
 }
 
 func TestUpdateRefusesMalformedBuildTag(t *testing.T) {
-	result, err, requested, _ := updateAgainst(t, "v1.10.0", "build-garbage", false, false)
+	result, requested, _, err := updateAgainst(t, "v1.10.0", "build-garbage", false, false)
 	if err == nil || !strings.Contains(err.Error(), "did not name a published build or stable version") {
 		t.Fatalf("a malformed build tag was not refused clearly: %v", err)
 	}
@@ -304,7 +304,7 @@ func TestUpdateRefusesPrereleaseAndDraftBuilds(t *testing.T) {
 		{"draft", true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err, requested, _ := updateAgainst(t, "v1.10.0", tag, tc.draft, tc.prerelease)
+			result, requested, _, err := updateAgainst(t, "v1.10.0", tag, tc.draft, tc.prerelease)
 			if err == nil || !strings.Contains(err.Error(), "did not name a published build") {
 				t.Fatalf("a %s build was not refused: %v", tc.name, err)
 			}
