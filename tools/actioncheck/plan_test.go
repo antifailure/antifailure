@@ -130,11 +130,11 @@ func TestThePlanGateFailsWhenItCannotRunTheStep(t *testing.T) {
 	}
 }
 
-// The carried dispatch is only GitHub's rendering if CI hands it over. The step
+// The carried dispatch is only GitHub's rendering if the nightly workflow hands it over. The step
 // that runs this command has to set AF_DISPATCH from the same expression the
 // example passes, or the gate quietly runs only the values typed above.
 func TestCIHandsTheGateGitHubsOwnRendering(t *testing.T) {
-	body, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "ci.yml"))
+	body, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "nightly.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,12 +157,12 @@ func TestCIHandsTheGateGitHubsOwnRendering(t *testing.T) {
 			}
 			found++
 			if got, _ := s.Env["AF_DISPATCH"].(string); got != "${{ toJSON(inputs) }}" {
-				t.Errorf("the CI step running actioncheck sets AF_DISPATCH to %q, want "+
+				t.Errorf("the nightly step running actioncheck sets AF_DISPATCH to %q, want "+
 					"${{ toJSON(inputs) }}, the expression examples/github-workflow.yml passes", got)
 			}
 		}
 	}
 	if found != 1 {
-		t.Fatalf("found %d CI steps running actioncheck, want exactly one", found)
+		t.Fatalf("found %d nightly steps running actioncheck, want exactly one", found)
 	}
 }
