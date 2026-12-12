@@ -1013,7 +1013,7 @@ export function finaliseExploration(raw: RawExploration, secrets: readonly strin
   const goal = raw.goal;
   const scrubMove = (m: Move): Move =>
     m.kind === 'goto' ? { ...m, url: scrub(m.url) }
-      : m.kind === 'fill' ? { ...m, value: scrub(m.value) }
+      : m.kind === 'fill' ? { ...m, field: scrub(m.field), value: scrub(m.value) }
         : { ...m, control: scrub(m.control) };
   return {
     name: goal.name,

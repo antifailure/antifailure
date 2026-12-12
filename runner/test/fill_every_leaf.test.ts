@@ -14,6 +14,7 @@ import { finaliseWorkflowResult, type RawWorkflowResult, type WorkflowResult } f
 import {
   finaliseExploration,
   type Exploration,
+  type Move,
   type RawExploration,
 } from '../src/explore.ts';
 import type { Workflow } from '../src/workflow.ts';
@@ -116,6 +117,40 @@ const EXPLORATION_KEYS: Record<Exclude<keyof Exploration, 'observations'>, true>
   durationMs: true,
 };
 
+// Every kind of journey move. The Record over the kind union makes a new move
+// kind a compile error until the sample names it, and the runtime check below
+// catches a sample that drops one.
+const MOVE_KINDS: Record<Move['kind'], true> = {
+  goto: true,
+  fill: true,
+  click: true,
+};
+
+// The journey the sample carries: one move of each kind. Every string property
+// other than the discriminant holds TEXT, so each one must come back scrubbed
+// and every one is a leaf the sentinel check looks at.
+const JOURNEY: readonly Move[] = [
+  { kind: 'goto', url: TEXT },
+  { kind: 'fill', field: TEXT, value: TEXT },
+  { kind: 'click', control: TEXT },
+];
+
+function assertJourneyIsFullySampled(journey: readonly Move[]): void {
+  const kinds = new Set(journey.map((m) => m.kind));
+  assert.deepEqual(
+    [...kinds].sort(),
+    Object.keys(MOVE_KINDS).sort(),
+    'the journey sample names every move kind',
+  );
+  for (const move of journey) {
+    for (const [key, value] of Object.entries(move)) {
+      if (key === 'kind') continue;
+      assert.equal(typeof value, 'string', `${move.kind}.${key} is a string leaf`);
+      assert.equal(value, TEXT, `${move.kind}.${key} carries the sample text`);
+    }
+  }
+}
+
 // observations is attached after finalising, by the authorization reading in
 // access.ts, so the finalising step never sees it and is not asked to.
 
@@ -182,11 +217,7 @@ test('a fully populated exploration keeps the sentinel out of every reported fie
     reached: true,
     signIns: [TEXT],
     pursuitSteps: [TEXT],
-    journey: [
-      { kind: 'goto', url: ADDRESS },
-      { kind: 'fill', field: 'email', value: TEXT },
-      { kind: 'click', control: TEXT },
-    ],
+    journey: JOURNEY,
     findings: [{
       kind: 'no_effect',
       url: ADDRESS,
@@ -214,6 +245,7 @@ test('a fully populated exploration keeps the sentinel out of every reported fie
   const out = finaliseExploration(raw, SECRETS);
   assertKeySet(out, Object.keys(EXPLORATION_KEYS), 'Exploration');
   assertKeySet(out.viewport, ['name', 'width', 'height', 'mobile'], 'Viewport');
+  assertJourneyIsFullySampled(raw.journey);
   assertSentinelOnlyWhereAllowed(out);
 });
 

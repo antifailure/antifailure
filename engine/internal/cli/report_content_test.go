@@ -3,6 +3,8 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -94,6 +96,24 @@ func fullRun(x explore.Exploration) report.Run {
 		},
 		Duration: "42s",
 	}
+}
+
+// reportFormPaths gives writeReport fresh temp paths for the report file, the
+// JSON file and the job summary, and points e.Getenv at the summary path. Each
+// call gets its own directory, so parallel subtests share nothing.
+func reportFormPaths(t *testing.T, e *Env) (reportPath, jsonPath, summaryPath string) {
+	t.Helper()
+	dir := t.TempDir()
+	reportPath = filepath.Join(dir, "report.md")
+	jsonPath = filepath.Join(dir, "report.json")
+	summaryPath = filepath.Join(dir, "step-summary.md")
+	e.Getenv = func(key string) string {
+		if key == "GITHUB_STEP_SUMMARY" {
+			return summaryPath
+		}
+		return ""
+	}
+	return reportPath, jsonPath, summaryPath
 }
 
 // TestReportContent_NoPageContentInAnyForm proves that page content never
@@ -194,10 +214,43 @@ func TestReportContent_NoPageContentInAnyForm(t *testing.T) {
 			},
 			wantSafe: true,
 		},
+		{
+			name: "report markdown file",
+			runForm: func(t *testing.T, e *Env, buf *bytes.Buffer) []byte {
+				reportPath, jsonPath, _ := reportFormPaths(t, e)
+				writeReport(e, run, reportPath, jsonPath)
+				b, err := os.ReadFile(reportPath)
+				require.NoError(t, err)
+				return b
+			},
+			wantSafe: false,
+		},
+		{
+			name: "report json file",
+			runForm: func(t *testing.T, e *Env, buf *bytes.Buffer) []byte {
+				reportPath, jsonPath, _ := reportFormPaths(t, e)
+				writeReport(e, run, reportPath, jsonPath)
+				b, err := os.ReadFile(jsonPath)
+				require.NoError(t, err)
+				return b
+			},
+			wantSafe: true,
+		},
+		{
+			name: "github step summary file",
+			runForm: func(t *testing.T, e *Env, buf *bytes.Buffer) []byte {
+				reportPath, jsonPath, summaryPath := reportFormPaths(t, e)
+				writeReport(e, run, reportPath, jsonPath)
+				b, err := os.ReadFile(summaryPath)
+				require.NoError(t, err)
+				return b
+			},
+			wantSafe: false,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var buf bytes.Buffer
-			e := &Env{Out: NewOutput(&buf, &buf)}
+			e := &Env{Out: NewOutput(&buf, &buf), Getenv: func(string) string { return "" }}
 			e.Out.Format = FormatJSON
 			out := string(tc.runForm(t, e, &buf))
 			require.NotEmpty(t, out, "form %s must produce output", tc.name)
