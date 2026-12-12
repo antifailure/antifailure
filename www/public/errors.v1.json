@@ -168,6 +168,17 @@
       "planned": false
     },
     {
+      "code": "AF-AGT-025",
+      "area": "AGT",
+      "areaName": "Agents",
+      "message": "The agent runner's browser cannot start: {detail}",
+      "resolution": "{next_step}",
+      "docs": "https://antifailure.dev/docs/concepts/agents",
+      "retryable": false,
+      "exitCode": 3,
+      "planned": false
+    },
+    {
       "code": "AF-BLD-001",
       "area": "BLD",
       "areaName": "Build",

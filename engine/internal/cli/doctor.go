@@ -164,7 +164,8 @@ func (p systemProber) Private(path string) error { return privatefs.Check(path) 
 func (p systemProber) HostShell() (string, error) { return hostshell.Find() }
 
 func newDoctorCommand(env *Env) *cobra.Command {
-	return &cobra.Command{
+	var probeCheckout bool
+	cmd := &cobra.Command{
 		Use:   "doctor",
 		Short: "Check that this machine can run Antifailure, and say how to fix what cannot",
 		Long: strings.TrimSpace(`
@@ -173,13 +174,20 @@ something is wrong and stops is worse than no diagnostic, because it costs the
 same attention and yields nothing.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			ctx := cmd.Context()
+			if probeCheckout {
+				ctx = withCheckoutProbe(ctx)
+			}
 			prober := systemProber{getenv: env.Getenv}
 			if env.Out.Format == FormatJSON {
-				return renderDoctor(env, RunDoctor(cmd.Context(), env, prober))
+				return renderDoctor(env, RunDoctor(ctx, env, prober))
 			}
-			return runDoctorText(cmd.Context(), env, prober, doctorChecks)
+			return runDoctorText(ctx, env, prober, doctorChecks)
 		},
 	}
+	cmd.Flags().BoolVar(&probeCheckout, "probe-checkout-runner", false,
+		"Also launch the browser from a runner inside this checkout. That runs code from the checkout, so only use it on a checkout you trust")
+	return cmd
 }
 
 // runDoctorText is the terminal form: each line is printed the moment its

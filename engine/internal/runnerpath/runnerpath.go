@@ -94,6 +94,10 @@ func inCheckout(dir string) []string {
 	return found
 }
 
+// executable is os.Executable, held in a variable so a test can stand the
+// binary inside a checkout.
+var executable = os.Executable
+
 // besideTheBinary is where an installed release keeps the runner it shipped
 // with, rather than fetching one.
 //
@@ -103,7 +107,7 @@ func inCheckout(dir string) []string {
 // packaged install `af runner install` could find the shipped runner and
 // `af ci` could not.
 func besideTheBinary() []string {
-	self, err := os.Executable()
+	self, err := executable()
 	if err != nil {
 		return nil
 	}
@@ -111,5 +115,75 @@ func besideTheBinary() []string {
 	return []string{
 		filepath.Join(dir, "runner"),
 		filepath.Join(dir, "..", "share", "antifailure", "runner"),
+	}
+}
+
+// Trusted reports whether the runner at dir may run code: whether af may start
+// node in it and launch its browser. It is the gate on every diagnostic that
+// executes a runner, and a runner that fails it is only ever inspected.
+//
+// A runner is trusted in two places. Home is the copy af runner install
+// writes, from a release that was downloaded and installed by the user. The
+// runner beside the binary is the copy a release shipped with. Both were put
+// on the machine by something other than the checkout being worked on.
+//
+// Anything else is untrusted, including the runner/ directory of a checkout,
+// because that directory is whatever the repository says it is. A diagnostic
+// that starts node there runs the repository's own code, so `af doctor` on a
+// freshly cloned branch would execute a script and a dependency the branch
+// introduced. A dev build sitting in a checkout is not trusted either, because
+// the binary's neighbour runner/ is then the checkout's runner/ again.
+//
+// Paths are compared after resolving symlinks, so a link pointing at Home or
+// at the shipped runner is trusted and a link inside a checkout pointing out
+// is judged by where it leads.
+func Trusted(dir string) bool {
+	target := resolvePath(dir)
+	if home, err := Home(); err == nil && target == resolvePath(home) {
+		return true
+	}
+	for _, shipped := range besideTheBinary() {
+		if resolvePath(shipped) == target {
+			return !withinCheckout(target)
+		}
+	}
+	return false
+}
+
+// resolvePath returns the absolute path of p with every symlink in it
+// resolved. A path that does not exist is resolved through its nearest
+// ancestor that does, so Home is compared the same way whether or not it has
+// been created yet.
+func resolvePath(p string) string {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		abs = filepath.Clean(p)
+	}
+	var rest []string
+	for d := abs; ; {
+		if real, err := filepath.EvalSymlinks(d); err == nil {
+			return filepath.Join(append([]string{real}, rest...)...)
+		}
+		parent := filepath.Dir(d)
+		if parent == d {
+			return abs
+		}
+		rest = append([]string{filepath.Base(d)}, rest...)
+		d = parent
+	}
+}
+
+// withinCheckout reports whether dir, or any directory above it, holds a .git
+// entry. dir is expected to be resolved already.
+func withinCheckout(dir string) bool {
+	for d := dir; ; {
+		if _, err := os.Stat(filepath.Join(d, ".git")); err == nil {
+			return true
+		}
+		parent := filepath.Dir(d)
+		if parent == d {
+			return false
+		}
+		d = parent
 	}
 }

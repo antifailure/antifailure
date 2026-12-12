@@ -135,10 +135,14 @@ Installed is not the same as able to run. ` + "`" + `af runner install` + "`" + 
 launching the browser headless and opening a blank page, and says Ready only
 when that worked. On a fresh Linux host Chromium often installs and then cannot
 start because system libraries are missing; the install then exits non zero,
-names the libraries ` + "`" + `ldd` + "`" + ` reports as not found, and prints the command that
+names the libraries it finds missing, and prints the command that
 installs them for the distribution it finds (` + "`" + `sudo npx playwright install-deps
 chromium` + "`" + ` on Debian and Ubuntu). ` + "`" + `af runner check` + "`" + ` and ` + "`" + `af doctor` + "`" + ` run the same
-launch.
+launch, but only for the installed runner or the one shipped with the binary.
+When the browser cannot start, ` + "`" + `af runner check` + "`" + ` exits non zero and says why,
+so a runner that cannot drive a browser is never reported as ready.
+A runner inside the checkout is code from the checkout, so launching its browser
+needs ` + "`" + `--probe-checkout-runner` + "`" + `, which you should use only on a checkout you trust.
 
 ## The model
 
@@ -20082,13 +20086,17 @@ something is wrong and stops is worse than no diagnostic, because it costs the
 same attention and yields nothing.
 
 ` + "`" + "`" + "`" + `
-af doctor
+af doctor [flags]
 ` + "`" + "`" + "`" + `
 
 ` + "`" + "`" + "`" + `
 af doctor
 af doctor -o json
 ` + "`" + "`" + "`" + `
+
+| Flag | Default | What it does |
+| --- | --- | --- |
+| ` + "`" + `--probe-checkout-runner` + "`" + ` | ` + "`" + `false` + "`" + ` | Also launch the browser from a runner inside this checkout. That runs code from the checkout, so only use it on a checkout you trust. |
 
 ### ` + "`" + `af down` + "`" + `
 
@@ -22193,12 +22201,16 @@ A runner whose package.json cannot be parsed used to land in the first of those
 and report itself complete.
 
 ` + "`" + "`" + "`" + `
-af runner check
+af runner check [flags]
 ` + "`" + "`" + "`" + `
 
 ` + "`" + "`" + "`" + `
 af runner check
 ` + "`" + "`" + "`" + `
+
+| Flag | Default | What it does |
+| --- | --- | --- |
+| ` + "`" + `--probe-checkout-runner` + "`" + ` | ` + "`" + `false` + "`" + ` | Also launch the browser from a runner inside this checkout. That runs code from the checkout, so only use it on a checkout you trust. |
 
 ### ` + "`" + `af runner install` + "`" + `
 
@@ -24125,6 +24137,18 @@ Workflow {workflow} was stopped by its budget before it reached a verdict: {deta
 | Exit code | ` + "`" + `9` + "`" + ` |
 | Retryable | No. Retrying the same operation unchanged will fail the same way. |
 | More | [guides/workflows](/docs/guides/workflows) |
+
+### AF-AGT-025
+
+The agent runner's browser cannot start: {detail}
+
+**What to do.** {next_step}
+
+| | |
+| --- | --- |
+| Exit code | ` + "`" + `3` + "`" + ` |
+| Retryable | No. Retrying the same operation unchanged will fail the same way. |
+| More | [concepts/agents](/docs/concepts/agents) |
 
 ## Build
 

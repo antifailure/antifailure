@@ -212,6 +212,18 @@ Workflow {workflow} was stopped by its budget before it reached a verdict: {deta
 | Retryable | No. Retrying the same operation unchanged will fail the same way. |
 | More | [guides/workflows](/docs/guides/workflows) |
 
+### AF-AGT-025
+
+The agent runner's browser cannot start: {detail}
+
+**What to do.** {next_step}
+
+| | |
+| --- | --- |
+| Exit code | `3` |
+| Retryable | No. Retrying the same operation unchanged will fail the same way. |
+| More | [concepts/agents](/docs/concepts/agents) |
+
 ## Build
 
 ### AF-BLD-001

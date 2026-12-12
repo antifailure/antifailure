@@ -38,6 +38,8 @@ const (
 	// Workflow {workflow} was stopped by its budget before it reached a
 	// verdict: {detail}
 	AFAGT024 Code = "AF-AGT-024"
+	// The agent runner's browser cannot start: {detail}
+	AFAGT025 Code = "AF-AGT-025"
 
 	// Build
 	// The build for service {service} failed after {duration}.
@@ -750,6 +752,15 @@ var catalog = map[Code]Entry{
 		Docs:      "guides/workflows",
 		Retryable: false,
 		ExitCode:  ExitInterruptedClean,
+	},
+	AFAGT025: {
+		Code:      AFAGT025,
+		Area:      "AGT",
+		Message:   "The agent runner's browser cannot start: {detail}",
+		NextStep:  "{next_step}",
+		Docs:      "concepts/agents",
+		Retryable: false,
+		ExitCode:  ExitConfiguration,
 	},
 	AFBLD001: {
 		Code:      AFBLD001,

@@ -1041,6 +1041,13 @@ errors:
     docs: guides/workflows
     retryable: false
     exit_code: 9
+  - code: AF-AGT-025
+    area: AGT
+    message: "The agent runner's browser cannot start: {detail}"
+    next_step: "{next_step}"
+    docs: concepts/agents
+    retryable: false
+    exit_code: 3
   - code: AF-AGT-010
     area: AGT
     message: "Invariant {invariant} did not finish within {timeout}."

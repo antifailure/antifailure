@@ -2,11 +2,14 @@ package cli
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/runnerpath"
 )
 
@@ -376,5 +379,95 @@ func TestABlockerWithADifferentRemedyStillGetsTheClosingHint(t *testing.T) {
 	remedies := []string{"Install node from https://nodejs.org, then run af runner check again."}
 	if namesRunnerInstall(remedies) {
 		t.Error("a node remedy was treated as already naming af runner install")
+	}
+}
+
+// stubProbeBrowser replaces the browser probe for one test, so checkRunner can
+// be asked about a browser that launched or did not, without a node process.
+func stubProbeBrowser(t *testing.T, proof browserProof) {
+	t.Helper()
+	prev := probeBrowser
+	probeBrowser = func(context.Context, string) browserProof { return proof }
+	t.Cleanup(func() { probeBrowser = prev })
+}
+
+// A browser that proves it cannot start decides the verdict: af test would run
+// every workflow in it and fail, so af runner check must exit blocked.
+func TestCheckRunner_FailedBrowserLaunchBlocksTheVerdict(t *testing.T) {
+	t.Setenv("PLAYWRIGHT_BROWSERS_PATH", t.TempDir())
+	stubProbeBrowser(t, browserProof{
+		State:   "failed",
+		Reason:  "browserType.launch: Target page, context or browser has been closed",
+		Missing: []string{"libatk-1.0.so.0"},
+		Remedy:  "Install them with: cd '/x' && sudo npx playwright install-deps chromium",
+	})
+	results := checkRunner(t.Context(), installedTree(t))
+	b := find(t, results, "browser launch")
+	if b.symbol != SymbolFail {
+		t.Errorf("browser launch reported %q for a browser that cannot start, want fail", b.symbol)
+	}
+	if !b.decides {
+		t.Error("a browser that cannot start does not decide the verdict")
+	}
+	if !strings.Contains(b.detail, "libatk-1.0.so.0") {
+		t.Errorf("detail %q does not name the missing library", b.detail)
+	}
+	if v := runnerVerdict(results); v != VerdictBlocked {
+		t.Errorf("verdict %q for a browser that cannot start, want blocked", v)
+	}
+}
+
+// A browser that launches must not change the verdict the rest of the checks
+// give, and an unknown proof adds no line at all.
+func TestCheckRunner_LaunchedBrowserDoesNotChangeTheVerdict(t *testing.T) {
+	t.Setenv("PLAYWRIGHT_BROWSERS_PATH", t.TempDir())
+	stubProbeBrowser(t, browserProof{State: "launched", Executable: "/x/chrome"})
+	results := checkRunner(t.Context(), installedTree(t))
+	b := find(t, results, "browser launch")
+	if b.symbol != SymbolOK {
+		t.Errorf("browser launch reported %q for a browser that launched, want ok", b.symbol)
+	}
+	if b.decides {
+		t.Error("a launched browser decides the verdict")
+	}
+	var others []runnerCheck
+	for _, r := range results {
+		if r.label != "browser launch" {
+			others = append(others, r)
+		}
+	}
+	if got, want := runnerVerdict(results), runnerVerdict(others); got != want {
+		t.Errorf("a launched browser moved the verdict from %q to %q", want, got)
+	}
+
+	stubProbeBrowser(t, browserProof{State: "unknown", Reason: "probe script failed"})
+	for _, r := range checkRunner(t.Context(), installedTree(t)) {
+		if r.label == "browser launch" {
+			t.Errorf("an unknown browser proof produced a browser launch line: %+v", r)
+		}
+	}
+}
+
+// The install path reports a browser that will not start as AF-AGT-025, with
+// the proof's reason and remedy, because the runner itself was found and
+// installed: AF-AGT-004 said it could not be found, which was false.
+func TestRunnerCheck_BrowserStartErrorCodeIsAFAGT025(t *testing.T) {
+	err := browserStartError(browserProof{
+		State:  "failed",
+		Reason: "browserType.launch: Target page, context or browser has been closed",
+		Remedy: "Install them with: cd '/x' && sudo npx playwright install-deps chromium",
+	})
+	var e *aferrors.Error
+	if !errors.As(err, &e) {
+		t.Fatalf("browserStartError returned %T, want an *aferrors.Error", err)
+	}
+	if e.Entry.Code != aferrors.AFAGT025 {
+		t.Errorf("code %s, want %s", e.Entry.Code, aferrors.AFAGT025)
+	}
+	if got := e.Fields["detail"]; !strings.Contains(got, "Target page, context or browser has been closed") {
+		t.Errorf("detail field %q does not carry the reason", got)
+	}
+	if got := e.Fields["next_step"]; !strings.Contains(got, "install-deps chromium") {
+		t.Errorf("next_step field %q does not carry the remedy", got)
 	}
 }

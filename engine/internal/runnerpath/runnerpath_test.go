@@ -86,3 +86,103 @@ func TestTheCheckoutSearchAscendsToTheTopAndNoFurther(t *testing.T) {
 		t.Errorf("outside a checkout: got %v, want %v", got, want)
 	}
 }
+
+// gitCheckout is a directory with a .git entry, which is all the gate looks at.
+func gitCheckout(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func useHome(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	return home
+}
+
+func TestTrustedHomeRunnerIsTrusted(t *testing.T) {
+	home := useHome(t)
+	home2, err := Home()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Dir(home2) != filepath.Join(home, ".antifailure") {
+		t.Fatalf("Home() is %q, not under the test HOME %q", home2, home)
+	}
+	if !Trusted(home2) {
+		t.Error("the installed runner in Home is not trusted, so af runner install could not probe what it installed")
+	}
+}
+
+func TestTrustedPlainDirectoryIsNotTrusted(t *testing.T) {
+	useHome(t)
+	if Trusted(source(t, t.TempDir())) {
+		t.Error("a runner in an ordinary directory is trusted")
+	}
+}
+
+func TestTrustedRunnerInsideCheckoutIsNotTrusted(t *testing.T) {
+	useHome(t)
+	repo := gitCheckout(t)
+	if Trusted(source(t, filepath.Join(repo, "runner"))) {
+		t.Error("the runner/ directory of a checkout is trusted, so a diagnostic would run the checkout's code")
+	}
+}
+
+func TestTrustedSymlinkToHomeIsTrusted(t *testing.T) {
+	useHome(t)
+	home, err := Home()
+	if err != nil {
+		t.Fatal(err)
+	}
+	installed(t, home)
+	link := filepath.Join(t.TempDir(), "runner")
+	if err := os.Symlink(home, link); err != nil {
+		t.Skipf("symlinks not available: %v", err)
+	}
+	if !Trusted(link) {
+		t.Error("a symlink that resolves to Home is not trusted")
+	}
+}
+
+func TestTrustedSymlinkInsideCheckoutPointingOutIsJudgedByItsTarget(t *testing.T) {
+	useHome(t)
+	repo := gitCheckout(t)
+	outside := source(t, t.TempDir())
+	link := filepath.Join(repo, "runner")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Skipf("symlinks not available: %v", err)
+	}
+	if Trusted(link) {
+		t.Error("a link inside a checkout that points at an ordinary directory is trusted")
+	}
+}
+
+func TestTrustedShippedRunnerIsTrustedOutsideACheckout(t *testing.T) {
+	useHome(t)
+	bin := t.TempDir()
+	old := executable
+	executable = func() (string, error) { return filepath.Join(bin, "af"), nil }
+	defer func() { executable = old }()
+
+	if !Trusted(filepath.Join(bin, "runner")) {
+		t.Error("the runner shipped beside the binary is not trusted")
+	}
+}
+
+func TestTrustedBinaryInsideCheckoutDoesNotTrustItsNeighbourRunner(t *testing.T) {
+	useHome(t)
+	repo := gitCheckout(t)
+	old := executable
+	executable = func() (string, error) { return filepath.Join(repo, "engine", "bin", "af"), nil }
+	defer func() { executable = old }()
+
+	if Trusted(filepath.Join(repo, "engine", "bin", "runner")) {
+		t.Error("a dev build inside a checkout trusts the checkout's runner beside it")
+	}
+}

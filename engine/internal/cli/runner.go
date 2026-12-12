@@ -157,8 +157,7 @@ func newRunnerInstallCommand(e *Env) *cobra.Command {
 							e.Out.Printf("    missing: %s\n", lib)
 						}
 						e.Out.Printf("  %s\n", proof.Remedy)
-						return aferrors.Wrap(nil, aferrors.AFAGT004,
-							"detail", "the browser installed but cannot start: "+proof.Reason)
+						return browserStartError(proof)
 					case "launched":
 						e.Out.Println("  chromium launches (checked by opening a blank page)")
 					case "unknown":
@@ -182,6 +181,18 @@ func newRunnerInstallCommand(e *Env) *cobra.Command {
 	cmd.Flags().StringVar(&from, "from", "", "Copy from this directory rather than the one beside the engine")
 	cmd.Flags().BoolVar(&skipBrowser, "skip-browser", false, "Do not download the browser")
 	return cmd
+}
+
+// browserStartError is the error af runner install returns when the browser
+// downloaded but will not launch. It is AF-AGT-025 and not AF-AGT-004: the
+// runner is found and installed, so "could not be found" was the wrong claim,
+// and the remedy is the one the proof worked out (the missing libraries and
+// the command that installs them), not a repeat of the install command the
+// reader just ran.
+func browserStartError(proof browserProof) error {
+	return aferrors.Coded(aferrors.AFAGT025,
+		"detail", proof.Reason,
+		"next_step", proof.Remedy)
 }
 
 // installDependencies resolves the runner's dependencies, and reports whether
@@ -253,10 +264,10 @@ type runnerCheck struct {
 	//
 	// The field names the QUESTION rather than the answer, so the three cases
 	// stay apart: a deciding question answered ok is readiness, answered fail
-	// is a blockage, and not answered at all is neither. The browser is not a
-	// deciding question, because a missing browser degrades a workflow to
-	// unverified rather than stopping the run, so a browser nobody could look
-	// for does not make the whole verdict unknown.
+	// is a blockage, and not answered at all is neither. The browser decides
+	// only when it has been proved unable to start: that is a blockage, because
+	// af test would fail every workflow in it. A browser nobody could look at
+	// does not make the whole verdict unknown.
 	decides bool
 }
 
@@ -352,8 +363,9 @@ func checkRunner(ctx context.Context, target string) []runnerCheck {
 	out = append(out, browserCheck())
 
 	// Prove the browser can actually launch, but only when dependencies are ok.
-	// A missing browser degrades to unverified rather than blocking, so this
-	// check does not decide the verdict.
+	// A browser that launches decides nothing; one that proves it cannot start
+	// blocks the verdict. A browser that could not be looked at stays unknown
+	// and is said nothing about here.
 	if depCheck.symbol == SymbolOK {
 		proof := probeBrowser(ctx, target)
 		switch proof.State {
@@ -365,16 +377,18 @@ func checkRunner(ctx context.Context, target string) []runnerCheck {
 				decides: false,
 			})
 		case "failed":
+			// A browser that cannot start is a blockage: af test would run every
+			// workflow in it and fail. af doctor keeps this as a warning.
 			missing := ""
 			if len(proof.Missing) > 0 {
 				missing = "; missing: " + strings.Join(proof.Missing, ", ")
 			}
 			out = append(out, runnerCheck{
 				label:   "browser launch",
-				symbol:  SymbolWarn,
+				symbol:  SymbolFail,
 				detail:  proof.Reason + missing,
 				remedy:  proof.Remedy,
-				decides: false,
+				decides: true,
 			})
 		case "unknown":
 			// Say nothing extra, behave as before.
@@ -659,7 +673,8 @@ func playwrightBrowsers() (string, bool) {
 }
 
 func newRunnerCheckCommand(e *Env) *cobra.Command {
-	return &cobra.Command{
+	var probeCheckout bool
+	cmd := &cobra.Command{
 		Use:   "check",
 		Short: "Say whether the runner can run",
 		Long: strings.TrimSpace(`
@@ -694,7 +709,11 @@ and report itself complete.`),
 			if err != nil {
 				return err
 			}
-			results := append(passedOverChecks(passedOver), checkRunner(cmd.Context(), target)...)
+			ctx := cmd.Context()
+			if probeCheckout {
+				ctx = withCheckoutProbe(ctx)
+			}
+			results := append(passedOverChecks(passedOver), checkRunner(ctx, target)...)
 
 			verdict := runnerVerdict(results)
 			node := ""
@@ -767,6 +786,9 @@ and report itself complete.`),
 			return runnerCheckExit(verdict)
 		},
 	}
+	cmd.Flags().BoolVar(&probeCheckout, "probe-checkout-runner", false,
+		"Also launch the browser from a runner inside this checkout. That runs code from the checkout, so only use it on a checkout you trust")
+	return cmd
 }
 
 // runnerCheckExit maps the three verdicts onto three exit codes.

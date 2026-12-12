@@ -124,10 +124,14 @@ Installed is not the same as able to run. `af runner install` finishes by
 launching the browser headless and opening a blank page, and says Ready only
 when that worked. On a fresh Linux host Chromium often installs and then cannot
 start because system libraries are missing; the install then exits non zero,
-names the libraries `ldd` reports as not found, and prints the command that
+names the libraries it finds missing, and prints the command that
 installs them for the distribution it finds (`sudo npx playwright install-deps
 chromium` on Debian and Ubuntu). `af runner check` and `af doctor` run the same
-launch.
+launch, but only for the installed runner or the one shipped with the binary.
+When the browser cannot start, `af runner check` exits non zero and says why,
+so a runner that cannot drive a browser is never reported as ready.
+A runner inside the checkout is code from the checkout, so launching its browser
+needs `--probe-checkout-runner`, which you should use only on a checkout you trust.
 
 ## The model
 

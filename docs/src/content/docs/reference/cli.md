@@ -272,13 +272,17 @@ something is wrong and stops is worse than no diagnostic, because it costs the
 same attention and yields nothing.
 
 ```
-af doctor
+af doctor [flags]
 ```
 
 ```
 af doctor
 af doctor -o json
 ```
+
+| Flag | Default | What it does |
+| --- | --- | --- |
+| `--probe-checkout-runner` | `false` | Also launch the browser from a runner inside this checkout. That runs code from the checkout, so only use it on a checkout you trust. |
 
 ### `af down`
 
@@ -2383,12 +2387,16 @@ A runner whose package.json cannot be parsed used to land in the first of those
 and report itself complete.
 
 ```
-af runner check
+af runner check [flags]
 ```
 
 ```
 af runner check
 ```
+
+| Flag | Default | What it does |
+| --- | --- | --- |
+| `--probe-checkout-runner` | `false` | Also launch the browser from a runner inside this checkout. That runs code from the checkout, so only use it on a checkout you trust. |
 
 ### `af runner install`
 
