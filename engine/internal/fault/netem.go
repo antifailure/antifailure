@@ -12,6 +12,7 @@ import (
 	"github.com/moby/moby/client"
 
 	"github.com/antifailure/antifailure/engine/internal/dockerutil"
+	"github.com/antifailure/antifailure/engine/pkg/airgap"
 )
 
 // netemHelperImage is the image the network_delay helper runs.
@@ -182,6 +183,12 @@ func (i *Injector) ensureNetemImage(ctx context.Context, f Fault, c Container) e
 	}
 	if present {
 		return nil
+	}
+	// An air gapped installation refuses the pull before it is made, the way
+	// every other image pull in the engine does, and the refusal reads as the
+	// fault not being applied, never as a pass.
+	if err := airgap.CheckImage(airgap.SiteImagePull, netemHelperImage); err != nil {
+		return codedExec(f, c, pullRefusal(err.Error()))
 	}
 	rc, err := i.cli.ImagePull(ctx, netemHelperImage, client.ImagePullOptions{})
 	if err != nil {
