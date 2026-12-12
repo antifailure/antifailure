@@ -57,6 +57,8 @@ var sources = []string{
 	"cmd/af-proxy/synth.go",
 	"cmd/af-proxy/record.go",
 	"internal/mockpack/record.go",
+	"internal/mockpack/race_on.go",
+	"internal/mockpack/race_off.go",
 	"pkg/livekey/livekey.go",
 	"internal/mockpack/mockpack.go",
 	"internal/mockpack/builtin.go",
