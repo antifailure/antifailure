@@ -20370,9 +20370,13 @@ it is always ` + "`" + `authenticated` + "`" + `. The persona's own ` + "`" + `r
 **Whether mail can be sent.** It cannot, on purpose. The branch inherits the
 parent project's custom SMTP block, host and credentials included, and a branch
 that could use it could send real mail through production's provider. So ` + "`" + `af up` + "`" + `
-overwrites the branch's SMTP host and port with a sink that accepts nothing,
-clears its SMTP user and password without reading them, and sets its mail rate
-limit to the minimum, in the same guarded call that sets the site address.
+overwrites the branch's SMTP host and port with a sink that accepts nothing and
+clears its SMTP user and password without reading them. This happens right after
+the branch is created and before any service starts, and it does not depend on
+the site address. The settings are
+read back, and if the clear cannot be confirmed ` + "`" + `af up` + "`" + ` stops and removes the
+environment (AF-DB-050), so no service runs with production's mail provider
+still attached.
 The branch's mailer answers ` + "`" + `500 Error sending magic link email` + "`" + `, so an
 application that asks for a code itself never shows its code field. ` + "`" + `generate_link` + "`" + `
 and ` + "`" + `/auth/v1/verify` + "`" + ` do not send mail; that they are unaffected still needs a

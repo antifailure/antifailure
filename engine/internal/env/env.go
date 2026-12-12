@@ -2082,6 +2082,16 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 	specs := p.specs
 	result.Built, result.Cached = p.built, p.cached
 
+	// The production mail provider comes off the branch here, once the branch
+	// exists and before the spec is built or the runtime starts. Doing it after
+	// the services were up, as it used to be, left a window in which a service
+	// could ask the branch's auth service to send mail through production's
+	// provider. Not conditional on the site address, so an empty one cannot skip
+	// it. A failure tears the environment down (see clearBranchMail).
+	if merr := o.clearBranchMail(ctx, s); merr != nil {
+		return result, merr
+	}
+
 	// The runtime names itself rather than being named "local" here.
 	//
 	// The journal's provider field is not a label: Replay looks a deleter up
