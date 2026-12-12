@@ -22,7 +22,9 @@
 // newer commit in the window completed `success`, since that run checked
 // everything the cancelled one would have. It still refuses at the tip, where
 // nothing newer exists, and when only a failure or nothing completed lies above
-// it. While a newer commit is still running inside the grace it waits.
+// it. While a newer commit is still running inside the grace it waits, but only
+// while the cancelled commit is itself inside the grace, so a chain of old
+// cancelled commits under a tip that keeps being replaced refuses.
 // `skipped`, `timed_out` and the rest never borrow a newer commit's verdict.
 //
 // WHAT IT REFUSES, AND WHAT IT DELIBERATELY DOES NOT. This asks one question:
@@ -310,14 +312,15 @@ func decide(commits []commit, runs []run, workflow string, grace time.Duration, 
 
 		// Handle cancelled runs specially: they pass if a newer commit has
 		// completed success, wait if a newer commit is still running within
-		// grace, otherwise refuse with the existing explanation.
+		// grace AND this cancelled commit is itself within grace, otherwise
+		// refuse with the existing explanation.
 		if latest != nil && latest.Status == "completed" && latest.Conclusion == "cancelled" {
 			f.URL = latest.HTMLURL
 			if newestSuccessSHA != "" {
 				f.Answer, f.Why = pass, fmt.Sprintf(
 					"CI was cancelled on this commit, but a newer commit %s completed successfully, so this commit is judged by that run.",
 					newestSuccessSHA[:min(8, len(newestSuccessSHA))])
-			} else if hasNewerInProgressWithinGrace {
+			} else if hasNewerInProgressWithinGrace && age < grace {
 				f.Answer, f.Why = waiting,
 					"CI was cancelled on this commit, but a newer commit is still running within grace and may yet pass."
 			} else {

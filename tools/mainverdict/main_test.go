@@ -639,12 +639,12 @@ func TestCancelledNewerThanSuccessRefuses(t *testing.T) {
 	}
 }
 
-// 7. Cancelled with newer run in_progress within grace: waiting;
-// same but past grace: refuse.
+// 7. Cancelled with newer run in_progress within grace AND cancelled commit
+// itself within grace: waiting; same but cancelled commit past grace: refuse.
 func TestCancelledWithNewerInProgressWithinGraceWaits(t *testing.T) {
 	commits := []commit{
 		commitAt("aaaainprogress", 10*time.Minute), // newest: in_progress, within grace
-		commitAt("bbbbcancelled", 2*time.Hour),     // older: cancelled
+		commitAt("bbbbcancelled", 30*time.Minute),  // older: cancelled, within grace (90 min)
 	}
 	runs := []run{
 		runFor("aaaainprogress", "in_progress", ""),
@@ -712,6 +712,92 @@ func TestFailureWithNoSuccessfulDescendantPasses(t *testing.T) {
 		if f.SHA == "bbbbbbbbcancel" {
 			if f.Answer != refuse {
 				t.Errorf("cancelled with no newer success should refuse, got %s: %s", f.Answer, f.Why)
+			}
+		}
+	}
+}
+
+// 9. Chain of cancelled commits OLDER than grace under a young in-progress tip: refuse.
+// The cancelled commits' own age bounds the wait; they don't wait forever just because
+// a newer commit is still running.
+func TestCancelledChainOlderThanGraceUnderYoungInProgressRefuses(t *testing.T) {
+	commits := []commit{
+		commitAt("aaaainprogress", 10*time.Minute), // newest: in_progress, within grace
+		commitAt("bbbbcancel1", 3*time.Hour),       // older: cancelled, past grace (90 min)
+		commitAt("ccccancel2", 4*time.Hour),        // even older: cancelled, past grace
+	}
+	runs := []run{
+		runFor("aaaainprogress", "in_progress", ""),
+		runFor("bbbbcancel1", "completed", "cancelled"),
+		runFor("ccccancel2", "completed", "cancelled"),
+	}
+	got, findings, why := decide(commits, runs, ciWorkflow, defaultGrace, now, false)
+	if got != refuse {
+		t.Fatalf("cancelled chain older than grace under young in_progress should refuse, got %s: %s", got, why)
+	}
+	for _, f := range findings {
+		if f.SHA == "bbbbcancel1" || f.SHA == "ccccancel2" {
+			if f.Answer != refuse {
+				t.Errorf("cancelled commit %s older than grace should refuse, got %s: %s", f.SHA, f.Answer, f.Why)
+			}
+			if !strings.Contains(f.Why, "PENDING") {
+				t.Errorf("cancelled commit %s should mention PENDING cause: %s", f.SHA, f.Why)
+			}
+		}
+	}
+}
+
+// 10. Young cancelled commit (age < grace) under a young in-progress tip: waiting.
+func TestYoungCancelledUnderYoungInProgressWaits(t *testing.T) {
+	commits := []commit{
+		commitAt("aaaainprogress", 10*time.Minute), // newest: in_progress, within grace
+		commitAt("bbbbcancelled", 30*time.Minute),  // older: cancelled, within grace (90 min)
+	}
+	runs := []run{
+		runFor("aaaainprogress", "in_progress", ""),
+		runFor("bbbbcancelled", "completed", "cancelled"),
+	}
+	got, findings, why := decide(commits, runs, ciWorkflow, defaultGrace, now, false)
+	if got != pass { // waiting is ranked below pass, so overall is pass
+		t.Fatalf("young cancelled under young in_progress should wait (overall pass), got %s: %s", got, why)
+	}
+	for _, f := range findings {
+		if f.SHA == "bbbbcancelled" {
+			if f.Answer != waiting {
+				t.Errorf("young cancelled under young in_progress should wait, got %s: %s", f.Answer, f.Why)
+			}
+			if !strings.Contains(f.Why, "still running") {
+				t.Errorf("why should mention newer run still running: %s", f.Why)
+			}
+		}
+	}
+}
+
+// 11. Three cancelled commits in chain, all older than grace, under young in-progress tip: refuse.
+func TestThreeCancelledChainOlderThanGraceUnderYoungInProgressRefuses(t *testing.T) {
+	commits := []commit{
+		commitAt("aaaainprogress", 10*time.Minute), // newest: in_progress, within grace
+		commitAt("bbbbcancel1", 2*time.Hour),       // older: cancelled, past grace
+		commitAt("ccccancel2", 3*time.Hour),        // even older: cancelled, past grace
+		commitAt("ddddcancel3", 4*time.Hour),       // oldest: cancelled, past grace
+	}
+	runs := []run{
+		runFor("aaaainprogress", "in_progress", ""),
+		runFor("bbbbcancel1", "completed", "cancelled"),
+		runFor("ccccancel2", "completed", "cancelled"),
+		runFor("ddddcancel3", "completed", "cancelled"),
+	}
+	got, findings, why := decide(commits, runs, ciWorkflow, defaultGrace, now, false)
+	if got != refuse {
+		t.Fatalf("three cancelled chain older than grace under young in_progress should refuse, got %s: %s", got, why)
+	}
+	for _, f := range findings {
+		if f.SHA == "bbbbcancel1" || f.SHA == "ccccancel2" || f.SHA == "ddddcancel3" {
+			if f.Answer != refuse {
+				t.Errorf("cancelled commit %s older than grace should refuse, got %s: %s", f.SHA, f.Answer, f.Why)
+			}
+			if !strings.Contains(f.Why, "PENDING") {
+				t.Errorf("cancelled commit %s should mention PENDING cause: %s", f.SHA, f.Why)
 			}
 		}
 	}

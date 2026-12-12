@@ -18,3 +18,14 @@ cancelled sha never publishes or deploys and the next green head does.
 `tools/cigate` still refuses a cancelled sha, and its message now says what is
 usual on main. The `blocking lane` job is unchanged and still fails on any
 needed job that was skipped or cancelled.
+
+The commit range checks (authorship, sign-off and attribution) no longer start at
+`github.event.before`, which can now be a commit whose run was cancelled and
+that nothing judged. They start at the newest main commit whose CI push run
+concluded success and is an ancestor of the one being checked, found by
+`tools/ci/judged-base.sh`, so every commit a cancelled run would have covered is
+checked by the next run. With no such commit, including after a force push to
+unrelated history, the checks fail closed. A cancelled commit also stops
+waiting once it is itself older than the grace, so a chain of old cancelled
+commits under a tip that keeps being replaced is refused rather than waiting
+forever.

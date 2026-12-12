@@ -539,6 +539,14 @@ jobs:
         # and resources it would send, and refuses the command it replaced.
         run: ./deploy/cd/reseal-check-runbook_test.sh
 
+      - name: The commit range checks start at the last commit CI judged
+        # A newer push cancels the run on an older head, so github.event.before
+        # can name a commit nothing judged. tools/ci/judged-base.sh finds the
+        # newest main commit whose CI run succeeded; this proves it across
+        # three pushes where the middle two were cancelled, and that a force
+        # push to unrelated history fails closed.
+        run: ./tools/ci/judged-base_test.sh
+
       - name: No YAML key is defined twice in one mapping
         # examples/github-workflow.yml declared `seed` and `concurrency` twice
         # each in its workflow_dispatch inputs. YAML keeps the last definition,
@@ -2448,6 +2456,10 @@ jobs:
     name: commits are attributed to their author
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      # Reading CI runs, to find the newest main commit that was judged.
+      actions: read
     steps:
       # Enough history to see the range this push added, and no more.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -2471,6 +2483,7 @@ jobs:
         env:
           BEFORE: ${{ github.event.before }}
           BASE: ${{ github.event.pull_request.base.sha }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
 
@@ -2497,9 +2510,15 @@ jobs:
             else
               range="$BASE..HEAD"
             fi
-          elif [ -n "${BEFORE:-}" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ] \
-               && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
-            range="$BEFORE..HEAD"
+          elif [ -n "${BEFORE:-}" ]; then
+            # NOT "$BEFORE..HEAD". A newer push cancels the run on an older head,
+            # so BEFORE can be a commit no run ever judged, and its commits
+            # would then be checked by nobody. The range starts at the newest
+            # main commit whose CI push run concluded success and is an
+            # ancestor of this one. Fails closed when there is none, which
+            # includes a force push to unrelated history.
+            base=$(tools/ci/judged-base.sh "$GITHUB_REPOSITORY" HEAD)
+            range="$base..HEAD"
           else
             # A new branch, or a force push that removed the old tip. Nothing
             # to compare against, so check only the commit at hand rather than
@@ -2542,6 +2561,7 @@ jobs:
         env:
           BEFORE: ${{ github.event.before }}
           BASE: ${{ github.event.pull_request.base.sha }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
 
@@ -2563,9 +2583,15 @@ jobs:
             else
               range="$BASE..HEAD"
             fi
-          elif [ -n "${BEFORE:-}" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ] \
-               && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
-            range="$BEFORE..HEAD"
+          elif [ -n "${BEFORE:-}" ]; then
+            # NOT "$BEFORE..HEAD". A newer push cancels the run on an older head,
+            # so BEFORE can be a commit no run ever judged, and its commits
+            # would then be checked by nobody. The range starts at the newest
+            # main commit whose CI push run concluded success and is an
+            # ancestor of this one. Fails closed when there is none, which
+            # includes a force push to unrelated history.
+            base=$(tools/ci/judged-base.sh "$GITHUB_REPOSITORY" HEAD)
+            range="$base..HEAD"
           else
             # A root commit has no parent, so its own history is the range.
             if git rev-parse -q --verify 'HEAD^' >/dev/null 2>&1; then
@@ -2638,9 +2664,15 @@ jobs:
             else
               range="$BASE..HEAD"
             fi
-          elif [ -n "${BEFORE:-}" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ] \
-               && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
-            range="$BEFORE..HEAD"
+          elif [ -n "${BEFORE:-}" ]; then
+            # NOT "$BEFORE..HEAD". A newer push cancels the run on an older head,
+            # so BEFORE can be a commit no run ever judged, and its commits
+            # would then be checked by nobody. The range starts at the newest
+            # main commit whose CI push run concluded success and is an
+            # ancestor of this one. Fails closed when there is none, which
+            # includes a force push to unrelated history.
+            base=$(tools/ci/judged-base.sh "$GITHUB_REPOSITORY" HEAD)
+            range="$base..HEAD"
           else
             range="HEAD^..HEAD"
           fi
