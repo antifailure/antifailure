@@ -34,7 +34,7 @@ local journal rather than the control plane.
 ### Which tag to run
 
 `main-fa6c8aa` is a published image, and the tag names the commit it was built
-from. Every release publishes `main-<short sha>`, so a newer one is
+from. Each published image is tagged `main-<short sha>`, so a newer one is
 usually available; list what exists with
 
 ```sh

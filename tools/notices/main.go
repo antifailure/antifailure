@@ -21,7 +21,7 @@
 // laptop and regenerating in CI produced two different files and whichever one
 // a check ran on, the other was a failure waiting to be blamed on drift.
 //
-// The platforms are read out of the release workflow's build matrix rather than
+// The platforms are read out of the publish workflow's build matrix rather than
 // written here, for the reason ldcheck reads the same file: a second copy of a
 // list is a list that goes stale silently. Add an architecture to the release
 // and this file covers it on the next run.
@@ -67,7 +67,7 @@ func (t target) String() string { return t.os + "/" + t.arch }
 
 func main() {
 	root := flag.String("root", ".", "repository root")
-	workflow := flag.String("workflow", ".github/workflows/release.yml",
+	workflow := flag.String("workflow", ".github/workflows/publish.yml",
 		"the workflow whose build matrix says which platforms ship")
 	moduleDir := flag.String("module-dir", "engine", "the shipping module's directory")
 	pkg := flag.String("package", "./cmd/af", "the package the release links")
@@ -108,7 +108,7 @@ func main() {
 }
 
 // outPath is where -out writes. A relative path is the repository's, which is
-// how the gendrift ledger and the release workflow name it. An absolute path is
+// how the gendrift ledger and the publish workflow name it. An absolute path is
 // exactly where it says: filepath.Join would have cleaned "." and
 // "/tmp/notices.md" into "tmp/notices.md", so an absolute -out was written
 // under whatever directory the generator ran in, or refused because that
@@ -165,7 +165,7 @@ var (
 	matrixArch = regexp.MustCompile(`\barch:\s*([\w.-]+)`)
 )
 
-// released reads the platforms the release builds out of the release workflow.
+// released reads the platforms the release builds out of the publish workflow.
 //
 // Deliberately not a YAML parser, the same choice gatecheck and ldcheck make
 // about the same directory: it looks for the pair on a line and takes it. What
@@ -176,7 +176,7 @@ var (
 func released(path string) ([]target, error) {
 	source, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("reading the release workflow: %w", err)
+		return nil, fmt.Errorf("reading the publish workflow: %w", err)
 	}
 
 	seen := map[target]bool{}
@@ -546,7 +546,7 @@ func renderImages(in imageNotices) string {
 		"above, and its second install, the eedeps stage of "+
 		"deploy/docker/control-plane-enterprise.Dockerfile, adds the packages below. It "+
 		"carries no Go binary of its own: tools/release/build.sh builds only engine/cmd/af, "+
-		"the release workflow builds nothing else, and the enterprise image's dockerignore "+
+		"the publish workflow builds nothing else, and the enterprise image's dockerignore "+
 		"excludes ee/engine, so there are no enterprise Go modules to attribute.", 74))
 	fmt.Fprintf(&b, "\n### npm packages (%d)\n\n", len(in.enterprise))
 	writePackages(&b, in.enterprise)

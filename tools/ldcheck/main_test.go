@@ -137,13 +137,12 @@ func TestReadsTheFlagsOutOfAShellScriptLine(t *testing.T) {
 	}
 }
 
-// Both files the release build is spread across really do carry the flags
-// today. This is the check that would go red if somebody moved the build back
+// The files the build is spread across really can be read today. This is the check that would go red if somebody moved the build back
 // into one place and forgot to tell this command, which is exactly how the
 // original failure survived.
 func TestEveryDeclaredSourceIsReadable(t *testing.T) {
 	root := "../.."
-	for _, name := range []string{".github/workflows/release.yml", "tools/release/build.sh"} {
+	for _, name := range []string{".github/workflows/publish.yml", "tools/release/build.sh"} {
 		if _, err := os.ReadFile(filepath.Join(root, name)); err != nil {
 			t.Errorf("%s is named as a source of -X flags and cannot be read: %v", name, err)
 		}

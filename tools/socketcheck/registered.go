@@ -52,7 +52,7 @@ package main
 //     imports from this repository's own modules, found by reading the go.mod
 //     files rather than assuming the module paths, and following the enterprise
 //     module's replace of the engine exactly as the compiler does.
-//  2. A file counts only if some platform in release.yml's build matrix
+//  2. A file counts only if some platform in publish.yml's build matrix
 //     compiles it: its _GOOS and _GOARCH name suffixes and its go:build line
 //     are evaluated for each, with cgo off because tools/release/build.sh
 //     builds with CGO_ENABLED=0. A registration only a Windows build would
@@ -148,7 +148,7 @@ var notShipped = map[string]string{
 		"tools/release/build.sh builds ./cmd/af and nothing else from this module.",
 	"engine/cmd/loadcp": "points load at the hosted control plane, run with go run by whoever " +
 		"operates it, and built into no release.",
-	"engine/cmd/sidecarimage": "the release workflow's question to the engine. release.yml's " +
+	"engine/cmd/sidecarimage": "the publish workflow's question to the engine. publish.yml's " +
 		"sidecar job runs it with go run to learn the content addressed reference and write the " +
 		"build context for the egress sidecar image. What that image carries is " +
 		"engine/cmd/af-proxy, listed in shipped; this program is not in the image, not in a " +
@@ -173,7 +173,7 @@ type platform struct{ goos, goarch string }
 
 func (p platform) String() string { return p.goos + "/" + p.goarch }
 
-// matrixEntry matches one line of release.yml's build matrix, which is written
+// matrixEntry matches one line of publish.yml's build matrix, which is written
 // as a flow mapping: { os: darwin, arch: arm64 }.
 var matrixEntry = regexp.MustCompile(`\{\s*os:\s*([a-z0-9]+)\s*,\s*arch:\s*([a-z0-9]+)\s*\}`)
 
@@ -185,7 +185,7 @@ var matrixEntry = regexp.MustCompile(`\{\s*os:\s*([a-z0-9]+)\s*,\s*arch:\s*([a-z
 // socket reads as unregistered, and the finding is about the gate rather than
 // the product.
 func releasePlatforms(root string) ([]platform, error) {
-	path := filepath.Join(root, ".github", "workflows", "release.yml")
+	path := filepath.Join(root, ".github", "workflows", "publish.yml")
 	body, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("reading %s for the platforms a release builds: %w", path, err)
@@ -504,7 +504,7 @@ func (l *loader) load(rel string) (*pkgInfo, error) {
 		}
 	}
 	if len(p.files) == 0 {
-		return nil, fmt.Errorf("%s holds no Go file any platform in release.yml compiles", rel)
+		return nil, fmt.Errorf("%s holds no Go file any platform in publish.yml compiles", rel)
 	}
 	l.pkgs[rel] = p
 	return p, nil

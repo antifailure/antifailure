@@ -39,7 +39,7 @@ others are fine.
 | CLI installer | `antifailure.dev/install.sh` | What `curl` is piped from. It is placed by the site assembly. |
 | Windows installer | `antifailure.dev/install.ps1` | What PowerShell's `irm` is piped from. Placed by the same assembly, with its type declared in the host config as plain text, which is what `irm` hands to `iex` as a script. |
 | Site API | `antifailure.dev/api` | A managed function, not a static file. It can be present and refuse every request. |
-| Control plane, staging | `app.dev.antifailure.dev/readyz` | Where `main` lands first. Listed as pre-production, because it is not a customer surface and should never be read as one. |
+| Control plane, staging | `app.dev.antifailure.dev/readyz` | Listed as pre-production, because it is not a customer surface and should never be read as one. It does not receive every commit on `main`; production does. |
 
 The first two share a process and the next five share a Static Web App, so an
 outage of one will often show as an outage of its neighbours.
@@ -165,8 +165,7 @@ name on the page and renders the rest.
   unreadable.
 - `.github/workflows/status.yml` runs the probe on a schedule and pushes the
   result to a branch named `status-data`, deliberately not `main`. A commit to
-  `main` every five minutes would fire `cd.yml`'s staging deploy every five
-  minutes. That is a second reason this lives apart from the branch that ships
+  `main` every five minutes would start a `cd.yml` run every five minutes. That is a second reason this lives apart from the branch that ships
   code, on top of the first reason: the page's own history should not pile up
   in the commit log of the product it is watching.
 

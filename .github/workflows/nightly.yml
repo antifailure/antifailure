@@ -46,12 +46,7 @@ jobs:
         with:
           # Full history, for the claimcheck tests described above.
           fetch-depth: 0
-          # The tags, which a checkout does not fetch by default. tools/tagsync
-          # compares a version pin against the tags that exist, and against an
-          # empty tag list every pin would look unpublished. It refuses to run
-          # on an empty list rather than passing over nothing, so without this
-          # the job fails loudly instead of checking quietly, which is the right
-          # direction and still not the one anybody wants.
+          # The tags, which a checkout does not fetch by default.
           fetch-tags: true
 
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0

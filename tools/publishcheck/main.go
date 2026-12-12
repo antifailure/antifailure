@@ -1,9 +1,9 @@
-// Command releasecheck proves the release workflow publishes what it signs.
+// Command publishcheck proves the publish workflow publishes what it signs.
 //
-// The signing and bill of materials half of .github/workflows/release.yml has
-// never run. v0.1.0 and v0.1.1 both predate it, so the first execution of
-// `cosign sign-blob` and of the verify-and-tamper step is the first real tag,
-// and the first time anybody sees the result is after it is published.
+// Every green commit on main becomes a build, and .github/workflows/publish.yml
+// is the one workflow that turns it into a release. Its signing and bill of
+// materials steps run on every build, so a mistake in them reaches customers
+// before anybody reads the log.
 //
 // Three things can go wrong there that no step in the workflow would notice,
 // and every one of them is silent in the direction that matters: the release
@@ -15,7 +15,7 @@
 //     match any files" to the log and the release publishes anyway, green.
 //     Read out of the action's own source at the pinned commit: src/main.ts
 //     warns and continues unless that input is set. So the promise this
-//     pipeline makes, all nine assets or none, is not enforced by the step
+//     pipeline makes, all eleven assets or none, is not enforced by the step
 //     that keeps it.
 //   - A path signed in one place and published from another. The bundle is
 //     written, the signing step is green, and the asset is not on the release.
@@ -50,8 +50,8 @@ import (
 )
 
 func main() {
-	name := flag.String("workflow", filepath.Join(".github", "workflows", "release.yml"),
-		"the release workflow, relative to root")
+	name := flag.String("workflow", filepath.Join(".github", "workflows", "publish.yml"),
+		"the publish workflow, relative to root")
 	flag.Parse()
 	root := "."
 	if args := flag.Args(); len(args) > 0 {
@@ -69,12 +69,12 @@ func main() {
 		fail("%s: %v", path, err)
 	}
 	if len(problems) > 0 {
-		fmt.Fprintf(os.Stderr, "\nreleasecheck: %s would publish a release nobody can verify.\n", path)
+		fmt.Fprintf(os.Stderr, "\npublishcheck: %s would publish a release nobody can verify.\n", path)
 		for _, p := range problems {
 			fmt.Fprintf(os.Stderr, "  %s\n", p)
 		}
-		fmt.Fprintf(os.Stderr, "\nThe signing half of this workflow has never run. The first tag is its "+
-			"first execution, and anything it gets wrong is already published.\n")
+		fmt.Fprintf(os.Stderr, "\nThe signing half of this workflow runs on every build. Anything it gets "+
+			"wrong is already published.\n")
 		os.Exit(1)
 	}
 }
@@ -166,7 +166,7 @@ func check(source []byte, out io.Writer) ([]string, error) {
 		return nil, fmt.Errorf("reading the workflow: %w", err)
 	}
 	if len(wf.Jobs) == 0 {
-		return nil, fmt.Errorf("it declares no jobs, so either this is not the release workflow " +
+		return nil, fmt.Errorf("it declares no jobs, so either this is not the publish workflow " +
 			"or the shape changed and this command is now reading nothing")
 	}
 
@@ -189,7 +189,7 @@ func check(source []byte, out io.Writer) ([]string, error) {
 	problems = append(problems, checkBundlesArePublished(publish, assets, out)...)
 
 	if len(problems) == 0 {
-		_, _ = fmt.Fprintf(out, "releasecheck: %d assets, every one named before it is published, "+
+		_, _ = fmt.Fprintf(out, "publishcheck: %d assets, every one named before it is published, "+
 			"every signature published, and the signing job holds an OIDC token\n", len(assets))
 	}
 	return problems, nil
@@ -255,7 +255,7 @@ func checkSigningToken(wf workflow, out io.Writer) []string {
 			problems = append(problems, fmt.Sprintf(
 				"the %q job signs and its effective permissions are %s. Keyless signing asks GitHub "+
 					"for a short lived OIDC token and cannot get one without `id-token: write`, so "+
-					"every cosign command in it fails and the release publishes nothing",
+					"every cosign command in it fails and the build publishes nothing",
 				name, describe(granted)))
 			continue
 		}
@@ -432,9 +432,16 @@ func checkAssetsAreNamedEarlier(publish *job, index int, assets []string, out io
 // signature written and never published is a verification instruction that
 // 404s, and the signing step is green because it signed something.
 func checkBundlesArePublished(publish *job, assets []string, out io.Writer) []string {
+	// A release asset is known by its base name. The publish step uploads each
+	// file under the name it has on disk, and the release notes tell a person
+	// to verify a bundle by that bare name after download, so a signed path is
+	// published when its base name is an asset's base name. Globs name no single
+	// asset and are covered by checkAssetsAreNamedEarlier.
 	published := map[string]bool{}
 	for _, a := range assets {
-		published[a] = true
+		if !strings.ContainsAny(a, globMeta) {
+			published[filepath.Base(a)] = true
+		}
 	}
 
 	seen := map[string]bool{}
@@ -456,7 +463,7 @@ func checkBundlesArePublished(publish *job, assets []string, out io.Writer) []st
 
 	var problems []string
 	for _, path := range order {
-		if !published[path] {
+		if !published[filepath.Base(path)] {
 			problems = append(problems, fmt.Sprintf(
 				"`%s` is signed and is not in the published `files:` list, so the bundle exists on "+
 					"the runner and nobody can fetch it", path))
@@ -502,6 +509,6 @@ func pathByte(c byte) bool {
 }
 
 func fail(format string, args ...any) {
-	fmt.Fprintf(os.Stderr, "releasecheck: "+format+"\n", args...)
+	fmt.Fprintf(os.Stderr, "publishcheck: "+format+"\n", args...)
 	os.Exit(1)
 }

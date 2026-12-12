@@ -186,9 +186,8 @@ runner/artifacts/
 /proxysrc
 /readability
 /release
-/releasecheck
 /promote
-/relnotes
+/publishcheck
 /relpack
 /reltar
 /runbookcheck
@@ -202,7 +201,6 @@ runner/artifacts/
 /socketcheck
 /statuscheck
 /surfacecheck
-/tagsync
 /tfsecignores
 /varcheck
 /vulncheck

@@ -8771,26 +8771,27 @@ af down            # every resource it created, gone
 curl -fsSL https://antifailure.dev/install.sh | sh
 ` + "`" + "`" + "`" + `
 
-The installer downloads the release for your platform, checks it against the
+The installer downloads the newest build for your platform, checks it against the
 published checksum, and puts ` + "`" + `af` + "`" + ` and its runner under ` + "`" + `~/.antifailure` + "`" + `. It is
 POSIX ` + "`" + `sh` + "`" + ` rather than bash, so it works in an Alpine container as well as on a
 laptop. The file served at that URL is the [source in the repository](https://github.com/antifailure/antifailure/blob/main/install.sh).
 
-### Installing a particular release
+### Installing a particular build
 
-The installer finds out which release is the newest by following the redirect on
+The installer finds out which build is the newest by following the redirect on
 [github.com/antifailure/antifailure/releases/latest](https://github.com/antifailure/antifailure/releases/latest),
-which points at the tag GitHub marks as the latest release. To install a
-different one, name its tag:
+which points at the newest build. Every commit on ` + "`" + `main` + "`" + ` that passes CI becomes
+a build, and each build is named by its id, such as ` + "`" + `20261212-153045-1a2b3c4` + "`" + `.
+To install a different one, name its id. The ` + "`" + `build-` + "`" + ` prefix is optional:
 
 ` + "`" + "`" + "`" + `bash
-curl -fsSL https://antifailure.dev/install.sh | AF_VERSION=v1.6.0 sh
+curl -fsSL https://antifailure.dev/install.sh | AF_VERSION=build-20261212-153045-1a2b3c4 sh
 ` + "`" + "`" + "`" + `
 
 ` + "`" + `AF_VERSION` + "`" + ` is also the way through if the installer cannot work out which
-release is the newest, and it tells you which of those things happened rather
+build is the newest, and it tells you which of those things happened rather
 than guessing. Nothing answering at all, an address that has asked GitHub for
-too much, a repository with no published release, and a release with no build
+too much, a repository with no published build, and a build with no archive
 for your platform are four different sentences, because only some of them are
 worth trying again.
 
@@ -8832,7 +8833,7 @@ In GitHub Actions no profile is touched at all: the installer writes to
 ### Installing somewhere else
 
 ` + "`" + `AF_PREFIX` + "`" + ` moves the whole installation, both the binary and the runner the
-release ships with:
+build ships with:
 
 ` + "`" + "`" + "`" + `bash
 curl -fsSL https://antifailure.dev/install.sh | AF_PREFIX=/opt/antifailure sh
@@ -8861,7 +8862,7 @@ irm https://antifailure.dev/install.ps1 | iex
 ` + "`" + "`" + "`" + `
 
 It is the same installer with the same promises, written for PowerShell rather
-than translated into it. It finds the newest release the same way, refuses a
+than translated into it. It finds the newest build the same way, refuses a
 download that does not match ` + "`" + `checksums.txt` + "`" + ` or that ` + "`" + `checksums.txt` + "`" + ` does not
 name, and says what GitHub answered when something does not arrive. It
 installs the build for your machine's architecture, ` + "`" + `amd64` + "`" + ` or ` + "`" + `arm64` + "`" + `, and on
@@ -8877,11 +8878,11 @@ variables for your account to undo it. The settings are the same as on the
 other platforms, set as environment variables first:
 
 ` + "`" + "`" + "`" + `powershell
-$env:AF_VERSION = '<tag>'; irm https://antifailure.dev/install.ps1 | iex
+$env:AF_VERSION = '<build id>'; irm https://antifailure.dev/install.ps1 | iex
 ` + "`" + "`" + "`" + `
 
-A release from before the Windows builds existed has no zip to install, and
-the installer says that the release does not include a build for Windows rather
+A build from before the Windows builds existed has no zip to install, and
+the installer says that the build does not include a Windows archive rather
 than installing something else.
 
 ` + "`" + `AF_PREFIX` + "`" + `, ` + "`" + `AF_BIN_DIR` + "`" + ` and ` + "`" + `AF_NO_MODIFY_PATH` + "`" + ` work as they do above, and in
@@ -8970,8 +8971,8 @@ af doctor
 isolation, proxy settings, git, and the environments this machine is still
 holding. Every problem it names carries what to do about it.
 
-It also validates the manifest when one exists and compares a stable CLI version
-with the latest published GitHub release, with a three second network timeout.
+It also validates the manifest when one exists and compares the installed CLI
+with the newest published build, with a three second network timeout.
 An outdated version or invalid manifest fails the check. No network, a development
 build, or no manifest is reported explicitly rather than as a pass, and a missing
 manifest does not fail the check.
@@ -8980,13 +8981,13 @@ manifest does not fail the check.
 af update
 ` + "`" + "`" + "`" + `
 
-This downloads the latest stable release for this platform, verifies its published
+This downloads the newest build for this platform, verifies its published
 checksum, and replaces the installed binary and its bundled runner source. The old
 binary stays in place until the replacement is ready. Shell profiles and project
 files are left alone. If a package manager owns the binary, upgrade through that
 manager instead. Enterprise binaries use their enterprise distribution, not the
-public community release. Afterwards, run ` + "`" + `af runner install` + "`" + ` to refresh the installed
-runner and ` + "`" + `af doctor` + "`" + ` to check the installation. To see the latest release without
+public community build. Afterwards, run ` + "`" + `af runner install` + "`" + ` to refresh the installed
+runner and ` + "`" + `af doctor` + "`" + ` to check the installation. To see the newest build without
 changing files:
 
 ` + "`" + "`" + "`" + `bash
@@ -12250,10 +12251,10 @@ Anything the caller already set through ` + "`" + `env:` + "`" + ` is left alone
 whose manifest names ` + "`" + `PRODUCTION_DATABASE_URL` + "`" + ` therefore needs a secret of that
 name and nothing in its workflow file mentions it.
 
-**` + "`" + `v1` + "`" + `** is a moving tag. The release workflow moves it to every final release
-` + "`" + `v1.x.y` + "`" + ` after the release is published, and never to a prerelease, so a
-customer's file names the major version once and follows the releases without
-a line to change. The ` + "`" + `version` + "`" + ` input pins the ` + "`" + `af` + "`" + ` binary the action installs,
+**` + "`" + `v1` + "`" + `** is a moving tag. Each time a build becomes the newest one, the tag moves
+to that build's commit, so a customer's file names the major version once and
+follows the newest build without a line to change. The ` + "`" + `version` + "`" + ` input pins the
+` + "`" + `af` + "`" + ` binary the action installs,
 and is separate from the tag: the tag chooses the workflow and the action, the
 input chooses the engine. Both inputs, every output, and the case for calling
 the action directly are on [the action reference](/docs/reference/action).
@@ -20527,15 +20528,15 @@ label gate and the concurrency group, and calls the action with the caller's
 secrets. [An environment per pull request](/docs/getting-started/pull-requests)
 is the page that gets you a check. This page is what the two files accept.
 
-` + "`" + `v1` + "`" + ` is a moving tag that the release workflow points at every final release.
-Until the first release after these files landed, ` + "`" + `@main` + "`" + ` is the reference
-that works.
+` + "`" + `v1` + "`" + ` is a moving tag. Each time a build is promoted to newest, the tag moves to
+that build's commit, so ` + "`" + `@v1` + "`" + ` always runs the newest build's action and reusable
+workflow. To keep the engine on one build, set ` + "`" + `version` + "`" + `.
 
 ## Inputs of the action
 
 | Input | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `version` + "`" + ` | empty | The release of ` + "`" + `af` + "`" + ` to install, such as ` + "`" + `v1.2.1` + "`" + `. Empty installs the latest release. |
+| ` + "`" + `version` + "`" + ` | empty | The build of ` + "`" + `af` + "`" + ` to install, such as ` + "`" + `build-20261212-153045-1a2b3c4` + "`" + `. The ` + "`" + `build-` + "`" + ` prefix is optional. Empty installs the newest build. A release from before builds existed, such as ` + "`" + `v1.2.1` + "`" + `, also works. |
 | ` + "`" + `command` + "`" + ` | ` + "`" + `ci` + "`" + ` | What to run. ` + "`" + `ci` + "`" + ` on a pull request. The hosted control plane sends ` + "`" + `up` + "`" + `, ` + "`" + `down` + "`" + `, ` + "`" + `agents` + "`" + `, ` + "`" + `load` + "`" + `, ` + "`" + `scenario` + "`" + ` or ` + "`" + `explore` + "`" + ` through ` + "`" + `dispatch` + "`" + ` instead, and that wins when both are set. |
 | ` + "`" + `dispatch` + "`" + ` | ` + "`" + `{}` + "`" + ` | The caller's ` + "`" + `workflow_dispatch` + "`" + ` inputs as JSON, which is what ` + "`" + `toJSON(inputs)` + "`" + ` produces. Empty or ` + "`" + `{}` + "`" + ` means this is a pull request and the command is ` + "`" + `ci` + "`" + `. |
 | ` + "`" + `control-plane` + "`" + ` | empty | Address of a hosted control plane. Empty skips both calls to it, and the job comments for itself. |
@@ -20600,7 +20601,7 @@ the manifest names, selected by name out of the caller's.
 | --- | --- | --- |
 | ` + "`" + `dispatch` + "`" + ` | ` + "`" + `{}` + "`" + ` | The caller's ` + "`" + `workflow_dispatch` + "`" + ` inputs as JSON, ` + "`" + `toJSON(inputs)` + "`" + `. Empty or ` + "`" + `{}` + "`" + ` on a pull request, and then the command is ` + "`" + `ci` + "`" + `. |
 | ` + "`" + `control-plane` + "`" + ` | empty | Address of the control plane the run reports to. The example passes ` + "`" + `vars.AF_CONTROL_PLANE` + "`" + ` with the hosted address as its default. Empty skips the two calls to it and the job comments for itself. |
-| ` + "`" + `version` + "`" + ` | empty | The Antifailure release to install, such as ` + "`" + `v1.2.1` + "`" + `. Empty installs the latest release. |
+| ` + "`" + `version` + "`" + ` | empty | The Antifailure build to install, such as ` + "`" + `build-20261212-153045-1a2b3c4` + "`" + `. The ` + "`" + `build-` + "`" + ` prefix is optional. Empty installs the newest build. |
 
 The workflow has no ` + "`" + `secrets` + "`" + ` input of its own. ` + "`" + `secrets: inherit` + "`" + ` in the
 caller is what lets it see them, and it is the reason the workflow exists as a
@@ -20657,7 +20658,7 @@ jobs:
         run: psql postgres://postgres:postgres@localhost:5432/postgres -f fixtures/production-sample.sql
       - uses: antifailure/antifailure@v1
         with:
-          version: v1.2.1
+          version: build-20261212-153045-1a2b3c4
         env:
           PRODUCTION_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -23843,9 +23844,9 @@ af up --rebuild --hud
 
 ### ` + "`" + `af update` + "`" + `
 
-Install the latest verified CLI release in place.
+Install the newest verified CLI build in place.
 
-Downloads the latest stable community release for this platform, verifies the published SHA256 checksum, and replaces this binary and its bundled runner source. It leaves shell profiles and project files alone. Package-managed installations must be upgraded through their package manager; enterprise binaries must use their enterprise distribution. The check option reads the latest release without changing files. For a legacy installer with a separate binary directory, the prefix option names its original installation prefix.
+Downloads the newest community build for this platform, verifies the published SHA256 checksum, and replaces this binary and its bundled runner source. It leaves shell profiles and project files alone. Package-managed installations must be upgraded through their package manager; enterprise binaries must use their enterprise distribution. The check option reads the newest build without changing files. For a legacy installer with a separate binary directory, the prefix option names its original installation prefix.
 
 ` + "`" + "`" + "`" + `
 af update [flags]
@@ -23859,7 +23860,7 @@ af update --check -o json
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--check` + "`" + ` | ` + "`" + `false` + "`" + ` | Show the latest release without changing files. |
+| ` + "`" + `--check` + "`" + ` | ` + "`" + `false` + "`" + ` | Show the newest build without changing files. |
 | ` + "`" + `--prefix` + "`" + ` | - | Installer prefix for a legacy custom binary directory. |
 
 ### ` + "`" + `af version` + "`" + `
@@ -26661,7 +26662,7 @@ The manifest at {path} is not valid: {detail}
 
 The manifest at {path} declares schema version {found}, which this build does not understand.
 
-**What to do.** Check the build you are running with 'af version' and install the release that supports version {found}.
+**What to do.** Check the build you are running with 'af version' and install the build that supports version {found}.
 
 | | |
 | --- | --- |
@@ -27043,7 +27044,7 @@ Your candidate did not satisfy the saved outcome assertion.
 
 The command '{command}' is not available in this version.
 
-**What to do.** Run 'af --help' for the commands this binary carries and 'af version' for which build it is. 'af update' replaces it in place with the newest release, which may carry more.
+**What to do.** Run 'af --help' for the commands this binary carries and 'af version' for which build it is. 'af update' replaces it in place with the newest build, which may carry more.
 
 | | |
 | --- | --- |
@@ -27247,7 +27248,7 @@ This runtime cannot place the sizes the manifest asks for: {detail}
 
 The egress sidecar image could not be obtained: {detail}
 
-**What to do.** A release publishes this image, so an official build fetches it in seconds. Set AF_PROXY_IMAGE_TIMEOUT higher if this machine is slow, or name an image you host in AF_PROXY_IMAGE so nothing is compiled here.
+**What to do.** Official builds fetch this image in seconds. Set AF_PROXY_IMAGE_TIMEOUT higher if this machine is slow, or name an image you host in AF_PROXY_IMAGE so nothing is compiled here.
 
 | | |
 | --- | --- |
@@ -30575,14 +30576,16 @@ One thing the agents do, written as a goal rather than a script. The runner deci
 `,
 	"reference/stability.md": `---
 title: What is stable
-description: The surfaces version 1 promises to keep working, the ones it deliberately does not, and what a major version costs.
+description: The surfaces Antifailure promises to keep working, the ones it deliberately does not, and what breaking a promised surface would mean.
 sidebar:
   order: 10
 ---
 
-Antifailure follows [semantic versioning](https://semver.org). A major version
-is the only thing that may break a surface named as stable below, and the
-release notes for it say what changed and what to do.
+Antifailure does not number its releases with semantic versions. Every build is
+named by its build id, and ` + "`" + `af version` + "`" + ` prints it. The promises on this page are
+about named surfaces, not about a version number. The manifest carries its own
+schema version, ` + "`" + `version: 1` + "`" + `, and that number is part of the manifest, not of
+the ` + "`" + `af` + "`" + ` that reads it.
 
 This page is the promise itself rather than a summary of it. It is deliberately
 a list of named surfaces and not a sentence about "the API", because a blanket
@@ -30590,11 +30593,11 @@ claim is one nobody can hold us to and one we cannot check ourselves against.
 
 ## Stable
 
-Breaking any of these costs a major version.
+Breaking any of these is what the promise rules out.
 
 ### The manifest
 
-A manifest declaring ` + "`" + `version: 1` + "`" + ` keeps working. Within version 1:
+A manifest declaring ` + "`" + `version: 1` + "`" + ` keeps working. Within manifest schema version 1:
 
 - Keys may be added, and an existing key may gain a new accepted value.
 - A key will not be removed, renamed, or given a different meaning.
@@ -30602,23 +30605,25 @@ A manifest declaring ` + "`" + `version: 1` + "`" + ` keeps working. Within vers
   does.
 
 The promise runs backwards, not forwards. An older manifest works on a newer
-` + "`" + `af` + "`" + `; a manifest using a key added in 1.4 does not work on 1.2, because the
-parser refuses a key it does not know rather than ignoring it. That refusal is
+` + "`" + `af` + "`" + `; a manifest using a key added later in version 1 does not work on an ` + "`" + `af` + "`" + `
+build from before that key existed, because the parser refuses a key it does not
+know rather than ignoring it. That refusal is
 deliberate: a silently ignored key is a setting somebody believes is in force.
 
 ` + "`" + `schemas/manifest.v1.json` + "`" + ` is the source of truth, the Go types mirror it, and a
-test walks both structurally so the two cannot drift apart in a release. A
-manifest written today parses in every 1.x that follows.
+test walks both structurally so the two cannot drift apart in a build. A
+manifest written today parses in every build that follows, while the promise
+above holds.
 
-If a version 2 ever exists, version 1 manifests keep being accepted for the
-whole of the major version that introduces it. You will not be asked to rewrite
-a manifest to take a patch release.
+If a version 2 of the manifest schema ever exists, this page will say how long
+version 1 manifests keep being accepted before anybody has to change one. Taking
+a new build never requires rewriting a manifest.
 
 ### The command line
 
 The commands in the [command reference](/docs/reference/cli), their flags, and
 their exit codes. A command will not be removed or renamed and a flag will not
-change what it means. New commands and new flags arrive in minor releases.
+change what it means. New commands and new flags can arrive in any build.
 
 ### ` + "`" + `--output json` + "`" + `
 
@@ -30683,7 +30688,7 @@ was registered.
 ### The self-hosting configuration
 
 Every key in the Helm chart's ` + "`" + `values.yaml` + "`" + `, and every variable and output in
-the Terraform under ` + "`" + `infra/terraform` + "`" + `. Within version 1:
+the Terraform under ` + "`" + `infra/terraform` + "`" + `. From one build to the next:
 
 - A key or a variable will not be removed or renamed.
 - Its type will not change.
@@ -30706,16 +30711,11 @@ secrets](/docs/self-hosting/rotating-secrets) scopes a role assignment with
 nothing rather than failing.
 
 What is promised is the input, not the value it carries. Defaults move, and one
-of them has to: ` + "`" + `image_tag` + "`" + ` names the release being cut, and ` + "`" + `tools/tagsync` + "`" + `
-exists to make sure it does.
+of them has to: ` + "`" + `image_tag` + "`" + ` names the image being deployed.
 
 ` + "`" + `tools/inputcheck` + "`" + ` holds the tree to a snapshot of this surface taken at
 v1.0.0, so a rename fails in the pull request that proposes it rather than in
 somebody's upgrade.
-
-The chart carries its own version, past 1.0.0 for this reason. A chart at
-0.x says in the only language its ecosystem has that its values may be
-rearranged at any time.
 
 ### The event stream
 
@@ -30735,20 +30735,21 @@ keys move with the code that writes them. And some types on that page are
 reserved rather than live: the engine does not emit all of them yet, and
 ` + "`" + `engine/internal/events/emitters_test.go` + "`" + ` carries the reason for each one. A
 reserved type is stable in the sense above, and it may start being emitted in
-any release.
+any build.
 
 ` + "`" + `schemas/events.v1.json` + "`" + ` is the published artifact,
-` + "`" + `engine/internal/events/stream.register.json` + "`" + ` is what version 1 promised, and
+` + "`" + `engine/internal/events/stream.register.json` + "`" + ` is the record of what has been
+promised, and
 ` + "`" + `tools/eventcheck` + "`" + ` fails the build on a type that has gone, a field that has
 changed shape, and a type the engine can emit that nothing documents.
 
 ## Not stable
 
-These are free to change in a minor release, and saying so plainly is more
-useful than a promise that quietly bends.
+These are free to change in any build, and saying so plainly is more useful
+than a promise that quietly bends.
 
 - **The defaults and validation rules on the self-hosting inputs.** The names
-  and the types are promised above. A default moves with a release, and a
+  and the types are promised above. A default moves with a build, and a
   validation tightens as a cloud teaches us what it refuses at apply time that
   it accepted at plan time. Set the values that matter to you rather than
   inheriting them.
@@ -30777,8 +30778,8 @@ useful than a promise that quietly bends.
   import ` + "`" + `engine/internal` + "`" + ` at all: the Go toolchain refuses an import of an
   internal path from outside the subtree rooted at its parent, so that half
   needs nothing from us and gets nothing.
-- **Lint rule names, and which findings a release reports.** A rule is renamed
-  when a clearer name exists, and a release may find something in a migration
+- **Lint rule names, and which findings a build reports.** A rule is renamed
+  when a clearer name exists, and a build may find something in a migration
   an earlier one passed. That is the product working, and it is why the
   identifier above is the thing to match on rather than the name.
 - **Anything under ` + "`" + `docs/plan/` + "`" + `.** Working notes, not documentation.
@@ -30792,9 +30793,9 @@ checks run in CI and in ` + "`" + `just gate` + "`" + `.
 
 - a Go module in the repository that nothing says anything about, and an
   importable package inside a shipped one that nothing classifies;
-- a change to a stable package that version 1 does not allow, measured against
+- a change to a stable package that the promise does not allow, measured against
   ` + "`" + `engine/api/v1.0.0.txt` + "`" + `, which records the exported surface as it stood at
-  the tag. Adding an export passes. Removing one, changing a signature,
+  v1.0.0. Adding an export passes. Removing one, changing a signature,
   changing an exported constant's value, and adding a method to an interface
   published for implementing do not;
 - an exported signature in a stable package naming a type from a package that
@@ -30810,19 +30811,17 @@ from both sides and the comparison stayed green.
 
 ## Deprecation
 
-A stable surface that is going away is deprecated first, not removed. A
-deprecated flag or key keeps working for the rest of the major version, the
-release notes name what to use instead, and removal waits for the next major
-version. Nothing is deprecated today.
+A stable surface that is going away is deprecated first, and the reference for
+it names what to use instead. Nothing is deprecated today.
 
 ## Versions
 
-Released versions are the git tags in this repository, and the version a binary
-reports is stamped into it at release time. ` + "`" + `af version` + "`" + ` prints it, with the
-commit and the build date, and ` + "`" + `af version --output json` + "`" + ` is the machine
-readable form.
+Each build is published as a release named by its build id, and its git tag is
+` + "`" + `build-` + "`" + ` followed by that id. The build id is stamped into the binary when it is
+built. ` + "`" + `af version` + "`" + ` prints it, with the commit and the build date, and
+` + "`" + `af version --output json` + "`" + ` is the machine readable form.
 
-Every release is signed and carries a bill of materials.
+Every build is signed and carries a bill of materials.
 [Releases and reproducibility](/docs/security/releases) has the commands to
 verify one and to rebuild the archives yourself.
 `,
@@ -31531,13 +31530,13 @@ Related: [egress](/docs/concepts/egress),
 `,
 	"security/releases.md": `---
 title: Releases and how to verify one
-description: What a release is made of, how to check that what you downloaded is what we published, and how to rebuild it yourself and compare.
+description: What a build is made of, how to check that what you downloaded is what we published, and how to rebuild it yourself and compare.
 sidebar:
   order: 1
 ---
 
 The install command on the front page pipes a script into a shell. That is
-convenient and it means the release artifacts are the security boundary for
+convenient and it means the build artifacts are the security boundary for
 everybody who uses this product. This page is how you stop taking our word for
 it.
 
@@ -31552,15 +31551,39 @@ Three checks are available, and they answer different questions:
 The first is the weakest and the fastest. The third is the strongest and takes
 a few minutes. Most people should do the first two.
 
-## What a release contains
+## Which build you have
 
-Each tag publishes six archives, one per platform, plus the files you check
+Every commit on ` + "`" + `main` + "`" + ` that passes CI is published as a build. A build is named
+by its build id, which is the date and time of its commit followed by the first
+seven characters of the commit, for example ` + "`" + `20261212-153045-1a2b3c4` + "`" + `. The
+release page titles each build with its id, and ` + "`" + `af version` + "`" + ` prints it.
+
+The examples below read the build id and the commit from variables, so they
+work for the newest build and for any build you name. The first variable
+finds the newest one:
+
+` + "`" + "`" + "`" + `sh
+REPO=antifailure/antifailure
+TAG=$(curl -fsSI -o /dev/null -w '%{redirect_url}' "https://github.com/$REPO/releases/latest" | sed 's|.*/tag/||')
+ID=${TAG#build-}
+echo "checking build $ID"
+` + "`" + "`" + "`" + `
+
+To check an older build, set ` + "`" + `ID` + "`" + ` yourself to the id from the releases page, with
+the ` + "`" + `build-` + "`" + ` prefix removed. Releases from before builds existed are numbered
+instead, such as ` + "`" + `1.10.0` + "`" + `, published under the tag ` + "`" + `v1.10.0` + "`" + `. Their archives are
+named with that number, and they are checked the same way, with the differences
+noted in the signature section.
+
+## What a build contains
+
+Each build publishes six archives, one per platform, plus the files you check
 them with.
 
 | File | What it is |
 | --- | --- |
-| ` + "`" + `antifailure_<version>_<os>_<arch>.tar.gz` + "`" + ` | For macOS and Linux, ` + "`" + `amd64` + "`" + ` and ` + "`" + `arm64` + "`" + `: the ` + "`" + `af` + "`" + ` binary, the agent runner's source, the licence and the README |
-| ` + "`" + `antifailure_<version>_windows_<arch>.zip` + "`" + ` | For Windows, ` + "`" + `amd64` + "`" + ` and ` + "`" + `arm64` + "`" + `: the same, with the binary named ` + "`" + `af.exe` + "`" + `. Not code signed yet |
+| ` + "`" + `antifailure_<id>_<os>_<arch>.tar.gz` + "`" + ` | For macOS and Linux, ` + "`" + `amd64` + "`" + ` and ` + "`" + `arm64` + "`" + `: the ` + "`" + `af` + "`" + ` binary, the agent runner's source, the licence and the README |
+| ` + "`" + `antifailure_<id>_windows_<arch>.zip` + "`" + ` | For Windows, ` + "`" + `amd64` + "`" + ` and ` + "`" + `arm64` + "`" + `: the same, with the binary named ` + "`" + `af.exe` + "`" + `. Not code signed yet |
 | ` + "`" + `checksums.txt` + "`" + ` | The SHA256 of every archive |
 | ` + "`" + `checksums.txt.sigstore.json` + "`" + ` | A signature over ` + "`" + `checksums.txt` + "`" + `, with the certificate that made it |
 | ` + "`" + `sbom.spdx.json` + "`" + ` | An SPDX bill of materials, read out of the built binaries |
@@ -31575,7 +31598,8 @@ get checked zero times.
 ## Check the checksum
 
 The installer does this for you and refuses to install a file that does not
-match. If you downloaded an archive by hand:
+match. If you downloaded an archive by hand, put it in the same folder as
+` + "`" + `checksums.txt` + "`" + `, then run:
 
 ` + "`" + "`" + "`" + `sh
 sha256sum --check --ignore-missing checksums.txt
@@ -31588,22 +31612,19 @@ This proves the file is not corrupt. It proves nothing about who wrote
 
 ## Check the signature
 
-Everything on this page works from v1.0.0 onwards. v0.1.0 and v0.1.1 were built
-before the signing and the reproducible archives existed, so they carry no
-` + "`" + `.sigstore.json` + "`" + ` bundle and rebuilding them does not produce the bytes that were
-published. A release that ran these steps carries ` + "`" + `checksums.txt.sigstore.json` + "`" + `
-and ` + "`" + `sbom.spdx.json` + "`" + `; a release that carries neither did not, and that is a
-thing you can check rather than take on trust.
+Everything on this page works for builds, and for releases from v1.0.0 onwards.
+v0.1.0 and v0.1.1 were built before the signing and the reproducible archives
+existed, so they carry no ` + "`" + `.sigstore.json` + "`" + ` bundle and rebuilding them does not
+produce the bytes that were published. A release that ran these steps carries
+` + "`" + `checksums.txt.sigstore.json` + "`" + ` and ` + "`" + `sbom.spdx.json` + "`" + `; a release that carries
+neither did not, and that is a thing you can check rather than take on trust.
 
 Install [cosign](https://docs.sigstore.dev/cosign/system_config/installation/).
-The identity is long and you need it three times, so name it once:
+The identity is long and you need it three times, so name it once. It is the
+publish workflow on ` + "`" + `main` + "`" + `, the workflow that signs every build:
 
 ` + "`" + "`" + "`" + `sh
-TAG=v1.10.0
-REPO=antifailure/antifailure
-WORKFLOW=.github/workflows/release.yml
-
-IDENTITY="https://github.com/$REPO/$WORKFLOW@refs/tags/$TAG"
+IDENTITY="https://github.com/$REPO/.github/workflows/publish.yml@refs/heads/main"
 ISSUER="https://token.actions.githubusercontent.com"
 ` + "`" + "`" + "`" + `
 
@@ -31619,7 +31640,12 @@ cosign verify-blob \
 
 ` + "`" + `Verified OK` + "`" + ` means the file is the one that was signed.
 
-There is no public key to fetch, because there is no signing key. The release
+Releases numbered before builds were signed by a different workflow, the release
+workflow, at the tag of the release. For those, set the identity to
+` + "`" + `IDENTITY="https://github.com/$REPO/.github/workflows/release.yml@refs/tags/v$ID"` + "`" + `
+and use the same commands.
+
+There is no public key to fetch, because there is no signing key. The publish
 workflow asks GitHub for a short lived identity token, proves to Sigstore that
 this workflow in this repository is running, and gets a certificate that expires
 almost immediately. Nothing is stored, so there is nothing to leak and nothing
@@ -31627,7 +31653,7 @@ to rotate.
 
 ` + "`" + `--certificate-identity` + "`" + ` is the part that makes this mean anything. Without it
 you would be checking that somebody signed the file, which anybody can do.
-With it you are checking that this workflow, in this repository, at this tag
+With it you are checking that this workflow, in this repository, on ` + "`" + `main` + "`" + `
 signed it. If you leave it out, cosign refuses rather than checking less.
 
 The bill of materials is signed the same way, with its own bundle:
@@ -31655,27 +31681,35 @@ cosign verify-blob \
   tampered.txt
 ` + "`" + "`" + "`" + `
 
-That must fail. The release workflow runs this same pair, the good file and the
-tampered copy, on every release, and refuses to publish if the tampered one is
+That must fail. The publish workflow runs this same pair, the good file and the
+tampered copy, on every build, and refuses to publish if the tampered one is
 accepted.
 
 ## Rebuild it yourself
 
-The archives are reproducible. Building a tag again produces the same bytes, so
-you can compare a hash you computed against the one we published instead of
-trusting either of us.
+The archives are reproducible. Building a build's commit again produces the same
+bytes, so you can compare a hash you computed against the one we published
+instead of trusting either of us.
+
+The build id names the commit, and the same commit has the git tag
+` + "`" + `build-<id>` + "`" + `. Check that tag out, then read the two values the build needs from
+it:
 
 ` + "`" + "`" + "`" + `sh
 git clone https://github.com/antifailure/antifailure
 cd antifailure
-git checkout v1.10.0
-./tools/release/build.sh linux amd64 1.10.0 \
-  "$(git rev-parse HEAD)" "$(git show -s --format=%cI HEAD)" dist stage
-sha256sum dist/antifailure_1.10.0_linux_amd64.tar.gz
+git checkout "build-$ID"
+SHA=$(git rev-parse HEAD)
+DATE=$(git show -s --format=%cI HEAD)
+./tools/release/build.sh linux amd64 "$ID" "$SHA" "$DATE" dist stage
+sha256sum "dist/antifailure_${ID}_linux_amd64.tar.gz"
 ` + "`" + "`" + "`" + `
 
-That hash should be the line for your platform in ` + "`" + `checksums.txt` + "`" + `. You need the
-same Go version the release used, which is the one in ` + "`" + `engine/go.mod` + "`" + `.
+Change ` + "`" + `linux amd64` + "`" + ` to your own platform, and the hash should be the line for
+that archive in ` + "`" + `checksums.txt` + "`" + `. For a release from before builds existed,
+replace ` + "`" + `build-$ID` + "`" + ` with its tag, ` + "`" + `v$ID` + "`" + `, and set ` + "`" + `ID` + "`" + ` to the version without
+the ` + "`" + `v` + "`" + `. You need the same Go version the build used, which is the one in
+` + "`" + `engine/go.mod` + "`" + `.
 
 Three things make this work, and all three are load bearing:
 
@@ -31693,7 +31727,7 @@ directories and compares, on every pull request.
 
 ### What reproducibility here does and does not cover
 
-Covered: the four release archives and the binaries inside them.
+Covered: the six release archives and the binaries inside them.
 
 Not covered: ` + "`" + `sbom.spdx.json` + "`" + `. An SPDX document records the moment it was
 created and a unique document namespace, so two runs differ by design. Verify
@@ -31707,7 +31741,7 @@ graph it actually linked inside the binary. Reading the artifact answers what
 shipped; reading ` + "`" + `go.mod` + "`" + ` answers what was asked for. Those differ whenever a
 build constraint or a pruned dependency changes what the linker kept.
 
-Every release runs ` + "`" + `tools/sbomcheck` + "`" + ` over it before publishing. That validates
+Every build runs ` + "`" + `tools/sbomcheck` + "`" + ` over it before publishing. That validates
 the document against the published SPDX 2.3 schema and then asks the question a
 schema cannot: does it record the SHA256 of every binary that actually ships. A
 bill of materials can be perfectly valid SPDX and describe nothing at all, which
@@ -31719,114 +31753,16 @@ run ` + "`" + `af runner install` + "`" + `. The bill of materials covers the Go
 compiled into ` + "`" + `af` + "`" + ` and cannot name a runner dependency version that is not
 chosen yet.
 
-## Cutting a release
+## If a build goes out wrong
 
-For maintainers. Everything below runs from a tag and nothing runs from a
-branch, because a release built from a branch is a release nobody can reproduce.
+Do not delete a published build or move its tag. Anyone who already fetched it
+has the bytes they fetched, and the signature names the build's commit. Ship a
+new commit instead, and use the rollback command in
+[How a change ships](/docs/self-hosting/releasing#rolling-back) to move people
+off the bad build in the meantime.
 
-The same tag also deploys the hosted control plane, which this page does not
-cover because it is not something a person verifying a download needs to know.
-[Cutting a release](/docs/self-hosting/releasing) is the operational runbook:
-what green looks like at every stage of both workflows, and what to do when one
-of them goes red.
-
-1. Confirm the gates are green on the commit you are about to tag. ` + "`" + `just gate` + "`" + `
-   locally, and CI green on the merge.
-2. Write the release's section in ` + "`" + `CHANGELOG.md` + "`" + `, headed ` + "`" + `## vX.Y.Z` + "`" + `. The
-   release publishes that section and nothing else, so a tag with no section, or
-   with a heading and nothing under it, does not publish at all. ` + "`" + `just relnotes` + "`" + `
-   is that check and it runs on every pull request.
-3. Tag and push:
-
-   ` + "`" + "`" + "`" + `sh
-   git tag -a v1.2.0 -m "v1.2.0"
-   git push origin v1.2.0
-   ` + "`" + "`" + "`" + `
-
-   The tag is annotated and carries no signature. What is signed is
-   ` + "`" + `checksums.txt` + "`" + ` and the bill of materials, by the publish job, which is what
-   the verification steps above check. ` + "`" + `git verify-tag` + "`" + ` on a release tag of
-   ours answers "no signature found", and that is the honest answer rather than
-   a broken one. [Signing the tags too](#signing-the-tags-too) is what to set
-   up if you want it to answer differently.
-
-4. Watch ` + "`" + `.github/workflows/release.yml` + "`" + `. It builds six platforms, packages
-   each with ` + "`" + `tools/release/build.sh` + "`" + `, unpacks them so the bill of materials can
-   read the binaries, signs ` + "`" + `checksums.txt` + "`" + ` and the bill of materials, verifies
-   both signatures, proves a tampered file is rejected, and only then creates
-   the release.
-5. Check the published artifacts the way this page tells a user to. If the
-   instructions do not work, the release is not done.
-6. **After the tag has published, and in its own commit,** bump the Terraform
-   ` + "`" + `image_tag` + "`" + ` defaults in ` + "`" + `infra/terraform/stacks/control-plane/variables.tf` + "`" + `
-   and ` + "`" + `infra/terraform/modules/control-plane/variables.tf` + "`" + ` to the new tag.
-
-Step 6 is separate on purpose and it is the one step here that must not be done
-early. Those defaults are live: ` + "`" + `azurerm_container_app_job.maintenance` + "`" + ` reads
-the image with no ` + "`" + `ignore_changes` + "`" + `, so an apply from ` + "`" + `main` + "`" + ` takes whatever they
-say. A default naming a tag that has not published yet does not produce a stale
-deployment, it produces a failed apply on the stack that runs the product.
-` + "`" + `tools/tagsync` + "`" + ` is that ordering as a gate, so the mistake is a red check rather
-than a bad afternoon.
-
-Step 6 is a person's job on purpose, and it is not an oversight waiting to be
-automated. A release job that opened the bump as a pull request would need
-` + "`" + `contents: write` + "`" + ` and ` + "`" + `pull-requests: write` + "`" + ` on a workflow whose stated rule is
-that only the publishing job gets write at all, and widening that surface is a
-change that deserves its own review rather than riding along with a release.
-The risk worth removing was the silent one, doing the bump too early, and
-` + "`" + `tagsync` + "`" + ` removes it. Doing it late costs a stale default and nothing else.
-
-Pushing the tag also publishes ` + "`" + `ghcr.io/antifailure/control-plane:<tag>` + "`" + ` and
-**moves ` + "`" + `:latest` + "`" + ` onto it**, which changes what anybody self hosting off
-` + "`" + `latest` + "`" + ` gets on their next pull. Say so in the release notes.
-
-The workflow fails rather than publishing when any of those checks fail. That
-ordering is the point: every previous version of this pipeline signed and
-published first and verified never.
-
-### Signing the tags too
-
-Optional, and nobody has done it. A signed tag would say which maintainer cut
-the release. The artifact signature says something different and stronger: that
-this workflow, in this repository, at this tag produced the files. So a tag
-signature adds a second smaller claim, and its absence takes nothing away from
-the one you can already check.
-
-Setting it up is the account owner's work rather than the release pipeline's,
-because it means holding a private key. Four steps, once:
-
-1. Have a key. An SSH key you already use is enough, or make a GPG key with
-   ` + "`" + `gpg --full-generate-key` + "`" + `.
-2. Tell git which key signs, and in which format:
-
-   ` + "`" + "`" + "`" + `sh
-   git config --global gpg.format ssh
-   git config --global user.signingkey ~/.ssh/id_ed25519.pub
-   ` + "`" + "`" + "`" + `
-
-   With GPG instead, leave ` + "`" + `gpg.format` + "`" + ` unset and give ` + "`" + `user.signingkey` + "`" + ` the
-   key id.
-3. Add the public half to your GitHub account as a signing key, under Settings,
-   SSH and GPG keys. Skip this and the signature is still good, and GitHub
-   still shows the tag as unverified, because it has nothing to check against.
-4. Turn it on for every tag, so a forgotten flag cannot quietly produce an
-   unsigned one:
-
-   ` + "`" + "`" + "`" + `sh
-   git config --global tag.gpgsign true
-   ` + "`" + "`" + "`" + `
-
-Step 3 of the runbook then becomes ` + "`" + `git tag -s` + "`" + `, and ` + "`" + `git verify-tag v1.2.0` + "`" + `
-starts answering. Until somebody does that, this page describes what the
-repository does rather than what it could do.
-
-### If a release goes out wrong
-
-Do not delete the tag and re-push it. A tag that changes meaning breaks
-everybody who already fetched it, and it breaks the signature's identity
-binding, which names the tag. Cut a new patch version instead and mark the bad
-release as such on GitHub.
+For maintainers, the path from a commit to a published build, and what to check
+at each stage, is [How a change ships](/docs/self-hosting/releasing).
 `,
 	"self-hosting/azure.md": `---
 title: Azure
@@ -32635,7 +32571,7 @@ local journal rather than the control plane.
 ### Which tag to run
 
 ` + "`" + `main-fa6c8aa` + "`" + ` is a published image, and the tag names the commit it was built
-from. Every release publishes ` + "`" + `main-<short sha>` + "`" + `, so a newer one is
+from. Each published image is tagged ` + "`" + `main-<short sha>` + "`" + `, so a newer one is
 usually available; list what exists with
 
 ` + "`" + "`" + "`" + `sh
@@ -33932,10 +33868,9 @@ Since 2026-09-06 the production job in ` + "`" + `cd.yml` + "`" + ` runs
 applies it only when the plan is an environment or secret reference change
 and nothing else, and leaves the revision at zero percent for ` + "`" + `deploy.sh` + "`" + ` to
 supersede a minute later with the one that takes traffic. So a variable
-merged into ` + "`" + `production.tfvars` + "`" + ` reaches production on the next tag, through
+merged into ` + "`" + `production.tfvars` + "`" + ` reaches production on the next green commit to ` + "`" + `main` + "`" + `, through
 the migration and both health gates, with nobody at a terminal. The job log
-says what changed by name, or why it refused. Staging gets the same on every
-merge to main. Everything else in this file, a SKU, a grant, the alerting
+says what changed by name, or why it refused. Everything else in this file, a SKU, a grant, the alerting
 module, a Key Vault change, is outside that target and still needs the hand
 apply above; the guard refuses a plan that carries one.
 
@@ -34046,14 +33981,16 @@ In repository settings, Environments, ` + "`" + `production` + "`" + `: add requ
 lives there rather than in an ` + "`" + `if:` + "`" + ` a pull request can edit in the same commit
 that deploys.
 
-### 15. Release
+### 15. Deploy
 
-Push a ` + "`" + `v*` + "`" + ` tag. Continuous deployment builds once, deploys to staging, waits
-for the approval, and then promotes **the same image digest** staging tested.
-The production job asks Azure whether the app exists before doing anything, so
-it refuses cleanly if any of the above was skipped.
+Merge to ` + "`" + `main` + "`" + `. Continuous deployment builds the image once and deploys **that
+image digest** to production, with no staging hop. Production only waits for a
+person while the ` + "`" + `production` + "`" + ` environment has a required reviewers rule, and
+[How a change ships](/docs/self-hosting/releasing) says how to remove it. The
+production job asks Azure whether the app exists before doing anything, so it
+refuses cleanly if any of the above was skipped.
 
-## After the first release
+## After the first deploy
 
 - Watch the availability alert clear rather than assuming it did. It is severity
   0 and it fires on two failed probe locations.
@@ -34185,7 +34122,7 @@ nothing.
 The hosted control plane runs ` + "`" + `ghcr.io/antifailure/control-plane-enterprise` + "`" + `,
 the image whose entry point mounts single sign-on and directory provisioning and
 starts the audit stream forwarder. ` + "`" + `cd.yml` + "`" + ` builds and deploys that image to
-staging on every merge and to production on every tag. The community image is
+production on every green commit to ` + "`" + `main` + "`" + `, with no staging hop. The community image is
 still built and published for self-hosted installations, and nothing here
 changes it.
 
@@ -34193,7 +34130,7 @@ That image **will not start on an app that has not been given its edition.**
 Without ` + "`" + `AF_EE_SSO_KEY` + "`" + ` the process exits before it listens, whatever the licence
 says, and a licence with no ` + "`" + `AF_ORG` + "`" + ` or no trusted key stops it at start-up with
 exit status 2. This is a one-time procedure per environment, and it runs before
-the first release that deploys the enterprise image there. Run the sections in
+the first deploy that ships the enterprise image there. Run the sections in
 the order written.
 
 **Three settings in the tfvars file, and two secrets in the vault.**
@@ -34208,11 +34145,11 @@ the order written.
 **The order is forced by two gates, not chosen.** ` + "`" + `tools/configguard` + "`" + ` refuses a
 configuration apply that creates anything other than an environment or secret
 reference change, and ` + "`" + `ee-sso-key` + "`" + ` is a vault secret Terraform creates, so the
-apply ` + "`" + `cd.yml` + "`" + ` runs cannot create it and refuses the whole release instead. And
+apply ` + "`" + `cd.yml` + "`" + ` runs cannot create it and refuses the whole deploy instead. And
 ` + "`" + `deploy/cd/edition-check.sh configured` + "`" + ` runs before every deploy and refuses one
 whose app template is missing any of the four variables, leaving the app
 serving what it served. Both refusals leave production untouched, and both
-spend a release approval to tell you something this page already says.
+cost a deploy run to tell you something this page already says.
 
 Staging was switched on this way when the enterprise image first shipped. The
 commands below are production's, with ` + "`" + `afcpprod-kv-centralus` + "`" + `, ` + "`" + `afcpprod-app` + "`" + `
@@ -34316,9 +34253,9 @@ az keyvault secret list --vault-name afcpprod-kv-centralus \
 
 Two names, or stop here.
 
-### Then release
+### Then deploy
 
-Push the tag. The production job's configuration apply now plans an
+Merge it to ` + "`" + `main` + "`" + `. The production job's configuration apply now plans an
 environment and secret reference change and nothing else, so ` + "`" + `configguard` + "`" + `
 accepts it and names the four variables it added. ` + "`" + `edition-check.sh
 configured` + "`" + ` finds all four in the template, ` + "`" + `deploy.sh` + "`" + ` moves the image and the
@@ -34329,17 +34266,16 @@ no email address, which must answer 400 asking for one. Both routes are on the
 404 from either is the community image. A 402 is the enterprise image with a
 licence that does not permit that feature, and the body names the licence state.
 
-### Then move the image defaults, in a commit after the tag
+### Then move the image defaults, in a commit after the image exists
 
 The container app's image belongs to ` + "`" + `deploy.sh` + "`" + `, but the maintenance job reads
 ` + "`" + `image_repository` + "`" + ` and ` + "`" + `image_tag` + "`" + ` from ` + "`" + `infra/terraform/stacks/control-plane/variables.tf` + "`" + `
 with no ` + "`" + `ignore_changes` + "`" + `, so the next hand apply puts that image back on it.
-Once the tag exists, change the repository to
-` + "`" + `ghcr.io/antifailure/control-plane-enterprise` + "`" + ` and the tag to the release in one
-commit. Not before, and not inside the tag's own commit: ` + "`" + `tools/tagsync` + "`" + ` refuses
-an ` + "`" + `image_tag` + "`" + ` bump in the tagged commit, and refuses a repository whose
-Dockerfile did not exist in the tree that tag names, because the registry has no
-such image and the maintenance job would pull a manifest that is not there.
+Once the enterprise image has been published for a commit on ` + "`" + `main` + "`" + `, change the
+repository to ` + "`" + `ghcr.io/antifailure/control-plane-enterprise` + "`" + ` and the tag to one
+that registry holds, in one commit. Not before, and not in the same commit that
+adds the Dockerfile: until the publish has run, the registry has no such image,
+and the maintenance job would pull a manifest that is not there.
 
 ### Then prove it, on the running control plane
 
@@ -34361,661 +34297,207 @@ line says the audit log is written and not forwarded, which is correct for a
 plane where each organization chooses its own destination.
 `,
 	"self-hosting/releasing.md": `---
-title: Cutting a release
-description: What a version tag sets off, what green looks like at every stage of it, and what to do when a stage goes red.
+title: How a change ships
+description: What happens after a commit lands on main, how a build reaches the installer and the hosted service, how to pin a build, how to roll back, and what to check at each stage.
 sidebar:
   order: 6
 ---
 
-**The same tag deploys the hosted control plane, applies migrations to
-production before any traffic moves, and then waits on a human approval.** That
-sentence is why this page exists. A tag here is not a bookkeeping act.
+Antifailure has no release step. Nobody tags a version, writes release notes or
+moves a pointer by hand. Every commit on ` + "`" + `main` + "`" + ` that passes the blocking checks
+becomes a build, and the newest build is the one the installer hands out. This
+page explains that path from the first push to the moment a stranger can
+download the change, and what to do when a stage goes red.
 
-It also publishes the binary that ` + "`" + `curl -fsSL https://antifailure.dev/install.sh | sh` + "`" + `
-hands to a stranger, and the installer follows ` + "`" + `releases/latest` + "`" + `, so the
-download changes the moment the release is created. Two workflows fire on the
-same tag, they run in parallel, and neither knows the other exists.
+[Releases and how to verify one](/docs/security/releases) is the companion page,
+written for the person downloading a build rather than the person shipping one.
 
-[Releases and how to verify one](/docs/security/releases) is the companion
-page, written for the person downloading a release rather than the person
-cutting one.
+## The path from a commit to a download
 
-## What one tag sets off
+1. **A commit lands on ` + "`" + `main` + "`" + `.** That can be a merged pull request or a direct
+   push. Nothing else is needed.
+2. **CI runs.** ` + "`" + `.github/workflows/ci.yml` + "`" + ` runs the blocking checks on that
+   commit. If any of them fails, the commit is not published.
+3. **Publishing starts when CI finishes.** ` + "`" + `.github/workflows/publish.yml` + "`" + ` runs
+   once CI completes green on a push to ` + "`" + `main` + "`" + `. Its first job confirms two things
+   before it builds: the commit is on ` + "`" + `main` + "`" + `, and CI passed on that exact commit.
+   A commit that fails either check stops here.
+4. **The build is made.** The workflow builds the six platform archives, the
+   egress sidecar image, ` + "`" + `checksums.txt` + "`" + `, the software bill of materials, the
+   third party notices and the signatures. It builds every archive a second time
+   and refuses to publish one whose two copies differ. The release is created as
+   a draft, its files are uploaded, and it is published as a prerelease. A
+   prerelease is invisible to the installer, so nothing points at the build yet.
+5. **The build is promoted.** Promotion is the only step that moves the pointer
+   the installer reads. It is covered in the next section.
+6. **The hosted service deploys the same commit.** ` + "`" + `.github/workflows/cd.yml` + "`" + `
+   deploys the hosted control plane from that commit, straight to production with
+   no staging hop. It never deploys a commit older than the one already live. See
+   [Hosted deploys](#hosted-deploys).
+7. **The website deploys on every push** to ` + "`" + `main` + "`" + `.
 
-| Workflow | Triggered by | What it does |
+### The build id
+
+Every build is named by the commit it was made from:
+
+` + "`" + "`" + "`" + `text
+YYYYMMDD-HHMMSS-<sha7>
+` + "`" + "`" + "`" + `
+
+The date and time are the commit's committer date in UTC, and ` + "`" + `sha7` + "`" + ` is the
+first seven characters of the commit. An example is ` + "`" + `20261212-153045-1a2b3c4` + "`" + `.
+The git tag for a build is the same string with ` + "`" + `build-` + "`" + ` in front of it. The ids
+sort in the order the builds were made, so the newest build has the largest id.
+
+` + "`" + `af version` + "`" + ` prints the id of the build it is. A binary that prints ` + "`" + `dev` + "`" + ` was
+not built by this path.
+
+## How the pointer moves
+
+The installer and ` + "`" + `af update` + "`" + ` learn the newest build from GitHub's latest
+release. A build is promoted to that position only when it is ahead of the
+build that holds it now:
+
+- The workflow asks GitHub how the new commit compares with the commit of the
+  current latest build. If the new commit is ahead, the build is promoted.
+- If the commits are the same, the build is already live and nothing changes.
+- If the new commit is behind the current one, a newer build is already live. The
+  older build stays published as a prerelease and is not promoted. An older build
+  never overwrites a newer one, even when it finishes building later.
+- If the commits have diverged, the promotion is refused, because ` + "`" + `main` + "`" + ` is
+  linear and a diverged commit means something is wrong.
+- Before it writes, the promotion reads the current latest again and decides
+  again if it changed. It tries up to three times.
+- Promotions run one at a time, through a shared concurrency group. Two builds
+  that finish together cannot both take the pointer.
+
+**A failure before promotion leaves the last good build serving.** A build that
+fails its checks, its reproducibility test or its signing never reaches the
+pointer. Its draft or prerelease sits in the list, and the installer keeps
+handing out the last good build.
+
+### Checking that a build went live
+
+` + "`" + "`" + "`" + `sh
+gh release view --repo antifailure/antifailure --json tagName,isPrerelease \
+  --jq '"\(.tagName) prerelease=\(.isPrerelease)"'
+` + "`" + "`" + "`" + `
+
+The ` + "`" + `tagName` + "`" + ` you see should be the build you just pushed, with
+` + "`" + `prerelease=false` + "`" + `. The ` + "`" + `promote` + "`" + ` job's log in the publish run says what it did
+and why, in one line, including the reason it skipped a build that was behind.
+
+## Installing a build
+
+The newest build is the default everywhere:
+
+` + "`" + "`" + "`" + `sh
+curl -fsSL https://antifailure.dev/install.sh | sh
+` + "`" + "`" + "`" + `
+
+To pin a build, name its id. Both forms work:
+
+` + "`" + "`" + "`" + `sh
+curl -fsSL https://antifailure.dev/install.sh | AF_VERSION=build-20261212-153045-1a2b3c4 sh
+curl -fsSL https://antifailure.dev/install.sh | AF_VERSION=20261212-153045-1a2b3c4 sh
+` + "`" + "`" + "`" + `
+
+` + "`" + `af update` + "`" + ` moves an installed binary to the newest build. The GitHub Action
+takes the same choice through its ` + "`" + `version` + "`" + ` input. Leave it empty to use the
+newest build, or set it to a build id to pin:
+
+` + "`" + "`" + "`" + `yaml
+- uses: antifailure/antifailure@v1
+  with:
+    version: build-20261212-153045-1a2b3c4
+` + "`" + "`" + "`" + `
+
+Releases from before builds existed, such as ` + "`" + `v1.10.0` + "`" + `, stay available and still
+install when you name them, for example ` + "`" + `AF_VERSION=v1.10.0` + "`" + `. Any of them is
+older than any build.
+
+## Rolling back
+
+To get back to the build before the newest one, find its id first:
+
+` + "`" + "`" + "`" + `sh
+gh release list -R antifailure/antifailure --exclude-pre-releases --limit 5
+` + "`" + "`" + "`" + `
+
+The second row is the build before the newest. Then install that one:
+
+` + "`" + "`" + "`" + `sh
+curl -fsSL https://antifailure.dev/install.sh | AF_VERSION=build-<previous id> sh
+` + "`" + "`" + "`" + `
+
+Replace ` + "`" + `<previous id>` + "`" + ` with the id from that row. This installs the earlier
+build on the machine you run it on. The plain install command and ` + "`" + `af update` + "`" + `
+still choose the newest build, so a bad build stays the newest until a newer
+commit is on ` + "`" + `main` + "`" + ` and publishes. A fix therefore ships as a new commit, and
+the rollback command is how a person gets off the bad build in the meantime.
+
+### Rolling back the hosted service
+
+The hosted control plane rolls back on its own. The deploy creates the new
+revision at zero traffic, shifts traffic to it, and then checks the public
+address. If that check fails, traffic goes back to the previous revision. The
+run still fails, so it shows that a rollback happened.
+
+To put an earlier commit in production by hand, run the ` + "`" + `cd` + "`" + ` workflow again from
+the Actions page with ` + "`" + `sha` + "`" + ` set to that commit. It goes through the same gates,
+including the production checks.
+
+A rollback does not undo a database migration. An older build has to tolerate
+the newer schema, so check which migrations landed between the two commits
+before you roll back across them.
+
+## Retention and pinning
+
+The workflow keeps the newest 50 builds, plus any build that is pinned. A build
+is pinned in one of two ways:
+
+- It is the current latest build.
+- Its commit has a git tag named ` + "`" + `keep/<build id>` + "`" + `.
+
+To keep a build around for good, tag its commit and push the tag:
+
+` + "`" + "`" + "`" + `sh
+git tag "keep/<build id>" <full commit sha>
+git push origin "keep/<build id>"
+` + "`" + "`" + "`" + `
+
+Pruning deletes a build's release and its ` + "`" + `build-` + "`" + ` tag once it is outside the
+newest 50 and is not pinned. Tags and releases that do not start with ` + "`" + `build-` + "`" + `,
+including every ` + "`" + `v1.x.y` + "`" + ` release, are history and are never pruned.
+
+## Hosted deploys
+
+For continuous deploy, the ` + "`" + `production` + "`" + ` environment must have **no required
+reviewers rule**, so that a green commit on ` + "`" + `main` + "`" + ` reaches production without a
+person approving it. While the rule is on, the ` + "`" + `cd` + "`" + ` run says so and nothing
+reaches production.
+
+What a production deploy does, in order: it reads the configuration it will apply
+and refuses changes that are not environment settings, applies migrations before
+any traffic moves, creates the new revision at zero traffic, health checks it,
+shifts traffic, health checks the public address, and rolls back if that last
+check fails. If a migration fails, nothing has moved and the previous revision is
+still serving.
+
+## When a stage goes red
+
+| Where | What it means | What to do |
 | --- | --- | --- |
-| ` + "`" + `.github/workflows/release.yml` + "`" + ` | ` + "`" + `push` + "`" + ` of a tag matching ` + "`" + `v*` + "`" + ` | Waits for CI, builds six platforms, packages, signs, and creates the GitHub release |
-| ` + "`" + `.github/workflows/cd.yml` + "`" + ` | ` + "`" + `push` + "`" + ` to ` + "`" + `main` + "`" + ` **and** ` + "`" + `push` + "`" + ` of a tag matching ` + "`" + `v*` + "`" + ` | Waits for CI, builds the control plane image, applies staging's configuration from its tfvars and deploys staging, then waits for a human to approve production and does the same there |
+| CI on the commit | The commit is not published | Fix it on ` + "`" + `main` + "`" + `. The next green commit publishes |
+| ` + "`" + `plan` + "`" + ` in publish | The commit is not on ` + "`" + `main` + "`" + `, or CI did not pass on it | Nothing was built. Check the commit and re-run CI if it was cancelled |
+| ` + "`" + `build` + "`" + ` or ` + "`" + `sidecar` + "`" + ` | A platform failed to build, or the reproducibility check failed | The build is not promoted and the pointer does not move. Fix the cause and push, or re-run the run if the failure was outside the code |
+| ` + "`" + `publish` + "`" + ` | The release could not be created or uploaded | The pointer does not move. Re-run the run |
+| ` + "`" + `promote` + "`" + ` refuses a diverged commit | The build cannot be placed in the order of ` + "`" + `main` + "`" + ` | Nothing is promoted. Read the log, then fix the cause on ` + "`" + `main` + "`" + ` |
+| ` + "`" + `promote` + "`" + ` skips a behind build | A newer build is already live | Expected. The older build stays as a prerelease |
+| ` + "`" + `cd` + "`" + ` gate or build | CI is not green on the commit, or the image does not build | Nothing deployed. Fix ` + "`" + `main` + "`" + ` |
+| ` + "`" + `cd` + "`" + ` production, migration | A migration failed | No traffic moved. The previous revision is still serving. Read the job's log before retrying |
+| ` + "`" + `cd` + "`" + ` production, health check | The public address failed after traffic moved | The previous revision was restored. The run still fails, which is correct |
 
-` + "`" + `release.yml` + "`" + ` has a gate of its own, and until recently it did not. A ` + "`" + `gate` + "`" + `
-job runs before the build, waits for CI's conclusion on the commit the tag
-names, and refuses anything but ` + "`" + `success` + "`" + `. So a tag on a red commit now
-publishes nothing. It waits for about 38 minutes before giving up, and giving up
-is a refusal too. The judgement is ` + "`" + `tools/cigate` + "`" + `.
-
-That gate refuses a run GitHub reports as ` + "`" + `cancelled` + "`" + `, and this is the case
-worth knowing about before you tag. GitHub uses that one word for three
-unrelated things: a job that hit its own time limit, a run somebody stopped by
-hand, and a run that a newer push superseded. None of them is a verdict, so none
-of them publishes.
-
-` + "`" + `ci.yml` + "`" + ` no longer cancels a superseded run on ` + "`" + `main` + "`" + ` or on a tag, which is why
-this is now rare rather than routine. Six merges once landed inside one run's
-length and each cancelled the one before it, and ` + "`" + `main` + "`" + ` went hours with no
-completed run. If you do meet a cancelled run on the commit you want to tag,
-re-run CI on it, wait for green, then re-run the release from the Actions page.
-
-` + "`" + `cd.yml` + "`" + ` runs a second time on the tag, on the same commit it already ran on
-when that commit merged to ` + "`" + `main` + "`" + `. Its concurrency group is keyed on the ref,
-so the tag run and the ` + "`" + `main` + "`" + ` run are in different groups and do not queue
-behind each other. Wait for the ` + "`" + `main` + "`" + ` run to finish before you push the tag.
-
-## Before you tag
-
-Everything here is read only. Run it all.
-
-**1. CI is green on the exact commit you are about to tag.**
-
-` + "`" + "`" + "`" + `sh
-SHA=$(git rev-parse origin/main)
-gh run list --commit "$SHA" --workflow ci.yml
-gh run list --commit "$SHA" --json workflowName,conclusion,status \
-  --jq '.[] | "\(.workflowName)\t\(.status)\t\(.conclusion)"'
-` + "`" + "`" + "`" + `
-
-Read the second command's output rather than counting checks. **Do not assert a
-number.** The count has been wrong every time somebody has quoted one: it was
-"seven" in a briefing while ` + "`" + `ci.yml` + "`" + ` alone had nine jobs, and splitting the
-credential scan into its own job took that to ten. Enumerate what actually ran
-on that sha and require every entry to be ` + "`" + `success` + "`" + `.
-
-A ` + "`" + `cancelled` + "`" + ` entry is resolved by WORKFLOW, not by trigger. A scheduled run can
-cancel a push-triggered run of the same workflow on the same commit, which
-leaves a cancelled row that is not a failure. Look at which workflow it belongs
-to and whether another run of that same workflow succeeded on that sha.
-
-` + "`" + `cd.yml` + "`" + `'s first job polls for that same CI conclusion, as ` + "`" + `release.yml` + "`" + `'s now
-does, and both give up after about 38 minutes. If CI has not finished when you
-tag, the tag's deploy fails on a timeout rather than on anything real.
-
-**1a. ` + "`" + `just gate` + "`" + ` is not the bar, and cannot be met as written.**
-
-The bar is CI green on the sha, above. ` + "`" + `just gate` + "`" + ` is the local approximation of
-it and is deliberately a superset: ` + "`" + `coverage` + "`" + ` is in ` + "`" + `gate` + "`" + ` and CI does not run
-it at all. ` + "`" + `coverage` + "`" + ` reads a profile that ` + "`" + `coverage-profile` + "`" + ` writes, and
-` + "`" + `coverage-profile` + "`" + ` is NOT in ` + "`" + `gate` + "`" + ` because producing it needs the whole engine
-suite against a Docker daemon and a Postgres and takes the better part of an
-hour. ` + "`" + `tools/gatecheck` + "`" + ` exempts it by name with that reason recorded.
-
-So a clean checkout runs ` + "`" + `just gate` + "`" + ` and gets one red, ` + "`" + `coverage` + "`" + `, over a
-profile nobody made. That is the documented exception and not a defect. Either
-run it first, or read the gate's other lines and ignore that one:
-
-` + "`" + "`" + "`" + `sh
-just coverage-profile   # about an hour, needs Docker and a Postgres
-just coverage
-` + "`" + "`" + "`" + `
-
-Nothing else in ` + "`" + `gate` + "`" + ` is excused.
-
-**1b. Every branch that landed reached CI before it landed.**
-
-Pushing a ` + "`" + `w-*` + "`" + ` or ` + "`" + `prep-*` + "`" + ` branch to this repository does not run CI. ` + "`" + `ci.yml` + "`" + `,
-` + "`" + `codeql.yml` + "`" + ` and ` + "`" + `security.yml` + "`" + ` trigger on ` + "`" + `push` + "`" + ` to ` + "`" + `main` + "`" + ` and on
-` + "`" + `pull_request` + "`" + `. Every other workflow needs ` + "`" + `main` + "`" + `, a ` + "`" + `v*` + "`" + ` tag, a pull request, a
-schedule, a manual dispatch, or another workflow calling or following it, with
-one exception: ` + "`" + `k8s-conformance.yml` + "`" + ` runs on a push to any branch whose changes
-touch its paths, and posts a check named ` + "`" + `conformance` + "`" + ` on that commit. It is the
-Kubernetes proof, not CI.
-
-A branch that was merged without a pull request has therefore never been
-through CI, and the tag's commit is the first run of it. Open a draft pull
-request per branch before landing, so that its first CI run is not on ` + "`" + `main` + "`" + `.
-
-A tag other than ` + "`" + `v*` + "`" + ` starts no workflow. Archive a branch head under
-` + "`" + `refs/keep/` + "`" + ` rather than as a tag, which keeps it out of the tag list as well.
-
-**2. The ` + "`" + `main` + "`" + ` deploy of that commit has finished.**
-
-` + "`" + "`" + "`" + `sh
-gh run list --workflow cd.yml --limit 3
-curl -sS https://app.dev.antifailure.dev/readyz
-` + "`" + "`" + "`" + `
-
-The ` + "`" + `commit` + "`" + ` field in that answer should already be the commit you are tagging.
-Staging is then serving the build production is about to serve.
-
-**3. The release build works on this commit.**
-
-` + "`" + "`" + "`" + `sh
-just ldcheck
-just relnotes
-just tagsync
-just reproducible
-` + "`" + "`" + "`" + `
-
-` + "`" + `ldcheck` + "`" + ` reads the ` + "`" + `-X` + "`" + ` flags out of ` + "`" + `tools/release/build.sh` + "`" + ` and proves each
-one names a variable that exists. The linker accepts a ` + "`" + `-X` + "`" + ` for a symbol it
-cannot find and says nothing, which is how v0.1.0 shipped four platforms that
-all reported themselves as ` + "`" + `dev` + "`" + `.
-
-` + "`" + `relnotes` + "`" + ` and ` + "`" + `tagsync` + "`" + ` are the two that decide whether the tag can publish at
-all, and both are cheap here and expensive later. ` + "`" + `relnotes` + "`" + ` refuses a
-` + "`" + `CHANGELOG.md` + "`" + ` section that is a heading with nothing under it; at tag time the
-same check runs inside ` + "`" + `release.yml` + "`" + `, where the only remedy is deleting a tag
-people may already have fetched. ` + "`" + `tagsync` + "`" + ` refuses a version pin naming a tag
-nobody published, and holds the four version literals in [verifying a
-release](/docs/security/releases) to the version at the top of the changelog.
-
-**4. The release notes are written before the tag, not after it.**
-
-` + "`" + `release.yml` + "`" + ` passes ` + "`" + `generate_release_notes: false` + "`" + ` and a ` + "`" + `body_path` + "`" + ` that
-` + "`" + `tools/relnotes` + "`" + ` writes, so the notes are the ` + "`" + `## vX.Y.Z` + "`" + ` section of
-` + "`" + `CHANGELOG.md` + "`" + ` with the verification instructions prepended. Write that section
-first: a tag whose section is missing or empty fails the release job, and by
-then the tag is pushed.
-
-Read the section you are about to publish for figures. Anything counted out of
-the tree, commits, landings, pages, days, is counted against a tree that was
-still moving when it was written, and ` + "`" + `just figurecheck` + "`" + ` does not read this
-file. The v1.0.0 section carried a commit count that had drifted by 40 percent
-before anybody looked. Either re-count it against the commit you are tagging or
-take it out.
-
-The published changelog is generated from commits, so the notes can start from
-the same history. Every commit on the main branch since the cutoff recorded in
-` + "`" + `.changes/FROZEN` + "`" + ` is an entry, and the fragments under ` + "`" + `.changes/` + "`" + ` are the
-frozen archive of everything before it. Gather the subjects since the previous
-tag, then write the section by hand:
-
-` + "`" + "`" + "`" + `sh
-git log --first-parent --format='%s' <previous-tag>..HEAD
-` + "`" + "`" + "`" + `
-
-**5. Nothing in the release path has moved since it was last exercised.**
-
-Ask whether the checks behind this page still describe what is about to run:
-
-` + "`" + "`" + "`" + `sh
-git diff --stat 8389faf..origin/main -- \
-  .github/workflows/release.yml .github/workflows/cd.yml \
-  tools/release/ tools/sbomcheck/ tools/ldcheck/ tools/relnotes/ \
-  tools/tagsync/ deploy/cd/ install.sh \
-  web/packages/db/migrations/
-` + "`" + "`" + "`" + `
-
-Empty output means this page still holds. Anything outside ` + "`" + `migrations/` + "`" + ` means
-the pipeline changed and the rehearsal behind this page no longer covers it. A
-new file under ` + "`" + `migrations/` + "`" + ` means production is being asked to apply a
-migration nobody on this page has read, and that one is worth stopping for: a
-migration is the only part of a deploy that cannot be rolled back.
-
-### Tag it
-
-` + "`" + "`" + "`" + `sh
-git tag -a v0.1.2 -m "v0.1.2"
-git push origin v0.1.2
-` + "`" + "`" + "`" + `
-
-Annotated and unsigned, and pushed on its own. The signing in this pipeline is
-cosign over ` + "`" + `checksums.txt` + "`" + ` and the bill of materials, done by the publish job,
-and it does not depend on the tag carrying a signature. Setting up signed tags
-is optional and the steps are on the
-[releases page](/docs/security/releases#signing-the-tags-too). Do not push the
-tag in the same command as a branch: a tag that arrives before its commit is on
-` + "`" + `main` + "`" + ` has no CI run for ` + "`" + `cd.yml` + "`" + ` to wait for.
-
-## Watching release.yml
-
-` + "`" + "`" + "`" + `sh
-gh run watch "$(gh run list --workflow release.yml --limit 1 --json databaseId --jq '.[0].databaseId')"
-` + "`" + "`" + "`" + `
-
-Seven jobs. ` + "`" + `gate` + "`" + ` waits for CI on the tagged commit. Four build one platform
-each and only compile. ` + "`" + `the egress sidecar image` + "`" + ` builds and pushes
-` + "`" + `ghcr.io/antifailure/af-proxy` + "`" + ` for linux/amd64 and linux/arm64, and is the only
-job holding ` + "`" + `packages: write` + "`" + `. ` + "`" + `publish` + "`" + ` needs all five of the jobs after the
-gate, and is the only job in the repository that holds ` + "`" + `contents: write` + "`" + `.
-
-### The first release that publishes the sidecar image stops, and a person makes it public
-
-A container package GitHub creates is **private on its first publish**. It
-inherits the repository's access permissions, and not its visibility, so a
-public repository does not make its first package public.
-
-That matters here more than anywhere, because the engine pulls the sidecar
-image with no credentials at all. ` + "`" + `ImagePull` + "`" + ` in
-` + "`" + `engine/internal/runtime/local/proxyobtain.go` + "`" + ` passes no registry
-authentication, so every customer's first ` + "`" + `af up` + "`" + ` asks ` + "`" + `ghcr.io` + "`" + ` as a stranger.
-A private package answers a stranger with a refusal, the engine falls back to
-compiling the sidecar, and that compile is the 25 minutes the image exists to
-remove. Nothing a customer sees goes red.
-
-So the sidecar job's last step, *Pulling it back is what a customer's first af
-up does*, logs out of ` + "`" + `ghcr.io` + "`" + ` and pulls under an empty Docker configuration,
-exactly as a customer would. On the first release it will fail with an error
-saying an anonymous pull was refused. That red is correct, and the remedy is
-one time:
-
-1. Open ` + "`" + `https://github.com/orgs/antifailure/packages/container/af-proxy/settings` + "`" + `.
-2. Under **Danger Zone**, choose **Change visibility**, then **Public**.
-3. Re-run the failed jobs of that ` + "`" + `release.yml` + "`" + ` run. The sidecar job pushes the
-   same content again, pulls it back anonymously, and ` + "`" + `publish` + "`" + ` runs after it.
-
-Why it cannot be a step in the workflow: GitHub documents changing a package's
-visibility only through that settings page, and offers no API for it. It is
-also irreversible, because a public package cannot be made private again,
-which is a decision for a person rather than for a job. It happens once: later
-releases push new tags into the same package, and the package stays public.
-
-Until the step passes, ` + "`" + `publish` + "`" + ` does not run, so no release is created and
-` + "`" + `releases/latest` + "`" + ` does not move. That is the direction to fail in.
-
-### Approve production only after ` + "`" + `publish` + "`" + ` reads success
-
-` + "`" + `cd.yml` + "`" + ` and ` + "`" + `release.yml` + "`" + ` start from the same tag and neither waits for the
-other. The production approval belongs to ` + "`" + `cd.yml` + "`" + `, so it can be granted while
-` + "`" + `release.yml` + "`" + ` is still building, or after its sidecar job has stopped on the
-visibility step above. Approve then, and the control plane in production runs
-a version that has no release, no signed checksums and no published sidecar
-image. Before approving, read the run:
-
-` + "`" + "`" + "`" + `sh
-gh run list --workflow release.yml --limit 1 --json databaseId,headBranch,conclusion
-gh run view <id> --json jobs --jq '.jobs[] | "\(.name) \(.conclusion)"'
-` + "`" + "`" + "`" + `
-
-The ` + "`" + `publish` + "`" + ` line must say ` + "`" + `success` + "`" + `. ` + "`" + `skipped` + "`" + `, ` + "`" + `cancelled` + "`" + `, ` + "`" + `failure` + "`" + ` or an
-empty conclusion are all reasons to wait.
-
-| Stage | Green looks like | Red means |
-| --- | --- | --- |
-| ` + "`" + `build darwin-arm64` + "`" + ` and its five siblings | Each uploads one archive and one ` + "`" + `.sha256` + "`" + `: a ` + "`" + `.tar.gz` + "`" + ` for macOS and Linux, a ` + "`" + `.zip` + "`" + ` for Windows | A compile failure, or a ` + "`" + `-X` + "`" + ` flag naming a symbol that no longer exists. ` + "`" + `just ldcheck` + "`" + ` locally is the same question |
-| Third party notices | ` + "`" + `THIRD_PARTY_NOTICES.md` + "`" + ` regenerated from what is linked | A dependency whose licence the generator does not know |
-| Checksums | Six lines in ` + "`" + `checksums.txt` + "`" + ` | Fewer than six archives arrived, so a build job silently produced nothing |
-| Unpack | Six paths printed, one per platform, four named ` + "`" + `af` + "`" + ` and two ` + "`" + `af.exe` + "`" + ` | Two archives unpacked over each other, or a zip left packed, which would leave the bill of materials describing fewer binaries than shipped |
-| Software bill of materials | An SPDX document written to ` + "`" + `dist/sbom.spdx.json` + "`" + ` | syft failed. The document is not published unless the next stage passes |
-| The bill of materials describes this release | ` + "`" + `sbomcheck: <n> packages, 6 binaries, every one described` + "`" + `, where n is in the hundreds | The count is the load bearing number and the floor is 50. A document listing one package is what syft produces when it is pointed at archives instead of binaries, and it is valid SPDX, so only this stage can tell you |
-| Sign the checksums and the bill of materials | Two ` + "`" + `.sigstore.json` + "`" + ` bundles written | Sigstore was unreachable, or the job lost ` + "`" + `id-token: write` + "`" + ` |
-| The signature verifies, and a changed byte does not | ` + "`" + `Verified OK` + "`" + ` twice, then ` + "`" + `a tampered checksums.txt was rejected, as it must be` + "`" + ` | Either half failing stops the release. The second half failing means cosign accepted a file that does not match its signature, and every verification instruction the project publishes is worthless until that is understood |
-| The release notes | ` + "`" + `tools/relnotes` + "`" + ` prints the notes it wrote, opening with the verification instructions and then this version's changelog section | ` + "`" + `CHANGELOG.md` + "`" + ` has no ` + "`" + `## vX.Y.Z` + "`" + ` section for this tag, or the section is empty. ` + "`" + `just relnotes` + "`" + ` before tagging is the same question, and the only remedy here is deleting a tag people may already have fetched |
-| Release | The tag appears under Releases with eleven assets | The publish itself failed. A ` + "`" + `files:` + "`" + ` pattern matching nothing is one of the ways, because ` + "`" + `fail_on_unmatched_files` + "`" + ` is set, which turns the silent version of this into a red stage. Nothing was signed with a key, so there is nothing to revoke |
-
-### The two stages to watch, and the two checks only a person can do
-
-**The signing and the bill of materials run in every release.**
-v0.1.0 and v0.1.1 predate both, and their assets are four archives, ` + "`" + `checksums.txt` + "`" + `
-and ` + "`" + `THIRD_PARTY_NOTICES.md` + "`" + ` and nothing else. Both stages have signed and
-catalogued every release since v1.0.0, and the tags from v1.3.2 through v1.4.1 each
-published the full nine assets, so they are proven rather than assumed. They stay
-the two stages worth watching on every release anyway, because the failure this
-project keeps getting caught by is a stage that reads green while producing less
-than it should, and the answer to that is a person who looks rather than a tick.
-
-Every step of both has been rehearsed locally against the real artifacts: four
-platforms built, unpacked, catalogued by the exact syft version
-` + "`" + `anchore/sbom-action` + "`" + ` pins rather than whatever was on the machine, and
-` + "`" + `tools/sbomcheck` + "`" + ` watched passing on the good document and failing on the old
-broken shape. ` + "`" + `cosign sign-blob --bundle` + "`" + ` and ` + "`" + `verify-blob` + "`" + ` were exercised the
-same way, including the one byte change being rejected, with a local key pair.
-
-Two things that rehearsal could not reach, so they are checked by hand, on the
-run, and neither has a tick that means anything on its own.
-
-**Did the release itself publish what it should have?** Nine assets, not eight
-and not four:
-
-` + "`" + "`" + "`" + `sh
-gh release view v0.1.2 --json assets --jq '[.assets[].name]'
-` + "`" + "`" + "`" + `
-
-Four archives, ` + "`" + `checksums.txt` + "`" + ` and its bundle, ` + "`" + `sbom.spdx.json` + "`" + ` and its bundle,
-and ` + "`" + `THIRD_PARTY_NOTICES.md` + "`" + `. Four assets is the shape of a release that
-published before the signing stage existed.
-
-**If it is not nine, do this.** The release notes tell people to fetch a file
-that is not there, so the release is wrong even though every stage was green.
-
-1. Mark it immediately, before anything else. The installer is already serving
-   it and every minute counts more than the diagnosis does:
-
-   ` + "`" + "`" + "`" + `sh
-   gh release edit v0.1.2 --notes "Incomplete assets. Superseded shortly. Do not use."
-   ` + "`" + "`" + "`" + `
-
-2. Find which asset is missing and read the log of the stage that produces it.
-   A missing ` + "`" + `.sigstore.json` + "`" + ` means the signing stage; a missing
-   ` + "`" + `sbom.spdx.json` + "`" + ` means syft or ` + "`" + `sbomcheck` + "`" + `; a missing archive means one of
-   the four build jobs. The stage cannot have failed, because a failure stops
-   the release, so what you are looking for is a stage that succeeded while
-   producing less than it should have. That is the same defect shape as the
-   empty bill of materials, one layer up.
-
-3. Do not re-run the publish job against the same tag. ` + "`" + `softprops/action-gh-release` + "`" + `
-   would upload onto the existing release, so the tag would quietly come to mean
-   something different from what people already downloaded. Fix the cause and cut
-   the next patch, following [If a release goes out wrong](#if-a-release-goes-out-wrong).
-
-**Did the Fulcio identity binding work?** Open the log of the stage named *The
-signature verifies, and a changed byte does not*. It runs ` + "`" + `cosign verify-blob` + "`" + `
-with ` + "`" + `--certificate-identity` + "`" + ` bound to this workflow, in this repository, at
-this tag. That is the only thing in the pipeline that proves the certificate
-says who signed rather than merely that somebody did, and it cannot be
-exercised anywhere but on GitHub, because the certificate is issued against the
-job's own OIDC token. It must print ` + "`" + `Verified OK` + "`" + ` twice and then
-` + "`" + `a tampered checksums.txt was rejected, as it must be` + "`" + `. A green tick on that
-stage without those three lines in its log is not the same thing.
-
-## Watching cd.yml
-
-The tag's ` + "`" + `cd` + "`" + ` run is a second run, distinct from the one ` + "`" + `main` + "`" + ` already had.
-
-| Stage | Green looks like | Red means |
-| --- | --- | --- |
-| ` + "`" + `gate` + "`" + ` | ` + "`" + `CI is green on <sha>` + "`" + ` in the step summary | CI is not green on this commit, or it never ran on it. Nothing has deployed. Fix ` + "`" + `main` + "`" + `, then tag again with a new patch version |
-| ` + "`" + `build` + "`" + ` | A digest printed, then ` + "`" + `bootstrap refuses and names the variable` + "`" + ` | The image does not build, or it built without the entrypoints the deploy needs |
-| ` + "`" + `staging` + "`" + ` | ` + "`" + `DEPLOYED: https://app.dev.antifailure.dev is serving <sha>` + "`" + ` | See the failure table below. Production does not start |
-| ` + "`" + `production` + "`" + ` | Waits for a reviewer, then the same line for ` + "`" + `https://app.antifailure.dev` + "`" + ` | See below |
-
-Production does not begin until somebody named on the ` + "`" + `production` + "`" + ` environment
-approves it. That approval is a deployment protection rule rather than an ` + "`" + `if:` + "`" + `
-in the workflow, so it cannot be edited in the same pull request that deploys.
-
-### What the production job does, in order
-
-1. Asks Azure whether ` + "`" + `afcpprod-app` + "`" + ` exists in ` + "`" + `af-cp-prod-centralus` + "`" + `, and
-   refuses by asking rather than by asserting. It stops being a refusal the
-   moment the apply has happened, with no workflow edit.
-2. Runs ` + "`" + `tools/azguard` + "`" + ` against the resource group, offline, failing closed.
-3. Runs ` + "`" + `deploy/cd/apply-config.sh production` + "`" + `, which plans
-   ` + "`" + `production.tfvars` + "`" + ` targeted at the container app against the production
-   state, with the alert receivers read back out of that state so the action
-   group is a no-op, and applies it **only if the plan is an environment or
-   secret reference change and nothing else**. ` + "`" + `tools/configguard` + "`" + ` is the
-   part that says no: an image change, a traffic weight change, a create, a
-   replace, a second resource, or any other attribute moving is refused with
-   the reason and the plan summary, and the job stops there with production
-   untouched. On most tags this step reports no change. When it applies, the
-   new revision sits at zero traffic; it never shifts traffic itself.
-4. Runs ` + "`" + `deploy/cd/deploy.sh` + "`" + `, which reads what is serving now, **applies
-   migrations first in the ` + "`" + `afcpprod-bootstrap` + "`" + ` job**, creates the new revision
-   at zero traffic from the template the configuration apply just wrote, health checks it on
-   its own address, shifts traffic, health checks the public origin, and rolls
-   traffic back if that last check fails. That revision is how the
-   configuration takes effect, behind the same gates as the code.
-5. After both health checks pass, points ` + "`" + `afcpprod-maintenance` + "`" + ` at the exact
-   image digest staging tested and reads the job back. A failed candidate cannot
-   change the scheduled process that runs DDL later.
-
-The migration runs before any traffic moves. If it fails, nothing has changed
-and the previous revision is still serving. That ordering is the reason a
-failed release is usually a non event.
-
-**Migrations are not rolled back.** ` + "`" + `deploy.sh` + "`" + ` can put traffic back on the old
-revision and cannot un-apply a schema change, so the old code has to tolerate
-the new schema. Read every migration in the tag that production has not seen
-before you approve, and satisfy yourself that each one is additive.
-
-` + "`" + "`" + "`" + `sh
-git diff --name-only v0.1.1..v0.1.2 -- web/packages/db/migrations
-` + "`" + "`" + "`" + `
-
-### This is the first time production will deploy itself
-
-What has no prior run behind it:
-
-* ` + "`" + `azure/login` + "`" + ` under the ` + "`" + `production` + "`" + ` environment needs a federated credential
-  for ` + "`" + `repo:antifailure/antifailure:environment:production` + "`" + `. Staging's proves
-  the pattern and not this subject. This is the step to read first if the job
-  fails early with nothing else to go on.
-* ` + "`" + `tools/azguard` + "`" + ` against ` + "`" + `af-cp-prod-centralus` + "`" + `. It is offline and fails
-  closed, and it has only ever been pointed at staging's group.
-* The approval itself.
-
-The app is in ` + "`" + `Multiple` + "`" + ` revision mode with one revision at 100 percent, so
-there is a revision to roll back onto. The case where there is not is the one
-` + "`" + `deploy.sh` + "`" + ` reports plainly rather than pretending a rollback happened.
-
-### This is an unusually large deploy, and one of its migrations wants a window
-
-Production is serving ` + "`" + `f66d6af` + "`" + `. Ask how far ahead the tag is rather than
-carrying a number that goes stale between two merges:
-
-` + "`" + "`" + "`" + `sh
-curl -sS https://app.antifailure.dev/readyz
-git rev-list --count f66d6af..origin/main
-` + "`" + "`" + "`" + `
-At the time of writing that was 178.
-
-**Ask which migrations rather than reading a count off this page**, because the
-count has already gone stale once:
-
-` + "`" + "`" + "`" + `sh
-git diff --name-only f66d6af..origin/main -- web/packages/db/migrations
-` + "`" + "`" + "`" + `
-
-All of them have been checked. Every migration from ` + "`" + `0001` + "`" + ` to ` + "`" + `0023` + "`" + `
-applies cleanly to a real PostgreSQL 17 from an empty database, and ` + "`" + `0023` + "`" + ` was
-applied a second time to a database built to ` + "`" + `0022` + "`" + ` and then seeded, so that it
-met existing rows rather than an empty table. It validated its constraint and
-left every seeded session in place.
-
-**Correctness is settled. Duration is not, and that is the one thing to decide
-before you approve production.** The seeded table held 500 rows and production
-does not, so what has been proved is that these migrations do the right thing,
-not that they do it quickly enough to run while the site is serving.
-
-Only three tables that exist at ` + "`" + `0017` + "`" + ` are touched at all. Everything else in
-` + "`" + `0018` + "`" + ` to ` + "`" + `0023` + "`" + ` creates a new table, which locks nothing and cannot block a
-running request. The three are ` + "`" + `network_rules` + "`" + `, ` + "`" + `users` + "`" + ` and ` + "`" + `sessions` + "`" + `, and
-this is every operation against them:
-
-* **Nine nullable column adds with no default**, five on ` + "`" + `users` + "`" + ` and four on
-  ` + "`" + `sessions` + "`" + `. On PostgreSQL 11 and later these rewrite nothing and touch only
-  the catalog, whatever the table holds.
-* **` + "`" + `0018` + "`" + ` backfills ` + "`" + `network_rules` + "`" + `**, in the same transaction as its own
-  schema change, and builds ` + "`" + `network_rules_pending_idx` + "`" + ` without
-  ` + "`" + `CONCURRENTLY` + "`" + `. That takes a SHARE lock and blocks writes to
-  ` + "`" + `network_rules` + "`" + ` for the length of the build. It is a small table.
-* **` + "`" + `sessions.impersonated_by` + "`" + ` carries a foreign key to ` + "`" + `users` + "`" + `**, so adding it
-  locks ` + "`" + `users` + "`" + ` as well as ` + "`" + `sessions` + "`" + `. Nothing on this path sets a
-  ` + "`" + `lock_timeout` + "`" + `, which is the same exposure ` + "`" + `0018` + "`" + ` already has and which is
-  written out under the three migration budgets below.
-* **Two full scans of ` + "`" + `sessions` + "`" + `, which is the hottest table in the product**,
-  because ` + "`" + `resolveSession` + "`" + ` reads it on every request.
-  ` + "`" + `ADD CONSTRAINT sessions_impersonation_is_complete` + "`" + ` takes ACCESS EXCLUSIVE
-  and validates every existing row, and ` + "`" + `sessions_impersonated_idx` + "`" + ` is partial
-  but still reads the whole table to evaluate its predicate. For as long as
-  the first of those runs, every authenticated request waits.
-
-So measure before you approve, rather than assuming the table is small:
-
-` + "`" + "`" + "`" + `sh
-psql "$PROD_URL" -c "SELECT count(*) FROM sessions"
-psql "$PROD_URL" -c "SELECT count(*) FROM network_rules"
-` + "`" + "`" + "`" + `
-
-` + "`" + `sessions` + "`" + ` holds live sessions rather than history, so it is bounded by how
-many people are signed in and is very likely small enough that none of this
-matters. If it is not, this deploy needs a quiet window. The standard way out
-is ` + "`" + `ADD CONSTRAINT ... NOT VALID` + "`" + ` followed by ` + "`" + `VALIDATE CONSTRAINT` + "`" + ` as a
-separate statement, which holds ACCESS EXCLUSIVE only for an instant and
-validates under a lock that lets writes through. That is deliberately not being
-done to ` + "`" + `0023` + "`" + `: a migration's digest is frozen the moment it is applied
-anywhere, staging has already applied this one, and ` + "`" + `migrate` + "`" + ` refuses a file
-whose digest has changed. If the split is ever wanted it belongs in a later
-migration, not in a rewrite of this one.
-
-The two records below are from the earlier rehearsal and are kept because they
-say what was observed rather than what was expected. ` + "`" + `0001` + "`" + ` through ` + "`" + `0017` + "`" + ` were
-applied to a real PostgreSQL 17, seeded with two organizations and three
-` + "`" + `network_rules` + "`" + ` rows, and then ` + "`" + `0018` + "`" + ` and ` + "`" + `0019` + "`" + ` were applied on top.
-
-* **` + "`" + `0018` + "`" + `** adds three nullable columns to ` + "`" + `network_rules` + "`" + ` and backfills
-  ` + "`" + `approved_at` + "`" + ` from ` + "`" + `created_at` + "`" + `. After it ran, zero rules were left pending
-  and every existing one carried ` + "`" + `approved_at = created_at` + "`" + ` with no approver,
-  which is the true statement: nobody approved them because there was nothing
-  to approve with. **No live egress rule stops enforcing.**
-* **` + "`" + `0019` + "`" + `** creates ` + "`" + `runtimes` + "`" + `, with row level security enabled and forced,
-  proved by connecting as a real unprivileged member of ` + "`" + `antifailure_app` + "`" + `.
-Every one of ` + "`" + `0018` + "`" + ` to ` + "`" + `0023` + "`" + ` is additive, which is what makes a rollback safe:
-` + "`" + `deploy.sh` + "`" + ` can put traffic back on the old revision and cannot un-apply a
-schema change, so the old code has to tolerate the new schema. Nothing in the
-range drops a column, drops a table, renames anything, or adds a NOT NULL to a
-column that already exists, which is the property that lets the currently
-deployed revision keep running against the new schema.
-
-## After it is green
-
-### There is no window between publishing and shipping
-
-The installer resolves ` + "`" + `latest` + "`" + ` by following the redirect on
-` + "`" + `github.com/antifailure/antifailure/releases/latest` + "`" + `, which lands on the tag of
-the release GitHub marks as the latest one. It deliberately does not ask
-` + "`" + `api.github.com` + "`" + `: that endpoint allows an unauthenticated caller sixty requests
-an hour for each IP address and answers 403 afterwards, so a shared address
-spends the budget without noticing and the install then reports that there is no
-release at all.
-
-Resolving it at all is good news with a sharp edge: a new tag is picked up with
-no further step and nothing to publish by hand, and it is picked up **the moment
-the release is created**. The
-next person to run the install command gets it, whether or not anybody has
-looked at it yet.
-
-So the checks below are not a gate. By the time you run them the download is
-already live, and what they decide is whether to announce it and whether to cut
-the next patch immediately. If you want a version people cannot reach yet, the
-release has to be a GitHub prerelease, which ` + "`" + `releases/latest` + "`" + ` skips by
-definition, and ` + "`" + `release.yml` + "`" + ` does not currently create one.
-
-` + "`" + `latest` + "`" + ` follows the newest tagged **commit**, not the newest publish; see
-[If a release goes out wrong](#if-a-release-goes-out-wrong).
-
-### Prove the thing a stranger gets
-
-From outside, with nothing of yours in the path.
-
-` + "`" + "`" + "`" + `sh
-curl -fsSL https://antifailure.dev/install.sh | AF_PREFIX=$(mktemp -d) sh
-` + "`" + "`" + "`" + `
-
-Then check that the binary knows what it is:
-
-` + "`" + "`" + "`" + `sh
-af version
-` + "`" + "`" + "`" + `
-
-` + "`" + `version` + "`" + `, ` + "`" + `commit` + "`" + ` and ` + "`" + `built` + "`" + ` are stamped by the linker from the tag, the
-commit and that commit's own date. A binary reporting ` + "`" + `dev` + "`" + `, ` + "`" + `none` + "`" + ` and
-` + "`" + `unknown` + "`" + ` means the ` + "`" + `-X` + "`" + ` flags missed, which is a release to replace rather
-than to explain.
-
-Then check production is serving the tag:
-
-` + "`" + "`" + "`" + `sh
-curl -sS https://app.antifailure.dev/readyz
-` + "`" + "`" + "`" + `
-
-## When a stage fails
-
-| Symptom | What it means | What to do |
-| --- | --- | --- |
-| ` + "`" + `gate` + "`" + ` times out | No CI conclusion for this commit inside twenty minutes | Nothing deployed. Wait for CI, then re run the ` + "`" + `cd` + "`" + ` run |
-| ` + "`" + `sbomcheck` + "`" + ` reports a low package count | The bill of materials describes the directory rather than the binaries | Nothing published. Read the unpack stage above it: it printed the binaries it found |
-| The tampered file was accepted | cosign is not rejecting a file that does not match its signature | Nothing published, and this is the loudest thing in the pipeline. Do not retry it |
-| ` + "`" + `MIGRATION FAILED` + "`" + ` | The bootstrap job returned Failed or Degraded | No traffic moved. Read the job's logs before retrying. A partly applied schema is not something the script papers over |
-| ` + "`" + `MIGRATION DID NOT FINISH within the budget` + "`" + ` | The job was still running when ` + "`" + `deploy.sh` + "`" + ` stopped watching | **No traffic moved and nothing was killed.** The shorter budget belongs to the watcher, not to anything that can terminate a replica. Let the job finish, confirm the execution succeeded, then re run the deploy, which will find the schema already up to date. See the note below |
-| ` + "`" + `NEW REVISION FAILED TO START` + "`" + ` | The revision never reached Running | Traffic never moved. The new revision is deactivated |
-| ` + "`" + `healthy but wrong build` + "`" + ` | The origin answers, on the previous commit | The rollout did not happen. This is the check that exists to catch exactly that, and it is doing its job |
-| ` + "`" + `ROLLED BACK` + "`" + ` | The deploy failed and the damage was contained | The previous revision is serving again. The job still fails, which is correct: a successful rollback is not a successful deploy |
-| ` + "`" + `ROLLBACK DID NOT RESTORE HEALTH` + "`" + ` | Both builds are unhealthy | This needs a person. Start at [Operations](/docs/self-hosting/operations) |
-
-### The three migration budgets, and which one can kill something
-
-Three numbers govern the migration step and only one of them can terminate
-anything. Written down because working out which is which under pressure is
-exactly what a runbook is for.
-
-| Budget | Value | What happens when it runs out |
-| --- | --- | --- |
-| The migration's own work | measured at about a sixth of a second | Nothing. ` + "`" + `0018` + "`" + ` and ` + "`" + `0019` + "`" + ` were timed against 2000 ` + "`" + `network_rules` + "`" + ` rows, far more than production carries |
-| ` + "`" + `deploy.sh` + "`" + `'s poll | 60 attempts five seconds apart, so five to seven minutes of wall clock | It stops watching and refuses to move traffic. **It kills nothing.** The job carries on and usually succeeds a moment later |
-| The job's ` + "`" + `replica_timeout_in_seconds` + "`" + ` | 600, with ` + "`" + `replica_retry_limit = 2` + "`" + ` | The replica is terminated. This is the only budget that can kill a migration, and it is the longest of the three |
-
-So the mismatch is the harmless way round: the shorter budget belongs to the
-observer. The failure it produces is a deploy that did not happen while the
-schema moved forward, which is recoverable by re running the deploy.
-
-The one path to 600 seconds is not work, it is waiting. ` + "`" + `0018` + "`" + ` takes an ACCESS
-EXCLUSIVE lock on ` + "`" + `network_rules` + "`" + ` and a SHARE ROW EXCLUSIVE lock on ` + "`" + `users` + "`" + ` for
-its foreign keys, and **nothing sets ` + "`" + `lock_timeout` + "`" + ` anywhere on this path**, so
-it waits for as long as another transaction holds what it needs. The old
-revision is still serving while this happens, so a long transaction over
-` + "`" + `users` + "`" + ` is what would do it.
-
-That is checked against the running server rather than inferred from the
-repository. ` + "`" + `az postgres flexible-server parameter show -g af-cp-prod-centralus
--s afcpprod-pg -n lock_timeout` + "`" + ` returns ` + "`" + `0` + "`" + ` from ` + "`" + `system-default` + "`" + `, and nothing
-in the migration path sets one per session either.
-
-This product's own migration linter agrees, and says it better than this page
-can. Run against ` + "`" + `0018` + "`" + ` on a database at ` + "`" + `0017` + "`" + `, its ` + "`" + `no_lock_timeout` + "`" + ` rule
-fires and names the mechanism exactly: *"A lock request that is not granted
-immediately queues, and every query that arrives after it queues behind the
-request rather than behind the table, so a statement that would have taken
-milliseconds stops all traffic on ` + "`" + `network_rules` + "`" + ` for as long as whatever it is
-waiting for runs."*
-
-It has never seen these migrations, because ` + "`" + `insights.Discover` + "`" + ` looks for a SQL
-migration directory at the repository root and the control plane's live at
-` + "`" + `web/packages/db/migrations` + "`" + `. That is a dogfooding gap rather than a broken
-check, and it does not change the risk here: the fix the rule asks for cannot
-go into ` + "`" + `0018` + "`" + ` or ` + "`" + `0019` + "`" + ` now, because staging has already applied both and
-` + "`" + `migrate` + "`" + ` refuses a file whose digest has changed. If a ` + "`" + `lock_timeout` + "`" + ` is
-wanted, it belongs on the migration role or in ` + "`" + `bootstrap.mjs` + "`" + ` before
-` + "`" + `migrate()` + "`" + ` runs, which covers every migration without editing any of them.
-
-Even then nothing half applies. Each migration file is one transaction and is
-recorded in the same transaction that ran it, so a terminated replica drops the
-connection, PostgreSQL rolls the file back, and it is not written down as
-applied. The retry takes the advisory lock and runs it again from the start.
-
-### If a release goes out wrong
-
-Do not delete the tag and push it again. A tag that changes meaning breaks
-everybody who already fetched it, and it breaks the signature's identity
-binding, which names the tag. Cut the next patch version and mark the bad
-release as such on GitHub.
-
-` + "`" + "`" + "`" + `sh
-gh release edit v0.1.2 --notes "Superseded by v0.1.3. Do not use."
-` + "`" + "`" + "`" + `
-
-**The replacement has to be tagged on a newer commit, and this is the part that
-will catch somebody.** GitHub decides which release is latest as *"the most
-recent non-prerelease, non-draft release, sorted by the ` + "`" + `created_at` + "`" + `
-attribute"*, where ` + "`" + `created_at` + "`" + ` *"is the date of the commit used for the
-release, and not the date when the release was drafted or published"*. The
-installer follows that, so it follows the newest tagged **commit**, not the
-newest publish.
-
-A hotfix cut from an older commit therefore publishes perfectly, reports
-nothing wrong, and never reaches a single installer: ` + "`" + `latest` + "`" + ` stays on the bad
-release. There is no error anywhere.
-
-A patch branched off ` + "`" + `main` + "`" + ` is always newer, so the ordinary path is safe. The
-case to refuse is reverting to an earlier good commit and tagging that. If the
-bad release has to be undone rather than moved past, revert the commits on
-` + "`" + `main` + "`" + ` and tag the revert, so the tagged commit is still the newest one.
-
-` + "`" + "`" + "`" + `sh
-git log -1 --format=%cI v0.1.2      # the bad release's commit date
-git log -1 --format=%cI v0.1.3      # must be later than the line above
-` + "`" + "`" + "`" + `
-
-The hosted control plane is a separate decision from the published binary. If
-the binary is wrong and production is fine, leave production alone.
 `,
 	"self-hosting/rotating-secrets.md": `---
 title: Rotating secrets
@@ -36196,8 +35678,7 @@ having to be found. This is the index of those pages.
 
 They are created by ` + "`" + `infra/terraform/modules/alerting` + "`" + ` and they are **off by
 default**. Production turns them on. Staging does not, and that is deliberate:
-staging is where a bad deploy is supposed to be caught, so it breaks on purpose
-several times a week. A page for that is a page somebody learns to ignore, and
+staging is the environment that breaks on purpose several times a week. A page for that is a page somebody learns to ignore, and
 it is the same page production sends.
 
 ## What fires, and where to go
@@ -36827,7 +36308,7 @@ others are fine.
 | CLI installer | ` + "`" + `antifailure.dev/install.sh` + "`" + ` | What ` + "`" + `curl` + "`" + ` is piped from. It is placed by the site assembly. |
 | Windows installer | ` + "`" + `antifailure.dev/install.ps1` + "`" + ` | What PowerShell's ` + "`" + `irm` + "`" + ` is piped from. Placed by the same assembly, with its type declared in the host config as plain text, which is what ` + "`" + `irm` + "`" + ` hands to ` + "`" + `iex` + "`" + ` as a script. |
 | Site API | ` + "`" + `antifailure.dev/api` + "`" + ` | A managed function, not a static file. It can be present and refuse every request. |
-| Control plane, staging | ` + "`" + `app.dev.antifailure.dev/readyz` + "`" + ` | Where ` + "`" + `main` + "`" + ` lands first. Listed as pre-production, because it is not a customer surface and should never be read as one. |
+| Control plane, staging | ` + "`" + `app.dev.antifailure.dev/readyz` + "`" + ` | Listed as pre-production, because it is not a customer surface and should never be read as one. It does not receive every commit on ` + "`" + `main` + "`" + `; production does. |
 
 The first two share a process and the next five share a Static Web App, so an
 outage of one will often show as an outage of its neighbours.
@@ -36953,8 +36434,7 @@ name on the page and renders the rest.
   unreadable.
 - ` + "`" + `.github/workflows/status.yml` + "`" + ` runs the probe on a schedule and pushes the
   result to a branch named ` + "`" + `status-data` + "`" + `, deliberately not ` + "`" + `main` + "`" + `. A commit to
-  ` + "`" + `main` + "`" + ` every five minutes would fire ` + "`" + `cd.yml` + "`" + `'s staging deploy every five
-  minutes. That is a second reason this lives apart from the branch that ships
+  ` + "`" + `main` + "`" + ` every five minutes would start a ` + "`" + `cd.yml` + "`" + ` run every five minutes. That is a second reason this lives apart from the branch that ships
   code, on top of the first reason: the page's own history should not pile up
   in the commit log of the product it is watching.
 

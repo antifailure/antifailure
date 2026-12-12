@@ -1,5 +1,4 @@
-// Command ldcheck proves the release workflow's -X flags name variables that
-// exist.
+// Command ldcheck proves the -X flags in the build name variables that exist.
 //
 // It exists because they did not. The workflow set main.version, main.commit
 // and main.buildDate; the variables live in internal/cli. The linker accepts a
@@ -26,13 +25,14 @@
 // about the fourth. A variable that is genuinely not a release stamp belongs in
 // its own declaration, which is a one line change and says what it means.
 //
-// Every place, plural, because there is more than one. The workflow builds the
-// release and tools/release/build.sh is the script it calls, and `just
-// build-release` calls the same script so that the shipping build exists once
-// rather than twice. Checking only the workflow would leave the file that
-// actually carries the flags unexamined, which is the same shape of gap as the
-// original bug: a stage that does exactly what it was asked, about the wrong
-// thing.
+// Every place, plural, because there is more than one. The publish workflow
+// builds every release and tools/release/build.sh is the script it calls, and
+// `just build-release` calls the same script so that the shipping build exists
+// once rather than twice. The workflow itself writes no -X flags, and the
+// default source list still names it, so that the day a flag lands there it is
+// read rather than skipped. Checking only the script would leave a second writer
+// unexamined, which is the same shape of gap as the original bug: a stage that
+// does exactly what it was asked, about the wrong thing.
 package main
 
 import (
@@ -53,7 +53,7 @@ var xFlag = regexp.MustCompile(`-X\s+["']?([^\s"'=]+)=`)
 
 func main() {
 	root := flag.String("root", ".", "repository root")
-	sources := flag.String("sources", ".github/workflows/release.yml,tools/release/build.sh",
+	sources := flag.String("sources", ".github/workflows/publish.yml,tools/release/build.sh",
 		"comma separated files that write -X flags")
 	modulePath := flag.String("module", "github.com/antifailure/antifailure/engine", "the module the flags refer to")
 	moduleDir := flag.String("module-dir", "engine", "that module's directory")
@@ -90,7 +90,7 @@ func main() {
 		// No -X anywhere is either a mistake or a deliberate change nobody told
 		// this tool about. Either way it is worth a failure rather than a
 		// silent pass over an empty list.
-		fail("none of %s sets any -X flag; either the release stopped stamping a "+
+		fail("none of %s sets any -X flag; either the builds stopped stamping a "+
 			"version or this check is looking at the wrong files", *sources)
 	}
 

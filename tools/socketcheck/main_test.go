@@ -105,7 +105,7 @@ func write(t *testing.T, root, rel, body string) {
 const (
 	goodModule = "module github.com/antifailure/antifailure/engine\n\ngo 1.26.0\n"
 
-	goodRelease = `jobs:
+	goodPublish = `jobs:
   build:
     strategy:
       matrix:
@@ -140,7 +140,7 @@ func tree(t *testing.T, extension, engine string) string {
 	t.Helper()
 	root := t.TempDir()
 	write(t, root, "engine/go.mod", goodModule)
-	write(t, root, ".github/workflows/release.yml", goodRelease)
+	write(t, root, ".github/workflows/publish.yml", goodPublish)
 	write(t, root, "engine/pkg/extension/extension.go", extension)
 	write(t, root, "engine/pkg/provider/provider.go", "package provider\n\ntype Database interface{}\n")
 	write(t, root, "engine/internal/secrets/secrets.go", "package secrets\n\ntype Value string\n")

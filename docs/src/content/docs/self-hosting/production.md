@@ -424,10 +424,9 @@ Since 2026-09-06 the production job in `cd.yml` runs
 applies it only when the plan is an environment or secret reference change
 and nothing else, and leaves the revision at zero percent for `deploy.sh` to
 supersede a minute later with the one that takes traffic. So a variable
-merged into `production.tfvars` reaches production on the next tag, through
+merged into `production.tfvars` reaches production on the next green commit to `main`, through
 the migration and both health gates, with nobody at a terminal. The job log
-says what changed by name, or why it refused. Staging gets the same on every
-merge to main. Everything else in this file, a SKU, a grant, the alerting
+says what changed by name, or why it refused. Everything else in this file, a SKU, a grant, the alerting
 module, a Key Vault change, is outside that target and still needs the hand
 apply above; the guard refuses a plan that carries one.
 
@@ -538,14 +537,16 @@ In repository settings, Environments, `production`: add required reviewers. The
 lives there rather than in an `if:` a pull request can edit in the same commit
 that deploys.
 
-### 15. Release
+### 15. Deploy
 
-Push a `v*` tag. Continuous deployment builds once, deploys to staging, waits
-for the approval, and then promotes **the same image digest** staging tested.
-The production job asks Azure whether the app exists before doing anything, so
-it refuses cleanly if any of the above was skipped.
+Merge to `main`. Continuous deployment builds the image once and deploys **that
+image digest** to production, with no staging hop. Production only waits for a
+person while the `production` environment has a required reviewers rule, and
+[How a change ships](/docs/self-hosting/releasing) says how to remove it. The
+production job asks Azure whether the app exists before doing anything, so it
+refuses cleanly if any of the above was skipped.
 
-## After the first release
+## After the first deploy
 
 - Watch the availability alert clear rather than assuming it did. It is severity
   0 and it fires on two failed probe locations.
@@ -677,7 +678,7 @@ nothing.
 The hosted control plane runs `ghcr.io/antifailure/control-plane-enterprise`,
 the image whose entry point mounts single sign-on and directory provisioning and
 starts the audit stream forwarder. `cd.yml` builds and deploys that image to
-staging on every merge and to production on every tag. The community image is
+production on every green commit to `main`, with no staging hop. The community image is
 still built and published for self-hosted installations, and nothing here
 changes it.
 
@@ -685,7 +686,7 @@ That image **will not start on an app that has not been given its edition.**
 Without `AF_EE_SSO_KEY` the process exits before it listens, whatever the licence
 says, and a licence with no `AF_ORG` or no trusted key stops it at start-up with
 exit status 2. This is a one-time procedure per environment, and it runs before
-the first release that deploys the enterprise image there. Run the sections in
+the first deploy that ships the enterprise image there. Run the sections in
 the order written.
 
 **Three settings in the tfvars file, and two secrets in the vault.**
@@ -700,11 +701,11 @@ the order written.
 **The order is forced by two gates, not chosen.** `tools/configguard` refuses a
 configuration apply that creates anything other than an environment or secret
 reference change, and `ee-sso-key` is a vault secret Terraform creates, so the
-apply `cd.yml` runs cannot create it and refuses the whole release instead. And
+apply `cd.yml` runs cannot create it and refuses the whole deploy instead. And
 `deploy/cd/edition-check.sh configured` runs before every deploy and refuses one
 whose app template is missing any of the four variables, leaving the app
 serving what it served. Both refusals leave production untouched, and both
-spend a release approval to tell you something this page already says.
+cost a deploy run to tell you something this page already says.
 
 Staging was switched on this way when the enterprise image first shipped. The
 commands below are production's, with `afcpprod-kv-centralus`, `afcpprod-app`
@@ -808,9 +809,9 @@ az keyvault secret list --vault-name afcpprod-kv-centralus \
 
 Two names, or stop here.
 
-### Then release
+### Then deploy
 
-Push the tag. The production job's configuration apply now plans an
+Merge it to `main`. The production job's configuration apply now plans an
 environment and secret reference change and nothing else, so `configguard`
 accepts it and names the four variables it added. `edition-check.sh
 configured` finds all four in the template, `deploy.sh` moves the image and the
@@ -821,17 +822,16 @@ no email address, which must answer 400 asking for one. Both routes are on the
 404 from either is the community image. A 402 is the enterprise image with a
 licence that does not permit that feature, and the body names the licence state.
 
-### Then move the image defaults, in a commit after the tag
+### Then move the image defaults, in a commit after the image exists
 
 The container app's image belongs to `deploy.sh`, but the maintenance job reads
 `image_repository` and `image_tag` from `infra/terraform/stacks/control-plane/variables.tf`
 with no `ignore_changes`, so the next hand apply puts that image back on it.
-Once the tag exists, change the repository to
-`ghcr.io/antifailure/control-plane-enterprise` and the tag to the release in one
-commit. Not before, and not inside the tag's own commit: `tools/tagsync` refuses
-an `image_tag` bump in the tagged commit, and refuses a repository whose
-Dockerfile did not exist in the tree that tag names, because the registry has no
-such image and the maintenance job would pull a manifest that is not there.
+Once the enterprise image has been published for a commit on `main`, change the
+repository to `ghcr.io/antifailure/control-plane-enterprise` and the tag to one
+that registry holds, in one commit. Not before, and not in the same commit that
+adds the Dockerfile: until the publish has run, the registry has no such image,
+and the maintenance job would pull a manifest that is not there.
 
 ### Then prove it, on the running control plane
 

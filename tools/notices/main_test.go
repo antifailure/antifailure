@@ -95,7 +95,7 @@ func TestThePlatformsAreStillTheOnesTheReleasePublishes(t *testing.T) {
 	//
 	// This opens a file outside the tools module, which Go's test cache cannot
 	// see, so `just test-tools` runs with -count=1.
-	targets, err := released(filepath.Join("..", "..", ".github", "workflows", "release.yml"))
+	targets, err := released(filepath.Join("..", "..", ".github", "workflows", "publish.yml"))
 	if err != nil {
 		t.Fatalf("released: %v", err)
 	}
@@ -211,7 +211,7 @@ func TestTheWidthExemptionCoversValuesAndNotSentences(t *testing.T) {
 
 func write(t *testing.T, body string) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "release.yml")
+	path := filepath.Join(t.TempDir(), "publish.yml")
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}

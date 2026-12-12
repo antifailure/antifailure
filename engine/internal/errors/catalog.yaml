@@ -64,7 +64,7 @@ errors:
   - code: AF-MAN-003
     area: MAN
     message: "The manifest at {path} declares schema version {found}, which this build does not understand."
-    next_step: "Check the build you are running with 'af version' and install the release that supports version {found}."
+    next_step: "Check the build you are running with 'af version' and install the build that supports version {found}."
     docs: reference/manifest
     retryable: false
     exit_code: 3
@@ -677,7 +677,7 @@ errors:
   - code: AF-RUN-001
     area: RUN
     message: "The command '{command}' is not available in this version."
-    next_step: "Run 'af --help' for the commands this binary carries and 'af version' for which build it is. 'af update' replaces it in place with the newest release, which may carry more."
+    next_step: "Run 'af --help' for the commands this binary carries and 'af version' for which build it is. 'af update' replaces it in place with the newest build, which may carry more."
     docs: reference/cli
     retryable: false
     exit_code: 2
@@ -754,7 +754,7 @@ errors:
   - code: AF-RUN-048
     area: RUN
     message: "The egress sidecar image could not be obtained: {detail}"
-    next_step: "A release publishes this image, so an official build fetches it in seconds. Set AF_PROXY_IMAGE_TIMEOUT higher if this machine is slow, or name an image you host in AF_PROXY_IMAGE so nothing is compiled here."
+    next_step: "Official builds fetch this image in seconds. Set AF_PROXY_IMAGE_TIMEOUT higher if this machine is slow, or name an image you host in AF_PROXY_IMAGE so nothing is compiled here."
     docs: guides/local-runtime
     retryable: true
     exit_code: 1

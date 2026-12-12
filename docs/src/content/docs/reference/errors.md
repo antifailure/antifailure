@@ -1576,7 +1576,7 @@ The manifest at {path} is not valid: {detail}
 
 The manifest at {path} declares schema version {found}, which this build does not understand.
 
-**What to do.** Check the build you are running with 'af version' and install the release that supports version {found}.
+**What to do.** Check the build you are running with 'af version' and install the build that supports version {found}.
 
 | | |
 | --- | --- |
@@ -1958,7 +1958,7 @@ Your candidate did not satisfy the saved outcome assertion.
 
 The command '{command}' is not available in this version.
 
-**What to do.** Run 'af --help' for the commands this binary carries and 'af version' for which build it is. 'af update' replaces it in place with the newest release, which may carry more.
+**What to do.** Run 'af --help' for the commands this binary carries and 'af version' for which build it is. 'af update' replaces it in place with the newest build, which may carry more.
 
 | | |
 | --- | --- |
@@ -2162,7 +2162,7 @@ This runtime cannot place the sizes the manifest asks for: {detail}
 
 The egress sidecar image could not be obtained: {detail}
 
-**What to do.** A release publishes this image, so an official build fetches it in seconds. Set AF_PROXY_IMAGE_TIMEOUT higher if this machine is slow, or name an image you host in AF_PROXY_IMAGE so nothing is compiled here.
+**What to do.** Official builds fetch this image in seconds. Set AF_PROXY_IMAGE_TIMEOUT higher if this machine is slow, or name an image you host in AF_PROXY_IMAGE so nothing is compiled here.
 
 | | |
 | --- | --- |

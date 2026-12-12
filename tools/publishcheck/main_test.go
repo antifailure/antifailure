@@ -8,19 +8,19 @@ import (
 
 // The tests run against the fixture below rather than against the real
 // workflow, and that is deliberate. `go test` keys its cache on files opened
-// under the test's own module, and .github/workflows/release.yml is not one, so
+// under the test's own module, and .github/workflows/publish.yml is not one, so
 // a test reading it would go on reporting `ok (cached)` after somebody changed
 // the thing it was checking. That exact trap already caught `tools/installsh`
-// here. The real file is checked by the gate, `go run ./tools/releasecheck .`,
+// here. The real file is checked by the gate, `go run ./tools/publishcheck .`,
 // which has no cache to be wrong about.
 //
 // Every case below is a mutation of one workflow that passes, so each one
 // names the single thing it removed and nothing else is in question.
 const good = `
-name: Release
+name: Publish
 on:
   push:
-    tags: ['v*']
+    branches: [main]
 permissions:
   contents: read
 jobs:
@@ -249,7 +249,7 @@ func TestItRefusesAWorkflowItCannotReasonAbout(t *testing.T) {
 		},
 		{
 			name:   "the workflow has no jobs at all",
-			source: "name: Release\non:\n  push:\n    tags: ['v*']\n",
+			source: "name: Publish\non:\n  push:\n    branches: [main]\n",
 			want:   "declares no jobs",
 		},
 	} {
@@ -273,6 +273,22 @@ func TestTheWriteAllShorthandGrantsTheSigningToken(t *testing.T) {
 	for _, p := range problems(t, source) {
 		if strings.Contains(p, "id-token") {
 			t.Fatalf("write-all was read as granting no token: %s", p)
+		}
+	}
+}
+
+// The release notes tell a person to verify the bundle by the bare name it has
+// after download, which is the name the asset is published under. Reading that
+// as an unpublished signature was the first false finding this command gave on
+// the real publish workflow, so it is pinned here.
+func TestANoteThatNamesTheBundleByItsAssetNameIsNotAFinding(t *testing.T) {
+	source := replace(t, good, "      - name: Release\n",
+		"      - name: The release notes\n        run: |\n"+
+			"          echo 'cosign verify-blob --bundle checksums.txt.sigstore.json checksums.txt'\n"+
+			"      - name: Release\n")
+	for _, p := range problems(t, source) {
+		if strings.Contains(p, "checksums.txt.sigstore.json") {
+			t.Fatalf("a bare asset name in the notes was reported: %s", p)
 		}
 	}
 }

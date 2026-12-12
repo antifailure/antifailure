@@ -133,8 +133,8 @@ func main() {
 	// never heard of, and nothing would say so.
 	//
 	// Workflows that do not run on pull requests are out of scope by the same
-	// reasoning rather than by an exception: release.yml runs on a tag, long
-	// after the gate had its say.
+	// reasoning rather than by an exception: publish.yml runs once a commit is
+	// on main and CI has passed on it, long after the gate had its say.
 	workflows, err := pullRequestWorkflows(filepath.Join(*root, ".github", "workflows"))
 	if err != nil {
 		fail("reading workflows: %v", err)

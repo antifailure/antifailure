@@ -45,8 +45,8 @@ on:
         default: ''
       version:
         description: >-
-          The Antifailure release to install, such as v1.2.1. Empty installs
-          the latest release.
+          The Antifailure build to install, such as
+          build-20261212-153045-1a2b3c4. Empty installs the newest build.
         type: string
         required: false
         default: ''

@@ -295,7 +295,6 @@ describe('the route boundary', () => {
     assert.ok(word, `there are now ${GROUNDS.length} grounds and this check only spells up to ten`)
     const pages = [
       path.join(here, '..', 'src', 'boundary.ts'),
-      path.join(here, '..', '..', '..', '..', 'CHANGELOG.md'),
       path.join(here, '..', '..', '..', '..', 'docs', 'src', 'content', 'docs', 'reference', 'stability.md'),
     ]
     for (const page of pages) {

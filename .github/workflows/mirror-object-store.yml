@@ -92,7 +92,7 @@ jobs:
       packages: write
     steps:
       # A plain shell login rather than an action, which is what cd.yml,
-      # release.yml and control-plane-image.yml already do for this registry.
+      # publish.yml and control-plane-image.yml already do for this registry.
       # It adds no action to pin and `crane` reads Docker's own config file,
       # so one login serves both.
       - name: Log in to ghcr.io

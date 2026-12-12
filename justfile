@@ -137,9 +137,7 @@ gate-full: _reports
     run "installs match their lockfiles" just installcheck
     run "generated files are current" just _generated
     run "release stamps a real version"  just ldcheck
-    run "release publishes what it signs" just releasecheck
-    run "release notes exist for the tag" just relnotes
-    run "version pins name real tags"    just tagsync
+    run "publish signs what it publishes" just publishcheck
     run "error catalog and code agree"   just errcheck
     run "lint findings keep their ids"   just lintcheck
     run "the event stream keeps its shape" just eventcheck
@@ -649,9 +647,9 @@ build:
 
 # Build it the way a release does, so the version is stamped.
 #
-# Through the same script the release workflow calls, rather than a copy of the
-# build command. The copy is what broke it: this recipe and release.yml both
-# stamped BuildDate with $(date -u), the two drifted apart in every other
+# Through the same script the publish workflow calls, rather than a copy of the
+# build command. The copy is what broke it: this recipe and the release workflow
+# both stamped BuildDate with $(date -u), the two drifted apart in every other
 # respect over time, and `just reproducible` could not see the shipping build
 # because it was comparing this one.
 #
@@ -1167,27 +1165,11 @@ surfacecheck:
 ldcheck:
     go run ./tools/ldcheck .
 
-# The release publishes every asset it signs, and the job that signs holds the
-# token that keyless signing needs. The signing half of release.yml has never
-# run, so the first tag is its first execution.
-releasecheck:
-    go run ./tools/releasecheck .
-
-# Every changelog section has something under it, so no tag can publish a
-# release whose notes are a heading and nothing else.
-relnotes:
-    go run ./tools/relnotes .
-
-# No version pin names a tag nobody has published. The Terraform image_tag
-# defaults are live, so bumping them with the tag rather than after it points
-# the next apply at an image that does not exist.
-#
-# It also holds the four version literals in the verification page to the
-# release being cut, and holds them strictly: naming an older tag that really
-# was published is the defect that shipped, since the page then tells a reader
-# to fetch a bundle that release does not carry.
-tagsync:
-    go run ./tools/tagsync .
+# The publish workflow publishes every asset it signs, and the job that signs
+# holds the token that keyless signing needs. It runs on every build, so a
+# mistake here reaches customers before anybody reads the log.
+publishcheck:
+    go run ./tools/publishcheck .
 
 # Nothing in the tree looks like a live credential.
 scanrepo:

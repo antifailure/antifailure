@@ -112,10 +112,10 @@ Anything the caller already set through `env:` is left alone. A repository
 whose manifest names `PRODUCTION_DATABASE_URL` therefore needs a secret of that
 name and nothing in its workflow file mentions it.
 
-**`v1`** is a moving tag. The release workflow moves it to every final release
-`v1.x.y` after the release is published, and never to a prerelease, so a
-customer's file names the major version once and follows the releases without
-a line to change. The `version` input pins the `af` binary the action installs,
+**`v1`** is a moving tag. Each time a build becomes the newest one, the tag moves
+to that build's commit, so a customer's file names the major version once and
+follows the newest build without a line to change. The `version` input pins the
+`af` binary the action installs,
 and is separate from the tag: the tag chooses the workflow and the action, the
 input chooses the engine. Both inputs, every output, and the case for calling
 the action directly are on [the action reference](/docs/reference/action).

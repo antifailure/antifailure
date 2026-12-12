@@ -279,9 +279,9 @@ it is updated in the same pull request as the code.
 
 ## Status and license
 
-Version 1.0 is a promise about what keeps working, written down surface by
-surface in [what is stable](https://antifailure.dev/docs/reference/stability)
-rather than made as a blanket claim: a manifest declaring `version: 1`, the
+What keeps working is written down surface by surface in
+[what is stable](https://antifailure.dev/docs/reference/stability) rather than
+made as a blanket claim: a manifest declaring `version: 1`, the
 commands with their flags and exit codes, the JSON each command documents
 under `--output json`, the provider interfaces, and the error codes. That page
 also names what is deliberately not covered, which is the half worth reading
@@ -294,19 +294,19 @@ linux on amd64. The other three come out of the same script with only the
 target operating system and architecture changed, which is an argument for
 them rather than a measurement of them.
 
-Every release from v1.0.0 carries `checksums.txt.sigstore.json` and
-`sbom.spdx.json`: the checksums and a bill of materials read out of the built
-binaries, each signed with cosign keyless so there is no public key to fetch.
-The verification commands are on the release page. Neither is a claim you have
-to take on trust, because a release that ran them carries both files and
-v0.1.0 and v0.1.1 carry neither.
+Every build carries `checksums.txt.sigstore.json` and `sbom.spdx.json`, and so
+does every release from v1.0.0: the checksums and a bill of materials read out
+of the built binaries, each signed with cosign keyless so there is no public key
+to fetch. The verification commands are on
+[the page for verifying a build](https://antifailure.dev/docs/security/releases).
+Neither is a claim you have to take on trust, because a build that ran them
+carries both files and v0.1.0 and v0.1.1 carry neither.
 
 Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers building
 locally, running the gates and structuring commits.
 
 MIT, except the `ee` directory of this repository, which is under the
-Antifailure Enterprise License. Nothing under `engine` imports it and a release
-archive carries no enterprise source, so a release you download is MIT
-throughout. The boundary is proved rather than asserted: a CI job deletes `ee`,
+Antifailure Enterprise License. Nothing under `engine` imports it and a build
+archive carries no enterprise source, so a build you download is MIT throughout. The boundary is proved rather than asserted: a CI job deletes `ee`,
 builds and tests the engine from what is left, and then inspects the binary it
 shipped for enterprise package paths.

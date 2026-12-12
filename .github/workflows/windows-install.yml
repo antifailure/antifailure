@@ -28,7 +28,7 @@ on:
       # The matrix of what a release ships. A change to it alone has to run
       # this, or the architectures published and the architectures tested
       # here could drift apart with nothing going red.
-      - '.github/workflows/release.yml'
+      - '.github/workflows/publish.yml'
   pull_request:
     paths:
       - 'install.ps1'
@@ -41,7 +41,7 @@ on:
       # The matrix of what a release ships. A change to it alone has to run
       # this, or the architectures published and the architectures tested
       # here could drift apart with nothing going red.
-      - '.github/workflows/release.yml'
+      - '.github/workflows/publish.yml'
   workflow_dispatch:
 
 concurrency:
@@ -71,8 +71,8 @@ jobs:
           go-version-file: engine/go.mod
           cache-dependency-path: engine/go.sum
 
-      # The script release.yml calls, with the arguments it passes, so what is
-      # installed below is what a tag would publish, apart from the version.
+      # The script publish.yml calls, with the arguments it passes, so what is
+      # installed below is what a build publishes, apart from the version.
       - name: Build both, the way a release does
         run: |
           set -euo pipefail

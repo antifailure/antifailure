@@ -1048,8 +1048,8 @@ func TestEveryActionIsPinnedToACommit(t *testing.T) {
 			}
 			// This repository's own action and reusable workflow are the one
 			// reference that must NOT be a commit. Customers write
-			// `antifailure/antifailure@v1`, release.yml moves v1 on every
-			// release, and check.yml calls the action at the same moving
+			// `antifailure/antifailure@v1`, publish.yml moves v1 on every
+			// promotion, and check.yml calls the action at the same moving
 			// tag so a customer's file and the action it reaches are always
 			// the same release. Pinning it here would pin every customer to
 			// whichever commit this file last named. tools/actioncheck holds
@@ -1259,7 +1259,7 @@ func TestTheNightlyWorkflowIsCountedWithoutAPullRequestTrigger(t *testing.T) {
 func TestAWorkflowThatDoesNotRunOnPullRequestsIsSkipped(t *testing.T) {
 	dir := writeWorkflows(t, map[string]string{
 		"ci.yml":      "on:\n  pull_request:\njobs:\n  a:\n    steps:\n      - run: go test ./...\n",
-		"release.yml": "on:\n  push:\n    tags: ['v*']\njobs:\n  b:\n    steps:\n      - run: go run ./tools/notagate .\n",
+		"publish.yml": "on:\n  push:\n    branches: [main]\njobs:\n  b:\n    steps:\n      - run: go run ./tools/notagate .\n",
 	})
 
 	set, err := pullRequestWorkflows(dir)
@@ -1270,14 +1270,14 @@ func TestAWorkflowThatDoesNotRunOnPullRequestsIsSkipped(t *testing.T) {
 		t.Fatalf("read %v, want only ci.yml", set.paths)
 	}
 	if _, ok := scan(set.blocks())["tool notagate"]; ok {
-		t.Error("a tag-triggered workflow must not contribute gates; it runs long after the gate had its say")
+		t.Error("a workflow that runs only on main must not contribute gates; it runs long after the gate had its say")
 	}
 }
 
 // The trigger has to be the workflow's own, not the word appearing anywhere.
 func TestTheWordPullRequestInACommentIsNotATrigger(t *testing.T) {
 	dir := writeWorkflows(t, map[string]string{
-		"release.yml": "# not run on pull_request: on purpose\non:\n  push:\n    tags: ['v*']\njobs: {}\n",
+		"publish.yml": "# not run on pull_request: on purpose\non:\n  push:\n    branches: [main]\njobs: {}\n",
 	})
 
 	set, err := pullRequestWorkflows(dir)

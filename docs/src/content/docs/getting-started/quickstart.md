@@ -32,26 +32,27 @@ af down            # every resource it created, gone
 curl -fsSL https://antifailure.dev/install.sh | sh
 ```
 
-The installer downloads the release for your platform, checks it against the
+The installer downloads the newest build for your platform, checks it against the
 published checksum, and puts `af` and its runner under `~/.antifailure`. It is
 POSIX `sh` rather than bash, so it works in an Alpine container as well as on a
 laptop. The file served at that URL is the [source in the repository](https://github.com/antifailure/antifailure/blob/main/install.sh).
 
-### Installing a particular release
+### Installing a particular build
 
-The installer finds out which release is the newest by following the redirect on
+The installer finds out which build is the newest by following the redirect on
 [github.com/antifailure/antifailure/releases/latest](https://github.com/antifailure/antifailure/releases/latest),
-which points at the tag GitHub marks as the latest release. To install a
-different one, name its tag:
+which points at the newest build. Every commit on `main` that passes CI becomes
+a build, and each build is named by its id, such as `20261212-153045-1a2b3c4`.
+To install a different one, name its id. The `build-` prefix is optional:
 
 ```bash
-curl -fsSL https://antifailure.dev/install.sh | AF_VERSION=v1.6.0 sh
+curl -fsSL https://antifailure.dev/install.sh | AF_VERSION=build-20261212-153045-1a2b3c4 sh
 ```
 
 `AF_VERSION` is also the way through if the installer cannot work out which
-release is the newest, and it tells you which of those things happened rather
+build is the newest, and it tells you which of those things happened rather
 than guessing. Nothing answering at all, an address that has asked GitHub for
-too much, a repository with no published release, and a release with no build
+too much, a repository with no published build, and a build with no archive
 for your platform are four different sentences, because only some of them are
 worth trying again.
 
@@ -93,7 +94,7 @@ In GitHub Actions no profile is touched at all: the installer writes to
 ### Installing somewhere else
 
 `AF_PREFIX` moves the whole installation, both the binary and the runner the
-release ships with:
+build ships with:
 
 ```bash
 curl -fsSL https://antifailure.dev/install.sh | AF_PREFIX=/opt/antifailure sh
@@ -122,7 +123,7 @@ irm https://antifailure.dev/install.ps1 | iex
 ```
 
 It is the same installer with the same promises, written for PowerShell rather
-than translated into it. It finds the newest release the same way, refuses a
+than translated into it. It finds the newest build the same way, refuses a
 download that does not match `checksums.txt` or that `checksums.txt` does not
 name, and says what GitHub answered when something does not arrive. It
 installs the build for your machine's architecture, `amd64` or `arm64`, and on
@@ -138,11 +139,11 @@ variables for your account to undo it. The settings are the same as on the
 other platforms, set as environment variables first:
 
 ```powershell
-$env:AF_VERSION = '<tag>'; irm https://antifailure.dev/install.ps1 | iex
+$env:AF_VERSION = '<build id>'; irm https://antifailure.dev/install.ps1 | iex
 ```
 
-A release from before the Windows builds existed has no zip to install, and
-the installer says that the release does not include a build for Windows rather
+A build from before the Windows builds existed has no zip to install, and
+the installer says that the build does not include a Windows archive rather
 than installing something else.
 
 `AF_PREFIX`, `AF_BIN_DIR` and `AF_NO_MODIFY_PATH` work as they do above, and in
@@ -231,8 +232,8 @@ af doctor
 isolation, proxy settings, git, and the environments this machine is still
 holding. Every problem it names carries what to do about it.
 
-It also validates the manifest when one exists and compares a stable CLI version
-with the latest published GitHub release, with a three second network timeout.
+It also validates the manifest when one exists and compares the installed CLI
+with the newest published build, with a three second network timeout.
 An outdated version or invalid manifest fails the check. No network, a development
 build, or no manifest is reported explicitly rather than as a pass, and a missing
 manifest does not fail the check.
@@ -241,13 +242,13 @@ manifest does not fail the check.
 af update
 ```
 
-This downloads the latest stable release for this platform, verifies its published
+This downloads the newest build for this platform, verifies its published
 checksum, and replaces the installed binary and its bundled runner source. The old
 binary stays in place until the replacement is ready. Shell profiles and project
 files are left alone. If a package manager owns the binary, upgrade through that
 manager instead. Enterprise binaries use their enterprise distribution, not the
-public community release. Afterwards, run `af runner install` to refresh the installed
-runner and `af doctor` to check the installation. To see the latest release without
+public community build. Afterwards, run `af runner install` to refresh the installed
+runner and `af doctor` to check the installation. To see the newest build without
 changing files:
 
 ```bash

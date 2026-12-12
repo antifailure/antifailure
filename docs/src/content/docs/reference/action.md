@@ -14,15 +14,15 @@ label gate and the concurrency group, and calls the action with the caller's
 secrets. [An environment per pull request](/docs/getting-started/pull-requests)
 is the page that gets you a check. This page is what the two files accept.
 
-`v1` is a moving tag that the release workflow points at every final release.
-Until the first release after these files landed, `@main` is the reference
-that works.
+`v1` is a moving tag. Each time a build is promoted to newest, the tag moves to
+that build's commit, so `@v1` always runs the newest build's action and reusable
+workflow. To keep the engine on one build, set `version`.
 
 ## Inputs of the action
 
 | Input | Default | What it does |
 | --- | --- | --- |
-| `version` | empty | The release of `af` to install, such as `v1.2.1`. Empty installs the latest release. |
+| `version` | empty | The build of `af` to install, such as `build-20261212-153045-1a2b3c4`. The `build-` prefix is optional. Empty installs the newest build. A release from before builds existed, such as `v1.2.1`, also works. |
 | `command` | `ci` | What to run. `ci` on a pull request. The hosted control plane sends `up`, `down`, `agents`, `load`, `scenario` or `explore` through `dispatch` instead, and that wins when both are set. |
 | `dispatch` | `{}` | The caller's `workflow_dispatch` inputs as JSON, which is what `toJSON(inputs)` produces. Empty or `{}` means this is a pull request and the command is `ci`. |
 | `control-plane` | empty | Address of a hosted control plane. Empty skips both calls to it, and the job comments for itself. |
@@ -87,7 +87,7 @@ the manifest names, selected by name out of the caller's.
 | --- | --- | --- |
 | `dispatch` | `{}` | The caller's `workflow_dispatch` inputs as JSON, `toJSON(inputs)`. Empty or `{}` on a pull request, and then the command is `ci`. |
 | `control-plane` | empty | Address of the control plane the run reports to. The example passes `vars.AF_CONTROL_PLANE` with the hosted address as its default. Empty skips the two calls to it and the job comments for itself. |
-| `version` | empty | The Antifailure release to install, such as `v1.2.1`. Empty installs the latest release. |
+| `version` | empty | The Antifailure build to install, such as `build-20261212-153045-1a2b3c4`. The `build-` prefix is optional. Empty installs the newest build. |
 
 The workflow has no `secrets` input of its own. `secrets: inherit` in the
 caller is what lets it see them, and it is the reason the workflow exists as a
@@ -144,7 +144,7 @@ jobs:
         run: psql postgres://postgres:postgres@localhost:5432/postgres -f fixtures/production-sample.sql
       - uses: antifailure/antifailure@v1
         with:
-          version: v1.2.1
+          version: build-20261212-153045-1a2b3c4
         env:
           PRODUCTION_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}

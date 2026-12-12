@@ -72,7 +72,7 @@ func newUpgradeTool(p *Project, run upgradeRunner) *Tool {
 		// one nature and the default action here writes, so the honest
 		// declaration is that it writes.
 		ReadOnly: false,
-		Description: "Install the latest verified community release of the Antifailure CLI and its " +
+		Description: "Install the newest verified community build of the Antifailure CLI and its " +
 			"bundled runner in place, so a project keeps rehearsing against the newest engine " +
 			"without leaving the session to run an installer. It downloads the release for this " +
 			"platform, verifies its published SHA256 checksum, and replaces the binary and the " +

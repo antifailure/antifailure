@@ -937,7 +937,7 @@ The enterprise image carries everything in the community image section
 above, and its second install, the eedeps stage of
 deploy/docker/control-plane-enterprise.Dockerfile, adds the packages
 below. It carries no Go binary of its own: tools/release/build.sh builds
-only engine/cmd/af, the release workflow builds nothing else, and the
+only engine/cmd/af, the publish workflow builds nothing else, and the
 enterprise image's dockerignore excludes ee/engine, so there are no
 enterprise Go modules to attribute.
 

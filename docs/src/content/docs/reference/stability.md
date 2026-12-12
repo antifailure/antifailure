@@ -1,13 +1,15 @@
 ---
 title: What is stable
-description: The surfaces version 1 promises to keep working, the ones it deliberately does not, and what a major version costs.
+description: The surfaces Antifailure promises to keep working, the ones it deliberately does not, and what breaking a promised surface would mean.
 sidebar:
   order: 10
 ---
 
-Antifailure follows [semantic versioning](https://semver.org). A major version
-is the only thing that may break a surface named as stable below, and the
-release notes for it say what changed and what to do.
+Antifailure does not number its releases with semantic versions. Every build is
+named by its build id, and `af version` prints it. The promises on this page are
+about named surfaces, not about a version number. The manifest carries its own
+schema version, `version: 1`, and that number is part of the manifest, not of
+the `af` that reads it.
 
 This page is the promise itself rather than a summary of it. It is deliberately
 a list of named surfaces and not a sentence about "the API", because a blanket
@@ -15,11 +17,11 @@ claim is one nobody can hold us to and one we cannot check ourselves against.
 
 ## Stable
 
-Breaking any of these costs a major version.
+Breaking any of these is what the promise rules out.
 
 ### The manifest
 
-A manifest declaring `version: 1` keeps working. Within version 1:
+A manifest declaring `version: 1` keeps working. Within manifest schema version 1:
 
 - Keys may be added, and an existing key may gain a new accepted value.
 - A key will not be removed, renamed, or given a different meaning.
@@ -27,23 +29,25 @@ A manifest declaring `version: 1` keeps working. Within version 1:
   does.
 
 The promise runs backwards, not forwards. An older manifest works on a newer
-`af`; a manifest using a key added in 1.4 does not work on 1.2, because the
-parser refuses a key it does not know rather than ignoring it. That refusal is
+`af`; a manifest using a key added later in version 1 does not work on an `af`
+build from before that key existed, because the parser refuses a key it does not
+know rather than ignoring it. That refusal is
 deliberate: a silently ignored key is a setting somebody believes is in force.
 
 `schemas/manifest.v1.json` is the source of truth, the Go types mirror it, and a
-test walks both structurally so the two cannot drift apart in a release. A
-manifest written today parses in every 1.x that follows.
+test walks both structurally so the two cannot drift apart in a build. A
+manifest written today parses in every build that follows, while the promise
+above holds.
 
-If a version 2 ever exists, version 1 manifests keep being accepted for the
-whole of the major version that introduces it. You will not be asked to rewrite
-a manifest to take a patch release.
+If a version 2 of the manifest schema ever exists, this page will say how long
+version 1 manifests keep being accepted before anybody has to change one. Taking
+a new build never requires rewriting a manifest.
 
 ### The command line
 
 The commands in the [command reference](/docs/reference/cli), their flags, and
 their exit codes. A command will not be removed or renamed and a flag will not
-change what it means. New commands and new flags arrive in minor releases.
+change what it means. New commands and new flags can arrive in any build.
 
 ### `--output json`
 
@@ -108,7 +112,7 @@ was registered.
 ### The self-hosting configuration
 
 Every key in the Helm chart's `values.yaml`, and every variable and output in
-the Terraform under `infra/terraform`. Within version 1:
+the Terraform under `infra/terraform`. From one build to the next:
 
 - A key or a variable will not be removed or renamed.
 - Its type will not change.
@@ -131,16 +135,11 @@ secrets](/docs/self-hosting/rotating-secrets) scopes a role assignment with
 nothing rather than failing.
 
 What is promised is the input, not the value it carries. Defaults move, and one
-of them has to: `image_tag` names the release being cut, and `tools/tagsync`
-exists to make sure it does.
+of them has to: `image_tag` names the image being deployed.
 
 `tools/inputcheck` holds the tree to a snapshot of this surface taken at
 v1.0.0, so a rename fails in the pull request that proposes it rather than in
 somebody's upgrade.
-
-The chart carries its own version, past 1.0.0 for this reason. A chart at
-0.x says in the only language its ecosystem has that its values may be
-rearranged at any time.
 
 ### The event stream
 
@@ -160,20 +159,21 @@ keys move with the code that writes them. And some types on that page are
 reserved rather than live: the engine does not emit all of them yet, and
 `engine/internal/events/emitters_test.go` carries the reason for each one. A
 reserved type is stable in the sense above, and it may start being emitted in
-any release.
+any build.
 
 `schemas/events.v1.json` is the published artifact,
-`engine/internal/events/stream.register.json` is what version 1 promised, and
+`engine/internal/events/stream.register.json` is the record of what has been
+promised, and
 `tools/eventcheck` fails the build on a type that has gone, a field that has
 changed shape, and a type the engine can emit that nothing documents.
 
 ## Not stable
 
-These are free to change in a minor release, and saying so plainly is more
-useful than a promise that quietly bends.
+These are free to change in any build, and saying so plainly is more useful
+than a promise that quietly bends.
 
 - **The defaults and validation rules on the self-hosting inputs.** The names
-  and the types are promised above. A default moves with a release, and a
+  and the types are promised above. A default moves with a build, and a
   validation tightens as a cloud teaches us what it refuses at apply time that
   it accepted at plan time. Set the values that matter to you rather than
   inheriting them.
@@ -202,8 +202,8 @@ useful than a promise that quietly bends.
   import `engine/internal` at all: the Go toolchain refuses an import of an
   internal path from outside the subtree rooted at its parent, so that half
   needs nothing from us and gets nothing.
-- **Lint rule names, and which findings a release reports.** A rule is renamed
-  when a clearer name exists, and a release may find something in a migration
+- **Lint rule names, and which findings a build reports.** A rule is renamed
+  when a clearer name exists, and a build may find something in a migration
   an earlier one passed. That is the product working, and it is why the
   identifier above is the thing to match on rather than the name.
 - **Anything under `docs/plan/`.** Working notes, not documentation.
@@ -217,9 +217,9 @@ checks run in CI and in `just gate`.
 
 - a Go module in the repository that nothing says anything about, and an
   importable package inside a shipped one that nothing classifies;
-- a change to a stable package that version 1 does not allow, measured against
+- a change to a stable package that the promise does not allow, measured against
   `engine/api/v1.0.0.txt`, which records the exported surface as it stood at
-  the tag. Adding an export passes. Removing one, changing a signature,
+  v1.0.0. Adding an export passes. Removing one, changing a signature,
   changing an exported constant's value, and adding a method to an interface
   published for implementing do not;
 - an exported signature in a stable package naming a type from a package that
@@ -235,18 +235,16 @@ from both sides and the comparison stayed green.
 
 ## Deprecation
 
-A stable surface that is going away is deprecated first, not removed. A
-deprecated flag or key keeps working for the rest of the major version, the
-release notes name what to use instead, and removal waits for the next major
-version. Nothing is deprecated today.
+A stable surface that is going away is deprecated first, and the reference for
+it names what to use instead. Nothing is deprecated today.
 
 ## Versions
 
-Released versions are the git tags in this repository, and the version a binary
-reports is stamped into it at release time. `af version` prints it, with the
-commit and the build date, and `af version --output json` is the machine
-readable form.
+Each build is published as a release named by its build id, and its git tag is
+`build-` followed by that id. The build id is stamped into the binary when it is
+built. `af version` prints it, with the commit and the build date, and
+`af version --output json` is the machine readable form.
 
-Every release is signed and carries a bill of materials.
+Every build is signed and carries a bill of materials.
 [Releases and reproducibility](/docs/security/releases) has the commands to
 verify one and to rebuild the archives yourself.

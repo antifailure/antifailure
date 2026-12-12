@@ -430,7 +430,7 @@ func checkErr(t *testing.T, root string) string {
 func TestAReleaseWorkflowWithNoMatrixStopsTheCheck(t *testing.T) {
 	t.Parallel()
 	root := tree(t, goodExtension, goodEngine)
-	write(t, root, ".github/workflows/release.yml", "jobs:\n  build:\n    runs-on: ubuntu-latest\n")
+	write(t, root, ".github/workflows/publish.yml", "jobs:\n  build:\n    runs-on: ubuntu-latest\n")
 
 	if got := checkErr(t, root); !strings.Contains(got, "has no build matrix entry") {
 		t.Fatalf("a release workflow with no matrix did not stop the check: %q", got)

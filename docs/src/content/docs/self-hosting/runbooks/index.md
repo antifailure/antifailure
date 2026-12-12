@@ -15,8 +15,7 @@ having to be found. This is the index of those pages.
 
 They are created by `infra/terraform/modules/alerting` and they are **off by
 default**. Production turns them on. Staging does not, and that is deliberate:
-staging is where a bad deploy is supposed to be caught, so it breaks on purpose
-several times a week. A page for that is a page somebody learns to ignore, and
+staging is the environment that breaks on purpose several times a week. A page for that is a page somebody learns to ignore, and
 it is the same page production sends.
 
 ## What fires, and where to go

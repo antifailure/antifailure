@@ -407,7 +407,7 @@ export const MCP_TOOLS: readonly McpToolFact[] = [
   {
     name: 'upgrade',
     does:
-      'Install the latest verified community release of the CLI and its bundled runner in place, ' +
+      'Install the newest verified community build of the CLI and its bundled runner in place, ' +
       'with the published SHA256 checksum verified and the binary and runner swapped atomically, so ' +
       'a project keeps rehearsing against the newest engine without leaving the session. The check ' +
       'option reports the latest release beside the installed version and changes nothing.',
