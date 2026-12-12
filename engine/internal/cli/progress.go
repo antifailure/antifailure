@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -42,11 +43,15 @@ type Progress struct {
 	// step and one of them eventually getting it wrong.
 	live bool
 
-	mu      sync.Mutex
-	begun   time.Time
-	stepAt  time.Time
-	drawn   bool
-	stopped bool
+	mu     sync.Mutex
+	begun  time.Time
+	stepAt time.Time
+	// drawnRows is how many terminal rows the live region occupies now: zero
+	// when nothing is drawn, one for the status line, more for the stage.
+	drawnRows int
+	stopped   bool
+	// stage is the picture drawn instead of the one-line status, or nil.
+	stage *liveStage
 	// midLine is whether the last record written through the Output stopped
 	// short of a newline. A status line drawn then would land on the end of
 	// that partial line, and the erase before the rest of it would take the
@@ -74,7 +79,12 @@ func NewProgress(o *Output, clk clock.Clock) *Progress {
 		return p
 	}
 	o.live = p
-	p.ticker = clk.NewTicker(tick)
+	every := tick
+	if o.Stage {
+		p.stage = newStage(o.Color)
+		every = stageTick
+	}
+	p.ticker = clk.NewTicker(every)
 	p.wg.Add(1)
 	go p.redraw()
 	return p
@@ -99,6 +109,9 @@ func (p *Progress) Step(line string) {
 		p.midLine = false
 	}
 	p.stepAt = p.clock.Now()
+	if p.stage != nil {
+		p.stage.step(line)
+	}
 	if p.live {
 		p.draw()
 	}
@@ -135,7 +148,9 @@ func (p *Progress) redraw() {
 		case <-p.ticker.C():
 			p.mu.Lock()
 			if !p.stopped {
-				p.erase()
+				if p.stage == nil {
+					p.erase()
+				}
 				p.draw()
 			}
 			p.mu.Unlock()
@@ -152,6 +167,13 @@ func (p *Progress) draw() {
 	// middle of a twenty minute run gets a line that fits the new width at the
 	// next tick rather than one that wraps for the rest of the run.
 	width := p.o.liveWidth()
+	if p.stage != nil && width >= stageMinWidth {
+		p.drawStage(width)
+		return
+	}
+	if p.drawnRows > 1 {
+		p.erase()
+	}
 	line := statusText(mmss(p.clock.Since(p.begun)), mmss(p.clock.Since(p.stepAt)), width-1)
 	if line == "" {
 		return
@@ -163,7 +185,36 @@ func (p *Progress) draw() {
 	// the erase that follows it is status, and everything else is the
 	// transcript, which is what lets a test prove the two are the same file.
 	p.write("\r" + p.o.S(StyleDim, line))
-	p.drawn = true
+	p.drawnRows = 1
+}
+
+// drawStage draws the panel, over the previous frame when there is one. The
+// caller holds the lock.
+//
+// Each row is rewritten in place and then cleared to its end, rather than the
+// whole panel erased and drawn again, because an erase between frames is a
+// blank panel on the screen twelve times a second, which is flicker.
+func (p *Progress) drawStage(width int) {
+	lines := p.stage.frame(width, p.clock.Since(p.begun), p.clock.Since(p.stepAt))
+	var b strings.Builder
+	switch {
+	case p.drawnRows == len(lines):
+		fmt.Fprintf(&b, "\r\x1b[%dA", len(lines)-1)
+	case p.drawnRows > 0:
+		p.erase()
+	}
+	if p.drawnRows == 0 {
+		// The cursor would otherwise sit blinking on the panel's last row.
+		b.WriteString("\x1b[?25l")
+	}
+	for i, l := range lines {
+		b.WriteString("\r" + l + "\x1b[K")
+		if i < len(lines)-1 {
+			b.WriteString("\n")
+		}
+	}
+	p.write(b.String())
+	p.drawnRows = len(lines)
 }
 
 // statusText composes the status line to fit in room cells, or returns "" when
@@ -211,11 +262,16 @@ func statusText(total, step string, room int) string {
 // leaves a growing column of stale status lines in the scrollback, which is
 // the thing anybody reading the log afterwards least wants.
 func (p *Progress) erase() {
-	if !p.drawn {
+	switch p.drawnRows {
+	case 0:
 		return
+	case 1:
+		p.write("\r\x1b[2K")
+	default:
+		// Up to the panel's first row, clear from there down, cursor back on.
+		p.write(fmt.Sprintf("\r\x1b[%dA\x1b[J\x1b[?25h", p.drawnRows-1))
 	}
-	p.write("\r\x1b[2K")
-	p.drawn = false
+	p.drawnRows = 0
 }
 
 // write puts bytes on the stream without passing through the guard. The caller

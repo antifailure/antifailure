@@ -59,6 +59,10 @@ type Output struct {
 	// stream where rewriting a line would write escape codes into somebody's
 	// log. The two questions have different answers and used to be asked once.
 	TTY bool
+	// Stage is whether a long running command draws its moving panel rather
+	// than the one-line status. Decided at the command boundary: a color
+	// terminal, and AF_STAGE not set to off.
+	Stage bool
 	// Width is how many columns a line may use.
 	//
 	// It is the terminal's real width when there is a terminal, and

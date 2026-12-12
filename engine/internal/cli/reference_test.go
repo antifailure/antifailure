@@ -139,6 +139,7 @@ once, from the output stream, when the command starts.
 | ` + "`NO_COLOR`" + ` | Any non-empty value turns colour off. It wins over everything, including ` + "`AF_FORCE_COLOR`" + `. |
 | ` + "`AF_FORCE_COLOR`" + ` | Any non-empty value turns colour on for a stream that is not a terminal, for a CI system that renders escape codes. |
 | ` + "`AF_WIDTH`" + ` | Lay output out at this many columns rather than measuring the terminal. Clamped to between 40 and 200. |
+| ` + "`AF_STAGE`" + ` | Set to ` + "`off`" + ` to keep the one-line status under a long running command, in place of the moving panel a color terminal gets. |
 
 A stream that is not a terminal, a pipe, a file, or a CI log, is laid out at 80
 columns and carries no escape sequences. That is what keeps the output of a

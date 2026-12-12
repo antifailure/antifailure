@@ -1,0 +1,90 @@
+package cli
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+
+	"github.com/charmbracelet/x/ansi"
+	"github.com/stretchr/testify/require"
+
+	"github.com/antifailure/antifailure/engine/internal/insights"
+)
+
+func briefFixture() insights.Full {
+	return insights.Full{
+		Rehearsal: &insights.Rehearsal{
+			Pending: []insights.Migration{{}},
+			TotalMS: 27900,
+			Statements: []insights.StatementTiming{{
+				SQL: "ALTER TABLE orders ALTER COLUMN total_cents TYPE bigint", MS: 27800,
+				Rewrote: []string{"orders"},
+			}},
+			BranchRows: map[string]int64{"orders": 6000000},
+			Locks: []insights.LockHold{
+				{Table: "orders", Mode: "AccessExclusiveLock", HeldMS: 27800},
+				{Table: "orders_pkey", Mode: "AccessExclusiveLock", HeldMS: 17800},
+				{Table: "customers", Mode: "AccessShareLock", HeldMS: 900},
+			},
+			Lint: []insights.LintFinding{{
+				ID: "LINT-001", Table: "orders", Rows: 6000000,
+				Detail: "A long explanation that belongs in the full report.",
+				Fix: "SET lock_timeout = '3s' before the first statement, and have the deploy retry " +
+					"the migration. The statement then gives up instead of queueing.",
+				Statement: "ALTER TABLE orders ALTER COLUMN total_cents TYPE bigint",
+			}},
+		},
+		Missing: []string{"no volume profile"},
+	}
+}
+
+func TestBriefInsights_SaysWhatRanWhatItLockedAndWhatToWrite(t *testing.T) {
+	var buf bytes.Buffer
+	o := NewOutput(&buf, &buf)
+	o.Width = 110
+	got := briefInsights(o, briefFixture())
+
+	require.Contains(t, got, "1 migration rehearsed in 27.9s")
+	require.Contains(t, got, "ALTER TABLE orders ALTER COLUMN total_cents TYPE bigint")
+	require.Contains(t, got, "rewrote orders (6.0M rows)")
+	require.Contains(t, got, "27.8s")
+	require.Contains(t, got, "orders_pkey")
+	require.Contains(t, got, "LINT-001")
+	require.Contains(t, got, "fix  SET lock_timeout = '3s' before the first statement")
+	require.NotContains(t, got, "The statement then gives up", "only the fix's first sentence is shown")
+	require.NotContains(t, got, "A long explanation", "the reasoning stays in the full report")
+	require.NotContains(t, got, "customers", "a lock that stops nothing is not listed")
+	for _, line := range strings.Split(got, "\n") {
+		require.LessOrEqual(t, ansi.StringWidth(line), 100, "%q", line)
+	}
+}
+
+// What the short report leaves out is named, so that a thing that could not
+// be measured is never simply absent.
+func TestBriefInsights_NamesWhatItLeftToTheFullReport(t *testing.T) {
+	var buf bytes.Buffer
+	o := NewOutput(&buf, &buf)
+	o.Width = 110
+	got := briefInsights(o, briefFixture())
+	require.Contains(t, got, "1 thing that could not be measured")
+	require.Contains(t, got, "af insights --verbose")
+}
+
+func TestBriefInsights_AFailedMigrationLeads(t *testing.T) {
+	var buf bytes.Buffer
+	o := NewOutput(&buf, &buf)
+	o.Width = 110
+	full := briefFixture()
+	full.Rehearsal.Failed = true
+	full.Rehearsal.Error = "column \"total_cents\" cannot be cast"
+	got := briefInsights(o, full)
+	require.True(t, strings.HasPrefix(strings.TrimSpace(got), "The migrations did not apply"), got)
+	require.Contains(t, got, "cannot be cast")
+}
+
+func TestWrapWords(t *testing.T) {
+	for _, line := range wrapWords("SET lock_timeout = '3s' before the first statement, and retry the migration.", 24) {
+		require.LessOrEqual(t, cells(line), 24, "%q", line)
+	}
+	require.Equal(t, []string{"one"}, wrapWords("one", 2), "a word longer than the width is kept whole")
+}

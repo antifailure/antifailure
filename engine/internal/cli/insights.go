@@ -65,6 +65,10 @@ nothing.`),
 				}
 			}
 
+			// A person at a terminal gets the short report; everything else
+			// gets the full one, byte for byte what it was.
+			brief := e.Out.TTY && !e.Out.Verbose && e.Out.Format != FormatJSON
+
 			full, err := o.RunInsights(cmd.Context(), opts)
 			if err != nil {
 				return err
@@ -84,10 +88,14 @@ nothing.`),
 
 			if e.Out.Format != FormatJSON {
 				e.Out.Section("Database insights")
-				e.Out.Raw(full.Explain())
+				if brief {
+					e.Out.Raw(briefInsights(e.Out, full))
+				} else {
+					e.Out.Raw(full.Explain())
+				}
 			}
 
-			if e.Out.Format != FormatJSON && opts.Baseline == nil {
+			if e.Out.Format != FormatJSON && opts.Baseline == nil && !brief {
 				e.Out.Println(e.Out.Wrap(
 					"No baseline, so query counts are not compared. Save one on main with "+
 						"--save and pass it here with --baseline: a query running 412 times "+
