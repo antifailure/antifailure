@@ -2,6 +2,7 @@ package docker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/netip"
 	"strconv"
@@ -379,8 +380,23 @@ func (p *Provider) stop(ctx context.Context, ref string) error {
 	return nil
 }
 
+// removeSettlePoll is how often remove checks whether a removal already in
+// progress has finished. removeSettleLimit is how long it waits before giving
+// up. Both are variables so a test can shorten them.
+var (
+	removeSettlePoll  = 100 * time.Millisecond
+	removeSettleLimit = 30 * time.Second
+)
+
+// errRemoveStillThere is the cause when a removal already in progress has not
+// finished within removeSettleLimit.
+var errRemoveStillThere = errors.New("container still exists")
+
 // remove deletes a container. Removing one that is already gone succeeds,
-// because teardown retries and a crash leaves a partial state.
+// because teardown retries and a crash leaves a partial state. A removal
+// already in progress is waited for, not assumed: remove returns nil only once
+// the container is gone, so a caller never believes a container is removed
+// while it still exists.
 func (p *Provider) remove(ctx context.Context, ref string) error {
 	_, err := p.cli.ContainerRemove(ctx, ref, client.ContainerRemoveOptions{
 		Force: true,
@@ -392,12 +408,38 @@ func (p *Provider) remove(ctx context.Context, ref string) error {
 	if err == nil || cerrdefs.IsNotFound(err) {
 		return nil
 	}
-	// A removal already in progress is the same outcome as a removal, and
-	// treating it as an error makes a concurrent teardown fail for no reason.
+	// A removal already in progress is not finished yet. Returning here would
+	// report success while the container still exists, so wait for it to go.
 	if strings.Contains(strings.ToLower(err.Error()), "already in progress") {
-		return nil
+		return p.waitForRemoval(ctx, ref)
 	}
 	return fmt.Errorf("db.docker: remove %s: %w", ref, err)
+}
+
+// waitForRemoval polls until the daemon reports the container gone. It returns
+// an error if the context ends, the wait exceeds removeSettleLimit, or the
+// inspect call fails for a reason other than the container being absent.
+func (p *Provider) waitForRemoval(ctx context.Context, ref string) error {
+	deadline := time.NewTimer(removeSettleLimit)
+	defer deadline.Stop()
+	ticker := time.NewTicker(removeSettlePoll)
+	defer ticker.Stop()
+	for {
+		_, err := p.cli.ContainerInspect(ctx, ref, client.ContainerInspectOptions{})
+		if cerrdefs.IsNotFound(err) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("db.docker: remove %s: waiting for a removal in progress: %w", ref, err)
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("db.docker: remove %s: waiting for a removal in progress: %w", ref, ctx.Err())
+		case <-deadline.C:
+			return fmt.Errorf("db.docker: remove %s: a removal was already in progress and the container is still there after %s: %w", ref, removeSettleLimit, errRemoveStillThere)
+		case <-ticker.C:
+		}
+	}
 }
 
 // listContainers returns the containers this provider manages, optionally of

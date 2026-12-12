@@ -106,7 +106,7 @@ func fillStrings(v reflect.Value, path string) {
 		s := reflect.MakeSlice(v.Type(), 1, 1)
 		fillStrings(s.Index(0), path+"[]")
 		v.Set(s)
-	case reflect.Ptr:
+	case reflect.Pointer:
 		p := reflect.New(v.Type().Elem())
 		fillStrings(p.Elem(), path)
 		v.Set(p)
