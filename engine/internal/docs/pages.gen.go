@@ -3291,6 +3291,12 @@ correctness and says nothing about speed. ` + "`" + `af load compare` + "`" + ` 
 mix and differences the TIMING and the THROUGHPUT. They answer different
 questions and neither replaces the other.
 
+## Load while the agents run
+
+By default ` + "`" + `af ci` + "`" + ` sends the load after the agents have finished, on an environment nothing else is using. Set ` + "`" + `load.during_agents: true` + "`" + `, or pass ` + "`" + `--load-during-agents` + "`" + `, and the load starts at the same time as the agents instead. The latency is then measured while the agents drive the environment, and the agents run while it is under load, which is closer to a real day of traffic. The thresholds apply unchanged.
+
+The report says so: the load section reads "Measured while the agents ran", and the database insights include the queries the load run made. The option is off by default, and it only matters when the load runs at all.
+
 ## Aborting
 
 ` + "`" + "`" + "`" + `
