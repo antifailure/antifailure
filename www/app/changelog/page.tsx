@@ -138,6 +138,24 @@ function Provenance() {
   );
 }
 
+/**
+ * The id of a release's commit group heading. The chip that jumps to it and
+ * the heading itself both read it from here, so they cannot drift apart.
+ */
+function commitsAnchor(release: Release): string {
+  return `${(release.tag ?? "unreleased").replace(/[^a-zA-Z0-9]+/g, "-")}-commits`;
+}
+
+/**
+ * Every category chip and the changes chip. [&[hidden]]:hidden, because
+ * `hidden` is an attribute selector in the browser's own stylesheet and
+ * inline-flex is a class in this one, so the class wins and a chip hidden from
+ * script goes on showing. The entries and the sections carry no display class,
+ * which is why only the chips need it said.
+ */
+const CHIP_CLASS =
+  "inline-flex min-h-11 items-center gap-x-2.5 rounded-full border border-black/15 bg-white px-4 font-mono text-[11px] font-medium uppercase tracking-[0.14em] text-gray-new-20 transition-colors [&[hidden]]:hidden hover:border-black/40 hover:text-black focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-black/60";
+
 function ReleaseSection({ release }: { release: Release }) {
   const count = entryCount(release);
   const name = release.tag ?? "Unreleased";
@@ -191,8 +209,22 @@ function ReleaseSection({ release }: { release: Release }) {
           upgrading yet still wants answered. They are links rather than
           filters: an index that scrolls needs no JavaScript, and the search
           above is the control that does something an index cannot. */}
-      {release.groups.length > 0 ? (
+      {release.groups.length > 0 || release.commits.length > 0 ? (
         <nav aria-label={`${name} by category`} className="mt-8 flex flex-wrap gap-2">
+          {/* Changes comes first because its group is the first one on the page. */}
+          {release.commits.length > 0 && (
+            <a
+              href={`#${commitsAnchor(release)}`}
+              data-chip={commitsAnchor(release)}
+              aria-label={`changes, ${release.commits.length} entries`}
+              className={CHIP_CLASS}
+            >
+              <span>changes</span>
+              <span className="text-gray-new-50" data-chip-count>
+                {release.commits.length}
+              </span>
+            </a>
+          )}
           {release.groups.map((group) => (
             <a
               key={group.category}
@@ -204,12 +236,7 @@ function ReleaseSection({ release }: { release: Release }) {
               // with the number beside it, so a search narrowing the page
               // narrows what this announces too.
               aria-label={`${group.category}, ${group.entries.length} entries`}
-              // [&[hidden]]:hidden, because `hidden` is an attribute selector
-              // in the browser's own stylesheet and inline-flex is a class in
-              // this one, so the class wins and a chip hidden from script goes
-              // on showing. The entries and the sections carry no display
-              // class, which is why only this element needs it said.
-              className="inline-flex min-h-11 items-center gap-x-2.5 rounded-full border border-black/15 bg-white px-4 font-mono text-[11px] font-medium uppercase tracking-[0.14em] text-gray-new-20 transition-colors [&[hidden]]:hidden hover:border-black/40 hover:text-black focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-black/60"
+              className={CHIP_CLASS}
             >
               <span className={group.category === "security" ? "text-[#C43D3D]" : undefined}>
                 {group.category}
@@ -233,7 +260,7 @@ function ReleaseSection({ release }: { release: Release }) {
 }
 
 function CommitGroup({ release, commits }: { release: Release; commits: Entry[] }) {
-  const anchor = `${(release.tag ?? "unreleased").replace(/[^a-zA-Z0-9]+/g, "-")}-commits`;
+  const anchor = commitsAnchor(release);
 
   return (
     <section data-group className="mt-16 max-md:mt-12">
@@ -249,7 +276,7 @@ function CommitGroup({ release, commits }: { release: Release; commits: Entry[] 
             <span data-group-count>{commits.length}</span> entries
           </p>
           <p className="mt-3 max-w-[280px] text-[14px] leading-6 tracking-extra-tight text-gray-new-40 max-lg:hidden">
-            Every commit that lands on the main branch, newest first.
+            Changes to the product and the site, newest first.
           </p>
         </div>
 
@@ -335,6 +362,12 @@ const BLURBS: Record<Category, string> = {
  * the twin that answer engines read.
  */
 function EntryRow({ entry }: { entry: Entry }) {
+  // Nothing under the headline means nothing to open. It renders as a plain
+  // row rather than a disclosure with an empty body and a chevron that does
+  // nothing when pressed.
+  if (entry.sections.length === 0 && (entry.blocks?.length ?? 0) === 0) {
+    return <BodilessRow entry={entry} />;
+  }
   return (
     <details
       id={entry.slug}
@@ -342,42 +375,13 @@ function EntryRow({ entry }: { entry: Entry }) {
       className="group scroll-mt-24 border-b border-black/12 max-xl:scroll-mt-20 [&[open]]:pb-8"
     >
       <summary className="grid cursor-pointer grid-cols-[132px_minmax(0,1fr)_16px] items-start gap-x-8 py-5 marker:content-none hover:bg-black/[0.02] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-black/60 max-lg:grid-cols-[minmax(0,1fr)_16px] max-lg:gap-x-4 max-lg:py-4">
-        <span className="col-start-1 row-start-1 block pt-0.5 font-mono text-[11px] uppercase tracking-[0.12em] text-gray-new-40">
-          {entry.landed ? (
-            <time dateTime={entry.landed.slice(0, 10)}>
-              {formatShortDay(entry.landed.slice(0, 10))}
-            </time>
-          ) : (
-            "Undated"
-          )}
-          {entry.categories.length > 1 ? (
-            <span className="mt-1.5 block">
-              {entry.categories.map((category, index) => (
-                <span key={category}>
-                  {index === 0 ? null : <span className="text-gray-new-50"> · </span>}
-                  <span
-                    className={
-                      category === "security" ? "font-medium text-[#C43D3D]" : "text-gray-new-20"
-                    }
-                  >
-                    {category}
-                  </span>
-                </span>
-              ))}
-            </span>
-          ) : null}
-        </span>{" "}
+        <EntryDate entry={entry} />{" "}
         {/* A space, and it is not decoration: a whitespace only text node
             makes no grid item and changes nothing on screen, and without it
             the name a screen reader computes for this row runs the date
             into the sentence as "1 Sept 2026af start says where you are". */}
 
-        {/* Clamped to two lines closed and released when open. The opening
-            sentences run from 12 to 315 characters, so a fixed height would
-            either clip the ordinary ones or leave a hole under them. */}
-        <h4 className="col-start-2 row-start-1 min-w-0 text-[17px] leading-7 tracking-extra-tight text-black [overflow-wrap:anywhere] group-open:line-clamp-none max-lg:col-start-1 max-lg:row-start-2 max-lg:mt-2 max-lg:text-[16px] max-md:leading-6 line-clamp-2">
-          {entry.headline.map(renderSpan)}
-        </h4>
+        <EntryHeadline entry={entry} clamp />
 
         <span
           aria-hidden="true"
@@ -416,23 +420,115 @@ function EntryRow({ entry }: { entry: Entry }) {
             </div>
           ))}
           {entry.blocks?.map((block, blockIndex) => (
-            <Prose key={blockIndex} block={block} first={false} />
+            <Prose key={blockIndex} block={block} first={blockIndex === 0} />
           ))}
 
           <p className="mt-6">
-            {/* inline-block with vertical padding, cancelled by an equal
-                negative margin: the anchor's own hit area is 45px on a phone
-                without the row growing. */}
-            <a
-              href={`#${entry.slug}`}
-              className="-my-3.5 inline-block max-w-full py-3.5 font-mono text-[11px] tracking-snug text-gray-new-40 underline decoration-black/25 underline-offset-4 [overflow-wrap:anywhere] hover:text-black hover:decoration-black focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-black/60"
-            >
-              {entry.slug}
-            </a>
+            {/* A commit's foot link is its short hash to the commit on GitHub.
+                The c-prefixed slug is only the element id, so it is never shown
+                as a label. Fragment entries have no commit and keep the slug
+                as an anchor to themselves. */}
+            {entry.source ? (
+              <a href={entry.source.url} rel="noopener" className={QUIET_LINK}>
+                {entry.source.short}
+              </a>
+            ) : (
+              <a href={`#${entry.slug}`} className={QUIET_LINK}>
+                {entry.slug}
+              </a>
+            )}
           </p>
         </div>
       </div>
     </details>
+  );
+}
+
+/**
+ * The quiet link at the foot of an opened entry, and the same link in a
+ * body-less row. inline-block with vertical padding, cancelled by an equal
+ * negative margin: the hit area is 44px tall without the row growing.
+ */
+const QUIET_LINK =
+  "-my-3.5 inline-block max-w-full py-3.5 font-mono text-[11px] tracking-snug text-gray-new-40 underline decoration-black/25 underline-offset-4 [overflow-wrap:anywhere] hover:text-black hover:decoration-black focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-black/60";
+
+/**
+ * The date and categories in the first column. Shared by both kinds of row so
+ * they cannot drift apart.
+ */
+function EntryDate({ entry }: { entry: Entry }) {
+  return (
+    <span className="col-start-1 row-start-1 block pt-0.5 font-mono text-[11px] uppercase tracking-[0.12em] text-gray-new-40">
+      {entry.landed ? (
+        <time dateTime={entry.landed.slice(0, 10)}>{formatShortDay(entry.landed.slice(0, 10))}</time>
+      ) : (
+        "Undated"
+      )}
+      {entry.categories.length > 1 ? (
+        <span className="mt-1.5 block">
+          {entry.categories.map((category, index) => (
+            <span key={category}>
+              {index === 0 ? null : <span className="text-gray-new-50"> · </span>}
+              <span
+                className={category === "security" ? "font-medium text-[#C43D3D]" : "text-gray-new-20"}
+              >
+                {category}
+              </span>
+            </span>
+          ))}
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+/**
+ * The headline, an h4 under its category h3 so the page has a real outline.
+ * Clamped to two lines closed and released when open in an expandable row. The
+ * opening sentences run from 12 to 315 characters, so a fixed height would
+ * either clip the ordinary ones or leave a hole under them. A row that cannot
+ * expand shows all of it.
+ */
+function EntryHeadline({ entry, clamp, wide = false }: { entry: Entry; clamp: boolean; wide?: boolean }) {
+  return (
+    <h4
+      className={`col-start-2 row-start-1 min-w-0 text-[17px] leading-7 tracking-extra-tight text-black [overflow-wrap:anywhere] max-lg:col-start-1 max-lg:row-start-2 max-lg:mt-2 max-lg:text-[16px] max-md:leading-6${clamp ? " line-clamp-2 group-open:line-clamp-none" : ""}${wide ? " max-lg:col-span-2" : ""}`}
+    >
+      {entry.headline.map(renderSpan)}
+    </h4>
+  );
+}
+
+/**
+ * An entry with no body, drawn as a row. The same grid, paddings and rule as an
+ * expandable row so the rhythm of the list holds, with no pointer, no hover
+ * fill and no chevron. A commit's short hash sits in the third column where the
+ * chevron would be, so the row still says where it came from.
+ */
+function BodilessRow({ entry }: { entry: Entry }) {
+  return (
+    <div
+      id={entry.slug}
+      data-entry
+      className="grid scroll-mt-24 grid-cols-[132px_minmax(0,1fr)_auto] items-start gap-x-8 border-b border-black/12 py-5 max-xl:scroll-mt-20 max-lg:grid-cols-[minmax(0,1fr)_auto] max-lg:gap-x-4 max-lg:py-4"
+    >
+      <EntryDate entry={entry} />{" "}
+      <EntryHeadline entry={entry} clamp={false} wide />
+      {entry.source ? (
+        // The wrapper takes the date's 2px top offset so the short hash sits on
+        // the same line as the date beside it.
+        <div className="col-start-3 row-start-1 flex justify-self-end pt-0.5 text-[11px] leading-[1.5] max-lg:col-start-2">
+          <a
+            href={entry.source.url}
+            rel="noopener"
+            aria-label={`Commit ${entry.source.short} on GitHub`}
+            className={QUIET_LINK}
+          >
+            {entry.source.short}
+          </a>
+        </div>
+      ) : null}
+    </div>
   );
 }
 

@@ -2,6 +2,15 @@ import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { commitIsPublishable } from "./changelogSurface";
+import { REPO_URL } from "./site";
+import {
+  withoutProcessSentences,
+  splitLongParagraph,
+  splitSentences,
+  isProcessSentence,
+  chipIdentifiers,
+  endHeadline,
+} from "./changelogText";
 
 /**
  * The changelog, built from the repository's commits after the cutoff in
@@ -102,6 +111,12 @@ export type Entry = {
    * entries carry their body in sections instead and leave this unset.
    */
   blocks?: Block[];
+  /**
+   * Git source information for commit-based entries.
+   * Contains the full SHA, short SHA (first 8 chars), and the commit URL.
+   * Only present for entries from readCommits.
+   */
+  source?: { sha: string; short: string; url: string };
 };
 
 /** One category's entries within a release. Empty groups are not built. */
@@ -404,12 +419,20 @@ function sanitizeSpans(input: Span[]): Span[] {
  * whose lines all start with "- " becomes a bulleted list, anything else a
  * paragraph. Email addresses are removed from both headline and body, and
  * every link is checked by sanitizeSpans before it can render.
+ *
+ * For commit-based entries, the body paragraphs are further processed:
+ * - Process sentences (internal tooling/authoring notes) are removed
+ * - Long paragraphs are split into 2-3 sentence chunks
+ * - Identifier tokens (af commands, flags, env vars, config keys) are chipped
+ * - Headlines get a trailing period if missing
  */
 export function parseCommitMessage(subject: string, body: string): {
   headline: Span[];
   blocks: Block[];
 } {
-  const headline = sanitizeSpans(spans(scrubEmails(subject)));
+  // Headline: scrub emails, parse spans, sanitize links, chip identifiers, add trailing period
+  const headline = endHeadline(chipIdentifiers(sanitizeSpans(spans(scrubEmails(subject)))));
+
   const blocks: Block[] = [];
   if (!body || !body.trim()) return { headline, blocks: [] };
 
@@ -418,12 +441,31 @@ export function parseCommitMessage(subject: string, body: string): {
   const flush = () => {
     if (current.length === 0) return;
     if (current.every((line) => line.startsWith("- "))) {
-      blocks.push({
-        kind: "ul",
-        items: current.map((line) => sanitizeSpans(spans(line.slice(2)))),
-      });
+      // ul block: drop items that are process sentences
+      const items = current
+        .map((line) => line.slice(2))
+        .filter((item) => !isProcessSentence(item))
+        .map((item) => chipIdentifiers(sanitizeSpans(spans(item))));
+      if (items.length > 0) {
+        blocks.push({ kind: "ul", items });
+      }
     } else {
-      blocks.push({ kind: "p", spans: sanitizeSpans(spans(current.join(" "))) });
+      // p block: join lines, remove process sentences, split long paragraphs
+      const joined = current.join(" ");
+      // A paragraph with nothing removed keeps its own text, whitespace and
+      // all; only a paragraph that loses a sentence is rejoined.
+      const cleaned = splitSentences(joined).some(isProcessSentence)
+        ? withoutProcessSentences(joined)
+        : joined;
+      if (cleaned.trim()) {
+        const paragraphs = splitLongParagraph(cleaned);
+        for (const para of paragraphs) {
+          blocks.push({
+            kind: "p",
+            spans: chipIdentifiers(sanitizeSpans(spans(para))),
+          });
+        }
+      }
     }
     current = [];
   };
@@ -662,6 +704,11 @@ function readCommits(sha: string): Entry[] {
       sections: [],
       landed: when,
       blocks,
+      source: {
+        sha: commitSha,
+        short: commitSha.slice(0, 8),
+        url: `${REPO_URL}/commit/${commitSha}`,
+      },
     });
   }
   return entries;

@@ -32,13 +32,15 @@ export function ChangelogControls({ total }: { total: number }) {
   const [query, setQuery] = useState("");
   const [shown, setShown] = useState(total);
   const [expanded, setExpanded] = useState(false);
-  const rows = useRef<{ el: HTMLDetailsElement; text: string }[] | null>(null);
+  // An entry is a details element when it has a body and a plain div when it
+  // does not, so the element is typed as the common HTMLElement.
+  const rows = useRef<{ el: HTMLElement; text: string }[] | null>(null);
 
   // Read once and kept. Every entry's text is fixed at build time, and
   // recomputing it on each keystroke is 190 tree walks per character typed.
   const index = useCallback(() => {
     if (rows.current) return rows.current;
-    rows.current = [...document.querySelectorAll<HTMLDetailsElement>("[data-entry]")].map((el) => ({
+    rows.current = [...document.querySelectorAll<HTMLElement>("[data-entry]")].map((el) => ({
       el,
       text: (el.textContent ?? "").toLowerCase(),
     }));
@@ -82,7 +84,7 @@ export function ChangelogControls({ total }: { total: number }) {
     // category the search has emptied, is the page telling a reader something
     // it can see is untrue.
     for (const group of document.querySelectorAll<HTMLElement>("[data-group]")) {
-      const inside = [...group.querySelectorAll<HTMLDetailsElement>("[data-entry]")];
+      const inside = [...group.querySelectorAll<HTMLElement>("[data-entry]")];
       const count = inside.filter((entry) => !entry.hidden).length;
       group.hidden = count === 0;
       const badge = group.querySelector("[data-group-count]");
@@ -104,7 +106,7 @@ export function ChangelogControls({ total }: { total: number }) {
     // carry no entries at all and hide as soon as anything is being searched
     // for, because they cannot be the answer to it.
     for (const release of document.querySelectorAll<HTMLElement>("[data-release]")) {
-      const inside = [...release.querySelectorAll<HTMLDetailsElement>("[data-entry]")];
+      const inside = [...release.querySelectorAll<HTMLElement>("[data-entry]")];
       const count = inside.filter((entry) => !entry.hidden).length;
       release.hidden = needle !== "" && count === 0;
       const badge = release.querySelector("[data-release-count]");
@@ -119,7 +121,9 @@ export function ChangelogControls({ total }: { total: number }) {
   // Only what is showing, so expanding after a search opens the answer and not
   // the hundred and eighty entries the search just ruled out.
   const setAllOpen = (open: boolean) => {
-    for (const row of index()) if (!row.el.hidden) row.el.open = open;
+    for (const row of index()) {
+      if (!row.el.hidden && row.el instanceof HTMLDetailsElement) row.el.open = open;
+    }
     setExpanded(open);
   };
 

@@ -82,11 +82,12 @@ to submit it under this repository's license: MIT everywhere except `ee/`,
 which is under the Antifailure Enterprise License. The full DCO text is at
 https://developercertificate.org. There is deliberately no CLA.
 
-## The sign-off is the only trailer
+## The sign-off, and where process notes go
 
-A commit here carries a `Signed-off-by` and nothing else. No `Co-Authored-By`,
-no `Generated-with`, no session identifier, and no link back to whatever tool
-was open at the time, in the commit message or in the pull request description.
+A commit here carries a `Signed-off-by` and, when it needs them, the three
+process trailers described below. No `Co-Authored-By`, no `Generated-with`, no
+session identifier, and no link back to whatever tool was open at the time, in
+the commit message or in the pull request description.
 
 The reason is not modesty. A commit message here exists to explain the failure
 the change fixes, to somebody reading `git log` in two years, and a trailer
@@ -100,6 +101,14 @@ request, and it reads three surfaces: the message of every commit your branch
 adds, the pull request's own description, and the body of the squash commit
 `just merge` is about to write. It names which rule it matched and quotes the
 line, so a refusal says what to delete.
+
+Process notes never go in the body. The body is published on the changelog page,
+so a sentence about who typed the change, who reviewed it, which tool was rate
+limited or how many tests passed does not belong in it. Put those facts in
+trailers at the very end of the message: `Written-by: Haiku`,
+`Verified-by: Sonnet` and `Notes: reviewed by hand, one line fixed`. The page
+drops the whole trailer block by its structure, and nothing refuses a commit
+for leaving them out.
 
 If you use an assistant that appends a footer, turn that off rather than
 stripping it by hand each time. The two shapes it usually takes, a
