@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -477,11 +478,34 @@ func restoreArgs() []string {
 	}
 }
 
+// numCPU is the machine's CPU count, a variable rather than a direct call so a
+// test can pretend this machine has any number of them.
+var numCPU = runtime.NumCPU
+
+// restoreJobs is how many concurrent jobs pg_restore uses for an archive
+// restore. pg_restore parallelizes index and constraint creation, which
+// dominates restoring the 63 tables a golden holds, so more than four jobs is
+// contention rather than speed. It never returns less than 1. The jobs flag is
+// for archive restores only: the pipe path runs pg_restore without it, and
+// single transaction mode is incompatible with the jobs flag so neither is used
+// there.
+func restoreJobs() int {
+	n := numCPU()
+	if n < 1 {
+		n = 1
+	}
+	if n > 4 {
+		n = 4
+	}
+	return n
+}
+
 // copyThroughArchive dumps to a file, filters the archive's table of contents,
 // and restores what is left.
 //
 // Slower than the pipe by one write of the dump to local disk, and the only way
-// to leave out an object kind pg_dump has no flag for.
+// to leave out an object kind pg_dump has no flag for. The restore runs several
+// jobs to recover some of that gap.
 func copyThroughArchive(ctx context.Context, source, target secrets.Value, opts CopyOptions) error {
 	want := serverMajor(ctx, source)
 	dumpPath, dumpMajor, err := toolFor("pg_dump", want)
@@ -528,7 +552,11 @@ func copyThroughArchive(ctx context.Context, source, target secrets.Value, opts 
 	}
 
 	restore := exec.CommandContext(ctx, restorePath,
-		append(restoreArgs(), "--use-list="+toc, "--dbname="+target.Reveal(), archive)...)
+		append(restoreArgs(),
+			"--jobs="+strconv.Itoa(restoreJobs()),
+			"--use-list="+toc,
+			"--dbname="+target.Reveal(),
+			archive)...)
 	restore.Env = []string{"PGCONNECT_TIMEOUT=30"}
 	var restoreErr strings.Builder
 	restore.Stderr = &restoreErr
