@@ -140,6 +140,7 @@ func Enumerate(root string, m *schema.Manifest, detectors ...Detector) Inventory
 		}
 		inv.Notes = append(inv.Notes, fmt.Sprintf(noFrameworkNote, root, looked))
 	}
+	inv.Routes, inv.Notes = dropUnprintableRoutes(inv.Routes, inv.Notes)
 	kept, crossSource := dedupeRoutes(sortRoutes(inv.Routes))
 	if len(kept) > maxRoutes {
 		kept = kept[:maxRoutes]
@@ -245,4 +246,26 @@ func urlPattern(segs []string) string {
 		return "/"
 	}
 	return "/" + strings.Join(segs, "/")
+}
+
+// dropUnprintableRoutes removes routes whose pattern holds a control or
+// direction character. A pattern is built from file and directory names in the
+// repository, and a name can carry an escape sequence or a newline. Every
+// output sanitizes what it prints, but a route like that is not one a person
+// can read or a manifest should name, so it is left out here, once, and said in
+// one note, rather than trusted by each later reader.
+func dropUnprintableRoutes(routes []Route, notes []string) ([]Route, []string) {
+	kept := routes[:0:0]
+	dropped := 0
+	for _, r := range routes {
+		if Flatten(r.Pattern) != r.Pattern {
+			dropped++
+			continue
+		}
+		kept = append(kept, r)
+	}
+	if dropped > 0 {
+		notes = append(notes, fmt.Sprintf("%d routes have a control character in their path, so they are not in the inventory", dropped))
+	}
+	return kept, notes
 }

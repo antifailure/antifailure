@@ -119,7 +119,7 @@ ahead of time, with the command the refusal prints:
 docker pull nicolaka/netshoot:v0.13@sha256:a20c2531bf35436ed3766cd6cfe89d352b050ccc4d7005ce6400adf97503da1b
 ```
 
-Once pulled the image takes 816 MB on disk. The download is smaller, and it was not measured.
+The image is pulled on first use, and once pulled it takes 816 MB on disk. The download is smaller, and it was not measured.
 
 Three honest limits apply to it, beyond the ones that apply to every fault:
 

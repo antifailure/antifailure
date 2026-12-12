@@ -313,3 +313,23 @@ func containsNote(notes []string, sub string) bool {
 	}
 	return false
 }
+
+func TestRoutesWithControlCharactersAreLeftOutOfTheInventory(t *testing.T) {
+	det := fakeDetector{name: "fake", found: true, routes: []Route{
+		{Kind: KindPage, Method: "GET", Pattern: "/ok", Source: "a"},
+		{Kind: KindPage, Method: "GET", Pattern: "/bad\x1b[31m\nworkflows:", Source: "b"},
+	}}
+	inv := Enumerate(t.TempDir(), nil, det)
+	if len(inv.Routes) != 1 || inv.Routes[0].Pattern != "/ok" {
+		t.Fatalf("routes = %+v", inv.Routes)
+	}
+	found := false
+	for _, n := range inv.Notes {
+		if strings.Contains(n, "control character") && !strings.ContainsAny(n, "\x1b\n") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("notes = %q", inv.Notes)
+	}
+}
