@@ -19,7 +19,7 @@
     "@tailwindcss/vite": "^4.3.5",
     "astro": "^7.5.1",
     "geist": "^1.10.0",
-    "sharp": "^0.35.5",
+    "sharp": "^0.35.6",
     "tailwindcss": "^4.3.3"
   },
   "overrides": {
