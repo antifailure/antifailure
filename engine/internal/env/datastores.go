@@ -95,6 +95,33 @@ func datastoreDeclarations(m *schema.Manifest) []schema.Datastore {
 	return out
 }
 
+// isGoldenStore is the one test for whether a declared store is provided by
+// the environment as a golden. openDatastores and goldenDatastoreNames both
+// ask it, so the names predicted before the database exists cannot drift from
+// the stores actually opened.
+func isGoldenStore(ds schema.Datastore) bool {
+	return ds.Stance == schema.StanceGolden
+}
+
+// goldenDatastoreNames returns, in declaration order, the names of the stores
+// the environment will provide as goldens. The overlapped build uses them as
+// its providedStores before the database exists, because a store the
+// environment provides is never also built as a service. The real names only
+// exist once datastores has opened every store, so prepare compares the two
+// and discards the speculative build when they differ. Opening can drop a
+// declaration only when it is asked to find an existing server, which the
+// bring up never does, so the two agree in practice and the comparison is
+// the guard for the day they do not.
+func goldenDatastoreNames(m *schema.Manifest) []string {
+	var names []string
+	for _, ds := range datastoreDeclarations(m) {
+		if isGoldenStore(ds) {
+			names = append(names, ds.Name)
+		}
+	}
+	return names
+}
+
 // openDatastores opens a provider per declared store, once per session.
 //
 // Lazily, and only from the two commands that need one. Opening a ClickHouse
@@ -112,7 +139,7 @@ func (o *Orchestrator) openDatastores(ctx context.Context, s *session, mustExist
 	}
 	stores := make([]*datastoreHandle, 0, len(decls))
 	for _, ds := range decls {
-		if ds.Stance != schema.StanceGolden {
+		if !isGoldenStore(ds) {
 			// A provider is what makes a GOLDEN: it refreshes one, masks it,
 			// verifies it, branches it and destroys the branch again. A store
 			// declared empty, derived or topics_only has none of those things

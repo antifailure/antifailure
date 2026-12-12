@@ -228,6 +228,9 @@ type Orchestrator struct {
 	buildParallel int
 	// progressMu keeps a block of progress lines together. See say.
 	progressMu sync.Mutex
+	// predictStores replaces goldenDatastoreNames for the overlapped build, and
+	// is set only by tests. See predictedStores.
+	predictStores func(*schema.Manifest) []string
 }
 
 // MarkEphemeral bounds the lifetime of the environment this orchestrator
@@ -281,6 +284,16 @@ func New(opts Options) (*Orchestrator, error) {
 	progress := opts.Progress
 	if progress == nil {
 		progress = func(string) {}
+	}
+	// The overlapped build prints from its own goroutine while the database
+	// side prints from this one. The lock makes each call write one whole line,
+	// so the two sides never interleave inside a line.
+	var lineMu sync.Mutex
+	unlocked := progress
+	progress = func(line string) {
+		lineMu.Lock()
+		defer lineMu.Unlock()
+		unlocked(line)
 	}
 	return &Orchestrator{opts: opts, envID: EnvID(opts.Manifest.Name, opts.Branch), progress: progress}, nil
 }
@@ -2047,68 +2060,21 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 		return result, err
 	}
 
-	var golden string
-	var branch provider.Branch
-	var dbURL, migrateURL secrets.Value
-	var emptySource bool
-	err = rec.Run("database", func() error {
-		var dberr error
-		golden, branch, dbURL, migrateURL, emptySource, dberr = o.database(ctx, s)
-		return dberr
-	})
+	// The database, the datastores, the platform values and the builds. prepare
+	// runs them in their serial order unless the build can safely start first,
+	// and says in its own comment which case this is.
+	p, err := o.prepare(ctx, s, rec)
+	if p != nil {
+		result.Golden = p.golden
+		result.EmptySource = p.emptySource
+	}
 	if err != nil {
 		return result, err
 	}
-	result.Golden = golden
-	result.EmptySource = emptySource
-
-	// The second store, and every one after it, before the services are built.
-	//
-	// Before rather than after, because a store the environment PROVIDES is
-	// not also built as a service: a manifest that declares a datastore called
-	// events and a service called events is declaring one thing twice, and
-	// starting both would put two ClickHouses on one network under one name,
-	// with Docker answering half the application's queries with the empty one.
-	var storeVars map[string]secrets.Value
-	var providedStores []string
-	err = rec.Run("datastores", func() error {
-		var derr error
-		storeVars, providedStores, derr = o.datastores(ctx, s)
-		return derr
-	})
-	if err != nil {
-		return result, err
-	}
-
-	// What the branch's own platform services are, asked once the branch
-	// exists and before anything is built, because a browser bundle is
-	// compiled with the address in it. A provider that cannot say fails the
-	// environment here: the only other source of these values is the secret
-	// chain, and the secret chain's are production's.
-	var platform *provider.ServiceEnv
-	err = rec.Run("platform-env", func() error {
-		var perr error
-		platform, perr = platformEnvFor(ctx, s.dbProv, branch)
-		return perr
-	})
-	if err != nil {
-		return result, err
-	}
-
-	var specs []provider.ServiceSpec
-	var built, cached int
-	err = rec.RunDetail("build", func() (string, error) {
-		var berr error
-		specs, built, cached, berr = o.buildServices(ctx, s, providedStores, platform)
-		if berr != nil {
-			return "", berr
-		}
-		return fmt.Sprintf("%d built, %d cached", built, cached), nil
-	})
-	if err != nil {
-		return result, err
-	}
-	result.Built, result.Cached = built, cached
+	branch, dbURL, migrateURL := p.branch, p.dbURL, p.migrateURL
+	storeVars, providedStores, platform := p.storeVars, p.providedStores, p.platform
+	specs := p.specs
+	result.Built, result.Cached = p.built, p.cached
 
 	// The runtime names itself rather than being named "local" here.
 	//
@@ -2430,6 +2396,197 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 	result.Proxied = env.ProxyReady
 	result.Duration = o.opts.Clock.Since(started)
 	return result, nil
+}
+
+// prepared is what the database, the datastores, the platform values and the
+// builds hand the rest of af up. prepare fills it in phase order. On a failure
+// it holds what the phases before the failing one produced, so the result can
+// still say which golden the environment was branched from.
+type prepared struct {
+	golden         string
+	branch         provider.Branch
+	dbURL          secrets.Value
+	migrateURL     secrets.Value
+	emptySource    bool
+	storeVars      map[string]secrets.Value
+	providedStores []string
+	platform       *provider.ServiceEnv
+	specs          []provider.ServiceSpec
+	built, cached  int
+}
+
+// prepare runs the phases from the database to the build: database,
+// datastores, platform-env and build.
+//
+// The serial order is the default, and it is the only order for a provider
+// whose branch carries platform variables. A browser bundle is compiled with
+// those variables, and they exist only once the branch does, so the build has
+// to wait for them.
+//
+// For every other provider the build may start first and run beside the
+// database work. Nothing the build reads comes from the database. It reads the
+// manifest and the services' own directories, and the stores the environment
+// will provide, which the manifest predicts. prepareOverlapped checks that
+// prediction against the real stores before it keeps the result.
+//
+// The security guards all sit where they always did, inside the database phase
+// or later: the default branch guards (AF-DB-047 and AF-DB-048) are in
+// database, checkPolicy runs before prepare, and the egress setup runs in the
+// spec phase after prepare returns. None of them moves with the overlap.
+func (o *Orchestrator) prepare(ctx context.Context, s *session, rec *phasetime.Recorder) (*prepared, error) {
+	p := &prepared{}
+	_, needsPlatform := s.dbProv.(provider.ServiceEnvProvider)
+	if needsPlatform {
+		if err := o.prepareDatabases(ctx, s, rec, p); err != nil {
+			return p, err
+		}
+		return p, o.prepareBuild(ctx, s, rec, p)
+	}
+	return o.prepareOverlapped(ctx, s, rec, p)
+}
+
+// prepareDatabases runs the three phases that come before the build, in the
+// order af up has always run them.
+func (o *Orchestrator) prepareDatabases(
+	ctx context.Context, s *session, rec *phasetime.Recorder, p *prepared,
+) error {
+	err := rec.Run("database", func() error {
+		var dberr error
+		p.golden, p.branch, p.dbURL, p.migrateURL, p.emptySource, dberr = o.database(ctx, s)
+		return dberr
+	})
+	if err != nil {
+		return err
+	}
+
+	// The second store, and every one after it, before the services are built.
+	//
+	// Before rather than after, because a store the environment PROVIDES is
+	// not also built as a service: a manifest that declares a datastore called
+	// events and a service called events is declaring one thing twice, and
+	// starting both would put two ClickHouses on one network under one name,
+	// with Docker answering half the application's queries with the empty one.
+	err = rec.Run("datastores", func() error {
+		var derr error
+		p.storeVars, p.providedStores, derr = o.datastores(ctx, s)
+		return derr
+	})
+	if err != nil {
+		return err
+	}
+
+	// What the branch's own platform services are, asked once the branch
+	// exists and before anything is built, because a browser bundle is
+	// compiled with the address in it. A provider that cannot say fails the
+	// environment here: the only other source of these values is the secret
+	// chain, and the secret chain's are production's.
+	return rec.Run("platform-env", func() error {
+		var perr error
+		p.platform, perr = platformEnvFor(ctx, s.dbProv, p.branch)
+		return perr
+	})
+}
+
+// prepareBuild runs the build phase with the values the database side has
+// produced. The serial path runs it after that side; the overlapped path runs
+// it again only when the speculative build has to be thrown away.
+func (o *Orchestrator) prepareBuild(ctx context.Context, s *session, rec *phasetime.Recorder, p *prepared) error {
+	return rec.RunDetail("build", func() (string, error) {
+		var berr error
+		p.specs, p.built, p.cached, berr = o.buildServices(ctx, s, p.providedStores, p.platform)
+		if berr != nil {
+			return "", berr
+		}
+		return fmt.Sprintf("%d built, %d cached", p.built, p.cached), nil
+	})
+}
+
+// prepareOverlapped starts the build in its own goroutine, before the database
+// side, and runs the database side here exactly as the serial path does.
+//
+// The build is given the predicted store names and no platform. Both are
+// checked once the database side has finished. If the real store names differ,
+// or a platform appeared, the speculative build is thrown away and the build
+// runs again serially with the real values. Images are cached by tag, so the
+// second pass costs little.
+//
+// The two sides use two contexts. A failure in the build cancels nothing on the
+// database side: a branch that is half created when its context is cancelled
+// is the resource the journal exists to keep track of, so the database side
+// always runs to its own end. A failure on the database side cancels the build,
+// then waits for it, so no build outlives this call.
+func (o *Orchestrator) prepareOverlapped(
+	ctx context.Context, s *session, rec *phasetime.Recorder, p *prepared,
+) (*prepared, error) {
+	predicted := o.predictedStores()
+
+	buildCtx, cancelBuild := context.WithCancel(ctx)
+	defer cancelBuild()
+	dbCtx, cancelDB := context.WithCancel(ctx)
+	defer cancelDB()
+
+	type speculative struct {
+		specs         []provider.ServiceSpec
+		built, cached int
+		err           error
+	}
+	done := make(chan speculative, 1)
+	go func() {
+		var out speculative
+		out.err = rec.RunDetail("build", func() (string, error) {
+			var berr error
+			out.specs, out.built, out.cached, berr = o.buildServices(buildCtx, s, predicted, nil)
+			if berr != nil {
+				return "", berr
+			}
+			return fmt.Sprintf("%d built, %d cached", out.built, out.cached), nil
+		})
+		done <- out
+	}()
+
+	if err := o.prepareDatabases(dbCtx, s, rec, p); err != nil {
+		// The build is only a speculation now, so it is cancelled and waited
+		// for. Returning first would leave a build running after af up had
+		// given up, and the error returned is the database's, not the build's
+		// cancellation.
+		cancelBuild()
+		<-done
+		return p, err
+	}
+	if !sameNames(predicted, p.providedStores) || p.platform != nil {
+		cancelBuild()
+		<-done
+		return p, o.prepareBuild(ctx, s, rec, p)
+	}
+
+	out := <-done
+	if out.err != nil {
+		return p, out.err
+	}
+	p.specs, p.built, p.cached = out.specs, out.built, out.cached
+	return p, nil
+}
+
+// predictedStores is the list of stores the overlapped build assumes the
+// environment will provide. Tests replace it to make the prediction wrong.
+func (o *Orchestrator) predictedStores() []string {
+	if o.predictStores != nil {
+		return o.predictStores(o.opts.Manifest)
+	}
+	return goldenDatastoreNames(o.opts.Manifest)
+}
+
+// sameNames reports whether two lists hold the same names in the same order.
+func sameNames(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // recordPersonaFailure says, three ways, that the accounts could not be made:
