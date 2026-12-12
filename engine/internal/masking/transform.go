@@ -78,6 +78,13 @@ func Lookup(name string) (Transform, bool) {
 		}
 		return arrayTransform{inner: inner}, true
 	}
+	if strings.HasPrefix(name, patternPrefix) {
+		p, ok := newPatternTransform(strings.TrimPrefix(name, patternPrefix))
+		if !ok {
+			return nil, false
+		}
+		return p, true
+	}
 	t, ok := Registry[name]
 	return t, ok
 }

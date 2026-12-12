@@ -25,10 +25,13 @@ CREATE TABLE fb2 (
 );
 INSERT INTO fb2 (id, message) VALUES (1, 'hello'), (2, NULL);
 
--- Table slots: unmatched NOT NULL with regex check no candidate passes
+-- Table slots: unmatched NOT NULL with regex check no candidate passes. The
+-- second conjunct fixes the first seven characters. A generated value keeps
+-- them with a chance of one in a million, so the probe rejects it even when
+-- the probe has only the one inserted row to test with.
 CREATE TABLE slots (
 	id integer PRIMARY KEY,
-	slot_val text NOT NULL CONSTRAINT slots_slot_val_check CHECK (slot_val ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}$')
+	slot_val text NOT NULL CONSTRAINT slots_slot_val_check CHECK (slot_val ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}$' AND substr(slot_val, 1, 7) = '2026-01')
 );
 INSERT INTO slots (id, slot_val) VALUES (1, '2026-01-02T03:04:05');
 
@@ -104,6 +107,10 @@ func TestUnmatchedCheckLive(t *testing.T) {
 	require.NotEmpty(t, slotsVal.Problem, "slots.slot_val should have Problem")
 	require.Contains(t, slotsVal.Problem, "slots_slot_val_check")
 	require.Contains(t, slotsVal.Problem, "no built in transform passed")
+	// A plain regular expression is tried as a matches: candidate, so the
+	// Tried list names it. The candidate is named from the schema, not data.
+	require.Contains(t, slotsVal.Problem, "Tried: ")
+	require.Contains(t, slotsVal.Problem, "matches:^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}$ (fails:")
 
 	// cat.status: unmatched NOT NULL with enumerated check -> preserve
 	catStatus := byTableCol["public.cat.status"]

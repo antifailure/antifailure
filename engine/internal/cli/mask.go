@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -218,6 +219,7 @@ A column no rule covers is reported rather than left alone. Left alone, for a
 column called customer_notes, means the notes ship.`),
 	}
 	cmd.AddCommand(newMaskInitCommand(env))
+	cmd.AddCommand(newMaskDecideCommand(env))
 	cmd.AddCommand(newMaskPlanCommand(env))
 	cmd.AddCommand(newMaskApplyCommand(env))
 	cmd.AddCommand(newMaskVerifyCommand(env))
@@ -234,6 +236,18 @@ type maskingWritten struct {
 	Columns   int                `json:"columns"`
 	Rules     int                `json:"rules"`
 	Undecided []maskingUndecided `json:"undecided,omitempty"`
+	// Automatic lists the columns the planner chose a transform for itself,
+	// because of their type or CHECK constraint. Each is a replacement that
+	// somebody can override with af mask decide.
+	Automatic []maskingAutomatic `json:"automatic,omitempty"`
+}
+
+// maskingAutomatic is one column the planner decided for the person.
+type maskingAutomatic struct {
+	Table     string `json:"table"`
+	Column    string `json:"column"`
+	Transform string `json:"transform"`
+	Why       string `json:"why"`
 }
 
 // maskingUndecided is one column that needs a decision.
@@ -275,6 +289,7 @@ because the rules somebody edited are the most valuable thing in it.`),
 				fmt.Sprintf("written from %d tables, %d columns", written.Tables, written.Columns))
 			env.Out.Printf("  %s, read from %s\n", short(env.WorkDir, written.Path), written.Source)
 			renderUndecided(env, written)
+			renderAutomatic(env, written)
 			env.Out.Hint("Read it, then see what it does column by column with", "af mask plan")
 			return nil
 		},
@@ -310,18 +325,48 @@ func writeMaskingRules(ctx context.Context, env *Env, branch string, force bool)
 	if err := writeAtomic(path, []byte(body), 0o644); err != nil {
 		return nil, err
 	}
-	undecided := masking.Undecided(res.Assignments)
-	undecidedOut := make([]maskingUndecided, len(undecided))
-	for i, a := range undecided {
-		undecidedOut[i] = maskingUndecided{
-			Table:  a.Table.String(),
-			Column: a.Column.Name,
-			Reason: a.Problem,
+	undecidedOut := undecidedEntries(res.Assignments, res.Refused)
+	return &maskingWritten{
+		Path: path, Source: res.Source, Tables: len(res.Tables), Columns: columns, Rules: len(rules),
+		Undecided: undecidedOut, Automatic: automaticEntries(res.Assignments),
+	}, nil
+}
+
+// automaticEntries lists the planner's own choices for the columns that were
+// not decided by a rule anybody wrote. preserve is kept out by masking.Automatic.
+func automaticEntries(assignments []masking.Assignment) []maskingAutomatic {
+	var out []maskingAutomatic
+	for _, a := range masking.Automatic(assignments) {
+		out = append(out, maskingAutomatic{
+			Table: a.Table.String(), Column: a.Column.Name, Transform: a.Transform, Why: a.Why,
+		})
+	}
+	return out
+}
+
+// undecidedEntries lists every column that needs a decision: the ones the
+// built in rules could not decide, and the drafted rules the plan will refuse.
+// A column appears once, sorted by table then column.
+func undecidedEntries(assignments, refused []masking.Assignment) []maskingUndecided {
+	seen := map[string]bool{}
+	var out []maskingUndecided
+	for _, group := range [][]masking.Assignment{masking.Undecided(assignments), refused} {
+		for _, a := range group {
+			key := a.Table.String() + "." + a.Column.Name
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, maskingUndecided{Table: a.Table.String(), Column: a.Column.Name, Reason: a.Problem})
 		}
 	}
-	return &maskingWritten{
-		Path: path, Source: res.Source, Tables: len(res.Tables), Columns: columns, Rules: len(rules), Undecided: undecidedOut,
-	}, nil
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Table != out[j].Table {
+			return out[i].Table < out[j].Table
+		}
+		return out[i].Column < out[j].Column
+	})
+	return out
 }
 
 // renderUndecided prints the "Needs your decision" section for columns that
@@ -338,7 +383,38 @@ func renderUndecided(env *Env, written *maskingWritten) {
 		env.Out.Printf("    %s\n", env.Out.Wrap(u.Reason, 4))
 	}
 	env.Out.Println("")
-	env.Out.Printf("  %s\n", env.Out.Wrap("af mask plan refuses these until masking.yaml has a rule for each", 0))
+	env.Out.Printf("  %s\n", env.Out.Wrap("af mask plan refuses these until masking.yaml says what to do with each", 0))
+}
+
+// automaticShown is how many chosen columns the summary lists before it says
+// how many more there are. The JSON output always lists all of them.
+const automaticShown = 8
+
+// renderAutomatic prints the "Chosen for you" section: the columns the planner
+// picked a transform for from their type or CHECK constraint, each with the
+// reason and how to choose differently. Called by af mask init and by af init
+// when it writes masking rules.
+func renderAutomatic(env *Env, written *maskingWritten) {
+	if len(written.Automatic) == 0 {
+		return
+	}
+	env.Out.Println("")
+	env.Out.Section("Chosen for you")
+	shown := written.Automatic
+	if len(shown) > automaticShown {
+		shown = shown[:automaticShown]
+	}
+	for _, a := range shown {
+		env.Out.Printf("  %s  %s\n", a.Table+"."+a.Column, a.Transform)
+		env.Out.Printf("    %s\n", env.Out.Wrap(a.Why, 4))
+	}
+	if more := len(written.Automatic) - len(shown); more > 0 {
+		env.Out.Printf("  and %d more, af mask init --json lists them all\n", more)
+	}
+	env.Out.Println("")
+	env.Out.Printf("  %s\n", env.Out.Wrap(
+		"Each one is a replacement, never a copy. To choose differently: "+
+			"af mask decide <schema.table.column> <transform> --why <reason>", 0))
 }
 
 func newMaskPlanCommand(env *Env) *cobra.Command {

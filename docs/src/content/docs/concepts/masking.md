@@ -405,6 +405,14 @@ under "Needs your decision" with no rule, and `af mask plan` refuses it until yo
 write one. A nullable column whose checks do not mention NULL falls back to
 nullify.
 
+When a CHECK on a column is a pattern, such as `accent ~ '^#[0-9a-fA-F]{6}$'`, or
+allows exactly one constant, such as `source = 'azure'`, the plan tries a generated
+value that matches it, written as `matches:<pattern>` in the rules file. The
+database confirms that every generated value passes the check before the rule is
+used. A pattern with too few possible values is not offered on a unique column,
+because two rows could come out the same. A CHECK that ties the column to another
+column still needs a rule from you.
+
 On a Supabase project, Supabase's own migration ledgers are left alone, named one
 by one: `auth.schema_migrations`, `storage.migrations`, `realtime.schema_migrations`,
 `supabase_migrations.schema_migrations`, `supabase_migrations.seed_files` and

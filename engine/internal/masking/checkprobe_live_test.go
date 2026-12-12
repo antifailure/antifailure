@@ -34,7 +34,7 @@ INSERT INTO tagged (id, email) VALUES (1, 'user@domain.tld');
 
 CREATE TABLE strict_names (
 	id   integer PRIMARY KEY,
-	name text NOT NULL CONSTRAINT strict_names_digits CHECK (name ~ '^[0-9]{40}$')
+	name text NOT NULL CONSTRAINT strict_names_digits CHECK (name ~ '^[0-9]{40}$' AND substr(name, 1, 6) = substr(name, 35, 6))
 );
 INSERT INTO strict_names (id, name) VALUES (1, '0000000000000000000000000000000000000000');
 

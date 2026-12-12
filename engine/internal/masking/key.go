@@ -200,12 +200,16 @@ func (s *prfStream) intn(n int) int {
 	// The bound is computed in 64 bits because 2^32 does not fit in a uint32,
 	// then narrowed. Draws at or above it are discarded, which is what removes
 	// the bias.
+	//
+	// Both the bound and the draw are 64 bit. For a power of two n the bound
+	// is exactly 2^32, which wraps to zero in a uint32 and made this loop
+	// forever, so a draw among 16 or 256 choices never returned.
 	const span = uint64(1) << 32
-	limit := uint32(span - (span % uint64(n)))
+	limit := span - (span % uint64(n))
 	for {
-		v := uint32(s.next())<<24 | uint32(s.next())<<16 | uint32(s.next())<<8 | uint32(s.next())
+		v := uint64(s.next())<<24 | uint64(s.next())<<16 | uint64(s.next())<<8 | uint64(s.next())
 		if v < limit {
-			return int(v % uint32(n))
+			return int(v % uint64(n))
 		}
 	}
 }

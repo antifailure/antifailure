@@ -335,11 +335,12 @@ func newProbeKey() *Key {
 // transforms to try for the given assignment and column info.
 // Order: first the assignment's own transform when it is neither "" nor
 // preserve; then, for a text like column (looksSensitive and not JSON)
-// free_text and hash_hex; for JSON empty_json; then nullify when the column
+// free_text and hash_hex, then the matches: transforms the checks imply
+// (see patternCandidates); for JSON empty_json; then nullify when the column
 // is nullable. Drops any candidate that is not PreservesUniqueness when the
 // column is unique; drops nullify when the column is not nullable; skips
 // candidates that do not exist in the registry.
-func checkCandidates(a Assignment, cc ColumnInfo) []string {
+func checkCandidates(a Assignment, cc ColumnInfo, checks []Check) []string {
 	var candidates []string
 	seen := map[string]bool{}
 
@@ -374,6 +375,11 @@ func checkCandidates(a Assignment, cc ColumnInfo) []string {
 	if looksSensitive(cc) && !isJSON(cc) && !isTextArray(a.Column) {
 		add("free_text")
 		add("hash_hex")
+		// A CHECK that is a pattern or one constant is met by generated text
+		// that matches it. The probe below still decides each one.
+		for _, name := range patternCandidates(checks, a.Column.Name) {
+			add(name)
+		}
 	}
 
 	// 3. For JSON columns.
@@ -418,7 +424,7 @@ func checkCandidates(a Assignment, cc ColumnInfo) []string {
 // probeKey is the random key for this probing run; it is passed explicitly
 // so that no global or fixed key is used.
 func proveChecks(ctx context.Context, p CheckProber, a Assignment, cc ColumnInfo, checks []Check, probeKey *Key) (string, []string, error) {
-	candidates := checkCandidates(a, cc)
+	candidates := checkCandidates(a, cc, checks)
 	var tried []string
 
 	// Get real inputs from the column's actual data. If the table is empty

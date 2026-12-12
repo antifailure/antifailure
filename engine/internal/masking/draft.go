@@ -118,6 +118,35 @@ func Undecided(assignments []Assignment) []Assignment {
 	return out
 }
 
+// Automatic returns the columns the planner chose a transform for because of
+// their type or CHECK constraint, sorted by table then column. These are not
+// decisions anybody wrote, so af mask init lists them with how to override
+// each one.
+//
+// preserve and nullify are left out even when the flag is set. Neither is a
+// rewrite that the type or the check forced, and a list that offered them as
+// automatic choices would tell somebody a column was changed when it was kept
+// or emptied.
+func Automatic(assignments []Assignment) []Assignment {
+	var out []Assignment
+	for _, a := range assignments {
+		if !a.Automatic || a.Problem != "" || a.Transform == "" {
+			continue
+		}
+		if a.Transform == PreserveTransform || a.Transform == "nullify" {
+			continue
+		}
+		out = append(out, a)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Table.String() != out[j].Table.String() {
+			return out[i].Table.String() < out[j].Table.String()
+		}
+		return out[i].Column.Name < out[j].Column.Name
+	})
+	return out
+}
+
 // linkFor keeps the link only when it is not the transform's own name, which
 // is what Assign fills in anyway. Writing the implicit link out would make
 // every rule two lines longer and say nothing.
@@ -214,7 +243,7 @@ func RulesFile(rules []Rule, source string, tables, columns int) string {
 	for _, r := range rules {
 		fmt.Fprintf(&b, "  - table: %s\n", yamlString(r.Table))
 		fmt.Fprintf(&b, "    column: %s\n", yamlString(r.Column))
-		fmt.Fprintf(&b, "    transform: %s\n", r.Transform)
+		fmt.Fprintf(&b, "    transform: %s\n", transformScalar(r.Transform))
 		if r.Link != "" {
 			fmt.Fprintf(&b, "    link: %s\n", yamlString(r.Link))
 		}
@@ -225,6 +254,41 @@ func RulesFile(rules []Rule, source string, tables, columns int) string {
 	}
 	return b.String()
 }
+
+// transformScalar writes a transform name as a YAML scalar. A plain name such
+// as hash_hex or each:free_text reads back the same unquoted, which keeps the
+// files people already have unchanged. A matches: name carries a regular
+// expression, which can hold #, {, [, $, backslashes and quotes, so it is
+// always quoted.
+func transformScalar(name string) string {
+	if needsTransformQuotes(name) {
+		return yamlString(name)
+	}
+	return name
+}
+
+// needsTransformQuotes reports whether a transform name is anything other
+// than letters, digits, underscore and hyphen, with at most colons that come
+// straight after a word, as in each:free_text. Every matches: name is quoted.
+func needsTransformQuotes(name string) bool {
+	if strings.HasPrefix(name, patternPrefix) {
+		return true
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		switch {
+		case c == '_' || c == '-' || isASCIILetter(c) || isASCIIDigit(c):
+		case c == ':' && i > 0 && (isASCIILetter(name[i-1]) || isASCIIDigit(name[i-1]) || name[i-1] == '_'):
+		default:
+			return true
+		}
+	}
+	return false
+}
+
+func isASCIILetter(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
+
+func isASCIIDigit(c byte) bool { return c >= '0' && c <= '9' }
 
 // yamlString quotes a scalar so a column called `on` or a reason with a colon
 // in it still reads back as the same string.

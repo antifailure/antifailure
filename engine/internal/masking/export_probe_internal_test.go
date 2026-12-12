@@ -11,7 +11,7 @@ func ProbeInputs() []*string {
 
 // CheckCandidates exposes checkCandidates for tests in masking_test.
 func CheckCandidates(a Assignment, cc ColumnInfo) []string {
-	return checkCandidates(a, cc)
+	return checkCandidates(a, cc, nil)
 }
 
 // CallArities exposes callArities for tests in masking_test.

@@ -1110,6 +1110,10 @@ type DraftResult struct {
 	Assignments []masking.Assignment
 	// Source names the database the schema was read from.
 	Source string
+	// Refused are drafted rules the plan will refuse, found by reading the draft
+	// back the way the plan does. The draft keeps those rules, so `af mask plan`
+	// still refuses them; init lists them so the person decides before that.
+	Refused []masking.Assignment
 }
 
 // MaskDraft reads a schema and classifies it with the built in rules alone.
@@ -1135,7 +1139,14 @@ func (o *Orchestrator) MaskDraft(ctx context.Context) (*DraftResult, error) {
 	if err != nil {
 		return nil, aferrors.Wrap(err, aferrors.AFMSK010, "detail", err.Error())
 	}
-	return &DraftResult{Tables: tables, Assignments: rules.Probing(masking.NewPostgresProber(conn)).Assign(tables), Source: source}, nil
+	assignments := rules.Probing(masking.NewPostgresProber(conn)).Assign(tables)
+	refused, err := masking.DraftRefusals(tables, assignments, func(rs *masking.RuleSet) (*masking.RuleSet, error) {
+		return o.withProviderFacts(rs), nil
+	}, masking.NewPostgresProber(conn))
+	if err != nil {
+		return nil, aferrors.Wrap(err, aferrors.AFMSK010, "detail", err.Error())
+	}
+	return &DraftResult{Tables: tables, Assignments: assignments, Source: source, Refused: refused}, nil
 }
 
 // MaskingRulesPath is where the manifest says the rules live, resolved

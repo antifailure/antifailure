@@ -334,6 +334,11 @@ type Assignment struct {
 	// column's CHECK constraints in the database and every generated value
 	// passed.
 	ChecksProven bool
+	// Automatic means the planner chose this transform for the column itself,
+	// because of its type or its CHECK constraint, and nobody wrote a rule for
+	// it. af mask init lists these so a person can see what was decided for
+	// them and override it. Never set for a user rule, preserve or nullify.
+	Automatic bool
 	// Suggest names a transform that the built-in rules would use for this
 	// column's elements if it were not an array. When set on an array column,
 	// the draft will emit an each: rule.
@@ -675,6 +680,14 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 				a = adaptToShape(a, cc, fromBuiltin)
 			}
 
+			// A default that picks a text transform for a column whose type
+			// cannot hold text gets the transform that writes a valid value of
+			// that type instead of a refusal. Before CHECK adaptation so the
+			// CHECK is probed against the new transform.
+			if a.FromDefault || a.Unmatched {
+				a = adaptToType(a)
+			}
+
 			// Adapt the default decision when CHECK constraints are present.
 			// Only applies when the decision came from a default rule, not a
 			// user rule.
@@ -949,6 +962,7 @@ func adaptToChecks(a Assignment, fromBuiltin bool, prober CheckProber, cc Column
 			a.Transform = winner
 			a.Link = ""
 			a.ChecksProven = true
+			a.Automatic = true
 			// Build constraint names list.
 			var names []string
 			for _, c := range checks {
@@ -1258,6 +1272,7 @@ func decideUnmatchedConstrained(a Assignment, cc ColumnInfo, checks []Check, pro
 	a.Unmatched = false
 	a.FromDefault = true
 	a.ChecksProven = true
+	a.Automatic = true
 	a.Why = "No rule names this column, so it is replaced by " + winner + ". The CHECK constraint " +
 		strings.Join(names, ", ") + " was tested against generated values from the transform and every one passed."
 	return a
@@ -1322,6 +1337,61 @@ func typeMismatch(a Assignment) string {
 	}
 	return fmt.Sprintf("%s writes text and this column is %s, which cannot hold it, so the run would fail partway through; use %s",
 		a.Transform, typ, use)
+}
+
+// typeDefaultTransform names the transform a default uses on a column of this
+// type when the text transform it picked cannot hold the column's values. Only
+// uuid and the integer types have one: their replacements write a different
+// valid value of the same type. Numeric, date and timestamp columns are left
+// out on purpose, because their fitting transforms keep the real value roughly,
+// which is a decision for a person.
+func typeDefaultTransform(typ string) (string, bool) {
+	switch typ {
+	case "uuid":
+		return "uuid_remap", true
+	case "smallint", "integer", "bigint", "smallserial", "serial", "bigserial":
+		return "int_fpe", true
+	}
+	return "", false
+}
+
+// adaptToType replaces a built in or unmatched default's text transform with
+// the transform that fits a uuid or integer column, instead of refusing the
+// column. A user rule is never rewritten: its refusal is the point of
+// typeMismatch. Nothing is ever changed to preserve or nullify here, because a
+// column a built in rule recognised must still be written.
+//
+// A unique column is only changed when the replacement keeps values distinct,
+// so int_fpe, which does not, leaves a unique integer column refused.
+func adaptToType(a Assignment) Assignment {
+	if !a.FromDefault && !a.Unmatched {
+		return a
+	}
+	if a.Problem != "" || a.Transform == "" || a.Transform == PreserveTransform || a.Transform == "nullify" {
+		return a
+	}
+	if typeMismatch(a) == "" {
+		return a
+	}
+	fit, ok := typeDefaultTransform(strings.ToLower(a.Column.Type))
+	if !ok {
+		return a
+	}
+	if a.Column.Unique || a.Column.UniquePartial {
+		if t, found := Lookup(fit); !found || !t.PreservesUniqueness() {
+			return a
+		}
+	}
+	old := a.Transform
+	a.Transform = fit
+	a.Link = ""
+	a.Unmatched = false
+	a.FromDefault = true
+	a.Automatic = true
+	sentence := fmt.Sprintf("This column is a %s, which cannot hold the text %s writes, so %s is used: it writes a different valid %s, and the same one every time for the same value.",
+		strings.ToLower(a.Column.Type), old, fit, strings.ToLower(a.Column.Type))
+	a.Why = strings.TrimSpace(a.Why + " " + sentence)
+	return a
 }
 
 // uniqueBlocks reports whether a unique index forbids the transform on a column:
