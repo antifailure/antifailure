@@ -26,14 +26,8 @@ func (r *Runner) runOnHost(ctx context.Context, s Spec) outcome {
 	// secret, or a name the engine treats as a credential, is not run at all: the
 	// manifest is untrusted on a pull request, so the allowlist alone is not the
 	// only line.
-	if r.EnvBlocked != "" && len(s.Env) > 0 {
-		return outcome{blocked: r.EnvBlocked}
-	}
-	for _, name := range s.Env {
-		if isRefusedName(name, r.Refused) || DeclaredEnvRefused(name) {
-			return outcome{blocked: fmt.Sprintf(
-				"the check names %s in env, which is one of the engine's own credentials, so it was not run", name)}
-		}
+	if why := r.envRefusal(s); why != "" {
+		return outcome{blocked: why}
 	}
 
 	dir, err := resolveCwd(r.Root, s.Cwd)

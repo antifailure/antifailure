@@ -123,7 +123,7 @@ func TestCache_AnEntryFromAnotherRepositoryIsIgnored(t *testing.T) {
 	rA, _ := cacheRunnerIn(t, rootA)
 	rB, _ := cacheRunnerIn(t, rootB)
 	require.NotEqual(t, rA.RepoID, rB.RepoID)
-	require.Equal(t, rA.CacheKey, rB.CacheKey, "one user, one key, so only the repository id tells the entries apart")
+	require.NotEqual(t, rA.CacheKey, rB.CacheKey, "each repository has its own derived key, so an entry signed for one is not valid for the other")
 
 	one(t, rA, spec)
 	genuine := readRawEntry(t, rA.CacheDir, spec.Name)

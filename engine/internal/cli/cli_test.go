@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,7 +33,52 @@ import (
 // main went red on 55ef3fcd6 with every test passing. Ignoring that one
 // function by name keeps every other leak a failure.
 func TestMain(m *testing.M) {
-	goleak.VerifyTestMain(m, goleak.IgnoreAnyFunction("github.com/Microsoft/go-winio.ioCompletionProcessor"))
+	// A helper child re-runs this binary and must see exactly what its parent passed,
+	// so the override is skipped for it, as the check package does.
+	if os.Getenv("AF_CHECK_HELPER") != "" {
+		goleak.VerifyTestMain(m, goleak.IgnoreAnyFunction("github.com/Microsoft/go-winio.ioCompletionProcessor"))
+		return
+	}
+	dir, err := os.MkdirTemp("", "af-cli-tests-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "cli tests: cannot create a temporary home:", err)
+		os.Exit(1)
+	}
+	// The user's home, cache and configuration directories point at a temporary tree
+	// for the whole package run, so no test reaches the real per-user locations. The
+	// tree is removed when the tests finish, before goleak checks for leaked
+	// goroutines. goleak exits the process itself, so the removal runs in Run.
+	for k, v := range map[string]string{
+		"HOME":            filepath.Join(dir, "home"),
+		"XDG_CACHE_HOME":  filepath.Join(dir, "cache"),
+		"XDG_CONFIG_HOME": filepath.Join(dir, "config"),
+	} {
+		if err := os.MkdirAll(v, 0o700); err != nil {
+			fmt.Fprintln(os.Stderr, "cli tests: cannot create", v, ":", err)
+			os.RemoveAll(dir)
+			os.Exit(1)
+		}
+		if err := os.Setenv(k, v); err != nil {
+			fmt.Fprintln(os.Stderr, "cli tests: cannot set", k, ":", err)
+			os.RemoveAll(dir)
+			os.Exit(1)
+		}
+	}
+	goleak.VerifyTestMain(isolatedM{m: m, dir: dir},
+		goleak.IgnoreAnyFunction("github.com/Microsoft/go-winio.ioCompletionProcessor"))
+}
+
+// isolatedM runs the tests and then removes the temporary home they used.
+type isolatedM struct {
+	m   *testing.M
+	dir string
+}
+
+// Run runs the tests, removes the temporary home, and returns the tests' exit code.
+func (i isolatedM) Run() int {
+	code := i.m.Run()
+	os.RemoveAll(i.dir)
+	return code
 }
 
 var epoch = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)

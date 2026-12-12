@@ -106,9 +106,9 @@ The {provider} endpoint could not be reached: {detail}
 
 ### AF-AGT-007
 
-No workflow reached a verdict about the application: {detail}
+Something that should have been verified was not: {detail}
 
-**What to do.** Read the workflow rows above for what stopped each one. A run that verified nothing is not a passing run, and 'policy.workflows_unverified: warn' records the choice if the project has no workflows yet.
+**What to do.** Read the rows above for what stopped each one: a workflow that reached no verdict, or an invariant or check that was blocked or never evaluated. A run that verified nothing is not a passing run. 'policy.workflows_unverified: warn' records the choice if the project has no workflows yet, and 'policy.unevaluated: warn' does the same for invariants and checks that were not evaluated.
 
 | | |
 | --- | --- |

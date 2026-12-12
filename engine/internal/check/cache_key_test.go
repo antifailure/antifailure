@@ -48,7 +48,7 @@ func keyOf(t *testing.T, root string, s Spec, digest string) string {
 	t.Helper()
 	files, err := inputFiles(root, s.Inputs)
 	require.NoError(t, err)
-	return cacheKey(s, files, digest)
+	return cacheKey(s, files, digest, envFingerprints(s.Env, os.LookupEnv, testMACKey()))
 }
 
 // Each case changes exactly one thing from the baseline and asserts the key

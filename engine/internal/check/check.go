@@ -99,6 +99,10 @@ type Result struct {
 	// ImageDigest is the image the service's container was built from, for a
 	// service check, so a result says which build of the toolchain ran it.
 	ImageDigest string
+	// InputsKey is the cache key the check was computed under, in hex, when the
+	// cache is on and the key was computed, whether the result was answered from
+	// the cache or run. Empty otherwise. It holds no value of the environment.
+	InputsKey string
 }
 
 // ExecResult is what a service runs a command in its container and reports.
@@ -162,20 +166,24 @@ type Runner struct {
 	// recorded, so the run after this one can be answered from it. A check with
 	// no inputs is never cached, so NoCache changes nothing for it.
 	NoCache bool
-	// ReadCache turns cache READS on. Reads are on by default now: every entry is
-	// authenticated with a key the user keeps outside the repository, and the
-	// entries are kept outside the repository too, so nothing committed to the
-	// checkout can stand in for a result. The environment turns reads off with
-	// AF_CHECK_CACHE=0, never from the manifest. Writes are unaffected.
+	// ReadCache turns cache READS on. Reads are on by default on a developer's own
+	// machine, and off in CI and when the run judges a pull request. The caller
+	// decides (see cacheReadsEnabled in the env package). Every entry is
+	// authenticated with a key derived for this repository, and the entries are
+	// kept outside the repository too, so nothing committed to the checkout can
+	// stand in for a result. Writes are unaffected.
 	ReadCache bool
 	// CacheDir is the directory the result cache keeps its entries in, outside the
-	// repository (see CacheLocation). CacheKey is the user's key that authenticates
-	// every entry, and RepoID names the repository the entries belong to. The cache
-	// is on only when all three are set. Otherwise every check runs, as it did
-	// before the cache existed.
+	// repository (see CacheLocation). CacheKey is the per-repository key that
+	// authenticates every entry, derived from the user's key, and RepoID names the
+	// repository the entries belong to. The cache is on only when all three are
+	// set. Otherwise every check runs, as it did before the cache existed.
 	CacheDir string
 	CacheKey []byte
 	RepoID   string
+	// LookupEnv reads the environment a check's env list is keyed on. Nil reads the
+	// engine's environment. Tests set it to control the values.
+	LookupEnv func(string) (string, bool)
 
 	// headOnce and headSHA hold the commit Root is checked out at, read once for
 	// the whole Runner so a run of many checks does not start git once per check.

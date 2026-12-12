@@ -393,8 +393,8 @@ func gitRun(t *testing.T, dir string, args ...string) string {
 	return string(out)
 }
 
-// With reads off, which is the default, an unchanged key still executes: an
-// entry in a checkout is not trusted as a verdict until the real cache lands.
+// With reads off (the Runner's zero value, and what CI and pull request runs
+// get), an unchanged key still executes: no entry is trusted as a verdict.
 func TestCache_ReadsAreOffUnlessAskedFor(t *testing.T) {
 	root, counter, spec := cacheRepo(t)
 	r, _ := cacheRunner(t, root)

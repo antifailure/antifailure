@@ -69,7 +69,12 @@ func errNoInputMatch(pattern string) error {
 // digest is the service image digest for a service check and empty for a host
 // check. The caller asks the service for it before the command runs, because it
 // has to be part of the key before the run.
-func cacheKey(s Spec, files []inputFile, digest string) string {
+//
+// env is the check's declared environment, one fingerprint per name (see
+// envFingerprints). It comes after the files, so the fields above keep their
+// order. A value the engine's environment holds changes the key through its
+// fingerprint, and a name the check does not declare does not appear at all.
+func cacheKey(s Spec, files []inputFile, digest string, env []envFingerprint) string {
 	h := sha256.New()
 	writeField(h, cacheFormat)
 	writeField(h, s.Name)
@@ -87,7 +92,52 @@ func cacheKey(s Spec, files []inputFile, digest string) string {
 		writeField(h, f.rel)
 		writeField(h, f.digest)
 	}
+	writeCount(h, len(env))
+	for _, e := range env {
+		writeField(h, e.name)
+		if !e.set {
+			writeField(h, "unset")
+			continue
+		}
+		writeField(h, "set")
+		writeField(h, e.mac)
+	}
 	return hex.EncodeToString(h.Sum(nil))
+}
+
+// envFingerprint is what the key holds about one environment variable a check
+// declares: its name, whether the engine's environment sets it, and when it does,
+// the HMAC-SHA256 of its value under the cache key, hex encoded. The value itself
+// never enters the key, an entry or a result, so a key on disk or in a report
+// cannot be used to read the variable back.
+type envFingerprint struct {
+	name string
+	set  bool
+	mac  string
+}
+
+// envFingerprints is the fingerprint of every name in names, sorted and with
+// duplicates removed, so the order a manifest lists them in does not matter. The
+// values are read through lookup and authenticated with macKey, the per-repository
+// key. A name that is not set has no MAC.
+func envFingerprints(names []string, lookup func(string) (string, bool), macKey []byte) []envFingerprint {
+	sorted := append([]string(nil), names...)
+	sort.Strings(sorted)
+	var out []envFingerprint
+	for i, name := range sorted {
+		if i > 0 && sorted[i-1] == name {
+			continue
+		}
+		fp := envFingerprint{name: name}
+		if v, ok := lookup(name); ok {
+			fp.set = true
+			m := hmac.New(sha256.New, macKey)
+			writeField(m, v)
+			fp.mac = hex.EncodeToString(m.Sum(nil))
+		}
+		out = append(out, fp)
+	}
+	return out
 }
 
 // writeField writes one string as its length, eight bytes big endian, and then
@@ -224,6 +274,11 @@ func matchPattern(root string, segs []string) ([]inputFile, error) {
 		}
 		slash := filepath.ToSlash(rel)
 		depth := strings.Count(slash, "/") + 1
+		if d.Type()&fs.ModeSymlink != 0 {
+			if err := dirLinkError(p, slash, depth, segs, recursive); err != nil {
+				return err
+			}
+		}
 		if d.IsDir() {
 			if !recursive && depth >= len(segs) {
 				return filepath.SkipDir
@@ -244,6 +299,29 @@ func matchPattern(root string, segs []string) ([]inputFile, error) {
 		return nil, err
 	}
 	return out, nil
+}
+
+// dirLinkError refuses a symbolic link that resolves to a directory when files
+// behind it could match the pattern. The walk does not follow links, so such a
+// directory would be skipped and its files would be missing from the key. A
+// recursive pattern can match anything beneath the link. A non-recursive pattern
+// can match beneath it only when the link is shallower than the pattern. A link
+// at the pattern's full depth is matched on its own name, and that case keeps
+// the error describe gives it. A link that does not resolve, or resolves to
+// something other than a directory, is not this error.
+func dirLinkError(p, rel string, depth int, segs []string, recursive bool) error {
+	resolved, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		return nil
+	}
+	info, err := os.Stat(resolved)
+	if err != nil || !info.IsDir() {
+		return nil
+	}
+	if !recursive && depth >= len(segs) {
+		return nil
+	}
+	return fmt.Errorf("inputs: %s is a link to a directory, so the files behind it cannot be keyed; name the files, or point the pattern at the real directory", rel)
 }
 
 // hasMeta reports whether a path segment contains a glob metacharacter.
@@ -490,6 +568,16 @@ func gitHead(root string) string {
 // that fails removes its entry, as it always did.
 func (r *Runner) runSpec(ctx context.Context, s Spec) Result {
 	start := r.now()
+
+	// The environment refusals come before the cache is read and before any key
+	// is computed. A refused host check is blocked here and nothing in the cache
+	// is touched: no read, no forget and no store. runOnHost checks the same
+	// refusals again, so a check that reaches it another way is still refused.
+	if s.Service == "" {
+		if why := r.envRefusal(s); why != "" {
+			return r.finish(s, outcome{blocked: why}, start)
+		}
+	}
 	if len(s.Inputs) == 0 || !r.cacheOn() {
 		return r.finish(s, r.runOne(ctx, s), start)
 	}
@@ -511,7 +599,7 @@ func (r *Runner) runSpec(ctx context.Context, s Spec) Result {
 	if !ok {
 		return r.finish(s, r.runOne(ctx, s), start)
 	}
-	key := cacheKey(s, files, digest)
+	key := cacheKey(s, files, digest, r.envPrints(s))
 
 	// --no-cache skips the read only. A fresh pass is still written, so the run
 	// after it can be answered from this one. An entry that fails its integrity
@@ -521,7 +609,9 @@ func (r *Runner) runSpec(ctx context.Context, s Spec) Result {
 		e, status := readEntry(r.CacheDir, s.Name, r.RepoID, r.CacheKey)
 		switch {
 		case status == entryHit && e.Key == key:
-			return r.hit(s, e, digest)
+			res := r.hit(s, e, digest)
+			res.InputsKey = key
+			return res
 		case status == entryTampered:
 			note = cacheTamperedNote
 		}
@@ -529,6 +619,7 @@ func (r *Runner) runSpec(ctx context.Context, s Spec) Result {
 
 	res := r.finish(s, r.runOne(ctx, s), start)
 	res.CacheNote = note
+	res.InputsKey = key
 	switch res.Verdict {
 	case VerdictPass:
 		// A command that changed an input while it ran must not get its pass
@@ -567,7 +658,39 @@ func (r *Runner) keyNow(ctx context.Context, s Spec) (string, error) {
 	if !ok {
 		return "", errDigestUnreadable
 	}
-	return cacheKey(s, files, digest), nil
+	return cacheKey(s, files, digest, r.envPrints(s)), nil
+}
+
+// envPrints is the environment part of a check's key, read from the runner's
+// environment and authenticated with the per-repository key.
+func (r *Runner) envPrints(s Spec) []envFingerprint {
+	return envFingerprints(s.Env, r.lookupEnv, r.CacheKey)
+}
+
+// lookupEnv reads one variable from the runner's environment. LookupEnv is the
+// test seam; without it the engine's own environment is read.
+func (r *Runner) lookupEnv(name string) (string, bool) {
+	if r.LookupEnv != nil {
+		return r.LookupEnv(name)
+	}
+	return os.LookupEnv(name)
+}
+
+// envRefusal is the reason a host check may not run because of its declared
+// environment, or empty when it may. It is the one place these refusals are
+// decided, so runSpec, before the cache, and runOnHost, before the command,
+// cannot disagree. A check with no env is never refused here.
+func (r *Runner) envRefusal(s Spec) string {
+	if r.EnvBlocked != "" && len(s.Env) > 0 {
+		return r.EnvBlocked
+	}
+	for _, name := range s.Env {
+		if isRefusedName(name, r.Refused) || DeclaredEnvRefused(name) {
+			return fmt.Sprintf(
+				"the check names %s in env, which is one of the engine's own credentials, so it was not run", name)
+		}
+	}
+	return ""
 }
 
 // cacheOn reports whether the result cache can be used at all. It needs a

@@ -30,6 +30,7 @@ type CheckResult struct {
 	CachedSHA   string `json:"cachedSha,omitempty"`
 	ImageDigest string `json:"imageDigest,omitempty"`
 	CacheNote   string `json:"cacheNote,omitempty"`
+	InputsKey   string `json:"inputsKey,omitempty"`
 }
 
 // CheckResultsOf converts the runner's results into the JSON shape. It is
@@ -42,7 +43,7 @@ func CheckResultsOf(results []check.Result) []CheckResult {
 			Name: r.Name, Verdict: r.Verdict, Detail: r.Detail, Command: r.Command,
 			Service: r.Service, DurationMs: r.Duration.Milliseconds(), ExitCode: r.ExitCode,
 			Output: r.Output, Cached: r.Cached, CachedSHA: r.CachedSHA, ImageDigest: r.ImageDigest,
-			CacheNote: r.CacheNote,
+			CacheNote: r.CacheNote, InputsKey: r.InputsKey,
 		}
 		if !r.CachedAt.IsZero() {
 			c.CachedAt = r.CachedAt.UTC().Format(time.RFC3339)
@@ -144,10 +145,10 @@ func selectChecks(checks []schema.Check, only []string) []check.Spec {
 // same rules as every log and artifact the run writes.
 //
 // The cache lives outside the repository, see check.CacheLocation. Reads are on
-// by default because every entry is authenticated with a key the user keeps
-// outside the repository; AF_CHECK_CACHE=0 turns them off, and the manifest
-// cannot. When CacheLocation refuses, the runner has no cache and every check
-// runs.
+// on a developer's machine and off in CI and on pull requests, see
+// cacheReadsEnabled. Every entry is authenticated with a key the user keeps
+// outside the repository, and the manifest cannot change whether reads are on.
+// When CacheLocation refuses, the runner has no cache and every check runs.
 func (o *Orchestrator) checkRunner() *check.Runner {
 	r := &check.Runner{
 		Root:      o.opts.Root,
@@ -164,11 +165,53 @@ func (o *Orchestrator) checkRunner() *check.Runner {
 	return r
 }
 
+// ciMarkers are the variables that say a run is a continuous integration job. Any
+// non-empty value counts, except CI set to false or 0.
+var ciMarkers = []string{
+	"CI", "GITHUB_ACTIONS", "GITLAB_CI", "BUILDKITE", "CIRCLECI", "TF_BUILD",
+	"JENKINS_URL", "TEAMCITY_VERSION", "BITBUCKET_BUILD_NUMBER", "APPVEYOR", "DRONE",
+	"CODEBUILD_BUILD_ID",
+}
+
 // cacheReadsEnabled reports whether the check cache answers checks from its
-// records. Reads are on unless the environment sets AF_CHECK_CACHE=0. Unset and
-// any other value leave them on.
+// records. The order is fixed. AF_CHECK_CACHE=0 is always off and AF_CHECK_CACHE=1
+// is always on. Otherwise reads are off in CI and when the run judges a pull
+// request, and on everywhere else, which is a developer's own machine. Writes are
+// not affected by any of this.
 func cacheReadsEnabled(getenv func(string) string) bool {
-	return getenv("AF_CHECK_CACHE") != "0"
+	switch getenv("AF_CHECK_CACHE") {
+	case "0":
+		return false
+	case "1":
+		return true
+	}
+	if inCI(getenv) {
+		return false
+	}
+	if getenv("GITHUB_BASE_REF") != "" {
+		return false
+	}
+	switch getenv("GITHUB_EVENT_NAME") {
+	case "pull_request", "pull_request_target":
+		return false
+	}
+	return true
+}
+
+// inCI reports whether any CI marker is set. CI=false and CI=0 are not markers,
+// so a shell that exports them for its own reasons does not turn reads off.
+func inCI(getenv func(string) string) bool {
+	for _, name := range ciMarkers {
+		v := getenv(name)
+		if v == "" {
+			continue
+		}
+		if name == "CI" && (v == "false" || v == "0") {
+			continue
+		}
+		return true
+	}
+	return false
 }
 
 // serviceExecer runs a service check in the service's container. It is the

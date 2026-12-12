@@ -17,8 +17,15 @@ import (
 // Reads are on unless AF_CHECK_CACHE is set to 0. Unset, empty and any value
 // other than 0 all leave the cache answering checks.
 func TestCacheReadsEnabled_OnUnlessTurnedOff(t *testing.T) {
+	// Only AF_CHECK_CACHE carries the value. Every other name is unset, so a value
+	// such as "yes" is not also read as a CI marker.
 	env := func(v string) func(string) string {
-		return func(string) string { return v }
+		return func(name string) string {
+			if name == "AF_CHECK_CACHE" {
+				return v
+			}
+			return ""
+		}
 	}
 	require.True(t, cacheReadsEnabled(env("")), "unset reads are on")
 	require.True(t, cacheReadsEnabled(env("1")))
@@ -42,7 +49,7 @@ func TestCacheDefault_RerunIsAnsweredFromTheRecord(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, "cache"))
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "config"))
-	t.Setenv("AF_CHECK_CACHE", "")
+	clearCIEnv(t)
 
 	root := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(root, "input.txt"), []byte("v1\n"), 0o644))

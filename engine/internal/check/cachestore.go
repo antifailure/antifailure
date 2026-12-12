@@ -1,6 +1,7 @@
 package check
 
 import (
+	"crypto/hkdf"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -81,15 +82,32 @@ func CacheLocation(root string) (dir, repoID string, key []byte, err error) {
 		return "", "", nil, fmt.Errorf("check cache: the cache directory %s %s", dir, why)
 	}
 
-	key, err = repoKey(realRoot)
+	machine, err := repoKey(realRoot)
 	if err != nil {
 		return "", "", nil, err
+	}
+	key, err = deriveRepoKey(machine, repoID)
+	if err != nil {
+		return "", "", nil, fmt.Errorf("check cache: the repository key cannot be derived: %w", err)
 	}
 	return dir, repoID, key, nil
 }
 
-// repoKey is the key that authenticates every entry for this user. It lives in the
-// user's configuration directory, outside any repository.
+// cacheKeyInfo is the HKDF context label. It names the cache version and is
+// followed by the repository's id, so each repository gets its own key.
+const cacheKeyInfo = "antifailure check cache v2 "
+
+// deriveRepoKey is the key that authenticates the entries of one repository. It is
+// HKDF-SHA256 over the user's machine key, with an empty salt and the repository's
+// id in the info, so an entry written for one repository is not valid for another
+// even when the two share the user's machine key. The machine key itself never
+// signs an entry, so a leaked entry does not expose it.
+func deriveRepoKey(machine []byte, repoID string) ([]byte, error) {
+	return hkdf.Key(sha256.New, machine, nil, cacheKeyInfo+repoID, cacheKeySize)
+}
+
+// repoKey is the machine key that every repository's key is derived from. It lives
+// in the user's configuration directory, outside any repository.
 func repoKey(realRoot string) ([]byte, error) {
 	cfg, err := os.UserConfigDir()
 	if err != nil {

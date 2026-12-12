@@ -72,8 +72,8 @@ func TestCacheLocation_IsStablePerRepository(t *testing.T) {
 
 	require.Equal(t, dirA, dirAgain)
 	require.Equal(t, idA, idAgain)
-	require.Equal(t, keyA, keyAgain, "the key is the user's, so it is the same for every repository")
-	require.Equal(t, keyA, keyB)
+	require.Equal(t, keyA, keyAgain, "the key is derived from the user's key and the repository, so it is the same on every call for one repository")
+	require.NotEqual(t, keyA, keyB, "each repository has its own key, derived with its own id")
 	require.NotEqual(t, dirA, dirB)
 	require.NotEqual(t, idA, idB)
 }
@@ -124,9 +124,13 @@ func TestCacheLocation_RefusesAKeyThatIsNotPrivateOrNotARegularFile(t *testing.T
 	}
 	isolateHome(t)
 	root := t.TempDir()
-	_, _, key, err := CacheLocation(root)
+	_, _, derived, err := CacheLocation(root)
 	require.NoError(t, err)
 	keyPath := keyFilePath(t)
+	// The machine key is the file's bytes. The derived key is what CacheLocation
+	// returns, and it is not written back to the file.
+	key, err := os.ReadFile(keyPath)
+	require.NoError(t, err)
 
 	require.NoError(t, os.Chmod(keyPath, 0o644))
 	_, _, _, err = CacheLocation(root)
@@ -149,7 +153,7 @@ func TestCacheLocation_RefusesAKeyThatIsNotPrivateOrNotARegularFile(t *testing.T
 	require.NoError(t, os.WriteFile(keyPath, key, 0o600))
 	_, _, restored, err := CacheLocation(root)
 	require.NoError(t, err)
-	require.Equal(t, key, restored, "once the key is right again it is read back unchanged")
+	require.Equal(t, derived, restored, "once the key is right again it is derived the same way")
 }
 
 // A key directory inside the repository is refused. On macOS the cache directory is

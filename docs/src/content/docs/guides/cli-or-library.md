@@ -172,6 +172,8 @@ A check that declares `inputs` is cached. Antifailure keys the result on:
 - the contents of every file that matches an input, and the paths of those
   files,
 - the `command`, `args`, `cwd`, `service` and `expect_exit`,
+- the variables the check declares in `env`: whether each is set, and a keyed
+  fingerprint of its value. The value itself is never stored,
 - and, for a check that runs in a service, the digest of that service's image.
 
 When the key has not changed since a passing run, the check is not run again.
@@ -186,12 +188,20 @@ once. Pass `--no-cache` to force every check to run.
 
 Antifailure answers a check from a record only when its inputs are unchanged.
 Records are kept outside the repository, in the user's cache directory, and each is
-signed with a key that lives in the user's configuration directory, so nothing
-committed to the repository can stand in for a result. A record that fails its check
-is ignored, the check runs, and the row says so. A result answered from a record is
-always shown as cached with when it ran. Set `AF_CHECK_CACHE=0` in the engine's
-environment to turn reads off, or pass `--no-cache`. The manifest cannot turn reads
-on or off.
+signed with a key derived for that repository from a key that lives in the user's
+configuration directory, so nothing committed to the repository can stand in for a
+result. A record that fails its check is ignored, the check runs, and the row says so.
+A result answered from a record is always shown as cached with when it ran.
+
+Reads are on by default on your own machine. They are off in CI, and when the run
+judges a pull request. CI is any of the usual markers, such as `CI`, `GITHUB_ACTIONS`
+or `GITLAB_CI`, and a pull request is a run with `GITHUB_BASE_REF` set or a
+`pull_request` event. Writes happen everywhere, so the next run on a branch can use
+them. Set `AF_CHECK_CACHE=1` to turn reads on explicitly, including in CI. Only do
+that where the checks run code you trust. A check that runs as the same user can read
+the signing key, and then it can forge a pass. Set `AF_CHECK_CACHE=0` to turn reads
+off anywhere, or pass `--no-cache` for one run. The manifest cannot turn reads on or
+off.
 
 Three rules for `inputs`:
 
