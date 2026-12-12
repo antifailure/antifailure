@@ -26,7 +26,7 @@
 // an unexplored corner reads as unexplored rather than as clean.
 
 import { DEFAULT_VIEWPORT, Session } from './browser.ts';
-import { signIn, type Persona } from './login.ts';
+import { signIn, credentialsOf, type Persona } from './login.ts';
 import type { InboxSource } from './inbox.ts';
 import { systemClock, type Clock } from './clock.ts';
 import { Seeded } from './random.ts';
@@ -36,7 +36,7 @@ import {
 } from './workflow.ts';
 import { classify, type Attempt, type Cause, type Outcome } from './verdict.ts';
 import { nullSink, type LiveSink } from './live.ts';
-import { redactTyped } from './observe.ts';
+import { identityValues, reduceURL, redactTyped } from './observe.ts';
 
 /** What an exploration is asked to pursue. */
 export interface Goal {
@@ -288,6 +288,7 @@ const DEFAULT_SLOW_MS = 3_000;
 export class Explorer {
   readonly #goal: Goal;
   readonly #identity: Identity;
+  readonly #secrets: string[];
   readonly #rng: Seeded;
   readonly #slowMs: number;
   readonly #goalWords: readonly string[];
@@ -316,8 +317,9 @@ export class Explorer {
   // No clock here on purpose. Durations are measured around the action by
   // pursue, which is the only place that knows when one started, and a clock
   // stored here as well would be a second time source nothing reads.
-  constructor(goal: Goal) {
+  constructor(goal: Goal, secrets: readonly string[] = []) {
     this.#goal = goal;
+    this.#secrets = [...secrets];
     this.#rng = new Seeded(goal.seed);
     // Derived from the seed rather than from the wall clock, which is the
     // trade this design makes on purpose: the same seed types the same email
@@ -342,7 +344,7 @@ export class Explorer {
    * removal is precise rather than a guess at what looks sensitive.
    */
   redact(url: string): string {
-    return redactTyped(this.#identity, url);
+    return reduceURL(redactTyped(this.#identity, url), [...identityValues(this.#identity), ...this.#secrets]);
   }
 
   get findings(): readonly Finding[] { return this.#findings; }
@@ -718,8 +720,9 @@ export interface Pursuit {
 export async function pursue(
   goal: Goal, surface: Surface, clock: Clock = systemClock,
   onStep: (text: string, url: string) => void = () => {},
+  secrets: readonly string[] = [],
 ): Promise<Pursuit> {
-  const explorer = new Explorer(goal);
+  const explorer = new Explorer(goal, secrets);
   const journey: Move[] = [];
   // Every step lands in the transcript and reaches a watcher in one place, so
   // the two cannot drift. The url is the best one known when the step happened.
@@ -835,6 +838,11 @@ async function exploreOne(job: ExploreJob, goal: Goal): Promise<Exploration> {
   let attempt: Attempt;
   let session: Session | undefined;
   let signedInAs = '';
+  // The values the sign in holds, which no address the exploration reports may
+  // carry, and the length of the request list when the sign in ended, so the
+  // sign in leg is never reported as something the exploration reached.
+  const secrets: string[] = [];
+  let signedInAt = 0;
   // The window actually opened, which is what the result reports. A viewport
   // the engine sent that is not a size is refused below rather than quietly
   // replaced with the default, because a run asked for a phone that walked a
@@ -866,6 +874,7 @@ async function exploreOne(job: ExploreJob, goal: Goal): Promise<Exploration> {
       );
     }
     if (persona) {
+      secrets.push(...credentialsOf(persona));
       const login = await signIn(page, persona, {
         baseURL: job.baseURL,
         // The same reasoning as execute.ts: the goal's own start path is the
@@ -875,7 +884,9 @@ async function exploreOne(job: ExploreJob, goal: Goal): Promise<Exploration> {
         ...(job.inbox ? { inbox: job.inbox } : {}),
       });
       signIns.push(`Sign in as ${persona.name}: ${login.detail}`);
+      secrets.push(...(login.secrets ?? []));
       signedInAs = persona.name;
+      signedInAt = session.reached().length;
       // A sign in that did not work is the environment's problem or the
       // application's, and either way the exploration has nothing to explore.
       // Reporting it as an exploration that found no friction would be the
@@ -894,6 +905,7 @@ async function exploreOne(job: ExploreJob, goal: Goal): Promise<Exploration> {
       },
       clock,
       (text, url) => sink.step(desc.id, { text, url }),
+      secrets,
     );
     attempt = {
       cause: 'explored',
@@ -949,7 +961,7 @@ async function exploreOne(job: ExploreJob, goal: Goal): Promise<Exploration> {
     // simply no request source to add, never as a block. redact is available
     // only when an explorer ran, so a failed exploration emits an empty list.
     requests: pursuit
-      ? (session?.reached() ?? []).map(
+      ? (session?.reached() ?? []).slice(signedInAt).map(
         (r) => ({ method: r.method, path: pursuit.explorer.redact(r.path) }),
       )
       : [],

@@ -18,6 +18,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/phasetime"
 	"github.com/antifailure/antifailure/engine/internal/runnerpath"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
+	"github.com/antifailure/antifailure/engine/internal/urlshape"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -795,13 +796,55 @@ func (o *Orchestrator) driveRunner(ctx context.Context, job runnerJob) (*TestRep
 		return nil, err
 	}
 
+	report, err := decodeTestReport(stdout)
+	if err != nil {
+		return nil, err
+	}
+	report.Duration = o.opts.Clock.Since(started)
+	return report, nil
+}
+
+// decodeTestReport reads the runner's result document. Every address the report
+// keeps is reduced again here, so a report that leaves the engine carries names
+// only in its queries, whatever the runner sent: a token that a sign in carried
+// must not reach a stored report because one side of the boundary missed it.
+func decodeTestReport(stdout []byte) (*TestReport, error) {
 	var report TestReport
 	if err := json.Unmarshal(stdout, &report); err != nil {
 		return nil, aferrors.Wrap(err, aferrors.AFAGT003,
 			"detail", "the runner's output could not be read: "+err.Error())
 	}
-	report.Duration = o.opts.Clock.Since(started)
+	for i := range report.Results {
+		r := &report.Results[i]
+		r.Visited = urlshape.ReduceAll(r.Visited)
+		r.Requests = reduceObservedRequests(r.Requests)
+	}
 	return &report, nil
+}
+
+// reduceObservedRequests reduces the path of each request the application
+// received, dropping one whose path reduces to nothing and one that repeats an
+// earlier method and path. A nil input stays nil, so an absent observation
+// stays absent.
+func reduceObservedRequests(in []ObservedRequest) []ObservedRequest {
+	if in == nil {
+		return nil
+	}
+	out := make([]ObservedRequest, 0, len(in))
+	seen := map[string]bool{}
+	for _, r := range in {
+		path := urlshape.Reduce(r.Path)
+		if path == "" {
+			continue
+		}
+		key := r.Method + " " + path
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, ObservedRequest{Method: r.Method, Path: path})
+	}
+	return out
 }
 
 // findRunner locates the runner's entry point.

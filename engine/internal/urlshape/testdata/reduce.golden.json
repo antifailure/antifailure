@@ -1,0 +1,92 @@
+[
+  {
+    "in": "https://x.test/auth/confirm?token=abc&type=magiclink#access_token=zzz",
+    "out": "https://x.test/auth/confirm?token=&type=",
+    "why": "the example from the design: a token value and a fragment both leave"
+  },
+  {
+    "in": "/v/Zm9vYmFyYmF6cXV4MTIz",
+    "out": "/v/:token",
+    "why": "a 20 character run of letters and digits is minted, not a route word"
+  },
+  {
+    "in": "/v/550e8400-e29b-41d4-a716-446655440000",
+    "out": "/v/:token",
+    "why": "a UUID segment"
+  },
+  {
+    "in": "/orders/ab12cd34ef56ab78",
+    "out": "/orders/:token",
+    "why": "hex of 16 or more characters"
+  },
+  {
+    "in": "/cb/eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl",
+    "out": "/cb/:token",
+    "why": "a JWT shape: three dot separated base64url parts"
+  },
+  {
+    "in": "/code/123456",
+    "out": "/code/:token",
+    "why": "six or more digits, a one time code"
+  },
+  {
+    "in": "/page/12345",
+    "out": "/page/12345",
+    "why": "five digits are a page number, not a code"
+  },
+  {
+    "in": "/invoice/INV2026",
+    "out": "/invoice/INV2026",
+    "why": "letters and digits, but under 20 characters: a route word with a number"
+  },
+  {
+    "in": "/a/abcdefghijklmnopqrs1",
+    "out": "/a/:token",
+    "why": "exactly 20 characters mixing letters and digits"
+  },
+  {
+    "in": "/a/abcdefghijklmnopqrst",
+    "out": "/a/abcdefghijklmnopqrst",
+    "why": "20 letters and no digit is a word, not a minted value"
+  },
+  {
+    "in": "/login?email=a@b.test&next=%2Fhome",
+    "out": "/login?email=&next=",
+    "why": "a relative path keeps no origin, and a query keeps names only"
+  },
+  {
+    "in": "/s?q=1&q=2&r=3",
+    "out": "/s?q=&r=",
+    "why": "a repeated name is recorded once, in first seen order"
+  },
+  {
+    "in": "https://x.test/about",
+    "out": "https://x.test/about",
+    "why": "an absolute URL with no query keeps its origin and nothing else changes"
+  },
+  {
+    "in": "https://x.test",
+    "out": "https://x.test/",
+    "why": "an origin with no path reads as the root"
+  },
+  {
+    "in": "/home#token=abc",
+    "out": "/home",
+    "why": "a fragment is never kept"
+  },
+  {
+    "in": "/v/Zm9v?x=1",
+    "out": "/v/Zm9v?x=",
+    "why": "four characters is too short to be minted"
+  },
+  {
+    "in": "http://[",
+    "out": "",
+    "why": "input that cannot be read as a URL records nothing"
+  },
+  {
+    "in": "",
+    "out": "",
+    "why": "an empty input records nothing"
+  }
+]

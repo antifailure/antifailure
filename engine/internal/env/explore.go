@@ -14,6 +14,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/explore"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
 	"github.com/antifailure/antifailure/engine/internal/model"
+	"github.com/antifailure/antifailure/engine/internal/urlshape"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -164,9 +165,37 @@ func decodeExplorationReport(out []byte) (*explore.Report, error) {
 				x.Outcome.Detail = "The runner returned an unreadable exploration: " + err.Error()
 			}
 		}
+		// The same reduction the workflow results get: names only in a query,
+		// no fragment, and no value a sign in carried.
+		x.Visited = urlshape.ReduceAll(x.Visited)
+		x.Requests = reduceExploredRequests(x.Requests)
 		result.Explorations = append(result.Explorations, x)
 	}
 	return result, nil
+}
+
+// reduceExploredRequests is reduceObservedRequests for the exploration's own
+// request type: the path reduced, an empty path dropped, a repeat dropped, and
+// nil kept nil.
+func reduceExploredRequests(in []explore.Request) []explore.Request {
+	if in == nil {
+		return nil
+	}
+	out := make([]explore.Request, 0, len(in))
+	seen := map[string]bool{}
+	for _, r := range in {
+		path := urlshape.Reduce(r.Path)
+		if path == "" {
+			continue
+		}
+		key := r.Method + " " + path
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, explore.Request{Method: r.Method, Path: path})
+	}
+	return out
 }
 
 // Goals is what the manifest declares, for a caller that has to map a result

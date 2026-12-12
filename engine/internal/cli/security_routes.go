@@ -9,6 +9,7 @@ import (
 
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/security"
+	"github.com/antifailure/antifailure/engine/internal/urlshape"
 )
 
 // observedRoutes derives the ingress routes the run actually REACHED from the
@@ -173,7 +174,9 @@ func templatePath(p string) string {
 	}
 	segments := strings.Split(p, "/")
 	for i, seg := range segments {
-		if idSegment(seg) {
+		// A segment the runner or the engine reduced to the token marker held a
+		// value, so it templates exactly as the value it replaced would have.
+		if idSegment(seg) || seg == urlshape.TokenSegment {
 			segments[i] = "{id}"
 		}
 	}

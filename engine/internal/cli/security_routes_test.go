@@ -14,6 +14,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/security"
 	"github.com/antifailure/antifailure/engine/internal/security/injection"
+	"github.com/antifailure/antifailure/engine/internal/urlshape"
 )
 
 // runWithVisited builds a report.Run whose exploration reached the given URLs,
@@ -324,4 +325,30 @@ func TestObservedRoutes_SafePostRequestFeedsNoFinding(t *testing.T) {
 	findings, err := fam.Probe(context.Background(), in)
 	require.NoError(t, err)
 	require.Empty(t, findings, "a route that escapes its input proves nothing")
+}
+
+// TestObservedRoutes_ReducedAddressesYieldTheSameRoutes proves that the routes
+// read from an address reduced by urlshape are the routes read from the address
+// it came from. The engine reduces every visit before it reads routes from it,
+// so a reduction that changed a route would change what the injection family
+// fuzzes without anyone having decided that.
+func TestObservedRoutes_ReducedAddressesYieldTheSameRoutes(t *testing.T) {
+	addresses := []string{
+		"http://twin/api/orders/123?q=chair&limit=10",
+		"http://twin/users/2f1c8e90-4b7a-4c21-9f3d-1a2b3c4d5e6f/edit?field=name",
+		"http://twin/objects/507f1f77bcf86cd799439011?view=raw",
+		"http://twin/search?q=x#token=abc",
+		"http://twin/api/orders/1?q=a",
+	}
+	for _, raw := range addresses {
+		want := observedRoutes(runWithVisited("http://twin", raw))
+		got := observedRoutes(runWithVisited("http://twin", urlshape.Reduce(raw)))
+		require.Equal(t, want, got, "the routes read from %q changed once it was reduced", raw)
+	}
+	reduced := observedRoutes(runWithVisited("http://twin", urlshape.Reduce("http://twin/objects/507f1f77bcf86cd799439011?view=raw")))
+	require.Equal(t, []security.Route{{
+		Method: http.MethodGet,
+		Path:   "/objects/{id}",
+		Params: []string{"view"},
+	}}, reduced, "a token segment templates to the id it replaced")
 }

@@ -105,6 +105,37 @@ export interface LoginResult {
    *  the application is how people learn to ignore the results. */
   readonly blocked: boolean;
   readonly detail: string;
+  /** The one-time values the sign in minted or was given: a code, a magic
+   *  link and what it carries, a session's stored values. The caller keeps them
+   *  out of every address it reports, because the page a link lands on carries
+   *  them. Absent when the sign in minted nothing. */
+  readonly secrets?: readonly string[];
+}
+
+/** credentialsOf lists the values a persona holds that must never appear in a
+ *  report: its address, its number, its password and its second factor seed.
+ *  Name, role, tenant and the sign in path are labels and paths, not
+ *  credentials, so they are not here. */
+export function credentialsOf(persona: Persona): string[] {
+  return [persona.email, persona.phone, persona.password, persona.totpSecret]
+    .filter((value): value is string => typeof value === 'string' && value !== '');
+}
+
+/** linkSecrets lists what a magic link carries that a page it lands on could
+ *  echo into an address: the whole link, and each query and fragment value.
+ *  Path segments are left out on purpose, because a segment such as "confirm"
+ *  is a route word and would match every address that contains it. */
+export function linkSecrets(link: string): string[] {
+  const out = [link];
+  let u: URL;
+  try {
+    u = new URL(link);
+  } catch {
+    return out;
+  }
+  for (const value of u.searchParams.values()) out.push(value);
+  for (const value of new URLSearchParams(u.hash.replace(/^#/, '')).values()) out.push(value);
+  return out.filter((value) => value !== '');
 }
 
 const SIGNED_IN = [
@@ -305,6 +336,7 @@ export async function signIn(
       ok: true,
       blocked: false,
       detail: `A session was installed for ${persona.name} (${bundle.storage}), made from a code the environment minted. The application's own sign in page was not used.`,
+      secrets: bundle.items.map((item) => item.value),
     };
   }
 
@@ -404,7 +436,8 @@ async function signInWithLink(
     };
   }
   await page.goto(message.link);
-  return settle(page, timeoutMs, persona);
+  const done = await settle(page, timeoutMs, persona);
+  return { ...done, secrets: linkSecrets(message.link) };
 }
 
 async function signInWithCode(
@@ -455,6 +488,7 @@ async function signInWithCode(
       detail: `The message to ${recipient} carried no code to enter.`,
     };
   }
+  const minted = [message.code];
   try {
     await page.fill(FIELD.code, message.code);
   } catch {
@@ -462,10 +496,11 @@ async function signInWithCode(
       ok: false,
       blocked: true,
       detail: `The page never showed a field for the code after the request to send one. The application's own request to send the code probably failed (on a Supabase branch the auth mailer cannot send mail). Use login: session for this persona, which signs in without the page's code step, or give the branch a working mailer.`,
+      secrets: minted,
     };
   }
   await page.click(CONTROL.signIn);
-  return settle(page, timeoutMs, persona);
+  return { ...(await settle(page, timeoutMs, persona)), secrets: minted };
 }
 
 async function signInWithTOTP(
@@ -546,7 +581,7 @@ async function signInWithTOTP(
 
   await page.fill(FIELD.code, code);
   await page.click(CONTROL.signIn);
-  return settle(page, timeoutMs, persona);
+  return { ...(await settle(page, timeoutMs, persona)), secrets: [code] };
 }
 
 /** settle waits for the page to say whether it worked.

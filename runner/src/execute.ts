@@ -8,7 +8,7 @@
 
 import { availableParallelism } from 'node:os';
 import { Session } from './browser.ts';
-import { signIn, type Persona, type Page } from './login.ts';
+import { signIn, credentialsOf, type Persona, type Page } from './login.ts';
 import type { InboxSource } from './inbox.ts';
 import {
   DeterministicPlanner, failureSentence, freshIdentity, judgeAll, notFound, observed, unmatchable,
@@ -242,7 +242,15 @@ async function runOne(
     // than a duplicate address the application rightly refuses. It is made here
     // so the observation of this attempt can redact what this attempt typed.
     const identity = freshIdentity(`${workflow.name}-${attempt}-${Date.now()}`);
-    const observed = new Observation(identity);
+    // Every credential the workflow signs in with, and every one-time value its
+    // sign in mints, so no address this attempt reports can carry one. The
+    // minted values are pushed in as the sign in produces them. The identity's
+    // own values are added by the observation.
+    const secrets = secretsFor(workflow, job.personas);
+    const observed = new Observation(identity, secrets);
+    // Where the sign in ended within this attempt's requests, so the sign in
+    // leg is never reported. Set by attemptOnce; until it is, nothing counts.
+    const marks: SignInMarks = {};
     try {
       const attemptRun = (async () => {
         sink.agent(desc, 'connecting');
@@ -259,7 +267,7 @@ async function runOne(
         sink.agent(desc, 'live');
         return attemptOnce(job, workflow, session, attempt, taken, assignment, (text, url, action) =>
           sink.step(desc.id, { text, ...(url ? { url } : {}), ...(action ? { action } : {}) }), meter,
-        identity, observed);
+        identity, observed, secrets, marks);
       })();
       // Raced rather than checked between steps, because a check between
       // steps is not a cap: one page that never answers holds the workflow for
@@ -304,7 +312,7 @@ async function runOne(
     } finally {
       if (session) {
         // Collected before the close, while the session still holds what it reached.
-        observed.reached(session.reached());
+        observed.reached(session.reached().slice(marks.afterSignIn ?? Infinity));
         evidence = await session.close(artifactName(workflow, assignment, attempt), { interrupted })
           .catch(() => evidence);
       } else if (interrupted && opening) {
@@ -315,7 +323,7 @@ async function runOne(
         // it produced.
         await opening
           .then((late) => {
-            observed.reached(late.reached());
+            observed.reached(late.reached().slice(marks.afterSignIn ?? Infinity));
             return late.close(artifactName(workflow, assignment, attempt), { interrupted: true });
           })
           .catch(() => undefined);
@@ -354,6 +362,22 @@ interface AttemptResult {
  *  loop below reads the same whether or not anybody is watching. */
 type EmitStep = (text: string, url?: string, action?: string) => void;
 
+/** SignInMarks records where one attempt's sign in ended in the session's
+ *  request list, so everything before it is the sign in leg and is never
+ *  reported. Unset until the sign in is over, and an unset mark reports nothing:
+ *  a sign in that threw never reports the requests it made. */
+interface SignInMarks {
+  afterSignIn?: number;
+}
+
+/** secretsFor lists the credentials of every persona a workflow signs in as,
+ *  the values that must stay out of every address it reports. The identity the
+ *  run typed is handled by the observation itself. */
+function secretsFor(workflow: Pick<Workflow, 'persona' | 'personas'>, declared: readonly Persona[]): string[] {
+  const { personas } = sessionsFor(workflow, declared);
+  return personas.flatMap((persona) => credentialsOf(persona));
+}
+
 async function attemptOnce(
   job: Job, workflow: Workflow, session: SessionLike, attempt: number, taken: string[],
   assignment: Assignment | undefined,
@@ -361,6 +385,8 @@ async function attemptOnce(
   meter: UsageMeter | undefined,
   identity: Identity,
   observed: Observation,
+  secrets: string[],
+  marks: SignInMarks,
 ): Promise<AttemptResult> {
   const page = session.page();
   // Every step is pushed to the transcript and streamed to a watcher in one
@@ -395,8 +421,12 @@ async function attemptOnce(
       ...(job.inbox ? { inbox: job.inbox } : {}),
     });
     record(`Sign in as ${persona.name}: ${login.detail}`, 'signin');
-    observed.visit(page.url());
+    // Not observed: the page a sign in ends on can hold the link it followed,
+    // and the sign in leg is not part of what the workflow did. The first page
+    // opened after it is the first one reported.
+    secrets.push(...(login.secrets ?? []));
     if (!login.ok) {
+      marks.afterSignIn = session.reached().length;
       return {
         cause: login.blocked ? 'environment-incomplete' : 'application-error',
         detail: login.detail,
@@ -404,6 +434,7 @@ async function attemptOnce(
       };
     }
   }
+  marks.afterSignIn = session.reached().length;
 
   await page.goto(join(job.baseURL, workflow.startPath ?? '/'));
   observed.visit(page.url());

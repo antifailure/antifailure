@@ -55,7 +55,8 @@ test('requests are deduped by method and path, and a typed value in a path is re
   assert.deepEqual(o.snapshot().requests, [
     { method: 'GET', path: '/users/[typed]' },
     { method: 'POST', path: '/users/[typed]' },
-    { method: 'GET', path: '/users/[typed]?x=1' },
+    // The query keeps its parameter name and loses its value.
+    { method: 'GET', path: '/users/[typed]?x=' },
   ]);
 });
 

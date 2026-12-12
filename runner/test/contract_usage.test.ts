@@ -88,10 +88,14 @@ function assertUsageShape(actual: unknown, expected: unknown, where: string): vo
 // should not require for that.
 class FakePage implements Page {
   readonly #url: string;
-  constructor(url: string) {
+  readonly #navigated: () => void;
+  constructor(url: string, navigated: () => void) {
     this.#url = url;
+    this.#navigated = navigated;
   }
-  async goto(): Promise<void> {}
+  async goto(): Promise<void> {
+    this.#navigated();
+  }
   async fill(): Promise<void> {}
   async check(): Promise<void> {}
   async click(): Promise<void> {}
@@ -109,6 +113,9 @@ class FakeSession {
   readonly #text: string;
   readonly #url: string;
   readonly #requests: { method: string; path: string }[];
+  // The requests appear when the page loads, as they do in a real session, so
+  // nothing the workflow did before it navigated is mistaken for its own.
+  #navigated = false;
   constructor(text: string, workflow: string) {
     this.#text = text;
     this.#url = workflow === 'replay the cassette' ? '' : 'http://127.0.0.1:1/';
@@ -117,7 +124,9 @@ class FakeSession {
       : [];
   }
   page(): Page {
-    return new FakePage(this.#url);
+    return new FakePage(this.#url, () => {
+      this.#navigated = true;
+    });
   }
   async snapshot(): Promise<Snapshot> {
     return {
@@ -126,7 +135,7 @@ class FakeSession {
     };
   }
   reached(): { method: string; path: string }[] {
-    return this.#requests;
+    return this.#navigated ? this.#requests : [];
   }
   async close(): Promise<Evidence> {
     return { console: [], failed: [], dom: [], responses: [] };
@@ -196,6 +205,20 @@ test('run() reports per workflow usage across attempts, and none when there are 
     const quietResults = await run(quietJob);
 
     const allResults = [...results, ...quietResults];
+
+    // Every address the result reports is in the reduced shape: a query carries
+    // parameter names only, so no "=" is followed by a value anywhere in a
+    // visited URL or a request path, and no fragment is kept.
+    for (const result of allResults) {
+      const addresses = [
+        ...(result.visited ?? []),
+        ...(result.requests ?? []).map((request) => request.path),
+      ];
+      for (const address of addresses) {
+        assert.doesNotMatch(address, /=[^&#]/, `${result.workflow} reported a value in ${address}`);
+        assert.doesNotMatch(address, /#/, `${result.workflow} reported a fragment in ${address}`);
+      }
+    }
     let totalUsage: Usage | undefined;
     for (const result of allResults) {
       totalUsage = addUsage(totalUsage, result.usage);

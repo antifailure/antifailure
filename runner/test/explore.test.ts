@@ -456,7 +456,32 @@ test('what the agent typed is removed from every url it reports', async () => {
     findings: explorer.findings, visited: explorer.visited,
   });
   assert.ok(!everything.includes('af.leaky'), everything);
-  assert.ok(everything.includes('[typed]'), everything);
+  // The query keeps its name and loses the value that was typed into it.
+  assert.ok(everything.includes('/done?e='), everything);
+});
+
+test('a value in a query the exploration reached is in neither its visited pages nor its requests', async () => {
+  // A magic link or a one time code is a query value an application puts in
+  // the address it sends the browser to. The exploration reports the pages it
+  // stood on and the requests it reached, so the value must leave both, and
+  // the name it was given must stay.
+  const clock = new FakeClock();
+  const planted = 'PLANTEDvalue123';
+  const site = new Site({
+    '/': {
+      title: 'Sign in', text: 'Sign in.', fields: [], controls: ['Continue'],
+      links: { Continue: `/verify?token=${planted}` },
+    },
+    [`/verify?token=${planted}`]: { title: 'Verified', text: 'Verified.' },
+  }, clock);
+
+  const { explorer } = await pursue(goal({ seed: 'planted' }), site, clock);
+  const everything = JSON.stringify({ visited: explorer.visited, findings: explorer.findings });
+  assert.ok(!everything.includes(planted), everything);
+  assert.ok(explorer.visited.some((url) => url.startsWith('/verify?token=')), everything);
+  // The request path the browser reached is reduced by the same function.
+  assert.equal(explorer.redact(`/verify?token=${planted}`), '/verify?token=');
+  assert.equal(explorer.redact('/verify?token=abc#access_token=zzz'), '/verify?token=');
 });
 
 test('a goal that was never reached names the words that never appeared', async () => {

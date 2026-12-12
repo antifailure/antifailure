@@ -1,0 +1,78 @@
+// reduceURL is the one shape of an address a report may keep. These pin its
+// rules by example, and the shared golden table is the same table the engine's
+// urlshape.Reduce is held to, read here from the engine's testdata so the two
+// implementations cannot drift apart.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { reduceURL } from '../src/observe.ts';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const golden = JSON.parse(
+  readFileSync(join(here, '..', '..', 'engine', 'internal', 'urlshape', 'testdata', 'reduce.golden.json'), 'utf8'),
+) as { in: string; out: string; why: string }[];
+
+test('reduceURL matches the shared golden table the engine is held to', () => {
+  assert.ok(golden.length > 0);
+  for (const row of golden) {
+    assert.equal(reduceURL(row.in, []), row.out, `${JSON.stringify(row.in)}: ${row.why}`);
+  }
+});
+
+test('the example from the design: a token value and a fragment both leave', () => {
+  assert.equal(
+    reduceURL('https://x.test/auth/confirm?token=abc&type=magiclink#access_token=zzz', []),
+    'https://x.test/auth/confirm?token=&type=',
+  );
+  assert.equal(reduceURL('/v/Zm9vYmFyYmF6cXV4MTIz', []), '/v/:token');
+});
+
+test('a secret inside a longer segment is replaced, and a secret is matched case insensitively', () => {
+  assert.equal(reduceURL('/invites/acme-Ada-SECRET-link', ['secret-link', 'ada@x.test']), '/invites/:token');
+  assert.equal(reduceURL('/Invites/ACME-ada-x', ['ada-x']), '/Invites/:token');
+  // A short secret is not a secret worth hiding: a three character value would
+  // match route words by accident.
+  assert.equal(reduceURL('/api/orders', ['api']), '/api/orders');
+});
+
+test('a secret in encoded form is replaced in the path and in a query name', () => {
+  const secret = 'a+b@example.test';
+  assert.equal(reduceURL(`/mail/${encodeURIComponent(secret)}`, [secret]), '/mail/:token');
+  assert.equal(reduceURL('/mail/a%2Bb%40example.test', [secret]), '/mail/:token');
+  assert.equal(reduceURL(`/s?${encodeURIComponent(secret)}=1`, [secret]), '/s?:token=');
+});
+
+test('JWT shaped, six digit, UUID and hex segments are replaced; a short number is not', () => {
+  assert.equal(reduceURL('/cb/eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl', []), '/cb/:token');
+  assert.equal(reduceURL('/code/123456', []), '/code/:token');
+  assert.equal(reduceURL('/code/1234567890', []), '/code/:token');
+  assert.equal(reduceURL('/code/12345', []), '/code/12345');
+  assert.equal(reduceURL('/u/2f1c8e90-4b7a-4c21-9f3d-1a2b3c4d5e6f', []), '/u/:token');
+  assert.equal(reduceURL('/o/507f1f77bcf86cd799439011', []), '/o/:token');
+  // A word with a number under twenty characters is a route, not a value.
+  assert.equal(reduceURL('/invoice/INV2026', []), '/invoice/INV2026');
+});
+
+test('absolute input keeps its origin; relative input stays relative', () => {
+  assert.equal(reduceURL('https://x.test:8443/a/b?c=1', []), 'https://x.test:8443/a/b?c=');
+  assert.equal(reduceURL('/a/b?c=1', []), '/a/b?c=');
+  assert.equal(reduceURL('?c=1', []), '/?c=');
+});
+
+test('the query keeps names only, in first seen order, each once', () => {
+  assert.equal(reduceURL('/search?q=chairs&page=2&q=shoes&sort=asc', []), '/search?q=&page=&sort=');
+  assert.equal(reduceURL('/search?', []), '/search');
+  assert.equal(reduceURL('/search?q', []), '/search?q=');
+});
+
+test('the fragment is never kept, whatever it holds', () => {
+  assert.equal(reduceURL('/home#token=abc', []), '/home');
+  assert.equal(reduceURL('https://x.test/home#access_token=zzz&type=bearer', []), 'https://x.test/home');
+});
+
+test('input that is not a URL reduces to nothing, and empty input too', () => {
+  assert.equal(reduceURL('', []), '');
+  assert.equal(reduceURL('http://[', []), '');
+});
