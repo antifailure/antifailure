@@ -200,6 +200,9 @@ func main() {
 			// look like a missing route rather than a broken file.
 			log.Fatalf("af-proxy: %v", parseErr)
 		}
+		// Appended after the built in packs, and the engine lets a later pack
+		// win a specificity tie. That is what lets a manifest's pack for a
+		// host override the shipped one answering the same request.
 		packs = append(packs, pack)
 	}
 	p.mocks = mockpack.New(packs)
@@ -415,6 +418,12 @@ type record struct {
 	// debug.
 	Pack    string `json:"pack,omitempty"`
 	Fixture string `json:"fixture,omitempty"`
+	// RequestBytes and RequestType describe an upload a mock route discarded:
+	// how many body bytes arrived and their media type. Neither the bytes nor
+	// anything from them is recorded, so this is the whole of what is known
+	// about an upload that was not kept.
+	RequestBytes int64  `json:"request_bytes,omitempty"`
+	RequestType  string `json:"request_type,omitempty"`
 	// Emulator names what answered an emulated request, for the same reason
 	// Pack does: a reader has to be able to tell which of several emulators
 	// in one environment produced a response.

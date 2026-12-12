@@ -415,6 +415,12 @@ type Decision struct {
 	// can debug".
 	Pack    string `json:"pack"`
 	Fixture string `json:"fixture"`
+	// RequestBytes and RequestType describe an upload a mock route discarded.
+	// Dropped by the decoder until this field existed, the same as Pack and
+	// Fixture were, so an upload's size was written to the log and read by
+	// nothing.
+	RequestBytes int64  `json:"request_bytes"`
+	RequestType  string `json:"request_type"`
 	// Emulator names which emulator answered, for a rule in emulate mode. An
 	// environment running LocalStack beside Azurite has two of them, and a
 	// decision that cannot say which one answered is a decision nobody can

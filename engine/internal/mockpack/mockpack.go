@@ -17,8 +17,13 @@
 package mockpack
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
+	"mime"
+	"mime/multipart"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -35,6 +40,9 @@ type Pack struct {
 	Routes []Route `json:"routes"`
 	// Description is one sentence for af mock list.
 	Description string `json:"description,omitempty"`
+	// Sources are URLs and the date each shape was checked against, so the
+	// provenance travels with the file. Ignored at runtime.
+	Sources []string `json:"sources,omitempty"`
 }
 
 // Route is one request shape and the answer to it.
@@ -44,6 +52,13 @@ type Route struct {
 	// Path is the request path, where a segment of {name} matches one segment
 	// and captures it, and a trailing ** matches the rest.
 	Path string `json:"path"`
+	// Aliases are extra paths that answer exactly like Path (same method,
+	// conditions, body, headers, store/load). matchRoute tries Path then each
+	// alias and keeps the best specificity; captures come from the path that
+	// matched. Used so one route can serve both /v1/chat/completions and
+	// Azure's /openai/deployments/{deployment}/chat/completions. Parse refuses
+	// an empty alias.
+	Aliases []string `json:"aliases,omitempty"`
 	// Status is the HTTP status to return. Zero means 200.
 	Status int `json:"status,omitempty"`
 	// Body is the response, with {placeholders} filled from captures, from
@@ -76,6 +91,41 @@ type Route struct {
 	// List, when set, returns everything stored under a collection wrapped in
 	// the provider's list shape.
 	List string `json:"list,omitempty"`
+	// When narrows a route to requests that carry the named values. A key is a
+	// request body field as flatten names it ("stream", "response_format.type",
+	// JSON booleans as "true" or "false"), or "query.NAME" for a URL query
+	// parameter. "*" means present and non-empty; any other value must match
+	// exactly. Every condition must hold.
+	//
+	// It exists for providers that answer one path differently by what was
+	// asked: a chat endpoint that streams when stream is true and returns JSON
+	// otherwise. Each condition raises the route's specificity, so a conditional
+	// route beats the same route without the condition.
+	When map[string]string `json:"when,omitempty"`
+	// Text is the response, returned verbatim as the response bytes after the
+	// placeholders are filled. It is for Server-Sent Events and other bodies
+	// that are not one JSON value. {json:...} scalars are not processed here,
+	// because nothing in a text body is meant to be a JSON value.
+	Text string `json:"text,omitempty"`
+	// BodyBase64 is the response as standard base64, decoded once at Parse and
+	// returned as raw bytes with no substitution. It is for binary placeholders
+	// such as audio, video and images, which no placeholder can be written into
+	// without corrupting.
+	BodyBase64 string `json:"body_base64,omitempty"`
+	// Discard, when set, drains the rest of an upload and keeps none of it. The
+	// request body is read for matching only up to its first megabyte, and the
+	// remainder is counted and thrown away, so a multi-gigabyte upload is never
+	// held in memory, written to the log, or hashed. The decision record says
+	// how many bytes arrived and their media type, which is what an upload
+	// needs to be auditable.
+	//
+	// A discarded upload cannot be remembered, so Discard cannot be combined
+	// with a store, load, merge or list.
+	Discard bool `json:"discard,omitempty"`
+
+	// binary is BodyBase64 decoded, set by Parse so that a bad pack is refused
+	// once rather than failing on every request it answers.
+	binary []byte
 }
 
 // Match is a route that applies to a request.
@@ -86,6 +136,10 @@ type Match struct {
 	// placeholders, so /v1/customers/deleted beats /v1/customers/{id} and a
 	// pack author does not have to think about ordering.
 	Specificity int
+	// pathNames are every {name} the route's path and aliases capture. A name
+	// the matched path did not capture is blanked rather than left as a brace,
+	// so a placeholder an alias defines does not leak into a primary answer.
+	pathNames map[string]bool
 }
 
 // Engine answers requests from a set of packs and remembers what was created.
@@ -122,31 +176,117 @@ func Parse(body []byte) (Pack, error) {
 	if len(p.Routes) == 0 {
 		return p, fmt.Errorf("mockpack: %s declares no routes, so it would answer nothing", p.Name)
 	}
-	for i, r := range p.Routes {
-		if r.Path == "" {
-			return p, fmt.Errorf("mockpack: %s route %d has no path", p.Name, i)
-		}
-		// respond picks one of these by a switch, so a route naming two gets
-		// whichever the switch reaches first and the author never learns that
-		// the other was ignored.
-		var named []string
-		for _, kind := range []struct{ name, value string }{
-			{"store", r.Store}, {"load", r.Load}, {"list", r.List}, {"merge", r.Merge},
-		} {
-			if kind.value != "" {
-				named = append(named, kind.name)
-			}
-		}
-		if len(named) > 1 {
-			return p, fmt.Errorf("mockpack: %s route %d (%s %s) names %s, and one route does one of them",
-				p.Name, i, r.Method, r.Path, strings.Join(named, " and "))
-		}
-		if (r.Load != "" || r.Merge != "") && !strings.Contains(r.Path, "{id}") {
-			return p, fmt.Errorf("mockpack: %s route %d (%s %s) reads a stored object but its path captures no {id}",
-				p.Name, i, r.Method, r.Path)
+	for i := range p.Routes {
+		r := &p.Routes[i]
+		if err := checkRoute(p.Name, i, r); err != nil {
+			return p, err
 		}
 	}
 	return p, nil
+}
+
+// checkRoute refuses a route the engine would answer wrongly rather than
+// answer as written, and decodes its binary body.
+func checkRoute(pack string, i int, r *Route) error {
+	if r.Path == "" {
+		return fmt.Errorf("mockpack: %s route %d has no path", pack, i)
+	}
+	where := fmt.Sprintf("mockpack: %s route %d (%s %s)", pack, i, r.Method, r.Path)
+
+	// respond picks one of these by a switch, so a route naming two gets
+	// whichever the switch reaches first and the author never learns that
+	// the other was ignored.
+	var named []string
+	for _, kind := range []struct{ name, value string }{
+		{"store", r.Store}, {"load", r.Load}, {"list", r.List}, {"merge", r.Merge},
+	} {
+		if kind.value != "" {
+			named = append(named, kind.name)
+		}
+	}
+	if len(named) > 1 {
+		return fmt.Errorf("%s names %s, and one route does one of them",
+			where, strings.Join(named, " and "))
+	}
+	if (r.Load != "" || r.Merge != "") && !strings.Contains(r.Path, "{id}") {
+		return fmt.Errorf("%s reads a stored object but its path captures no {id}", where)
+	}
+
+	// A route's response is one kind of body. Naming two would leave the
+	// engine to pick one, and the other would be silently ignored.
+	var kinds []string
+	if len(r.Body) > 0 {
+		kinds = append(kinds, "body")
+	}
+	if r.Text != "" {
+		kinds = append(kinds, "text")
+	}
+	if r.BodyBase64 != "" {
+		kinds = append(kinds, "body_base64")
+	}
+	if len(kinds) > 1 {
+		return fmt.Errorf("%s names %s, and a route answers with one body kind",
+			where, strings.Join(kinds, " and "))
+	}
+	if isRaw(*r) && len(named) > 0 {
+		rawKind := "text"
+		if r.BodyBase64 != "" {
+			rawKind = "body_base64"
+		}
+		return fmt.Errorf("%s answers with %s, which is not a JSON object, so it cannot also %s",
+			where, rawKind, named[0])
+	}
+	if r.BodyBase64 != "" {
+		decoded, err := base64.StdEncoding.DecodeString(r.BodyBase64)
+		if err != nil {
+			return fmt.Errorf("%s has a body_base64 that is not valid standard base64: %w", where, err)
+		}
+		r.binary = decoded
+	}
+
+	if r.Discard && len(named) > 0 {
+		return fmt.Errorf("%s discards its upload and also names %s, and an upload is never remembered",
+			where, named[0])
+	}
+
+	for key := range r.When {
+		if key == "" {
+			return fmt.Errorf("%s has an empty when key, so its condition would test nothing", where)
+		}
+		if name, ok := strings.CutPrefix(key, "query."); ok && name == "" {
+			return fmt.Errorf("%s has a when key naming no query parameter", where)
+		}
+	}
+
+	for _, alias := range r.Aliases {
+		if alias == "" {
+			return fmt.Errorf("%s has an empty alias, which would match nothing", where)
+		}
+	}
+
+	// Sorted so that a route with two bad headers reports the same one every
+	// time.
+	names := make([]string, 0, len(r.Headers))
+	for name := range r.Headers {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		value := r.Headers[name]
+		if !validHeaderName(name) {
+			return fmt.Errorf("%s sets the header %q, which is not a valid header name", where, name)
+		}
+		for _, reserved := range reservedHeaders {
+			if strings.EqualFold(name, reserved) {
+				return fmt.Errorf("%s sets the header %s, which the engine writes itself and a pack may not change",
+					where, reserved)
+			}
+		}
+		if strings.ContainsAny(value, "\r\n") {
+			return fmt.Errorf("%s sets the header %s to a value with a line break in it", where, name)
+		}
+	}
+	return nil
 }
 
 // Handles reports whether any pack answers for a host.
@@ -210,48 +350,93 @@ type Response struct {
 	// debug.
 	Pack  string
 	Route string
+	// Discard is set when the route that answered drains its upload. The
+	// caller, not the engine, does the draining, because only the caller holds
+	// the connection.
+	Discard bool
 }
 
-// Answer returns the response for a request, and whether any route matched.
+// Request is one request for the engine to answer.
+type Request struct {
+	Host, Method, Path string
+	// Query is the parsed URL query, which a route's when conditions can read.
+	Query url.Values
+	// Body is the request body, or the part of it the caller read for
+	// matching. The engine never keeps it.
+	Body []byte
+}
+
+// Answer returns the response for a request with no query, and whether any
+// route matched.
 //
 // A miss is reported rather than guessed at. Returning an empty 200 for an
 // unmatched request is how an application carries on with nothing and fails
 // somewhere unrelated, so the caller writes a refusal that names the request
 // and offers a skeleton to fill in.
 func (e *Engine) Answer(host, method, path string, body []byte) (Response, bool) {
+	return e.AnswerRequest(Request{Host: host, Method: method, Path: path, Body: body})
+}
+
+// AnswerRequest is Answer for a request that carries a query string.
+//
+// Among the routes that match, the highest specificity wins. On a tie the
+// route from the LATER pack wins, and within one pack the route declared first
+// wins. Built in packs are loaded first and a manifest's packs after them, so
+// a recorded or hand written pack for a host overrides the shipped one that
+// would otherwise answer the same request. Without this a user could not
+// correct a shipped route by writing the correct one: the shipped route would
+// keep winning every tie, and the fix would appear to do nothing.
+func (e *Engine) AnswerRequest(req Request) (Response, bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
+	fields := fieldsOf(req.Body)
 	var best *Match
 	var bestPack Pack
 	for _, p := range e.packs {
-		matched := false
-		for _, h := range p.Hosts {
-			if hostMatches(host, h) {
-				matched = true
-				break
-			}
-		}
-		if !matched {
+		if !packHosts(p, req.Host) {
 			continue
 		}
+		var bestHere *Match
 		for _, r := range p.Routes {
-			m, ok := matchRoute(r, method, path)
+			m, ok := matchRoute(r, req.Method, req.Path, fields, req.Query)
 			if !ok {
 				continue
 			}
-			if best == nil || m.Specificity > best.Specificity {
+			// Strictly greater within one pack, so the first declared of two
+			// equal routes stays the winner.
+			if bestHere == nil || m.Specificity > bestHere.Specificity {
 				copyOf := m
-				best, bestPack = &copyOf, p
+				bestHere = &copyOf
 			}
+		}
+		// At least equal across packs, so a later pack takes a tie.
+		if bestHere != nil && (best == nil || bestHere.Specificity >= best.Specificity) {
+			best, bestPack = bestHere, p
 		}
 	}
 	if best == nil {
 		return Response{}, false
 	}
-	return e.respond(bestPack, *best, body), true
+	return e.respond(bestPack, *best, req.Body), true
 }
 
+// packHosts reports whether a pack answers for a host.
+func packHosts(p Pack, host string) bool {
+	for _, h := range p.Hosts {
+		if hostMatches(host, h) {
+			return true
+		}
+	}
+	return false
+}
+
+// respond builds the answer for a route that matched.
+//
+// One identifier per prefix for the whole response, across the body and the
+// headers, so a body that names {id:cs_} and a Location header that names it
+// too agree. The body is filled before the headers, so identifiers are minted
+// in the same order every run.
 func (e *Engine) respond(p Pack, m Match, requestBody []byte) Response {
 	r := m.Route
 	status := r.Status
@@ -259,54 +444,149 @@ func (e *Engine) respond(p Pack, m Match, requestBody []byte) Response {
 		status = 200
 	}
 	resp := Response{
-		Status: status, Headers: r.Headers,
-		Pack: p.Name, Route: r.Method + " " + r.Path,
+		Status: status,
+		Pack:   p.Name, Route: r.Method + " " + r.Path,
+		Discard: r.Discard,
 	}
+	minted := map[string]string{}
 
 	switch {
 	case r.Load != "":
 		id := m.Captures["id"]
 		if stored, ok := e.store[r.Load][id]; ok {
 			resp.Body = stored
-			return resp
+		} else {
+			e.missing(&resp, r)
 		}
-		return e.missing(resp, r)
 
 	case r.Merge != "":
 		id := m.Captures["id"]
 		stored, ok := e.store[r.Merge][id]
 		if !ok {
-			return e.missing(resp, r)
+			e.missing(&resp, r)
+			break
 		}
-		merged := merge(stored, e.fillWith(r.Body, m, requestBody, true))
+		merged := merge(stored, e.fillMinted(r.Body, m, requestBody, true, minted))
 		e.remember(r.Merge, merged)
 		resp.Body = merged
-		return resp
 
 	case r.List != "":
-		resp.Body = e.list(r.List, r.Body, m)
-		return resp
+		resp.Body = e.list(r.List, r.Body, m, minted)
+
+	case r.BodyBase64 != "" || r.Text != "":
+		resp.Body = e.raw(r, m, requestBody, minted)
+
+	default:
+		filled := e.fillMinted(r.Body, m, requestBody, false, minted)
+		if r.Store != "" {
+			e.remember(r.Store, filled)
+		}
+		resp.Body = filled
 	}
 
-	filled := e.fill(r.Body, m, requestBody)
-	if r.Store != "" {
-		e.remember(r.Store, filled)
+	resp.Headers = e.headers(r, m, requestBody, minted)
+	// A raw body has no JSON default to fall back on, so it names its own
+	// type unless the route did. Without this a binary body went out as
+	// application/json and a client decoded it as text.
+	if isRaw(r) && !hasHeader(resp.Headers, "Content-Type") {
+		if resp.Headers == nil {
+			resp.Headers = map[string]string{}
+		}
+		resp.Headers["Content-Type"] = rawDefaultType(r)
 	}
-	resp.Body = filled
 	return resp
+}
+
+// isRaw reports whether a route answers with a text or binary body rather than
+// a JSON one. A route that stores, loads, merges or lists is always JSON, and
+// Parse refuses the combination, so this checks the body kind alone.
+func isRaw(r Route) bool {
+	return r.Text != "" || r.BodyBase64 != ""
+}
+
+func rawDefaultType(r Route) string {
+	if r.BodyBase64 != "" {
+		return "application/octet-stream"
+	}
+	return "text/plain; charset=utf-8"
+}
+
+// raw returns a text or binary body. Binary is never substituted, because a
+// placeholder written into bytes that are not text would change them.
+func (e *Engine) raw(r Route, m Match, requestBody []byte, minted map[string]string) []byte {
+	if r.BodyBase64 != "" {
+		if r.binary != nil {
+			return r.binary
+		}
+		// A route built in Go rather than parsed has not been decoded yet. The
+		// error is ignored here because Parse is where a bad one is refused.
+		decoded, _ := base64.StdEncoding.DecodeString(r.BodyBase64)
+		return decoded
+	}
+	return []byte(e.fillText(r.Text, m, requestBody, minted))
+}
+
+// headers fills the route's response headers.
+//
+// Values are substituted like a text body, and the names are taken in sorted
+// order so that the identifiers they mint are minted in the same order every
+// run. A CR or LF that a substitution brings in is removed, because a value
+// from the request body can contain a newline, and a header with one in it
+// would let the request write headers of its own into the response.
+func (e *Engine) headers(r Route, m Match, requestBody []byte, minted map[string]string) map[string]string {
+	if len(r.Headers) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(r.Headers))
+	for name := range r.Headers {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	out := make(map[string]string, len(r.Headers))
+	for _, name := range names {
+		value := e.fillText(r.Headers[name], m, requestBody, minted)
+		out[name] = strings.NewReplacer("\r", "", "\n", "").Replace(value)
+	}
+	return out
+}
+
+// hasHeader reports whether a response header set names one, in any case.
+func hasHeader(h map[string]string, name string) bool {
+	for k := range h {
+		if strings.EqualFold(k, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// fillText substitutes captures, request fields, identifiers and the fixed
+// instant into a text value. Not the {json:...} scalars, which only mean
+// anything inside a JSON body.
+func (e *Engine) fillText(s string, m Match, requestBody []byte, minted map[string]string) string {
+	fields := fieldsOf(requestBody)
+	out := s
+	for name, value := range m.Captures {
+		out = strings.ReplaceAll(out, "{"+name+"}", value)
+	}
+	out = blankUncaptured(out, m)
+	for name, value := range fields {
+		out = strings.ReplaceAll(out, "{request."+name+"}", value)
+	}
+	out = blankUnfilled(out, "{request.")
+	return e.generateWith(out, minted)
 }
 
 // missing answers a Load or a Merge that named an object nobody created.
 //
 // The provider's own error shape, because an application handling a missing
 // object expects that shape and not a bare 404.
-func (e *Engine) missing(resp Response, r Route) Response {
+func (e *Engine) missing(resp *Response, r Route) {
 	resp.Status = 404
 	resp.Body = r.NotFound
 	if resp.Body == nil {
 		resp.Body = []byte(`{"error":{"type":"invalid_request_error","message":"No such object"}}`)
 	}
-	return resp
 }
 
 // merge applies an update over a stored object, one level deep.
@@ -358,7 +638,7 @@ func (e *Engine) remember(collection string, body json.RawMessage) {
 }
 
 // list wraps what was stored in the pack's own list shape.
-func (e *Engine) list(collection string, shape json.RawMessage, m Match) json.RawMessage {
+func (e *Engine) list(collection string, shape json.RawMessage, m Match, minted map[string]string) json.RawMessage {
 	items := make([]json.RawMessage, 0, len(e.order[collection]))
 	for _, id := range e.order[collection] {
 		items = append(items, e.store[collection][id])
@@ -370,7 +650,7 @@ func (e *Engine) list(collection string, shape json.RawMessage, m Match) json.Ra
 	if len(shape) == 0 {
 		return data
 	}
-	filled := e.fill(shape, m, nil)
+	filled := e.fillMinted(shape, m, nil, false, minted)
 	// The shape names where the items go with a placeholder, which is
 	// replaced with the array rather than with a string.
 	return json.RawMessage(strings.ReplaceAll(string(filled), `"{items}"`, string(data)))
@@ -381,16 +661,13 @@ func (e *Engine) list(collection string, shape json.RawMessage, m Match) json.Ra
 // Three sources, in order: what the path captured, what the request body
 // carried, and generated values. The order matters because a pack that names
 // {id} in both a path and a body means the path's.
-func (e *Engine) fill(body json.RawMessage, m Match, requestBody []byte) json.RawMessage {
-	return e.fillWith(body, m, requestBody, false)
-}
-
 // unfilledMark stands in for a field the request said nothing about, between
 // substitution and the pass that removes it. A string rather than a sentinel
 // value so that the body is still JSON while it is in there.
 const unfilledMark = `"__af_unfilled__"`
 
-// fillWith is fill, with a choice about a field the request did not supply.
+// fillMinted fills a JSON body, with a choice about a field the request did
+// not supply, and with the response's identifiers in minted.
 //
 // Everywhere but a merge, an unsupplied field becomes empty or null: a create
 // answers with the object it created, and a field the caller omitted is a field
@@ -400,8 +677,8 @@ const unfilledMark = `"__af_unfilled__"`
 // email and name has to leave email exactly as it was when the caller sent only
 // a name. Blanking it would make every update a partial wipe, and renaming a
 // customer would clear its address.
-func (e *Engine) fillWith(
-	body json.RawMessage, m Match, requestBody []byte, dropUnsupplied bool,
+func (e *Engine) fillMinted(
+	body json.RawMessage, m Match, requestBody []byte, dropUnsupplied bool, minted map[string]string,
 ) json.RawMessage {
 	if len(body) == 0 {
 		return body
@@ -411,6 +688,7 @@ func (e *Engine) fillWith(
 	for name, value := range m.Captures {
 		out = strings.ReplaceAll(out, "{"+name+"}", value)
 	}
+	out = blankUncaptured(out, m)
 	for name, value := range fields {
 		out = strings.ReplaceAll(out, "{request."+name+"}", value)
 	}
@@ -426,7 +704,7 @@ func (e *Engine) fillWith(
 	// the placeholder leakage that proves nobody looked at the output.
 	out = blankUnfilled(out, "{request.")
 	out = scalars(out, m.Captures, fields, blank)
-	out = e.generate(out)
+	out = e.generateWith(out, minted)
 	if dropUnsupplied {
 		out = removeUnfilled(out)
 	}
@@ -588,8 +866,17 @@ func scalarFor(name string, captures, fields map[string]string, unsupplied strin
 	return raw
 }
 
-// fieldsOf flattens a request body one level, and also reads form encoding,
-// because half of these providers take forms.
+// fieldsOf flattens a request body one level, and also reads form encoding
+// and multipart/form-data, because providers like OpenAI use multipart for
+// audio uploads.
+//
+// The multipart parser reads the first 1 MiB of the body (what the engine
+// provides for matching). If the body starts with "--" and its first line is
+// a boundary, the parts are parsed and every NON-FILE part (a part whose
+// Content-Disposition has no filename) is exposed as fields[name] = value
+// (trailing CRLF trimmed). File parts are never exposed. A field that comes
+// after a large file part is not seen because only the first 1 MiB is read;
+// this is accepted.
 func fieldsOf(body []byte) map[string]string {
 	out := map[string]string{}
 	if len(body) == 0 {
@@ -600,7 +887,16 @@ func fieldsOf(body []byte) map[string]string {
 		flatten("", obj, out)
 		return out
 	}
-	for _, pair := range strings.Split(string(body), "&") {
+	bodyStr := string(body)
+	if strings.HasPrefix(bodyStr, "--") {
+		if fields, ok := parseMultipartFields(bodyStr); ok {
+			for k, v := range fields {
+				out[k] = v
+			}
+			return out
+		}
+	}
+	for _, pair := range strings.Split(bodyStr, "&") {
 		k, v, found := strings.Cut(pair, "=")
 		if !found {
 			continue
@@ -608,6 +904,55 @@ func fieldsOf(body []byte) map[string]string {
 		out[unescapeForm(k)] = unescapeForm(v)
 	}
 	return out
+}
+
+// parseMultipartFields parses a multipart/form-data body and returns non-file
+// fields. It returns (fields, true) if the body appears to be multipart and
+// parsing succeeded; otherwise (nil, false).
+func parseMultipartFields(body string) (map[string]string, bool) {
+	lines := strings.SplitN(body, "\n", 2)
+	if len(lines) < 2 {
+		return nil, false
+	}
+	boundary := strings.TrimSpace(lines[0])
+	if boundary == "" || !strings.HasPrefix(boundary, "--") {
+		return nil, false
+	}
+	// The boundary in the body includes the leading --; the delimiter between
+	// parts is \r\n--boundary\r\n or \n--boundary\n. We'll use the standard
+	// library's multipart reader which handles this correctly.
+	reader := multipart.NewReader(strings.NewReader(body), boundary[2:])
+	fields := map[string]string{}
+	for {
+		part, err := reader.NextPart()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			// Stop at first parse error, keep what was read.
+			break
+		}
+		disposition := part.Header.Get("Content-Disposition")
+		_, params, err := mime.ParseMediaType(disposition)
+		if err != nil {
+			continue
+		}
+		name := params["name"]
+		if name == "" {
+			continue
+		}
+		// Skip file parts (those with a filename parameter).
+		if _, hasFilename := params["filename"]; hasFilename {
+			continue
+		}
+		data, err := io.ReadAll(part)
+		if err != nil {
+			continue
+		}
+		// Trim trailing CRLF that may be present in the part body.
+		fields[name] = strings.TrimSuffix(string(data), "\r\n")
+	}
+	return fields, true
 }
 
 func flatten(prefix string, obj map[string]any, out map[string]string) {
@@ -665,8 +1010,12 @@ func blankUnfilled(s, prefix string) string {
 // workflow could not be compared.
 const fixedNow = "1767225600"
 
-// generate fills the placeholders a pack uses for identifiers and timestamps.
-func (e *Engine) generate(s string) string {
+// generateWith fills the placeholders a pack uses for identifiers and
+// timestamps, minting identifiers into the given map.
+//
+// The map is the response's, not the body's, so that a prefix used in the body
+// and again in a header of the same response is one identifier.
+func (e *Engine) generateWith(s string, minted map[string]string) string {
 	// One identifier per prefix per response: a body that names {id:cs_} twice
 	// means one checkout session, not two.
 	//
@@ -678,7 +1027,6 @@ func (e *Engine) generate(s string) string {
 	// that had never been created. Neither could be seen from the pack file,
 	// and the pack's own test asserted only that the url contained
 	// checkout.stripe.com.
-	minted := map[string]string{}
 	for strings.Contains(s, "{id:") {
 		start := strings.Index(s, "{id:")
 		end := strings.Index(s[start:], "}")
@@ -709,44 +1057,155 @@ func pad(n int) string {
 }
 
 // matchRoute reports whether a route applies, and what its path captured.
-func matchRoute(r Route, method, path string) (Match, bool) {
+//
+// A route's when conditions are checked after its path, and each one that
+// holds adds four to the specificity, so a conditional route beats the same
+// route without the condition.
+//
+// Aliases are tried after the primary Path; the match with the highest
+// specificity wins, and its captures are used.
+func matchRoute(r Route, method, path string, fields map[string]string, query url.Values) (Match, bool) {
 	if r.Method != "" && !strings.EqualFold(r.Method, method) {
 		return Match{}, false
 	}
-	captures := map[string]string{}
-	score := 0
-	if r.Method != "" {
-		score += 1
-	}
 
-	want := strings.Split(strings.Trim(r.Path, "/"), "/")
-	have := strings.Split(strings.Trim(path, "/"), "/")
-
-	for i, seg := range want {
-		if seg == "**" {
-			// Matches the rest, and scores nothing, so a specific route always
-			// wins over a catch all.
-			return Match{Route: r, Captures: captures, Specificity: score}, true
-		}
-		if i >= len(have) {
-			return Match{}, false
-		}
-		switch {
-		case strings.HasPrefix(seg, "{") && strings.HasSuffix(seg, "}"):
-			captures[seg[1:len(seg)-1]] = have[i]
-			score += 2
-		case seg == have[i]:
-			// A literal beats a placeholder, so /v1/customers/deleted wins
-			// over /v1/customers/{id} without the author thinking about order.
-			score += 10
-		default:
-			return Match{}, false
+	paths := append([]string{r.Path}, r.Aliases...)
+	pathNames := map[string]bool{}
+	for _, p := range paths {
+		for _, seg := range strings.Split(strings.Trim(p, "/"), "/") {
+			if len(seg) > 2 && strings.HasPrefix(seg, "{") && strings.HasSuffix(seg, "}") {
+				pathNames[seg[1:len(seg)-1]] = true
+			}
 		}
 	}
-	if len(have) != len(want) {
+	var bestCaptures map[string]string
+	bestScore := -1
+
+	for _, p := range paths {
+		captures := map[string]string{}
+		score := 0
+		if r.Method != "" {
+			score += 1
+		}
+
+		want := strings.Split(strings.Trim(p, "/"), "/")
+		have := strings.Split(strings.Trim(path, "/"), "/")
+
+		rest := false
+		ok := true
+		for i, seg := range want {
+			if seg == "**" {
+				rest = true
+				break
+			}
+			if i >= len(have) {
+				ok = false
+				break
+			}
+			switch {
+			case strings.HasPrefix(seg, "{") && strings.HasSuffix(seg, "}"):
+				captures[seg[1:len(seg)-1]] = have[i]
+				score += 2
+			case seg == have[i]:
+				score += 10
+			default:
+				ok = false
+				break
+			}
+		}
+		if !ok {
+			continue
+		}
+		if !rest && len(have) != len(want) {
+			continue
+		}
+		whenOK := true
+		for key, value := range r.When {
+			if !conditionHolds(key, value, fields, query) {
+				whenOK = false
+				break
+			}
+			score += 4
+		}
+		if !whenOK {
+			continue
+		}
+		if score > bestScore {
+			bestScore = score
+			bestCaptures = captures
+		}
+	}
+
+	if bestScore < 0 {
 		return Match{}, false
 	}
-	return Match{Route: r, Captures: captures, Specificity: score}, true
+	return Match{Route: r, Captures: bestCaptures, Specificity: bestScore, pathNames: pathNames}, true
+}
+
+// blankUncaptured empties the {name} placeholders that belong to this route's
+// path or an alias but that the matched path did not capture. Only the route's
+// own capture names are touched, so a literal brace sequence elsewhere in the
+// answer stays as the pack wrote it.
+func blankUncaptured(s string, m Match) string {
+	for name := range m.pathNames {
+		if _, captured := m.Captures[name]; !captured {
+			s = strings.ReplaceAll(s, "{"+name+"}", "")
+		}
+	}
+	return s
+}
+
+// conditionHolds reports whether one when condition is met by a request.
+//
+// A body field is looked up as flatten names it. A query parameter is any of
+// its values, so a repeated parameter matches when one of them does.
+func conditionHolds(key, want string, fields map[string]string, query url.Values) bool {
+	var have []string
+	if name, ok := strings.CutPrefix(key, "query."); ok {
+		have = query[name]
+	} else if v, ok := fields[key]; ok {
+		have = []string{v}
+	}
+	for _, v := range have {
+		if want == "*" {
+			if v != "" {
+				return true
+			}
+			continue
+		}
+		if v == want {
+			return true
+		}
+	}
+	return false
+}
+
+// reservedHeaders are the names a pack may not set. The first three are the
+// framing of the response, and a pack that wrote its own would corrupt the
+// body the client reads. Host is refused because a response does not carry
+// one. X-Antifailure-Mock is the marker that says the answer came from a pack,
+// and a pack that could remove it would make a mock look like a real answer.
+var reservedHeaders = []string{
+	"Content-Length", "Connection", "Transfer-Encoding", "Host", "X-Antifailure-Mock",
+}
+
+// validHeaderName reports whether a name is an RFC 7230 token, which is the
+// only thing a header name may be. Anything else is a name that could carry a
+// separator or a line break.
+func validHeaderName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		switch {
+		case c >= '0' && c <= '9', c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z':
+		case strings.IndexByte("!#$%&'*+-.^_`|~", c) >= 0:
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // Names returns the loaded pack names, sorted.

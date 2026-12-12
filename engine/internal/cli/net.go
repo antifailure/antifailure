@@ -537,6 +537,11 @@ type DecisionJSON struct {
 	// Pack and Fixture name what answered a mocked request.
 	Pack    string `json:"pack,omitempty"`
 	Fixture string `json:"fixture,omitempty"`
+	// RequestBytes and RequestType describe an upload a mock route discarded:
+	// how many bytes arrived and their media type. Omitted when nothing was
+	// discarded, because zero bytes is the answer for every other request.
+	RequestBytes int64  `json:"request_bytes,omitempty"`
+	RequestType  string `json:"request_type,omitempty"`
 	// Emulator names which emulator answered, and KeyID is the access key
 	// identifier the request was signed with, never the secret.
 	//
@@ -658,6 +663,7 @@ func decisionDoc(d local.Decision) DecisionJSON {
 		Bytes: d.Bytes, Reason: d.Reason, Error: d.Error,
 		Substituted: d.Substituted, Synthesized: d.Synthesized,
 		Pack: d.Pack, Fixture: d.Fixture,
+		RequestBytes: d.RequestBytes, RequestType: d.RequestType,
 		Emulator: d.Emulator, KeyID: d.KeyID,
 		Duration: d.Duration, WaitedMs: d.WaitedMs, Limit: d.Limit,
 		Via: d.Via, HostOnly: d.HostOnly, Stream: d.Stream, Seq: d.Seq,
@@ -721,6 +727,16 @@ func outcomeOf(d local.Decision) string {
 		} else {
 			out += ", " + from
 		}
+	}
+	// An upload that was discarded says so, with its size and type, because
+	// that is the whole record of it: the bytes were never kept, so this line
+	// is what an auditor can read about what was sent.
+	if d.RequestBytes > 0 {
+		received := "received " + humanBytes(uint64(d.RequestBytes))
+		if d.RequestType != "" {
+			received += " " + d.RequestType
+		}
+		out = join(out, received+", discarded")
 	}
 	if d.WaitedMs > 0 {
 		held := fmt.Sprintf("held %dms", d.WaitedMs)

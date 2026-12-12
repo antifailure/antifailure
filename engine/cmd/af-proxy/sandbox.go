@@ -10,7 +10,9 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/antifailure/antifailure/engine/internal/mockpack"
 	"github.com/antifailure/antifailure/engine/internal/policy"
@@ -178,12 +180,24 @@ func applySandbox(req *http.Request, host, credential string) {
 // in, rather than an empty 200. An application that receives nothing usually
 // carries on and fails somewhere unrelated, which is the failure this mode
 // exists to avoid rather than cause.
+//
+// The body is read for matching only up to its first megabyte. A route that
+// discards its upload drains the rest and keeps none of it: the bytes are
+// counted and thrown away, bounded at maxDiscardBytes so that a runaway upload
+// still ends, and recorded as a count and a media type and nothing else.
+//
+// The TLS and transparent paths hand this the whole request and it drains
+// fully. The cleartext explicit path (serveInsideTheEnvironment) truncates the
+// body before it gets here, so an upload on that path counts only what it kept.
 func (p *proxy) serveMock(w io.Writer, req *http.Request, host string, rec *record) bool {
 	body, _ := io.ReadAll(io.LimitReader(req.Body, 1<<20))
-	_ = req.Body.Close()
 
-	resp, ok := p.mocks.Answer(host, req.Method, req.URL.Path, body)
+	resp, ok := p.mocks.AnswerRequest(mockpack.Request{
+		Host: host, Method: req.Method, Path: req.URL.Path,
+		Query: req.URL.Query(), Body: body,
+	})
 	if !ok {
+		_ = req.Body.Close()
 		rec.Status = http.StatusNotFound
 		rec.Allowed = false
 		rec.Reason = "No fixture matched this request, and mock mode answers only from fixtures."
@@ -191,6 +205,16 @@ func (p *proxy) serveMock(w io.Writer, req *http.Request, host string, rec *reco
 			mockMissBody(host, req))
 		return true
 	}
+
+	// Drained before the connection is closed, because a closed request body
+	// cannot be read again. The count includes the megabyte already read.
+	if resp.Discard {
+		drained, _ := io.Copy(io.Discard, io.LimitReader(req.Body, maxDiscardBytes))
+		rec.RequestBytes = int64(len(body)) + drained
+		rec.RequestType = mediaTypeOf(req.Header.Get("Content-Type"))
+	}
+	_ = req.Body.Close()
+
 	rec.Status = resp.Status
 	rec.Pack = resp.Pack
 	rec.Fixture = resp.Route
@@ -200,8 +224,43 @@ func (p *proxy) serveMock(w io.Writer, req *http.Request, host string, rec *reco
 	if resp.Headers["Content-Type"] != "" {
 		contentType = resp.Headers["Content-Type"]
 	}
-	writeRawStatus(w, resp.Status, contentType, string(resp.Body))
+	// Every other header of the route follows, Content-Type having been sent
+	// as its own line above. The extras are a copy without it, so it is not
+	// written twice.
+	extra := make(map[string]string, len(resp.Headers))
+	for name, value := range resp.Headers {
+		if !strings.EqualFold(name, "Content-Type") {
+			extra[name] = value
+		}
+	}
+	writeResponseBytes(w, resp.Status, contentType, extra, resp.Body)
 	return true
+}
+
+// maxDiscardBytes bounds how much of one upload is drained. Sixteen gigabytes
+// is far beyond any upload a sandbox test makes, and it is a bound rather than
+// no bound so that a client that never stops sending ends here.
+const maxDiscardBytes = 16 << 30
+
+// mediaTypeOf reduces a Content-Type header to what the decision record keeps
+// of it: the media type with its parameters dropped, no control characters, and
+// at most one hundred characters. The parameters can carry a boundary or a
+// charset, and the record is not the place for either.
+func mediaTypeOf(raw string) string {
+	clean := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, raw)
+	if i := strings.IndexByte(clean, ';'); i >= 0 {
+		clean = clean[:i]
+	}
+	clean = strings.TrimSpace(clean)
+	if runes := []rune(clean); len(runes) > 100 {
+		clean = string(runes[:100])
+	}
+	return clean
 }
 
 func mockMissBody(host string, req *http.Request) string {
@@ -217,10 +276,31 @@ func mockMissBody(host string, req *http.Request) string {
 }
 
 func writeRawStatus(w io.Writer, status int, contentType, body string) {
+	writeResponseBytes(w, status, contentType, nil, []byte(body))
+}
+
+// writeResponseBytes writes a response whose body may be binary and whose
+// headers may be the route's own.
+//
+// Content-Length is the length of the bytes, not of a string, which is what a
+// binary body needs. The extra headers go after the fixed ones in sorted order,
+// so the same route always writes the same bytes. The caller keeps Content-Type
+// out of extra, because it has its own line.
+func writeResponseBytes(w io.Writer, status int, contentType string, extra map[string]string, body []byte) {
+	var b bytes.Buffer
+	fmt.Fprintf(&b, "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nX-Antifailure-Mock: true\r\n",
+		status, http.StatusText(status), contentType)
+	names := make([]string, 0, len(extra))
+	for name := range extra {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		fmt.Fprintf(&b, "%s: %s\r\n", name, extra[name])
+	}
+	fmt.Fprintf(&b, "Content-Length: %d\r\nConnection: close\r\n\r\n", len(body))
+	b.Write(body)
 	// Not checked. The only reason this fails is that the client went away,
 	// and there is no second place to tell it so.
-	_, _ = fmt.Fprintf(w,
-		"HTTP/1.1 %d %s\r\nContent-Type: %s\r\nX-Antifailure-Mock: true\r\n"+
-			"Content-Length: %d\r\nConnection: close\r\n\r\n%s",
-		status, http.StatusText(status), contentType, len(body), body)
+	_, _ = w.Write(b.Bytes())
 }
