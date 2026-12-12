@@ -373,12 +373,39 @@ func TestTheRemedyIsNotPrintedTwiceOnAMachineWithNoRunner(t *testing.T) {
 	}
 }
 
-// And a blocker whose remedy is something else still gets the closing hint,
-// because that is the case the hint exists for.
-func TestABlockerWithADifferentRemedyStillGetsTheClosingHint(t *testing.T) {
-	remedies := []string{"Install node from https://nodejs.org, then run af runner check again."}
-	if namesRunnerInstall(remedies) {
-		t.Error("a node remedy was treated as already naming af runner install")
+// A blocker whose own remedy is something else, such as a missing node, must
+// not end with "Install it with: af runner install": installing the runner does
+// not add node, and for a reader who just ran the command it reads as a
+// contradiction.
+func TestABlockerWithADifferentRemedyGetsNoInstallHint(t *testing.T) {
+	// A browser the check can find, so the only remedy in the report is the
+	// node one. Without it the browser line says "af runner install" and the
+	// old closing hint was suppressed, so the test could not have failed.
+	browsers := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(browsers, "chromium-1234"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PLAYWRIGHT_BROWSERS_PATH", browsers)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	runner := filepath.Join(home, ".antifailure", "runner")
+	if err := os.MkdirAll(filepath.Dir(runner), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(installedTree(t), runner); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", t.TempDir()) // no node
+
+	var buf bytes.Buffer
+	e := &Env{Out: NewOutput(&buf, &buf), WorkDir: t.TempDir(), Getenv: func(string) string { return "" }}
+	cmd := newRunnerCheckCommand(e)
+	cmd.SetContext(t.Context())
+	if err := cmd.RunE(cmd, nil); err == nil {
+		t.Fatalf("a runner with no node exited 0:\n%s", buf.String())
+	}
+	if strings.Contains(buf.String(), "Install it with") {
+		t.Errorf("a closing install hint follows a remedy that is not an install:\n%s", buf.String())
 	}
 }
 
