@@ -39,7 +39,7 @@ func newTestCommand(e *Env) *cobra.Command {
 	var branch, runner string
 	var only []string
 	var attempts, concurrency int
-	var headed, noCache bool
+	var headed, noCache, ci bool
 	cmd := &cobra.Command{
 		Use:   "test",
 		Short: "Run the manifest's workflows against the environment",
@@ -78,6 +78,9 @@ them on this machine whatever the organization decided.`),
 			}
 			if noCache {
 				o.MarkNoCache()
+			}
+			if ci {
+				o.MarkFreshDatabase()
 			}
 
 			// A checks-only project has no environment to drive and nothing to
@@ -219,6 +222,7 @@ them on this machine whatever the organization decided.`),
 	cmd.Flags().BoolVar(&headed, "headed", false, "Show the browser rather than running it hidden")
 	cmd.Flags().BoolVar(&noCache, "no-cache", false,
 		"Run every check again, even when nothing it reads has changed since its last run")
+	cmd.Flags().BoolVar(&ci, "ci", false, "Run in CI mode: always use a fresh database branch")
 	cmd.Flags().StringVar(&runner, "runner", "", "Path to the runner's entry point")
 	cmd.Flags().StringVar(&branch, "branch", "", "Branch to run against, defaulting to the checked out one")
 	return cmd

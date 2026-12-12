@@ -361,3 +361,51 @@ func NewGoldenVersionID(at time.Time, hash string) string {
 	at = at.UTC()
 	return fmt.Sprintf("gv_%s%06d_%s", at.Format("20060102150405"), at.Nanosecond()/1000, hash)
 }
+
+// OwnerRecord identifies the owner of a branch.
+// It carries only hashes and opaque identifiers, never a path, user name, or raw host name.
+type OwnerRecord struct {
+	// OwnerHash is a hash of the owner's identity.
+	OwnerHash string
+	// HostHash is a hash of the host the branch runs on.
+	HostHash string
+	// PID is the process ID that created the branch.
+	PID int
+	// Created is when the branch was created.
+	Created time.Time
+	// Expires is when the branch lease expires.
+	Expires time.Time
+}
+
+// ownerKey is the unexported context key for OwnerRecord.
+type ownerKey struct{}
+
+// WithOwner returns a new context carrying the owner record.
+func WithOwner(ctx context.Context, o OwnerRecord) context.Context {
+	return context.WithValue(ctx, ownerKey{}, o)
+}
+
+// OwnerFrom retrieves the owner record from ctx, if present.
+func OwnerFrom(ctx context.Context) (OwnerRecord, bool) {
+	o, ok := ctx.Value(ownerKey{}).(OwnerRecord)
+	return o, ok
+}
+
+// ExistingBranch pairs a branch with its owner information.
+type ExistingBranch struct {
+	// Branch is the environment's branch.
+	Branch Branch
+	// Owner is the owner record parsed from the branch's annotation.
+	Owner OwnerRecord
+	// HasOwner reports whether the branch carried an owner annotation.
+	HasOwner bool
+}
+
+// BranchInspector is a read-only interface for looking up an existing branch
+// by environment identifier. It never changes the branch, runs no statement on
+// the branch, and writes nothing to the provider's API.
+type BranchInspector interface {
+	// Existing returns the branch for envID, its parsed owner, and whether an
+	// owner was present. It returns (zero, false, nil) when no branch exists.
+	Existing(ctx context.Context, envID string) (ExistingBranch, bool, error)
+}

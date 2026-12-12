@@ -324,7 +324,7 @@ func (o *Orchestrator) bringUpPreviousRelease(
 	prev := o.previousOrchestrator(in.envID, in.tree, in.manifest)
 
 	o.progress("branching " + in.golden + " for " + in.envID)
-	branch, err := s.dbProv.Branch(ctx, in.golden, in.envID)
+	branch, _, err := o.guardedBranch(ctx, s, in.golden, in.envID, false, nil)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -343,7 +343,7 @@ func (o *Orchestrator) bringUpPreviousRelease(
 		// Destroyed whether or not the check passed, for the reason the
 		// rehearsal branch is: a copy of the data that outlives the check is a
 		// copy of the data nobody is watching.
-		if derr := s.dbProv.Destroy(c, branch); derr != nil {
+		if derr := o.guardedDestroy(c, s, in.envID, func(c context.Context) error { return s.dbProv.Destroy(c, branch) }); derr != nil {
 			o.progress("the previous release's branch could not be removed: " +
 				o.opts.Redactor.String(derr.Error()))
 		}

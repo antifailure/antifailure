@@ -554,6 +554,35 @@ func TestAll_ReturnsCompensatedRecordsToo(t *testing.T) {
 	require.Len(t, global, 1)
 }
 
+func TestHasCommitted_ReportsTrueForCommittedRecord(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	ctx := context.Background()
+
+	rec, err := h.j.Intent(ctx, "env_a", "fake", journal.KindDatabaseBranch, "env_a/db", nil)
+	require.NoError(t, err)
+
+	// Before commit, HasCommitted should be false
+	require.False(t, h.j.HasCommitted(ctx, "env_a", "fake", journal.KindDatabaseBranch, "env_a/db"))
+
+	require.NoError(t, h.j.Commit(ctx, rec.ID, "branch-1"))
+
+	// After commit, HasCommitted should be true
+	require.True(t, h.j.HasCommitted(ctx, "env_a", "fake", journal.KindDatabaseBranch, "env_a/db"))
+
+	// Different idempotency key should be false
+	require.False(t, h.j.HasCommitted(ctx, "env_a", "fake", journal.KindDatabaseBranch, "other_key"))
+
+	// Different environment should be false
+	require.False(t, h.j.HasCommitted(ctx, "env_b", "fake", journal.KindDatabaseBranch, "env_a/db"))
+
+	// Different kind should be false
+	require.False(t, h.j.HasCommitted(ctx, "env_a", "fake", journal.KindContainer, "env_a/db"))
+
+	// Different provider should be false
+	require.False(t, h.j.HasCommitted(ctx, "env_a", "other", journal.KindDatabaseBranch, "env_a/db"))
+}
+
 func TestCompensated_EmitsADeletionEvent(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)

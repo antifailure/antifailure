@@ -23927,6 +23927,7 @@ af test --only checkout --headed
 | --- | --- | --- |
 | ` + "`" + `--attempts` + "`" + ` | ` + "`" + `2` + "`" + ` | How many times to try a workflow before deciding. |
 | ` + "`" + `--branch` + "`" + ` | - | Branch to run against, defaulting to the checked out one. |
+| ` + "`" + `--ci` + "`" + ` | ` + "`" + `false` + "`" + ` | Run in CI mode: always use a fresh database branch. |
 | ` + "`" + `--concurrency` + "`" + ` | ` + "`" + `0` + "`" + ` | At most this many workflows marked independent run at once. 0 uses the runner's default: the smaller of 4 and the CPU count, or AF_CONCURRENCY when that is set. |
 | ` + "`" + `--headed` + "`" + ` | ` + "`" + `false` + "`" + ` | Show the browser rather than running it hidden. |
 | ` + "`" + `--no-cache` + "`" + ` | ` + "`" + `false` + "`" + ` | Run every check again, even when nothing it reads has changed since its last run. |
@@ -24165,6 +24166,7 @@ af up --rebuild --hud
 | Flag | Default | What it does |
 | --- | --- | --- |
 | ` + "`" + `--branch` + "`" + ` | - | Branch to create the environment for, defaulting to the checked out one. |
+| ` + "`" + `--fresh` + "`" + ` | ` + "`" + `false` + "`" + ` | Start with a fresh database branch, discarding any existing one. |
 | ` + "`" + `--hud` + "`" + ` | ` + "`" + `false` + "`" + ` | Watch the run on a live dashboard, or a line per event where there is no terminal. |
 | ` + "`" + `--only` + "`" + ` | - | Bring up only these services and what they depend on, by name, comma separated or repeated. |
 | ` + "`" + `--rebuild` + "`" + ` | ` + "`" + `false` + "`" + ` | Build every image again, even when an identical one exists. |
@@ -26533,6 +26535,18 @@ The Supabase branch for this environment could not be switched away from the pro
 | --- | --- |
 | Exit code | ` + "`" + `1` + "`" + ` |
 | Retryable | Yes. The engine retries automatically where it can. |
+| More | [providers/supabase](/docs/providers/supabase) |
+
+### AF-DB-051
+
+The environment's database belongs to another running checkout ({checkout}) and cannot be used. Run 'af down' in that checkout, or wait until the lease expires at {expiry}.
+
+**What to do.** Run 'af down' in the other checkout, or wait until the lease expires. If the other checkout is on another machine, you must wait for the lease to expire.
+
+| | |
+| --- | --- |
+| Exit code | ` + "`" + `1` + "`" + ` |
+| Retryable | No. Retrying the same operation unchanged will fail the same way. |
 | More | [providers/supabase](/docs/providers/supabase) |
 
 ## Detection

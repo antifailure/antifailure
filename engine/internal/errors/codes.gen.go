@@ -260,6 +260,10 @@ const (
 	// from the project's mail provider ({reason}), so the environment was
 	// removed. Antifailure sent no mail.
 	AFDB050 Code = "AF-DB-050"
+	// The environment's database belongs to another running checkout
+	// ({checkout}) and cannot be used. Run 'af down' in that checkout, or
+	// wait until the lease expires at {expiry}.
+	AFDB051 Code = "AF-DB-051"
 
 	// Detection
 	// No application could be detected in {path}.
@@ -1475,6 +1479,15 @@ var catalog = map[Code]Entry{
 		NextStep:  "Run 'af up' again. If it fails the same way, check that the Supabase access token may edit auth settings of branch projects, and run 'af env list' to confirm nothing was left behind.",
 		Docs:      "providers/supabase",
 		Retryable: true,
+		ExitCode:  ExitFailure,
+	},
+	AFDB051: {
+		Code:      AFDB051,
+		Area:      "DB",
+		Message:   "The environment's database belongs to another running checkout ({checkout}) and cannot be used. Run 'af down' in that checkout, or wait until the lease expires at {expiry}.",
+		NextStep:  "Run 'af down' in the other checkout, or wait until the lease expires. If the other checkout is on another machine, you must wait for the lease to expire.",
+		Docs:      "providers/supabase",
+		Retryable: false,
 		ExitCode:  ExitFailure,
 	},
 	AFDET001: {

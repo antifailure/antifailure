@@ -530,6 +530,14 @@ errors:
     retryable: true
     exit_code: 1
 
+  - code: AF-DB-051
+    area: DB
+    message: "The environment's database belongs to another running checkout ({checkout}) and cannot be used. Run 'af down' in that checkout, or wait until the lease expires at {expiry}."
+    next_step: "Run 'af down' in the other checkout, or wait until the lease expires. If the other checkout is on another machine, you must wait for the lease to expire."
+    docs: providers/supabase
+    retryable: false
+    exit_code: 1
+
   # Masking
   - code: AF-MSK-001
     area: MSK

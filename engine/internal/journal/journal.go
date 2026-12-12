@@ -426,6 +426,17 @@ SELECT id, env, provider, kind, idem_key, external_id, state, compensation,
 	return recs[0], true, nil
 }
 
+// HasCommitted reports whether there is a committed record for the given
+// environment, provider, and kind with the given idempotency key.
+func (j *Journal) HasCommitted(ctx context.Context, env, provider string, kind Kind, idemKey string) bool {
+	recs, err := j.query(ctx, `
+SELECT id, env, provider, kind, idem_key, external_id, state, compensation,
+       attempts, last_error, created_at, updated_at
+FROM journal WHERE env = ? AND provider = ? AND kind = ? AND idem_key = ? AND state = ?`,
+		env, provider, string(kind), idemKey, string(StateCommitted))
+	return err == nil && len(recs) > 0
+}
+
 func (j *Journal) query(ctx context.Context, q string, args ...any) ([]Record, error) {
 	rows, err := j.db.SQL().QueryContext(ctx, q, args...)
 	if err != nil {

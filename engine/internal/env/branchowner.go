@@ -1,0 +1,379 @@
+package env
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/antifailure/antifailure/engine/internal/clock"
+	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/lock"
+	"github.com/antifailure/antifailure/engine/pkg/provider"
+)
+
+// ownerPolicyInput carries all inputs needed to decide what to do with an existing branch.
+type ownerPolicyInput struct {
+	Existing                  provider.ExistingBranch
+	Self                      provider.OwnerRecord
+	Now                       time.Time
+	Registry                  map[string]ownerRegistryEntry
+	LockAlive                 func(lockPath string) bool
+	EnvironmentHasResources   func(ctx context.Context) bool
+	JournalHasCommittedBranch bool
+	TTLExpiry                 func(created time.Time) time.Time
+}
+
+// ownerRegistryEntry maps an owner hash to its checkout and lock paths.
+type ownerRegistryEntry struct {
+	CheckoutPath string
+	LockPath     string
+}
+
+// ownerDecision is the result of deciding what to do with an existing branch.
+type ownerDecision struct {
+	Reset bool
+	Line  string
+	Err   error
+}
+
+// decideExistingBranch applies the owner policy to an existing branch.
+// It returns a decision: reset (with optional line to print) or refuse (with a coded error).
+// Fail closed: any doubt results in a refusal with AF-DB-051.
+func decideExistingBranch(ctx context.Context, in ownerPolicyInput) ownerDecision {
+	existing := in.Existing
+	self := in.Self
+	now := in.Now
+
+	// Fail closed: without an owner hash this checkout cannot prove it owns anything.
+	if in.Self.OwnerHash == "" {
+		return ownerDecision{
+			Reset: false,
+			Line:  "",
+			Err:   aferrors.Coded(aferrors.AFDB051, "checkout", "unknown", "expiry", "unknown"),
+		}
+	}
+
+	// Case 1: branch has an owner and it matches this checkout
+	if existing.HasOwner && existing.Owner.OwnerHash == self.OwnerHash {
+		return ownerDecision{Reset: true, Line: "", Err: nil}
+	}
+
+	// Case 2: branch has an owner, same host hash, different owner hash
+	if existing.HasOwner && existing.Owner.HostHash == self.HostHash && existing.Owner.OwnerHash != self.OwnerHash {
+		entry, ok := in.Registry[existing.Owner.OwnerHash]
+		if !ok {
+			// No registry entry for this owner: refuse (fail closed)
+			expiry := existing.Owner.Expires
+			if expiry.IsZero() {
+				// Treat zero expiry as not expired (fail closed)
+				expiry = time.Time{}
+			}
+			var expiryStr string
+			if !expiry.IsZero() {
+				expiryStr = expiry.Format(time.RFC3339)
+			} else {
+				expiryStr = "unknown"
+			}
+			return ownerDecision{
+				Reset: false,
+				Line:  "",
+				Err:   aferrors.Coded(aferrors.AFDB051, "checkout", "another checkout on this machine", "expiry", expiryStr),
+			}
+		}
+
+		// Check liveness via lock and/or environment resources
+		lockAlive := in.LockAlive(entry.LockPath)
+		envAlive := in.EnvironmentHasResources(ctx)
+
+		if lockAlive || envAlive {
+			expiry := existing.Owner.Expires
+			var expiryStr string
+			if !expiry.IsZero() {
+				expiryStr = expiry.Format(time.RFC3339)
+			} else {
+				expiryStr = "unknown"
+			}
+			return ownerDecision{
+				Reset: false,
+				Line:  "",
+				Err:   aferrors.Coded(aferrors.AFDB051, "checkout", entry.CheckoutPath, "expiry", expiryStr),
+			}
+		}
+
+		// Both gone: reset with message
+		line := fmt.Sprintf("The database left by another checkout of this project (%s) was no longer in use, so it was reset.", entry.CheckoutPath)
+		return ownerDecision{Reset: true, Line: line, Err: nil}
+	}
+
+	// Case 3: branch has an owner on a different host
+	if existing.HasOwner && existing.Owner.HostHash != self.HostHash {
+		expiry := existing.Owner.Expires
+		// Zero expiry on another host's branch: treat as not expired (fail closed)
+		if expiry.IsZero() {
+			return ownerDecision{
+				Reset: false,
+				Line:  "",
+				Err:   aferrors.Coded(aferrors.AFDB051, "checkout", "another machine", "expiry", "unknown"),
+			}
+		}
+		if now.Before(expiry) {
+			return ownerDecision{
+				Reset: false,
+				Line:  "",
+				Err:   aferrors.Coded(aferrors.AFDB051, "checkout", "another machine", "expiry", expiry.Format(time.RFC3339)),
+			}
+		}
+		// At or after expiry: reset with message
+		line := "The database left by another machine had passed its expiry, so it was reset."
+		return ownerDecision{Reset: true, Line: line, Err: nil}
+	}
+
+	// Case 4: no owner recorded (legacy branch)
+	if !existing.HasOwner {
+		// The journal record is the stronger signal, so it still wins.
+		if in.JournalHasCommittedBranch {
+			line := "A leftover database for this environment was found and reset."
+			return ownerDecision{Reset: true, Line: line, Err: nil}
+		}
+
+		created := existing.Branch.CreatedAt
+		// Without a creation time the TTL cannot be judged, so refuse.
+		if created.IsZero() {
+			return ownerDecision{
+				Reset: false,
+				Line:  "",
+				Err:   aferrors.Coded(aferrors.AFDB051, "checkout", "a checkout that did not record its owner", "expiry", "unknown"),
+			}
+		}
+		ttlExpiry := in.TTLExpiry(created)
+
+		if now.After(ttlExpiry) {
+			line := "A leftover database for this environment was found and reset."
+			return ownerDecision{Reset: true, Line: line, Err: nil}
+		}
+
+		// Refuse with legacy checkout description and TTL expiry
+		return ownerDecision{
+			Reset: false,
+			Line:  "",
+			Err:   aferrors.Coded(aferrors.AFDB051, "checkout", "a checkout that did not record its owner", "expiry", ttlExpiry.Format(time.RFC3339)),
+		}
+	}
+
+	// Should not reach here, but fail closed if we do
+	return ownerDecision{
+		Reset: false,
+		Line:  "",
+		Err:   aferrors.Coded(aferrors.AFDB051, "checkout", "unknown", "expiry", "unknown"),
+	}
+}
+
+// ownerRegistryPath returns the path to the per-user owner registry file.
+func ownerRegistryPath() (string, error) {
+	configDir, err := os.UserConfigDir()
+	if err != nil {
+		return "", fmt.Errorf("branchowner: user config dir: %w", err)
+	}
+	regDir := filepath.Join(configDir, "antifailure")
+	if err := os.MkdirAll(regDir, 0o700); err != nil {
+		return "", fmt.Errorf("branchowner: create registry dir: %w", err)
+	}
+	return filepath.Join(regDir, "owners.json"), nil
+}
+
+// recordOwner records an owner entry in the registry atomically.
+// Directory mode 0700, file mode 0600. The new contents go to a uniquely named
+// temp file (so a stale temp file can never block a later writer) and are
+// renamed over the registry. Read-modify-write runs under an exclusive lock on
+// a sidecar .lock file, using the portable lock package so it builds on Windows.
+func recordOwner(ctx context.Context, path string, ownerHash string, e ownerRegistryEntry) error {
+	regDir := filepath.Dir(path)
+	if err := os.MkdirAll(regDir, 0o700); err != nil {
+		return fmt.Errorf("branchowner: create registry dir: %w", err)
+	}
+
+	l, err := lock.AcquireWithin(ctx, path+".lock", clock.New(), "af owner registry", 30*time.Second)
+	if err != nil {
+		return fmt.Errorf("branchowner: lock registry: %w", err)
+	}
+	defer func() { _ = l.Release() }()
+
+	// Read existing registry
+	reg, err := readOwnerRegistry(path)
+	if err != nil {
+		// A registry nobody can read must not stop every later run. It is set
+		// aside and a new one started: the entries lost only make another
+		// checkout's lookup of its owner fail, and a failed lookup is a
+		// refusal, never a reset.
+		if renameErr := os.Rename(path, path+".corrupt"); renameErr != nil {
+			return err
+		}
+		reg = make(map[string]ownerRegistryEntry)
+	}
+
+	// Update entry
+	reg[ownerHash] = e
+
+	// Write atomically via a unique temp file + rename. CreateTemp makes the file 0600.
+	f, err := os.CreateTemp(regDir, "owners-*.tmp")
+	if err != nil {
+		return fmt.Errorf("branchowner: create temp registry: %w", err)
+	}
+	tmpPath := f.Name()
+	enc := json.NewEncoder(f)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(reg); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("branchowner: encode registry: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("branchowner: close temp registry: %w", err)
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("branchowner: rename registry: %w", err)
+	}
+
+	return nil
+}
+
+// readOwnerRegistry reads the owner registry from disk without taking a lock.
+// Writes are atomic renames, so a read sees either the whole old file or the whole new one.
+// Returns an empty map if the file does not exist.
+// Returns an error if the file exists but is corrupt.
+func readOwnerRegistry(path string) (map[string]ownerRegistryEntry, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return make(map[string]ownerRegistryEntry), nil
+		}
+		return nil, fmt.Errorf("branchowner: read registry: %w", err)
+	}
+	var reg map[string]ownerRegistryEntry
+	if err := json.Unmarshal(data, &reg); err != nil {
+		return nil, fmt.Errorf("branchowner: parse registry: %w", err)
+	}
+	if reg == nil {
+		reg = make(map[string]ownerRegistryEntry)
+	}
+	return reg, nil
+}
+
+// digest12 returns the first 12 hex characters of sha256(s).
+// It is named digest12 because package env already has a shortHash helper.
+func digest12(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])[:12]
+}
+
+// machineIDRetries is how many times machineID reads a machine-id file that another
+// process has just created but not yet written. A variable so tests can shorten it.
+var machineIDRetries = 20
+
+// machineIDRetryWait is the pause between those reads.
+const machineIDRetryWait = 10 * time.Millisecond
+
+// machineID returns the stable per-user machine identifier. It is kept in a
+// machine-id file beside the owner registry, so it does not change when the
+// network changes the hostname. The file is created once, with an exclusive
+// create, so concurrent first use agrees on one id.
+func machineID(registryPath string) (string, error) {
+	dir := filepath.Dir(registryPath)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", fmt.Errorf("branchowner: create machine id dir: %w", err)
+	}
+	path := filepath.Join(dir, "machine-id")
+
+	readID := func() (string, error) {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return "", nil
+			}
+			return "", fmt.Errorf("branchowner: read machine id: %w", err)
+		}
+		return strings.TrimSpace(string(data)), nil
+	}
+
+	id, err := readID()
+	if err != nil {
+		return "", err
+	}
+	if id != "" {
+		return id, nil
+	}
+
+	raw := make([]byte, 16)
+	if _, err := rand.Read(raw); err != nil {
+		return "", fmt.Errorf("branchowner: generate machine id: %w", err)
+	}
+	id = hex.EncodeToString(raw)
+
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err == nil {
+		if _, err := f.WriteString(id); err != nil {
+			_ = f.Close()
+			return "", fmt.Errorf("branchowner: write machine id: %w", err)
+		}
+		if err := f.Close(); err != nil {
+			return "", fmt.Errorf("branchowner: close machine id: %w", err)
+		}
+		return id, nil
+	}
+	if !errors.Is(err, os.ErrExist) {
+		return "", fmt.Errorf("branchowner: create machine id: %w", err)
+	}
+
+	// Another process created the file first. Read its id, waiting while it is still empty.
+	for attempt := 0; attempt < machineIDRetries; attempt++ {
+		if attempt > 0 {
+			time.Sleep(machineIDRetryWait)
+		}
+		got, err := readID()
+		if err != nil {
+			return "", err
+		}
+		if got != "" {
+			return got, nil
+		}
+	}
+	return "", fmt.Errorf("branchowner: machine id file %s is empty", path)
+}
+
+// ownerHashFor computes the owner hash from a checkout path and machine id.
+// Returns the first 12 hex characters of sha256(checkoutPath + "|" + machine).
+func ownerHashFor(checkoutPath, machine string) string {
+	return digest12(checkoutPath + "|" + machine)
+}
+
+// hostHashFor computes the host hash from a machine id.
+// Returns the first 12 hex characters of sha256(machine).
+func hostHashFor(machine string) string {
+	return digest12(machine)
+}
+
+// lockBranchDecision takes the exclusive lock that serializes "look at the existing
+// branch, decide, then create or reset" for one environment, between processes on
+// this machine. The returned release func must be called when that work is done.
+func lockBranchDecision(ctx context.Context, registryPath, envID string) (release func(), err error) {
+	dir := filepath.Dir(registryPath)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, fmt.Errorf("branchowner: create lock dir: %w", err)
+	}
+	lockPath := filepath.Join(dir, "branch-"+digest12(envID)+".lock")
+	l, err := lock.AcquireWithin(ctx, lockPath, clock.New(), "af database branch", 5*time.Minute)
+	if err != nil {
+		return nil, fmt.Errorf("branchowner: lock branch decision: %w", err)
+	}
+	return func() { _ = l.Release() }, nil
+}

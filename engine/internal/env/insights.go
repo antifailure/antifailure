@@ -241,7 +241,8 @@ func (o *Orchestrator) rehearsalBranch(
 	}
 
 	o.progress("branching " + version + " to rehearse the migrations against")
-	branch, err := s.dbProv.Branch(ctx, version, o.envID+"-rehearsal")
+	rehearsalEnv := o.envID + "-rehearsal"
+	branch, _, err := o.guardedBranch(ctx, s, version, rehearsalEnv, false, nil)
 	if err != nil {
 		return nil, nil, "", err
 	}
@@ -251,7 +252,7 @@ func (o *Orchestrator) rehearsalBranch(
 		// is a copy of the data nobody is watching.
 		c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
 		defer cancel()
-		_ = s.dbProv.Destroy(c, branch)
+		_ = o.guardedDestroy(c, s, rehearsalEnv, func(c context.Context) error { return s.dbProv.Destroy(c, branch) })
 	}
 
 	// The rehearsal runs the migrations against this branch, so its mail

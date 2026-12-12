@@ -113,6 +113,8 @@ type lifecycleOptions struct {
 	// screen when it is running, and a Printf into a Bubble Tea frame corrupts
 	// it, so the same information travels as events instead.
 	silent bool
+	// fresh forces a fresh database branch even when an existing one could be reused.
+	fresh bool
 	// manifest, when set, is used instead of one read from disk, and root is
 	// the directory it describes. This is how a command that drafted a
 	// manifest in memory runs on it without writing a file nobody committed.
@@ -179,7 +181,7 @@ func progressFor(e *Env) *Progress {
 }
 
 func orchestratorWithManifest2(env2 *Env, opts lifecycleOptions) (*env.Orchestrator, *schema.Manifest, error) {
-	branch, rebuild := opts.branch, opts.rebuild
+	branch, rebuild, fresh := opts.branch, opts.rebuild, opts.fresh
 	m, root := opts.manifest, opts.root
 	if m == nil {
 		path, err := manifest.Find(env2.WorkDir)
@@ -211,7 +213,8 @@ func orchestratorWithManifest2(env2 *Env, opts lifecycleOptions) (*env.Orchestra
 		Repository: currentRepository(env2, root), PullRequest: currentPullRequest(env2),
 		Rebuild: rebuild, Redactor: r, Verbose: env2.Out.Verbose, Getenv: env2.Getenv,
 		ControlPlaneURL: cpURL, ControlPlaneToken: cpToken,
-		Progress: progressEmitter(env2, opts, r),
+		Progress:      progressEmitter(env2, opts, r),
+		FreshDatabase: fresh,
 	})
 	if err != nil {
 		return nil, nil, err
@@ -390,6 +393,7 @@ func newUpCommand(e *Env) *cobra.Command {
 	var branch string
 	var rebuild bool
 	var live bool
+	var fresh bool
 	var only []string
 	cmd := &cobra.Command{
 		Use:   "up",
@@ -423,7 +427,7 @@ JSON form lists the same phases under phases.`),
 			if fork := forkGate(e); fork.Refused {
 				return refuseFork(fork)
 			}
-			opts := lifecycleOptions{branch: branch, rebuild: rebuild, silent: live}
+			opts := lifecycleOptions{branch: branch, rebuild: rebuild, silent: live, fresh: fresh}
 			if len(only) > 0 {
 				path, err := manifest.Find(e.WorkDir)
 				if err != nil {
@@ -516,6 +520,7 @@ JSON form lists the same phases under phases.`),
 	}
 	cmd.Flags().StringVar(&branch, "branch", "", "Branch to create the environment for, defaulting to the checked out one")
 	cmd.Flags().BoolVar(&rebuild, "rebuild", false, "Build every image again, even when an identical one exists")
+	cmd.Flags().BoolVar(&fresh, "fresh", false, "Start with a fresh database branch, discarding any existing one")
 	cmd.Flags().BoolVar(&live, "hud", false,
 		"Watch the run on a live dashboard, or a line per event where there is no terminal")
 	cmd.Flags().StringSliceVar(&only, "only", nil,

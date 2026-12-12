@@ -6,13 +6,10 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"net/url"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/antifailure/antifailure/engine/internal/clock"
 	"github.com/antifailure/antifailure/engine/internal/db/pgcopy"
@@ -181,6 +178,7 @@ func (p *Provider) ReportProgressTo(report func(line string)) {
 }
 
 var _ provider.ProgressReporting = (*Provider)(nil)
+var _ provider.BranchInspector = (*Provider)(nil)
 
 // ipv4Available reports whether host has an IPv4 address, using the injected
 // probe when one is set and the default lookup otherwise.
@@ -512,49 +510,11 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 		}
 	}
 
-	// Idempotent by environment. The engine retries after a timeout, and a
-	// retry that creates a second branch is how an orphan is made, which here
-	// is a second running project billed by the hour.
-	if existing, ok := findNamed(branches, name); ok {
-		b := provider.Branch{
-			EnvID:       envID,
-			From:        parseAnnotation(existing.GitBranch).From,
-			ProviderRef: existing.ID,
-			CreatedAt:   existing.CreatedAt,
-		}
-		if b.From == "" {
-			b.From = version
-		}
-		// Returning it is not enough. Creating a branch and filling it are two
-		// calls, and the retry that reaches this line is most likely a retry
-		// because the second one failed. Handing back the branch without
-		// looking would hand back an EMPTY database, and an environment whose
-		// database is empty because a copy failed silently is the failure this
-		// whole product exists to make impossible.
-		filled, err := p.holdsVersion(ctx, b, b.From)
-		if err != nil {
-			// Not knowing is reported rather than guessed. Refilling on a bad
-			// answer would empty a branch an application has been writing to,
-			// and returning it would be the silent gap above.
-			return b, err
-		}
-		if filled {
-			return b, nil
-		}
-		if err := p.fill(ctx, b, version, nil); err != nil {
-			return b, err
-		}
-		return b, nil
-	}
-
+	// The golden presence check MUST run before any found-branch handling,
+	// because a reset needs the golden to exist. A stale listing would tell
+	// somebody their verified golden had failed verification, so we refresh
+	// once if the golden is not found.
 	if _, ok := findNamed(branches, PrefixGolden+version); !ok {
-		// A candidate under this version means the refusal is about masking
-		// rather than about a missing version, so the operator is told which of
-		// the two problems they have. Both claims are strong enough to be worth
-		// one more look first: Supabase acknowledges a rename before its
-		// listing shows it, and publishing a golden IS a rename, so a stale
-		// listing here would tell somebody their verified golden had failed
-		// verification.
 		fresh, refreshErr := p.client.ownBranches(ctx)
 		if refreshErr == nil {
 			branches = fresh
@@ -565,6 +525,22 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 			}
 			return provider.Branch{}, aferrors.Coded(aferrors.AFDB004, "version", version)
 		}
+	}
+
+	// Idempotent by environment. The engine retries after a timeout, and a
+	// retry that creates a second branch is how an orphan is made, which here
+	// is a second running project billed by the hour.
+	//
+	// A found environment branch is NEVER returned as is. The holdsVersion
+	// check used to distinguish a retry (empty branch) from a used branch
+	// (branch the application wrote to), but it cannot: a branch that holds
+	// the golden's version marker may still have been written to after the
+	// fill. A retry after a timeout and a used branch are now treated the
+	// same way: the branch is reset (emptied and restored from the CURRENT
+	// golden `version` through the same fill path a new branch uses). This
+	// costs one restore and can never hand back a used database.
+	if existing, ok := findNamed(branches, name); ok {
+		return p.resetFound(ctx, existing, version, envID)
 	}
 
 	if p.maxBranches > 0 {
@@ -588,28 +564,46 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 	dump := p.startGoldenDump(ctx, version)
 	defer dump.discard()
 
+	ann := annotation{From: version, EnvID: envID}
+	if owner, ok := provider.OwnerFrom(ctx); ok {
+		ann = annotationFromOwner(owner)
+		ann.From = version
+		ann.EnvID = envID
+	}
+
 	created, err := stageValue(ctx, "create", func() (Branch, error) {
 		return p.client.CreateBranch(ctx, CreateBranchRequest{
 			Name:           name,
 			Region:         p.region,
 			InstanceSize:   p.instanceSize,
 			PostgresEngine: p.engine,
-			Annotation:     annotation{From: version, EnvID: envID},
+			Annotation:     ann,
 		})
 	})
 	if err != nil {
 		if Conflict(err) {
 			// Somebody else won the race between the listing above and this
-			// create. Their branch is the one that exists, and returning it is
-			// what makes this idempotent rather than merely usually idempotent.
+			// create. Their branch is the one that exists, so it is handled the
+			// way a found branch is: reset to the golden, or refused when it belongs
+			// to another owner.
 			if again, listErr := p.client.ownBranches(ctx); listErr == nil {
 				if existing, ok := findNamed(again, name); ok {
-					return provider.Branch{
-						EnvID:       envID,
-						From:        parseAnnotation(existing.GitBranch).From,
-						ProviderRef: existing.ID,
-						CreatedAt:   existing.CreatedAt,
-					}, nil
+					if owner, ok := provider.OwnerFrom(ctx); ok {
+						ann := parseAnnotation(existing.GitBranch)
+						if ann.OwnerHash == "" || ann.OwnerHash != owner.OwnerHash {
+							// Another owner won the race. Its branch is not ours to
+							// reset, so it is refused with no reference.
+							expiry := "unknown"
+							if !ann.Expires.IsZero() {
+								expiry = ann.Expires.Format(time.RFC3339)
+							}
+							return provider.Branch{}, aferrors.Coded(aferrors.AFDB051,
+								"checkout", "another checkout", "expiry", expiry)
+						}
+					}
+					// Our own earlier create, or a legacy caller with no owner: reset
+					// it to the current golden exactly as a found branch is reset.
+					return p.resetFound(ctx, existing, version, envID)
 				}
 			}
 		}
@@ -634,6 +628,45 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 	return b, nil
 }
 
+// resetFound resets a branch this provider already made for an environment: it
+// is emptied and restored from the golden version. When ctx carries an owner,
+// the branch's annotation is first changed to that owner, and the reset fails
+// closed if that cannot be recorded, so nothing is emptied under an owner that
+// was never written down. Without an owner in ctx the annotation is left alone.
+func (p *Provider) resetFound(ctx context.Context, existing Branch, version, envID string) (provider.Branch, error) {
+	b := provider.Branch{
+		EnvID:       envID,
+		From:        version, // the golden version actually restored
+		ProviderRef: existing.ID,
+		CreatedAt:   existing.CreatedAt,
+	}
+
+	if owner, ok := provider.OwnerFrom(ctx); ok {
+		ann := annotationFromOwner(owner)
+		ann.From = version
+		ann.EnvID = envID
+		if err := p.client.SetAnnotation(ctx, existing.ID, ann); err != nil {
+			// No reference is returned, so nothing journals or destroys the branch.
+			return provider.Branch{}, fmt.Errorf("supabase: record the new owner on branch %s: %w", existing.ID, err)
+		}
+	}
+
+	// Start the golden dump before the reset, same as the create path.
+	dump := p.startGoldenDump(ctx, version)
+	defer dump.discard()
+
+	// Reset the branch: empty it and restore the golden.
+	if err := p.fill(ctx, b, version, dump); err != nil {
+		// The branch exists and may be partially restored. It is reported
+		// by Inventory and it carries the environment's identity, so the
+		// caller can destroy it and the leak detector can see it if the
+		// caller does not. Return the branch AND the error, exactly like
+		// the create path does.
+		return b, err
+	}
+	return b, nil
+}
+
 // holdsVersion reports whether a branch already holds the golden it should.
 //
 // The golden writes its own version into _antifailure.golden before it is
@@ -641,45 +674,6 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 // environment branch that was filled says which version filled it. That makes
 // "was this branch ever filled" a question with an answer, rather than
 // something a caller has to assume.
-func (p *Provider) holdsVersion(ctx context.Context, b provider.Branch, version string) (bool, error) {
-	conn, err := p.ConnString(ctx, b, provider.ConnDirect)
-	if err != nil {
-		return false, err
-	}
-	var present bool
-	err = pgcopy.RetryRead(ctx, pgcopy.DefaultConnectPolicy(), func(ctx context.Context) error {
-		db, err := pgcopy.OpenDB(conn)
-		if err != nil {
-			return fmt.Errorf("db.supabase: open branch %s: %w", b.ProviderRef, err)
-		}
-		defer func() { _ = db.Close() }()
-		db.SetMaxOpenConns(1)
-
-		return db.QueryRowContext(ctx, `
-			SELECT EXISTS (
-				SELECT 1 FROM `+MetaSchema+`.golden WHERE version = $1
-			)`, version).Scan(&present)
-	})
-	if err != nil {
-		// The table is missing on a branch that was created and never filled,
-		// which is the case this function exists to detect, so it is an answer
-		// rather than a failure.
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && (pgErr.Code == undefinedTable || pgErr.Code == invalidSchemaName) {
-			return false, nil
-		}
-		return false, fmt.Errorf("db.supabase: ask branch %s which golden filled it: %w",
-			b.ProviderRef, err)
-	}
-	return present, nil
-}
-
-// Postgres error codes for "that table is not there" and "that schema is not
-// there", which are the two shapes of a branch that was never filled.
-const (
-	undefinedTable    = "42P01"
-	invalidSchemaName = "3F000"
-)
 
 // fill copies a golden into a branch, which is what makes it an environment's
 // database rather than an empty project. A non-nil dump is the golden's dump
@@ -828,6 +822,40 @@ func (p *Provider) Destroy(ctx context.Context, b provider.Branch) error {
 func (p *Provider) BranchExists(ctx context.Context, b provider.Branch) (bool, error) {
 	_, ok, err := p.branchOf(ctx, b)
 	return ok, err
+}
+
+// Existing implements provider.BranchInspector. It returns the environment
+// branch for envID, its parsed owner, and whether an owner was present.
+// Read only: no statement on the branch, no write to the API.
+// It refuses with AF-DB-048 when the named row is the parent branch.
+// It ignores rows the provider does not own.
+func (p *Provider) Existing(ctx context.Context, envID string) (provider.ExistingBranch, bool, error) {
+	listed, err := p.client.ListBranches(ctx)
+	if err != nil {
+		return provider.ExistingBranch{}, false, err
+	}
+	name := PrefixEnv + branchSafe(envID)
+	for _, b := range listed {
+		if p.client.isParent(b) && b.Name == name {
+			return provider.ExistingBranch{}, false, aferrors.Coded(aferrors.AFDB048,
+				"branch", b.ID, "project", p.client.ProjectRef,
+				"action", "inspect as the database of environment "+envID)
+		}
+		if p.client.owns(b) && b.Name == name {
+			ann := parseAnnotation(b.GitBranch)
+			return provider.ExistingBranch{
+				Branch: provider.Branch{
+					EnvID:       envID,
+					From:        ann.From,
+					ProviderRef: b.ID,
+					CreatedAt:   b.CreatedAt,
+				},
+				Owner:    ownerFromAnnotation(ann),
+				HasOwner: ann.OwnerHash != "" || ann.HostHash != "" || ann.PID != 0 || !ann.Expires.IsZero(),
+			}, true, nil
+		}
+	}
+	return provider.ExistingBranch{}, false, nil
 }
 
 // branchOf finds the branch a provider.Branch stands for among ours.
@@ -1327,74 +1355,4 @@ func joinInts(vs []int) string {
 		parts[i] = strconv.Itoa(v)
 	}
 	return strings.Join(parts, ", ")
-}
-
-// annotation is the metadata a branch carries in its git_branch field.
-type annotation struct {
-	From       string
-	EnvID      string
-	Rules      string
-	Provenance string
-	CreatedAt  time.Time
-}
-
-// String encodes an annotation as one line of key=value pairs.
-//
-// Percent encoded, so that a value containing a separator cannot forge a second
-// field. The values this provider writes are identifiers and hashes and would
-// survive naive concatenation; the encoding is here because the next value
-// somebody adds might not.
-func (a annotation) String() string {
-	parts := make([]string, 0, 5)
-	add := func(k, v string) {
-		if v != "" {
-			parts = append(parts, k+"="+url.QueryEscape(v))
-		}
-	}
-	add("from", a.From)
-	add("env", a.EnvID)
-	add("rules", a.Rules)
-	add("project", a.Provenance)
-	if !a.CreatedAt.IsZero() {
-		add("created", a.CreatedAt.UTC().Format(time.RFC3339))
-	}
-	return annotationPrefix + strings.Join(parts, ";")
-}
-
-// parseAnnotation reads back what String wrote, and returns an empty annotation
-// for anything it did not write.
-//
-// A branch whose git_branch names a real git branch belongs to somebody's pull
-// request, not to us, and reading it as metadata would invent a relationship
-// that does not exist.
-func parseAnnotation(s string) annotation {
-	if !strings.HasPrefix(s, annotationPrefix) {
-		return annotation{}
-	}
-	var a annotation
-	for _, part := range strings.Split(strings.TrimPrefix(s, annotationPrefix), ";") {
-		key, raw, ok := strings.Cut(part, "=")
-		if !ok {
-			continue
-		}
-		value, err := url.QueryUnescape(raw)
-		if err != nil {
-			continue
-		}
-		switch key {
-		case "from":
-			a.From = value
-		case "env":
-			a.EnvID = value
-		case "rules":
-			a.Rules = value
-		case "project":
-			a.Provenance = value
-		case "created":
-			if at, err := time.Parse(time.RFC3339, value); err == nil {
-				a.CreatedAt = at
-			}
-		}
-	}
-	return a
 }

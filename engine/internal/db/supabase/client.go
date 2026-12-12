@@ -880,6 +880,17 @@ func (c *Client) SetPersistent(ctx context.Context, id string, persistent bool) 
 	return c.setPersistent(ctx, id, persistent)
 }
 
+// SetAnnotation writes the annotation a branch carries in its git_branch field,
+// which is how a found branch is handed to the owner that is resetting it. The
+// default branch is refused, because its git_branch is production's own.
+func (c *Client) SetAnnotation(ctx context.Context, id string, a annotation) error {
+	if err := c.refuseParent(ctx, id, "change the annotation of"); err != nil {
+		return err
+	}
+	body := map[string]string{"git_branch": a.String()}
+	return c.do(ctx, http.MethodPatch, "/branches/"+url.PathEscape(id), body, nil)
+}
+
 // DeleteBranch removes a branch. Deleting one that is already gone succeeds.
 //
 // The order is: refuseParent (read), then PATCH persistent=false, then DELETE.

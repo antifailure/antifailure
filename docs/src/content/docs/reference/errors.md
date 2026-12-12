@@ -1122,6 +1122,18 @@ The Supabase branch for this environment could not be switched away from the pro
 | Retryable | Yes. The engine retries automatically where it can. |
 | More | [providers/supabase](/docs/providers/supabase) |
 
+### AF-DB-051
+
+The environment's database belongs to another running checkout ({checkout}) and cannot be used. Run 'af down' in that checkout, or wait until the lease expires at {expiry}.
+
+**What to do.** Run 'af down' in the other checkout, or wait until the lease expires. If the other checkout is on another machine, you must wait for the lease to expire.
+
+| | |
+| --- | --- |
+| Exit code | `1` |
+| Retryable | No. Retrying the same operation unchanged will fail the same way. |
+| More | [providers/supabase](/docs/providers/supabase) |
+
 ## Detection
 
 ### AF-DET-001

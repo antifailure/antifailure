@@ -60,16 +60,18 @@ type SupabaseRow struct {
 
 // SupabaseAPI is a fake Supabase Management API for tests.
 type SupabaseAPI struct {
-	mu            sync.Mutex
-	t             testing.TB
-	opts          SupabaseAPIOptions
-	server        *httptest.Server
-	requests      []SupabaseRequest
-	defaultWrites []SupabaseRequest
-	rows          []branchRow
-	listCounter   map[string]int
-	detailCounter map[string]int
-	nextRefNum    int
+	mu                 sync.Mutex
+	t                  testing.TB
+	opts               SupabaseAPIOptions
+	server             *httptest.Server
+	requests           []SupabaseRequest
+	defaultWrites      []SupabaseRequest
+	rows               []branchRow
+	listCounter        map[string]int
+	detailCounter      map[string]int
+	nextRefNum         int
+	plants             map[string]string
+	failGitBranchPatch bool
 }
 
 type branchRow struct {
@@ -337,6 +339,17 @@ func (a *SupabaseAPI) handle(w http.ResponseWriter, r *http.Request) {
 
 		// Check for duplicate name.
 		a.mu.Lock()
+		if gb, planted := a.plants[name]; planted {
+			delete(a.plants, name)
+			pid := fmt.Sprintf("br-%d", a.nextRefNum)
+			a.nextRefNum++
+			a.rows = append(a.rows, branchRow{id: pid, name: name, ref: generateRef(), persistent: true, gitBranch: gb, createdAt: time.Now()})
+			a.listCounter[pid] = 0
+			a.detailCounter[pid] = 0
+			a.mu.Unlock()
+			message(http.StatusConflict, "Branch name already exists")
+			return
+		}
 		for _, row := range a.rows {
 			if row.name == name {
 				a.mu.Unlock()
@@ -467,6 +480,14 @@ func (a *SupabaseAPI) handle(w http.ResponseWriter, r *http.Request) {
 				}
 				answer(http.StatusOK, a.rows[0].listing(prodRef))
 			} else if rowIdx >= 0 {
+				if gb, ok := body["git_branch"].(string); ok {
+					if a.failGitBranchPatch {
+						a.mu.Unlock()
+						message(http.StatusInternalServerError, "git_branch update refused by the test")
+						return
+					}
+					a.rows[rowIdx].gitBranch = gb
+				}
 				if name, ok := body["branch_name"].(string); ok {
 					a.rows[rowIdx].name = name
 				}
@@ -540,6 +561,26 @@ func (a *SupabaseAPI) handle(w http.ResponseWriter, r *http.Request) {
 		a.mu.Unlock()
 		message(http.StatusNotFound, "unexpected request")
 	}
+}
+
+// PlantOnNextCreate makes the next create of a branch named name lose a race.
+// Before it answers 409 Conflict, the fake inserts a ready persistent row with
+// that name and gitBranch, as a concurrent process would.
+func (a *SupabaseAPI) PlantOnNextCreate(name, gitBranch string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.plants == nil {
+		a.plants = make(map[string]string)
+	}
+	a.plants[name] = gitBranch
+}
+
+// FailGitBranchPatch makes a PATCH that sets git_branch on a non-default branch
+// answer 500 while on is true. Nothing is written when it fails.
+func (a *SupabaseAPI) FailGitBranchPatch(on bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.failGitBranchPatch = on
 }
 
 // listing returns the listing representation of a branch row.

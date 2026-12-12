@@ -68,7 +68,8 @@ func (o *Orchestrator) publishGolden(
 	}
 	o.progress("publishing " + gv.ID + " to " + store.Name())
 
-	branch, err := s.dbProv.Branch(ctx, gv.ID, o.envID+"-publish")
+	pubEnv := o.envID + "-publish"
+	branch, _, err := o.guardedBranch(ctx, s, gv.ID, pubEnv, false, nil)
 	if err != nil {
 		return err
 	}
@@ -77,7 +78,7 @@ func (o *Orchestrator) publishGolden(
 		defer cancel()
 		// Removed whether or not the upload worked. A branch that outlives the
 		// publish is a copy of the data nobody is watching.
-		_ = s.dbProv.Destroy(c, branch)
+		_ = o.guardedDestroy(c, s, pubEnv, func(c context.Context) error { return s.dbProv.Destroy(c, branch) })
 	}()
 
 	// The dump is taken from this branch, so its mail provider comes off first.

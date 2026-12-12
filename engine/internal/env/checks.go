@@ -59,6 +59,10 @@ func CheckResultsOf(results []check.Result) []CheckResult {
 // the runner, which is what the test for this asserts.
 func (o *Orchestrator) MarkNoCache() { o.noCache = true }
 
+// MarkFreshDatabase tells the orchestrator to always reset an existing database
+// branch rather than reusing it. Called by af ci, af test --ci, and af up --fresh.
+func (o *Orchestrator) MarkFreshDatabase() { o.opts.FreshDatabase = true }
+
 // RunChecks runs the manifest's checks, in declared order, and returns what each
 // reported.
 //

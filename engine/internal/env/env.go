@@ -155,6 +155,10 @@ type Options struct {
 	BranchImage string
 	// Rebuild forces images to be built even when an identical one exists.
 	Rebuild bool
+	// FreshDatabase makes the run reset the environment's database even when
+	// the environment is already up. Set by af ci, af test --ci and af up
+	// --fresh. See guardedBranch.
+	FreshDatabase bool
 	// LockWait is how long a session waits for another process to release
 	// the branch lock before refusing with AF-RUN-003.
 	//
@@ -3033,28 +3037,39 @@ func (o *Orchestrator) branchFrom(
 	// unconditionally, which was invisible while nothing replayed the journal
 	// and would have been a leak per environment on Neon the moment something
 	// did.
-	rec, err := s.journal.Intent(
-		ctx, o.envID, s.dbProv.Name(), journal.KindDatabaseBranch, o.envID, nil)
-	if err != nil {
-		return "", zero, secrets.Value{}, secrets.Value{}, err
+	var rec journal.Record
+	before := func(c context.Context) error {
+		var e error
+		rec, e = s.journal.Intent(
+			c, o.envID, s.dbProv.Name(), journal.KindDatabaseBranch, o.envID, nil)
+		return e
 	}
-	branch, err := s.dbProv.Branch(ctx, version, o.envID)
+	branch, kept, err := o.guardedBranch(ctx, s, version, o.envID, true, before)
 	if err != nil {
-		if branch.ProviderRef != "" {
+		if rec.ID != 0 && branch.ProviderRef != "" {
 			journalCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			commitErr := s.journal.Commit(journalCtx, rec.ID, branch.ProviderRef)
 			cancel()
 			if commitErr != nil {
 				return "", zero, secrets.Value{}, secrets.Value{}, fmt.Errorf("branch failed (%w) and its partial resource could not be journalled: %w", err, commitErr)
 			}
+		} else if rec.ID != 0 && branch.ProviderRef == "" && codeOf(err) == aferrors.AFDB051 {
+			// Refused: the intent was recorded but nothing was created, so no later
+			// replay may try to delete the branch by name. Its error is ignored; the
+			// refusal is what the caller sees.
+			journalCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			_ = s.journal.Compensated(journalCtx, rec.ID)
+			cancel()
 		}
 		return "", zero, secrets.Value{}, secrets.Value{}, err
 	}
 	// The provider's own reference for the branch, which for a hosted provider
 	// is not derivable from the environment identifier. Without it a
 	// compensating delete has nothing to address.
-	if err := s.journal.Commit(ctx, rec.ID, branch.ProviderRef); err != nil {
-		return "", zero, secrets.Value{}, secrets.Value{}, err
+	if !kept {
+		if err := s.journal.Commit(ctx, rec.ID, branch.ProviderRef); err != nil {
+			return "", zero, secrets.Value{}, secrets.Value{}, err
+		}
 	}
 	direct, err := s.dbProv.ConnString(ctx, branch, provider.ConnDirect)
 	if err != nil {
@@ -4274,17 +4289,19 @@ type branchChecker interface {
 // after Destroy is an error, not a removal.
 func (o *Orchestrator) destroyDatabase(ctx context.Context, s *session, envID string) error {
 	b := o.branchFor(ctx, s, envID)
-	if err := s.dbProv.Destroy(ctx, b); err != nil {
-		return err
-	}
-	if chk, ok := s.dbProv.(branchChecker); ok {
-		exists, err := chk.BranchExists(ctx, b)
-		if err != nil {
-			return fmt.Errorf("the database branch was deleted but could not be confirmed gone: %w", err)
+	return o.guardedDestroy(ctx, s, envID, func(c context.Context) error {
+		if err := s.dbProv.Destroy(c, b); err != nil {
+			return err
 		}
-		if exists {
-			return fmt.Errorf("the database branch is still listed after it was deleted, so it may still be running and billed")
+		if chk, ok := s.dbProv.(branchChecker); ok {
+			exists, err := chk.BranchExists(c, b)
+			if err != nil {
+				return fmt.Errorf("the database branch was deleted but could not be confirmed gone: %w", err)
+			}
+			if exists {
+				return fmt.Errorf("the database branch is still listed after it was deleted, so it may still be running and billed")
+			}
 		}
-	}
-	return nil
+		return nil
+	})
 }

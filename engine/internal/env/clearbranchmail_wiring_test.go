@@ -193,9 +193,16 @@ func TestClearMailWiring_EveryClearPathIsListed(t *testing.T) {
 // use a different provider and are excluded by receiver.
 func TestClearMailWiring_EveryBranchMakerIsKnownAndClears(t *testing.T) {
 	fset, files := parsePackage(t)
-	makers := funcsCalling(fset, files, "Branch", "dbProv")
+	// Branch is reached through one choke point, guardedBranch, which decides
+	// whether a found branch may be reset before it calls the provider. No
+	// other function may call s.dbProv.Branch, and the makers are the callers
+	// of that choke point.
+	if got := sortedKeys(funcsCalling(fset, files, "Branch", "dbProv")); !sameSet(got, []string{"guardedBranch"}) {
+		t.Fatalf("s.dbProv.Branch is called from %v; it must be called only by guardedBranch", got)
+	}
+	makers := funcsCalling(fset, files, "guardedBranch", "")
 	if !sameSet(sortedKeys(makers), branchMakers) {
-		t.Fatalf("s.dbProv.Branch is called from %v; the known makers are %v", sortedKeys(makers), branchMakers)
+		t.Fatalf("guardedBranch is called from %v; the known makers are %v", sortedKeys(makers), branchMakers)
 	}
 	clears := funcsCalling(fset, files, "clearMailOnBranch", "")
 	for _, m := range branchMakers {

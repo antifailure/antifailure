@@ -138,6 +138,7 @@ change.`),
 			if noCache {
 				o.MarkNoCache()
 			}
+			o.MarkFreshDatabase()
 			// github.comment, which nothing read until now. Resolved once
 			// here rather than at each of the three places a report is
 			// written, so the two exits from this command cannot disagree
