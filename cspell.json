@@ -42,6 +42,15 @@
   "words": [
     "tfsec",
     "netem",
-    "qdisc"
+    "qdisc",
+    "azurepg",
+    "backtab",
+    "clickhouse",
+    "cloudsql",
+    "metacharacter",
+    "pytest",
+    "simctl",
+    "SQLSTATE",
+    "xcrun"
   ]
 }
