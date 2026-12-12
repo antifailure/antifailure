@@ -44,11 +44,13 @@ test('a secret inside an address is reduced by the address rule, not left in the
 
 test('a secret holding a slash, a question mark and a hash is removed whole, not split by the address rule', () => {
   // Reduced first, the address rule would cut this secret at its slash and its
-  // hash and leave a piece of it in the text. Removed first, it is gone whole.
+  // hash and leave a piece of it in the text. Removed first, it is gone whole:
+  // removal plants the secret marker in the address, and the address rule then
+  // reduces a segment that holds the marker to :token whole.
   assert.equal(scrubReported('value a/b?c#d end', ['a/b?c#d']), 'value [redacted] end');
   assert.equal(
     scrubReported('https://x.test/k/a%2Fb%3Fc%23d?t=1', ['a/b?c#d']),
-    '/k/[redacted]?t=',
+    '/k/:token?t=',
   );
 });
 

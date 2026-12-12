@@ -62,10 +62,15 @@ const DIGITS6 = /^\d{6,}$/;
  *  value an application issues rather than a word it names things with: a UUID,
  *  a long hex run, a JWT, a run of six or more digits, or a long mix of letters
  *  and digits. Those are kept out of a report whether or not the run ever held
- *  them, because a sign in mints values the runner never sees in advance. */
+ *  them, because a sign in mints values the runner never sees in advance.
+ *  Wrapping punctuation is not part of the shape: leading and trailing
+ *  non-alphanumeric characters are stripped first, so a value wrapped in
+ *  brackets or quotes is still minted, and a route word wrapped in them is still
+ *  a route word. */
 function looksMinted(text: string): boolean {
-  if (UUID.test(text) || HEX16.test(text) || JWT.test(text) || DIGITS6.test(text)) return true;
-  return text.length >= 20 && /[A-Za-z]/.test(text) && /\d/.test(text);
+  const trimmed = text.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, '')
+  if (UUID.test(trimmed) || HEX16.test(trimmed) || JWT.test(trimmed) || DIGITS6.test(trimmed)) return true;
+  return trimmed.length >= 20 && /[A-Za-z]/.test(trimmed) && /\d/.test(trimmed);
 }
 
 /** containsSecret is whether text holds a secret, in its raw form or in its
@@ -86,6 +91,26 @@ function containsSecret(text: string, secrets: readonly string[]): boolean {
     for (const hay of haystacks) {
       if (hay.includes(raw) || hay.includes(escaped)) return true;
     }
+  }
+  return false;
+}
+
+/** containsRedacted is whether text holds the secret marker, in its raw form,
+ *  in its percent encoded form, or after decoding, matched case
+ *  insensitively. A path segment or a parameter name that holds it becomes
+ *  ":token" whole. */
+function containsRedacted(text: string): boolean {
+  const mark = SECRET_MARK.toLowerCase()
+  const encoded = encodeURIComponent(SECRET_MARK).toLowerCase()
+  let decoded = text
+  try {
+    decoded = decodeURIComponent(text)
+  } catch {
+    decoded = text
+  }
+  const haystacks = [text.toLowerCase(), decoded.toLowerCase()]
+  for (const hay of haystacks) {
+    if (hay.includes(mark) || hay.includes(encoded)) return true
   }
   return false;
 }
@@ -128,16 +153,19 @@ export function reduceURL(raw: string, secrets: readonly string[]): string {
 
   const path = u.pathname
     .split('/')
-    .map((segment) => (looksMinted(segment) || containsSecret(segment, secrets) ? ':token' : segment))
+    .map((segment) =>
+      looksMinted(segment) || containsSecret(segment, secrets) || containsRedacted(segment) ? ':token' : segment
+    )
     .join('/');
 
   const names: string[] = [];
   const seen = new Set<string>();
   for (const name of [...u.searchParams.keys()]) {
     if (name === '') continue;
-    const rendered = looksMinted(name) || containsSecret(name, secrets)
-      ? ':token'
-      : encodeURIComponent(name);
+    const rendered =
+      looksMinted(name) || containsSecret(name, secrets) || containsRedacted(name)
+        ? ':token'
+        : encodeURIComponent(name);
     if (seen.has(rendered)) continue;
     seen.add(rendered);
     names.push(`${rendered}=`);
@@ -185,23 +213,47 @@ export function scrubReported(text: string, secrets: readonly string[]): string 
   return removeSecrets(reduced, secrets);
 }
 
-/** scrubTokens reduces every URL-looking token. A token may hold an apostrophe,
- *  as a path or a fragment can, so it is cut only at a space, a double quote or
- *  an angle bracket. A trailing apostrophe is given back to the text when the
- *  text before the token has an unmatched opening apostrophe, which is the
- *  quoting around a quoted address and not part of the address. */
-function scrubTokens(text: string, secrets: readonly string[]): string {
-  return text.replace(URL_TOKEN, (token: string, offset: number) => {
-    const quoted = countOf(text.slice(0, offset), "'") % 2 === 1;
-    if (quoted && token.endsWith("'")) {
-      return reduceURL(token.slice(0, -1), secrets) + "'";
+/** trailingChars are the characters a URL-looking token may end with without
+ *  them being part of the address: a closing quote and the punctuation a
+ *  sentence may end with. They are cut off the token, the core is reduced, and
+ *  the run is put back unchanged, so the result never depends on how many
+ *  apostrophes appeared before the token. A closing bracket is only peeled when
+ *  the text before it has no unmatched opening bracket, so the secret marker
+ *  [redacted] keeps its closing bracket. */
+const TRAILING_CHARS = "' ,.:;)]";
+
+/** peelTrailing peels the trailing run of TRAILING_CHARS from token one
+ *  character at a time from the end. A ']' is peeled only when the text before
+ *  it has no unmatched '[' (count of '[' in the remaining text is not greater
+ *  than count of ']' in it). All other trailing characters peel
+ *  unconditionally. */
+function peelTrailing(token: string): { core: string; trail: string } {
+  let end = token.length;
+  while (end > 0) {
+    const c = token[end - 1];
+    if (!TRAILING_CHARS.includes(c)) break;
+    if (c === ']') {
+      const remaining = token.slice(0, end - 1);
+      const openCount = (remaining.match(/\[/g) ?? []).length;
+      const closeCount = (remaining.match(/\]/g) ?? []).length;
+      if (openCount > closeCount) break;
     }
-    return reduceURL(token, secrets);
-  });
+    end--;
+  }
+  return { core: token.slice(0, end), trail: token.slice(end) };
 }
 
-function countOf(text: string, char: string): number {
-  return text.split(char).length - 1;
+/** scrubTokens reduces every URL-looking token. A token may hold an apostrophe,
+ *  as a path or a fragment can, so it is cut only at a space, a double quote or
+ *  an angle bracket. The trailing run of characters that surround the address
+ *  but are not part of it is cut off, the core is reduced, and the run is put
+ *  back unchanged, so the quoting around an address never depends on how many
+ *  apostrophes appeared before the token. */
+function scrubTokens(text: string, secrets: readonly string[]): string {
+  return text.replace(URL_TOKEN, (token: string, offset: number) => {
+    const { core, trail } = peelTrailing(token);
+    return reduceURL(core, secrets) + trail;
+  });
 }
 
 /** removeSecrets replaces every secret in text, longest first, in its raw and

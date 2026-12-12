@@ -76,3 +76,27 @@ func TestScrubTextNeverKeepsAValueInsideASentence(t *testing.T) {
 	require.NotContains(t, got, "Zx9Qw3Lp7Rt2Mv8Nb5Kc4")
 	require.True(t, strings.HasSuffix(got, " ok"), "the words after the address were lost: %q", got)
 }
+
+// Reduce replaces a whole segment or a whole parameter name that holds the
+// secret marker, in its raw form, in its percent-encoded form, and after
+// decoding, without regard to letter case.
+func TestReduceHidesTheSecretMarker(t *testing.T) {
+	require.Equal(t, "/v/:token/x?:token=", Reduce("/v/abc[redacted]def/x?a[redacted]=1"))
+	require.Equal(t, "/v/:token", Reduce("/v/abc%5Bredacted%5Ddef"))
+	require.Equal(t, "/v/:token", Reduce("/v/ABC[Redacted]DEF"))
+	require.Equal(t, "/v/:token/x", Reduce("/v/(482913)/x"))
+	require.Equal(t, "/v/:token", Reduce("/v/~482913~"))
+}
+
+// trimNonAlnum means wrapping punctuation is not part of a segment's shape: a
+// wrapped minted value is still minted, and a wrapped route word is still a
+// route word.
+func TestLooksMintedIgnoresWrappingPunctuation(t *testing.T) {
+	require.True(t, looksMinted("(482913)"))
+	require.True(t, looksMinted("~482913~"))
+	// The marker itself is caught by containsRedacted, not by the shape check:
+	// once wrapped in brackets it trims to an eight letter word.
+	require.False(t, looksMinted("[redacted]"))
+	require.False(t, looksMinted("(page)"))
+	require.False(t, looksMinted("~INV2026~"))
+}

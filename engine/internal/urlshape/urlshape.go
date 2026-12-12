@@ -25,6 +25,11 @@ import (
 // templates routes treats it as the value it replaced.
 const TokenSegment = ":token"
 
+// secretMark is the marker a path segment or a parameter name is replaced with
+// when it holds the secret. The runner's SECRET_MARK has the same value, and the
+// two must stay identical.
+const secretMark = "[redacted]"
+
 // ReduceAll reduces each address in order, dropping any that reduces to nothing
 // and any that repeats an earlier one. A nil input stays nil, so an absent
 // observation stays absent, and a non-nil input stays non-nil.
@@ -151,7 +156,7 @@ func Reduce(raw string) string {
 	}
 	segments := strings.Split(escaped, "/")
 	for i, segment := range segments {
-		if looksMinted(segment) {
+		if looksMinted(segment) || containsRedacted(segment) {
 			segments[i] = TokenSegment
 		}
 	}
@@ -175,7 +180,7 @@ func Reduce(raw string) string {
 			continue
 		}
 		rendered := TokenSegment
-		if !looksMinted(name) {
+		if !looksMinted(name) && !containsRedacted(name) {
 			rendered = encodeComponent(name)
 		}
 		if seen[rendered] {
@@ -197,24 +202,56 @@ func Reduce(raw string) string {
 // the pattern in runner/src/observe.ts, which the scrub golden table holds the two to.
 var urlToken = regexp.MustCompile(`https?://[^\s"<>]+|/[^\s"<>]*`)
 
+// trailingChars are the characters a URL-looking token may end with without them
+// being part of the address: a closing quote and the punctuation a sentence may
+// end with. They are cut off the token, the core is reduced, and the run is put
+// back unchanged, so the result never depends on how many apostrophes appeared
+// before the token. A closing bracket is only peeled when the text before it
+// has no unmatched opening bracket, so the secret marker [redacted] keeps its
+// closing bracket.
+const trailingChars = "' ,.:;)]"
+
+// peelTrailing peels the trailing run of trailingChars from token one character
+// at a time from the end. A ']' is peeled only when the text before it has no
+// unmatched '[' (count of '[' in the remaining text is not greater than count
+// of ']' in it). All other trailing characters peel unconditionally.
+func peelTrailing(token string) (core, trail string) {
+	end := len(token)
+	for end > 0 {
+		c := token[end-1]
+		if strings.IndexByte(trailingChars, c) < 0 {
+			break
+		}
+		if c == ']' {
+			remaining := token[:end-1]
+			openCount := strings.Count(remaining, "[")
+			closeCount := strings.Count(remaining, "]")
+			if openCount > closeCount {
+				break
+			}
+		}
+		end--
+	}
+	return token[:end], token[end:]
+}
+
 // ScrubText reduces every URL-looking token inside free text with Reduce, and
-// leaves the rest of the text as it is. A trailing apostrophe is given back to
-// the text when an apostrophe before the token is unmatched: the quoting around
-// a quoted address, not part of the address. The engine holds no secrets, so the
-// runner's scrub is the one that removes a value a sign in minted.
+// leaves the rest of the text as it is. The trailing run of characters that
+// surround an address but are not part of it is cut off the token, the core is
+// reduced, and the run is put back unchanged, so the quoting around an address
+// never depends on how many apostrophes appeared before it. The engine holds no
+// secrets, so the runner's scrub is the one that removes a value a sign in
+// minted.
 func ScrubText(text string) string {
 	var b strings.Builder
 	last := 0
 	for _, loc := range urlToken.FindAllStringIndex(text, -1) {
 		start, end := loc[0], loc[1]
 		token := text[start:end]
+		core, trail := peelTrailing(token)
 		b.WriteString(text[last:start])
-		if strings.Count(text[:start], "'")%2 == 1 && strings.HasSuffix(token, "'") {
-			b.WriteString(Reduce(token[:len(token)-1]))
-			b.WriteString("'")
-		} else {
-			b.WriteString(Reduce(token))
-		}
+		b.WriteString(Reduce(core))
+		b.WriteString(trail)
 		last = end
 	}
 	b.WriteString(text[last:])
@@ -233,12 +270,51 @@ var (
 // looksMinted is whether a segment or a parameter name has the shape of a value
 // an application issues rather than a word it names things with. It must agree
 // with looksMinted in runner/src/observe.ts, which the golden table checks.
+// Wrapping punctuation is not part of the shape: leading and trailing
+// non-alphanumeric characters are stripped first, so a value wrapped in brackets
+// or quotes is still minted, and a route word wrapped in them is still a route
+// word.
 func looksMinted(text string) bool {
+	text = trimNonAlnum(text)
 	if uuidShape.MatchString(text) || hexShape.MatchString(text) ||
 		jwtShape.MatchString(text) || digitsShape.MatchString(text) {
 		return true
 	}
 	return utf8.RuneCountInString(text) >= 20 && letters.MatchString(text) && digits.MatchString(text)
+}
+
+// trimNonAlnum strips leading and trailing characters that are not ASCII letters
+// or digits, so wrapping punctuation around a segment cannot hide or fake a
+// minted value.
+func trimNonAlnum(text string) string {
+	start := 0
+	for start < len(text) && !isAlnum(text[start]) {
+		start++
+	}
+	end := len(text)
+	for end > start && !isAlnum(text[end-1]) {
+		end--
+	}
+	return text[start:end]
+}
+
+// containsRedacted reports whether text holds the secret marker in its raw form,
+// in its percent-encoded form, or after percent-decoding, without regard to
+// letter case. A path segment or a parameter name that holds it becomes
+// :token whole. When the text cannot be unescaped, the original text is used.
+func containsRedacted(text string) bool {
+	raw := strings.ToLower(secretMark)
+	encoded := strings.ToLower(encodeComponent(secretMark))
+	haystacks := []string{strings.ToLower(text)}
+	if decoded, err := url.PathUnescape(text); err == nil {
+		haystacks = append(haystacks, strings.ToLower(decoded))
+	}
+	for _, hay := range haystacks {
+		if strings.Contains(hay, raw) || strings.Contains(hay, encoded) {
+			return true
+		}
+	}
+	return false
 }
 
 // encodeComponent escapes a name the way encodeURIComponent does, so a name

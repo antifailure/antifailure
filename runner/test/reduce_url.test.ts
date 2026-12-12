@@ -86,3 +86,19 @@ test('input that is not a URL reduces to nothing, and empty input too', () => {
   assert.equal(reduceURL('', []), '');
   assert.equal(reduceURL('http://[', []), '');
 });
+
+test('a whole segment or parameter name holding the secret marker becomes :token, raw or percent encoded', () => {
+  assert.equal(reduceURL('/v/abc[redacted]def/x?a[redacted]=1', []), '/v/:token/x?:token=');
+  assert.equal(reduceURL('/v/abc%5Bredacted%5Ddef', []), '/v/:token');
+  // Case does not matter, and decoding a percent escaped form of the marker
+  // counts too.
+  assert.equal(reduceURL('/v/ABC[Redacted]DEF', []), '/v/:token');
+});
+
+test('wrapping punctuation is stripped before the minted check, and does not fake a minted value', () => {
+  assert.equal(reduceURL('/v/(482913)/x', []), '/v/:token/x');
+  assert.equal(reduceURL('/v/~482913~', []), '/v/:token');
+  // A route word wrapped in punctuation stays a route word.
+  assert.equal(reduceURL('/page/(INV2026)', []), '/page/(INV2026)');
+  assert.equal(reduceURL('/page/~invoice~', []), '/page/~invoice~');
+});

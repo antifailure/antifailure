@@ -68,5 +68,60 @@
     "in": "Opened 'https://x.test/a?b=1' then",
     "out": "Opened '/a?b=' then",
     "why": "a quoted address keeps its closing quote and loses its value"
+  },
+  {
+    "in": "Can't load '/verify/482913'",
+    "out": "Can't load '/verify/:token'",
+    "why": "a trailing apostrophe after a slash address is given back, no matter how many apostrophes came before"
+  },
+  {
+    "in": "'/verify/482913': 404",
+    "out": "'/verify/:token': 404",
+    "why": "a quoted address followed by a colon keeps its quote and loses its value"
+  },
+  {
+    "in": "fetch('/verify/482913')",
+    "out": "fetch('/verify/:token')",
+    "why": "a closing paren and apostrophe after the address are put back unchanged"
+  },
+  {
+    "in": "See /verify/482913.",
+    "out": "See /verify/:token.",
+    "why": "a trailing period after a bare path is put back unchanged"
+  },
+  {
+    "in": "It's Sam's '/verify/482913'",
+    "out": "It's Sam's '/verify/:token'",
+    "why": "two earlier apostrophes do not change the handling of the trailing quote"
+  },
+  {
+    "in": "Open /v/(482913)/x",
+    "out": "Open /v/:token/x",
+    "why": "wrapping punctuation around a minted segment is stripped before the minted check"
+  },
+  {
+    "in": "Open /v/~482913~",
+    "out": "Open /v/:token",
+    "why": "tildes around a six digit code are stripped before the minted check on both sides"
+  },
+  {
+    "in": "Open /v/abc[redacted]def/x?a[redacted]=1",
+    "out": "Open /v/:token/x?:token=",
+    "why": "the secret marker in a segment and in a query name replaces each whole, raw form"
+  },
+  {
+    "in": "Open /v/abc%5Bredacted%5Ddef",
+    "out": "Open /v/:token",
+    "why": "the percent encoded secret marker in a segment replaces it whole"
+  },
+  {
+    "in": "Open /a?t=[redacted] now",
+    "out": "Open /a?t= now",
+    "why": "the secret marker in a query value keeps its closing bracket, which is not trailing punctuation"
+  },
+  {
+    "in": "See (/a?t=[redacted]).",
+    "out": "See (/a?t=).",
+    "why": "the secret marker in a query value inside parens keeps its closing bracket, the period is trailing"
   }
 ]

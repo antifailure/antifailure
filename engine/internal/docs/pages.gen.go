@@ -196,6 +196,9 @@ That refusal is the point. A cassette that quietly reached the network would
 spend money nightly and nobody would notice; one that quietly degraded to the
 deterministic planner would keep passing while the recording rotted.
 
+A cassette stores model prompts, which include page content, in the directory
+you choose, so do not commit one for an application with real data.
+
 ## What a run spent
 
 When a model reads the pages, ` + "`" + `af test` + "`" + ` ends with one line saying how many
