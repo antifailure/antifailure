@@ -215,7 +215,7 @@ type controlInputs struct {
 // release's own. Reading this branch's manifest instead would drive workflows
 // the previous release never had and apply migrations it never shipped.
 func (o *Orchestrator) previousOrchestrator(envID, tree string, m *schema.Manifest) *Orchestrator {
-	prev := &Orchestrator{opts: o.opts, envID: envID, progress: o.progress, sinks: o.sinks}
+	prev := &Orchestrator{opts: o.opts, envID: envID, progress: o.progress, sinks: o.sinks, onStep: o.onStep}
 	prev.opts.Root = tree
 	prev.opts.Manifest = m
 	return prev
@@ -288,6 +288,10 @@ type previousRelease struct {
 	// fails and every finding comes back unverified.
 	set     insights.MigrationSet
 	applier *Orchestrator
+	// applyFn, when set, replaces applying the migrations. Only tests set it: a
+	// fake repository has no migration tool, which applyPending refuses before
+	// the order of the mail clear can be seen past the migrations.
+	applyFn func(ctx context.Context, branch provider.Branch) error
 	// only limits the workflows to these names. Empty runs all of them.
 	only []string
 }
@@ -345,6 +349,14 @@ func (o *Orchestrator) bringUpPreviousRelease(
 		}
 	}
 
+	// Before the migrations, the personas and the runtime, and after the
+	// release is defined so that a refusal destroys the branch this made. The
+	// caller defers release when it is non-nil, which is why a refusal returns
+	// it rather than nil. Nothing has started against the branch yet.
+	if merr := o.clearMailOnBranch(ctx, s, branch); merr != nil {
+		return nil, release, merr
+	}
+
 	direct, err := s.dbProv.ConnString(ctx, branch, provider.ConnDirect)
 	if err != nil {
 		return nil, release, err
@@ -358,8 +370,14 @@ func (o *Orchestrator) bringUpPreviousRelease(
 	if applier == nil {
 		applier = prev
 	}
-	if err := applier.applyPending(ctx, s, in.set, branch, direct); err != nil {
-		return nil, release, err
+	var migrateErr error
+	if in.applyFn != nil {
+		migrateErr = in.applyFn(ctx, branch)
+	} else {
+		migrateErr = applier.applyPending(ctx, s, in.set, branch, direct)
+	}
+	if migrateErr != nil {
+		return nil, release, migrateErr
 	}
 
 	// After the migrations rather than before, which is the order af up uses:

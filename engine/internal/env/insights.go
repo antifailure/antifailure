@@ -254,6 +254,14 @@ func (o *Orchestrator) rehearsalBranch(
 		_ = s.dbProv.Destroy(c, branch)
 	}
 
+	// The rehearsal runs the migrations against this branch, so its mail
+	// provider comes off first. A refusal removes the branch, as the rehearsal
+	// does for every other failure.
+	if merr := o.clearMailOnBranch(ctx, s, branch); merr != nil {
+		destroy()
+		return nil, nil, "", merr
+	}
+
 	url, err := s.dbProv.ConnString(ctx, branch, provider.ConnDirect)
 	if err != nil {
 		destroy()

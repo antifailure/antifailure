@@ -80,6 +80,12 @@ func (o *Orchestrator) publishGolden(
 		_ = s.dbProv.Destroy(c, branch)
 	}()
 
+	// The dump is taken from this branch, so its mail provider comes off first.
+	// The deferred destroy above removes the branch on refusal.
+	if merr := o.clearMailOnBranch(ctx, s, branch); merr != nil {
+		return merr
+	}
+
 	url, err := s.dbProv.ConnString(ctx, branch, provider.ConnDirect)
 	if err != nil {
 		return err

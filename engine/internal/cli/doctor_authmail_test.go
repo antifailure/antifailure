@@ -32,9 +32,9 @@ func TestAuthMail_ASupabaseBranchSaysWhatIsNotObserved(t *testing.T) {
 
 	require.Equal(t, CheckSkip, r.Status, r.Detail)
 	require.Equal(t, "Outbound auth mail", r.Name)
-	require.Equal(t, "not observed: af up clears the branch's mail provider right after it creates the "+
-		"environment's branch and before any service starts, then reads the settings back; if that "+
-		"cannot be confirmed it stops and removes the environment (AF-DB-050). What remains is "+
+	require.Equal(t, "not observed: af up clears the branch's mail provider before any service starts, "+
+		"then reads the settings back; if that cannot be confirmed it stops and removes the "+
+		"environment (AF-DB-050). What remains is "+
 		"Supabase's built-in mailer, which only delivers to your team's addresses, so a sign-in code "+
 		"or magic link for a test user will not arrive.", r.Detail)
 	require.Equal(t, "To exercise sign-in without mail, use login: session in the persona, or give the "+

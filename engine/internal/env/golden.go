@@ -1634,6 +1634,12 @@ func (o *Orchestrator) VerifyGolden(ctx context.Context, version string) (verify
 		_ = s.dbProv.Destroy(c, branch)
 	}()
 
+	// The check connects and reads this branch, so its mail provider comes off
+	// first. The deferred destroy above removes the branch on refusal.
+	if merr := o.clearMailOnBranch(ctx, s, branch); merr != nil {
+		return verify.Report{}, merr
+	}
+
 	url, err := s.dbProv.ConnString(ctx, branch, provider.ConnDirect)
 	if err != nil {
 		return verify.Report{}, err

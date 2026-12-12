@@ -55,6 +55,7 @@ func (o *Orchestrator) ProvisionPersonas(ctx context.Context) (*personas.Result,
 func (o *Orchestrator) provisionPersonas(
 	ctx context.Context, s *session,
 ) (*personas.Result, error) {
+	o.noteStep("persona")
 	list := o.opts.Manifest.Personas
 	if len(list) == 0 {
 		return nil, nil

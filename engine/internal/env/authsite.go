@@ -21,62 +21,83 @@ type authMailClearer interface {
 	ClearAuthMail(ctx context.Context, b provider.Branch) error
 }
 
-// clearBranchMail removes the production mail provider from the environment's
-// branch. af up calls it after the branch exists and before the service spec
-// is built, so no service is running when the branch's mail is cleared.
+// clearMailOnBranch removes the production mail provider from b, the branch the
+// database provider has just returned for this environment. Every path that
+// starts services or runs commands against a branch calls it right after the
+// branch is returned and before anything else touches the branch. Each call
+// site says what happens to the environment on failure: Up and the rolling
+// check tear it down, and the verification, publish and rehearsal paths remove
+// the branch they made.
+//
+// The branch is passed in, not looked up again. A lookup in the journal can
+// come back empty, and an empty answer used to mean "nothing to clear", which
+// let a branch with production's mail provider through. A provider with the
+// capability and a branch with no reference is now refused with AF-DB-050.
 //
 // It returns nil when there is nothing to clear: the provider has no such
-// capability (Docker), or the environment has no branch yet. Any other error
-// is fatal, not degraded. The environment is torn down through
-// removeAfterMailRefusal and the coded error is returned. A failure that does
-// not already carry a code is wrapped in AF-DB-050 with a fixed reason, so no
-// provider text reaches the terminal or the event stream.
+// capability (Docker, or a database with no mail). Any other error is fatal,
+// not degraded, and it carries AF-DB-050 with a fixed reason so no provider
+// text reaches the terminal, the error or the event stream.
 //
 // Security self-review, guarantee by guarantee, with the test that guards it:
-//   - A failed clear is fatal: the environment is removed and the coded error
-//     is returned. Guarded by TestClearBranchMail_AFailedClearIsFatalAndTearsDown.
+//   - A failed clear is fatal and the caller removes the branch or environment.
+//     Guarded by TestClearMailOnBranch_AFailedClearIsFatalAndIsReturnedUnchanged and, for the whole
+//     path, by the ordering tests in clearmail_order_internal_test.go.
 //   - A failure with no code becomes AF-DB-050 with a fixed reason, and the
 //     provider's text reaches neither the error nor progress. Guarded by
-//     TestClearBranchMail_AnUncodedFailureBecomesAFDB050WithoutProviderText.
+//     TestClearMailOnBranch_AnUncodedFailureBecomesAFDB050WithoutProviderText.
+//   - A branch with no provider reference is refused, not skipped, when the
+//     provider can clear mail. Guarded by TestClearMailOnBranch_AnEmptyReferenceIsRefusedNotSkipped
+//     and by the ordering test that starts with an empty reference.
 //   - The clear does not depend on the site address, so an empty one cannot skip
-//     it. Guarded by TestClearBranchMail_AnEmptySiteURLStillClears.
+//     it. Guarded by TestClearMailOnBranch_AnEmptySiteURLStillClears.
 //   - A provider without the capability is left alone, with no error. Guarded by
-//     TestClearBranchMail_AProviderWithoutTheCapabilityIsNotAnError.
+//     TestClearMailOnBranch_AProviderWithoutTheCapabilityIsNotAnError and by the
+//     ordering test for a provider without the capability.
 //   - Production is never touched: the provider refuses the project ref and the
 //     default row with AF-DB-048 and sends no request. Guarded by
 //     TestClearBranchMail_RefusesProductionWithoutAPatch (internal/db/supabase).
 //   - The read back must show the mail cleared before the call returns success.
-//     Guarded by the PatchAuthSite read back tests in internal/db/supabase.
+//     The provider does the read back inside ClearAuthMail. Guarded by the
+//     PatchAuthSite read back tests in internal/db/supabase, and by the
+//     ordering tests here, which refuse to start when the read back differs.
+//   - Ordering: for Up and the previous release path, the clear is recorded
+//     before the persona step and before the runtime starts. Guarded by
+//     clearmail_order_internal_test.go and by the wiring test in
+//     clearbranchmail_wiring_test.go, which fails if a branch-taking path has
+//     no clear call.
 //
 // NOT covered by a test in this package, and not guaranteed by this code alone:
-//   - That this call runs before s.runtime.Up. That is the call site's order in
-//     Up (env.go), and no test here can observe it: a full Up needs a live
-//     Postgres for the Supabase rig, which was not available for this change.
 //   - Supabase's built-in mailer stays on. It is not under af's control, it
 //     delivers only to the team's addresses, and it is rate limited.
 //   - Mail sent in the window between the branch being created and this clear
-//     is not stopped by this code. Whether any code path can send auth mail in
-//     that window was not verified here; the branch is created by the database
-//     phase, which runs before this call.
+//     is not stopped by this code. The database phase creates the branch and
+//     makes no service call in between; the code paths were read, not run
+//     against a live Supabase project.
 //   - A clear that succeeds is not re-checked after the services start.
-func (o *Orchestrator) clearBranchMail(ctx context.Context, s *session) error {
+//   - The rehearsal, golden verify and golden publish clears are guarded by the
+//     structural wiring test only. No test here runs those three paths with a
+//     fake that records the clear's order.
+//   - A datastore branch (datastores.go) is not cleared: it is made by a
+//     datastore provider, not the database provider, and no service of this
+//     environment reads its mail settings.
+func (o *Orchestrator) clearMailOnBranch(ctx context.Context, s *session, b provider.Branch) error {
 	cl, ok := s.dbProv.(authMailClearer)
 	if !ok {
 		return nil
 	}
-	b := o.environmentBranch(ctx, s)
 	if b.ProviderRef == "" {
-		return nil
+		return aferrors.Coded(aferrors.AFDB050, "reason", "the branch has no reference to clear its mail provider by")
 	}
 	err := cl.ClearAuthMail(ctx, b)
 	if err == nil {
-		o.progress("the production mail provider is cleared from the branch, before any service starts")
+		o.progress("the production mail provider is cleared from the branch")
 		return nil
 	}
 	if codeOf(err) == "" {
 		err = aferrors.Coded(aferrors.AFDB050, "reason", "the branch's mail provider could not be cleared")
 	}
-	return o.removeAfterMailRefusal(ctx, s, err)
+	return err
 }
 
 // configureAuthSite sets the environment branch's auth site URL and redirect

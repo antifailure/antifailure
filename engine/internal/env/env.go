@@ -232,6 +232,11 @@ type Orchestrator struct {
 	// buildParallel is how many service builds run at once. Zero means
 	// buildParallelDefault. Only tests set it; af up uses the default.
 	buildParallel int
+	// onStep, when set, is told each step that must happen in a fixed order
+	// relative to the mail clear: "persona" when the persona step begins. Only
+	// tests set it, so the order can be observed without Docker or Postgres.
+	// Production leaves it nil and noteStep does nothing.
+	onStep func(step string)
 	// progressMu keeps a block of progress lines together. See say.
 	progressMu sync.Mutex
 	// predictStores replaces goldenDatastoreNames for the overlapped build, and
@@ -347,6 +352,14 @@ func (o *Orchestrator) EnvID() string { return o.envID }
 // out and a hash on the end, which is not something a reader can check against
 // the branch they think they are on.
 func (o *Orchestrator) Branch() string { return o.opts.Branch }
+
+// noteStep tells the test hook, if there is one, that a step has begun. See
+// onStep.
+func (o *Orchestrator) noteStep(step string) {
+	if o.onStep != nil {
+		o.onStep(step)
+	}
+}
 
 // buildRoot is the tree images are built from.
 func (o *Orchestrator) buildRoot() string {
@@ -2087,9 +2100,10 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 	// the services were up, as it used to be, left a window in which a service
 	// could ask the branch's auth service to send mail through production's
 	// provider. Not conditional on the site address, so an empty one cannot skip
-	// it. A failure tears the environment down (see clearBranchMail).
-	if merr := o.clearBranchMail(ctx, s); merr != nil {
-		return result, merr
+	// it. The branch is the one prepare returned, not a second lookup. A failure
+	// removes the environment (see clearMailOnBranch and removeAfterMailRefusal).
+	if merr := o.clearMailOnBranch(ctx, s, branch); merr != nil {
+		return result, o.removeAfterMailRefusal(ctx, s, merr)
 	}
 
 	// The runtime names itself rather than being named "local" here.
