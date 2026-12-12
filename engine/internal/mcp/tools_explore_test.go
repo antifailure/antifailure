@@ -102,7 +102,7 @@ func TestRunWorkflows_ARunThatVerifiedNothingIsNotAPass(t *testing.T) {
 	}
 	native, body, fault := runWorkflows(
 		context.Background(), h.project, h.engine,
-		fakeDrive(rep), h.newRun(t, "run_browser_workflows"), nil, 2, "")
+		fakeDrive(rep), h.newRun(t, "run_browser_workflows"), nil, 2, "", false)
 
 	require.Nil(t, fault)
 	// Under the default policy this is a failure, which is what af ci makes of
@@ -123,7 +123,7 @@ func TestRunWorkflows_ARunThatVerifiedNothingIsNotAPass(t *testing.T) {
 	h.project.Gate = report.Policy{WorkflowsUnverified: report.LevelIgnore}
 	native, body, fault = runWorkflows(
 		context.Background(), h.project, h.engine,
-		fakeDrive(rep), h.newRun(t, "run_browser_workflows"), nil, 2, "")
+		fakeDrive(rep), h.newRun(t, "run_browser_workflows"), nil, 2, "", false)
 	require.Nil(t, fault)
 	require.Zero(t, body.Findings.Total)
 	require.Equal(t, report.VerdictBlocked, native)
@@ -144,7 +144,7 @@ func TestRunWorkflows_AFailingWorkflowFails(t *testing.T) {
 	h := newToolHarness(t)
 	native, _, fault := runWorkflows(
 		context.Background(), h.project, h.engine,
-		fakeDrive(rep), h.newRun(t, "run_browser_workflows"), nil, 2, "")
+		fakeDrive(rep), h.newRun(t, "run_browser_workflows"), nil, 2, "", false)
 
 	require.Nil(t, fault)
 	require.Equal(t, report.VerdictFail, native)
@@ -163,7 +163,7 @@ func TestRunWorkflows_AVerdictThisEngineCannotReadIsNotAPass(t *testing.T) {
 	h := newToolHarness(t)
 	native, body, fault := runWorkflows(
 		context.Background(), h.project, h.engine,
-		fakeDrive(rep), h.newRun(t, "run_browser_workflows"), nil, 2, "")
+		fakeDrive(rep), h.newRun(t, "run_browser_workflows"), nil, 2, "", false)
 
 	require.Nil(t, fault)
 	require.NotEqual(t, report.VerdictPass, native)
@@ -197,7 +197,7 @@ func TestRunWorkflows_InvariantRowsAreWithheldAndTheirCountIsNot(t *testing.T) {
 	h := newToolHarness(t)
 	_, body, fault := runWorkflows(
 		context.Background(), h.project, h.engine,
-		fakeDrive(rep), h.newRun(t, "run_browser_workflows"), nil, 2, "")
+		fakeDrive(rep), h.newRun(t, "run_browser_workflows"), nil, 2, "", false)
 	require.Nil(t, fault)
 
 	encoded, err := json.Marshal(body)
@@ -231,10 +231,10 @@ func TestRunWorkflows_AnInvariantThatCouldNotBeAskedIsNotAViolation(t *testing.T
 	h := newToolHarness(t)
 	native, body, fault := runWorkflows(
 		context.Background(), h.project, h.engine,
-		fakeDrive(rep), h.newRun(t, "run_browser_workflows"), nil, 2, "")
+		fakeDrive(rep), h.newRun(t, "run_browser_workflows"), nil, 2, "", false)
 	require.Nil(t, fault)
-	require.Equal(t, report.VerdictPass, native,
-		"a blocked invariant is a fact about us and must not fail the change")
+	require.Equal(t, report.VerdictBlocked, native,
+		"a blocked invariant is a fact about us: it must not fail the change, and it must not read as a pass either")
 
 	var doc workflowsDoc
 	require.NoError(t, remarshal(body.Detail, &doc))
@@ -258,7 +258,7 @@ func TestRunWorkflows_NeutralisesProseTheApplicationWrote(t *testing.T) {
 	h := newToolHarness(t)
 	_, body, fault := runWorkflows(
 		context.Background(), h.project, h.engine,
-		fakeDrive(rep), h.newRun(t, "run_browser_workflows"), nil, 2, "")
+		fakeDrive(rep), h.newRun(t, "run_browser_workflows"), nil, 2, "", false)
 	require.Nil(t, fault)
 
 	encoded, err := json.Marshal(body)
@@ -278,7 +278,7 @@ func TestRunWorkflows_ANonExistentArtifactPathIsNotReported(t *testing.T) {
 	h := newToolHarness(t)
 	_, body, fault := runWorkflows(
 		context.Background(), h.project, h.engine,
-		fakeDrive(rep), h.newRun(t, "run_browser_workflows"), nil, 2, "")
+		fakeDrive(rep), h.newRun(t, "run_browser_workflows"), nil, 2, "", false)
 	require.Nil(t, fault)
 
 	encoded, err := json.Marshal(body)
@@ -293,13 +293,13 @@ func TestRunWorkflows_ANonExistentArtifactPathIsNotReported(t *testing.T) {
 
 func TestRunWorkflows_AnUndrivableRunIsAFaultAndNotAVerdict(t *testing.T) {
 	t.Parallel()
-	drive := func(context.Context, []string, int) (*env.TestReport, error) {
+	drive := func(context.Context, []string, int, bool) (*env.TestReport, error) {
 		return nil, errNoRunner
 	}
 	h := newToolHarness(t)
 	native, body, fault := runWorkflows(
 		context.Background(), h.project, h.engine, drive,
-		h.newRun(t, "run_browser_workflows"), nil, 2, "")
+		h.newRun(t, "run_browser_workflows"), nil, 2, "", false)
 
 	require.NotNil(t, fault)
 	require.Equal(t, FaultSafetyUnavailable, fault.Code)
@@ -312,7 +312,7 @@ func TestRunWorkflows_AnUndrivableRunIsAFaultAndNotAVerdict(t *testing.T) {
 var errNoRunner = errors.New("AF-AGT-001: the runner could not be found at /opt/af/runner")
 
 func fakeDrive(rep *env.TestReport) driveWorkflows {
-	return func(context.Context, []string, int) (*env.TestReport, error) { return rep, nil }
+	return func(context.Context, []string, int, bool) (*env.TestReport, error) { return rep, nil }
 }
 
 func TestExplore_TheSchemaBoundsTheSelectionAndTheSeed(t *testing.T) {

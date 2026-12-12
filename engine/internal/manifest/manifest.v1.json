@@ -1252,6 +1252,17 @@
             "maxLength": 512
           },
           "description": "Globs, relative to the manifest directory, of the files the result depends on. Declaring them makes the result cacheable: a later run whose inputs are unchanged reuses the last recorded pass, and the report says so. A glob that matches no files blocks the check. Do not declare inputs on a check that depends on a database, the network, the clock, environment variables or any file outside inputs, because the cache cannot see those changes and would keep answering with a stale pass. Declare them on pure checks such as unit tests, a type checker or a linter run over source files. A service check that declares inputs is also keyed on its image digest, but a service check usually talks to the database, so it should not declare inputs."
+        },
+        "env": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "description": "Names of environment variables the check may read from the engine's environment, and only those. Names, never values, read when the check runs. Only a host check takes them: a service check runs in its container's environment. A check is the repository's own code and must not receive the engine's credentials, so the engine refuses its own credentials here, the variable named by database.source_url_env and every other *_env field, and the names of the provider and token families. Pass what the check needs through its own configuration where possible."
         }
       }
     },

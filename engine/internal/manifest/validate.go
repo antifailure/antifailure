@@ -18,6 +18,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/antifailure/antifailure/engine/internal/check"
 	"github.com/antifailure/antifailure/engine/internal/oracle"
 	"github.com/antifailure/antifailure/engine/pkg/livekey"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
@@ -1832,9 +1833,11 @@ func (v *validator) checks(m *schema.Manifest) {
 		taken[w.Name] = true
 	}
 	seen := map[string]bool{}
+	secrets := stringSet(SecretEnvNames(m))
 	for i := range m.Checks {
 		c := &m.Checks[i]
 		base := fmt.Sprintf("checks[%d]", i)
+		seenEnv := map[string]bool{}
 
 		switch {
 		case seen[c.Name]:
@@ -1853,6 +1856,8 @@ func (v *validator) checks(m *schema.Manifest) {
 				fmt.Sprintf("The command of check %q is a command line, not a program.", c.Name),
 				"Put the arguments in args, one per entry. A shell is never involved, so pipes, redirects and && are not available; wrap them in a script and name the script as the command.")
 		}
+
+		v.checkEnv(base, c, secrets, seenEnv)
 
 		if c.Cwd != "" {
 			if _, ok := confine(c.Cwd); !ok || hasParentSegment(c.Cwd) {
@@ -3957,4 +3962,98 @@ func (v *validator) faultDuration(path, value string) {
 			fmt.Sprintf("%q is a negative duration.", value),
 			"Give a duration of zero or more.")
 	}
+}
+
+// checkEnv validates the env list of one check. Each entry is a variable name
+// the check may read from the engine's environment, so a name the engine itself
+// uses for a credential is refused here, where the author can see it, rather
+// than being passed through at run time.
+func (v *validator) checkEnv(base string, c *schema.Check, secrets map[string]bool, seen map[string]bool) {
+	if len(c.Env) == 0 {
+		return
+	}
+	if c.Service != "" {
+		v.add(base+".env",
+			fmt.Sprintf("Check %q names env, and it runs in service %q, which has its own environment.", c.Name, c.Service),
+			"env applies to a host check only. A service check runs in its container's environment, so set what it needs in that container.")
+	}
+	if len(c.Env) > maxCheckEnv {
+		v.add(base+".env",
+			fmt.Sprintf("Check %q names %d environment variables, more than the %d allowed.", c.Name, len(c.Env), maxCheckEnv),
+			"Pass what the check needs through its own configuration instead of a long list of variables.")
+	}
+	for j, name := range c.Env {
+		field := fmt.Sprintf("%s.env[%d]", base, j)
+		switch {
+		case !checkEnvName.MatchString(name) || len(name) > maxCheckEnvName:
+			v.add(field,
+				fmt.Sprintf("%q in check %q is not an environment variable name.", name, c.Name),
+				"Write the name as the environment sets it: letters, digits and underscores, not starting with a digit.")
+		case secrets[name] || check.CredentialName(name):
+			v.add(field,
+				fmt.Sprintf("%s is one of the engine's own credentials, and a check never receives those.", name),
+				"Pass what the check needs through its own configuration instead.")
+		case seen[name]:
+			v.add(field,
+				fmt.Sprintf("%s is named twice in the env of check %q.", name, c.Name),
+				"List each variable once.")
+		}
+		seen[name] = true
+	}
+}
+
+// maxCheckEnv and maxCheckEnvName bound the env list. They are the same numbers
+// the published schema states, so a manifest the schema accepts is not refused
+// here for its size, and the reverse.
+const (
+	maxCheckEnv     = 50
+	maxCheckEnvName = 128
+)
+
+// checkEnvName is the shape of a variable name a check may name in env.
+var checkEnvName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// SecretEnvNames returns the environment variable names the manifest declares
+// anywhere: every field whose key ends in _env holds the name of a variable the
+// engine reads, such as database.source_url_env. The walk is over the manifest's
+// JSON form, so a field added later is covered without a new case here.
+func SecretEnvNames(m *schema.Manifest) []string {
+	if m == nil {
+		return nil
+	}
+	raw, err := json.Marshal(m)
+	if err != nil {
+		return nil
+	}
+	var doc any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return nil
+	}
+	var names []string
+	var walk func(any)
+	walk = func(n any) {
+		switch x := n.(type) {
+		case map[string]any:
+			for k, val := range x {
+				if s, ok := val.(string); ok && strings.HasSuffix(k, "_env") && s != "" {
+					names = append(names, s)
+				}
+				walk(val)
+			}
+		case []any:
+			for _, e := range x {
+				walk(e)
+			}
+		}
+	}
+	walk(doc)
+	return names
+}
+
+func stringSet(names []string) map[string]bool {
+	out := make(map[string]bool, len(names))
+	for _, n := range names {
+		out[n] = true
+	}
+	return out
 }

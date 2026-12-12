@@ -342,6 +342,9 @@ func printInvariants(e *Env, report *env.TestReport) {
 			if len(inv.Columns) > 0 {
 				e.Out.Printf("      %s\n", e.Out.S(StyleDim, strings.Join(inv.Columns, "  ")))
 			}
+			if inv.Note != "" {
+				e.Out.Printf("      %s\n", e.Out.S(StyleDim, e.Out.Wrap(inv.Note, 6)))
+			}
 			for _, row := range inv.Rows {
 				e.Out.Printf("      %s\n", strings.Join(row, "  "))
 			}

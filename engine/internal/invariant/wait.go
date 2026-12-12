@@ -93,15 +93,29 @@ func windowOf(inv schema.Invariant) (window, error) {
 // evaluation as before polling existed, so a manifest that does not use the
 // new fields behaves byte for byte as it did. Only an eventual invariant is
 // polled.
-func check(ctx context.Context, conn Conn, inv schema.Invariant, o Options) Result {
+func check(ctx context.Context, s *session, inv schema.Invariant, o Options) Result {
+	// One evaluation, on the run's connection. A connection class failure drops
+	// that connection here, not in the caller, so the poll that retries it and
+	// the next invariant both open a fresh one.
+	eval := func(c context.Context) Result {
+		conn, err := s.current(c)
+		if err != nil {
+			return Result{Name: inv.Name, Description: inv.Description,
+				Err: fmt.Errorf("invariant %s: %w", inv.Name, err)}
+		}
+		res := one(c, conn, inv, o)
+		if res.Err != nil && connectionClass(res.Err) {
+			s.drop()
+		}
+		return res
+	}
 	if inv.Timeout == "" {
-		return one(ctx, conn, inv, o)
+		return eval(ctx)
 	}
 	w, err := windowOf(inv)
 	if err != nil {
 		return Result{Name: inv.Name, Description: inv.Description, Err: err}
 	}
-	eval := func(c context.Context) Result { return one(c, conn, inv, o) }
 	return poll(ctx, inv.Name, inv.Description, w, eval, realClock{})
 }
 
@@ -131,10 +145,21 @@ func check(ctx context.Context, conn Conn, inv schema.Invariant, o Options) Resu
 // that error. A statement timeout (AF-AGT-010) and a write attempt (AF-AGT-011)
 // are never retried, whatever wraps them, since a statement that runs too long
 // once will run too long again.
+//
+// Last violation. The database can go away for the whole of the wait after it
+// had already shown the rows. Those rows are still the evidence the data was
+// wrong, so the deadline keeps them: the verdict is the violation, with a note
+// that the last checks could not reach the database. Only when no evaluation
+// ever reached the rows is the result an error, because then nothing has been
+// shown either way.
 func poll(ctx context.Context, name, description string, w window, eval evaluator, clk clock) Result {
 	start := clk.Now()
 	deadline := start.Add(w.timeout)
 	attempts := 0
+	var lastViolation Result // the most recent evaluation that returned rows
+	seenViolation := false
+	droppedInARow := 0 // connection class errors since the last evaluation that returned rows
+	var lastErr error
 	for {
 		// A cancelled run takes no further look. Checked before the evaluation
 		// rather than only after the pause, so a cancellation that arrives
@@ -162,10 +187,32 @@ func poll(ctx context.Context, name, description string, w window, eval evaluato
 			return settle(res, attempts, now.Sub(start), false)
 		}
 
+		if res.Err == nil {
+			lastViolation, seenViolation = res, true
+			droppedInARow, lastErr = 0, nil
+		} else {
+			droppedInARow++
+			lastErr = res.Err
+		}
+
 		// Still violated, or a connection class error. Look again, unless this
-		// was the boundary check, in which case the verdict stands.
+		// was the boundary check, in which case the verdict stands. The verdict
+		// at the boundary is one of three, and the order matters:
+		//   rows at the boundary        -> violated, timed out
+		//   error, but rows were seen   -> violated, timed out, with the note
+		//   error, and no rows ever     -> the error: not held, not violated
 		if !now.Before(deadline) {
-			return settle(res, attempts, now.Sub(start), res.Err == nil)
+			waited := now.Sub(start)
+			switch {
+			case res.Err == nil:
+				return settle(res, attempts, waited, true)
+			case seenViolation:
+				out := lastViolation
+				out.Note = fmt.Sprintf("The last %d checks could not reach the database: %v", droppedInARow, lastErr)
+				return settle(out, attempts, waited, true)
+			default:
+				return settle(res, attempts, waited, false)
+			}
 		}
 
 		pause := w.wait
@@ -212,6 +259,12 @@ func cancelledPoll(name, description string, ctxErr error, attempts int, waited 
 func connectionClass(err error) bool {
 	if errors.Is(err, aferrors.Coded(aferrors.AFAGT010)) || errors.Is(err, aferrors.Coded(aferrors.AFAGT011)) {
 		return false
+	}
+	// A failed reconnect is the database being unreachable, whatever the
+	// driver said about it, so it is retried like any other dropped connection.
+	var re reconnectError
+	if errors.As(err, &re) {
+		return true
 	}
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {

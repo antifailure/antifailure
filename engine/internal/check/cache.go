@@ -449,7 +449,7 @@ func (r *Runner) runSpec(ctx context.Context, s Spec) Result {
 
 	// --no-cache skips the read only. A fresh pass is still written, so the run
 	// after it can be answered from this one.
-	if !r.NoCache {
+	if r.ReadCache && !r.NoCache {
 		if e, found := readEntry(r.CacheDir, s.Name); found && e.Key == key {
 			return r.hit(s, e, digest)
 		}

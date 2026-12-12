@@ -189,10 +189,11 @@ func firstBlockedDetail(checks []report.Check) string {
 // against the application. A check that ran past its timeout is a failure and
 // is in this finding.
 //
-// The finding says the first failing check by name and carries its output,
-// because the output is what somebody needs to reproduce the failure, and the
+// The finding says the first failing check by name and its status, and the
 // count in the title says how many more there are without making the reader
-// hunt for them.
+// hunt for them. The output is not in the finding: it goes into the comment
+// in the report's checks section, where it is fenced, and not into the text
+// the finding is posted with.
 func checkFailedFinding(run report.Run, p report.Policy) *report.Finding {
 	if p.CheckFailed == report.LevelIgnore {
 		return nil
@@ -207,17 +208,21 @@ func checkFailedFinding(run report.Run, p report.Policy) *report.Finding {
 		return nil
 	}
 	first := failing[0]
-	detail := fmt.Sprintf("The check %q exited with a status other than the one it expects.", first.Name)
-	if first.Detail != "" {
-		detail += " " + first.Detail
+	// The finding is published in the pull request comment, and a check's output
+	// is whatever the command printed, which can carry Markdown or text that
+	// belongs to nobody but the command. So the detail names the check and its
+	// status only; the output stays in the report's own fenced section.
+	detail := fmt.Sprintf("The check %q exited with status %d.", first.Name, first.ExitCode)
+	if strings.HasPrefix(first.Detail, "timed out") {
+		detail = fmt.Sprintf("The check %q timed out.", first.Name)
 	}
 	return &report.Finding{
 		Rule: ruleCheckFailed, Level: p.CheckFailed,
 		Count: len(failing), Where: first.Name,
 		Title:  fmt.Sprintf("%s failed.", plural(len(failing), "check", "checks")),
 		Detail: detail,
-		Fix: "Read the check's output above. Run the same command locally with the same " +
-			"arguments; set policy.check_failed to warn only to record that a failing check is accepted.",
+		Fix: "Read the output of the failing check in the checks section of the report. Run the same " +
+			"command locally with the same arguments; set policy.check_failed to warn only to record that a failing check is accepted.",
 	}
 }
 

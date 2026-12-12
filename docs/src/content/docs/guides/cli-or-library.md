@@ -184,6 +184,12 @@ The report says so and when the earlier run happened:
 Only passes are cached. A failing check runs every time, so a fix is seen at
 once. Pass `--no-cache` to force every check to run.
 
+Cache reads are off by default. Antifailure records a pass either way, but it only
+answers a check from a record when the engine runs with `AF_CHECK_CACHE=1` in its
+environment. The manifest cannot turn it on, because a record kept in a checkout is
+not something to trust as a result until entries are authenticated and stored
+outside the repository.
+
 Three rules for `inputs`:
 
 - Each entry is a glob relative to the directory that holds the manifest.

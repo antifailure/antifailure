@@ -293,7 +293,7 @@ func TestAnInvariantThatCouldNotBeCheckedIsNotHeldAgainstTheChange(t *testing.T)
 			{Name: "no-orphan-orders", Error: "AF-AGT-010 Invariant no-orphan-orders did not finish within 30s."},
 		},
 	}
-	require.Equal(t, "pass", run.Verdict(), "a blocked invariant does not fail the run")
+	require.Equal(t, "blocked", run.Verdict(), "an invariant that could not be checked blocks the run; it never reads as a pass")
 	require.Zero(t, run.InvariantsViolated())
 
 	md := run.Markdown()

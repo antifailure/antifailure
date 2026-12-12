@@ -37,7 +37,7 @@ func (r *Runner) runOnHost(ctx context.Context, s Spec) outcome {
 	var out Output
 	cmd := exec.CommandContext(cctx, s.Command, s.Args...)
 	cmd.Dir = dir
-	cmd.Env = r.environ()
+	cmd.Env = AllowedEnv(os.Environ(), s.Env, r.Env)
 	// Stdin is left nil, which os/exec connects to the null device. A check that
 	// waits for input would otherwise hang until its timeout, and a prompt that
 	// nobody can answer is a hang, not a finding.
@@ -59,15 +59,15 @@ func (r *Runner) runOnHost(ctx context.Context, s Spec) outcome {
 	// was killed by it, and an exit status read from a killed process is not a
 	// finding about the change.
 	if ctx.Err() != nil {
-		return outcome{blocked: "was not run: " + ctx.Err().Error(), output: out.String()}
+		return outcome{blocked: "was not run: " + ctx.Err().Error()}
 	}
 	if cctx.Err() != nil {
-		return outcome{timedOut: true, output: out.String()}
+		return outcome{timedOut: true, output: out.String(), seam: out.seam()}
 	}
 	if cmd.ProcessState == nil {
 		return outcome{blocked: fmt.Sprintf("could not read the exit status of %s: %v", s.Command, waitErr)}
 	}
-	return outcome{exitCode: cmd.ProcessState.ExitCode(), output: out.String()}
+	return outcome{exitCode: cmd.ProcessState.ExitCode(), output: out.String(), seam: out.seam()}
 }
 
 // resolveCwd turns a check's working directory into a real path inside the

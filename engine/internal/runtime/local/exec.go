@@ -104,11 +104,62 @@ func (r *Runtime) ExecInContainer(
 		return ExecOutcome{ImageID: image}, aferrors.Wrap(copyErr, aferrors.AFRUN002, "endpoint", dockerutil.Host())
 	}
 
-	inspected, err := r.cli.ExecInspect(ctx, created.ID, client.ExecInspectOptions{})
+	// The stream ends when the command closes its output, which is not the same as
+	// the command having exited: the daemon can report Running for a moment after
+	// that. Reading the exit code at that point would report a status for a process
+	// still running, so the status is only taken once Running is false.
+	exit, timedOut, err := waitExit(ectx, func(c context.Context) (bool, int, error) {
+		inspected, err := r.cli.ExecInspect(c, created.ID, client.ExecInspectOptions{})
+		if err != nil {
+			return false, 0, err
+		}
+		return inspected.Running, inspected.ExitCode, nil
+	}, execInspectInterval)
 	if err != nil {
+		if ctx.Err() != nil {
+			return ExecOutcome{ImageID: image}, ctx.Err()
+		}
 		return ExecOutcome{ImageID: image}, aferrors.Wrap(err, aferrors.AFRUN002, "endpoint", dockerutil.Host())
 	}
-	return ExecOutcome{ExitCode: inspected.ExitCode, ImageID: image}, nil
+	if timedOut {
+		if ctx.Err() != nil {
+			return ExecOutcome{ImageID: image}, ctx.Err()
+		}
+		return ExecOutcome{ImageID: image, TimedOut: true}, nil
+	}
+	return ExecOutcome{ExitCode: exit, ImageID: image}, nil
+}
+
+// execInspectInterval is how often an exec that has closed its output is asked
+// whether it has exited yet.
+const execInspectInterval = 100 * time.Millisecond
+
+// waitExit polls inspect until the exec reports it is no longer running, and
+// returns its exit code. The exit code is never returned while the process may
+// still run: if ctx ends first, the result is timedOut with no exit code. An
+// inspect error that is not caused by ctx ending is returned as it is.
+func waitExit(
+	ctx context.Context, inspect func(context.Context) (running bool, exit int, err error), interval time.Duration,
+) (exit int, timedOut bool, err error) {
+	for {
+		running, code, err := inspect(ctx)
+		if err != nil {
+			// The inspect call runs under ctx, so a deadline that passes during it
+			// surfaces as an error. That is a command that did not finish in time.
+			if ctx.Err() != nil {
+				return 0, true, nil
+			}
+			return 0, false, err
+		}
+		if !running {
+			return code, false, nil
+		}
+		select {
+		case <-ctx.Done():
+			return 0, true, nil
+		case <-time.After(interval):
+		}
+	}
 }
 
 // deadlinePassed reports that the exec's own deadline ended it while the caller

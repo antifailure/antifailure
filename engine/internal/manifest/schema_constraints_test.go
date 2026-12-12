@@ -683,6 +683,7 @@ const defaultTuning = `{
       "overrides": {
         "checks[].name": "unit-suite",
         "checks[].timeout": "90s",
+        "checks[].env[]": "FOO_FLAG",
         "database.provider": "docker",
         "chaos.faults[].kind": "process_kill",
         "database.golden.schedule": "0 3 * * *",
@@ -723,6 +724,7 @@ const defaultTuning = `{
         }
       },
       "prune": [
+        "checks[].env",
         "chaos.faults[].delay",
         "chaos.faults[].jitter",
         "chaos.faults[].service",
@@ -759,6 +761,7 @@ const defaultTuning = `{
       "overrides": {
         "checks[].name": "unit-suite",
         "checks[].timeout": "90s",
+        "checks[].env[]": "FOO_FLAG",
         "database.provider": "docker",
         "chaos.faults[].kind": "disk_fill",
         "chaos.faults[].max_fill_bytes": 1073741824,
@@ -829,6 +832,7 @@ const defaultTuning = `{
       "overrides": {
         "checks[].name": "unit-suite",
         "checks[].timeout": "90s",
+        "checks[].env[]": "FOO_FLAG",
         "database.provider": "docker",
         "chaos.faults[].kind": "network_delay",
         "chaos.faults[].delay": "300ms",
@@ -872,6 +876,7 @@ const defaultTuning = `{
         }
       },
       "prune": [
+        "checks[].env",
         "chaos.faults[].service",
         "chaos.faults[].process",
         "chaos.faults[].headroom_bytes",
@@ -906,6 +911,7 @@ const defaultTuning = `{
       "overrides": {
         "checks[].name": "unit-suite",
         "checks[].timeout": "90s",
+        "checks[].env[]": "FOO_FLAG",
         "database.provider": "docker",
         "chaos.faults[].kind": "container_kill",
         "chaos.faults[].target": "service",
@@ -949,6 +955,7 @@ const defaultTuning = `{
         }
       },
       "prune": [
+        "checks[].env",
         "chaos.faults[].delay",
         "chaos.faults[].jitter",
         "chaos.faults[].process",
@@ -1677,7 +1684,7 @@ func TestSchemaConstraintReport(t *testing.T) {
 // 967 is 931 plus the 37 the plain command block adds, less the one row
 // services.minItems withdrew: the checks list, the check definition and its
 // fields, and the check_failed policy key.
-const wantConstraints = 967
+const wantConstraints = 973
 
 // wantExceptions is how many constraints schemabounds.go deliberately does not
 // enforce. Every one is a published row that is wrong rather than a gap, and

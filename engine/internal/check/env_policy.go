@@ -1,0 +1,152 @@
+package check
+
+import (
+	"runtime"
+	"strings"
+)
+
+// A check is the repository's own code, so it must not receive the engine's
+// credentials by default. The engine's environment carries the tokens that
+// reach the database, the hosting providers and the source control host, and a
+// test run that printed or uploaded any of them would leak them for good. So a
+// check starts from an allowlist of the variables a toolchain needs to run, and
+// anything else it needs is named in its own env list and passed through.
+
+// allowedExact are the names a check inherits from the engine's environment.
+// They are what a shell and a toolchain need to find their files, their caches
+// and their locale; none of them carries a credential.
+var allowedExact = []string{
+	"PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "TMP", "TEMP",
+	"TERM", "TZ", "LANG", "CI",
+	"GOPATH", "GOCACHE", "GOMODCACHE", "GOFLAGS", "GOROOT", "GOTOOLCHAIN", "GOOS", "GOARCH",
+	"NPM_CONFIG_CACHE", "PNPM_HOME", "BUN_INSTALL",
+	"CARGO_HOME", "RUSTUP_HOME", "RUSTFLAGS",
+	"VIRTUAL_ENV", "PIP_CACHE_DIR",
+	"XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
+	// The Windows names. They are harmless on other systems, where nothing sets
+	// them, and a Windows toolchain cannot start without them.
+	"SYSTEMROOT", "COMSPEC", "PATHEXT", "WINDIR", "LOCALAPPDATA", "APPDATA",
+	"USERPROFILE", "PROGRAMFILES",
+}
+
+// allowedPrefixes are families of names a toolchain sets for itself. A prefix
+// matches at the start of a name only: XNODE_ENV is not NODE_.
+var allowedPrefixes = []string{
+	"LC_", "CGO_", "NODE_", "npm_config_", "COREPACK_", "PYTHON",
+}
+
+// credentialExact are the names of credentials the engine itself reads.
+var credentialExact = []string{
+	"DATABASE_URL", "GITHUB_TOKEN", "GH_TOKEN", "NPM_TOKEN", "NODE_AUTH_TOKEN",
+	"PGPASSWORD", "PGPASSFILE", "PGSERVICE",
+}
+
+// credentialPrefixes are the families of names that belong to a provider or to
+// the engine. A check may not name any of them in its env list.
+var credentialPrefixes = []string{
+	"SUPABASE_", "AF_", "ANTIFAILURE_", "ANTHROPIC_", "OPENAI_", "GITHUB_PAT",
+	"AWS_", "AZURE_", "ARM_", "GOOGLE_", "GCP_", "GCLOUD_", "STRIPE_", "VERCEL_",
+	"NEON_", "POSTGRES",
+}
+
+// credentialSuffixes mark a name that holds a secret whatever provider it
+// belongs to.
+var credentialSuffixes = []string{
+	"_TOKEN", "_SECRET", "_PASSWORD", "_API_KEY", "_ACCESS_KEY", "_PRIVATE_KEY",
+}
+
+// secretWords mark a name that may hold a credential when it is one of the
+// toolchain's own names. The allowlist refuses those, so a prefix such as
+// npm_config_ cannot carry an auth token into a check.
+var secretWords = []string{
+	"TOKEN", "SECRET", "PASSWORD", "PASSWD", "API_KEY", "ACCESS_KEY",
+	"PRIVATE_KEY", "AUTH", "CREDENTIAL",
+}
+
+// CredentialName reports whether name is one of the engine's own credentials,
+// or belongs to a family of them, so that a check may not be given it. The
+// match ignores case: a name written in lower case is the same credential.
+func CredentialName(name string) bool {
+	u := strings.ToUpper(name)
+	for _, e := range credentialExact {
+		if u == e {
+			return true
+		}
+	}
+	for _, p := range credentialPrefixes {
+		if strings.HasPrefix(u, p) {
+			return true
+		}
+	}
+	for _, s := range credentialSuffixes {
+		if strings.HasSuffix(u, s) {
+			return true
+		}
+	}
+	return false
+}
+
+// AllowedEnv is the environment a host check runs with. parent is the engine's
+// environment, passed in so tests never read the real one. The result is the
+// allowlisted names from parent, then injected (what the runner adds itself),
+// then the names the check declares, read from parent. A declared name that
+// parent does not hold is simply absent.
+func AllowedEnv(parent, declared, injected []string) []string {
+	values := map[string]string{}
+	var out []string
+	for _, kv := range parent {
+		name, value, ok := strings.Cut(kv, "=")
+		if !ok {
+			continue
+		}
+		values[name] = value
+		if allowedName(name) {
+			out = append(out, kv)
+		}
+	}
+	out = append(out, injected...)
+	for _, name := range declared {
+		if value, ok := values[name]; ok {
+			out = append(out, name+"="+value)
+		}
+	}
+	return out
+}
+
+// allowedName reports whether a name from the engine's environment may pass to a
+// check. Names are compared case sensitively, as Unix does, and without regard
+// to case on Windows, where the environment is not case sensitive.
+func allowedName(name string) bool {
+	if isSecretWord(name) || CredentialName(name) {
+		return false
+	}
+	key := normalise(name)
+	for _, e := range allowedExact {
+		if key == normalise(e) {
+			return true
+		}
+	}
+	for _, p := range allowedPrefixes {
+		if strings.HasPrefix(key, normalise(p)) {
+			return true
+		}
+	}
+	return false
+}
+
+func isSecretWord(name string) bool {
+	u := strings.ToUpper(name)
+	for _, w := range secretWords {
+		if strings.Contains(u, w) {
+			return true
+		}
+	}
+	return false
+}
+
+func normalise(name string) string {
+	if runtime.GOOS == "windows" {
+		return strings.ToUpper(name)
+	}
+	return name
+}

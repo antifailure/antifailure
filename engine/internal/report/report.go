@@ -258,6 +258,10 @@ type Invariant struct {
 	// TimedOut is true when a polled invariant still returned rows at the
 	// timeout.
 	TimedOut bool
+	// Note says what a reader would otherwise miss about a violation: that the
+	// database stopped answering before the timeout, so the rows are the last
+	// ones that were seen.
+	Note string
 }
 
 // Polled reports whether this invariant needed more than one check. Only then
@@ -532,7 +536,10 @@ func (r Run) Verdict() string {
 		return VerdictFlaky
 	case warn > 0:
 		return VerdictWarn
-	case counts[VerdictBlocked] > 0, r.checksWith(VerdictBlocked) > 0:
+	case counts[VerdictBlocked] > 0, r.checksWith(VerdictBlocked) > 0, r.invariantsErrored() > 0:
+		// An invariant that could not be run has not held. Counting it as a pass
+		// would let a run with every workflow green say the data was fine when
+		// nobody looked at it, so it is blocked, the same as a blocked workflow.
 		return VerdictBlocked
 	case counts[VerdictUnverified] > 0:
 		return VerdictUnverified
@@ -661,6 +668,11 @@ func (r Run) Headline() string {
 			(len(r.Workflows) > 0 || r.Declared == 0) {
 			return r.checksBlockedHeadline()
 		}
+		// The workflows may all have passed. The headline must still say the data
+		// was not checked, and must not say it held.
+		if counts[VerdictBlocked] == 0 && r.checksWith(VerdictBlocked) == 0 && r.invariantsErrored() > 0 {
+			return r.invariantsBlockedHeadline(counts[VerdictPass])
+		}
 		if len(r.Workflows) == 0 {
 			return "Nothing ran."
 		}
@@ -702,7 +714,10 @@ func (r Run) passHeadline() string {
 			lead = fmt.Sprintf("All %d checks passed%s", passed, cachedClause(cached))
 		}
 	}
-	if n := len(r.Invariants); n > 0 {
+	// Only an invariant that was checked and held counts. An errored one is
+	// blocked by Verdict, so this branch is not reached with one today, but the
+	// count is written to stay honest if that ever changes.
+	if n := r.invariantsHeld(); n > 0 {
 		rest = append(rest, fmt.Sprintf("%s held", plural(n, "invariant", "invariants")))
 	}
 	switch len(rest) {
@@ -762,6 +777,44 @@ func (r Run) InvariantsViolated() int {
 	return n
 }
 
+// invariantsErrored counts the invariants that produced no verdict.
+func (r Run) invariantsErrored() int {
+	n := 0
+	for _, i := range r.Invariants {
+		if i.Error != "" {
+			n++
+		}
+	}
+	return n
+}
+
+// invariantsHeld counts the invariants that were checked and held. An errored
+// invariant has Held false in the struct as well, but the explicit Error check is
+// what keeps a future change from counting one as held.
+func (r Run) invariantsHeld() int {
+	n := 0
+	for _, i := range r.Invariants {
+		if i.Error == "" && i.Held {
+			n++
+		}
+	}
+	return n
+}
+
+// invariantsBlockedHeadline is the first line of a run whose workflows did not
+// fail but whose invariants could not be checked. The passing workflows are
+// said, because they did pass; the data is said to be unverified, because it
+// was.
+func (r Run) invariantsBlockedHeadline(passed int) string {
+	n := r.invariantsErrored()
+	if passed > 0 && passed == len(r.Workflows) {
+		return fmt.Sprintf("All %d workflows passed, but %s could not be checked, so the data was not verified.",
+			passed, plural(n, "invariant", "invariants"))
+	}
+	return fmt.Sprintf("%s could not be checked, so the data was not verified.",
+		plural(n, "invariant", "invariants"))
+}
+
 // invariantSection is what the data said, for the comment.
 //
 // One line when everything held, because a run where nothing is wrong should
@@ -805,6 +858,9 @@ func (r Run) invariantSection() string {
 				fmt.Fprintf(&b, " %s", i.Description)
 			}
 			b.WriteString("\n\n")
+			if i.Note != "" {
+				fmt.Fprintf(&b, "%s\n\n", oneLine(i.Note))
+			}
 			b.WriteString(evidenceTable(i))
 		}
 	}
@@ -1145,24 +1201,54 @@ func (r Run) checksSection() string {
 	var b strings.Builder
 	b.WriteString("| Check | Result | Duration |\n| --- | --- | --- |\n")
 	for _, c := range r.Checks {
-		fmt.Fprintf(&b, "| `%s` | %s | %s |\n", c.Name, checkSymbol(c), checkTiming(c))
+		fmt.Fprintf(&b, "| %s | %s | %s |\n", codeSpan(c.Name), checkSymbol(c), checkTiming(c))
 	}
 	b.WriteString("\n")
 	for _, c := range r.Checks {
 		if c.Verdict == VerdictPass || c.Detail == "" {
 			continue
 		}
-		// The command is shown so the reader can run exactly what ran. Its
-		// backticks are replaced because they would close the code span.
-		fmt.Fprintf(&b, "**Check `%s` %s.** Ran `%s`.\n\n",
-			c.Name, checkOutcome(c), strings.ReplaceAll(flatten(c.Command), "`", "'"))
-		fence := "```"
-		if strings.Contains(c.Detail, fence) {
-			fence = "````"
-		}
-		fmt.Fprintf(&b, "%s\n%s\n%s\n\n", fence, capDetail(c.Detail), fence)
+		// The command is shown so the reader can run exactly what ran. It is
+		// quoted as a code span, not as text, so a backtick in it cannot end the
+		// span and put the rest of the line into the comment's Markdown.
+		fmt.Fprintf(&b, "**Check %s %s.** Ran %s.\n\n",
+			codeSpan(c.Name), checkOutcome(c), codeSpan(flatten(c.Command)))
+		// The output is the command's own text, so it is fenced with a run of
+		// backticks longer than any run inside it. A line of output cannot close
+		// the fence early and turn what follows into links, mentions or HTML.
+		body := capDetail(c.Detail)
+		fence := strings.Repeat("`", max(3, longestBacktickRun(body)+1))
+		fmt.Fprintf(&b, "%s\n%s\n%s\n\n", fence, body, fence)
 	}
 	return b.String()
+}
+
+// longestBacktickRun is the length of the longest run of consecutive backticks
+// in s. A fence or a code span has to be longer than this to hold s without
+// being closed by it.
+func longestBacktickRun(s string) int {
+	longest, run := 0, 0
+	for i := 0; i < len(s); i++ {
+		if s[i] == '`' {
+			run++
+			longest = max(longest, run)
+			continue
+		}
+		run = 0
+	}
+	return longest
+}
+
+// codeSpan renders s as a Markdown code span that holds it literally. The
+// delimiter is one backtick longer than any run inside s, and a space pads each
+// side when s starts or ends with a backtick, because a bare run at the edge
+// would merge with the delimiter.
+func codeSpan(s string) string {
+	delim := strings.Repeat("`", longestBacktickRun(s)+1)
+	if strings.HasPrefix(s, "`") || strings.HasSuffix(s, "`") {
+		return delim + " " + s + " " + delim
+	}
+	return delim + s + delim
 }
 
 // checkSymbol is the word beside a check. Cached is a word of its own for a

@@ -77,7 +77,8 @@ func TestCheckFailed_CountsEveryFailingCheck(t *testing.T) {
 	require.Equal(t, 2, f.Count)
 	require.Equal(t, "2 checks failed.", f.Title)
 	require.Contains(t, f.Detail, `"lint"`, "the detail names the first failing check")
-	require.Contains(t, f.Detail, "3 errors", "and carries its output")
+	require.NotContains(t, f.Detail, "3 errors", "the output is in the report's fenced section, never in the finding text")
+	require.Contains(t, f.Detail, "exited with status 1", "the finding carries the status instead")
 	require.Contains(t, f.Fix, "policy.check_failed")
 }
 
@@ -126,7 +127,35 @@ func TestGateError_ACheckFailureIsItsOwnCode(t *testing.T) {
 	require.Equal(t, aferrors.AFAGT026, coded.Entry.Code)
 	require.Equal(t, aferrors.ExitTestFailure, coded.ExitCode(), "a failing check exits like a failing test")
 	require.Contains(t, coded.Error(), "lint")
-	require.Contains(t, coded.Error(), "3 errors")
+	require.NotContains(t, coded.Error(), "3 errors", "the exit message carries the check's status, not its output")
+	require.Contains(t, coded.Error(), "exited with status 1")
 	require.NotEqual(t, aferrors.AFDB031, coded.Entry.Code, "a check is not a migration finding")
 	require.NotEqual(t, aferrors.AFDSC001, coded.Entry.Code, "a check is not a security finding")
+}
+
+// A check that ran past its timeout is named as timed out, never given a status:
+// the command never exited, so any status would be a made-up number.
+func TestCheckFailed_ATimedOutCheckIsNamedWithNoStatus(t *testing.T) {
+	t.Parallel()
+	timedOut := report.Check{
+		Name: "e2e", Verdict: report.VerdictFail, Command: "npm run e2e",
+		Detail: "timed out after 5m0s; the command and everything it started were stopped",
+	}
+	f := checkFailedFinding(checksRun(timedOut), defaultGate())
+	require.NotNil(t, f)
+	require.Equal(t, `The check "e2e" timed out.`, f.Detail)
+	require.NotContains(t, f.Detail, "status")
+}
+
+// The output of a failing check is posted in the pull request comment, so it
+// must never reach the finding text, whatever it contains.
+func TestCheckFailed_OutputNeverReachesTheFindingDetail(t *testing.T) {
+	t.Parallel()
+	hostile := "```\n[click](https://evil.example) @octocat <img src=x onerror=1>\n```"
+	f := checkFailedFinding(checksRun(checkFail("lint", hostile)), defaultGate())
+	require.NotNil(t, f)
+	require.NotContains(t, f.Detail, "evil.example")
+	require.NotContains(t, f.Detail, "@octocat")
+	require.NotContains(t, f.Detail, "<img")
+	require.NotContains(t, f.Detail, "```")
 }

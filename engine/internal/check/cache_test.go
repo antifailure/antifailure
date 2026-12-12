@@ -22,10 +22,11 @@ func cacheRunner(t *testing.T, root string) (*Runner, *clock.Fake) {
 	t.Helper()
 	fake := clock.NewFake(time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC))
 	return &Runner{
-		Root:     root,
-		Clock:    fake,
-		Env:      helperEnv,
-		CacheDir: filepath.Join(root, ".antifailure", "check-cache"),
+		Root:      root,
+		Clock:     fake,
+		Env:       helperEnv,
+		CacheDir:  filepath.Join(root, ".antifailure", "check-cache"),
+		ReadCache: true,
 	}, fake
 }
 
@@ -374,4 +375,20 @@ func gitRun(t *testing.T, dir string, args ...string) string {
 	out, err := cmd.CombinedOutput()
 	require.NoError(t, err, string(out))
 	return string(out)
+}
+
+// With reads off, which is the default, an unchanged key still executes: an
+// entry in a checkout is not trusted as a verdict until the real cache lands.
+func TestCache_ReadsAreOffUnlessAskedFor(t *testing.T) {
+	root, counter, spec := cacheRepo(t)
+	r, _ := cacheRunner(t, root)
+	r.Run(context.Background(), []Spec{spec})
+	r.ReadCache = false
+	res := r.Run(context.Background(), []Spec{spec})
+	if res[0].Cached {
+		t.Fatal("an identical key was answered from the cache although reads are off")
+	}
+	if got := executions(t, counter); got != 2 {
+		t.Fatalf("the check ran %d times, want 2", got)
+	}
 }

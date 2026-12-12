@@ -4,6 +4,8 @@ import (
 	"context"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/antifailure/antifailure/engine/internal/invariant"
 	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/internal/report"
@@ -30,6 +32,10 @@ type InvariantResult struct {
 	Attempts int   `json:"attempts,omitempty"`
 	WaitedMs int64 `json:"waitedMs,omitempty"`
 	TimedOut bool  `json:"timedOut,omitempty"`
+	// Note is set on a violation whose last checks could not reach the
+	// database. The rows are still the evidence; the note says the check was
+	// not read to the end.
+	Note string `json:"note,omitempty"`
 }
 
 // Violated reports whether this invariant was shown to be broken.
@@ -71,13 +77,32 @@ func (o *Orchestrator) RunInvariants(ctx context.Context) ([]InvariantResult, er
 	}
 	defer s.close()
 
-	conn, err := connectSession(ctx, o, s)
+	// The first connection is opened here so an unreachable database is returned
+	// as the run's error, as it always was, rather than as every invariant's.
+	// Each reconnect after a dropped connection reopens only the database
+	// connection; the session, its branch and its credentials are kept.
+	first, err := connectSession(ctx, o, s)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
+	closeConn := func(c *pgx.Conn) func() {
+		return func() { _ = c.Close(context.WithoutCancel(ctx)) }
+	}
+	connect := func(c context.Context) (invariant.Conn, func(), error) {
+		conn := first
+		if conn != nil {
+			first = nil
+		} else {
+			var err error
+			conn, err = connectSession(c, o, s)
+			if err != nil {
+				return nil, nil, err
+			}
+		}
+		return conn, closeConn(conn), nil
+	}
 
-	return InvariantResults(invariant.Run(ctx, conn, invs, invariant.Options{}),
+	return InvariantResults(invariant.RunWith(ctx, connect, invs, invariant.Options{}),
 		o.opts.Redactor), nil
 }
 
@@ -110,6 +135,9 @@ func InvariantResults(summary invariant.Summary, red *redact.Redactor) []Invaria
 		}
 		if r.Err != nil {
 			res.Error = red.String(r.Err.Error())
+		}
+		if r.Note != "" {
+			res.Note = red.String(r.Note)
 		}
 		out = append(out, res)
 	}

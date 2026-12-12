@@ -1042,6 +1042,19 @@ type Check struct {
 	// on its image digest, but a service check usually talks to the database, so
 	// it should not declare inputs at all.
 	Inputs []string `json:"inputs,omitempty" yaml:"inputs,omitempty"`
+	// Env is the names of environment variables the check may read from the
+	// engine's environment, and only those. It holds names, never values, and a
+	// value is read when the check runs, so a secret is not written into the
+	// manifest. Only a host check takes it: a service check runs in its
+	// container's environment, which is the container's own.
+	//
+	// It is needed because a check is the repository's own code, and it must not
+	// receive the engine's credentials by default. The engine's environment
+	// carries the tokens that reach the database and the hosting providers, so a
+	// check starts from an allowlist of what a toolchain needs, and a credential
+	// is never on this list. Pass what a check needs through its own
+	// configuration where possible.
+	Env []string `json:"env,omitempty" yaml:"env,omitempty"`
 }
 
 // DefaultCheckTimeout is how long a check may run when its manifest names no

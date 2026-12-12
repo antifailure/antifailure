@@ -329,7 +329,7 @@ func TestCheck_WithoutATimeoutTheInvariantIsAskedOnceAndNothingIsPolled(t *testi
 	conn := &fakeConn{err: errors.New("refused")}
 	inv := schema.Invariant{Name: "no-orphan-orders", SQL: "SELECT 1 FROM orders"}
 
-	r := check(context.Background(), conn, inv, Options{})
+	r := check(context.Background(), sessionOf(conn), inv, Options{})
 
 	require.Equal(t, 1, conn.calls, "one evaluation, exactly as before polling existed")
 	require.Zero(t, r.Attempts, "a result that was not polled carries no attempts")
@@ -347,7 +347,7 @@ func TestCheck_ANonConnectionFailureWithATimeoutStopsAfterOneLook(t *testing.T) 
 	inv := schema.Invariant{Name: "no-orphan-orders", SQL: "SELECT 1 FROM orders", Timeout: "1h", Wait: "1s"}
 
 	started := time.Now()
-	r := check(context.Background(), conn, inv, Options{})
+	r := check(context.Background(), sessionOf(conn), inv, Options{})
 
 	require.Equal(t, 1, conn.calls)
 	require.Equal(t, 1, r.Attempts)
@@ -359,7 +359,7 @@ func TestCheck_AMalformedTimeoutIsAnErrorAndNeverASilentSingleCheck(t *testing.T
 	conn := &fakeConn{err: errors.New("never reached")}
 	inv := schema.Invariant{Name: "x", SQL: "SELECT 1 FROM orders", Timeout: "soon"}
 
-	r := check(context.Background(), conn, inv, Options{})
+	r := check(context.Background(), sessionOf(conn), inv, Options{})
 
 	require.Zero(t, conn.calls, "a timeout that does not parse must not run the statement at all")
 	require.ErrorContains(t, r.Err, "invariant x: timeout")
@@ -402,4 +402,9 @@ func TestPoll_ACancelDuringTheBoundaryEvaluationIsNotATimeoutVerdict(t *testing.
 	require.False(t, r.TimedOut, "a cancelled boundary check is not a timed out verdict")
 	require.False(t, r.Violated(), "rows from a run that was stopped are not evidence of a violation")
 	require.False(t, r.Held)
+}
+
+// sessionOf wraps one fixed connection as a run's session, the way Run does.
+func sessionOf(conn Conn) *session {
+	return &session{connect: func(context.Context) (Conn, func(), error) { return conn, func() {}, nil }}
 }

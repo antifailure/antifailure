@@ -13,7 +13,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -50,6 +49,9 @@ type Spec struct {
 	// Inputs are the globs, relative to Root, of the files the result depends on.
 	// A check with inputs is cached: see Runner.CacheDir and cacheKey.
 	Inputs []string
+	// Env names the engine's environment variables a host check may read. It is
+	// the only way a check gets one of them: see AllowedEnv.
+	Env []string
 }
 
 // FromSchema builds the Spec for a manifest check. The timeout is the one the
@@ -64,6 +66,7 @@ func FromSchema(c schema.Check) Spec {
 		Timeout:    c.EffectiveTimeout(),
 		ExpectExit: c.ExpectExit,
 		Inputs:     append([]string(nil), c.Inputs...),
+		Env:        append([]string(nil), c.Env...),
 	}
 }
 
@@ -82,8 +85,8 @@ type Result struct {
 	Duration time.Duration
 	// ExitCode is the status the command exited with, when it exited.
 	ExitCode int
-	// Output is the bounded excerpt of what the command printed: the first and
-	// last part of it, with a marker for what was dropped between them.
+	// Output is the excerpt of what the command printed: the first and last part
+	// of its redacted capture, with a marker for what was dropped between them.
 	Output string
 	// Cached reports that the result was reused from an earlier run whose inputs
 	// were identical. Always a pass, and Duration is zero because nothing ran.
@@ -98,7 +101,8 @@ type Result struct {
 // ExecResult is what a service runs a command in its container and reports.
 type ExecResult struct {
 	ExitCode int
-	// Output is the bounded excerpt of what the command printed.
+	// Output is the raw capture of what the command printed, bounded but not yet
+	// redacted or cut. The runner turns it into the excerpt a report shows.
 	Output      string
 	ImageDigest string
 	// TimedOut reports that the command ran past its timeout and was stopped.
@@ -136,13 +140,22 @@ type Runner struct {
 	// Service runs the checks that name a service. Nil means there is no
 	// environment, and every service check is blocked with that reason.
 	Service ServiceExecer
-	// Env is added to the process environment of host checks.
+	// Env is what the runner itself injects into every host check, such as the
+	// marker the test helpers look for. It is not the engine's environment: a
+	// check gets the engine's variables only through its allowlist and its own
+	// env list, see AllowedEnv.
 	Env []string
 	// NoCache asks for every check to run again even when its inputs have not
 	// changed. It skips the read of the cache only: a check that passes is still
 	// recorded, so the run after this one can be answered from it. A check with
 	// no inputs is never cached, so NoCache changes nothing for it.
 	NoCache bool
+	// ReadCache turns cache READS on. Off by default: an entry is only a record of
+	// a pass, and until entries are authenticated and kept outside the checkout a
+	// file in the repository must not be able to stand in for a result. Writes are
+	// unaffected. The environment sets it from AF_CHECK_CACHE=1, never from the
+	// manifest.
+	ReadCache bool
 	// CacheDir is the directory the result cache keeps its entries in. Empty turns
 	// the cache off, so every check runs as it did before the cache existed. The
 	// environment passes Root/.antifailure/check-cache. The directory is passed in
@@ -177,8 +190,12 @@ type outcome struct {
 	blocked  string
 	exitCode int
 	timedOut bool
-	output   string
-	digest   string
+	// output is the raw capture, not yet redacted or cut. The runner does both.
+	output string
+	// seam is the bytes at the dropped middle of a capture that exceeded its
+	// bound. Empty when nothing was dropped or the output came from a service.
+	seam   string
+	digest string
 }
 
 func (r *Runner) runOne(ctx context.Context, s Spec) outcome {
@@ -200,6 +217,9 @@ func (r *Runner) finish(s Spec, o outcome, start time.Time) Result {
 		ExitCode:    o.exitCode,
 		ImageDigest: o.digest,
 	}
+	// The excerpt is made once, from the redacted capture, and every verdict
+	// that shows output shows this one.
+	shown := r.excerpt(o)
 	switch {
 	case o.blocked != "":
 		res.Verdict = VerdictBlocked
@@ -207,24 +227,38 @@ func (r *Runner) finish(s Spec, o outcome, start time.Time) Result {
 	case o.timedOut:
 		res.Verdict = VerdictFail
 		res.Detail = fmt.Sprintf("timed out after %s; the command and everything it started were stopped", s.Timeout)
-		res.Output = o.output
+		res.Output = shown
 	case o.exitCode == s.ExpectExit:
 		res.Verdict = VerdictPass
-		res.Output = o.output
+		res.Output = shown
 	default:
 		res.Verdict = VerdictFail
 		res.Detail = fmt.Sprintf("exited %d, expected %d", o.exitCode, s.ExpectExit)
-		if tail := outputTail(o.output, outputTailLines); tail != "" {
+		if tail := outputTail(shown, outputTailLines); tail != "" {
 			res.Detail += ":\n" + tail
 		}
-		res.Output = o.output
+		res.Output = shown
 	}
-	res.Detail = r.redact(res.Detail)
-	res.Output = r.redact(res.Output)
+	res.Detail = r.scrub(res.Detail)
 	return res
 }
 
-func (r *Runner) redact(s string) string {
+// excerpt is what the report may show of a check's output. The whole capture is
+// scrubbed first and cut second. The seam is scrubbed on its own: if it changes,
+// it held a secret that the capture had split, and the excerpt is withheld
+// rather than shown with a part of that secret in it.
+func (r *Runner) excerpt(o outcome) string {
+	if o.seam != "" && r.scrub(o.seam) != o.seam {
+		return "[output withheld: a secret straddled the part of the output that was not kept]"
+	}
+	return excerptOf(r.scrub(o.output))
+}
+
+// scrub removes private key blocks, then whatever the injected redactor
+// recognises. The key pass goes first because a key's body is many lines long
+// and does not match a registered secret as a whole.
+func (r *Runner) scrub(s string) string {
+	s = scrubPrivateKeys(s)
 	if r.Redact == nil {
 		return s
 	}
@@ -296,12 +330,4 @@ func displayCommand(command string, args []string) string {
 		parts = append(parts, a)
 	}
 	return strings.Join(parts, " ")
-}
-
-// environ is the process environment a host check runs with: the engine's own,
-// plus whatever the runner was given. The engine's environment is inherited on
-// purpose, so a check finds the toolchain on PATH the way a developer's shell
-// does.
-func (r *Runner) environ() []string {
-	return append(os.Environ(), r.Env...)
 }

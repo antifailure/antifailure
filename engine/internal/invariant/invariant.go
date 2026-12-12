@@ -122,6 +122,11 @@ type Result struct {
 	// TimedOut is true when polling ended because the timeout passed while the
 	// invariant still returned rows. Such a result is also Violated.
 	TimedOut bool
+	// Note says something about the verdict a reader would otherwise miss. It is
+	// set when a violation was shown, and then the database stopped answering
+	// before the timeout: the rows are still the evidence, and the note says the
+	// last checks could not reach the database. Empty for every other result.
+	Note string
 }
 
 // Ran reports whether this invariant produced a verdict either way.
@@ -180,14 +185,42 @@ type Conn interface {
 	BeginTx(ctx context.Context, txOptions pgx.TxOptions) (pgx.Tx, error)
 }
 
-// Run executes every invariant and returns one result each, in the order the
-// manifest declares them.
+// Connector opens a database connection for a run. It returns the connection
+// and the function that closes it. RunWith calls it lazily and again after a
+// connection class error, so a database restart mid run is not read as the
+// data being wrong.
+type Connector func(ctx context.Context) (Conn, func(), error)
+
+// Run executes every invariant over one connection and returns one result each,
+// in the order the manifest declares them.
+//
+// Run cannot reconnect. It hands the same connection to every invariant, so
+// after a dead connection every later invariant fails with it. That is the
+// behaviour the test for Run documents, and production uses RunWith, which
+// opens a fresh connection after one dies.
 //
 // One invariant failing, timing out or erroring never stops the others: a run
 // that stopped at the first violation would hide the second, and somebody
 // fixing the first would then discover the second on the next run rather than
 // this one.
 func Run(ctx context.Context, conn Conn, invs []schema.Invariant, o Options) Summary {
+	same := func(context.Context) (Conn, func(), error) { return conn, func() {}, nil }
+	return RunWith(ctx, same, invs, o)
+}
+
+// RunWith executes every invariant and returns one result each, in manifest
+// order, opening the connection through connect.
+//
+// The connection is opened on the first evaluation, not up front, and it is
+// closed when the run returns. After any connection class error it is closed
+// and dropped, so the next evaluation, whether a later poll of the same
+// invariant or the next invariant, opens a fresh one. If that open fails, the
+// evaluation fails with a connection class error, which a polled invariant
+// retries until its timeout and a one shot invariant reports as not run.
+func RunWith(ctx context.Context, connect Connector, invs []schema.Invariant, o Options) Summary {
+	s := &session{connect: connect}
+	defer s.close()
+
 	out := Summary{Results: make([]Result, 0, len(invs))}
 	for _, inv := range invs {
 		// A cancelled run stops here rather than attempting the rest. Carrying
@@ -202,10 +235,51 @@ func Run(ctx context.Context, conn Conn, invs []schema.Invariant, o Options) Sum
 			})
 			continue
 		}
-		out.Results = append(out.Results, check(ctx, conn, inv, o))
+		out.Results = append(out.Results, check(ctx, s, inv, o))
 	}
 	return out
 }
+
+// session is the one connection a run is using, and the means to replace it.
+type session struct {
+	connect Connector
+	conn    Conn
+	closer  func()
+}
+
+// current returns the open connection, opening one if there is none. A failed
+// open is wrapped so connectionClass retries it like any dropped connection.
+func (s *session) current(ctx context.Context) (Conn, error) {
+	if s.conn != nil {
+		return s.conn, nil
+	}
+	conn, closer, err := s.connect(ctx)
+	if err != nil {
+		return nil, reconnectError{err: err}
+	}
+	s.conn, s.closer = conn, closer
+	return conn, nil
+}
+
+// drop closes the connection after a connection class error, so the next
+// evaluation opens a fresh one rather than reusing the dead one.
+func (s *session) drop() {
+	if s.closer != nil {
+		s.closer()
+	}
+	s.conn, s.closer = nil, nil
+}
+
+// close ends the run's connection. Called once, when the run returns.
+func (s *session) close() { s.drop() }
+
+// reconnectError marks a failure to open the connection again. It is a
+// connection class failure by definition: the database was not reachable, which
+// says nothing about the data.
+type reconnectError struct{ err error }
+
+func (e reconnectError) Error() string { return "reconnecting to the database: " + e.err.Error() }
+func (e reconnectError) Unwrap() error { return e.err }
 
 func one(ctx context.Context, conn Conn, inv schema.Invariant, o Options) Result {
 	res := Result{Name: inv.Name, Description: inv.Description}

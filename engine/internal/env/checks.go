@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/antifailure/antifailure/engine/internal/check"
+	"github.com/antifailure/antifailure/engine/internal/manifest"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
@@ -74,7 +76,27 @@ func (o *Orchestrator) RunChecks(ctx context.Context, only []string) ([]check.Re
 	if len(specs) == 0 {
 		return nil, nil
 	}
+	o.registerCheckSecrets()
 	return o.checkRunner().Run(ctx, specs), nil
+}
+
+// registerCheckSecrets gives the redactor every credential value the process
+// holds before a check runs. A run with workflows has already registered what
+// it resolved on this same redactor. A run that only checks has not, and its
+// checks would otherwise print a token unscrubbed. Values shorter than the
+// redactor's floor are refused by it, which is what it is for.
+func (o *Orchestrator) registerCheckSecrets() {
+	names := manifest.SecretEnvNames(o.opts.Manifest)
+	for _, kv := range os.Environ() {
+		if name, _, ok := strings.Cut(kv, "="); ok && check.CredentialName(name) {
+			names = append(names, name)
+		}
+	}
+	for _, name := range names {
+		if v, ok := os.LookupEnv(name); ok {
+			o.opts.Redactor.Register(v)
+		}
+	}
 }
 
 // selectChecks turns the manifest's checks into the specs to run, keeping their
@@ -100,12 +122,13 @@ func selectChecks(checks []schema.Check, only []string) []check.Spec {
 // same rules as every log and artifact the run writes.
 func (o *Orchestrator) checkRunner() *check.Runner {
 	return &check.Runner{
-		Root:     o.opts.Root,
-		Clock:    o.opts.Clock,
-		Redact:   o.opts.Redactor.String,
-		Service:  serviceExecer{o: o},
-		NoCache:  o.noCache,
-		CacheDir: filepath.Join(o.opts.Root, StateDir, "check-cache"),
+		Root:      o.opts.Root,
+		Clock:     o.opts.Clock,
+		Redact:    o.opts.Redactor.String,
+		Service:   serviceExecer{o: o},
+		NoCache:   o.noCache,
+		ReadCache: os.Getenv("AF_CHECK_CACHE") == "1",
+		CacheDir:  filepath.Join(o.opts.Root, StateDir, "check-cache"),
 	}
 }
 

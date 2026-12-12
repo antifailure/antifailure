@@ -39,7 +39,13 @@ const (
 //
 // A function value so the tool can be built against a fake in tests. The real
 // one is the orchestrator, which is the same code path af test takes.
-type driveWorkflows func(ctx context.Context, only []string, attempts int) (*env.TestReport, error)
+//
+// The report it returns carries the manifest's checks as well as its workflows,
+// because af test and af ci both run the checks after the browser pass and
+// judge them in the same verdict. noCache is the --no-cache switch: it is set
+// on the orchestrator before anything runs, so the checks execute again even
+// when an identical run is cached.
+type driveWorkflows func(ctx context.Context, only []string, attempts int, noCache bool) (*env.TestReport, error)
 
 // driveExploration sends agents at the manifest's goals.
 //
@@ -104,6 +110,12 @@ func newRunWorkflowsTool(p *Project, eng *Engine, drive driveWorkflows) *Tool {
 						"against the expectation. It is never executed and never changes " +
 						"what is driven or what is asserted.",
 				},
+				"no_cache": {
+					Type: "boolean",
+					Description: "Optional. Run the manifest's checks again even when an " +
+						"identical run is cached, which is what af test --no-cache does. " +
+						"Leave it out to reuse a passing result for unchanged inputs.",
+				},
 			},
 		},
 		Handler: func(_ context.Context, call *Call, args map[string]any) (any, *Fault) {
@@ -124,10 +136,11 @@ func newRunWorkflowsTool(p *Project, eng *Engine, drive driveWorkflows) *Tool {
 				attempts = n
 			}
 			hypothesis, _ := args["hypothesis"].(string)
+			noCache, _ := args["no_cache"].(bool)
 
 			return eng.Submit(call, "run_browser_workflows", args,
 				func(ctx context.Context, runID string) (string, *ResultBody, *Fault) {
-					return runWorkflows(ctx, p, eng, drive, runID, only, attempts, hypothesis)
+					return runWorkflows(ctx, p, eng, drive, runID, only, attempts, hypothesis, noCache)
 				})
 		},
 	}
@@ -135,14 +148,14 @@ func newRunWorkflowsTool(p *Project, eng *Engine, drive driveWorkflows) *Tool {
 
 func runWorkflows(
 	ctx context.Context, p *Project, eng *Engine, drive driveWorkflows,
-	runID string, only []string, attempts int, hypothesis string,
+	runID string, only []string, attempts int, hypothesis string, noCache bool,
 ) (string, *ResultBody, *Fault) {
 	if eng.Cancelled(ctx, runID) {
 		return "", nil, faultf(FaultRunNotCancellable, "This run was cancelled before it started.")
 	}
 	eng.Phase(ctx, runID, "driving the workflows through a browser")
 
-	rep, err := drive(ctx, only, attempts)
+	rep, err := drive(ctx, only, attempts, noCache)
 	if err != nil {
 		// The browser could not be driven, so nothing was learned about the
 		// application. That is not a pass with no findings, and reporting it
@@ -171,14 +184,27 @@ func runWorkflows(
 			Name: w.Workflow, Verdict: w.Outcome.Verdict, Detail: w.Outcome.Detail,
 		})
 	}
+	// The checks are judged by the same verdict as the workflows, which is what
+	// af test and af ci do. Their output is untrusted, so only the verdict and
+	// the bounded detail are carried; the detail is neutralised where it is
+	// reported, below.
+	for _, c := range rep.Checks {
+		run.Checks = append(run.Checks, report.Check{
+			Name: c.Name, Verdict: c.Verdict, Detail: c.Detail,
+			ExitCode: c.ExitCode, Cached: c.Cached,
+		})
+	}
 	for _, inv := range rep.Invariants {
 		run.Invariants = append(run.Invariants, report.Invariant{
 			Name: inv.Name, Description: inv.Description,
-			Held: inv.Held, Error: inv.Error,
+			Held: inv.Held, Error: inv.Error, Note: inv.Note,
 		})
 	}
 	var findings []report.Finding
 	if f := unverifiedFinding(run, p.Gate); f != nil {
+		findings = append(findings, *f)
+	}
+	if f := failingCheckFinding(run, p.Gate); f != nil {
 		findings = append(findings, *f)
 	}
 	run.Findings = findings
@@ -198,6 +224,44 @@ func runWorkflows(
 	// be told that the application was never actually driven.
 	body.Summary = workflowSummary(rep, run.NothingVerified(), hypothesis)
 	return native, body, nil
+}
+
+// ruleCheckFailed is the manifest policy key a failing check is ranked by. The
+// same literal engine/internal/cli uses, for the reason ruleWorkflowsUnverified
+// is spelled out below.
+const ruleCheckFailed = "check_failed"
+
+// failingCheckFinding is the finding a failing check produces.
+//
+// report.Run.Verdict reads a failing check through its findings, not directly,
+// so without this a run whose only failure was a check would be a pass. A near
+// copy of checkFailedFinding in engine/internal/cli, which cannot be shared
+// because that package imports this one. The detail names the check and its
+// status and never its output, which is whatever the command printed.
+func failingCheckFinding(run report.Run, p report.Policy) *report.Finding {
+	if p.CheckFailed == report.LevelIgnore {
+		return nil
+	}
+	var failing []report.Check
+	for _, c := range run.Checks {
+		if c.Verdict == report.VerdictFail {
+			failing = append(failing, c)
+		}
+	}
+	if len(failing) == 0 {
+		return nil
+	}
+	first := failing[0]
+	name := neutralize(first.Name, 128)
+	return &report.Finding{
+		Rule: ruleCheckFailed, Level: p.CheckFailed,
+		Count: len(failing), Where: name,
+		Title:  fmt.Sprintf("%s failed.", plural(len(failing), "check", "checks")),
+		Detail: fmt.Sprintf("The check %q exited with status %d.", name, first.ExitCode),
+		Fix: "Read the output of the failing check with af test on the command line. " +
+			"Run the same command locally with the same arguments; set policy.check_failed " +
+			"to warn only to record that a failing check is accepted.",
+	}
 }
 
 // ruleWorkflowsUnverified is the manifest policy key this finding is ranked by.
@@ -324,11 +388,50 @@ type workflowsDoc struct {
 	Blocked    int            `json:"blocked"`
 	Unverified int            `json:"unverified"`
 	Invariants []invariantDoc `json:"invariants,omitempty"`
-	Notes      []string       `json:"notes,omitempty"`
+	// Checks are the manifest's plain commands, judged by exit status. Output is
+	// withheld; the detail is what the runner says about a failure and is bounded
+	// and neutralised like every other text the repository wrote.
+	Checks []checkRunDoc `json:"checks,omitempty"`
+	Notes  []string      `json:"notes,omitempty"`
 	// Phases is where the time went during the run: the status check, the
 	// personas, the agents, the invariants and the evidence upload.
 	Phases []phasetime.Timing `json:"phases,omitempty"`
 	Note   string             `json:"note"`
+}
+
+// maxCheckRowsReported bounds the check rows a result lists. A manifest can declare
+// more commands than a caller reads, and the count still says how many ran.
+const maxCheckRowsReported = 40
+
+// checkRunDoc is one check's row in a result. The exit status is a number the
+// runner observed, so it is carried as it is. The command and its output are
+// withheld: the command is the repository's own text and the output is whatever
+// the program printed, which may carry anything at all.
+type checkRunDoc struct {
+	Name     string `json:"name"`
+	Verdict  string `json:"verdict"`
+	ExitCode int    `json:"exit_code"`
+	Cached   bool   `json:"cached,omitempty"`
+	Detail   string `json:"detail,omitempty"`
+}
+
+// describeCheckRuns renders the first maxCheckRowsReported checks. Name and detail are
+// neutralised and clipped like every other text the repository wrote into a
+// result, so a check that printed a paragraph addressed to the caller arrives as
+// one line of words.
+func describeCheckRuns(checks []env.CheckResult) []checkRunDoc {
+	if len(checks) > maxCheckRowsReported {
+		checks = checks[:maxCheckRowsReported]
+	}
+	out := make([]checkRunDoc, 0, len(checks))
+	for _, c := range checks {
+		out = append(out, checkRunDoc{
+			Name: neutralize(c.Name, 128), Verdict: knownVerdict(c.Verdict),
+			ExitCode: c.ExitCode, Cached: c.Cached,
+			Detail: neutralize(c.Detail, 400),
+		})
+	}
+	return out
 }
 
 // describeWorkflows renders the run, withholding what came from the browser
@@ -381,6 +484,13 @@ func describeWorkflows(rep *env.TestReport) *workflowsDoc {
 	}
 	if doc.Results == nil {
 		doc.Results = []workflowDoc{}
+	}
+
+	doc.Checks = describeCheckRuns(rep.Checks)
+	if len(rep.Checks) > maxCheckRowsReported {
+		doc.Notes = append(doc.Notes, fmt.Sprintf(
+			"%d checks ran and the first %d are shown. Read the rest with af test.",
+			len(rep.Checks), maxCheckRowsReported))
 	}
 
 	for i, inv := range rep.Invariants {
@@ -961,13 +1071,30 @@ func explorationSummary(rep *explore.Report, declared []string, native string) s
 // an executable to launch, so an argument reaching it would be a way for a
 // call to run a program of its choosing on this machine.
 func (f *orchestratorFactory) driveWorkflows(
-	ctx context.Context, only []string, attempts int,
+	ctx context.Context, only []string, attempts int, noCache bool,
 ) (*env.TestReport, error) {
 	o, err := f.build()
 	if err != nil {
 		return nil, err
 	}
-	return o.Test(ctx, env.TestOptions{Only: only, Attempts: attempts})
+	// Set before anything runs, because the runner reads the flag when it is
+	// built. It is the same order af test uses: the flag, then the run.
+	if noCache {
+		o.MarkNoCache()
+	}
+	rep, err := o.Test(ctx, env.TestOptions{Only: only, Attempts: attempts})
+	if err != nil {
+		return nil, err
+	}
+	// The checks run after the browser pass with the same --only selection, as
+	// they do under af test. A selection that names only workflows runs no
+	// check, which is the behaviour a caller asking for one flow expects.
+	checks, err := o.RunChecks(ctx, only)
+	if err != nil {
+		return nil, err
+	}
+	rep.Checks = env.CheckResultsOf(checks)
+	return rep, nil
 }
 
 // driveExploration runs the exploration and reports which goals were declared.
