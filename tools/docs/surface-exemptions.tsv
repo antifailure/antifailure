@@ -56,6 +56,7 @@ LoadCompare	cli-only	Brings a SECOND environment up from the base revision, pinn
 MaskDraft	cli-only	Classifies a schema with the built in rules alone so af mask init can write masking.yaml into the checkout for a person to edit and commit. Nothing on the MCP server writes a file into the repository.
 RecordTraffic	cli-only	Reads a traffic export and produces the profile af traffic record writes into the repository with traffic.Write. Same reason as MaskDraft: this surface does not write files into the checkout.
 RecordVolume	cli-only	Measures the environment's data volume and produces the profile af volume record writes into the repository. Same reason as RecordTraffic, and assess_environment_fidelity is how this surface reports what the copy's volume actually is.
+ReportPhases	cli-only	Puts the phases af ci timed itself onto the event stream once the run has finished. It is a step of af ci's own bookkeeping and takes the timings af ci measured, so there is nothing for the MCP server to call; an MCP caller reads the same phases from the finished run's report.
 
 # Values the caller already has. None of these takes a context and none of them
 # does work, so a tool that called one would be reading back its own argument or
