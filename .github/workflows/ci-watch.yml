@@ -7,13 +7,16 @@
 # the two runs in question carried an empty job list, so not one check ran on
 # either commit. It was found the next morning by reading the API by hand.
 #
-# ci.yml now keys its concurrency group on the commit, so a push to main is a
-# group of one and no main run can supersede another. That removes the cause
-# this incident had. It does not remove the condition: a run can be cancelled by
-# hand, a job can hit its own timeout-minutes, GitHub can report `stale`, and
-# the concurrency expression can be edited back by somebody who reads it as
-# noise. The fix and the watchdog answer different questions, and shipping only
-# the fix would leave the next instance of this as silent as the last.
+# ci.yml now puts every push to main in one concurrency group and cancels the
+# run on an older head when a newer push arrives. That is deliberate, and
+# mainverdict judges such a cancelled commit by ancestry: it counts when a newer
+# commit completed `success`, because that run checked it too. What this still
+# catches is a cancellation with no successful commit above it, a skipped or
+# timed out run, a run stuck past the grace, and a commit that never got a run.
+# A run can also be cancelled by hand, a job can hit its own timeout-minutes,
+# GitHub can report `stale`, and the concurrency expression can be edited back
+# by somebody who reads it as noise. The fix and the watchdog answer different
+# questions, and shipping only the fix would leave the next instance silent.
 #
 # WHY IT IS NOT A JOB INSIDE ci.yml. A job there judging main's earlier commits
 # would turn a hole behind this commit into a red CI run on this commit, and

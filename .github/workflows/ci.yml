@@ -11,61 +11,61 @@ on:
     # draft gets from the blocking lane would stand until somebody pushed.
     types: [opened, synchronize, reopened, ready_for_review]
 
-# A second push cancels the first run on a BRANCH, because the answer about the
-# older commit stopped mattering the moment the newer one arrived. On main
-# nothing supersedes anything, and the reason is directly below.
+# A newer push cancels the run on an older head, on a branch and on main alike.
+# Every head contains the commits before it, so the newest head answers the
+# question the older run was asking, and running both only makes the second one
+# wait. The reason main is no longer exempt is directly below.
 concurrency:
-  # EVERY COMMIT ON MAIN GETS ITS OWN GROUP. On a branch the group is the ref,
-  # unchanged, and cancelling the superseded run stays.
+  # ONE GROUP FOR MAIN, AND THE NEWEST HEAD WINS. A pull request keeps the group
+  # of its own ref.
   #
-  # This was the ref alone, with `cancel-in-progress: false` doing the
-  # protecting on main and a comment here saying a run on main is never
-  # cancelled. That sentence was wrong, its own last paragraph said so thirty
-  # lines further down, and between the two of them the file both promised the
-  # protection and withdrew it.
-  #
-  # `cancel-in-progress: false` protects a run that has STARTED and nothing
-  # else. GitHub holds exactly ONE pending run per concurrency group, so every
-  # new merge cancels the run queued behind the one in progress. On 2026-09-08
-  # four pull requests merged inside four minutes and the API recorded this:
+  # WHY MAIN WAS EXEMPT, AND WHY IT IS NOT NOW. On 2026-09-08 four pull requests
+  # merged inside four minutes, and with one group per ref and
+  # `cancel-in-progress: false` GitHub kept one PENDING run and cancelled the
+  # rest before a single job started:
   #
   #   09078be0  created 13:09:53  jobs started 13:12:57  in_progress
   #   39a771ff  created 13:13:15  NO JOBS AT ALL         cancelled 13:13:51
   #   f5e2ef68  created 13:13:50  NO JOBS AT ALL         cancelled 13:14:23
   #   822584fa  created 13:14:22  no jobs yet            pending
   #
-  # Each cancellation lands one second after the NEXT run is created, and both
-  # cancelled runs carry an empty job list, so neither ran a single check. The
-  # same shape emptied main from 09:07 to past 12:30 on 2026-09-02, which is
-  # the incident the old comment was written about.
+  # The answer to that was a group per commit, so no run ever replaced another.
+  # It worked, and it cost the loop: a run is about seventeen jobs and the
+  # organization runs twenty at a time, so several pushes minutes apart queued
+  # behind each other for twenty minutes and nothing finished.
   #
-  # The old comment concluded that every commit reaching a verdict "needs a
-  # merge queue". It does not. Keying the group on the commit gives each push to
-  # main a group of one, so no run supersedes another and no pending run is ever
-  # taken. security.yml reached this answer for its daily scan on 2026-09-05 by
-  # keying its group on the event, and nobody carried the idea back to the runs
-  # it was learned from. This is that.
+  # WHAT THE 2026-09-08 PROTECTION WAS FOR, AND WHAT PROVIDES IT NOW. The harm
+  # was a commit that nothing judged AND that no later commit judged either, so
+  # a red or a gap behind it was ambiguous and a release could be cut from a
+  # commit nobody had checked. A cancelled run on main is now harmless exactly
+  # when a LATER commit in the window, which contains it by ancestry, completed
+  # `success`, because that run checked every line the cancelled one would have.
+  # Holding that line is the job of the following, each of which is tested:
   #
-  # WHAT IT COSTS, stated here rather than discovered later: runner minutes. Six
-  # merges in a burst now run six full CI runs where two ran before, and past
-  # the account's concurrency limit they QUEUE. A queue is a delay. A cancelled
-  # pending run was a permanent hole in main's history, and a hole cannot be
-  # re-run into existence once the next merge has landed on top of it.
+  #   tools/mainverdict  a cancelled push run passes only with a successful
+  #                      descendant. It still refuses a cancelled run at the
+  #                      tip, one with no successful descendant, a skipped run,
+  #                      and every other conclusion that is not a verdict.
+  #   publish.yml, cd.yml  act only on a CI run whose conclusion is `success`
+  #                      for that run's own head sha. A cancelled run never
+  #                      publishes or deploys, and the next green head does.
+  #   deploy/cd/fresh-check.sh  moves production forward by ancestry only.
+  #   tools/cigate       a release cut from a cancelled sha is refused.
+  #   `blocking lane`    still fails on any needed job that was skipped or
+  #                      cancelled, so a run that was cut short is never green.
+  #
+  # WHAT THIS COSTS, stated rather than discovered. A burst of pushes ends with
+  # one full run, on the newest head, and the commits before it carry a
+  # cancelled run and no verdict of their own, so releasing means releasing from
+  # the newer head. And if pushes keep
+  # arriving faster than a run takes, nothing finishes while they do:
+  # mainverdict answers `waiting` for ninety minutes and then refuses, which is
+  # how somebody finds out.
   #
   # There is no clause for tags because this workflow does not run on one. The
-  # `on:` block above is a push to main and a pull request and nothing else, so
-  # `refs/tags/` is a ref this expression is never evaluated against.
-  #
-  # `tools/mainverdict` is what notices when this stops working, and it is not
-  # decoration: a run can still be cancelled by hand, a job can still hit its
-  # own timeout-minutes, and this expression can be edited back by somebody who
-  # reads the group as noise.
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || 'branch' }}
-  # Kept, and now the belt to the group's braces. On main the group holds one
-  # run, so there is nothing left to supersede and this decides nothing; it
-  # stays false to say what must happen if the group is ever narrowed back. On a
-  # branch it is the whole of the saving.
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  # `on:` block above is a push to main and a pull request and nothing else.
+  group: ${{ github.ref == 'refs/heads/main' && 'ci-main' || format('{0}-{1}', github.workflow, github.ref) }}
+  cancel-in-progress: true
 
 # Read, and only read. No job in this workflow writes anything back, and a
 # token that could is a token an action pulled from the internet could use.

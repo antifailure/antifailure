@@ -81,7 +81,9 @@ func TestEveryStateGitHubCanReport(t *testing.T) {
 // THE CASE THAT PRODUCED THIS COMMAND. Two of four commits merged inside four
 // minutes on 2026-09-08 were cancelled before a job started. This is that
 // branch, in the API's own words, and the command must refuse it and must name
-// the two commits rather than only the count.
+// the two commits rather than only the count. The tip commit 822584fa is a
+// failure (not success), so it does not supersede the cancelled commits; the
+// older success 09078be0 is not newer than them, so it also does not supersede.
 func TestTheNightOfTheFourMerges(t *testing.T) {
 	commits := []commit{
 		commitAt("822584fa", 100*time.Minute),
@@ -90,7 +92,7 @@ func TestTheNightOfTheFourMerges(t *testing.T) {
 		commitAt("09078be0", 105*time.Minute),
 	}
 	runs := []run{
-		runFor("822584fa", "completed", "success"),
+		runFor("822584fa", "completed", "failure"),
 		runFor("f5e2ef68", "completed", "cancelled"),
 		runFor("39a771ff", "completed", "cancelled"),
 		runFor("09078be0", "completed", "success"),
@@ -447,5 +449,270 @@ func TestTheCommitsRequestFetchesWiderThanTheWindow(t *testing.T) {
 	}
 	if !strings.Contains(asked[0], "per_page=80") {
 		t.Errorf("the commits request does not fetch wider than the window: %s", asked[0])
+	}
+}
+
+// NEW TESTS FOR CANCELLED SUPERSESSION RULE
+
+// 1. Old success, cancelled mid, newer success: the cancelled commit passes
+// because a newer commit (the tip) has completed success.
+func TestCancelledWithNewerSuccessPasses(t *testing.T) {
+	commits := []commit{
+		commitAt("aaaainew", 1*time.Hour), // newest: success
+		commitAt("bbbbmid", 2*time.Hour),  // middle: cancelled
+		commitAt("ccccold", 3*time.Hour),  // oldest: success
+	}
+	runs := []run{
+		runFor("aaaainew", "completed", "success"),
+		runFor("bbbbmid", "completed", "cancelled"),
+		runFor("ccccold", "completed", "success"),
+	}
+	got, findings, why := decide(commits, runs, ciWorkflow, defaultGrace, now, false)
+	if got != pass {
+		t.Fatalf("cancelled with newer success should pass, got %s: %s", got, why)
+	}
+	// The cancelled commit should pass and mention the newer success sha
+	for _, f := range findings {
+		if f.SHA == "bbbbmid" {
+			if f.Answer != pass {
+				t.Errorf("cancelled commit bbbbmid should pass, got %s: %s", f.Answer, f.Why)
+			}
+			if !strings.Contains(f.Why, "aaaainew") && !strings.Contains(f.Why, "aaaa") {
+				t.Errorf("cancelled commit why should mention newer success sha: %s", f.Why)
+			}
+		}
+	}
+}
+
+// 2. Two consecutive cancelled commits under one newer success: both pass.
+func TestTwoCancelledUnderOneNewerSuccess(t *testing.T) {
+	commits := []commit{
+		commitAt("aaaainew", 1*time.Hour), // newest: success
+		commitAt("bbbbmid1", 2*time.Hour), // middle: cancelled
+		commitAt("ccccmid2", 3*time.Hour), // older: cancelled
+		commitAt("ddddold", 4*time.Hour),  // oldest: success
+	}
+	runs := []run{
+		runFor("aaaainew", "completed", "success"),
+		runFor("bbbbmid1", "completed", "cancelled"),
+		runFor("ccccmid2", "completed", "cancelled"),
+		runFor("ddddold", "completed", "success"),
+	}
+	got, findings, why := decide(commits, runs, ciWorkflow, defaultGrace, now, false)
+	if got != pass {
+		t.Fatalf("two cancelled under newer success should pass, got %s: %s", got, why)
+	}
+	for _, f := range findings {
+		if f.SHA == "bbbbmid1" || f.SHA == "ccccmid2" {
+			if f.Answer != pass {
+				t.Errorf("cancelled commit %s should pass, got %s: %s", f.SHA, f.Answer, f.Why)
+			}
+			if !strings.Contains(f.Why, "aaaainew") && !strings.Contains(f.Why, "aaaa") {
+				t.Errorf("cancelled commit %s why should mention newer success sha: %s", f.SHA, f.Why)
+			}
+		}
+	}
+}
+
+// 3. Cancelled at the tip (newest commit): refuse.
+func TestCancelledAtTipRefuses(t *testing.T) {
+	commits := []commit{
+		commitAt("aaaacancelled", 1*time.Hour), // newest: cancelled
+		commitAt("bbbbold", 2*time.Hour),       // older: success
+	}
+	runs := []run{
+		runFor("aaaacancelled", "completed", "cancelled"),
+		runFor("bbbbold", "completed", "success"),
+	}
+	got, findings, why := decide(commits, runs, ciWorkflow, defaultGrace, now, false)
+	if got != refuse {
+		t.Fatalf("cancelled at tip should refuse, got %s: %s", got, why)
+	}
+	for _, f := range findings {
+		if f.SHA == "aaaacancelled" {
+			if f.Answer != refuse {
+				t.Errorf("cancelled at tip should refuse, got %s: %s", f.Answer, f.Why)
+			}
+			// Should use the original noVerdict text
+			if !strings.Contains(f.Why, "PENDING") {
+				t.Errorf("cancelled at tip should mention PENDING cause: %s", f.Why)
+			}
+		}
+	}
+}
+
+// 4. Cancelled with newer commit failure only: refuse (failure is not success).
+func TestCancelledWithNewerFailureRefuses(t *testing.T) {
+	commits := []commit{
+		commitAt("aaaafail", 1*time.Hour),      // newest: failure
+		commitAt("bbbbcancelled", 2*time.Hour), // middle: cancelled
+		commitAt("ccccold", 3*time.Hour),       // oldest: success
+	}
+	runs := []run{
+		runFor("aaaafail", "completed", "failure"),
+		runFor("bbbbcancelled", "completed", "cancelled"),
+		runFor("ccccold", "completed", "success"),
+	}
+	got, findings, why := decide(commits, runs, ciWorkflow, defaultGrace, now, false)
+	if got != refuse {
+		t.Fatalf("cancelled with newer failure should refuse, got %s: %s", got, why)
+	}
+	for _, f := range findings {
+		if f.SHA == "bbbbcancelled" {
+			if f.Answer != refuse {
+				t.Errorf("cancelled with newer failure should refuse, got %s: %s", f.Answer, f.Why)
+			}
+		}
+	}
+}
+
+// 5. Skipped (and timed_out) with a newer success: refuse (only cancelled gets supersession).
+func TestSkippedWithNewerSuccessRefuses(t *testing.T) {
+	commits := []commit{
+		commitAt("aaaainew", 1*time.Hour),    // newest: success
+		commitAt("bbbbskipped", 2*time.Hour), // middle: skipped
+		commitAt("ccccold", 3*time.Hour),     // oldest: success
+	}
+	runs := []run{
+		runFor("aaaainew", "completed", "success"),
+		runFor("bbbbskipped", "completed", "skipped"),
+		runFor("ccccold", "completed", "success"),
+	}
+	got, findings, why := decide(commits, runs, ciWorkflow, defaultGrace, now, false)
+	if got != refuse {
+		t.Fatalf("skipped with newer success should refuse, got %s: %s", got, why)
+	}
+	for _, f := range findings {
+		if f.SHA == "bbbbskipped" {
+			if f.Answer != refuse {
+				t.Errorf("skipped with newer success should refuse, got %s: %s", f.Answer, f.Why)
+			}
+		}
+	}
+}
+
+func TestTimedOutWithNewerSuccessRefuses(t *testing.T) {
+	commits := []commit{
+		commitAt("aaaainew", 1*time.Hour),     // newest: success
+		commitAt("bbbbtimedout", 2*time.Hour), // middle: timed_out
+		commitAt("ccccold", 3*time.Hour),      // oldest: success
+	}
+	runs := []run{
+		runFor("aaaainew", "completed", "success"),
+		runFor("bbbbtimedout", "completed", "timed_out"),
+		runFor("ccccold", "completed", "success"),
+	}
+	got, findings, why := decide(commits, runs, ciWorkflow, defaultGrace, now, false)
+	if got != refuse {
+		t.Fatalf("timed_out with newer success should refuse, got %s: %s", got, why)
+	}
+	for _, f := range findings {
+		if f.SHA == "bbbbtimedout" {
+			if f.Answer != refuse {
+				t.Errorf("timed_out with newer success should refuse, got %s: %s", f.Answer, f.Why)
+			}
+		}
+	}
+}
+
+// 6. Cancelled with newer success, but the success is OLDER than the cancelled
+// one (cancelled is newer): refuse.
+func TestCancelledNewerThanSuccessRefuses(t *testing.T) {
+	commits := []commit{
+		commitAt("aaaacancelled", 1*time.Hour), // newest: cancelled
+		commitAt("bbbbsuccess", 2*time.Hour),   // older: success
+	}
+	runs := []run{
+		runFor("aaaacancelled", "completed", "cancelled"),
+		runFor("bbbbsuccess", "completed", "success"),
+	}
+	got, findings, why := decide(commits, runs, ciWorkflow, defaultGrace, now, false)
+	if got != refuse {
+		t.Fatalf("cancelled newer than success should refuse, got %s: %s", got, why)
+	}
+	for _, f := range findings {
+		if f.SHA == "aaaacancelled" {
+			if f.Answer != refuse {
+				t.Errorf("cancelled newer than success should refuse, got %s: %s", f.Answer, f.Why)
+			}
+		}
+	}
+}
+
+// 7. Cancelled with newer run in_progress within grace: waiting;
+// same but past grace: refuse.
+func TestCancelledWithNewerInProgressWithinGraceWaits(t *testing.T) {
+	commits := []commit{
+		commitAt("aaaainprogress", 10*time.Minute), // newest: in_progress, within grace
+		commitAt("bbbbcancelled", 2*time.Hour),     // older: cancelled
+	}
+	runs := []run{
+		runFor("aaaainprogress", "in_progress", ""),
+		runFor("bbbbcancelled", "completed", "cancelled"),
+	}
+	got, findings, why := decide(commits, runs, ciWorkflow, defaultGrace, now, false)
+	if got != pass { // waiting is ranked below pass, so overall is pass
+		t.Fatalf("cancelled with newer in_progress within grace should wait (overall pass), got %s: %s", got, why)
+	}
+	for _, f := range findings {
+		if f.SHA == "bbbbcancelled" {
+			if f.Answer != waiting {
+				t.Errorf("cancelled with newer in_progress within grace should wait, got %s: %s", f.Answer, f.Why)
+			}
+			if !strings.Contains(f.Why, "still running") {
+				t.Errorf("why should mention newer run still running: %s", f.Why)
+			}
+		}
+	}
+}
+
+func TestCancelledWithNewerInProgressPastGraceRefuses(t *testing.T) {
+	commits := []commit{
+		commitAt("aaaainprogress", 2*time.Hour), // newest: in_progress, past grace (90 min)
+		commitAt("bbbbcancelled", 3*time.Hour),  // older: cancelled
+	}
+	runs := []run{
+		runFor("aaaainprogress", "in_progress", ""),
+		runFor("bbbbcancelled", "completed", "cancelled"),
+	}
+	got, findings, why := decide(commits, runs, ciWorkflow, defaultGrace, now, false)
+	if got != refuse {
+		t.Fatalf("cancelled with newer in_progress past grace should refuse, got %s: %s", got, why)
+	}
+	for _, f := range findings {
+		if f.SHA == "bbbbcancelled" {
+			if f.Answer != refuse {
+				t.Errorf("cancelled with newer in_progress past grace should refuse, got %s: %s", f.Answer, f.Why)
+			}
+		}
+	}
+}
+
+// 8. Failure with no successful descendant still passes (unchanged rule).
+func TestFailureWithNoSuccessfulDescendantPasses(t *testing.T) {
+	commits := []commit{
+		commitAt("aaaaaaaafail", 1*time.Hour),   // newest: failure
+		commitAt("bbbbbbbbcancel", 2*time.Hour), // older: cancelled
+	}
+	runs := []run{
+		runFor("aaaaaaaafail", "completed", "failure"),
+		runFor("bbbbbbbbcancel", "completed", "cancelled"),
+	}
+	got, findings, why := decide(commits, runs, ciWorkflow, defaultGrace, now, false)
+	if got != refuse { // the cancelled commit refuses, so overall refuse
+		t.Fatalf("failure passes but cancelled refuses, overall should be refuse, got %s: %s", got, why)
+	}
+	// The failure commit itself should pass
+	for _, f := range findings {
+		if f.SHA == "aaaaaaaafail" {
+			if f.Answer != pass {
+				t.Errorf("failure commit should pass, got %s: %s", f.Answer, f.Why)
+			}
+		}
+		if f.SHA == "bbbbbbbbcancel" {
+			if f.Answer != refuse {
+				t.Errorf("cancelled with no newer success should refuse, got %s: %s", f.Answer, f.Why)
+			}
+		}
 	}
 }

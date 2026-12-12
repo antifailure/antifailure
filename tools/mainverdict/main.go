@@ -13,11 +13,17 @@
 //
 // `cancel-in-progress: false` protects a run that has STARTED and nothing else.
 // GitHub holds exactly one pending run per concurrency group, so each merge
-// cancelled the one queued behind the in progress run. ci.yml now keys its
-// group on the commit for a push to main, so no main run can supersede another
-// and this shape cannot recur from the concurrency group. It can still happen
-// three other ways: somebody cancels a run by hand, a job hits its own
-// timeout-minutes, and the concurrency expression gets edited back.
+// cancelled the one queued behind the in progress run.
+//
+// ci.yml has since changed shape on purpose. Every push to main shares one
+// group and the newest head cancels the older run, because a head contains the
+// commits before it and a queue of full runs starved the loop. A cancelled run
+// on main is therefore expected, and it is judged by ancestry: it passes when a
+// newer commit in the window completed `success`, since that run checked
+// everything the cancelled one would have. It still refuses at the tip, where
+// nothing newer exists, and when only a failure or nothing completed lies above
+// it. While a newer commit is still running inside the grace it waits.
+// `skipped`, `timed_out` and the rest never borrow a newer commit's verdict.
 //
 // WHAT IT REFUSES, AND WHAT IT DELIBERATELY DOES NOT. This asks one question:
 // does every recent commit on main carry a COMPLETED CI verdict? A commit whose
@@ -26,6 +32,11 @@
 // shouting about it teaches people to silence both. The gap this closes is the
 // silent one: `cancelled` and `skipped` render in a list as an absence of red,
 // which is what a pass renders as too.
+//
+// A cancelled run is judged when a newer commit in the window has a completed
+// success run. The cancelled commit passes and names the newest successful
+// descendant. If no newer success exists but a newer commit is still running
+// within grace, the cancelled commit waits. Otherwise it refuses.
 //
 // THE THREE ANSWERS, and the exit code each leaves.
 //
@@ -280,50 +291,89 @@ func decide(commits []commit, runs []run, workflow string, grace time.Duration, 
 
 	var findings []finding
 	worst := pass
+	// Track state from newer commits (already processed, since we iterate newest first).
+	newestSuccessSHA := ""
+	hasNewerInProgressWithinGrace := false
+
 	for _, c := range commits {
 		f := finding{SHA: c.SHA}
 		rs := byCommit[c.SHA]
 		age := now.Sub(c.Commit.Committer.Date)
-		switch {
-		case len(rs) == 0 && unreachable(c):
-			f.Answer, f.Why = couldNotLook, fmt.Sprintf(
-				"no run for this commit on the page that was read, and the page does not "+
-					"reach back this far. Ask for more runs or a shorter window.")
-		case len(rs) == 0 && age < grace:
-			f.Answer, f.Why = waiting, fmt.Sprintf(
-				"no CI run yet, and this commit is only %s old, which is inside the %s grace.",
-				short(age), short(grace))
-		case len(rs) == 0:
-			f.Answer, f.Why = refuse, fmt.Sprintf(
-				"no CI run on this commit at all, %s after it landed. A commit on this branch "+
-					"with no run is a commit nothing ever checked.", short(age))
-		default:
-			latest := rs[0]
+
+		// Determine the latest run for this commit (if any) before checking
+		// supersession state, because the current commit's own run does not
+		// count as a "newer" run for itself.
+		var latest *run
+		if len(rs) > 0 {
+			latest = &rs[0]
+		}
+
+		// Handle cancelled runs specially: they pass if a newer commit has
+		// completed success, wait if a newer commit is still running within
+		// grace, otherwise refuse with the existing explanation.
+		if latest != nil && latest.Status == "completed" && latest.Conclusion == "cancelled" {
 			f.URL = latest.HTMLURL
+			if newestSuccessSHA != "" {
+				f.Answer, f.Why = pass, fmt.Sprintf(
+					"CI was cancelled on this commit, but a newer commit %s completed successfully, so this commit is judged by that run.",
+					newestSuccessSHA[:min(8, len(newestSuccessSHA))])
+			} else if hasNewerInProgressWithinGrace {
+				f.Answer, f.Why = waiting,
+					"CI was cancelled on this commit, but a newer commit is still running within grace and may yet pass."
+			} else {
+				f.Answer, f.Why = refuse, noVerdict["cancelled"]
+			}
+		} else {
+			// All other cases: unchanged logic.
 			switch {
-			case latest.Status != "completed" && age < grace:
-				f.Answer, f.Why = waiting, fmt.Sprintf("CI is %s, %s after the commit landed.",
-					statusWords(latest.Status), short(age))
-			case latest.Status != "completed":
+			case len(rs) == 0 && unreachable(c):
+				f.Answer, f.Why = couldNotLook, fmt.Sprintf(
+					"no run for this commit on the page that was read, and the page does not "+
+						"reach back this far. Ask for more runs or a shorter window.")
+			case len(rs) == 0 && age < grace:
+				f.Answer, f.Why = waiting, fmt.Sprintf(
+					"no CI run yet, and this commit is only %s old, which is inside the %s grace.",
+					short(age), short(grace))
+			case len(rs) == 0:
 				f.Answer, f.Why = refuse, fmt.Sprintf(
-					"CI is still %s %s after the commit landed, past the %s grace. It has "+
-						"reached no verdict and at this age it is not going to.",
-					statusWords(latest.Status), short(age), short(grace))
+					"no CI run on this commit at all, %s after it landed. A commit on this branch "+
+						"with no run is a commit nothing ever checked.", short(age))
 			default:
-				if why, isVerdict := verdicts[latest.Conclusion]; isVerdict {
-					f.Answer, f.Why = pass, why+"."
-				} else if why, known := noVerdict[latest.Conclusion]; known {
-					f.Answer, f.Why = refuse, why
-				} else {
+				f.URL = latest.HTMLURL
+				switch {
+				case latest.Status != "completed" && age < grace:
+					f.Answer, f.Why = waiting, fmt.Sprintf("CI is %s, %s after the commit landed.",
+						statusWords(latest.Status), short(age))
+				case latest.Status != "completed":
 					f.Answer, f.Why = refuse, fmt.Sprintf(
-						"CI concluded %q on this commit, which is not a word this command "+
-							"recognises, and an unfamiliar answer is not a verdict.", latest.Conclusion)
+						"CI is still %s %s after the commit landed, past the %s grace. It has "+
+							"reached no verdict and at this age it is not going to.",
+						statusWords(latest.Status), short(age), short(grace))
+				default:
+					if why, isVerdict := verdicts[latest.Conclusion]; isVerdict {
+						f.Answer, f.Why = pass, why+"."
+					} else if why, known := noVerdict[latest.Conclusion]; known {
+						f.Answer, f.Why = refuse, why
+					} else {
+						f.Answer, f.Why = refuse, fmt.Sprintf(
+							"CI concluded %q on this commit, which is not a word this command "+
+								"recognises, and an unfamiliar answer is not a verdict.", latest.Conclusion)
+					}
 				}
 			}
 		}
+
 		findings = append(findings, f)
 		if rank(f.Answer) > rank(worst) {
 			worst = f.Answer
+		}
+
+		// After judging this commit, update tracking for older commits.
+		if latest != nil && latest.Status == "completed" && latest.Conclusion == "success" && newestSuccessSHA == "" {
+			newestSuccessSHA = c.SHA
+		}
+		if latest != nil && latest.Status != "completed" && age < grace {
+			hasNewerInProgressWithinGrace = true
 		}
 	}
 
