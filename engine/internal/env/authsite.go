@@ -2,7 +2,9 @@ package env
 
 import (
 	"context"
+	"fmt"
 
+	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/events"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 )
@@ -51,14 +53,44 @@ func (o *Orchestrator) recordAuthSiteFailure(s *session, result *Result, err err
 
 // applyAuthSite configures the branch's auth site URL to the environment's
 // own address once the services are up and before any account is created. A
-// sign in link made later must lead to the environment, not production. A
-// failure here is degraded, not fatal: the environment is running and can be
+// sign in link made later must lead to the environment, not production. Most
+// failures here are degraded, not fatal: the environment is running and can be
 // browsed, only the sign in redirect is affected.
-func (o *Orchestrator) applyAuthSite(ctx context.Context, s *session, result *Result, siteURL string) {
+//
+// The exception is AF-DB-050: the branch's mail is still on production's
+// provider, so a live production mail relay would stay reachable from the
+// branch. That case tears the environment down and returns the coded error.
+func (o *Orchestrator) applyAuthSite(ctx context.Context, s *session, result *Result, siteURL string) error {
 	done, aerr := o.configureAuthSite(ctx, s, siteURL)
-	if aerr != nil {
+	switch {
+	case aerr == nil && done:
+		o.progress("the branch's sign in site address is the environment's own, and the production mail provider is cleared from it (Supabase's built-in mailer, team addresses only, remains)")
+	case aerr != nil && codeOf(aerr) == aferrors.AFDB050:
+		return o.removeAfterMailRefusal(ctx, s, aerr)
+	case aerr != nil:
 		o.recordAuthSiteFailure(s, result, aerr)
-	} else if done {
-		o.progress("the branch's sign in site address is the environment's own, and its outbound auth mail is switched off")
 	}
+	return nil
+}
+
+// removeAfterMailRefusal is the fatal half of applyAuthSite. It says why, once
+// as a progress line and once as a warning event, both redacted, then tears the
+// environment down and returns the original coded error so the exit code and
+// the next step come from the catalog.
+func (o *Orchestrator) removeAfterMailRefusal(ctx context.Context, s *session, cause error) error {
+	msg := "the branch's mail could not be switched away from production's provider, so the environment is being removed: " +
+		o.opts.Redactor.String(cause.Error())
+	o.progress(msg)
+	o.emit(s, events.LevelWarn, events.Warning, msg)
+
+	finish := "af down"
+	if branch := o.Branch(); branch != "" {
+		finish += " --branch " + shellQuote(branch)
+	}
+	td := o.teardown(ctx, s, o.envID, finish)
+	o.progress(fmt.Sprintf("removed %d resources for this environment", td.Removed))
+	if len(td.Pending) > 0 {
+		o.progress(fmt.Sprintf("%d resources were not removed and are still recorded; run: %s", len(td.Pending), finish))
+	}
+	return cause
 }

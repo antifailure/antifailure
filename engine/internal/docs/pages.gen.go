@@ -13884,17 +13884,23 @@ receiving it is a person getting mail from a pull request.
 
 ### Sign in by an emailed code on a Supabase branch
 
-An environment's Supabase branch is not allowed to send mail. A branch inherits
-its parent project's custom SMTP settings, production's mail provider and
-credentials included, so at ` + "`" + `af up` + "`" + ` Antifailure points the branch's SMTP at a
-sink that accepts nothing and lowers its mail rate limit, on the environment's
-own branch only. When the application asks it for a code (` + "`" + `signInWithOtp` + "`" + `) the
-branch answers ` + "`" + `500 Error sending magic link email` + "`" + `,
-the application turns that into an error, and its page never shows the field the
-code goes in. The egress capture never sees the mail either, because the
-application did not send it. So on a branch the page's own code step cannot be
-driven with the branch's default mailer, and nothing Antifailure does can change
-what the application does with that error. There are two honest ways through.
+An environment's Supabase branch is not allowed to send mail through your
+production provider. A branch inherits its parent project's custom SMTP
+settings, production's mail provider and credentials included, so at ` + "`" + `af up` + "`" + `
+Antifailure clears the custom SMTP settings on the environment's own branch
+only, then reads them back to prove they are gone. If it cannot prove that,
+` + "`" + `af up` + "`" + ` stops, removes the environment and exits with ` + "`" + `AF-DB-050` + "`" + `; Antifailure
+sent no mail. What remains is Supabase's built-in mailer. Per Supabase's
+documentation (https://supabase.com/docs/guides/auth/auth-smtp, read
+2026-12-11) it refuses to deliver to addresses that are not part of the
+project's team and is limited to 2 messages per hour. Supabase documents no
+way to turn auth email off entirely, so Antifailure does not try. When the
+application asks for a code (` + "`" + `signInWithOtp` + "`" + `) to a synthetic address, the
+branch refuses it, the application turns that into an error, and its page never
+shows the field the code goes in. The egress capture never sees the mail either,
+because the application did not send it. So on a branch the page's own code
+step cannot be driven, and nothing Antifailure does can change what the
+application does with that error. There are two honest ways through.
 
 **` + "`" + `login: session` + "`" + ` (what ` + "`" + `af init` + "`" + ` drafts for a Supabase project).** The
 environment signs the persona in and the page's sign in is not used. The engine
@@ -24980,6 +24986,18 @@ A request to {action} a Supabase branch was refused because no branch id was giv
 | --- | --- |
 | Exit code | ` + "`" + `1` + "`" + ` |
 | Retryable | No. Retrying the same operation unchanged will fail the same way. |
+| More | [providers/supabase](/docs/providers/supabase) |
+
+### AF-DB-050
+
+The Supabase branch for this environment could not be switched away from the project's mail provider ({reason}), so the environment was removed. Antifailure sent no mail.
+
+**What to do.** Run 'af up' again. If it fails the same way, check that the Supabase access token may edit auth settings of branch projects, and run 'af env list' to confirm nothing was left behind.
+
+| | |
+| --- | --- |
+| Exit code | ` + "`" + `1` + "`" + ` |
+| Retryable | Yes. The engine retries automatically where it can. |
 | More | [providers/supabase](/docs/providers/supabase) |
 
 ## Detection

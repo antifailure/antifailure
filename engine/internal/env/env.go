@@ -2362,12 +2362,15 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 
 	// The branch's sign in site address is set once the services are up and
 	// before any account is created: a sign in link made later must lead to
-	// the environment. A failure is degraded, not fatal.
+	// the environment. A failure is degraded, except AF-DB-050, which tears the
+	// environment down because its mail would still reach production.
 	// applyAuthSite and provisionPersonas are timed as one phase. A persona
 	// failure is not a phase failure: it only records a degraded note, and af
 	// up still succeeds because the environment is browsable.
 	err = rec.Run("personas", func() error {
-		o.applyAuthSite(ctx, s, result, env.URL())
+		if aerr := o.applyAuthSite(ctx, s, result, env.URL()); aerr != nil {
+			return aerr
+		}
 
 		// After the services, because the migrations run as part of bringing them
 		// up and a persona is a row in a table those migrations create. Before

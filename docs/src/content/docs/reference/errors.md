@@ -1074,6 +1074,18 @@ A request to {action} a Supabase branch was refused because no branch id was giv
 | Retryable | No. Retrying the same operation unchanged will fail the same way. |
 | More | [providers/supabase](/docs/providers/supabase) |
 
+### AF-DB-050
+
+The Supabase branch for this environment could not be switched away from the project's mail provider ({reason}), so the environment was removed. Antifailure sent no mail.
+
+**What to do.** Run 'af up' again. If it fails the same way, check that the Supabase access token may edit auth settings of branch projects, and run 'af env list' to confirm nothing was left behind.
+
+| | |
+| --- | --- |
+| Exit code | `1` |
+| Retryable | Yes. The engine retries automatically where it can. |
+| More | [providers/supabase](/docs/providers/supabase) |
+
 ## Detection
 
 ### AF-DET-001

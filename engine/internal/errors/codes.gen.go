@@ -250,6 +250,10 @@ const (
 	// A request to {action} a Supabase branch was refused because no
 	// branch id was given, and nothing was sent.
 	AFDB049 Code = "AF-DB-049"
+	// The Supabase branch for this environment could not be switched away
+	// from the project's mail provider ({reason}), so the environment was
+	// removed. Antifailure sent no mail.
+	AFDB050 Code = "AF-DB-050"
 
 	// Detection
 	// No application could be detected in {path}.
@@ -1429,6 +1433,15 @@ var catalog = map[Code]Entry{
 		NextStep:  "This is a fault in how the command found this environment's branch, not in your configuration. Run 'af env list' to see whether the environment has a database branch recorded, and report the command you ran.",
 		Docs:      "providers/supabase",
 		Retryable: false,
+		ExitCode:  ExitFailure,
+	},
+	AFDB050: {
+		Code:      AFDB050,
+		Area:      "DB",
+		Message:   "The Supabase branch for this environment could not be switched away from the project's mail provider ({reason}), so the environment was removed. Antifailure sent no mail.",
+		NextStep:  "Run 'af up' again. If it fails the same way, check that the Supabase access token may edit auth settings of branch projects, and run 'af env list' to confirm nothing was left behind.",
+		Docs:      "providers/supabase",
+		Retryable: true,
 		ExitCode:  ExitFailure,
 	},
 	AFDET001: {

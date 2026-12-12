@@ -11,25 +11,49 @@ import (
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 )
 
+// sinkHost and sinkPort are the values the mail PATCH sends. They are only ever
+// sent together with an empty smtp_user, which clears the custom SMTP block, so
+// the host and port are not kept by the API.
+const (
+	sinkHost = "127.0.0.1"
+	sinkPort = "1"
+)
+
 // AuthConfigResponse is the shape Supabase returns for GET/PATCH /config/auth.
-// It intentionally omits smtp_pass and smtp_user so they are never held in memory.
+// The SMTP fields are decoded as any so a read-back can be checked for absent,
+// JSON null, empty or unexpected values. They are compared in memory only and
+// are never retained or printed.
 type AuthConfigResponse struct {
-	SiteURL      string `json:"site_url"`
-	URIAllowList string `json:"uri_allow_list"`
-	SMTPHost     string `json:"smtp_host"`
+	SiteURL            string `json:"site_url"`
+	URIAllowList       string `json:"uri_allow_list"`
+	SMTPHost           any    `json:"smtp_host"`
+	SMTPPort           any    `json:"smtp_port"`
+	SMTPUser           any    `json:"smtp_user"`
+	SMTPPass           any    `json:"smtp_pass"`
+	RateLimitEmailSent any    `json:"rate_limit_email_sent"`
 }
 
 // PatchAuthSite configures a branch project's auth site URL and redirect allow list.
 // It operates on the BRANCH project's ref, never on the parent.
 //
 // A real Supabase branch inherits the parent project's custom SMTP block (host,
-// port, user, password, admin email). That means the branch CAN send real email
-// through production's mail provider — a hosted auth service that Antifailure's
-// egress policy does not cover. In the same guarded PATCH that sets site_url and
-// uri_allow_list, we neutralize outbound mail by overwriting the inherited
-// credentials with a sink that accepts nothing (smtp_host=127.0.0.1, port=1)
-// and empty user/pass. generate_link and /auth/v1/verify do not send mail and
-// are not affected; a real branch run must still prove this.
+// port, user, password, admin email, sender name). That means the branch CAN send
+// real email through production's mail provider, a hosted auth service that
+// Antifailure's egress policy does not cover. We clear the branch's custom SMTP
+// in a separate PATCH before setting site_url and uri_allow_list.
+//
+// Clearing works by sending smtp_user="" (empty string). On the live Supabase
+// Management API (tested 2026-12-12) that PATCH answered 200, and afterwards the
+// API reported every custom SMTP field absent (smtp_port null) with
+// rate_limit_email_sent back at 2. The branch then uses Supabase's built-in
+// mailer. Per https://supabase.com/docs/guides/auth/auth-smtp (read 2026-12-11)
+// that mailer "will refuse to deliver messages to addresses that are not part of
+// the project's team" and is limited to "2 messages per hour". The docs state no
+// way to disable auth email entirely, so none is used.
+//
+// The live API refuses a PATCH that carries rate_limit_email_sent or
+// smtp_sender_name while smtp_user is empty (401), so the mail PATCH never sends
+// rate_limit_email_sent.
 //
 // Order of guards (fail closed, each refusal sends NO PATCH):
 //  1. siteURL must parse as an absolute http/https URL with a non-empty host,
@@ -39,12 +63,17 @@ type AuthConfigResponse struct {
 //  4. The branch must exist in the listing, not be the parent, be one this
 //     provider created (IsOurs), have the environment prefix (PrefixEnv), and
 //     its ProjectRef (when non-empty) must match the detail's ref.
-//  5. PATCH the branch project's /config/auth with site_url, uri_allow_list,
-//     smtp_host=127.0.0.1, smtp_port=1, smtp_user="", smtp_pass="",
-//     rate_limit_email_sent=1. Do not send smtp_admin_email or smtp_sender_name.
-//  6. Read back and verify the site_url was kept (ignoring one trailing slash)
-//     AND that smtp_host equals "127.0.0.1"; otherwise return "the branch's auth
-//     did not switch off its outbound mail".
+//     5a. PATCH the branch project's /config/auth with ONLY the mail fields:
+//     smtp_host="127.0.0.1", smtp_port="1" (string), smtp_user="", smtp_pass="".
+//     The empty smtp_user clears the custom SMTP block.
+//     5b. GET read back and verify the cleared state. smtp_host must be absent,
+//     JSON null, "" or "127.0.0.1". smtp_port must be absent, JSON null, "" or
+//     "1" (string or number), and must be "1" when the host is "127.0.0.1".
+//     smtp_user and smtp_pass must be absent, JSON null or "" (any other value,
+//     including a non-string, counts as not cleared). Never copy any value into
+//     an error or log; messages name the FIELD only.
+//     5c. Only if 5a and 5b passed: PATCH with site_url and uri_allow_list (strings).
+//     Then GET read back and verify site_url (ignoring one trailing slash).
 func (c *Client) PatchAuthSite(ctx context.Context, branchID, siteURL string) error {
 	// 1. Validate siteURL: absolute http/https, non-empty host, no user info, no fragment, no query.
 	u, err := url.Parse(siteURL)
@@ -111,41 +140,107 @@ func (c *Client) PatchAuthSite(ctx context.Context, branchID, siteURL string) er
 		return errors.New("branch project ref does not match detail ref")
 	}
 
-	// 5. PATCH the branch project's auth config.
-	// uri_allow_list is siteURL without trailing slash plus "/**"
-	// Neutralize outbound mail: overwrite inherited SMTP with a sink.
-	allow := strings.TrimRight(siteURL, "/") + "/**"
-	body := map[string]string{
-		"site_url":              siteURL,
-		"uri_allow_list":        allow,
-		"smtp_host":             "127.0.0.1",
-		"smtp_port":             "1",
-		"smtp_user":             "",
-		"smtp_pass":             "",
-		"rate_limit_email_sent": "1",
-	}
 	path := "/projects/" + detail.Ref + "/config/auth"
-	if err := c.do(ctx, http.MethodPatch, path, body, nil); err != nil {
+
+	// 5a. PATCH mail fields only. The empty smtp_user clears the custom SMTP block.
+	mailBody := map[string]any{
+		"smtp_host": sinkHost,
+		"smtp_port": sinkPort,
+		"smtp_user": "",
+		"smtp_pass": "",
+	}
+	if err := c.do(ctx, http.MethodPatch, path, mailBody, nil); err != nil {
+		return aferrors.Coded(aferrors.AFDB050, "reason", "the mail settings were refused")
+	}
+
+	// 5b. Read back and verify the cleared state.
+	var cfg AuthConfigResponse
+	if err := c.do(ctx, http.MethodGet, path, nil, &cfg); err != nil {
+		return aferrors.Coded(aferrors.AFDB050, "reason", "the mail settings could not be read back")
+	}
+	if err := checkMailCleared(cfg); err != nil {
 		return err
 	}
 
-	// 6. Read back and verify.
-	var cfg AuthConfigResponse
+	// 5c. PATCH site_url and uri_allow_list.
+	allow := strings.TrimRight(siteURL, "/") + "/**"
+	siteBody := map[string]any{
+		"site_url":       siteURL,
+		"uri_allow_list": allow,
+	}
+	if err := c.do(ctx, http.MethodPatch, path, siteBody, nil); err != nil {
+		return err
+	}
+
+	// Read back and verify site_url.
 	if err := c.do(ctx, http.MethodGet, path, nil, &cfg); err != nil {
 		return err
 	}
-	// Compare site_url ignoring one trailing slash.
 	expected := strings.TrimRight(siteURL, "/")
 	actual := strings.TrimRight(cfg.SiteURL, "/")
 	if expected != actual {
 		return errors.New("the branch's auth did not keep the site URL")
 	}
-	// Verify outbound mail is switched off.
-	if cfg.SMTPHost != "127.0.0.1" {
-		return errors.New("the branch's auth did not switch off its outbound mail")
-	}
 
 	return nil
+}
+
+// checkMailCleared verifies the read-back of the mail PATCH. It returns an
+// AFDB050 error naming the field that is not in the cleared state. The values
+// themselves never appear in the error.
+func checkMailCleared(cfg AuthConfigResponse) error {
+	host := cfg.SMTPHost
+	hostIsSink := false
+	switch h := host.(type) {
+	case nil:
+		// Absent or JSON null: custom SMTP host cleared.
+	case string:
+		switch h {
+		case "":
+		case sinkHost:
+			hostIsSink = true
+		default:
+			return aferrors.Coded(aferrors.AFDB050, "reason", "the host field still held a mail provider")
+		}
+	default:
+		return aferrors.Coded(aferrors.AFDB050, "reason", "the host field still held a mail provider")
+	}
+
+	// Port: absent, JSON null or "" is empty; "1" (string or number) is the sink port.
+	portIsSink := isSinkPort(cfg.SMTPPort)
+	if !portIsSink && !isEmptyScalar(cfg.SMTPPort) {
+		return aferrors.Coded(aferrors.AFDB050, "reason", "the port field was not the sink port")
+	}
+	if hostIsSink && !portIsSink {
+		return aferrors.Coded(aferrors.AFDB050, "reason", "the port field was not the sink port")
+	}
+
+	if !isEmptyScalar(cfg.SMTPUser) || !isEmptyScalar(cfg.SMTPPass) {
+		return aferrors.Coded(aferrors.AFDB050, "reason", "the user or password field was not cleared")
+	}
+	return nil
+}
+
+// isEmptyScalar reports whether a read-back value is absent, JSON null or the
+// empty string. Any other value, including a non-string, is not empty.
+func isEmptyScalar(v any) bool {
+	if v == nil {
+		return true
+	}
+	s, ok := v.(string)
+	return ok && s == ""
+}
+
+// isSinkPort reports whether a read-back port is the sink port "1", sent as a
+// string or as a number.
+func isSinkPort(v any) bool {
+	switch p := v.(type) {
+	case string:
+		return p == sinkPort
+	case float64:
+		return p == 1
+	}
+	return false
 }
 
 // ConfigureAuthSite is the optional capability the environment orchestrator

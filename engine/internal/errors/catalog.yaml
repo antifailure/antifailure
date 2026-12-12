@@ -522,6 +522,14 @@ errors:
     retryable: false
     exit_code: 1
 
+  - code: AF-DB-050
+    area: DB
+    message: "The Supabase branch for this environment could not be switched away from the project's mail provider ({reason}), so the environment was removed. Antifailure sent no mail."
+    next_step: "Run 'af up' again. If it fails the same way, check that the Supabase access token may edit auth settings of branch projects, and run 'af env list' to confirm nothing was left behind."
+    docs: providers/supabase
+    retryable: true
+    exit_code: 1
+
   # Masking
   - code: AF-MSK-001
     area: MSK

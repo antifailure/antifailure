@@ -53,29 +53,50 @@ func (r authCfgRow) listing() map[string]any {
 }
 
 // authCfgAPI is a fake Supabase Management API for auth config tests.
+// It holds a stateful config that starts as an INHERITED production config
+// and validates field types like the real API.
 type authCfgAPI struct {
-	mu            sync.Mutex
-	rows          []authCfgRow
-	calls         []string
-	detail404     map[string]bool
-	patch429      bool
-	readBackBody  map[string]string
-	readBack500   bool
-	patchError    string
-	customDetails map[string]map[string]any
-	patchBodies   []map[string]string
-	lastPatchBody map[string]string
+	mu               sync.Mutex
+	rows             []authCfgRow
+	calls            []string
+	detail404        map[string]bool
+	patch429         bool
+	readBack500      bool
+	patchError       string
+	customDetails    map[string]map[string]any
+	patchBodies      []map[string]any
+	lastPatchBody    map[string]any
+	readBackBody     map[string]any
+	failPatchWithKey string
+	ignoreMailPatch  bool
+
+	// Internal config state, starts as inherited production config.
+	cfg map[string]any
 }
 
 func newAuthCfgAPI(t *testing.T) (*authCfgAPI, *Provider) {
 	t.Helper()
 	f := &authCfgAPI{
-		detail404:     map[string]bool{},
-		readBackBody:  map[string]string{"site_url": "http://127.0.0.1:46000", "uri_allow_list": "http://127.0.0.1:46000/**", "smtp_host": "127.0.0.1"},
-		readBack500:   false,
-		customDetails: map[string]map[string]any{},
-		patchBodies:   []map[string]string{},
-		lastPatchBody: map[string]string{},
+		detail404:        map[string]bool{},
+		readBack500:      false,
+		customDetails:    map[string]map[string]any{},
+		patchBodies:      []map[string]any{},
+		lastPatchBody:    map[string]any{},
+		readBackBody:     nil, // nil means use internal cfg
+		failPatchWithKey: "",
+		ignoreMailPatch:  false,
+		cfg: map[string]any{
+			"site_url":               "https://prod.example.test",
+			"uri_allow_list":         "https://prod.example.test/**",
+			"smtp_host":              "smtp.prod-mail.example.test",
+			"smtp_port":              "465",
+			"smtp_user":              "CANARY-SMTP-USER",
+			"smtp_pass":              "CANARY-SMTP-PASS",
+			"smtp_admin_email":       "ops@prod.example.test",
+			"rate_limit_email_sent":  float64(100),
+			"external_email_enabled": true,
+			"mailer_autoconfirm":     false,
+		},
 	}
 	srv := httptest.NewServer(http.HandlerFunc(f.handle))
 	t.Cleanup(srv.Close)
@@ -166,31 +187,150 @@ func (f *authCfgAPI) handle(w http.ResponseWriter, r *http.Request) {
 			message(http.StatusBadRequest, f.patchError)
 			return
 		}
-		// Record the PATCH body for assertions.
+
+		// Record the PATCH body for assertions (even if it will fail).
 		if body != nil {
-			patchBody := map[string]string{}
+			patchBody := make(map[string]any)
 			for k, v := range body {
-				if s, ok := v.(string); ok {
-					patchBody[k] = s
-				}
+				patchBody[k] = v
 			}
 			f.patchBodies = append(f.patchBodies, patchBody)
 			f.lastPatchBody = patchBody
 		}
-		// Echo back what was sent for the read-back verification.
-		answer(http.StatusOK, body)
+
+		if f.failPatchWithKey != "" && body != nil {
+			if _, ok := body[f.failPatchWithKey]; ok {
+				message(http.StatusBadRequest, "boom")
+				return
+			}
+		}
+
+		// Validate field types like the real API.
+		for k, v := range body {
+			switch k {
+			case "site_url", "uri_allow_list", "smtp_host", "smtp_port", "smtp_user", "smtp_pass", "smtp_admin_email", "smtp_sender_name":
+				if v != nil {
+					if _, ok := v.(string); !ok {
+						message(http.StatusBadRequest, k+": Invalid input: expected string, received "+typeName(v))
+						return
+					}
+				}
+			case "smtp_max_frequency", "rate_limit_email_sent":
+				if v != nil {
+					switch vt := v.(type) {
+					case float64:
+						if vt != float64(int64(vt)) {
+							message(http.StatusBadRequest, k+": Invalid input: expected integer, received float")
+							return
+						}
+					case int, int64:
+						// ok
+					default:
+						message(http.StatusBadRequest, k+": Invalid input: expected number, received "+typeName(v))
+						return
+					}
+				}
+			case "external_email_enabled", "mailer_autoconfirm":
+				if v != nil {
+					if _, ok := v.(bool); !ok {
+						message(http.StatusBadRequest, k+": Invalid input: expected boolean, received "+typeName(v))
+						return
+					}
+				}
+			}
+		}
+
+		// Apply the patch to internal config, unless ignoreMailPatch is set.
+		// Special behavior: if the resulting smtp_user is empty/absent after merge,
+		// delete all custom SMTP fields and set rate_limit_email_sent to 2.
+		// If the request contained rate_limit_email_sent or smtp_sender_name while
+		// the resulting smtp_user is empty, answer 401 and apply nothing.
+		if body != nil && (!f.ignoreMailPatch || !isMailPatch(body)) {
+			// Check if request contains rate_limit_email_sent or smtp_sender_name
+			hasRateLimit := false
+			hasSenderName := false
+			if _, ok := body["rate_limit_email_sent"]; ok {
+				hasRateLimit = true
+			}
+			if _, ok := body["smtp_sender_name"]; ok {
+				hasSenderName = true
+			}
+
+			// Apply the merge to a temporary copy to check resulting smtp_user
+			tmpCfg := make(map[string]any)
+			for k, v := range f.cfg {
+				tmpCfg[k] = v
+			}
+			for k, v := range body {
+				if v == nil {
+					delete(tmpCfg, k)
+				} else {
+					tmpCfg[k] = v
+				}
+			}
+
+			// Check resulting smtp_user
+			smtpUserVal, hasUser := tmpCfg["smtp_user"]
+			userIsEmpty := !hasUser || (smtpUserVal == "") || (smtpUserVal == nil)
+
+			if userIsEmpty && (hasRateLimit || hasSenderName) {
+				message(http.StatusUnauthorized, "Custom SMTP required to configure SMTP_SENDER_NAME or RATE_LIMIT_EMAIL_SENT. Missing SMTP_USER fields.")
+				return
+			}
+
+			// Apply to real config
+			for k, v := range body {
+				if v == nil {
+					delete(f.cfg, k)
+				} else {
+					f.cfg[k] = v
+				}
+			}
+
+			// If resulting smtp_user is empty/absent, clear all custom SMTP fields
+			smtpUserVal2, hasUser2 := f.cfg["smtp_user"]
+			userIsEmpty2 := !hasUser2 || (smtpUserVal2 == "") || (smtpUserVal2 == nil)
+			if userIsEmpty2 {
+				delete(f.cfg, "smtp_host")
+				delete(f.cfg, "smtp_port")
+				delete(f.cfg, "smtp_user")
+				delete(f.cfg, "smtp_pass")
+				delete(f.cfg, "smtp_admin_email")
+				delete(f.cfg, "smtp_sender_name")
+				f.cfg["rate_limit_email_sent"] = float64(2)
+			}
+		}
+
+		// Echo back the merged config for read-back verification.
+		resp := make(map[string]any)
+		for k, v := range f.cfg {
+			resp[k] = v
+		}
+		answer(http.StatusOK, resp)
 
 	case r.Method == http.MethodGet && r.URL.Path == configAuthPrefix:
-		// Read-back: return configured body or 500 if configured.
-		// Use readBackBody as the primary source; it can be overridden by tests
-		// to simulate different server responses (e.g., inherited host).
 		if f.readBack500 {
 			message(http.StatusInternalServerError, "internal server error")
 			return
 		}
-		resp := make(map[string]string)
-		for k, v := range f.readBackBody {
+		// If readBackBody is set (non-nil), use it as override.
+		if f.readBackBody != nil {
+			resp := make(map[string]any)
+			for k, v := range f.readBackBody {
+				resp[k] = v
+			}
+			answer(http.StatusOK, resp)
+			return
+		}
+		// Otherwise return internal cfg. When custom SMTP is cleared (no smtp_host),
+		// return smtp_port as JSON null to match live API behavior.
+		resp := make(map[string]any)
+		for k, v := range f.cfg {
 			resp[k] = v
+		}
+		// If smtp_host is absent (custom SMTP cleared), ensure smtp_port is null
+		if _, hasHost := f.cfg["smtp_host"]; !hasHost {
+			resp["smtp_port"] = nil // JSON null
 		}
 		answer(http.StatusOK, resp)
 
@@ -199,7 +339,7 @@ func (f *authCfgAPI) handle(w http.ResponseWriter, r *http.Request) {
 		answer(http.StatusOK, body)
 
 	case r.Method == http.MethodGet && r.URL.Path == parentConfigAuthPrefix:
-		answer(http.StatusOK, map[string]string{
+		answer(http.StatusOK, map[string]any{
 			"site_url":       "https://posthouse.dev",
 			"uri_allow_list": "https://posthouse.dev/**",
 		})
@@ -207,6 +347,37 @@ func (f *authCfgAPI) handle(w http.ResponseWriter, r *http.Request) {
 	default:
 		message(http.StatusNotFound, "Not Found")
 	}
+}
+
+func typeName(v any) string {
+	switch v.(type) {
+	case string:
+		return "string"
+	case float64:
+		return "number"
+	case int, int64:
+		return "number"
+	case bool:
+		return "boolean"
+	default:
+		return "unknown"
+	}
+}
+
+func isMailPatch(body map[string]any) bool {
+	mailKeys := map[string]bool{
+		"smtp_host":             true,
+		"smtp_port":             true,
+		"smtp_user":             true,
+		"smtp_pass":             true,
+		"rate_limit_email_sent": true,
+	}
+	for k := range body {
+		if mailKeys[k] {
+			return true
+		}
+	}
+	return false
 }
 
 func (f *authCfgAPI) seed(rows ...authCfgRow) {
@@ -238,11 +409,11 @@ func (f *authCfgAPI) patches() []string {
 	return out
 }
 
-// patchBodies returns the recorded PATCH bodies for assertion.
-func (f *authCfgAPI) patchBodiesRecorded() []map[string]string {
+// patchBodiesRecorded returns the recorded PATCH bodies for assertion.
+func (f *authCfgAPI) patchBodiesRecorded() []map[string]any {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	out := make([]map[string]string, len(f.patchBodies))
+	out := make([]map[string]any, len(f.patchBodies))
 	copy(out, f.patchBodies)
 	return out
 }
@@ -283,8 +454,32 @@ func TestPatchAuthSite_HappyPath(t *testing.T) {
 	require.False(t, f.anyCallTo("/projects/"+authCfgProject+"/config/auth"), "PATCH must go to branch ref, never parent")
 	require.True(t, f.anyCallTo("/projects/"+authCfgEnvBranchRef+"/config/auth"), "PATCH must go to branch project ref")
 	patches := f.patches()
-	require.Len(t, patches, 1)
+	require.Len(t, patches, 2, "exactly 2 PATCH: mail first, then site")
 	require.Equal(t, "PATCH /projects/"+authCfgEnvBranchRef+"/config/auth", patches[0])
+	require.Equal(t, "PATCH /projects/"+authCfgEnvBranchRef+"/config/auth", patches[1])
+
+	// Verify final config state: custom SMTP cleared, built-in mailer active
+	f.mu.Lock()
+	require.NotContains(t, f.cfg, "smtp_host", "smtp_host should be absent after clearing")
+	require.NotContains(t, f.cfg, "smtp_port", "smtp_port should be absent after clearing")
+	require.NotContains(t, f.cfg, "smtp_user", "smtp_user should be absent after clearing")
+	require.NotContains(t, f.cfg, "smtp_pass", "smtp_pass should be absent after clearing")
+	require.NotContains(t, f.cfg, "smtp_admin_email", "smtp_admin_email should be absent after clearing")
+	require.NotContains(t, f.cfg, "smtp_sender_name", "smtp_sender_name should be absent after clearing")
+	require.Equal(t, float64(2), f.cfg["rate_limit_email_sent"], "rate_limit_email_sent should be 2 (built-in mailer)")
+	require.Equal(t, "http://127.0.0.1:46000", f.cfg["site_url"])
+	require.Equal(t, "http://127.0.0.1:46000/**", f.cfg["uri_allow_list"])
+	f.mu.Unlock()
+
+	// What the API reports now: host absent, port JSON null, user and pass absent.
+	var cfg AuthConfigResponse
+	require.NoError(t, p.client.do(context.Background(), http.MethodGet, "/projects/"+authCfgEnvBranchRef+"/config/auth", nil, &cfg))
+	require.Nil(t, cfg.SMTPHost, "smtp_host absent after clearing")
+	require.Nil(t, cfg.SMTPPort, "smtp_port reads back as JSON null after clearing")
+	require.Nil(t, cfg.SMTPUser, "smtp_user absent after clearing")
+	require.Nil(t, cfg.SMTPPass, "smtp_pass absent after clearing")
+	require.Equal(t, float64(2), cfg.RateLimitEmailSent, "built-in mailer limit of 2 per hour")
+	require.Equal(t, "http://127.0.0.1:46000", cfg.SiteURL)
 }
 
 func TestPatchAuthSite_PatchBodyAsserted(t *testing.T) {
@@ -298,16 +493,20 @@ func TestPatchAuthSite_PatchBodyAsserted(t *testing.T) {
 
 	require.NoError(t, err)
 	bodies := f.patchBodiesRecorded()
-	require.Len(t, bodies, 1)
-	require.Equal(t, map[string]string{
-		"site_url":              "http://127.0.0.1:46000",
-		"uri_allow_list":        "http://127.0.0.1:46000/**",
-		"smtp_host":             "127.0.0.1",
-		"smtp_port":             "1",
-		"smtp_user":             "",
-		"smtp_pass":             "",
-		"rate_limit_email_sent": "1",
+	require.Len(t, bodies, 2)
+	// First PATCH: mail fields only. rate_limit_email_sent must NOT be present.
+	require.Equal(t, map[string]any{
+		"smtp_host": "127.0.0.1",
+		"smtp_port": "1",
+		"smtp_user": "",
+		"smtp_pass": "",
 	}, bodies[0])
+	require.NotContains(t, bodies[0], "rate_limit_email_sent", "mail PATCH must not contain rate_limit_email_sent")
+	// Second PATCH: site fields only.
+	require.Equal(t, map[string]any{
+		"site_url":       "http://127.0.0.1:46000",
+		"uri_allow_list": "http://127.0.0.1:46000/**",
+	}, bodies[1])
 }
 
 func TestPatchAuthSite_PatchBodyTrailingSlashNormalized(t *testing.T) {
@@ -321,17 +520,12 @@ func TestPatchAuthSite_PatchBodyTrailingSlashNormalized(t *testing.T) {
 
 	require.NoError(t, err)
 	bodies := f.patchBodiesRecorded()
-	require.Len(t, bodies, 1)
-	// uri_allow_list should be normalized (trailing slash stripped before adding /**)
-	require.Equal(t, map[string]string{
-		"site_url":              "http://127.0.0.1:46000/",
-		"uri_allow_list":        "http://127.0.0.1:46000/**",
-		"smtp_host":             "127.0.0.1",
-		"smtp_port":             "1",
-		"smtp_user":             "",
-		"smtp_pass":             "",
-		"rate_limit_email_sent": "1",
-	}, bodies[0])
+	require.Len(t, bodies, 2)
+	require.NotContains(t, bodies[0], "rate_limit_email_sent", "mail PATCH must not contain rate_limit_email_sent")
+	require.Equal(t, map[string]any{
+		"site_url":       "http://127.0.0.1:46000/",
+		"uri_allow_list": "http://127.0.0.1:46000/**",
+	}, bodies[1])
 }
 
 func TestPatchAuthSite_BranchIDIsDefaultRow_ReturnsAFDB048(t *testing.T) {
@@ -360,7 +554,6 @@ func TestPatchAuthSite_DetailRefIsParent_ReturnsAFDB048(t *testing.T) {
 		authCfgProduction("main"),
 		authCfgEnvBranch(PrefixEnv+"x"),
 	)
-	// Override the env branch's ref to be the parent project.
 	f.mu.Lock()
 	for i := range f.rows {
 		if f.rows[i].ID == authCfgEnvBranchID {
@@ -430,7 +623,7 @@ func TestPatchAuthSite_InvalidSiteURL_ReturnsError(t *testing.T) {
 		err := p.client.PatchAuthSite(context.Background(), authCfgEnvBranchID, u)
 		require.Error(t, err, "URL %q should be rejected", u)
 		require.Equal(t, 0, len(f.recorded()), "zero requests for invalid URL %q", u)
-		f.calls = nil // reset for next iteration
+		f.calls = nil
 	}
 }
 
@@ -440,11 +633,14 @@ func TestPatchAuthSite_ReadBackDifferentSiteURL_ReturnsError(t *testing.T) {
 		authCfgProduction("main"),
 		authCfgEnvBranch(PrefixEnv+"x"),
 	)
-	// Override the read-back to return a different site_url.
 	f.mu.Lock()
-	f.readBackBody = map[string]string{
+	f.readBackBody = map[string]any{
 		"site_url":       "https://different.example.com",
 		"uri_allow_list": "https://different.example.com/**",
+		"smtp_host":      "127.0.0.1",
+		"smtp_port":      "1",
+		"smtp_user":      "",
+		"smtp_pass":      "",
 	}
 	f.mu.Unlock()
 
@@ -452,6 +648,7 @@ func TestPatchAuthSite_ReadBackDifferentSiteURL_ReturnsError(t *testing.T) {
 
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "the branch's auth did not keep the site URL")
+	require.Len(t, f.patches(), 2, "mail patch + site patch both sent before read-back")
 }
 
 func TestPatchAuthSite_RetryOn429(t *testing.T) {
@@ -466,9 +663,7 @@ func TestPatchAuthSite_RetryOn429(t *testing.T) {
 
 	require.NoError(t, err)
 	patches := f.patches()
-	require.Len(t, patches, 2, "PATCH retried after 429")
-	require.Equal(t, "PATCH /projects/"+authCfgEnvBranchRef+"/config/auth", patches[0])
-	require.Equal(t, "PATCH /projects/"+authCfgEnvBranchRef+"/config/auth", patches[1])
+	require.Len(t, patches, 3, "mail PATCH retried after 429 (2) + site PATCH (1)")
 }
 
 func TestPatchAuthSite_ErrorDoesNotContainSecrets(t *testing.T) {
@@ -477,7 +672,6 @@ func TestPatchAuthSite_ErrorDoesNotContainSecrets(t *testing.T) {
 		authCfgProduction("main"),
 		authCfgEnvBranch(PrefixEnv+"x"),
 	)
-	// Make the PATCH fail with an error that would include the body if not careful.
 	f.patchError = "invalid config: site_url=http://127.0.0.1:46000"
 
 	err := p.client.PatchAuthSite(context.Background(), authCfgEnvBranchID, "http://127.0.0.1:46000")
@@ -493,15 +687,13 @@ func TestPatchAuthSite_ErrorDoesNotContainSecrets(t *testing.T) {
 // Production is recognised by the default flag as well as by the ref; either sign is enough.
 func TestPatchAuthSite_DefaultFlagAloneRefuses(t *testing.T) {
 	f, p := newAuthCfgAPI(t)
-	// Seed a row with is_default=true but a different ref (not the parent project ref).
 	f.seed(authCfgRow{
 		ID:         "br-default-other",
 		Name:       PrefixEnv + "env_1",
-		Ref:        "differentrefabcdefgh", // 20 lowercase letters, different from authCfgProject
+		Ref:        "differentrefabcdefgh",
 		Default:    true,
 		Persistent: true,
 	})
-	// Override detail to return that same different ref.
 	f.customDetails["br-default-other"] = map[string]any{
 		"ref":              "differentrefabcdefgh",
 		"status":           "ACTIVE_HEALTHY",
@@ -528,12 +720,12 @@ func TestPatchAuthSite_DetailRefShapeRefused(t *testing.T) {
 		ref  string
 	}{
 		{"NOT-A-REF", "NOT-A-REF"},
-		{"19 letters", "abcdefghijklmnopqrs"},   // 19 letters
-		{"21 letters", "abcdefghijklmnopqrstu"}, // 21 letters
-		{"uppercase", "ABCDEFGHIJKLMNOPQRST"},   // uppercase
-		{"with digits", "abcdefghijklmnopqr12"}, // digits
-		{"with dash", "abcdefghijklmnopq-rs"},   // dash
-		{"empty", ""},                           // empty
+		{"19 letters", "abcdefghijklmnopqrs"},
+		{"21 letters", "abcdefghijklmnopqrstu"},
+		{"uppercase", "ABCDEFGHIJKLMNOPQRST"},
+		{"with digits", "abcdefghijklmnopqr12"},
+		{"with dash", "abcdefghijklmnopq-rs"},
+		{"empty", ""},
 	}
 
 	for _, tc := range testCases {
@@ -543,7 +735,6 @@ func TestPatchAuthSite_DetailRefShapeRefused(t *testing.T) {
 				authCfgProduction("main"),
 				authCfgEnvBranch(PrefixEnv+"x"),
 			)
-			// Override the env branch's detail to return the invalid ref.
 			f.customDetails[authCfgEnvBranchID] = map[string]any{
 				"ref":              tc.ref,
 				"status":           "ACTIVE_HEALTHY",
@@ -568,7 +759,6 @@ func TestPatchAuthSite_DetailRefShapeRefused(t *testing.T) {
 // with zero PATCH.
 func TestPatchAuthSite_RowRefMismatchRefused(t *testing.T) {
 	f, p := newAuthCfgAPI(t)
-	// Seed a row with project_ref = "rowrefabcdefghijklmn" (20 letters)
 	f.seed(authCfgRow{
 		ID:         "br-mismatch",
 		Name:       PrefixEnv + "env_1",
@@ -576,9 +766,8 @@ func TestPatchAuthSite_RowRefMismatchRefused(t *testing.T) {
 		Default:    false,
 		Persistent: true,
 	})
-	// But the detail returns a DIFFERENT ref.
 	f.customDetails["br-mismatch"] = map[string]any{
-		"ref":              "detailrefabcdefghijk", // different 20-letter ref
+		"ref":              "detailrefabcdefghijk",
 		"status":           "ACTIVE_HEALTHY",
 		"db_host":          "db.detailrefabcdefghijk.supabase.co",
 		"db_port":          5432,
@@ -603,7 +792,6 @@ func TestPatchAuthSite_ReadBack500ReturnsError(t *testing.T) {
 		authCfgProduction("main"),
 		authCfgEnvBranch(PrefixEnv+"x"),
 	)
-	// Enable read-back 500.
 	f.mu.Lock()
 	f.readBack500 = true
 	f.mu.Unlock()
@@ -611,9 +799,9 @@ func TestPatchAuthSite_ReadBack500ReturnsError(t *testing.T) {
 	err := p.client.PatchAuthSite(context.Background(), authCfgEnvBranchID, "http://127.0.0.1:46000")
 
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "internal server error")
-	// PATCH should have been sent once before the read-back failed.
-	require.Equal(t, 1, len(f.patches()), "one PATCH sent before read-back 500")
+	require.ErrorIs(t, err, aferrors.Coded(aferrors.AFDB050))
+	require.Contains(t, err.Error(), "the mail settings could not be read back")
+	require.Len(t, f.patches(), 1, "only mail PATCH sent before read-back 500")
 }
 
 func TestConfigureAuthSite_CallsClient(t *testing.T) {
@@ -630,130 +818,240 @@ func TestConfigureAuthSite_CallsClient(t *testing.T) {
 	require.True(t, f.anyCallTo("/projects/"+authCfgEnvBranchRef+"/config/auth"))
 }
 
-// TestPatchAuthSite_NeutralizingFieldsInPatchBody verifies the PATCH body
-// carries exactly the five neutralizing fields with the correct values and
-// goes only to the branch's own ref.
-func TestPatchAuthSite_NeutralizingFieldsInPatchBody(t *testing.T) {
+// TestPatchAuthSite_MailPatchRefused returns AFDB050 when the mail PATCH
+// gets a 400 (failPatchWithKey "smtp_host").
+func TestPatchAuthSite_MailPatchRefused(t *testing.T) {
 	f, p := newAuthCfgAPI(t)
 	f.seed(
 		authCfgProduction("main"),
 		authCfgEnvBranch(PrefixEnv+"x"),
 	)
+	f.failPatchWithKey = "smtp_host"
+
+	err := p.client.PatchAuthSite(context.Background(), authCfgEnvBranchID, "http://127.0.0.1:46000")
+
+	require.ErrorIs(t, err, aferrors.Coded(aferrors.AFDB050))
+	require.Contains(t, err.Error(), "the mail settings were refused")
+	require.Len(t, f.patches(), 1, "exactly 1 PATCH attempt (mail), no retry on 400")
+	bodies := f.patchBodiesRecorded()
+	require.Len(t, bodies, 1)
+	// Verify it was a mail patch, not a site patch.
+	require.Contains(t, bodies[0], "smtp_host")
+	require.NotContains(t, bodies[0], "site_url")
+	require.NotContains(t, bodies[0], "rate_limit_email_sent", "mail PATCH must not contain rate_limit_email_sent")
+}
+
+// TestPatchAuthSite_ReadBackShowsProductionSMTP returns AFDB050 when the
+// mail PATCH succeeds but read-back shows production SMTP (ignoreMailPatch).
+func TestPatchAuthSite_ReadBackShowsProductionSMTP(t *testing.T) {
+	f, p := newAuthCfgAPI(t)
+	f.seed(
+		authCfgProduction("main"),
+		authCfgEnvBranch(PrefixEnv+"x"),
+	)
+	f.ignoreMailPatch = true
+
+	err := p.client.PatchAuthSite(context.Background(), authCfgEnvBranchID, "http://127.0.0.1:46000")
+
+	require.ErrorIs(t, err, aferrors.Coded(aferrors.AFDB050))
+	require.Contains(t, err.Error(), "the host field still held a mail provider")
+	require.Len(t, f.patches(), 1, "only mail PATCH sent, no site PATCH")
+}
+
+// TestPatchAuthSite_ReadBackRequestFails returns AFDB050 when the GET after
+// mail PATCH fails (readBack500).
+func TestPatchAuthSite_ReadBackRequestFails(t *testing.T) {
+	f, p := newAuthCfgAPI(t)
+	f.seed(
+		authCfgProduction("main"),
+		authCfgEnvBranch(PrefixEnv+"x"),
+	)
+	f.readBack500 = true
+
+	err := p.client.PatchAuthSite(context.Background(), authCfgEnvBranchID, "http://127.0.0.1:46000")
+
+	require.ErrorIs(t, err, aferrors.Coded(aferrors.AFDB050))
+	require.Contains(t, err.Error(), "the mail settings could not be read back")
+	require.Len(t, f.patches(), 1, "only mail PATCH sent before read-back 500")
+}
+
+// TestPatchAuthSite_NoSMTPOnParent tests that when the parent has no SMTP
+// configured (cfg without smtp_* keys), the flow succeeds.
+func TestPatchAuthSite_NoSMTPOnParent(t *testing.T) {
+	f, p := newAuthCfgAPI(t)
+	f.seed(
+		authCfgProduction("main"),
+		authCfgEnvBranch(PrefixEnv+"x"),
+	)
+	// Remove SMTP keys from internal cfg to simulate no SMTP on parent.
+	f.mu.Lock()
+	delete(f.cfg, "smtp_host")
+	delete(f.cfg, "smtp_port")
+	delete(f.cfg, "smtp_user")
+	delete(f.cfg, "smtp_pass")
+	delete(f.cfg, "smtp_admin_email")
+	f.mu.Unlock()
 
 	err := p.client.PatchAuthSite(context.Background(), authCfgEnvBranchID, "http://127.0.0.1:46000")
 
 	require.NoError(t, err)
-	require.False(t, f.anyCallTo("/projects/"+authCfgProject+"/config/auth"), "PATCH must go to branch ref, never parent")
-	require.True(t, f.anyCallTo("/projects/"+authCfgEnvBranchRef+"/config/auth"), "PATCH must go to branch project ref")
-
-	bodies := f.patchBodiesRecorded()
-	require.Len(t, bodies, 1)
-	body := bodies[0]
-
-	// Verify exactly the five neutralizing fields with correct values.
-	require.Equal(t, "127.0.0.1", body["smtp_host"])
-	require.Equal(t, "1", body["smtp_port"])
-	require.Equal(t, "", body["smtp_user"])
-	require.Equal(t, "", body["smtp_pass"])
-	require.Equal(t, "1", body["rate_limit_email_sent"])
-
-	// Verify smtp_admin_email and smtp_sender_name are NOT sent.
-	_, hasAdminEmail := body["smtp_admin_email"]
-	_, hasSenderName := body["smtp_sender_name"]
-	require.False(t, hasAdminEmail, "smtp_admin_email must not be sent")
-	require.False(t, hasSenderName, "smtp_sender_name must not be sent")
-
-	// Verify the original fields are still present.
-	require.Equal(t, "http://127.0.0.1:46000", body["site_url"])
-	require.Equal(t, "http://127.0.0.1:46000/**", body["uri_allow_list"])
+	require.Len(t, f.patches(), 2, "both PATCHes sent")
 }
 
-// TestPatchAuthSite_ReadBackInheritedHostReturnsError verifies that a read-back
-// answering the inherited host "smtp.resend.com" returns the new error.
-func TestPatchAuthSite_ReadBackInheritedHostReturnsError(t *testing.T) {
+// TestPatchAuthSite_SitePatchFailsMailAlreadyNeutralized tests that when the
+// site PATCH fails but mail PATCH succeeded, the error is plain (not AFDB050)
+// and the custom SMTP block is already cleared.
+func TestPatchAuthSite_SitePatchFailsMailAlreadyNeutralized(t *testing.T) {
 	f, p := newAuthCfgAPI(t)
 	f.seed(
 		authCfgProduction("main"),
 		authCfgEnvBranch(PrefixEnv+"x"),
 	)
-	// Override the read-back to return the inherited (parent) SMTP host.
-	f.mu.Lock()
-	f.readBackBody = map[string]string{
-		"site_url":       "http://127.0.0.1:46000",
-		"uri_allow_list": "http://127.0.0.1:46000/**",
-		"smtp_host":      "smtp.resend.com",
-	}
-	f.mu.Unlock()
+	f.failPatchWithKey = "site_url"
 
 	err := p.client.PatchAuthSite(context.Background(), authCfgEnvBranchID, "http://127.0.0.1:46000")
 
 	require.Error(t, err)
-	require.Equal(t, "the branch's auth did not switch off its outbound mail", err.Error())
-	require.Equal(t, 1, len(f.patches()), "one PATCH sent before read-back failed")
+	require.NotContains(t, err.Error(), "AFDB050", "error must not be AFDB050")
+	require.Len(t, f.patches(), 2, "mail PATCH + site PATCH both attempted")
+	// The mail PATCH cleared the custom SMTP block before the site PATCH failed.
+	f.mu.Lock()
+	require.NotContains(t, f.cfg, "smtp_host")
+	require.NotContains(t, f.cfg, "smtp_user")
+	require.NotContains(t, f.cfg, "smtp_pass")
+	require.Equal(t, float64(2), f.cfg["rate_limit_email_sent"])
+	f.mu.Unlock()
 }
 
-// TestPatchAuthSite_CanaryNoSecretsInMemory verifies that the fake's GET
-// response can include canary values for smtp_pass and smtp_user, but neither
-// appears in any returned error string, captured progress, or log.
-func TestPatchAuthSite_CanaryNoSecretsInMemory(t *testing.T) {
+// TestPatchAuthSite_TypeValidationFalsification tests that sending
+// rate_limit_email_sent as a string gets a 400 with the expected message.
+func TestPatchAuthSite_TypeValidationFalsification(t *testing.T) {
 	f, p := newAuthCfgAPI(t)
 	f.seed(
 		authCfgProduction("main"),
 		authCfgEnvBranch(PrefixEnv+"x"),
 	)
-	// Configure the fake to return canary secrets in the read-back.
-	// The real code's AuthConfigResponse struct does not have these fields,
-	// so they should never be held in memory or appear in errors.
-	f.mu.Lock()
-	f.readBackBody = map[string]string{
-		"site_url":       "http://127.0.0.1:46000",
-		"uri_allow_list": "http://127.0.0.1:46000/**",
-		"smtp_host":      "127.0.0.1",
-		"smtp_pass":      "SMTP-PASS-CANARY",
-		"smtp_user":      "SMTP-USER-CANARY",
-	}
-	f.mu.Unlock()
+
+	// Directly call do with a string rate_limit_email_sent to bypass the
+	// client's PatchAuthSite logic and test the fake's validation.
+	path := "/projects/" + authCfgEnvBranchRef + "/config/auth"
+	body := map[string]any{"rate_limit_email_sent": "1"}
+	err := p.client.do(context.Background(), http.MethodPatch, path, body, nil)
+
+	require.Error(t, err)
+	errStr := err.Error()
+	require.Contains(t, errStr, "rate_limit_email_sent: Invalid input: expected number, received string")
+	require.Contains(t, errStr, "400")
+}
+
+// TestPatchAuthSite_CanaryNoSecretsInErrorAfterSuccess verifies that after
+// success, no canary values appear in any error text.
+func TestPatchAuthSite_CanaryNoSecretsInErrorAfterSuccess(t *testing.T) {
+	f, p := newAuthCfgAPI(t)
+	f.seed(
+		authCfgProduction("main"),
+		authCfgEnvBranch(PrefixEnv+"x"),
+	)
 
 	err := p.client.PatchAuthSite(context.Background(), authCfgEnvBranchID, "http://127.0.0.1:46000")
-
 	require.NoError(t, err)
 
-	// The canary values must not appear in any error (there is none, but
-	// verify the error text from a failing read-back run too).
-	// Simulate a failing read-back with canaries to check error text.
+	// Now force a failure with canaries in read-back to check error text.
 	f2, p2 := newAuthCfgAPI(t)
 	f2.seed(
 		authCfgProduction("main"),
 		authCfgEnvBranch(PrefixEnv+"x"),
 	)
 	f2.mu.Lock()
-	f2.readBackBody = map[string]string{
+	f2.readBackBody = map[string]any{
 		"site_url":       "http://127.0.0.1:46000",
 		"uri_allow_list": "http://127.0.0.1:46000/**",
-		"smtp_host":      "smtp.resend.com", // wrong host to trigger error
-		"smtp_pass":      "SMTP-PASS-CANARY",
-		"smtp_user":      "SMTP-USER-CANARY",
+		"smtp_host":      "smtp.prod-mail.example.test",
+		"smtp_port":      "465",
+		"smtp_user":      "CANARY-SMTP-USER",
+		"smtp_pass":      "CANARY-SMTP-PASS",
 	}
 	f2.mu.Unlock()
 
 	err2 := p2.client.PatchAuthSite(context.Background(), authCfgEnvBranchID, "http://127.0.0.1:46000")
 	require.Error(t, err2)
 	errStr := err2.Error()
-	require.NotContains(t, errStr, "SMTP-PASS-CANARY", "canary password must not appear in error")
-	require.NotContains(t, errStr, "SMTP-USER-CANARY", "canary user must not appear in error")
+	require.NotContains(t, errStr, "CANARY-SMTP-USER", "canary user must not appear in error")
+	require.NotContains(t, errStr, "CANARY-SMTP-PASS", "canary pass must not appear in error")
+	require.NotContains(t, errStr, "smtp.prod-mail.example.test", "prod host must not appear in error")
+	require.NotContains(t, errStr, "sbp_test", "token must not appear in error")
 
-	// Verify no canary in recorded calls (progress/log simulation).
+	// Verify no canary in recorded calls.
 	calls := f2.recorded()
 	for _, c := range calls {
-		require.NotContains(t, c, "SMTP-PASS-CANARY")
-		require.NotContains(t, c, "SMTP-USER-CANARY")
+		require.NotContains(t, c, "CANARY-SMTP-USER")
+		require.NotContains(t, c, "CANARY-SMTP-PASS")
+		require.NotContains(t, c, "smtp.prod-mail.example.test")
+		require.NotContains(t, c, "sbp_test")
 	}
 }
 
-// TestPatchAuthSite_RefusalTestsStillZeroRequestsForParent verifies that the
-// existing refusal tests still show ZERO requests of any kind for the parent
-// project ref and zero PATCH for the default branch row.
-func TestPatchAuthSite_RefusalTestsStillZeroRequestsForParent(t *testing.T) {
+// TestPatchAuthSite_CanaryNoSecretsInErrorAfterMailPatchRefused verifies no
+// canary in error when mail PATCH is refused.
+func TestPatchAuthSite_CanaryNoSecretsInErrorAfterMailPatchRefused(t *testing.T) {
+	f, p := newAuthCfgAPI(t)
+	f.seed(
+		authCfgProduction("main"),
+		authCfgEnvBranch(PrefixEnv+"x"),
+	)
+	f.failPatchWithKey = "smtp_host"
+
+	err := p.client.PatchAuthSite(context.Background(), authCfgEnvBranchID, "http://127.0.0.1:46000")
+	require.ErrorIs(t, err, aferrors.Coded(aferrors.AFDB050))
+	errStr := err.Error()
+	require.NotContains(t, errStr, "CANARY-SMTP-USER")
+	require.NotContains(t, errStr, "CANARY-SMTP-PASS")
+	require.NotContains(t, errStr, "smtp.prod-mail.example.test")
+	require.NotContains(t, errStr, "sbp_test")
+}
+
+// TestPatchAuthSite_CanaryNoSecretsInErrorAfterReadBackFails verifies no
+// canary in error when read-back request fails.
+func TestPatchAuthSite_CanaryNoSecretsInErrorAfterReadBackFails(t *testing.T) {
+	f, p := newAuthCfgAPI(t)
+	f.seed(
+		authCfgProduction("main"),
+		authCfgEnvBranch(PrefixEnv+"x"),
+	)
+	f.readBack500 = true
+
+	err := p.client.PatchAuthSite(context.Background(), authCfgEnvBranchID, "http://127.0.0.1:46000")
+	require.ErrorIs(t, err, aferrors.Coded(aferrors.AFDB050))
+	errStr := err.Error()
+	require.NotContains(t, errStr, "CANARY-SMTP-USER")
+	require.NotContains(t, errStr, "CANARY-SMTP-PASS")
+	require.NotContains(t, errStr, "smtp.prod-mail.example.test")
+	require.NotContains(t, errStr, "sbp_test")
+}
+
+// TestPatchAuthSite_CanaryNoSecretsInErrorAfterSitePatchFails verifies no
+// canary in error when site PATCH fails.
+func TestPatchAuthSite_CanaryNoSecretsInErrorAfterSitePatchFails(t *testing.T) {
+	f, p := newAuthCfgAPI(t)
+	f.seed(
+		authCfgProduction("main"),
+		authCfgEnvBranch(PrefixEnv+"x"),
+	)
+	f.failPatchWithKey = "site_url"
+
+	err := p.client.PatchAuthSite(context.Background(), authCfgEnvBranchID, "http://127.0.0.1:46000")
+	require.Error(t, err)
+	errStr := err.Error()
+	require.NotContains(t, errStr, "CANARY-SMTP-USER")
+	require.NotContains(t, errStr, "CANARY-SMTP-PASS")
+	require.NotContains(t, errStr, "smtp.prod-mail.example.test")
+	require.NotContains(t, errStr, "sbp_test")
+}
+
+// TestPatchAuthSite_ZeroRequestsForParentAndDefaultBranch asserts that for
+// branchID == parent ref and for the default row, zero PATCH and zero
+// requests to /projects/proj/config/auth are recorded.
+func TestPatchAuthSite_ZeroRequestsForParentAndDefaultBranch(t *testing.T) {
 	// Test 1: branchID equals project ref (parent) -> zero requests of any kind
 	f1, p1 := newAuthCfgAPI(t)
 	f1.seed(authCfgProduction("main"))
@@ -769,34 +1067,189 @@ func TestPatchAuthSite_RefusalTestsStillZeroRequestsForParent(t *testing.T) {
 	err2 := p2.client.PatchAuthSite(context.Background(), authCfgDefaultRow, "http://127.0.0.1:46000")
 	require.ErrorIs(t, err2, aferrors.Coded(aferrors.AFDB048))
 	require.Equal(t, 0, len(f2.patches()), "zero PATCH when branch is default row")
+	require.False(t, f2.anyCallTo("/projects/"+authCfgProject+"/config/auth"), "zero requests to parent config/auth")
+}
 
-	// Test 3: detail ref is parent -> zero PATCH
-	f3, p3 := newAuthCfgAPI(t)
-	f3.seed(
+// TestPatchAuthSite_ReadBackInheritedHostReturnsError verifies that a read-back
+// answering the inherited host returns AFDB050 with the correct reason.
+func TestPatchAuthSite_ReadBackInheritedHostReturnsError(t *testing.T) {
+	f, p := newAuthCfgAPI(t)
+	f.seed(
 		authCfgProduction("main"),
 		authCfgEnvBranch(PrefixEnv+"x"),
 	)
-	f3.mu.Lock()
-	for i := range f3.rows {
-		if f3.rows[i].ID == authCfgEnvBranchID {
-			f3.rows[i].Ref = authCfgProject
-		}
+	f.mu.Lock()
+	f.readBackBody = map[string]any{
+		"site_url":       "http://127.0.0.1:46000",
+		"uri_allow_list": "http://127.0.0.1:46000/**",
+		"smtp_host":      "smtp.resend.com",
+		"smtp_port":      "587",
+		"smtp_user":      "user",
+		"smtp_pass":      "pass",
 	}
-	f3.mu.Unlock()
+	f.mu.Unlock()
 
-	err3 := p3.client.PatchAuthSite(context.Background(), authCfgEnvBranchID, "http://127.0.0.1:46000")
-	require.ErrorIs(t, err3, aferrors.Coded(aferrors.AFDB048))
-	require.Equal(t, 0, len(f3.patches()), "zero PATCH when detail ref is parent")
+	err := p.client.PatchAuthSite(context.Background(), authCfgEnvBranchID, "http://127.0.0.1:46000")
 
-	// Test 4: golden branch -> zero PATCH
-	f4, p4 := newAuthCfgAPI(t)
-	f4.seed(
+	require.ErrorIs(t, err, aferrors.Coded(aferrors.AFDB050))
+	require.Contains(t, err.Error(), "the host field still held a mail provider")
+	require.Len(t, f.patches(), 1, "only mail PATCH sent before read-back failed")
+}
+
+// TestPatchAuthSite_CanaryNoSecretsInMemory is the updated canary test.
+func TestPatchAuthSite_CanaryNoSecretsInMemory(t *testing.T) {
+	f, p := newAuthCfgAPI(t)
+	f.seed(
 		authCfgProduction("main"),
-		authCfgGolden(PrefixGolden+"gv_1"),
+		authCfgEnvBranch(PrefixEnv+"x"),
+	)
+	f.mu.Lock()
+	f.readBackBody = map[string]any{
+		"site_url":       "http://127.0.0.1:46000",
+		"uri_allow_list": "http://127.0.0.1:46000/**",
+		"smtp_host":      "127.0.0.1",
+		"smtp_port":      "1",
+		"smtp_user":      "",
+		"smtp_pass":      "",
+	}
+	f.mu.Unlock()
+
+	err := p.client.PatchAuthSite(context.Background(), authCfgEnvBranchID, "http://127.0.0.1:46000")
+	require.NoError(t, err)
+
+	// Simulate a failing read-back with canaries to check error text.
+	f2, p2 := newAuthCfgAPI(t)
+	f2.seed(
+		authCfgProduction("main"),
+		authCfgEnvBranch(PrefixEnv+"x"),
+	)
+	f2.mu.Lock()
+	f2.readBackBody = map[string]any{
+		"site_url":       "http://127.0.0.1:46000",
+		"uri_allow_list": "http://127.0.0.1:46000/**",
+		"smtp_host":      "smtp.resend.com",
+		"smtp_user":      "CANARY-SMTP-USER",
+		"smtp_pass":      "CANARY-SMTP-PASS",
+	}
+	f2.mu.Unlock()
+
+	err2 := p2.client.PatchAuthSite(context.Background(), authCfgEnvBranchID, "http://127.0.0.1:46000")
+	require.Error(t, err2)
+	errStr := err2.Error()
+	require.NotContains(t, errStr, "CANARY-SMTP-USER", "canary user must not appear in error")
+	require.NotContains(t, errStr, "CANARY-SMTP-PASS", "canary pass must not appear in error")
+
+	// Verify no canary in recorded calls.
+	calls := f2.recorded()
+	for _, c := range calls {
+		require.NotContains(t, c, "CANARY-SMTP-USER")
+		require.NotContains(t, c, "CANARY-SMTP-PASS")
+	}
+}
+
+// authCfgReadBack runs PatchAuthSite against a fake whose config read-back
+// returns the given mail fields. The site fields the second read-back needs are
+// added, so a failure can only come from the mail check.
+func authCfgReadBack(t *testing.T, mail map[string]any) (*authCfgAPI, error) {
+	t.Helper()
+	f, p := newAuthCfgAPI(t)
+	f.seed(
+		authCfgProduction("main"),
+		authCfgEnvBranch(PrefixEnv+"x"),
+	)
+	rb := map[string]any{
+		"site_url":       "http://127.0.0.1:46000",
+		"uri_allow_list": "http://127.0.0.1:46000/**",
+	}
+	for k, v := range mail {
+		rb[k] = v
+	}
+	f.mu.Lock()
+	f.readBackBody = rb
+	f.mu.Unlock()
+
+	err := p.client.PatchAuthSite(context.Background(), authCfgEnvBranchID, "http://127.0.0.1:46000")
+	return f, err
+}
+
+// TestPatchAuthSite_ReadBackClearedStatePasses: every cleared shape the live API
+// or a sink read-back can return passes the mail check.
+func TestPatchAuthSite_ReadBackClearedStatePasses(t *testing.T) {
+	cases := []struct {
+		name string
+		mail map[string]any
+	}{
+		{"port JSON null and no host", map[string]any{"smtp_port": nil}},
+		{"port and host absent", map[string]any{}},
+		{"port empty string", map[string]any{"smtp_port": ""}},
+		{"sink host with port string 1", map[string]any{"smtp_host": "127.0.0.1", "smtp_port": "1", "smtp_user": "", "smtp_pass": ""}},
+		{"sink host with port number 1", map[string]any{"smtp_host": "127.0.0.1", "smtp_port": float64(1), "smtp_user": nil, "smtp_pass": nil}},
+		{"host empty with port 1", map[string]any{"smtp_host": "", "smtp_port": "1"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f, err := authCfgReadBack(t, tc.mail)
+			require.NoError(t, err)
+			require.Len(t, f.patches(), 2, "mail PATCH and site PATCH both sent")
+		})
+	}
+}
+
+// TestPatchAuthSite_ReadBackNotClearedFailsAFDB050: every shape that is not the
+// cleared state is refused with AFDB050 and the named field only. No value from
+// the read-back reaches the error or the recorded calls.
+func TestPatchAuthSite_ReadBackNotClearedFailsAFDB050(t *testing.T) {
+	cases := []struct {
+		name   string
+		mail   map[string]any
+		reason string
+	}{
+		{"sink host with port 465", map[string]any{"smtp_host": "127.0.0.1", "smtp_port": "465"}, "the port field was not the sink port"},
+		{"sink host with port absent", map[string]any{"smtp_host": "127.0.0.1"}, "the port field was not the sink port"},
+		{"sink host with port JSON null", map[string]any{"smtp_host": "127.0.0.1", "smtp_port": nil}, "the port field was not the sink port"},
+		{"sink host with port number 465", map[string]any{"smtp_host": "127.0.0.1", "smtp_port": float64(465)}, "the port field was not the sink port"},
+		{"no host with port 465", map[string]any{"smtp_port": "465"}, "the port field was not the sink port"},
+		{"production host", map[string]any{"smtp_host": "smtp.prod-mail.example.test", "smtp_port": "465"}, "the host field still held a mail provider"},
+		{"host is a number", map[string]any{"smtp_host": float64(5)}, "the host field still held a mail provider"},
+		{"user is non-empty", map[string]any{"smtp_user": "CANARY-SMTP-USER"}, "the user or password field was not cleared"},
+		{"pass is non-empty", map[string]any{"smtp_pass": "CANARY-SMTP-PASS"}, "the user or password field was not cleared"},
+		{"user is a non-string", map[string]any{"smtp_user": float64(0)}, "the user or password field was not cleared"},
+		{"pass is a non-string", map[string]any{"smtp_pass": true}, "the user or password field was not cleared"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f, err := authCfgReadBack(t, tc.mail)
+			require.ErrorIs(t, err, aferrors.Coded(aferrors.AFDB050))
+			require.Contains(t, err.Error(), tc.reason)
+			require.Len(t, f.patches(), 1, "only the mail PATCH was sent, no site PATCH")
+			require.NotContains(t, err.Error(), "CANARY-SMTP")
+			require.NotContains(t, err.Error(), "smtp.prod-mail.example.test")
+			for _, c := range f.recorded() {
+				require.NotContains(t, c, "CANARY-SMTP")
+			}
+		})
+	}
+}
+
+// TestPatchAuthSite_FakeRefusesRateLimitWithEmptyUser: the fake answers 401 and
+// applies nothing when a PATCH sends rate_limit_email_sent while smtp_user is
+// empty, as the live API does.
+func TestPatchAuthSite_FakeRefusesRateLimitWithEmptyUser(t *testing.T) {
+	f, p := newAuthCfgAPI(t)
+	f.seed(
+		authCfgProduction("main"),
+		authCfgEnvBranch(PrefixEnv+"x"),
 	)
 
-	err4 := p4.client.PatchAuthSite(context.Background(), "br-golden", "http://127.0.0.1:46000")
-	require.Error(t, err4)
-	require.Contains(t, err4.Error(), "only an environment branch may have its auth configured")
-	require.Equal(t, 0, len(f4.patches()), "zero PATCH when target is a golden branch")
+	path := "/projects/" + authCfgEnvBranchRef + "/config/auth"
+	body := map[string]any{"rate_limit_email_sent": float64(5), "smtp_user": ""}
+	err := p.client.do(context.Background(), http.MethodPatch, path, body, nil)
+
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "401")
+	require.Contains(t, err.Error(), "Custom SMTP required to configure SMTP_SENDER_NAME or RATE_LIMIT_EMAIL_SENT. Missing SMTP_USER fields.")
+	f.mu.Lock()
+	require.Equal(t, float64(100), f.cfg["rate_limit_email_sent"], "nothing applied on 401")
+	require.Equal(t, "CANARY-SMTP-USER", f.cfg["smtp_user"], "nothing applied on 401")
+	f.mu.Unlock()
 }

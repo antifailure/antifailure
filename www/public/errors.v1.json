@@ -949,6 +949,17 @@
       "planned": false
     },
     {
+      "code": "AF-DB-050",
+      "area": "DB",
+      "areaName": "Database",
+      "message": "The Supabase branch for this environment could not be switched away from the project's mail provider ({reason}), so the environment was removed. Antifailure sent no mail.",
+      "resolution": "Run 'af up' again. If it fails the same way, check that the Supabase access token may edit auth settings of branch projects, and run 'af env list' to confirm nothing was left behind.",
+      "docs": "https://antifailure.dev/docs/providers/supabase",
+      "retryable": true,
+      "exitCode": 1,
+      "planned": false
+    },
+    {
       "code": "AF-DET-001",
       "area": "DET",
       "areaName": "Detection",
