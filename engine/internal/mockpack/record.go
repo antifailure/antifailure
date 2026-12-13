@@ -776,7 +776,6 @@ func crossesGap(text string, runs []string, attr []bool, sep string) bool {
 	// Catches escaped credential tags across siblings when the value contains < or >,
 	// when the closing tag is missing, and when the opening tag has a quoted attribute with >.
 	// A credential tag followed by sibling text always fails (fail closed).
-	lowerText := strings.ToLower(text)
 	for _, tagInfo := range credentialOpenTagEnds(text) {
 		if !spend(1) {
 			return true // budget exhausted = leak
@@ -786,12 +785,11 @@ func crossesGap(text string, runs []string, attr []bool, sep string) bool {
 		nameLen := tagInfo[2]
 		name := text[s+1 : s+1+nameLen]
 
-		// Look for the closing tag case-insensitively
+		// Look for the closing tag case-insensitively without shifting offsets.
 		closeTag := "</" + name + ">"
-		lowerCloseTag := strings.ToLower(closeTag)
-		c := strings.Index(lowerText[e:], lowerCloseTag)
-		if c >= 0 {
-			c += e // absolute offset in text
+		c, scanned := indexFoldASCII(text, closeTag, e)
+		if !spend(1 + scanned/32) {
+			return true // budget exhausted = leak
 		}
 
 		// Check if the whole element [s, c+len(closeTag)) sits in one run (no gap inside)
@@ -1920,6 +1918,43 @@ func isNameByte(c byte) bool {
 // isLetterByte reports whether c is one of [A-Za-z].
 func isLetterByte(c byte) bool {
 	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+// indexFoldASCII finds the first occurrence of sub (an ASCII string) in
+// s[from:] comparing bytes case-insensitively for ASCII letters only (A-Z vs
+// a-z), without changing any offsets. It returns the absolute index (or -1)
+// and how many bytes of s it scanned.
+func indexFoldASCII(s, sub string, from int) (idx int, scanned int) {
+	if from < 0 {
+		from = 0
+	}
+	if from >= len(s) {
+		return -1, 0
+	}
+	if len(sub) == 0 {
+		return from, 0
+	}
+	for i := from; i <= len(s)-len(sub); i++ {
+		scanned++
+		match := true
+		for j := 0; j < len(sub); j++ {
+			sc := s[i+j]
+			tc := sub[j]
+			if sc != tc {
+				// Case-insensitive for ASCII letters only
+				if (sc >= 'A' && sc <= 'Z' && tc >= 'a' && tc <= 'z' && sc+32 == tc) ||
+					(sc >= 'a' && sc <= 'z' && tc >= 'A' && tc <= 'Z' && sc-32 == tc) {
+					continue
+				}
+				match = false
+				break
+			}
+		}
+		if match {
+			return i, scanned
+		}
+	}
+	return -1, scanned
 }
 
 // urlText sanitizes one URL of any scheme. It always removes userinfo, such as

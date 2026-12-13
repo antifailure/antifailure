@@ -788,6 +788,22 @@ func dirtyRows() []row {
 	ax8payload := `<r><a>&lt;pass</a><b>word&gt;</b><c>` + ax8 + `</c></r>`
 	rows = append(rows, only("AX8", "xml-escaped-open-tag-split-across-siblings", kindXML, ax8payload, ax8))
 
+	// AX9. The element text before the value holds KELVIN SIGN characters (3 bytes,
+	// their lowercase is the 1-byte k): a closing-tag search on lowercased text
+	// shifts offsets and hides a gap inside the element. The value holds an escaped >.
+	ax9k := strings.Repeat("\u212a", 30)
+	ax9a := sentinel("AX9a")
+	ax9b := sentinel("AX9b")
+	ax9payload := `<r><a>&lt;password&gt;` + ax9k + `</a><b>` + ax9a + `&gt;` + ax9b + `</b><c>&lt;/password&gt;</c></r>`
+	rows = append(rows, only("AX9", "xml-escaped-password-kelvin-text", kindXML, ax9payload, ax9a, ax9b))
+
+	// AX10. Same shape with OHM SIGN characters (3 bytes, lowercase omega is 2 bytes) and api_key.
+	ax10k := strings.Repeat("\u2126", 40)
+	ax10a := sentinel("AX10a")
+	ax10b := sentinel("AX10b")
+	ax10payload := `<r><a>&lt;api_key&gt;` + ax10k + `</a><b>` + ax10a + `&gt;` + ax10b + `</b><c>&lt;/api_key&gt;</c></r>`
+	rows = append(rows, only("AX10", "xml-escaped-apikey-ohm-text", kindXML, ax10payload, ax10a, ax10b))
+
 	// E1..E7: text-prefixed variants of V1..V7 payloads.
 	// V1 payload: `<b>x</b> pass<![CDATA[word]]>: <i>` + v1 + `</i>`
 	e1 = sentinel("E1")
