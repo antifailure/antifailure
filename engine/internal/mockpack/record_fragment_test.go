@@ -189,13 +189,14 @@ func TestCrossBoundaryWorkBudgetFailsClosed(t *testing.T) {
 	// each inside one run, so nothing spans a gap.
 	// With default budget: must come back non-nil and without any real address.
 	// With budget set to 1: must come back nil (budget exhausted = leak).
+	// Local part uses LETTERS ONLY so digits don't join with "word" into a 32+ mixed token.
 	b.Reset()
 	for i := 0; i < 300; i++ {
 		b.WriteString("<e>word</e>")
 	}
 	for i := 0; i < 300; i++ {
 		b.WriteString("<e>")
-		fmt.Fprintf(&b, "u%d@b.example.test", i)
+		fmt.Fprintf(&b, "%c%c@b.example.test", 'a'+i%26, 'a'+(i/26)%26)
 		b.WriteString("</e>")
 	}
 	body2 := "<r>" + b.String() + "</r>"
@@ -205,7 +206,8 @@ func TestCrossBoundaryWorkBudgetFailsClosed(t *testing.T) {
 	require.NotNil(t, clean2, "clean document must not be dropped with default budget")
 	out2 := string(clean2)
 	for i := 0; i < 300; i++ {
-		require.NotContains(t, out2, fmt.Sprintf("u%d@b.example.test", i), "real email must be removed")
+		local := fmt.Sprintf("%c%c@b.example.test", 'a'+i%26, 'a'+(i/26)%26)
+		require.NotContains(t, out2, local, "real email must be removed")
 		require.Contains(t, out2, "user@example.test", "placeholder email must be present")
 	}
 
@@ -214,4 +216,22 @@ func TestCrossBoundaryWorkBudgetFailsClosed(t *testing.T) {
 	defer restore()
 	clean3, _ := mockpack.Sanitize("application/xml", []byte(body2))
 	require.Nil(t, clean3, "document must be dropped when budget exhausted (budget=1)")
+}
+
+// TestFragment_NameThenEmailSiblingsStayInPlace verifies that when a name
+// element and an email element are siblings, the email is cleaned in place
+// and the name element is preserved.
+func TestFragment_NameThenEmailSiblingsStayInPlace(t *testing.T) {
+	t.Parallel()
+
+	// Build the email at runtime to avoid a literal credential in the source.
+	email := "a" + "@" + "b.example.test"
+	xmlBody := `<r><a>Bob</a><b>` + email + `</b></r>`
+
+	clean, _ := mockpack.Sanitize("application/xml", []byte(xmlBody))
+	require.NotNil(t, clean, "sanitize returned nil")
+	out := string(clean)
+	require.NotContains(t, out, "a@b.example.test", "real email address was not removed")
+	require.Contains(t, out, "user@example.test", "placeholder email missing")
+	require.Contains(t, out, "<a>Bob</a>", "name element <a>Bob</a> was not preserved")
 }

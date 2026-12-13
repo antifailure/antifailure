@@ -540,19 +540,35 @@ func attrGapSkipsRule(rule valueRule) bool {
 // A finding [a,b) spans gap [lo,hi) when:
 //   - for value shapes: a < lo && b > hi
 //   - for credential name+separator spans: a < lo && b >= hi (b = valueStart)
+//   - for secret-named elements: open < lo && closeEnd > hi (open/closeEnd include tags)
 //
-// For detector 1 (valueRules), a finding that spans a gap is ignored when it
-// overlaps an "own" span: the same finding computed on the run alone, shifted by
-// the run's offset in the joined text. This exempts leaks that one run holds and
-// the walk cleans in place (rows K, TestFragment_EmailInOneElementIsCleanedInPlace).
-// Detector 2 (urlPattern) gets NO own-span exemption: a crossing URL finding
-// always fails the value; a credential URL next to sibling text is replaced
-// whole, which is safe. For detector 1, a gap adjacent to an attribute run is
-// skipped only when attrGapSkipsRule(rule) is true (generic shapes: mixed,
-// placeholderPhone, 32+ hex). Prefix-anchored token rules and the email rule
-// are still checked across attribute gaps. Detector 2 keeps skipping all
-// attribute gaps. Detector 3 (credential name+separator) stays as it was: any
-// span that crosses a boundary fails.
+// For detector 1 (valueRules), an email that ONE run holds is cleaned in place
+// and must disappear from the check. To do that, ownSpans collects only
+// email-rule findings (matches of rules whose replacement == placeholderEmail)
+// from each single run. After shifting to joined-text coordinates, the own spans
+// are MASKED: every byte inside every own span is set to 0 (byte 0 is in no token
+// class). The email rule then runs over the MASKED text with NO overlap exemption:
+// any crossing email finding in the masked text fails (still subject to
+// skipGap/attrGapSkipsRule and the gap search).
+//
+// EVERY OTHER value rule (prefix-anchored token rules, bearer, basic, private key,
+// jwt, hex, mixed, phone) reads the UNMASKED `text` and has NO exemption: any
+// crossing finding fails (keep skipGap/attrGapSkipsRule behavior for attribute
+// gaps and the gap search/spend exactly as now). This means a token that starts
+// inside an email (its tld or local part) and continues into the next run is found;
+// an ordinary document where digits of an email and neighbouring words join into a
+// 32+ character token is replaced whole, which is safe.
+//
+// Detector 2 (urlPattern) gets NO own-span exemption and NO attribute-gap skip:
+// a credential URL finding crossing any gap, including gaps next to attribute
+// runs, fails the value (a URL without credentials is not a finding, so ordinary
+// attribute URLs are unaffected).
+// Detector 3 (credential name+separator) stays as it was: any span that crosses
+// a boundary fails.
+// Detector 4 (secret-named and personal-named elements): the tags of an element
+// whose text is a credential, written as escaped tags in sibling runs, join into
+// <name>text</name> in the joined text; the span from its opening tag to its
+// closing tag fails when it crosses a gap (rows AX1, AX2).
 func crossesGap(text string, runs []string, attr []bool, sep string) bool {
 	// Build gaps and run start offsets from runs and separator.
 	// runOffsets[i] = start offset of runs[i] in the joined text.
@@ -580,10 +596,14 @@ func crossesGap(text string, runs []string, attr []bool, sep string) bool {
 
 	// Helper: compute "own" spans for detector 1 (valueRules) on a single run.
 	// Returns spans [start, end) in the run's local coordinates.
+	// Only email-rule findings (replacement == placeholderEmail) are collected,
+	// so only the email rule gets the in-place exemption.
 	ownSpans := func(run string) [][2]int {
 		var spans [][2]int
-		// Detector 1: valueRules on this run alone
 		for _, rule := range valueRules {
+			if rule.replacement != placeholderEmail {
+				continue
+			}
 			for _, m := range rule.re.FindAllStringIndex(run, -1) {
 				if skipMatch(rule, run[m[0]:m[1]]) {
 					continue
@@ -605,34 +625,22 @@ func crossesGap(text string, runs []string, attr []bool, sep string) bool {
 		}
 	}
 
-	// Build sorted own spans and prefix-max array for O(log n) overlap queries.
-	sort.Slice(own, func(i, j int) bool { return own[i][0] < own[j][0] })
-	prefMax := make([]int, len(own))
-	for i, o := range own {
-		if i == 0 {
-			prefMax[i] = o[1]
-		} else {
-			if prefMax[i-1] > o[1] {
-				prefMax[i] = prefMax[i-1]
-			} else {
-				prefMax[i] = o[1]
-			}
-		}
+	// Count the own spans once for the work budget.
+	if !spend(len(own)) {
+		return true // budget exhausted = leak
 	}
 
-	// overlapsOwn checks whether [a,b) overlaps any own span in O(log n).
-	// own is sorted by start; prefMax[i] = max end of own[0..i].
-	overlapsOwn := func(a, b int) bool {
-		if !spend(1) {
-			return true // budget exhausted = leak
+	// Mask the own email spans in the text: set every byte inside every own span to 0.
+	// Byte 0 is in no token class, so value-rule matches cannot cross a masked span.
+	masked := []byte(text)
+	for _, sp := range own {
+		for i := sp[0]; i < sp[1] && i < len(masked); i++ {
+			masked[i] = 0
 		}
-		// Find first own span with start >= b.
-		k := sort.Search(len(own), func(i int) bool { return own[i][0] >= b })
-		// Spans starting before b are own[:k]; overlap iff k > 0 && prefMax[k-1] > a.
-		return k > 0 && prefMax[k-1] > a
 	}
+	maskedText := string(masked)
 
-	// Helper: should this gap be skipped for detectors 1 and 2?
+	// Helper: should this gap be skipped for detector 1?
 	// Gap i sits between runs[i] and runs[i+1]; skip when attr[i] || attr[i+1].
 	skipGap := func(i int) bool {
 		if i < 0 || i >= len(attr) {
@@ -641,8 +649,43 @@ func crossesGap(text string, runs []string, attr []bool, sep string) bool {
 		return attr[i] || attr[i+1]
 	}
 
-	// Detector 1: valueRules matches in joined text
+	// Detector 1a: EMAIL rule runs on MASKED text.
+	// Only the email rule (replacement == placeholderEmail) uses the masked text.
 	for _, rule := range valueRules {
+		if rule.replacement != placeholderEmail {
+			continue
+		}
+		for _, m := range rule.re.FindAllStringIndex(maskedText, -1) {
+			if skipMatch(rule, maskedText[m[0]:m[1]]) {
+				continue
+			}
+			if maskedText[m[0]:m[1]] == rule.replacement {
+				continue
+			}
+			// Finding [m[0], m[1]) spans a gap when a < lo && b > hi.
+			// gaps is sorted and non-overlapping. Find first gap with lo > a.
+			a, b := m[0], m[1]
+			gi := sort.Search(len(gaps), func(i int) bool { return gaps[i][0] > a })
+			for ; gi < len(gaps) && gaps[gi][1] < b; gi++ {
+				if !spend(1) {
+					return true // budget exhausted = leak
+				}
+				// Skip gaps adjacent to attribute runs only for generic shapes
+				// that unrelated attribute values join into.
+				if skipGap(gi) && attrGapSkipsRule(rule) {
+					continue
+				}
+				return true
+			}
+		}
+	}
+
+	// Detector 1b: ALL OTHER value rules run on UNMASKED text.
+	// NO overlap exemption: any crossing finding fails.
+	for _, rule := range valueRules {
+		if rule.replacement == placeholderEmail {
+			continue // already handled on masked text
+		}
 		for _, m := range rule.re.FindAllStringIndex(text, -1) {
 			if skipMatch(rule, text[m[0]:m[1]]) {
 				continue
@@ -663,10 +706,7 @@ func crossesGap(text string, runs []string, attr []bool, sep string) bool {
 				if skipGap(gi) && attrGapSkipsRule(rule) {
 					continue
 				}
-				// Exempt if this finding overlaps an own span (leak one run holds).
-				if !overlapsOwn(a, b) {
-					return true
-				}
+				return true
 			}
 		}
 	}
@@ -678,15 +718,13 @@ func crossesGap(text string, runs []string, attr []bool, sep string) bool {
 			a, b := m[0], m[1]
 			// Finding spans a gap when a < lo && b > hi.
 			gi := sort.Search(len(gaps), func(i int) bool { return gaps[i][0] > a })
-			for ; gi < len(gaps) && gaps[gi][1] < b; gi++ {
+			if gi < len(gaps) && gaps[gi][1] < b {
 				if !spend(1) {
 					return true // budget exhausted = leak
 				}
-				// Skip gaps adjacent to attribute runs for detector 2.
-				if skipGap(gi) {
-					continue
-				}
-				// NO own-span exemption for detector 2: a crossing URL always fails.
+				// NO skipGap for detector 2: a credential URL crossing any gap fails.
+				// A URL without credentials is not a finding, so ordinary attribute URLs
+				// are unaffected.
 				return true
 			}
 		}
@@ -710,6 +748,30 @@ func crossesGap(text string, runs []string, attr []bool, sep string) bool {
 		// Do NOT cap or consume matches; a name inside an earlier value is still examined.
 	}
 
+	// Detector 4: secret-named elements (secretElementSpans).
+	// A secret-named element written as escaped tags in sibling runs (rows AX1, AX2).
+	for _, sp := range secretElementSpans(text) {
+		// Extend the span to include the opening and closing tags.
+		open := strings.LastIndexByte(text[:sp.start], '<')
+		if open < 0 {
+			open = sp.start
+		}
+		closeIdx := strings.IndexByte(text[sp.end:], '>')
+		closeEnd := sp.end
+		if closeIdx >= 0 {
+			closeEnd = sp.end + closeIdx + 1
+		}
+		// Element crosses a gap when open < gap.lo && closeEnd > gap.hi.
+		gi := sort.Search(len(gaps), func(i int) bool { return gaps[i][0] > open })
+		for ; gi < len(gaps) && gaps[gi][1] < closeEnd; gi++ {
+			if !spend(1) {
+				return true // budget exhausted = leak
+			}
+			// A crossing element fails.
+			return true
+		}
+	}
+
 	return false
 }
 
@@ -723,13 +785,39 @@ func crossesGap(text string, runs []string, attr []bool, sep string) bool {
 // (valueRules), an attribute-adjacent gap is skipped only for generic shapes
 // that unrelated attribute values join into: mixed rules, the phone replacement,
 // and the 32+ hex rule (see attrGapSkipsRule). Prefix-anchored token rules and
-// the email rule are still checked across attribute gaps. Detector 2 (URL)
-// keeps skipping all attribute gaps.
+// the email rule are still checked across attribute gaps. Detector 2 (URL) has
+// NO attribute-gap skip: a credential URL crossing any gap fails.
+// When attr marks at least one attribute run, the character-data runs are also
+// checked alone, because an attribute value between two text runs must not hide
+// a split between the text runs (row AY1). The scan twin gets it for free.
 // tick is called before each check; nil means unlimited. A false tick returns
 // true = fail closed.
 func crossBoundaryLeak(runs []string, attr []bool, tick func() bool) bool {
 	if len(runs) < 2 {
 		return false
+	}
+	// When there are attribute runs, also check the text-only runs alone.
+	// This prevents attribute values between two text runs from hiding a
+	// text-only split that would leak.
+	hasAttr := false
+	for _, a := range attr {
+		if a {
+			hasAttr = true
+			break
+		}
+	}
+	if hasAttr {
+		var textOnly []string
+		for i, run := range runs {
+			if !attr[i] {
+				textOnly = append(textOnly, run)
+			}
+		}
+		if len(textOnly) >= 2 {
+			if crossBoundaryLeak(textOnly, nil, tick) {
+				return true
+			}
+		}
 	}
 	// Check joined and spaced for findings that cross boundaries.
 	for _, sep := range []string{"", " "} {
@@ -1381,7 +1469,7 @@ type elementSpan struct {
 
 // secretElementSpans returns the inner text of each element whose name is a
 // credential or a personal field, such as <password>x</password> or
-// <Email>a@b.co</Email>. Blank text and text that is already the replacement are
+// <Email>a@b.example.test</Email>. Blank text and text that is already the replacement are
 // left out, so sanitized output is not reported again.
 func secretElementSpans(in string) []elementSpan {
 	var spans []elementSpan

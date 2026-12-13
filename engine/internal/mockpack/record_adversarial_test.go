@@ -699,6 +699,63 @@ func dirtyRows() []row {
 	rows = append(rows, wrapped("AV2", "xml-two-attr-split", av2payload, av2[6:])...)
 	rows = append(rows, only("AV2r", "xml-two-attr-split-raw", kindXML, av2payload, av2[6:]))
 
+	// AX1. `<r><a>&lt;password&gt;</a><b>` + S + `</b><c>&lt;/password&gt;</c></r>` (secret-named element written as ESCAPED tags split across sibling elements)
+	ax1 := sentinel("AX1")
+	ax1payload := `<r><a>&lt;password&gt;</a><b>` + ax1 + `</b><c>&lt;/password&gt;</c></r>`
+	rows = append(rows, wrapped("AX1", "xml-escaped-secret-name-split", ax1payload, ax1)...)
+	rows = append(rows, only("AX1r", "xml-escaped-secret-name-split-raw", kindXML, ax1payload, ax1))
+
+	// AX2. `<r><a>&lt;api_key&gt;</a><b>` + S + `</b><c>&lt;/api_key&gt;</c></r>`
+	ax2 := sentinel("AX2")
+	ax2payload := `<r><a>&lt;api_key&gt;</a><b>` + ax2 + `</b><c>&lt;/api_key&gt;</c></r>`
+	rows = append(rows, wrapped("AX2", "xml-escaped-apikey-name-split", ax2payload, ax2)...)
+	rows = append(rows, only("AX2r", "xml-escaped-apikey-name-split-raw", kindXML, ax2payload, ax2))
+
+	// AY1. `<r><a>pass</a><f t="x"/><b>word: ` + S + `</b></r>` (credential split across two text runs with an attribute-bearing element between them)
+	ay1 := sentinel("AY1")
+	ay1payload := `<r><a>pass</a><f t="x"/><b>word: ` + ay1 + `</b></r>`
+	rows = append(rows, wrapped("AY1", "xml-credential-split-attr-element", ay1payload, ay1)...)
+	rows = append(rows, only("AY1r", "xml-credential-split-attr-element-raw", kindXML, ay1payload, ay1))
+
+	// AY2. `<r><a>password:</a><f t="x"/><b>` + S + `</b></r>`
+	ay2 := sentinel("AY2")
+	ay2payload := `<r><a>password:</a><f t="x"/><b>` + ay2 + `</b></r>`
+	rows = append(rows, wrapped("AY2", "xml-credential-name-split-attr-element", ay2payload, ay2)...)
+	rows = append(rows, only("AY2r", "xml-credential-name-split-attr-element-raw", kindXML, ay2payload, ay2))
+
+	// AZ1. k := keyShaped("AZ1"); payload `<r><a>` + k[:len(k)-8] + `</a><b>` + k[len(k)-8:] + `</b></r>`, sentinel = k[len(k)-8:] (a prefixed token whose first half is itself a finding in one run and whose tail is in the next)
+	az1 := keyShaped("AZ1")
+	az1sentinel := az1[len(az1)-8:]
+	az1payload := `<r><a>` + az1[:len(az1)-8] + `</a><b>` + az1sentinel + `</b></r>`
+	rows = append(rows, wrapped("AZ1", "xml-prefixed-token-split", az1payload, az1sentinel)...)
+	rows = append(rows, only("AZ1r", "xml-prefixed-token-split-raw", kindXML, az1payload, az1sentinel))
+
+	// AW1. `<r><f u="https://user:">` + S + `@host.example.test/x</f></r>` (URL userinfo split between an attribute value and the text)
+	aw1 := sentinel("AW1")
+	aw1payload := `<r><f u="https://user:">` + aw1 + `@host.example.test/x</f></r>`
+	rows = append(rows, wrapped("AW1", "xml-url-userinfo-split", aw1payload, aw1)...)
+	rows = append(rows, only("AW1r", "xml-url-userinfo-split-raw", kindXML, aw1payload, aw1))
+
+	// AW2. `<r><f u="https://host.example.test/x?api_">key=` + S + `</f></r>` (sensitive query parameter split the same way)
+	aw2 := sentinel("AW2")
+	aw2payload := `<r><f u="https://host.example.test/x?api_">key=` + aw2 + `</f></r>`
+	rows = append(rows, wrapped("AW2", "xml-url-param-split", aw2payload, aw2)...)
+	rows = append(rows, only("AW2r", "xml-url-param-split-raw", kindXML, aw2payload, aw2))
+
+	// BA1. tail := "-" + strings.Repeat("ab12", 6) ; payload `<r><a>abc@x.key</a><b>` + tail + `</b></r>`; sentinel = tail.
+	// Run A is a whole email ending in `.key`; joined text `abc@x.key-ab12ab12...` also holds the prefixed token rule `key-` + 20+ alphanumerics, which starts INSIDE the email and continues into the next run.
+	ba1tail := "-" + strings.Repeat("ab12", 6)
+	ba1payload := `<r><a>abc@x.key</a><b>` + ba1tail + `</b></r>`
+	rows = append(rows, wrapped("BA1", "xml-email-key-token-split", ba1payload, ba1tail)...)
+	rows = append(rows, only("BA1r", "xml-email-key-token-split-raw", kindXML, ba1payload, ba1tail))
+
+	// BA2. same shape with a different prefix rule: payload `<r><a>me@x.sk</a><b>` + "_" + strings.Repeat("ab12", 6) + `</b></r>`; sentinel the B part.
+	// sk_ token rule starting inside the email's tld.
+	ba2tail := "_" + strings.Repeat("ab12", 6)
+	ba2payload := `<r><a>me@x.sk</a><b>` + ba2tail + `</b></r>`
+	rows = append(rows, wrapped("BA2", "xml-email-sk-token-split", ba2payload, ba2tail)...)
+	rows = append(rows, only("BA2r", "xml-email-sk-token-split-raw", kindXML, ba2payload, ba2tail))
+
 	// E1..E7: text-prefixed variants of V1..V7 payloads.
 	// V1 payload: `<b>x</b> pass<![CDATA[word]]>: <i>` + v1 + `</i>`
 	e1 = sentinel("E1")
