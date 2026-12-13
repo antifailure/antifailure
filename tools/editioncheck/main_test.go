@@ -207,6 +207,33 @@ func TestFailedPackagesReadsTheSummaryLineAndNotTheFailingTest(t *testing.T) {
 		"a package that could not build or set up fails on this line and on no other")
 }
 
+// On a CI machine with an empty module cache, go prints progress lines into the
+// same output as the package list. Those lines must not become package names.
+func TestPackageList(t *testing.T) {
+	const a = "example/engine/internal/a"
+	const b = "example/engine/internal/b"
+	downloads := "go: downloading github.com/x/y v1.2.3\n" +
+		a + "\n" +
+		"go: downloading github.com/x/z v0.1.0\n" +
+		b + "\n" +
+		"go: downloading github.com/x/w v2.0.0\n"
+	cases := []struct {
+		name string
+		out  string
+		want []string
+	}{
+		{name: "plain list of two packages", out: a + "\n" + b + "\n", want: []string{a, b}},
+		{name: "download lines before and between packages are dropped", out: downloads, want: []string{a, b}},
+		{name: "empty input gives an empty result", out: "", want: nil},
+		{name: "finding module line is dropped", out: "go: finding module for package x\n" + a + "\n", want: []string{a}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, packageList(tc.out))
+		})
+	}
+}
+
 func TestASuiteThatFailsWithoutNamingAPackageIsUndecided(t *testing.T) {
 	rep, err := check(tree(t, map[string]string{"clean": passing("clean")}),
 		func(dir string, args ...string) (string, bool) {
@@ -774,4 +801,17 @@ func sortStrings(s []string) {
 			}
 		}
 	}
+}
+
+// A `go list` that fails must stop the check with its output in the error. The
+// "go: " lines are dropped only when the list succeeded, so a failure that
+// prints nothing but "go: cannot find module" can never turn into a shorter
+// package list that every shard then happily covers.
+func TestVerifyInventoryAFailingListIsAnErrorNotAShorterList(t *testing.T) {
+	err := verifyInventory(t.TempDir(), func(dir string, args ...string) (string, bool) {
+		return "go: cannot find module providing package example/engine/internal/pkg1\n", false
+	}, t.TempDir())
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "listing internal packages")
+	require.Contains(t, err.Error(), "cannot find module")
 }

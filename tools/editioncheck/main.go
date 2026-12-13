@@ -209,7 +209,7 @@ func verifyInventory(root string, run runner, dir string) error {
 	if !ok {
 		return fmt.Errorf("listing internal packages: %s", listed)
 	}
-	inventory := strings.Fields(listed)
+	inventory := packageList(listed)
 	if len(inventory) == 0 {
 		return fmt.Errorf("no internal packages found")
 	}
@@ -219,6 +219,24 @@ func verifyInventory(root string, run runner, dir string) error {
 	}
 	fmt.Printf("editioncheck: %d shards cover all %d packages\n", n, len(inventory))
 	return nil
+}
+
+// packageList reads the package names out of `go list` output. shell merges
+// stderr into its output on purpose, so that a failed build or test keeps its
+// diagnostics. The cost is that a machine with an empty module cache also gets
+// toolchain progress lines, such as "go: downloading github.com/x/y v1.2.3",
+// in the same stream. Splitting those into words would turn "go:", "downloading"
+// and the module names into fake packages, so lines that start with "go: " are
+// dropped here and the rest are split as usual.
+func packageList(out string) []string {
+	var pkgs []string
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "go: ") {
+			continue
+		}
+		pkgs = append(pkgs, strings.Fields(line)...)
+	}
+	return pkgs
 }
 
 // shell is the real runner.
@@ -273,7 +291,7 @@ func check(root string, run runner, spec shard.ShardSpec) (report, error) {
 		if !ok {
 			return report{}, fmt.Errorf("listing internal packages: %s", listed)
 		}
-		allPkgs := strings.Fields(listed)
+		allPkgs := packageList(listed)
 		if len(allPkgs) == 0 {
 			return report{}, fmt.Errorf("no internal packages found")
 		}
