@@ -78,7 +78,7 @@ func (o *Orchestrator) publishGolden(
 		defer cancel()
 		// Removed whether or not the upload worked. A branch that outlives the
 		// publish is a copy of the data nobody is watching.
-		_ = o.guardedDestroy(c, s, pubEnv, func(c context.Context) error { return s.dbProv.Destroy(c, branch) })
+		_ = o.guardedDestroy(c, s, pubEnv, branch.ProviderRef, func(c context.Context) error { return s.dbProv.Destroy(c, branch) })
 	}()
 
 	// The dump is taken from this branch, so its mail provider comes off first.

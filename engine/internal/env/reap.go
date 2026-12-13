@@ -210,8 +210,17 @@ func (o *Orchestrator) Extend(
 		return lease.Lease{}, fmt.Errorf(
 			"%s is not on this machine. 'af env list' shows what is", envID)
 	}
-	return lease.NewStore(s.db, o.opts.Clock).
+	l, err := lease.NewStore(s.db, o.opts.Clock).
 		Extend(ctx, envID, until, created, o.maxTTL(), reason)
+	if err != nil {
+		return lease.Lease{}, err
+	}
+	// The owner record on this checkout's own database branch follows the lease,
+	// so another machine does not read an expired owner while the lease runs.
+	if envID == o.envID {
+		o.renewOwner(ctx, s, o.envID, l.ExpiresAt)
+	}
+	return l, nil
 }
 
 // createdAt is when an environment's oldest resource was created.

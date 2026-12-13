@@ -45,8 +45,11 @@ func (f *stageFakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == http.MethodPatch && strings.HasPrefix(r.URL.Path, "/branches/"):
 		id := strings.TrimPrefix(r.URL.Path, "/branches/")
+		// A PATCH may carry only the annotation (an owner record) or only the
+		// name, so each field is changed only when it is sent.
 		var body struct {
-			BranchName string `json:"branch_name"`
+			BranchName *string `json:"branch_name"`
+			GitBranch  *string `json:"git_branch"`
 		}
 		raw, _ := io.ReadAll(r.Body)
 		if err := json.Unmarshal(raw, &body); err != nil {
@@ -55,7 +58,12 @@ func (f *stageFakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		for i := range f.branches {
 			if f.branches[i].ID == id {
-				f.branches[i].Name = body.BranchName
+				if body.BranchName != nil {
+					f.branches[i].Name = *body.BranchName
+				}
+				if body.GitBranch != nil {
+					f.branches[i].GitBranch = *body.GitBranch
+				}
 			}
 		}
 		_, _ = w.Write([]byte("{}"))

@@ -4289,7 +4289,7 @@ type branchChecker interface {
 // after Destroy is an error, not a removal.
 func (o *Orchestrator) destroyDatabase(ctx context.Context, s *session, envID string) error {
 	b := o.branchFor(ctx, s, envID)
-	return o.guardedDestroy(ctx, s, envID, func(c context.Context) error {
+	return o.guardedDestroy(ctx, s, envID, b.ProviderRef, func(c context.Context) error {
 		if err := s.dbProv.Destroy(c, b); err != nil {
 			return err
 		}

@@ -343,7 +343,7 @@ func (o *Orchestrator) bringUpPreviousRelease(
 		// Destroyed whether or not the check passed, for the reason the
 		// rehearsal branch is: a copy of the data that outlives the check is a
 		// copy of the data nobody is watching.
-		if derr := o.guardedDestroy(c, s, in.envID, func(c context.Context) error { return s.dbProv.Destroy(c, branch) }); derr != nil {
+		if derr := o.guardedDestroy(c, s, in.envID, branch.ProviderRef, func(c context.Context) error { return s.dbProv.Destroy(c, branch) }); derr != nil {
 			o.progress("the previous release's branch could not be removed: " +
 				o.opts.Redactor.String(derr.Error()))
 		}

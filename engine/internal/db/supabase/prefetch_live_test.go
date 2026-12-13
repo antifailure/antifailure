@@ -18,6 +18,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/clock"
 	"github.com/antifailure/antifailure/engine/internal/phasetime"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
+	"github.com/antifailure/antifailure/engine/pkg/provider"
 )
 
 // These tests cover the golden dump that Branch starts while the branch is
@@ -369,7 +370,8 @@ func TestBranchOfAnExistingUsedBranchResetsItToTheGolden(t *testing.T) {
 
 	// The first af up fills the environment branch from the golden.
 	first := phasetime.New(clock.New(), nil)
-	_, err = p.Branch(phasetime.WithStages(ctx, first, "database"), prefetchVersion, "used-env")
+	owner := provider.WithOwner(ctx, takeoverOwner("used-env-owner"))
+	_, err = p.Branch(phasetime.WithStages(owner, first, "database"), prefetchVersion, "used-env")
 	require.NoError(t, err)
 
 	// A later run on the same environment wrote into it: a row in a table of
@@ -391,7 +393,7 @@ func TestBranchOfAnExistingUsedBranchResetsItToTheGolden(t *testing.T) {
 	// dumped again, the branch is emptied and refilled, and nothing the run
 	// wrote survives.
 	second := phasetime.New(clock.New(), nil)
-	b, err := p.Branch(phasetime.WithStages(ctx, second, "database"), prefetchVersion, "used-env")
+	b, err := p.Branch(phasetime.WithStages(owner, second, "database"), prefetchVersion, "used-env")
 	require.NoError(t, err)
 	require.Equal(t, stageEnvID, b.ProviderRef)
 
@@ -647,12 +649,13 @@ func TestBranchResetDoesNotCountAgainstMaxBranches(t *testing.T) {
 
 	// First call creates the branch.
 	first := phasetime.New(clock.New(), nil)
-	_, err = p.Branch(phasetime.WithStages(ctx, first, "database"), v1, "max-branches-env")
+	owner := provider.WithOwner(ctx, takeoverOwner("max-branches-owner"))
+	_, err = p.Branch(phasetime.WithStages(owner, first, "database"), v1, "max-branches-env")
 	require.NoError(t, err)
 
 	// Second call resets the same branch - should NOT hit maxBranches limit.
 	second := phasetime.New(clock.New(), nil)
-	b, err := p.Branch(phasetime.WithStages(ctx, second, "database"), v1, "max-branches-env")
+	b, err := p.Branch(phasetime.WithStages(owner, second, "database"), v1, "max-branches-env")
 	require.NoError(t, err, "reset must not count against maxBranches")
 	require.Equal(t, stageEnvID, b.ProviderRef)
 

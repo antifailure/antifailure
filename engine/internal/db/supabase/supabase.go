@@ -540,6 +540,9 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 	// golden `version` through the same fill path a new branch uses). This
 	// costs one restore and can never hand back a used database.
 	if existing, ok := findNamed(branches, name); ok {
+		if err := p.mayTakeOver(ctx, existing); err != nil {
+			return provider.Branch{}, err
+		}
 		return p.resetFound(ctx, existing, version, envID)
 	}
 
@@ -588,21 +591,11 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 			// to another owner.
 			if again, listErr := p.client.ownBranches(ctx); listErr == nil {
 				if existing, ok := findNamed(again, name); ok {
-					if owner, ok := provider.OwnerFrom(ctx); ok {
-						ann := parseAnnotation(existing.GitBranch)
-						if ann.OwnerHash == "" || ann.OwnerHash != owner.OwnerHash {
-							// Another owner won the race. Its branch is not ours to
-							// reset, so it is refused with no reference.
-							expiry := "unknown"
-							if !ann.Expires.IsZero() {
-								expiry = ann.Expires.Format(time.RFC3339)
-							}
-							return provider.Branch{}, aferrors.Coded(aferrors.AFDB051,
-								"checkout", "another checkout", "expiry", expiry)
-						}
+					// Somebody else won the race. The same rule as a found branch
+					// decides whether this call may reset it.
+					if err := p.mayTakeOver(ctx, existing); err != nil {
+						return provider.Branch{}, err
 					}
-					// Our own earlier create, or a legacy caller with no owner: reset
-					// it to the current golden exactly as a found branch is reset.
 					return p.resetFound(ctx, existing, version, envID)
 				}
 			}
@@ -626,6 +619,40 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 		return b, err
 	}
 	return b, nil
+}
+
+// mayTakeOver decides whether this call may reset a branch it found in the
+// listing, which belongs to whoever created it. Two machines can both see the
+// environment as absent and then both reach the branch, so the decision cannot
+// be left to the order of the calls. A reset is allowed only when the branch
+// still belongs to the owner the caller decided against (WithExpectedOwner), or
+// when it is already this owner's own branch from an earlier create or retry.
+// A caller with no owner in its context is refused: it cannot say who it is.
+//
+// The refusal is AF-DB-051 with no reference, and it happens before any write,
+// dump or fill, so nothing journals or destroys the branch.
+func (p *Provider) mayTakeOver(ctx context.Context, found Branch) error {
+	ann := parseAnnotation(found.GitBranch)
+	// Without an owner the caller cannot say who it is, so nothing below applies.
+	if owner, ok := provider.OwnerFrom(ctx); ok {
+		if ann.OwnerHash != "" && ann.OwnerHash == owner.OwnerHash {
+			return nil
+		}
+		if expected, ok := provider.ExpectedOwnerFrom(ctx); ok && ann.OwnerHash == expected {
+			return nil
+		}
+	}
+	return anotherCheckout(ann)
+}
+
+// anotherCheckout is the AF-DB-051 refusal for a branch that belongs to another
+// owner. It names the expiry the other owner recorded, when there is one.
+func anotherCheckout(ann annotation) error {
+	expiry := "unknown"
+	if !ann.Expires.IsZero() {
+		expiry = ann.Expires.Format(time.RFC3339)
+	}
+	return aferrors.Coded(aferrors.AFDB051, "checkout", "another checkout", "expiry", expiry)
 }
 
 // resetFound resets a branch this provider already made for an environment: it
@@ -1356,3 +1383,42 @@ func joinInts(vs []int) string {
 	}
 	return strings.Join(parts, ", ")
 }
+
+// Renew implements provider.OwnerRenewer. It refreshes the owner record on the
+// environment's branch, so the owner's lease does not lapse while it works. It
+// changes nothing else about the branch: the golden it came from and the
+// environment it belongs to are kept. It refuses a branch that belongs to
+// another owner, sending no write, and it is a no-op when no branch exists.
+// Like Existing, it refuses the project's default branch with AF-DB-048.
+func (p *Provider) Renew(ctx context.Context, envID string, owner provider.OwnerRecord) error {
+	listed, err := p.client.ListBranches(ctx)
+	if err != nil {
+		return err
+	}
+	name := PrefixEnv + branchSafe(envID)
+	for _, b := range listed {
+		if p.client.isParent(b) && b.Name == name {
+			return aferrors.Coded(aferrors.AFDB048,
+				"branch", b.ID, "project", p.client.ProjectRef,
+				"action", "renew the owner record of environment "+envID)
+		}
+		if !p.client.owns(b) || b.Name != name {
+			continue
+		}
+		ann := parseAnnotation(b.GitBranch)
+		// An empty owner hash never renews, even on an unowned branch.
+		if owner.OwnerHash == "" || ann.OwnerHash != owner.OwnerHash {
+			return anotherCheckout(ann)
+		}
+		next := annotationFromOwner(owner)
+		next.From = ann.From
+		next.EnvID = ann.EnvID
+		if err := p.client.SetAnnotation(ctx, b.ID, next); err != nil {
+			return fmt.Errorf("supabase: renew the owner record on branch %s: %w", b.ID, err)
+		}
+		return nil
+	}
+	return nil
+}
+
+var _ provider.OwnerRenewer = (*Provider)(nil)

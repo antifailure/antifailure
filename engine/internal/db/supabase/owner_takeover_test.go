@@ -194,7 +194,9 @@ func TestResetOfAFoundBranchRecordsTheNewOwner(t *testing.T) {
 	r.requireOwner(t, ownerA, first.ProviderRef)
 
 	r.plantMarker(t)
-	second, err := r.p.Branch(provider.WithOwner(ctx, ownerB), takeoverNewGold, r.env)
+	// B takes over A's branch, which is allowed only as the owner B decided against.
+	expectA := provider.WithExpectedOwner(provider.WithOwner(ctx, ownerB), ownerA.OwnerHash)
+	second, err := r.p.Branch(expectA, takeoverNewGold, r.env)
 	require.NoError(t, err)
 	require.Equal(t, first.ProviderRef, second.ProviderRef, "the reset reuses the branch")
 	require.Equal(t, takeoverNewGold, second.From)
@@ -205,7 +207,7 @@ func TestResetOfAFoundBranchRecordsTheNewOwner(t *testing.T) {
 	r.requireGoldenData(t)
 }
 
-func TestResetWithoutAnOwnerLeavesTheAnnotation(t *testing.T) {
+func TestResetWithoutAnOwnerIsRefusedAndLeavesTheAnnotation(t *testing.T) {
 	r := newTakeoverRig(t)
 	ctx := context.Background()
 	ownerA := takeoverOwner("owner-a")
@@ -213,10 +215,10 @@ func TestResetWithoutAnOwnerLeavesTheAnnotation(t *testing.T) {
 	first, err := r.p.Branch(provider.WithOwner(ctx, ownerA), takeoverVersion, r.env)
 	require.NoError(t, err)
 
-	// A legacy caller has no owner in its context, so the annotation stays as it is.
+	// A caller with no owner in its context may not reset a found branch, so
+	// the branch and its annotation stay as they are.
 	again, err := r.p.Branch(ctx, takeoverVersion, r.env)
-	require.NoError(t, err)
-	require.Equal(t, first.ProviderRef, again.ProviderRef)
+	requireRaceLost(t, again, err)
 	r.requireOwner(t, ownerA, first.ProviderRef)
 }
 
@@ -229,8 +231,10 @@ func TestResetFailsClosedWhenTheOwnerCannotBeRecorded(t *testing.T) {
 	require.NoError(t, err)
 	r.plantMarker(t)
 
+	// The takeover is expected by B's decision, so only the failing PATCH stops it.
+	expectA := provider.WithExpectedOwner(provider.WithOwner(ctx, ownerB), ownerA.OwnerHash)
 	r.api.FailGitBranchPatch(true)
-	b, err := r.p.Branch(provider.WithOwner(ctx, ownerB), takeoverNewGold, r.env)
+	b, err := r.p.Branch(expectA, takeoverNewGold, r.env)
 	r.api.FailGitBranchPatch(false)
 
 	require.Error(t, err)
@@ -277,21 +281,20 @@ func TestCreateRaceWonByOurOwnEarlierCreateResetsAndFills(t *testing.T) {
 	r.requireOwner(t, ownerB, b.ProviderRef)
 }
 
-func TestCreateRaceWithNoOwnerInContextResetsTheFoundBranch(t *testing.T) {
+func TestCreateRaceWithNoOwnerInContextIsRefused(t *testing.T) {
 	r := newTakeoverRig(t)
 	ctx := context.Background()
 	ownerA := takeoverOwner("owner-a")
 
-	// A legacy caller with no owner takes the branch another process created.
+	// A caller with no owner loses the create race to another process. Its
+	// branch is not reset, because nothing says the caller may take it.
 	r.api.PlantOnNextCreate(r.name(), annotationOf(ownerA))
 	r.plantMarker(t)
 
 	b, err := r.p.Branch(ctx, takeoverVersion, r.env)
-	require.NoError(t, err)
-	require.NotEmpty(t, b.ProviderRef)
-	require.Equal(t, 0, r.markerCount(t), "the found branch is reset")
-	r.requireGoldenData(t)
-	r.requireOwner(t, ownerA, b.ProviderRef)
+	requireRaceLost(t, b, err)
+	require.Equal(t, 1, r.markerCount(t), "the found branch is not reset")
+	r.requireOwner(t, ownerA, "")
 }
 
 // TestCreateRaceBothOrders runs the race with the roles swapped: the branch is
@@ -374,7 +377,7 @@ func TestResetRecordsExpiryAndHostOfTheNewOwner(t *testing.T) {
 
 	_, err := r.p.Branch(provider.WithOwner(ctx, ownerA), takeoverVersion, r.env)
 	require.NoError(t, err)
-	_, err = r.p.Branch(provider.WithOwner(ctx, ownerB), takeoverVersion, r.env)
+	_, err = r.p.Branch(provider.WithExpectedOwner(provider.WithOwner(ctx, ownerB), ownerA.OwnerHash), takeoverVersion, r.env)
 	require.NoError(t, err)
 
 	got, found, err := r.p.Existing(ctx, r.env)

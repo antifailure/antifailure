@@ -16,32 +16,68 @@ import (
 // branchIdentity returns what this checkout records about itself: its owner
 // record, its checkout path, the lock that marks its environment as in use, the
 // owner registry path and the instant the decision is made at.
+//
+// A hosted CI job is identified by its own repository, ref and workflow, so a
+// rerun on a new runner takes over what a cancelled run left behind. Anywhere else
+// the identity is this checkout on this machine. When the per user config
+// directory cannot be used, the machine is named by its hostname instead and the
+// registry path is empty: the provider's own owner comparison still arbitrates,
+// and a branch owned by another checkout on this machine has no registry entry
+// and is refused.
 func (o *Orchestrator) branchIdentity() (self provider.OwnerRecord, checkout, lockPath, regPath string, now time.Time, err error) {
 	checkout, _ = filepath.Abs(o.opts.Root)
 	now = o.opts.Clock.Now().UTC()
-	var expires time.Time
-	if t := o.ttl(); t > 0 {
-		expires = now.Add(t)
-	}
+	expires := now.Add(o.ownerTTL())
 	lockPath = filepath.Join(o.opts.Root, StateDir, o.envID+".lock")
 
-	regPath, err = ownerRegistryPath()
-	if err != nil {
-		return provider.OwnerRecord{}, "", "", "", time.Time{}, fmt.Errorf("owner registry: %w", err)
+	regPath, mid, idErr := registryAndMachine()
+	if idErr != nil {
+		regPath = ""
+		host, herr := os.Hostname()
+		if herr != nil || host == "" {
+			host = "unknown"
+		}
+		mid = "nohome|" + host
+		o.progress(fmt.Sprintf("The owner registry is not available here (%s), so database ownership is checked without it.", idErr))
 	}
 
-	mid, err := machineID(regPath)
-	if err != nil {
-		return provider.OwnerRecord{}, "", "", "", time.Time{}, fmt.Errorf("owner identity: %w", err)
-	}
 	self = provider.OwnerRecord{
-		OwnerHash: ownerHashFor(checkout, mid),
-		HostHash:  hostHashFor(mid),
-		PID:       os.Getpid(),
-		Created:   now,
-		Expires:   expires,
+		PID:     os.Getpid(),
+		Created: now,
+		Expires: expires,
+	}
+	if ownerHash, hostHash, ok := ciIdentity(o.getenv); ok {
+		self.OwnerHash, self.HostHash = ownerHash, hostHash
+	} else {
+		self.OwnerHash = ownerHashFor(checkout, mid)
+		self.HostHash = hostHashFor(mid)
 	}
 	return self, checkout, lockPath, regPath, now, nil
+}
+
+// registryAndMachine returns the owner registry path and this machine's id. Both
+// live under the per user config directory, which can be unusable (HOME unset, or
+// a read-only or non-directory config path).
+func registryAndMachine() (regPath, mid string, err error) {
+	regPath, err = ownerRegistryPath()
+	if err != nil {
+		return "", "", fmt.Errorf("owner registry: %w", err)
+	}
+	mid, err = machineID(regPath)
+	if err != nil {
+		return "", "", fmt.Errorf("owner identity: %w", err)
+	}
+	return regPath, mid, nil
+}
+
+// ownerTTL is how long this checkout's owner record stays valid: the manifest's
+// runtime TTL, or defaultOwnerTTL when the manifest has none. A record with no
+// expiry would make a foreign host refuse the branch forever.
+func (o *Orchestrator) ownerTTL() time.Duration {
+	if t := o.ttl(); t > 0 {
+		return t
+	}
+	return defaultOwnerTTL
 }
 
 // decideForExisting applies the owner policy to a branch that already exists
@@ -53,9 +89,12 @@ func (o *Orchestrator) decideForExisting(
 ) ownerDecision {
 	// A registry that cannot be read leaves the map empty, and the policy then
 	// refuses (fail closed).
-	reg, rerr := readOwnerRegistry(regPath)
-	if rerr != nil {
-		reg = map[string]ownerRegistryEntry{}
+	// With no registry path (the config directory is unusable) the map stays empty.
+	reg := map[string]ownerRegistryEntry{}
+	if regPath != "" {
+		if loaded, rerr := readOwnerRegistry(regPath); rerr == nil {
+			reg = loaded
+		}
 	}
 	// One checkout can hold several environments (one per git branch), and the
 	// registry keeps one entry per checkout, so the lock to look at is derived
@@ -103,7 +142,7 @@ func (o *Orchestrator) decideForExisting(
 		},
 		JournalHasCommittedBranch: branchEnvID == o.envID && s.journal != nil &&
 			s.journal.HasCommitted(ctx, o.envID, s.dbProv.Name(), journal.KindDatabaseBranch, o.envID),
-		TTLExpiry: func(c time.Time) time.Time { return c.Add(o.ttl()) },
+		TTLExpiry: func(c time.Time) time.Time { return c.Add(o.ownerTTL()) },
 	})
 }
 
@@ -133,16 +172,20 @@ func (o *Orchestrator) guardedBranch(
 		return provider.Branch{}, false, err
 	}
 
-	release, err := lockBranchDecision(ctx, regPath, branchEnvID)
-	if err != nil {
-		return provider.Branch{}, false, err
-	}
-	defer release()
+	// Without a registry there is nothing to serialize against or to record in, and
+	// the provider's own owner comparison is the arbiter.
+	if regPath != "" {
+		release, err := lockBranchDecision(ctx, regPath, branchEnvID)
+		if err != nil {
+			return provider.Branch{}, false, err
+		}
+		defer release()
 
-	// An owner that is not recorded could never be found by another checkout, so
-	// refuse to create the branch when the record cannot be written.
-	if err := recordOwner(ctx, regPath, self.OwnerHash, ownerRegistryEntry{CheckoutPath: checkout, LockPath: lockPath}); err != nil {
-		return provider.Branch{}, false, err
+		// An owner that is not recorded could never be found by another checkout, so
+		// refuse to create the branch when the record cannot be written.
+		if err := recordOwner(ctx, regPath, self.OwnerHash, ownerRegistryEntry{CheckoutPath: checkout, LockPath: lockPath}); err != nil {
+			return provider.Branch{}, false, err
+		}
 	}
 
 	ex, found, err := insp.Existing(ctx, branchEnvID)
@@ -164,6 +207,7 @@ func (o *Orchestrator) guardedBranch(
 	// af up on a running environment does not reset it under the running services.
 	if mayKeep && !o.opts.FreshDatabase && ex.HasOwner && ex.Owner.OwnerHash == self.OwnerHash && o.environmentIsUp(ctx, s) {
 		o.progress("Kept the existing database (the environment is already up). For a clean one run af up --fresh, or af down first.")
+		o.renewOwner(ctx, s, branchEnvID, o.opts.Clock.Now().UTC().Add(o.ownerTTL()))
 		return ex.Branch, true, nil
 	}
 
@@ -183,8 +227,34 @@ func (o *Orchestrator) guardedBranch(
 			return provider.Branch{}, false, err
 		}
 	}
-	b, err := s.dbProv.Branch(provider.WithOwner(ctx, self), version, branchEnvID)
+	// The provider resets the branch only while it still belongs to the owner the
+	// decision was made against: "" for an unowned legacy branch, which is what
+	// ex.Owner.OwnerHash holds for one. A branch that changed owner after the
+	// read is refused there, and nothing is reset.
+	expecting := provider.WithExpectedOwner(provider.WithOwner(ctx, self), ex.Owner.OwnerHash)
+	b, err := s.dbProv.Branch(expecting, version, branchEnvID)
 	return b, false, err
+}
+
+// renewOwner refreshes the expiry the owner record of this checkout's branch
+// carries, when the provider keeps such a record (provider.OwnerRenewer). The
+// record is what another machine reads to decide when a branch may be reset, so
+// it follows each keep and each lease extension. A failure is reported and does
+// not stop the caller: a record left stale costs a later reset, never data.
+func (o *Orchestrator) renewOwner(ctx context.Context, s *session, branchEnvID string, expires time.Time) {
+	renewer, ok := s.dbProv.(provider.OwnerRenewer)
+	if !ok {
+		return
+	}
+	self, _, _, _, _, err := o.branchIdentity()
+	if err != nil {
+		o.progress("Could not refresh the database owner record: " + o.opts.Redactor.String(err.Error()))
+		return
+	}
+	self.Expires = expires
+	if err := renewer.Renew(ctx, branchEnvID, self); err != nil {
+		o.progress("Could not refresh the database owner record: " + o.opts.Redactor.String(err.Error()))
+	}
 }
 
 // guardedDestroy runs destroy, which removes the database branch branchEnvID,
@@ -192,7 +262,15 @@ func (o *Orchestrator) guardedBranch(
 // create guards a teardown: a checkout never deletes another checkout's live
 // branch by reference or by name. A refusal deletes nothing and is returned as
 // is. A branch that is absent is handed to destroy, which treats it as gone.
-func (o *Orchestrator) guardedDestroy(ctx context.Context, s *session, branchEnvID string, destroy func(context.Context) error) error {
+//
+// ref is the provider reference the caller means to delete. When it is set and
+// the branch now named for the environment has a different reference, the
+// caller is working from a stale record, and nothing is deleted. The reference
+// is checked before the owner, so a record that names some other branch never
+// reaches the owner comparison.
+func (o *Orchestrator) guardedDestroy(
+	ctx context.Context, s *session, branchEnvID, ref string, destroy func(context.Context) error,
+) error {
 	insp, ok := s.dbProv.(provider.BranchInspector)
 	if !ok {
 		return destroy(ctx)
@@ -203,11 +281,13 @@ func (o *Orchestrator) guardedDestroy(ctx context.Context, s *session, branchEnv
 		return err
 	}
 
-	release, err := lockBranchDecision(ctx, regPath, branchEnvID)
-	if err != nil {
-		return err
+	if regPath != "" {
+		release, err := lockBranchDecision(ctx, regPath, branchEnvID)
+		if err != nil {
+			return err
+		}
+		defer release()
 	}
-	defer release()
 
 	ex, found, err := insp.Existing(ctx, branchEnvID)
 	if err != nil {
@@ -215,6 +295,10 @@ func (o *Orchestrator) guardedDestroy(ctx context.Context, s *session, branchEnv
 	}
 	if !found {
 		return destroy(ctx)
+	}
+	if ref != "" && ex.Branch.ProviderRef != "" && ex.Branch.ProviderRef != ref {
+		return fmt.Errorf("the database branch recorded for %s (%s) is not the one now named for it (%s); nothing was deleted",
+			branchEnvID, ref, ex.Branch.ProviderRef)
 	}
 	if ex.HasOwner && ex.Owner.OwnerHash == self.OwnerHash {
 		return destroy(ctx)

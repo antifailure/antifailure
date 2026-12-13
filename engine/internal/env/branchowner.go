@@ -19,6 +19,16 @@ import (
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 )
 
+// defaultOwnerTTL is how long an owner record stays valid when the manifest has no
+// runtime block to say otherwise. Without it, a record would carry no expiry and a
+// checkout on another host would refuse the branch forever.
+const defaultOwnerTTL = 24 * time.Hour
+
+// ownerExpirySkew is the margin added to an owner's expiry before another machine
+// may reset its branch. Two machines' clocks disagree by a few minutes, and a reset
+// inside that margin could destroy a branch that is still in use.
+const ownerExpirySkew = 15 * time.Minute
+
 // ownerPolicyInput carries all inputs needed to decide what to do with an existing branch.
 type ownerPolicyInput struct {
 	Existing                  provider.ExistingBranch
@@ -70,23 +80,27 @@ func decideExistingBranch(ctx context.Context, in ownerPolicyInput) ownerDecisio
 	if existing.HasOwner && existing.Owner.HostHash == self.HostHash && existing.Owner.OwnerHash != self.OwnerHash {
 		entry, ok := in.Registry[existing.Owner.OwnerHash]
 		if !ok {
-			// No registry entry for this owner: refuse (fail closed)
+			// No registry entry, so the owner's lock cannot be seen. The owner's
+			// record is then the only evidence, and it is trusted only as far as its
+			// expiry: refuse until the expiry plus the skew margin has passed, and
+			// refuse forever when there is no expiry to wait for.
 			expiry := existing.Owner.Expires
 			if expiry.IsZero() {
-				// Treat zero expiry as not expired (fail closed)
-				expiry = time.Time{}
+				return ownerDecision{
+					Reset: false,
+					Line:  "",
+					Err:   aferrors.Coded(aferrors.AFDB051, "checkout", "another checkout on this machine", "expiry", "unknown"),
+				}
 			}
-			var expiryStr string
-			if !expiry.IsZero() {
-				expiryStr = expiry.Format(time.RFC3339)
-			} else {
-				expiryStr = "unknown"
+			if now.Before(expiry.Add(ownerExpirySkew)) {
+				return ownerDecision{
+					Reset: false,
+					Line:  "",
+					Err:   aferrors.Coded(aferrors.AFDB051, "checkout", "another checkout on this machine", "expiry", expiry.Format(time.RFC3339)),
+				}
 			}
-			return ownerDecision{
-				Reset: false,
-				Line:  "",
-				Err:   aferrors.Coded(aferrors.AFDB051, "checkout", "another checkout on this machine", "expiry", expiryStr),
-			}
+			line := "The database left by an earlier checkout on this machine had passed its expiry, so it was reset."
+			return ownerDecision{Reset: true, Line: line, Err: nil}
 		}
 
 		// Check liveness via lock and/or environment resources
@@ -124,14 +138,15 @@ func decideExistingBranch(ctx context.Context, in ownerPolicyInput) ownerDecisio
 				Err:   aferrors.Coded(aferrors.AFDB051, "checkout", "another machine", "expiry", "unknown"),
 			}
 		}
-		if now.Before(expiry) {
+		// Inside the skew margin the other machine may still be live: refuse.
+		if now.Before(expiry.Add(ownerExpirySkew)) {
 			return ownerDecision{
 				Reset: false,
 				Line:  "",
 				Err:   aferrors.Coded(aferrors.AFDB051, "checkout", "another machine", "expiry", expiry.Format(time.RFC3339)),
 			}
 		}
-		// At or after expiry: reset with message
+		// At or after expiry plus the skew margin: reset with message
 		line := "The database left by another machine had passed its expiry, so it was reset."
 		return ownerDecision{Reset: true, Line: line, Err: nil}
 	}
@@ -155,7 +170,7 @@ func decideExistingBranch(ctx context.Context, in ownerPolicyInput) ownerDecisio
 		}
 		ttlExpiry := in.TTLExpiry(created)
 
-		if now.After(ttlExpiry) {
+		if now.After(ttlExpiry.Add(ownerExpirySkew)) {
 			line := "A leftover database for this environment was found and reset."
 			return ownerDecision{Reset: true, Line: line, Err: nil}
 		}
@@ -376,4 +391,31 @@ func lockBranchDecision(ctx context.Context, registryPath, envID string) (releas
 		return nil, fmt.Errorf("branchowner: lock branch decision: %w", err)
 	}
 	return func() { _ = l.Release() }, nil
+}
+
+// ciIdentity derives the owner and host hashes from the environment of a hosted CI
+// job. A hosted runner is a new machine on every run, so the machine id would make
+// a branch left by a cancelled run look like another machine's, and it would refuse
+// the next run of the same pull request until it expired. The job's own identity
+// survives a rerun: the same repository, ref and workflow own the branch, and a
+// different ref is another host. The hashes carry no repository or ref text.
+// ok is false outside a complete CI environment.
+func ciIdentity(getenv func(string) string) (ownerHash, hostHash string, ok bool) {
+	if getenv("GITHUB_ACTIONS") == "true" && getenv("GITHUB_REPOSITORY") != "" && getenv("GITHUB_REF") != "" {
+		repo, ref, workflow := getenv("GITHUB_REPOSITORY"), getenv("GITHUB_REF"), getenv("GITHUB_WORKFLOW")
+		// The workflow is part of the host as well as the owner: another workflow
+		// on the same ref is another job, so it is judged as another host, which
+		// waits for the owner's expiry, instead of as the same machine, which
+		// would find no registry entry and refuse forever.
+		hostHash = digest12("ci|" + repo + "|" + ref + "|" + workflow)
+		ownerHash = digest12("ci|" + repo + "|" + ref + "|" + workflow)
+		return ownerHash, hostHash, true
+	}
+	if getenv("GITLAB_CI") == "true" && getenv("CI_PROJECT_PATH") != "" && getenv("CI_COMMIT_REF_NAME") != "" {
+		project, ref, job := getenv("CI_PROJECT_PATH"), getenv("CI_COMMIT_REF_NAME"), getenv("CI_JOB_NAME")
+		hostHash = digest12("ci|" + project + "|" + ref + "|" + job)
+		ownerHash = digest12("ci|" + project + "|" + ref + "|" + job)
+		return ownerHash, hostHash, true
+	}
+	return "", "", false
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -1122,4 +1123,205 @@ func TestMachineIDEmptyFileIsAnError(t *testing.T) {
 	id, err := machineID(registryPath)
 	require.Error(t, err)
 	require.Empty(t, id)
+}
+
+// TestOtherMachineIsStillRefusedInsideTheSkewMargin tests that a branch owned by
+// another machine is kept while its expiry is only just past, because the two
+// clocks may disagree by a few minutes.
+func TestOtherMachineIsStillRefusedInsideTheSkewMargin(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now().UTC()
+	expires := now.Add(-5 * time.Minute)
+
+	in := ownerPolicyInput{
+		Existing: provider.ExistingBranch{
+			Branch: provider.Branch{CreatedAt: now.Add(-time.Hour)},
+			Owner: provider.OwnerRecord{
+				OwnerHash: "otherowner", HostHash: "differenthost", Created: now.Add(-time.Hour), Expires: expires,
+			},
+			HasOwner: true,
+		},
+		Self:                    provider.OwnerRecord{OwnerHash: "selfowner", HostHash: "host123", Created: now, Expires: now.Add(time.Hour)},
+		Now:                     now,
+		Registry:                map[string]ownerRegistryEntry{},
+		LockAlive:               func(string) bool { return false },
+		EnvironmentHasResources: func(context.Context) bool { return false },
+		TTLExpiry:               func(created time.Time) time.Time { return created.Add(24 * time.Hour) },
+	}
+
+	dec := decideExistingBranch(ctx, in)
+	require.False(t, dec.Reset)
+	require.Equal(t, aferrors.AFDB051, codeOf(dec.Err))
+	var ae *aferrors.Error
+	require.True(t, errors.As(dec.Err, &ae))
+	require.Contains(t, ae.Message(), expires.Format(time.RFC3339), "the refusal still reports the recorded expiry")
+}
+
+// TestOtherMachineIsResetAfterExpiryPlusSkew tests that the other machine's
+// branch is reset once its expiry plus the skew margin has passed.
+func TestOtherMachineIsResetAfterExpiryPlusSkew(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now().UTC()
+
+	in := ownerPolicyInput{
+		Existing: provider.ExistingBranch{
+			Branch: provider.Branch{CreatedAt: now.Add(-time.Hour)},
+			Owner: provider.OwnerRecord{
+				OwnerHash: "otherowner", HostHash: "differenthost", Created: now.Add(-time.Hour), Expires: now.Add(-ownerExpirySkew - time.Minute),
+			},
+			HasOwner: true,
+		},
+		Self:                    provider.OwnerRecord{OwnerHash: "selfowner", HostHash: "host123", Created: now, Expires: now.Add(time.Hour)},
+		Now:                     now,
+		Registry:                map[string]ownerRegistryEntry{},
+		LockAlive:               func(string) bool { return false },
+		EnvironmentHasResources: func(context.Context) bool { return false },
+		TTLExpiry:               func(created time.Time) time.Time { return created.Add(24 * time.Hour) },
+	}
+
+	dec := decideExistingBranch(ctx, in)
+	require.NoError(t, dec.Err)
+	require.True(t, dec.Reset)
+	require.Contains(t, dec.Line, "passed its expiry")
+}
+
+// TestLegacyBranchInsideTheSkewMarginIsRefused tests that a legacy branch whose
+// TTL has just passed is kept inside the skew margin.
+func TestLegacyBranchInsideTheSkewMarginIsRefused(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now().UTC()
+	created := now.Add(-24*time.Hour - 5*time.Minute)
+
+	in := ownerPolicyInput{
+		Existing: provider.ExistingBranch{
+			Branch:   provider.Branch{CreatedAt: created},
+			HasOwner: false,
+		},
+		Self:                    provider.OwnerRecord{OwnerHash: "selfowner", HostHash: "host123", Created: now, Expires: now.Add(time.Hour)},
+		Now:                     now,
+		Registry:                map[string]ownerRegistryEntry{},
+		LockAlive:               func(string) bool { return false },
+		EnvironmentHasResources: func(context.Context) bool { return false },
+		TTLExpiry:               func(c time.Time) time.Time { return c.Add(24 * time.Hour) },
+	}
+
+	dec := decideExistingBranch(ctx, in)
+	require.False(t, dec.Reset, "a legacy branch 5 minutes past its TTL is inside the skew margin")
+	require.Equal(t, aferrors.AFDB051, codeOf(dec.Err))
+}
+
+// TestCIIdentityReadsGitHubActionsAndGitLab tests the pure CI identity: the same
+// repository, ref and workflow give the same owner and host on any runner, a
+// different ref or workflow gives a different host, and GitLab uses its own
+// variables.
+func TestCIIdentityReadsGitHubActionsAndGitLab(t *testing.T) {
+	gh := func(ref, workflow string) func(string) string {
+		env := map[string]string{"GITHUB_ACTIONS": "true", "GITHUB_REPOSITORY": "acme/app", "GITHUB_REF": ref, "GITHUB_WORKFLOW": workflow}
+		return func(k string) string { return env[k] }
+	}
+	o1, h1, ok := ciIdentity(gh("refs/pull/7/merge", "ci"))
+	require.True(t, ok)
+	o2, h2, ok := ciIdentity(gh("refs/pull/7/merge", "ci"))
+	require.True(t, ok)
+	require.Equal(t, o1, o2, "a rerun of the same workflow on the same ref owns the same branch")
+	require.Equal(t, h1, h2)
+
+	o3, h3, ok := ciIdentity(gh("refs/pull/7/merge", "deploy"))
+	require.True(t, ok)
+	require.NotEqual(t, o1, o3, "another workflow is another owner")
+	require.NotEqual(t, h1, h3, "another workflow on the same ref is another host, so it waits for expiry")
+
+	_, h4, ok := ciIdentity(gh("refs/pull/8/merge", "ci"))
+	require.True(t, ok)
+	require.NotEqual(t, h1, h4, "another ref is another host")
+
+	gl := map[string]string{"GITLAB_CI": "true", "CI_PROJECT_PATH": "acme/app", "CI_COMMIT_REF_NAME": "main", "CI_JOB_NAME": "test"}
+	og, hg, ok := ciIdentity(func(k string) string { return gl[k] })
+	require.True(t, ok)
+	require.Len(t, og, 12)
+	require.Len(t, hg, 12)
+}
+
+// TestCIIdentityNeverContainsTheRepositoryOrRef tests that the CI hashes are
+// twelve hex characters and reveal neither the repository nor the ref.
+func TestCIIdentityNeverContainsTheRepositoryOrRef(t *testing.T) {
+	env := map[string]string{
+		"GITHUB_ACTIONS": "true", "GITHUB_REPOSITORY": "secretorg/secretrepo",
+		"GITHUB_REF": "refs/heads/secret-branch", "GITHUB_WORKFLOW": "secret-workflow",
+	}
+	owner, host, ok := ciIdentity(func(k string) string { return env[k] })
+	require.True(t, ok)
+	hex12 := regexp.MustCompile(`^[0-9a-f]{12}$`)
+	require.True(t, hex12.MatchString(owner), owner)
+	require.True(t, hex12.MatchString(host), host)
+	for _, s := range []string{owner, host} {
+		require.NotContains(t, s, "secretorg")
+		require.NotContains(t, s, "secretrepo")
+		require.NotContains(t, s, "secret-branch")
+	}
+}
+
+// sameHostMissingEntryInput is a branch owned by another checkout on this
+// machine whose owner has no registry entry, so the decision cannot see its lock.
+func sameHostMissingEntryInput(now, expires time.Time) ownerPolicyInput {
+	return ownerPolicyInput{
+		Existing: provider.ExistingBranch{
+			Branch: provider.Branch{
+				EnvID: "test-env", From: "gv_123", ProviderRef: "branch-123", CreatedAt: now.Add(-2 * time.Hour),
+			},
+			Owner: provider.OwnerRecord{
+				OwnerHash: "otherowner", HostHash: "host123", PID: 999, Created: now.Add(-2 * time.Hour), Expires: expires,
+			},
+			HasOwner: true,
+		},
+		Self: provider.OwnerRecord{
+			OwnerHash: "selfowner", HostHash: "host123", PID: 100, Created: now, Expires: now.Add(time.Hour),
+		},
+		Now:                       now,
+		Registry:                  map[string]ownerRegistryEntry{},
+		LockAlive:                 func(string) bool { return false },
+		EnvironmentHasResources:   func(context.Context) bool { return false },
+		JournalHasCommittedBranch: false,
+		TTLExpiry:                 func(created time.Time) time.Time { return created.Add(24 * time.Hour) },
+	}
+}
+
+// TestDecideSameHostMissingRegistryEntryIsRefusedUntilExpiry tests that a
+// missing registry entry on this machine refuses while the owner's expiry is in
+// the future, and also when the expiry is unknown.
+func TestDecideSameHostMissingRegistryEntryIsRefusedUntilExpiry(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)
+
+	inside := sameHostMissingEntryInput(now, now.Add(time.Hour))
+	dec := decideExistingBranch(ctx, inside)
+	require.False(t, dec.Reset)
+	var ae *aferrors.Error
+	require.True(t, errors.As(dec.Err, &ae))
+	require.Equal(t, aferrors.AFDB051, ae.Code())
+
+	unknown := sameHostMissingEntryInput(now, time.Time{})
+	dec = decideExistingBranch(ctx, unknown)
+	require.False(t, dec.Reset, "a zero expiry is never treated as expired")
+	require.Error(t, dec.Err)
+}
+
+// TestDecideSameHostMissingRegistryEntryResetsAfterExpiryPlusSkew tests that once
+// the owner's expiry plus the skew margin has passed, the branch is reset with
+// the same-machine line.
+func TestDecideSameHostMissingRegistryEntryResetsAfterExpiryPlusSkew(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)
+	expires := now.Add(-ownerExpirySkew)
+
+	in := sameHostMissingEntryInput(now, expires)
+	dec := decideExistingBranch(ctx, in)
+	require.NoError(t, dec.Err)
+	require.True(t, dec.Reset)
+	require.Equal(t, "The database left by an earlier checkout on this machine had passed its expiry, so it was reset.", dec.Line)
+
+	just := sameHostMissingEntryInput(now, now.Add(-ownerExpirySkew+time.Second))
+	dec = decideExistingBranch(ctx, just)
+	require.False(t, dec.Reset, "one second short of expiry plus skew is still refused")
+	require.Error(t, dec.Err)
 }

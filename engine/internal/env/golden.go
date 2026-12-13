@@ -1492,7 +1492,7 @@ func (o *Orchestrator) destroyEnvironmentDatabasesWithin(ctx context.Context, s 
 			continue
 		}
 		branch := provider.Branch{EnvID: envID, ProviderRef: res.ID}
-		if destroyErr := o.guardedDestroy(ctx, s, envID, func(c context.Context) error { return s.dbProv.Destroy(c, branch) }); destroyErr != nil {
+		if destroyErr := o.guardedDestroy(ctx, s, envID, branch.ProviderRef, func(c context.Context) error { return s.dbProv.Destroy(c, branch) }); destroyErr != nil {
 			errs = append(errs, fmt.Errorf("af golden gc: removing the database of environment %s: %w", envID, destroyErr))
 			continue
 		}
@@ -1660,7 +1660,7 @@ func (o *Orchestrator) VerifyGolden(ctx context.Context, version string) (verify
 		defer cancel()
 		// Removed whether or not the check passed. A verification branch that
 		// outlives the check is a copy of the data nobody is watching.
-		_ = o.guardedDestroy(c, s, verifyEnv, func(c context.Context) error { return s.dbProv.Destroy(c, branch) })
+		_ = o.guardedDestroy(c, s, verifyEnv, branch.ProviderRef, func(c context.Context) error { return s.dbProv.Destroy(c, branch) })
 	}()
 
 	// The check connects and reads this branch, so its mail provider comes off

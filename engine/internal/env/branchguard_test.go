@@ -3,10 +3,14 @@ package env
 import (
 	"context"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"os/user"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -72,6 +76,24 @@ type ownedDB struct {
 	destroyDelay  time.Duration
 	inDestroy     chan struct{}
 	inDestroyOnce sync.Once
+	// expected records, by environment, the owner hash the caller of the last
+	// Branch expected (provider.ExpectedOwnerFrom), and whether it set one.
+	expected map[string]expectation
+	// renews records every Renew call, by environment, with the owner it was given.
+	renews map[string][]provider.OwnerRecord
+	// renewErr, when set, is returned by Renew.
+	renewErr error
+	// afterExisting, when set, runs inside Existing after the branch has been
+	// read and before the read is returned, with the mutex released. A test
+	// changes the stored branch here, so the caller decides against a value the
+	// provider no longer holds.
+	afterExisting func()
+}
+
+// expectation is the expected owner hash a caller set for one Branch call.
+type expectation struct {
+	hash string
+	ok   bool
 }
 
 // rendezvous holds each caller of ownedDB.Existing until two have arrived, so
@@ -112,6 +134,8 @@ func newOwnedDB(c clock.Clock) *ownedDB {
 		branchCalls:  map[string]int{},
 		lastOwner:    map[string]provider.OwnerRecord{},
 		destroyCalls: map[string]int{},
+		expected:     map[string]expectation{},
+		renews:       map[string][]provider.OwnerRecord{},
 	}
 }
 
@@ -123,9 +147,13 @@ func (d *ownedDB) Existing(_ context.Context, envID string) (provider.ExistingBr
 	d.mu.Lock()
 	ex, ok := d.existing[envID]
 	err := d.existErr
+	hook := d.afterExisting
 	d.mu.Unlock()
 	if err != nil {
 		return provider.ExistingBranch{}, false, err
+	}
+	if hook != nil {
+		hook()
 	}
 	if d.rendezvous != nil {
 		d.rendezvous.arrive()
@@ -135,19 +163,87 @@ func (d *ownedDB) Existing(_ context.Context, envID string) (provider.ExistingBr
 
 // Branch resets the branch: every planted row for it is gone afterwards, and
 // the owner the caller passed in the context is stored on the branch.
+//
+// Like the real provider, it refuses a branch that is already there unless the
+// stored owner is the caller's own or the owner the caller expected (see
+// provider.WithExpectedOwner). A refusal is AF-DB-051, with an empty branch,
+// and changes nothing.
 func (d *ownedDB) Branch(ctx context.Context, version, envID string) (provider.Branch, error) {
 	if d.branchErr != nil {
 		return provider.Branch{}, d.branchErr
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	expected, hasExpected := provider.ExpectedOwnerFrom(ctx)
+	d.expected[envID] = expectation{hash: expected, ok: hasExpected}
+	owner, hasOwner := provider.OwnerFrom(ctx)
+	if stored, found := d.existing[envID]; found {
+		if err := mayTakeOverFake(owner, hasOwner, expected, hasExpected, stored); err != nil {
+			return provider.Branch{}, err
+		}
+	}
 	d.branchCalls[envID]++
 	delete(d.rows, envID)
-	owner, ok := provider.OwnerFrom(ctx)
 	b := provider.Branch{EnvID: envID, From: version, ProviderRef: "branch-" + envID, CreatedAt: d.clk.Now().UTC()}
-	d.existing[envID] = provider.ExistingBranch{Branch: b, Owner: owner, HasOwner: ok}
+	d.existing[envID] = provider.ExistingBranch{Branch: b, Owner: owner, HasOwner: hasOwner}
 	d.lastOwner[envID] = owner
 	return b, nil
+}
+
+// mayTakeOverFake is the provider's rule for resetting a branch it found: the
+// stored owner must be the caller's own, or the owner the caller expected. An
+// unowned branch matches an expectation of "", and no owner in the context
+// matches nothing. The refusal is AF-DB-051, as the provider's is.
+func mayTakeOverFake(owner provider.OwnerRecord, hasOwner bool, expected string, hasExpected bool, stored provider.ExistingBranch) error {
+	storedHash := ""
+	if stored.HasOwner {
+		storedHash = stored.Owner.OwnerHash
+	}
+	if hasOwner && storedHash != "" && storedHash == owner.OwnerHash {
+		return nil
+	}
+	if hasOwner && hasExpected && storedHash == expected {
+		return nil
+	}
+	return aferrors.Coded(aferrors.AFDB051, "checkout", "another checkout", "expiry", "unknown")
+}
+
+// Renew records the call and, like the real provider, refuses when the stored
+// branch belongs to somebody other than the owner given. Otherwise it stores
+// the renewed owner record. Renewing an environment with no branch is a no-op.
+func (d *ownedDB) Renew(_ context.Context, envID string, owner provider.OwnerRecord) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.renews[envID] = append(d.renews[envID], owner)
+	if d.renewErr != nil {
+		return d.renewErr
+	}
+	ex, found := d.existing[envID]
+	if !found {
+		return nil
+	}
+	if !ex.HasOwner || owner.OwnerHash == "" || ex.Owner.OwnerHash != owner.OwnerHash {
+		return aferrors.Coded(aferrors.AFDB051, "checkout", "another checkout", "expiry", "unknown")
+	}
+	ex.Owner = owner
+	d.existing[envID] = ex
+	return nil
+}
+
+// renewed returns every Renew call for an environment, oldest first.
+func (d *ownedDB) renewed(envID string) []provider.OwnerRecord {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return append([]provider.OwnerRecord(nil), d.renews[envID]...)
+}
+
+// expectedOf returns the owner hash the last Branch call for envID expected, and
+// whether that call set an expectation at all.
+func (d *ownedDB) expectedOf(envID string) (string, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	e := d.expected[envID]
+	return e.hash, e.ok
 }
 
 // Destroy removes the branch and its rows, and counts the call.
@@ -609,7 +705,7 @@ func TestUpLegacyBranchWithoutJournalRecordIsRefusedUntilExpiry(t *testing.T) {
 	require.True(t, f.w.db.hasRow(envID))
 	require.Empty(t, f.log.snapshot())
 
-	f.w.clk.Advance(f.o.ttl() + time.Second)
+	f.w.clk.Advance(f.o.ownerTTL() + ownerExpirySkew + time.Second)
 	_, kept, err = f.o.guardedBranch(t.Context(), f.s, "v1", envID, false, hook.run)
 	require.NoError(t, err)
 	require.False(t, kept)
@@ -1266,7 +1362,7 @@ func TestScratchBranchTeardownIsGuardedToo(t *testing.T) {
 	plantLiveOtherCheckout(t, f, scratch)
 	f.w.db.plantRow(scratch, "row")
 
-	err := f.o.guardedDestroy(t.Context(), f.s, scratch, func(c context.Context) error {
+	err := f.o.guardedDestroy(t.Context(), f.s, scratch, "", func(c context.Context) error {
 		return f.w.db.Destroy(c, provider.Branch{EnvID: scratch})
 	})
 	requireRefused(t, err)
@@ -1373,7 +1469,7 @@ func TestATeardownAndATakeoverAreSerialized(t *testing.T) {
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		errA = a.o.guardedDestroy(t.Context(), a.s, envID, func(c context.Context) error {
+		errA = a.o.guardedDestroy(t.Context(), a.s, envID, "", func(c context.Context) error {
 			return w.db.Destroy(c, provider.Branch{EnvID: envID})
 		})
 	}()
@@ -1389,4 +1485,597 @@ func TestATeardownAndATakeoverAreSerialized(t *testing.T) {
 	require.Equal(t, 1, w.db.destroys(envID))
 	require.Equal(t, ownerB, w.db.stored(envID).Owner.OwnerHash,
 		"B must wait for A's destroy, then create its own branch; the destroy must not delete B's branch")
+}
+
+// withCIEnv gives a checkout's orchestrator the environment of a hosted CI job.
+func withCIEnv(f *guardFixture, env map[string]string) {
+	f.o.opts.Getenv = func(k string) string { return env[k] }
+}
+
+// ghEnv is the environment of a GitHub Actions job in acme/app.
+func ghEnv(ref, workflow string) map[string]string {
+	return map[string]string{
+		"GITHUB_ACTIONS": "true", "GITHUB_REPOSITORY": "acme/app", "GITHUB_REF": ref, "GITHUB_WORKFLOW": workflow,
+	}
+}
+
+// unusableConfigDir points the per user config directory at a regular file, so
+// the owner registry and the machine id cannot be created under it.
+func unusableConfigDir(t *testing.T) {
+	t.Helper()
+	blocked := filepath.Join(t.TempDir(), "not-a-directory")
+	require.NoError(t, os.WriteFile(blocked, []byte("x"), 0o600))
+	t.Setenv("HOME", blocked)
+	t.Setenv("XDG_CONFIG_HOME", blocked)
+	t.Setenv("APPDATA", blocked)
+}
+
+// countRegistryNotes counts the progress lines that say the registry is unavailable.
+func countRegistryNotes(lines []string) int {
+	n := 0
+	for _, l := range lines {
+		if strings.HasPrefix(l, "The owner registry is not available here") {
+			n++
+		}
+	}
+	return n
+}
+
+// TestIdentityStampsAnExpiryEvenWithoutARuntimeBlock tests that a manifest with
+// no runtime block still stamps an expiry on this checkout's owner record, so a
+// foreign host can eventually reset the branch.
+func TestIdentityStampsAnExpiryEvenWithoutARuntimeBlock(t *testing.T) {
+	isolateGuardRegistry(t)
+	f := newGuardFixture(t, newGuardWorld(t), t.TempDir())
+	f.o.opts.Manifest.Runtime = nil
+
+	self, _, _, _, now, err := f.o.branchIdentity()
+	require.NoError(t, err)
+	require.False(t, self.Expires.IsZero(), "a zero expiry makes a foreign host refuse forever")
+	require.Equal(t, now.Add(defaultOwnerTTL), self.Expires)
+}
+
+// TestLegacyBranchIsNotResetEarlyWhenTheManifestHasNoTTL tests that a young legacy
+// branch is refused when the manifest has no TTL, instead of counting as expired.
+func TestLegacyBranchIsNotResetEarlyWhenTheManifestHasNoTTL(t *testing.T) {
+	isolateGuardRegistry(t)
+	f := newGuardFixture(t, newGuardWorld(t), t.TempDir())
+	f.o.opts.Manifest.Runtime = nil
+	envID := f.o.envID
+	// Created a minute ago: young, so it must not count as past a zero TTL.
+	created := f.w.clk.Now().Add(-time.Minute)
+	f.w.db.plant(envID, provider.ExistingBranch{
+		Branch: provider.Branch{EnvID: envID, From: "v1", ProviderRef: "branch-" + envID, CreatedAt: created},
+	})
+	f.w.db.plantRow(envID, "row")
+	var hook guardHook
+
+	_, kept, err := f.o.guardedBranch(t.Context(), f.s, "v1", envID, false, hook.run)
+	requireRefused(t, err)
+	require.False(t, kept)
+	require.Equal(t, 0, hook.calls)
+	require.Equal(t, 0, f.w.db.calls(envID))
+	require.True(t, f.w.db.hasRow(envID))
+
+	f.w.clk.Advance(defaultOwnerTTL + ownerExpirySkew + time.Second)
+	_, _, err = f.o.guardedBranch(t.Context(), f.s, "v1", envID, false, hook.run)
+	require.NoError(t, err)
+	require.Equal(t, 1, hook.calls)
+	require.False(t, f.w.db.hasRow(envID))
+}
+
+// TestCIRerunOfTheSameRefAfterACancelledRunIsResetAtOnce tests that a rerun of the
+// same workflow on the same ref, on a new runner with a new HOME and a new
+// checkout, takes over the branch a cancelled run left behind.
+func TestCIRerunOfTheSameRefAfterACancelledRunIsResetAtOnce(t *testing.T) {
+	w := newGuardWorld(t)
+	isolateGuardRegistry(t)
+	a := newGuardFixture(t, w, t.TempDir())
+	withCIEnv(a, ghEnv("refs/pull/7/merge", "ci"))
+	a.create(t)
+	envID := a.o.envID
+	w.db.plantRow(envID, "row")
+
+	isolateGuardRegistry(t)
+	b := newGuardFixture(t, w, t.TempDir())
+	withCIEnv(b, ghEnv("refs/pull/7/merge", "ci"))
+	require.Equal(t, envID, b.o.envID)
+
+	var hook guardHook
+	_, kept, err := b.o.guardedBranch(t.Context(), b.s, "v1", envID, false, hook.run)
+	require.NoError(t, err)
+	require.False(t, kept)
+	require.Equal(t, 1, hook.calls)
+	require.False(t, w.db.hasRow(envID))
+	require.Equal(t, []string{guardLeftoverLine}, b.log.snapshot())
+}
+
+// TestCIRunOfADifferentRefIsRefusedWhileTheOwnerIsLive tests that another ref
+// of the same repository is another host: refused until the owner's expiry plus
+// the skew margin, then reset.
+func TestCIRunOfADifferentRefIsRefusedWhileTheOwnerIsLive(t *testing.T) {
+	w := newGuardWorld(t)
+	isolateGuardRegistry(t)
+	a := newGuardFixture(t, w, t.TempDir())
+	withCIEnv(a, ghEnv("refs/heads/main", "ci"))
+	a.create(t)
+	envID := a.o.envID
+	w.db.plantRow(envID, "row")
+
+	isolateGuardRegistry(t)
+	b := newGuardFixture(t, w, t.TempDir())
+	withCIEnv(b, ghEnv("refs/pull/7/merge", "ci"))
+	var hook guardHook
+
+	_, _, err := b.o.guardedBranch(t.Context(), b.s, "v1", envID, false, hook.run)
+	requireRefused(t, err)
+	require.Equal(t, 0, hook.calls)
+	require.True(t, w.db.hasRow(envID))
+
+	w.clk.Advance(a.o.ownerTTL() + ownerExpirySkew - time.Minute)
+	_, _, err = b.o.guardedBranch(t.Context(), b.s, "v1", envID, false, hook.run)
+	requireRefused(t, err)
+	require.Equal(t, 0, hook.calls)
+
+	w.clk.Advance(2 * time.Minute)
+	_, _, err = b.o.guardedBranch(t.Context(), b.s, "v1", envID, false, hook.run)
+	require.NoError(t, err)
+	require.Equal(t, 1, hook.calls)
+	require.False(t, w.db.hasRow(envID))
+	require.Equal(t, []string{guardAnotherLine}, b.log.snapshot())
+}
+
+// TestCIRunOfADifferentRepositoryIsRefused tests that a job in another repository
+// never takes over a branch while its owner is live.
+func TestCIRunOfADifferentRepositoryIsRefused(t *testing.T) {
+	w := newGuardWorld(t)
+	isolateGuardRegistry(t)
+	a := newGuardFixture(t, w, t.TempDir())
+	withCIEnv(a, ghEnv("refs/heads/main", "ci"))
+	a.create(t)
+	envID := a.o.envID
+	w.db.plantRow(envID, "row")
+
+	isolateGuardRegistry(t)
+	b := newGuardFixture(t, w, t.TempDir())
+	other := ghEnv("refs/heads/main", "ci")
+	other["GITHUB_REPOSITORY"] = "acme/other"
+	withCIEnv(b, other)
+	var hook guardHook
+
+	_, _, err := b.o.guardedBranch(t.Context(), b.s, "v1", envID, false, hook.run)
+	requireRefused(t, err)
+	require.Equal(t, 0, hook.calls)
+	require.True(t, w.db.hasRow(envID))
+}
+
+// TestCIIdentityIgnoresAnIncompleteEnvironment tests that a CI variable set with
+// no ref falls back to this machine's identity.
+func TestCIIdentityIgnoresAnIncompleteEnvironment(t *testing.T) {
+	isolateGuardRegistry(t)
+	f := newGuardFixture(t, newGuardWorld(t), t.TempDir())
+	withCIEnv(f, map[string]string{"GITHUB_ACTIONS": "true", "GITHUB_REPOSITORY": "acme/app"})
+
+	_, _, ok := ciIdentity(f.o.getenv)
+	require.False(t, ok)
+	self, _, _, _, _, err := f.o.branchIdentity()
+	require.NoError(t, err)
+	ownerWant, hostWant := guardIdentity(t, f.root)
+	require.Equal(t, ownerWant, self.OwnerHash)
+	require.Equal(t, hostWant, self.HostHash)
+}
+
+// TestUpWorksWithoutAUsableConfigDirectory tests that create and reset still work
+// when the owner registry cannot be created, each printing the note once.
+func TestUpWorksWithoutAUsableConfigDirectory(t *testing.T) {
+	unusableConfigDir(t)
+	f := newGuardFixture(t, newGuardWorld(t), t.TempDir())
+	envID := f.o.envID
+	f.create(t)
+	require.Equal(t, 1, countRegistryNotes(f.log.snapshot()))
+
+	host, err := os.Hostname()
+	require.NoError(t, err)
+	require.Equal(t, ownerHashFor(absOf(t, f.root), "nohome|"+host), f.w.db.stored(envID).Owner.OwnerHash)
+
+	f.w.db.plantRow(envID, "row")
+	var hook guardHook
+	_, kept, err := f.o.guardedBranch(t.Context(), f.s, "v1", envID, false, hook.run)
+	require.NoError(t, err)
+	require.False(t, kept)
+	require.Equal(t, 1, hook.calls)
+	require.False(t, f.w.db.hasRow(envID))
+	require.Equal(t, 2, countRegistryNotes(f.log.snapshot()), "each operation prints the note once")
+	require.Equal(t, guardLeftoverLine, f.log.snapshot()[len(f.log.snapshot())-1])
+}
+
+// TestDownOfOwnBranchWorksWithoutAUsableConfigDirectory tests that a checkout can
+// tear down the branch it created when the owner registry is unavailable.
+func TestDownOfOwnBranchWorksWithoutAUsableConfigDirectory(t *testing.T) {
+	unusableConfigDir(t)
+	f := newGuardFixture(t, newGuardWorld(t), t.TempDir())
+	envID := f.o.envID
+	f.create(t)
+
+	destroyed := 0
+	err := f.o.guardedDestroy(t.Context(), f.s, envID, "", func(context.Context) error {
+		destroyed++
+		return nil
+	})
+	require.NoError(t, err)
+	require.Equal(t, 1, destroyed)
+	require.Equal(t, 2, countRegistryNotes(f.log.snapshot()), "each operation prints the note once")
+}
+
+// TestOtherCheckoutIsStillRefusedWithoutAUsableConfigDirectory tests that another
+// checkout on this machine, which has no registry entry the policy can read, is
+// refused even though the registry is unavailable.
+func TestOtherCheckoutIsStillRefusedWithoutAUsableConfigDirectory(t *testing.T) {
+	unusableConfigDir(t)
+	f := newGuardFixture(t, newGuardWorld(t), t.TempDir())
+	envID := f.o.envID
+	host, err := os.Hostname()
+	require.NoError(t, err)
+	now := f.w.clk.Now()
+	f.w.db.plant(envID, otherCheckoutBranch(envID, "otherowner01", hostHashFor("nohome|"+host), now, now.Add(time.Hour)))
+	f.w.db.plantRow(envID, "row")
+	var hook guardHook
+
+	_, kept, err := f.o.guardedBranch(t.Context(), f.s, "v1", envID, false, hook.run)
+	requireRefused(t, err)
+	require.False(t, kept)
+	require.Equal(t, 0, hook.calls)
+	require.Equal(t, 0, f.w.db.calls(envID))
+	require.True(t, f.w.db.hasRow(envID))
+}
+
+// The provider refuses a branch it finds unless the stored owner is the caller's
+// own or the one the caller decided against.
+
+// TestTakeoverCarriesTheOwnerItWasDecidedAgainst tests that a reset of a found
+// branch passes the owner that the decision looked at: "" for an unowned legacy
+// branch, and the other checkout's hash when that checkout is gone.
+func TestTakeoverCarriesTheOwnerItWasDecidedAgainst(t *testing.T) {
+	t.Run("legacy branch expects the unowned owner", func(t *testing.T) {
+		isolateGuardRegistry(t)
+		f := newGuardFixture(t, newGuardWorld(t), t.TempDir())
+		envID := f.o.envID
+		self, _ := guardIdentity(t, f.root)
+		f.w.db.plant(envID, provider.ExistingBranch{
+			Branch: provider.Branch{EnvID: envID, From: "v1", ProviderRef: "branch-" + envID, CreatedAt: f.w.clk.Now()},
+		})
+		f.w.db.plantRow(envID, "row")
+		rec, err := f.s.journal.Intent(t.Context(), envID, f.s.dbProv.Name(), journal.KindDatabaseBranch, envID, nil)
+		require.NoError(t, err)
+		require.NoError(t, f.s.journal.Commit(t.Context(), rec.ID, "branch-"+envID))
+
+		_, _, err = f.o.guardedBranch(t.Context(), f.s, "v1", envID, false, nil)
+		require.NoError(t, err)
+		expected, ok := f.w.db.expectedOf(envID)
+		require.True(t, ok, "a reset of a found branch must carry the expectation")
+		require.Equal(t, "", expected)
+		require.Equal(t, self, f.w.db.stored(envID).Owner.OwnerHash)
+	})
+
+	t.Run("other checkout gone expects that checkout's hash", func(t *testing.T) {
+		isolateGuardRegistry(t)
+		f := newGuardFixture(t, newGuardWorld(t), t.TempDir())
+		envID := f.o.envID
+		self, _ := guardIdentity(t, f.root)
+		otherRoot := absOf(t, t.TempDir())
+		_, hostHash := guardIdentity(t, f.root)
+		registerCheckout(t, otherRoot, "otherowner01", envID)
+		now := f.w.clk.Now()
+		f.w.db.plant(envID, otherCheckoutBranch(envID, "otherowner01", hostHash, now, now.Add(time.Hour)))
+		f.w.db.plantRow(envID, "row")
+
+		_, _, err := f.o.guardedBranch(t.Context(), f.s, "v1", envID, false, nil)
+		require.NoError(t, err)
+		expected, ok := f.w.db.expectedOf(envID)
+		require.True(t, ok)
+		require.Equal(t, "otherowner01", expected)
+		require.Equal(t, self, f.w.db.stored(envID).Owner.OwnerHash)
+	})
+}
+
+// TestAFoundBranchThatChangedOwnerAfterTheDecisionIsRefusedByTheProvider tests
+// that a branch whose owner changes between the read and the reset is refused
+// by the provider, which leaves the branch and its rows as they were.
+func TestAFoundBranchThatChangedOwnerAfterTheDecisionIsRefusedByTheProvider(t *testing.T) {
+	isolateGuardRegistry(t)
+	f := newGuardFixture(t, newGuardWorld(t), t.TempDir())
+	envID := f.o.envID
+	otherRoot := absOf(t, t.TempDir())
+	_, hostHash := guardIdentity(t, f.root)
+	registerCheckout(t, otherRoot, "otherowner01", envID)
+	now := f.w.clk.Now()
+	f.w.db.plant(envID, otherCheckoutBranch(envID, "otherowner01", hostHash, now, now.Add(time.Hour)))
+	f.w.db.plantRow(envID, "row")
+
+	// The decision reads "otherowner01", which is gone, so it resets. Between
+	// the read and the reset, a third checkout takes the branch.
+	f.w.db.afterExisting = func() {
+		f.w.db.mu.Lock()
+		defer f.w.db.mu.Unlock()
+		ex := f.w.db.existing[envID]
+		ex.Owner.OwnerHash = "thirdowner01"
+		f.w.db.existing[envID] = ex
+	}
+	var hook guardHook
+
+	b, kept, err := f.o.guardedBranch(t.Context(), f.s, "v1", envID, false, hook.run)
+	requireRefused(t, err)
+	require.False(t, kept)
+	require.Empty(t, b.ProviderRef, "a refused reset returns no branch")
+	require.Equal(t, 0, f.w.db.calls(envID), "a refused reset changes nothing")
+	require.True(t, f.w.db.hasRow(envID))
+	require.Equal(t, "thirdowner01", f.w.db.stored(envID).Owner.OwnerHash)
+}
+
+// The owner record is refreshed on every keep and every extension, so the
+// lease the checkout holds keeps another machine from resetting its branch.
+
+// TestKeepRefreshesTheOwnerExpiry tests that keeping an up environment's
+// database renews its owner record to now plus the owner TTL, once.
+func TestKeepRefreshesTheOwnerExpiry(t *testing.T) {
+	isolateGuardRegistry(t)
+	f := newGuardFixture(t, newGuardWorld(t), t.TempDir())
+	envID := f.o.envID
+	f.create(t)
+	f.markUp(t)
+	f.w.clk.Advance(time.Minute)
+
+	_, kept, err := f.o.guardedBranch(t.Context(), f.s, "v1", envID, true, nil)
+	require.NoError(t, err)
+	require.True(t, kept)
+
+	renews := f.w.db.renewed(envID)
+	require.Len(t, renews, 1)
+	self, _ := guardIdentity(t, f.root)
+	require.Equal(t, self, renews[0].OwnerHash)
+	require.True(t, renews[0].Expires.Equal(f.w.clk.Now().UTC().Add(f.o.ownerTTL())),
+		"the renewed expiry is the fixture clock plus the owner TTL, got %s", renews[0].Expires)
+}
+
+// TestExtendRefreshesTheOwnerExpiry tests renewOwner with the lease expiry that
+// Extend returns, and that Extend calls renewOwner for its own environment.
+// Extend itself opens the real provider, so the fake cannot stand in for it
+// there: the wiring is checked from the source, and the renewal is run directly.
+func TestExtendRefreshesTheOwnerExpiry(t *testing.T) {
+	isolateGuardRegistry(t)
+	f := newGuardFixture(t, newGuardWorld(t), t.TempDir())
+	envID := f.o.envID
+	f.create(t)
+
+	leaseExpiry := f.w.clk.Now().UTC().Add(3 * time.Hour)
+	f.o.renewOwner(t.Context(), f.s, envID, leaseExpiry)
+	renews := f.w.db.renewed(envID)
+	require.Len(t, renews, 1)
+	require.True(t, renews[0].Expires.Equal(leaseExpiry))
+
+	fset, files := parsePackage(t)
+	_, extendCallsRenew := funcsCalling(fset, files, "renewOwner", "")["Extend"]
+	require.True(t, extendCallsRenew, "Extend must refresh the owner record after it extends the lease")
+}
+
+// TestRenewFailureIsNotFatal tests that a failed owner refresh is reported and
+// the keep still succeeds.
+func TestRenewFailureIsNotFatal(t *testing.T) {
+	isolateGuardRegistry(t)
+	f := newGuardFixture(t, newGuardWorld(t), t.TempDir())
+	envID := f.o.envID
+	f.create(t)
+	f.markUp(t)
+	f.w.db.renewErr = fmt.Errorf("provider unreachable")
+
+	_, kept, err := f.o.guardedBranch(t.Context(), f.s, "v1", envID, true, nil)
+	require.NoError(t, err)
+	require.True(t, kept)
+	require.Len(t, f.w.db.renewed(envID), 1)
+	found := false
+	for _, l := range f.log.snapshot() {
+		if strings.HasPrefix(l, "Could not refresh the database owner record: ") {
+			found = true
+		}
+	}
+	require.True(t, found, "the failed refresh must be reported, got %v", f.log.snapshot())
+}
+
+// Destroy names the branch it would delete. A recorded reference that is not the
+// branch now named for the environment is refused before the owner comparison.
+
+// TestDestroyRefusesWhenTheRecordedReferenceIsNotTheNamedBranch tests that a
+// destroy whose recorded reference differs from the branch now there deletes
+// nothing, and the message names both references.
+func TestDestroyRefusesWhenTheRecordedReferenceIsNotTheNamedBranch(t *testing.T) {
+	isolateGuardRegistry(t)
+	f := newGuardFixture(t, newGuardWorld(t), t.TempDir())
+	envID := f.o.envID
+	f.create(t)
+	f.w.db.plantRow(envID, "row")
+	var destroyed bool
+	destroy := func(c context.Context) error {
+		destroyed = true
+		return f.w.db.Destroy(c, provider.Branch{EnvID: envID, ProviderRef: "journal-ref"})
+	}
+
+	err := f.o.guardedDestroy(t.Context(), f.s, envID, "journal-ref", destroy)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "journal-ref")
+	require.Contains(t, err.Error(), "branch-"+envID)
+	require.False(t, destroyed)
+	require.Equal(t, 0, f.w.db.destroys(envID))
+	require.True(t, f.w.db.hasRow(envID))
+}
+
+// TestDestroyWithTheSameReferenceProceeds tests that a destroy whose recorded
+// reference is the branch now there goes ahead.
+func TestDestroyWithTheSameReferenceProceeds(t *testing.T) {
+	isolateGuardRegistry(t)
+	f := newGuardFixture(t, newGuardWorld(t), t.TempDir())
+	envID := f.o.envID
+	f.create(t)
+	f.w.db.plantRow(envID, "row")
+
+	err := f.o.guardedDestroy(t.Context(), f.s, envID, "branch-"+envID, func(c context.Context) error {
+		return f.w.db.Destroy(c, provider.Branch{EnvID: envID})
+	})
+	require.NoError(t, err)
+	require.Equal(t, 1, f.w.db.destroys(envID))
+	require.False(t, f.w.db.hasRow(envID))
+}
+
+// TestDestroyWithAnEmptyReferenceIsDecidedByOwnerOnly tests that with no
+// recorded reference the owner decides: this checkout's own branch goes, and
+// another live checkout's branch is refused.
+func TestDestroyWithAnEmptyReferenceIsDecidedByOwnerOnly(t *testing.T) {
+	t.Run("own branch proceeds", func(t *testing.T) {
+		isolateGuardRegistry(t)
+		f := newGuardFixture(t, newGuardWorld(t), t.TempDir())
+		envID := f.o.envID
+		f.create(t)
+
+		err := f.o.guardedDestroy(t.Context(), f.s, envID, "", func(c context.Context) error {
+			return f.w.db.Destroy(c, provider.Branch{EnvID: envID})
+		})
+		require.NoError(t, err)
+		require.Equal(t, 1, f.w.db.destroys(envID))
+	})
+
+	t.Run("another live checkout is refused", func(t *testing.T) {
+		isolateGuardRegistry(t)
+		f := newGuardFixture(t, newGuardWorld(t), t.TempDir())
+		envID := f.o.envID
+		now := f.w.clk.Now()
+		f.w.db.plant(envID, otherCheckoutBranch(envID, "remoteowner01", "remotehost01", now, now.Add(time.Hour)))
+
+		err := f.o.guardedDestroy(t.Context(), f.s, envID, "", func(c context.Context) error {
+			return f.w.db.Destroy(c, provider.Branch{EnvID: envID})
+		})
+		requireRefused(t, err)
+		require.Equal(t, 0, f.w.db.destroys(envID))
+	})
+}
+
+// The wiring guard: every database destroy must be inside a guardedDestroy closure.
+
+// guardedDestroyClosures returns the source ranges of the function literals
+// that are passed as an argument to guardedDestroy.
+func guardedDestroyClosures(files []*ast.File) [][2]token.Pos {
+	var out [][2]token.Pos
+	for _, f := range files {
+		ast.Inspect(f, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok || exprName(call.Fun) != "guardedDestroy" {
+				return true
+			}
+			for _, arg := range call.Args {
+				if lit, ok := arg.(*ast.FuncLit); ok {
+					out = append(out, [2]token.Pos{lit.Pos(), lit.End()})
+				}
+			}
+			return true
+		})
+	}
+	return out
+}
+
+// unguardedDestroys returns the positions of every dbProv.Destroy call in files
+// that is not lexically inside a closure passed to guardedDestroy.
+func unguardedDestroys(fset *token.FileSet, files []*ast.File) []string {
+	closures := guardedDestroyClosures(files)
+	var out []string
+	for _, f := range files {
+		ast.Inspect(f, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok || sel.Sel.Name != "Destroy" || exprName(sel.X) != "dbProv" {
+				return true
+			}
+			for _, c := range closures {
+				if call.Pos() >= c[0] && call.End() <= c[1] {
+					return true
+				}
+			}
+			out = append(out, fset.Position(call.Pos()).String())
+			return true
+		})
+	}
+	return out
+}
+
+// TestEveryDatabaseDestroyIsInsideGuardedDestroy tests that the package's own
+// source has no dbProv.Destroy call outside the owner guard, and that the check
+// sees real destroys, so it is not passing on nothing.
+func TestEveryDatabaseDestroyIsInsideGuardedDestroy(t *testing.T) {
+	fset, files := parsePackage(t)
+	require.NotEmpty(t, callsByFunc(files, "Destroy", "dbProv"), "the check must see the real destroys")
+	require.Empty(t, unguardedDestroys(fset, files), "every database destroy goes through guardedDestroy")
+}
+
+// TestTheDestroyGuardTestCatchesAnUnguardedCall tests that the matcher reports
+// an unguarded destroy in a snippet, and passes a guarded one.
+func TestTheDestroyGuardTestCatchesAnUnguardedCall(t *testing.T) {
+	parse := func(src string) (*token.FileSet, []*ast.File) {
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, "snippet.go", src, 0)
+		require.NoError(t, err)
+		return fset, []*ast.File{f}
+	}
+
+	fset, files := parse(`package env
+
+func unguarded(ctx context.Context, s *session, b provider.Branch) error {
+	return s.dbProv.Destroy(ctx, b)
+}
+`)
+	require.Len(t, unguardedDestroys(fset, files), 1, "an unguarded destroy must be reported")
+
+	fset, files = parse(`package env
+
+func guarded(ctx context.Context, o *Orchestrator, s *session, b provider.Branch) error {
+	return o.guardedDestroy(ctx, s, "env", "ref", func(c context.Context) error {
+		return s.dbProv.Destroy(c, b)
+	})
+}
+`)
+	require.Empty(t, unguardedDestroys(fset, files), "a destroy inside guardedDestroy is not reported")
+}
+
+// TestCIRunOfADifferentWorkflowOnTheSameRefIsRefusedUntilExpiry tests that a
+// different workflow on the same ref is another host, not the same job: refused
+// while the owner is live, reset once its expiry plus the skew has passed.
+func TestCIRunOfADifferentWorkflowOnTheSameRefIsRefusedUntilExpiry(t *testing.T) {
+	w := newGuardWorld(t)
+	isolateGuardRegistry(t)
+	a := newGuardFixture(t, w, t.TempDir())
+	withCIEnv(a, ghEnv("refs/heads/main", "ci"))
+	a.create(t)
+	envID := a.o.envID
+	w.db.plantRow(envID, "row")
+
+	isolateGuardRegistry(t)
+	b := newGuardFixture(t, w, t.TempDir())
+	withCIEnv(b, ghEnv("refs/heads/main", "release"))
+	var hook guardHook
+
+	_, _, err := b.o.guardedBranch(t.Context(), b.s, "v1", envID, false, hook.run)
+	requireRefused(t, err)
+	require.Equal(t, 0, hook.calls)
+	require.True(t, w.db.hasRow(envID))
+
+	w.clk.Advance(a.o.ownerTTL() + ownerExpirySkew - time.Minute)
+	_, _, err = b.o.guardedBranch(t.Context(), b.s, "v1", envID, false, hook.run)
+	requireRefused(t, err)
+	require.Equal(t, 0, hook.calls)
+
+	w.clk.Advance(2 * time.Minute)
+	_, _, err = b.o.guardedBranch(t.Context(), b.s, "v1", envID, false, hook.run)
+	require.NoError(t, err)
+	require.Equal(t, 1, hook.calls)
+	require.False(t, w.db.hasRow(envID))
+	require.Equal(t, []string{guardAnotherLine}, b.log.snapshot())
 }

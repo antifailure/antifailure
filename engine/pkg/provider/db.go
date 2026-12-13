@@ -409,3 +409,32 @@ type BranchInspector interface {
 	// owner was present. It returns (zero, false, nil) when no branch exists.
 	Existing(ctx context.Context, envID string) (ExistingBranch, bool, error)
 }
+
+// expectedOwnerKey is the unexported context key for the expected owner hash.
+type expectedOwnerKey struct{}
+
+// WithExpectedOwner returns a new context recording the owner hash the caller
+// decided against. The caller has looked at a branch and seen that it belonged
+// to ownerHash; a provider may reset that branch for the caller only while it
+// still belongs to ownerHash. An empty ownerHash means the caller decided
+// against an unowned legacy branch, and only an unowned branch matches it.
+func WithExpectedOwner(ctx context.Context, ownerHash string) context.Context {
+	return context.WithValue(ctx, expectedOwnerKey{}, ownerHash)
+}
+
+// ExpectedOwnerFrom retrieves the expected owner hash from ctx. The boolean
+// reports whether an expectation was recorded at all, which is different from
+// whether it is empty.
+func ExpectedOwnerFrom(ctx context.Context) (string, bool) {
+	h, ok := ctx.Value(expectedOwnerKey{}).(string)
+	return h, ok
+}
+
+// OwnerRenewer is optionally implemented by a database provider whose branches
+// carry an owner lease. Renew refreshes the expiry the owner recorded on its
+// branch. It refuses when the branch is owned by somebody else, and it changes
+// nothing else about the branch. Renewing an environment with no branch is a
+// no-op.
+type OwnerRenewer interface {
+	Renew(ctx context.Context, envID string, owner OwnerRecord) error
+}
