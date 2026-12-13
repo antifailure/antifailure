@@ -151,6 +151,34 @@ func TestABranchInterruptedPartWayThroughIsEitherGoneOrInTheInventory(t *testing
 	defer cancel()
 
 	const envID = "chaosinterrupted01"
+
+	// Diagnostics only: these log and report, and change no assertion.
+	var started time.Time
+	var branchErrNil bool
+	// Registered before the Destroy cleanup below. Cleanups run last in first
+	// out, so this one runs after that Destroy has already happened and watches
+	// for a container that only appears once the test has torn down.
+	t.Cleanup(func() {
+		if branchErrNil || started.IsZero() {
+			return
+		}
+		deadline := time.Now().Add(10 * time.Second)
+		for time.Now().Before(deadline) {
+			inv, err := p.Inventory(context.Background())
+			if err == nil {
+				for _, r := range inv {
+					if r.ID == envID || strings.Contains(r.ID, envID) {
+						t.Logf("the container %s appeared %s after Branch was interrupted, after the test's own Destroy had already run",
+							envID, time.Since(started).Round(time.Millisecond))
+						t.Errorf("a container named for %s appeared after the interrupted branch had been destroyed: it is a leak", envID)
+						_ = p.Destroy(context.Background(), provider.Branch{EnvID: envID})
+						return
+					}
+				}
+			}
+			time.Sleep(250 * time.Millisecond)
+		}
+	})
 	// The cleanup ASSERTS rather than discards, and that is the whole of this
 	// change. It does not fix a leak and must not be read as having fixed one.
 	//
@@ -206,7 +234,10 @@ func TestABranchInterruptedPartWayThroughIsEitherGoneOrInTheInventory(t *testing
 	interrupted, stop := context.WithTimeout(ctx, 1500*time.Millisecond)
 	defer stop()
 
+	started = time.Now()
 	branch, branchErr := p.Branch(interrupted, gv.ID, envID)
+	t.Logf("Branch returned after %s with error: %v", time.Since(started).Round(time.Millisecond), branchErr)
+	branchErrNil = branchErr == nil
 
 	inventory, invErr := p.Inventory(ctx)
 	// Two different failures wear the same error here and want opposite
