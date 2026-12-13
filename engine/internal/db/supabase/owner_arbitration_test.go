@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"sync"
 	"testing"
 	"time"
 
@@ -252,4 +253,86 @@ func TestRenewFailsClosedWhenThePatchFails(t *testing.T) {
 
 	require.Error(t, err, "a renewal that cannot be recorded must be reported")
 	r.requireOwner(t, ownerA, first.ProviderRef)
+}
+
+// TestRenewNeverShortensTheExpiry verifies that a renewal carrying an earlier
+// expiry than the one already recorded keeps the later one.
+func TestRenewNeverShortensTheExpiry(t *testing.T) {
+	r := newTakeoverRig(t)
+	ctx := context.Background()
+	ownerA := takeoverOwner("owner-a")
+	ownerA.Expires = ownerA.Created.Add(168 * time.Hour)
+
+	first, err := r.p.Branch(provider.WithOwner(ctx, ownerA), takeoverVersion, r.env)
+	require.NoError(t, err)
+
+	shorter := ownerA
+	shorter.Expires = ownerA.Created.Add(24 * time.Hour)
+	require.NoError(t, r.p.Renew(ctx, r.env, shorter))
+
+	r.requireOwner(t, ownerA, first.ProviderRef)
+}
+
+// TestRenewExtendsAShorterExpiry verifies that a renewal carrying a later
+// expiry than the one recorded moves the expiry forward.
+func TestRenewExtendsAShorterExpiry(t *testing.T) {
+	r := newTakeoverRig(t)
+	ctx := context.Background()
+	ownerA := takeoverOwner("owner-a")
+	ownerA.Expires = ownerA.Created.Add(time.Hour)
+
+	first, err := r.p.Branch(provider.WithOwner(ctx, ownerA), takeoverVersion, r.env)
+	require.NoError(t, err)
+
+	longer := ownerA
+	longer.Expires = ownerA.Created.Add(24 * time.Hour)
+	require.NoError(t, r.p.Renew(ctx, r.env, longer))
+
+	r.requireOwner(t, longer, first.ProviderRef)
+}
+
+// TestTakeoverThatLostThePatchRaceDoesNotFill simulates two machines taking the
+// same found branch. Machine B's PATCH lands, then machine C's later PATCH
+// overwrites the annotation before B reads it back. B must refuse without
+// resetting or filling anything, and the branch must keep its old data.
+func TestTakeoverThatLostThePatchRaceDoesNotFill(t *testing.T) {
+	r := newTakeoverRig(t)
+	ctx := context.Background()
+	ownerA, ownerB, ownerC := takeoverOwner("owner-a"), takeoverOwner("owner-b"), takeoverOwner("owner-c")
+
+	first, err := r.p.Branch(provider.WithOwner(ctx, ownerA), takeoverVersion, r.env)
+	require.NoError(t, err)
+	r.plantMarker(t)
+
+	var once sync.Once
+	r.api.SetOnPatchGitBranch(func(id string) {
+		once.Do(func() { r.api.SetGitBranch(id, annotationOf(ownerC)) })
+	})
+	defer r.api.SetOnPatchGitBranch(nil)
+
+	takeover := provider.WithExpectedOwner(provider.WithOwner(ctx, ownerB), ownerA.OwnerHash)
+	b, err := r.p.Branch(takeover, takeoverNewGold, r.env)
+	requireTakeoverRefused(t, b, err)
+	require.Equal(t, 1, r.markerCount(t), "the branch was not reset, so its data survives")
+	r.requireOwner(t, ownerC, first.ProviderRef)
+}
+
+// TestTakeoverThatWonTheRaceFills is the control for the test above: with no
+// later write, the takeover records its owner, re-reads it, and fills.
+func TestTakeoverThatWonTheRaceFills(t *testing.T) {
+	r := newTakeoverRig(t)
+	ctx := context.Background()
+	ownerA, ownerB := takeoverOwner("owner-a"), takeoverOwner("owner-b")
+
+	first, err := r.p.Branch(provider.WithOwner(ctx, ownerA), takeoverVersion, r.env)
+	require.NoError(t, err)
+	r.plantMarker(t)
+
+	takeover := provider.WithExpectedOwner(provider.WithOwner(ctx, ownerB), ownerA.OwnerHash)
+	second, err := r.p.Branch(takeover, takeoverNewGold, r.env)
+	require.NoError(t, err)
+	require.Equal(t, first.ProviderRef, second.ProviderRef, "the takeover reuses the branch")
+	require.Equal(t, 0, r.markerCount(t), "the branch was reset")
+	r.requireGoldenData(t)
+	r.requireOwner(t, ownerB, second.ProviderRef)
 }

@@ -72,6 +72,7 @@ type SupabaseAPI struct {
 	nextRefNum         int
 	plants             map[string]string
 	failGitBranchPatch bool
+	onPatchGitBranch   func(id string)
 }
 
 type branchRow struct {
@@ -480,6 +481,7 @@ func (a *SupabaseAPI) handle(w http.ResponseWriter, r *http.Request) {
 				}
 				answer(http.StatusOK, a.rows[0].listing(prodRef))
 			} else if rowIdx >= 0 {
+				gitBranchSet := false
 				if gb, ok := body["git_branch"].(string); ok {
 					if a.failGitBranchPatch {
 						a.mu.Unlock()
@@ -487,6 +489,7 @@ func (a *SupabaseAPI) handle(w http.ResponseWriter, r *http.Request) {
 						return
 					}
 					a.rows[rowIdx].gitBranch = gb
+					gitBranchSet = true
 				}
 				if name, ok := body["branch_name"].(string); ok {
 					a.rows[rowIdx].name = name
@@ -494,7 +497,17 @@ func (a *SupabaseAPI) handle(w http.ResponseWriter, r *http.Request) {
 				if persistent, ok := body["persistent"].(bool); ok {
 					a.rows[rowIdx].persistent = persistent
 				}
-				answer(http.StatusOK, a.rows[rowIdx].listing(prodRef))
+				listing := a.rows[rowIdx].listing(prodRef)
+				hook := a.onPatchGitBranch
+				a.mu.Unlock()
+				// The hook runs after the write is applied and before the answer,
+				// without the lock, so a test can overwrite the row the way a second
+				// machine's later PATCH would.
+				if gitBranchSet && hook != nil {
+					hook(id)
+				}
+				answer(http.StatusOK, listing)
+				return
 			} else {
 				a.mu.Unlock()
 				message(http.StatusNotFound, "Branch not found")
@@ -581,6 +594,28 @@ func (a *SupabaseAPI) FailGitBranchPatch(on bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.failGitBranchPatch = on
+}
+
+// SetOnPatchGitBranch runs fn after each PATCH that sets git_branch on a
+// non-default branch has been applied, with the branch's id, and before the
+// PATCH is answered. fn runs without the fake's lock held, so it may call
+// SetGitBranch. Passing nil removes the hook.
+func (a *SupabaseAPI) SetOnPatchGitBranch(fn func(id string)) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.onPatchGitBranch = fn
+}
+
+// SetGitBranch replaces the git_branch value of the branch row with the given
+// id, the way a later write by another machine would. An unknown id is ignored.
+func (a *SupabaseAPI) SetGitBranch(id, gitBranch string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for i := range a.rows {
+		if a.rows[i].id == id {
+			a.rows[i].gitBranch = gitBranch
+		}
+	}
 }
 
 // listing returns the listing representation of a branch row.

@@ -25,6 +25,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/manifest"
 	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/internal/state"
+	"github.com/antifailure/antifailure/engine/pkg/extension"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 )
 
@@ -46,6 +47,7 @@ var guardNow = time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)
 // registry and the machine id live, at a fresh temp directory.
 func isolateGuardRegistry(t *testing.T) string {
 	t.Helper()
+	stubPlatformMachineID(t, "")
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
 	t.Setenv("XDG_CONFIG_HOME", dir)
@@ -224,6 +226,11 @@ func (d *ownedDB) Renew(_ context.Context, envID string, owner provider.OwnerRec
 	}
 	if !ex.HasOwner || owner.OwnerHash == "" || ex.Owner.OwnerHash != owner.OwnerHash {
 		return aferrors.Coded(aferrors.AFDB051, "checkout", "another checkout", "expiry", "unknown")
+	}
+	// Like the provider, the expiry only moves later: a keep that renews to the
+	// default TTL never pulls back an extension a lease already pushed out.
+	if owner.Expires.Before(ex.Owner.Expires) {
+		owner.Expires = ex.Owner.Expires
 	}
 	ex.Owner = owner
 	d.existing[envID] = ex
@@ -1503,6 +1510,7 @@ func ghEnv(ref, workflow string) map[string]string {
 // the owner registry and the machine id cannot be created under it.
 func unusableConfigDir(t *testing.T) {
 	t.Helper()
+	stubPlatformMachineID(t, "")
 	blocked := filepath.Join(t.TempDir(), "not-a-directory")
 	require.NoError(t, os.WriteFile(blocked, []byte("x"), 0o600))
 	t.Setenv("HOME", blocked)
@@ -1656,7 +1664,7 @@ func TestCIIdentityIgnoresAnIncompleteEnvironment(t *testing.T) {
 	f := newGuardFixture(t, newGuardWorld(t), t.TempDir())
 	withCIEnv(f, map[string]string{"GITHUB_ACTIONS": "true", "GITHUB_REPOSITORY": "acme/app"})
 
-	_, _, ok := ciIdentity(f.o.getenv)
+	_, ok := ciIdentity(f.o.getenv)
 	require.False(t, ok)
 	self, _, _, _, _, _, err := f.o.branchIdentity()
 	require.NoError(t, err)
@@ -2311,7 +2319,7 @@ func TestCIIdentityIsNeverUsedWithoutGitHubActionsTrue(t *testing.T) {
 			}
 			withCIEnv(f, env)
 
-			_, _, ok := ciIdentity(f.o.getenv)
+			_, ok := ciIdentity(f.o.getenv)
 			require.False(t, ok)
 			self, _, _, _, _, _, err := f.o.branchIdentity()
 			require.NoError(t, err)
@@ -2322,12 +2330,11 @@ func TestCIIdentityIsNeverUsedWithoutGitHubActionsTrue(t *testing.T) {
 	}
 }
 
-// TestTwoConcurrentRunsOfTheSameRefShareOneOwner tests that two runs of the same
-// CI ref share one owner, so the later run resets what the earlier one left.
-//
-// Known limit: the owner is the repository, ref and workflow, not the run. Two
-// runs of one ref that overlap therefore take the same owner, and the later one
-// resets the earlier one's database. The planned fix is a per run id in the owner.
+// TestTwoConcurrentRunsOfTheSameRefShareOneOwner tests that two invocations with
+// no run id in their environment share one owner, so the later one resets what
+// the earlier one left. With run ids, overlapping runs are ordered instead: see
+// TestCIMatrixOfTwoJobsInOneRunSecondIsRefusedAndFirstSurvives and
+// TestCIWorkflowDispatchOnTheSameRefIsDecidedByRunID.
 func TestTwoConcurrentRunsOfTheSameRefShareOneOwner(t *testing.T) {
 	w := newGuardWorld(t)
 	isolateGuardRegistry(t)
@@ -2367,4 +2374,482 @@ func TestRenewIsANoOpForAProviderWithoutTheInterface(t *testing.T) {
 		f.o.renewOwner(t.Context(), f.s, f.o.envID, guardNow.Add(time.Hour))
 	})
 	require.Empty(t, f.log.snapshot(), "no warning for a provider that cannot renew")
+}
+
+// Lines and helpers for the CI owner family: a run, an attempt and a job tell the
+// owners of one workflow's environment apart, and only a newer run or attempt may
+// take over a live owner's branch.
+
+const (
+	earlierRunLine  = "A database left by an earlier run of this workflow was found and reset."
+	supersededHint  = "Another job or run of this workflow is using this environment's database. Give each job its own environment (for example with --branch), or run them one at a time."
+	supersededQuiet = "The database of this environment now belongs to another run or job of this workflow, so it was left alone."
+)
+
+// ghRunEnv is the environment of one job of one run of a GitHub Actions workflow.
+func ghRunEnv(ref, workflow, runID, attempt, job, runner string) map[string]string {
+	env := ghEnv(ref, workflow)
+	env["GITHUB_RUN_ID"] = runID
+	env["GITHUB_RUN_ATTEMPT"] = attempt
+	env["GITHUB_JOB"] = job
+	env["RUNNER_NAME"] = runner
+	return env
+}
+
+// glEnv is the environment of one GitLab CI job of acme/app on main.
+func glEnv(jobName, jobID string) map[string]string {
+	return map[string]string{
+		"GITLAB_CI": "true", "CI_PROJECT_PATH": "acme/app", "CI_COMMIT_REF_NAME": "main",
+		"CI_JOB_NAME": jobName, "CI_JOB_ID": jobID,
+	}
+}
+
+// destroyBranch is the teardown closure a caller hands guardedDestroy.
+func destroyBranch(w *guardWorld, envID string) func(context.Context) error {
+	return func(ctx context.Context) error {
+		return w.db.Destroy(ctx, provider.Branch{EnvID: envID})
+	}
+}
+
+// TestCIMatrixOfTwoJobsInOneRunSecondIsRefusedAndFirstSurvives tests that a second
+// job of one run cannot reset the database of the first, and that its teardown
+// leaves the database alone, while the first job's teardown still removes it.
+func TestCIMatrixOfTwoJobsInOneRunSecondIsRefusedAndFirstSurvives(t *testing.T) {
+	w := newGuardWorld(t)
+	isolateGuardRegistry(t)
+	a := newGuardFixture(t, w, t.TempDir())
+	withCIEnv(a, ghRunEnv("refs/heads/main", "ci", "5", "1", "build", "runner-1"))
+	a.create(t)
+	envID := a.o.envID
+	w.db.plantRow(envID, "row")
+
+	isolateGuardRegistry(t)
+	b := newGuardFixture(t, w, t.TempDir())
+	withCIEnv(b, ghRunEnv("refs/heads/main", "ci", "5", "1", "test", "runner-2"))
+	var hook guardHook
+
+	_, _, err := b.o.guardedBranch(t.Context(), b.s, "v1", envID, false, hook.run)
+	requireRefused(t, err)
+	require.Contains(t, refusalMessage(t, err), "another job or run")
+	require.Equal(t, 0, hook.calls)
+	require.True(t, w.db.hasRow(envID), "the first job's rows must survive the second job's refusal")
+	require.Contains(t, b.log.snapshot(), supersededHint)
+
+	require.NoError(t, b.o.guardedDestroy(t.Context(), b.s, envID, "", destroyBranch(w, envID)))
+	require.Equal(t, 0, w.db.destroys(envID), "the second job's teardown deletes nothing")
+	require.True(t, w.db.hasRow(envID))
+	require.Contains(t, b.log.snapshot(), supersededQuiet)
+
+	require.NoError(t, a.o.guardedDestroy(t.Context(), a.s, envID, "", destroyBranch(w, envID)))
+	require.Equal(t, 1, w.db.destroys(envID), "the owner's own teardown still deletes")
+	require.False(t, w.db.hasRow(envID))
+}
+
+// TestCIRerunAfterCancelTakesOverAtOnce tests that a later run of one workflow on
+// one ref resets the branch an earlier, cancelled run left, at once, and that the
+// branch is then owned by the later run.
+func TestCIRerunAfterCancelTakesOverAtOnce(t *testing.T) {
+	w := newGuardWorld(t)
+	isolateGuardRegistry(t)
+	a := newGuardFixture(t, w, t.TempDir())
+	withCIEnv(a, ghRunEnv("refs/pull/7/merge", "ci", "5", "1", "build", "runner-1"))
+	a.create(t)
+	envID := a.o.envID
+	w.db.plantRow(envID, "row")
+
+	isolateGuardRegistry(t)
+	b := newGuardFixture(t, w, t.TempDir())
+	withCIEnv(b, ghRunEnv("refs/pull/7/merge", "ci", "6", "1", "build", "runner-2"))
+	selfB, _, _, _, _, _, err := b.o.branchIdentity()
+	require.NoError(t, err)
+	var hook guardHook
+
+	_, kept, err := b.o.guardedBranch(t.Context(), b.s, "v1", envID, false, hook.run)
+	require.NoError(t, err)
+	require.False(t, kept)
+	require.Equal(t, 1, hook.calls)
+	require.False(t, w.db.hasRow(envID))
+	require.Equal(t, []string{earlierRunLine}, b.log.snapshot())
+	require.Equal(t, selfB.OwnerHash, w.db.lastOwnerOf(envID).OwnerHash, "the branch is now owned by the later run")
+	require.Equal(t, int64(6), w.db.lastOwnerOf(envID).RunID)
+}
+
+// TestCINewerRunTakesOverFromALiveOlderRunThenTheOlderRunsTeardownDeletesNothing
+// tests that a newer run takes over from an older run that is still live, and that
+// the older run's teardown then leaves the newer run's database alone.
+func TestCINewerRunTakesOverFromALiveOlderRunThenTheOlderRunsTeardownDeletesNothing(t *testing.T) {
+	w := newGuardWorld(t)
+	isolateGuardRegistry(t)
+	older := newGuardFixture(t, w, t.TempDir())
+	withCIEnv(older, ghRunEnv("refs/heads/main", "ci", "5", "1", "build", "runner-1"))
+	older.create(t)
+	envID := older.o.envID
+
+	isolateGuardRegistry(t)
+	newer := newGuardFixture(t, w, t.TempDir())
+	withCIEnv(newer, ghRunEnv("refs/heads/main", "ci", "6", "1", "build", "runner-2"))
+	_, _, err := newer.o.guardedBranch(t.Context(), newer.s, "v1", envID, false, nil)
+	require.NoError(t, err)
+	w.db.plantRow(envID, "row-of-the-newer-run")
+
+	require.NoError(t, older.o.guardedDestroy(t.Context(), older.s, envID, "", destroyBranch(w, envID)))
+	require.Equal(t, 0, w.db.destroys(envID))
+	require.True(t, w.db.hasRow(envID), "the newer run's rows must survive the older run's teardown")
+	require.Contains(t, older.log.snapshot(), supersededQuiet)
+}
+
+// TestCIAttemptTwoTakesOverFromAttemptOne tests that a second attempt of one run
+// takes over the branch its first attempt left.
+func TestCIAttemptTwoTakesOverFromAttemptOne(t *testing.T) {
+	w := newGuardWorld(t)
+	isolateGuardRegistry(t)
+	first := newGuardFixture(t, w, t.TempDir())
+	withCIEnv(first, ghRunEnv("refs/heads/main", "ci", "5", "1", "build", "runner-1"))
+	first.create(t)
+	envID := first.o.envID
+	w.db.plantRow(envID, "row")
+
+	isolateGuardRegistry(t)
+	second := newGuardFixture(t, w, t.TempDir())
+	withCIEnv(second, ghRunEnv("refs/heads/main", "ci", "5", "2", "build", "runner-2"))
+	var hook guardHook
+
+	_, _, err := second.o.guardedBranch(t.Context(), second.s, "v1", envID, false, hook.run)
+	require.NoError(t, err)
+	require.Equal(t, 1, hook.calls)
+	require.False(t, w.db.hasRow(envID))
+	require.Equal(t, []string{earlierRunLine}, second.log.snapshot())
+}
+
+// TestCIAttemptOneIsRefusedByAttemptTwosBranch tests that a first attempt cannot
+// reset the branch a later attempt of the same run has taken.
+func TestCIAttemptOneIsRefusedByAttemptTwosBranch(t *testing.T) {
+	w := newGuardWorld(t)
+	isolateGuardRegistry(t)
+	second := newGuardFixture(t, w, t.TempDir())
+	withCIEnv(second, ghRunEnv("refs/heads/main", "ci", "5", "2", "build", "runner-2"))
+	second.create(t)
+	envID := second.o.envID
+	w.db.plantRow(envID, "row")
+
+	isolateGuardRegistry(t)
+	first := newGuardFixture(t, w, t.TempDir())
+	withCIEnv(first, ghRunEnv("refs/heads/main", "ci", "5", "1", "build", "runner-1"))
+	var hook guardHook
+
+	_, _, err := first.o.guardedBranch(t.Context(), first.s, "v1", envID, false, hook.run)
+	requireRefused(t, err)
+	require.Equal(t, 0, hook.calls)
+	require.True(t, w.db.hasRow(envID))
+	require.Contains(t, first.log.snapshot(), supersededHint)
+}
+
+// TestCIWorkflowDispatchOnTheSameRefIsDecidedByRunID tests that two runs of one
+// workflow on one ref are ordered by run id: the higher id takes over, the lower
+// one is refused.
+func TestCIWorkflowDispatchOnTheSameRefIsDecidedByRunID(t *testing.T) {
+	w := newGuardWorld(t)
+	isolateGuardRegistry(t)
+	nine := newGuardFixture(t, w, t.TempDir())
+	withCIEnv(nine, ghRunEnv("refs/heads/main", "dispatch", "9", "1", "deploy", "runner-1"))
+	nine.create(t)
+	envID := nine.o.envID
+	w.db.plantRow(envID, "row")
+
+	isolateGuardRegistry(t)
+	eight := newGuardFixture(t, w, t.TempDir())
+	withCIEnv(eight, ghRunEnv("refs/heads/main", "dispatch", "8", "1", "deploy", "runner-2"))
+	var hook guardHook
+	_, _, err := eight.o.guardedBranch(t.Context(), eight.s, "v1", envID, false, hook.run)
+	requireRefused(t, err)
+	require.Equal(t, 0, hook.calls)
+	require.True(t, w.db.hasRow(envID))
+
+	isolateGuardRegistry(t)
+	ten := newGuardFixture(t, w, t.TempDir())
+	withCIEnv(ten, ghRunEnv("refs/heads/main", "dispatch", "10", "1", "deploy", "runner-3"))
+	_, _, err = ten.o.guardedBranch(t.Context(), ten.s, "v1", envID, false, hook.run)
+	require.NoError(t, err)
+	require.Equal(t, 1, hook.calls)
+	require.Equal(t, []string{earlierRunLine}, ten.log.snapshot())
+}
+
+// TestCIRunIDThatIsNotANumberFailsClosed tests that when either side's run id
+// cannot be read as a number, the two jobs are not ordered and the later one is
+// refused, never reset.
+func TestCIRunIDThatIsNotANumberFailsClosed(t *testing.T) {
+	cases := []struct{ creator, checker string }{
+		{"5", ""},
+		{"5", "abc"},
+		{"", "5"},
+		{"abc", "5"},
+	}
+	for _, c := range cases {
+		t.Run("creator="+c.creator+"/checker="+c.checker, func(t *testing.T) {
+			w := newGuardWorld(t)
+			isolateGuardRegistry(t)
+			a := newGuardFixture(t, w, t.TempDir())
+			withCIEnv(a, ghRunEnv("refs/heads/main", "ci", c.creator, "1", "build", "runner-1"))
+			a.create(t)
+			envID := a.o.envID
+			w.db.plantRow(envID, "row")
+
+			isolateGuardRegistry(t)
+			b := newGuardFixture(t, w, t.TempDir())
+			withCIEnv(b, ghRunEnv("refs/heads/main", "ci", c.checker, "1", "test", "runner-2"))
+			var hook guardHook
+			_, _, err := b.o.guardedBranch(t.Context(), b.s, "v1", envID, false, hook.run)
+			requireRefused(t, err)
+			require.Equal(t, 0, hook.calls)
+			require.True(t, w.db.hasRow(envID))
+		})
+	}
+}
+
+// TestCISeparateInvocationsInOneJobAreOneOwner tests that two af invocations in
+// one job, which share the job's environment, share one owner: the second resets
+// the first's database, without a refusal.
+func TestCISeparateInvocationsInOneJobAreOneOwner(t *testing.T) {
+	w := newGuardWorld(t)
+	isolateGuardRegistry(t)
+	first := newGuardFixture(t, w, t.TempDir())
+	withCIEnv(first, ghRunEnv("refs/heads/main", "ci", "5", "1", "build", "runner-1"))
+	first.create(t)
+	envID := first.o.envID
+	w.db.plantRow(envID, "row")
+
+	second := newGuardFixture(t, w, t.TempDir())
+	withCIEnv(second, ghRunEnv("refs/heads/main", "ci", "5", "1", "build", "runner-1"))
+	var hook guardHook
+	_, _, err := second.o.guardedBranch(t.Context(), second.s, "v1", envID, false, hook.run)
+	require.NoError(t, err)
+	require.Equal(t, 1, hook.calls)
+	require.False(t, w.db.hasRow(envID))
+	require.Equal(t, []string{guardLeftoverLine}, second.log.snapshot())
+}
+
+// TestGitLabRetryOfAJobTakesOverFromTheOlderJobID tests that a retried GitLab job,
+// which has a new and higher job id, takes over from the attempt it retries.
+func TestGitLabRetryOfAJobTakesOverFromTheOlderJobID(t *testing.T) {
+	w := newGuardWorld(t)
+	isolateGuardRegistry(t)
+	first := newGuardFixture(t, w, t.TempDir())
+	withCIEnv(first, glEnv("test", "100"))
+	first.create(t)
+	envID := first.o.envID
+	w.db.plantRow(envID, "row")
+
+	isolateGuardRegistry(t)
+	retry := newGuardFixture(t, w, t.TempDir())
+	withCIEnv(retry, glEnv("test", "101"))
+	var hook guardHook
+	_, _, err := retry.o.guardedBranch(t.Context(), retry.s, "v1", envID, false, hook.run)
+	require.NoError(t, err)
+	require.Equal(t, 1, hook.calls)
+	require.False(t, w.db.hasRow(envID))
+	require.Equal(t, []string{earlierRunLine}, retry.log.snapshot())
+}
+
+// TestGitLabMatrixJobsWithDifferentNamesAreDifferentFamilies tests that two GitLab
+// matrix jobs with different names are different families, so one is another host:
+// refused while the other's owner is live, and reset after its expiry.
+func TestGitLabMatrixJobsWithDifferentNamesAreDifferentFamilies(t *testing.T) {
+	w := newGuardWorld(t)
+	isolateGuardRegistry(t)
+	a := newGuardFixture(t, w, t.TempDir())
+	withCIEnv(a, glEnv("test: [a]", "100"))
+	a.create(t)
+	envID := a.o.envID
+	w.db.plantRow(envID, "row")
+
+	isolateGuardRegistry(t)
+	b := newGuardFixture(t, w, t.TempDir())
+	withCIEnv(b, glEnv("test: [b]", "101"))
+	var hook guardHook
+
+	_, _, err := b.o.guardedBranch(t.Context(), b.s, "v1", envID, false, hook.run)
+	requireRefused(t, err)
+	require.Equal(t, 0, hook.calls)
+	require.True(t, w.db.hasRow(envID))
+
+	w.clk.Advance(a.o.ownerTTL() + ownerExpirySkew - time.Minute)
+	_, _, err = b.o.guardedBranch(t.Context(), b.s, "v1", envID, false, hook.run)
+	requireRefused(t, err)
+	require.Equal(t, 0, hook.calls)
+
+	w.clk.Advance(2 * time.Minute)
+	_, _, err = b.o.guardedBranch(t.Context(), b.s, "v1", envID, false, hook.run)
+	require.NoError(t, err)
+	require.Equal(t, 1, hook.calls)
+	require.Equal(t, []string{guardAnotherLine}, b.log.snapshot())
+}
+
+// TestNotCIShellWithVariablesExportedIsNotCI tests that run variables exported in
+// an ordinary shell, without GITHUB_ACTIONS=true, do not turn the checkout into a
+// CI job: it keeps its machine identity and has no family.
+func TestNotCIShellWithVariablesExportedIsNotCI(t *testing.T) {
+	isolateGuardRegistry(t)
+	f := newGuardFixture(t, newGuardWorld(t), t.TempDir())
+	withCIEnv(f, map[string]string{
+		"GITHUB_REPOSITORY": "acme/app", "GITHUB_REF": "refs/heads/main", "GITHUB_WORKFLOW": "ci",
+		"GITHUB_RUN_ID": "5", "GITHUB_RUN_ATTEMPT": "1", "GITHUB_JOB": "build",
+	})
+
+	_, ok := ciIdentity(f.o.getenv)
+	require.False(t, ok)
+	self, _, _, _, _, _, err := f.o.branchIdentity()
+	require.NoError(t, err)
+	require.Empty(t, self.Family)
+	require.Zero(t, self.RunID)
+	require.Zero(t, self.Attempt)
+	require.Empty(t, self.Job)
+	ownerWant, hostWant := guardIdentity(t, f.root)
+	require.Equal(t, ownerWant, self.OwnerHash)
+	require.Equal(t, hostWant, self.HostHash)
+}
+
+// TestKeepNeverShortensAnExtendedExpiry tests that keeping a running database
+// does not pull its owner expiry back to the default TTL after a lease extension
+// has pushed it further out.
+func TestKeepNeverShortensAnExtendedExpiry(t *testing.T) {
+	isolateGuardRegistry(t)
+	f := newGuardFixture(t, newGuardWorld(t), t.TempDir())
+	f.o.opts.Manifest.Runtime = nil
+	envID := f.o.envID
+	f.create(t)
+	f.markUp(t)
+
+	extended := guardNow.Add(168 * time.Hour)
+	stored := f.w.db.stored(envID)
+	stored.Owner.Expires = extended
+	f.w.db.plant(envID, stored)
+
+	_, kept, err := f.o.guardedBranch(t.Context(), f.s, "v1", envID, true, nil)
+	require.NoError(t, err)
+	require.True(t, kept)
+	require.True(t, f.w.db.stored(envID).Owner.Expires.Equal(extended),
+		"the stored expiry must stay at the extension, got %s", f.w.db.stored(envID).Owner.Expires)
+}
+
+// TestExtendRenewsAnyEnvironmentID tests that renewing the owner of an environment
+// other than this checkout's own asks the provider for that environment, and that
+// a branch this checkout does not own reports the refusal instead of passing
+// silently.
+func TestExtendRenewsAnyEnvironmentID(t *testing.T) {
+	isolateGuardRegistry(t)
+	f := newGuardFixture(t, newGuardWorld(t), t.TempDir())
+	f.create(t)
+	expires := guardNow.Add(3 * time.Hour)
+
+	other := "env-of-another-branch"
+	f.o.renewOwner(t.Context(), f.s, other, expires)
+	renews := f.w.db.renewed(other)
+	require.Len(t, renews, 1, "the other environment's branch must be renewed")
+	require.True(t, renews[0].Expires.Equal(expires))
+	require.Empty(t, f.log.snapshot(), "a branch with no owner record is a no-op, not a warning")
+
+	owned := "env-owned-by-someone-else"
+	f.w.db.plant(owned, otherCheckoutBranch(owned, "someoneelse", "someonehost", guardNow, guardNow.Add(time.Hour)))
+	f.o.renewOwner(t.Context(), f.s, owned, expires)
+	require.Len(t, f.w.db.renewed(owned), 1)
+	require.Len(t, f.log.snapshot(), 1, "a branch this checkout does not own is reported, not skipped")
+	require.Contains(t, f.log.snapshot()[0], "Could not refresh the database owner record:")
+}
+
+// TestExtendMovesTheStoredExpiryEndToEnd drives the real Extend against fakes: a
+// registered database and runtime, with a runtime that names the environment on
+// this machine. The stored owner expiry of the branch must follow the lease.
+func TestExtendMovesTheStoredExpiryEndToEnd(t *testing.T) {
+	isolateGuardRegistry(t)
+	dir := t.TempDir()
+	for name, body := range builtFiles {
+		full := filepath.Join(dir, filepath.FromSlash(name))
+		require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o755))
+		require.NoError(t, os.WriteFile(full, []byte(body), 0o644))
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "antifailure.yaml"), []byte(builtManifest+"\n"), 0o644))
+	m, err := manifest.Load(filepath.Join(dir, "antifailure.yaml"))
+	require.NoError(t, err)
+
+	now := time.Now().UTC()
+	other := "env-extended-on-this-machine"
+	db := newOwnedDB(clock.New())
+	rt := &inventoryRT{fakeRT: &fakeRT{name: "acmert"}, res: []provider.Resource{
+		{EnvID: other, CreatedAt: now.Add(-time.Minute)},
+	}}
+	reg := extension.NewRegistry()
+	reg.AddDatabaseProvider(&anyDBProvider{name: "acmedb", db: db})
+	reg.AddRuntimeProvider(&inventoryRTProvider{name: "acmert", rt: rt})
+	o, err := New(Options{
+		Root: dir, Manifest: m, Branch: "feature/extend",
+		Clock: clock.New(), Redactor: redact.New(),
+		Progress:   func(string) {},
+		Extensions: reg,
+		Getenv:     func(string) string { return "" },
+	})
+	require.NoError(t, err)
+
+	ownerHash, hostHash := guardIdentity(t, dir)
+	db.plant(other, provider.ExistingBranch{
+		Branch: provider.Branch{EnvID: other, From: "v1", ProviderRef: "branch-" + other, CreatedAt: now.Add(-time.Hour)},
+		Owner: provider.OwnerRecord{
+			OwnerHash: ownerHash, HostHash: hostHash, PID: 1, Created: now.Add(-time.Hour), Expires: now.Add(time.Hour),
+		},
+		HasOwner: true,
+	})
+
+	l, err := o.Extend(t.Context(), other, now.Add(3*time.Hour), "end to end test")
+	require.NoError(t, err)
+	require.False(t, l.ExpiresAt.IsZero())
+	require.True(t, db.stored(other).Owner.Expires.Equal(l.ExpiresAt),
+		"the stored expiry %s must equal the lease expiry %s", db.stored(other).Owner.Expires, l.ExpiresAt)
+}
+
+// inventoryRT is the fake runtime with an inventory that names the environments
+// on this machine.
+type inventoryRT struct {
+	*fakeRT
+	res []provider.Resource
+}
+
+func (r *inventoryRT) Inventory(context.Context) ([]provider.Resource, error) {
+	return r.res, nil
+}
+
+// inventoryRTProvider registers inventoryRT as a runtime provider.
+type inventoryRTProvider struct {
+	name string
+	rt   *inventoryRT
+}
+
+func (p *inventoryRTProvider) Name() string { return p.name }
+
+func (p *inventoryRTProvider) Open(context.Context, extension.RuntimeConfig) (provider.Runtime, error) {
+	return p.rt, nil
+}
+
+// TestCISupersededRecordPastExpiryPlusSkewIsDestroyed tests that a teardown whose
+// branch now belongs to a newer run of the same family, whose record has passed
+// expiry plus the skew margin, is treated as reclaimable: the destroy proceeds
+// rather than being quietly skipped.
+func TestCISupersededRecordPastExpiryPlusSkewIsDestroyed(t *testing.T) {
+	w := newGuardWorld(t)
+	isolateGuardRegistry(t)
+	older := newGuardFixture(t, w, t.TempDir())
+	withCIEnv(older, ghRunEnv("refs/heads/main", "ci", "5", "1", "build", "runner-1"))
+	older.create(t)
+	envID := older.o.envID
+
+	isolateGuardRegistry(t)
+	newer := newGuardFixture(t, w, t.TempDir())
+	withCIEnv(newer, ghRunEnv("refs/heads/main", "ci", "6", "1", "build", "runner-2"))
+	_, _, err := newer.o.guardedBranch(t.Context(), newer.s, "v1", envID, false, nil)
+	require.NoError(t, err)
+	w.db.plantRow(envID, "row-of-the-newer-run")
+
+	// The newer run dies: its record ages past expiry plus the skew margin.
+	w.clk.Advance(newer.o.ownerTTL() + ownerExpirySkew)
+	require.NoError(t, older.o.guardedDestroy(t.Context(), older.s, envID, "", destroyBranch(w, envID)))
+	require.Equal(t, 1, w.db.destroys(envID), "a dead newer record is reclaimable, so the teardown proceeds")
+	require.False(t, w.db.hasRow(envID))
 }

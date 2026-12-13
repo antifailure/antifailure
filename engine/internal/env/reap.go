@@ -215,11 +215,11 @@ func (o *Orchestrator) Extend(
 	if err != nil {
 		return lease.Lease{}, err
 	}
-	// The owner record on this checkout's own database branch follows the lease,
-	// so another machine does not read an expired owner while the lease runs.
-	if envID == o.envID {
-		o.renewOwner(ctx, s, o.envID, l.ExpiresAt)
-	}
+	// The owner record on the environment's database branch follows the lease, so
+	// another machine does not read an expired owner while the lease runs. The
+	// branch may be another checkout's environment: the provider refuses a branch
+	// this checkout does not own, and renewOwner reports that refusal.
+	o.renewOwner(ctx, s, envID, l.ExpiresAt)
 	return l, nil
 }
 

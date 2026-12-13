@@ -17,8 +17,9 @@ import (
 // record, its checkout path, the lock that marks its environment as in use, the
 // owner registry path and the instant the decision is made at.
 //
-// A hosted CI job is identified by its own repository, ref and workflow, so a
-// rerun on a new runner takes over what a cancelled run left behind. Anywhere else
+// A hosted CI job is identified by its repository, ref and workflow, with the run,
+// attempt and job ordering its owner, so a rerun on a new runner takes over what a
+// cancelled run left behind, while a job of a live run is never reset. Anywhere else
 // the identity is this checkout on this machine. When the per user config
 // directory cannot be used, the machine is named by its machine id (or, with none,
 // by its hostname alone) and the registry path is empty: the provider's own owner
@@ -46,8 +47,8 @@ func (o *Orchestrator) branchIdentity() (self provider.OwnerRecord, checkout, lo
 		mid, distinctive = fallbackMachine(readMachineIDFile, host)
 	}
 
-	ownerHash, hostHash, ci := ciIdentity(o.getenv)
-	unknown = idErr != nil && !distinctive && !ci
+	ci, inCI := ciIdentity(o.getenv)
+	unknown = idErr != nil && !distinctive && !inCI
 	if idErr != nil {
 		if unknown {
 			o.progress(fmt.Sprintf("The owner registry is not available here (%s) and this machine cannot be told apart from another one, so a database that already exists is not touched.", idErr))
@@ -62,8 +63,9 @@ func (o *Orchestrator) branchIdentity() (self provider.OwnerRecord, checkout, lo
 		Expires: expires,
 	}
 	switch {
-	case ci:
-		self.OwnerHash, self.HostHash = ownerHash, hostHash
+	case inCI:
+		self.OwnerHash, self.HostHash = ci.OwnerHash, ci.HostHash
+		self.Family, self.RunID, self.Attempt, self.Job = ci.Family, ci.RunID, ci.Attempt, ci.Job
 	case unknown:
 		self.OwnerHash, err = unknownHash()
 		if err != nil {
@@ -294,6 +296,9 @@ func (o *Orchestrator) guardedBranch(
 	dec := o.decideForExisting(ctx, s, ex, self, regPath, branchEnvID, now)
 	if dec.Err != nil {
 		o.noteNoRegistryHint(regPath, ex)
+		if dec.Superseded {
+			o.progress("Another job or run of this workflow is using this environment's database. Give each job its own environment (for example with --branch), or run them one at a time.")
+		}
 		return provider.Branch{}, false, dec.Err
 	}
 
@@ -398,6 +403,12 @@ func (o *Orchestrator) guardedDestroy(
 
 	dec := o.decideForExisting(ctx, s, ex, self, regPath, branchEnvID, now)
 	if dec.Err != nil {
+		// A branch another job or run of this workflow now owns is that job's own
+		// database. This teardown is a quiet success and deletes nothing.
+		if dec.Superseded {
+			o.progress("The database of this environment now belongs to another run or job of this workflow, so it was left alone.")
+			return nil
+		}
 		o.noteNoRegistryHint(regPath, ex)
 		return dec.Err
 	}

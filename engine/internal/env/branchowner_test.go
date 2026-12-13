@@ -1219,27 +1219,27 @@ func TestCIIdentityReadsGitHubActionsAndGitLab(t *testing.T) {
 		env := map[string]string{"GITHUB_ACTIONS": "true", "GITHUB_REPOSITORY": "acme/app", "GITHUB_REF": ref, "GITHUB_WORKFLOW": workflow}
 		return func(k string) string { return env[k] }
 	}
-	o1, h1, ok := ciIdentity(gh("refs/pull/7/merge", "ci"))
+	c1, ok := ciIdentity(gh("refs/pull/7/merge", "ci"))
 	require.True(t, ok)
-	o2, h2, ok := ciIdentity(gh("refs/pull/7/merge", "ci"))
+	c2, ok := ciIdentity(gh("refs/pull/7/merge", "ci"))
 	require.True(t, ok)
-	require.Equal(t, o1, o2, "a rerun of the same workflow on the same ref owns the same branch")
-	require.Equal(t, h1, h2)
+	require.Equal(t, c1.OwnerHash, c2.OwnerHash, "a rerun of the same workflow on the same ref owns the same branch")
+	require.Equal(t, c1.HostHash, c2.HostHash)
 
-	o3, h3, ok := ciIdentity(gh("refs/pull/7/merge", "deploy"))
+	c3, ok := ciIdentity(gh("refs/pull/7/merge", "deploy"))
 	require.True(t, ok)
-	require.NotEqual(t, o1, o3, "another workflow is another owner")
-	require.NotEqual(t, h1, h3, "another workflow on the same ref is another host, so it waits for expiry")
+	require.NotEqual(t, c1.OwnerHash, c3.OwnerHash, "another workflow is another owner")
+	require.NotEqual(t, c1.HostHash, c3.HostHash, "another workflow on the same ref is another host, so it waits for expiry")
 
-	_, h4, ok := ciIdentity(gh("refs/pull/8/merge", "ci"))
+	c4, ok := ciIdentity(gh("refs/pull/8/merge", "ci"))
 	require.True(t, ok)
-	require.NotEqual(t, h1, h4, "another ref is another host")
+	require.NotEqual(t, c1.HostHash, c4.HostHash, "another ref is another host")
 
 	gl := map[string]string{"GITLAB_CI": "true", "CI_PROJECT_PATH": "acme/app", "CI_COMMIT_REF_NAME": "main", "CI_JOB_NAME": "test"}
-	og, hg, ok := ciIdentity(func(k string) string { return gl[k] })
+	cg, ok := ciIdentity(func(k string) string { return gl[k] })
 	require.True(t, ok)
-	require.Len(t, og, 12)
-	require.Len(t, hg, 12)
+	require.Len(t, cg.OwnerHash, 12)
+	require.Len(t, cg.HostHash, 12)
 }
 
 // TestCIIdentityNeverContainsTheRepositoryOrRef tests that the CI hashes are
@@ -1249,12 +1249,12 @@ func TestCIIdentityNeverContainsTheRepositoryOrRef(t *testing.T) {
 		"GITHUB_ACTIONS": "true", "GITHUB_REPOSITORY": "secretorg/secretrepo",
 		"GITHUB_REF": "refs/heads/secret-branch", "GITHUB_WORKFLOW": "secret-workflow",
 	}
-	owner, host, ok := ciIdentity(func(k string) string { return env[k] })
+	ci, ok := ciIdentity(func(k string) string { return env[k] })
 	require.True(t, ok)
 	hex12 := regexp.MustCompile(`^[0-9a-f]{12}$`)
-	require.True(t, hex12.MatchString(owner), owner)
-	require.True(t, hex12.MatchString(host), host)
-	for _, s := range []string{owner, host} {
+	require.True(t, hex12.MatchString(ci.OwnerHash), ci.OwnerHash)
+	require.True(t, hex12.MatchString(ci.HostHash), ci.HostHash)
+	for _, s := range []string{ci.OwnerHash, ci.HostHash, ci.Family, ci.Job} {
 		require.NotContains(t, s, "secretorg")
 		require.NotContains(t, s, "secretrepo")
 		require.NotContains(t, s, "secret-branch")
@@ -1408,6 +1408,7 @@ func TestLegacyBranchBoundaryAtTheSkewMargin(t *testing.T) {
 // the per user config directory cannot be used: the first non-empty machine id
 // file is mixed into the name, and with none the identity is not distinctive.
 func TestFallbackMachineMixesTheMachineIDAndTheHostName(t *testing.T) {
+	stubPlatformMachineID(t, "")
 	files := func(m map[string]string) func(string) ([]byte, error) {
 		return func(name string) ([]byte, error) {
 			if body, ok := m[name]; ok {
@@ -1431,4 +1432,140 @@ func TestFallbackMachineMixesTheMachineIDAndTheHostName(t *testing.T) {
 	mid, distinctive = fallbackMachine(files(nil), "host1")
 	require.False(t, distinctive)
 	require.Equal(t, "nohome|host1", mid)
+}
+
+// TestDecideSameHostMissingRegistryEntryWithLocalResourcesIsRefused tests that a
+// branch whose owner has no registry entry is not reset after its expiry while
+// resources of its environment still exist on this machine.
+func TestDecideSameHostMissingRegistryEntryWithLocalResourcesIsRefused(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)
+	in := sameHostMissingEntryInput(now, now.Add(-ownerExpirySkew-time.Minute))
+	in.EnvironmentHasResources = func(context.Context) bool { return true }
+
+	dec := decideExistingBranch(ctx, in)
+	require.False(t, dec.Reset, "resources still exist, so the owner is not gone")
+	require.Equal(t, aferrors.AFDB051, codeOf(dec.Err))
+	require.False(t, dec.Superseded)
+}
+
+// ciFamilyInput is a branch whose owner is a newer run of this checkout's CI
+// family, with the given expiry, decided by an older run of the same family.
+func ciFamilyInput(now, expires time.Time) ownerPolicyInput {
+	return ownerPolicyInput{
+		Existing: provider.ExistingBranch{
+			Branch: provider.Branch{EnvID: "test-env", From: "gv_123", ProviderRef: "branch-123", CreatedAt: now.Add(-time.Hour)},
+			Owner: provider.OwnerRecord{
+				OwnerHash: "newerrun", HostHash: "cihost", Family: "fam", RunID: 6, Attempt: 1, Job: "jobx", Created: now.Add(-time.Hour), Expires: expires,
+			},
+			HasOwner: true,
+		},
+		Self: provider.OwnerRecord{
+			OwnerHash: "olderrun", HostHash: "cihost", Family: "fam", RunID: 5, Attempt: 1, Job: "joby", Created: now, Expires: now.Add(time.Hour),
+		},
+		Now:                     now,
+		Registry:                map[string]ownerRegistryEntry{},
+		LockAlive:               func(string) bool { return false },
+		EnvironmentHasResources: func(context.Context) bool { return false },
+		TTLExpiry:               func(created time.Time) time.Time { return created.Add(24 * time.Hour) },
+	}
+}
+
+// TestCIFamilyRecordInsideExpiryPlusSkewIsRefused tests that a newer run's record
+// of the same family is refused until its expiry plus the skew margin, one second
+// short of which it is still refused.
+func TestCIFamilyRecordInsideExpiryPlusSkewIsRefused(t *testing.T) {
+	ctx := context.Background()
+	expires := time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)
+	in := ciFamilyInput(expires.Add(-time.Hour), expires)
+	in.Now = expires.Add(ownerExpirySkew - time.Second)
+
+	dec := decideExistingBranch(ctx, in)
+	require.False(t, dec.Reset)
+	require.Equal(t, aferrors.AFDB051, codeOf(dec.Err))
+	require.True(t, dec.Superseded)
+}
+
+// TestCIFamilyRecordAtExpiryPlusSkewIsReclaimed tests that exactly at expiry plus
+// the skew margin, a newer run's dead record is reset, with its own line.
+func TestCIFamilyRecordAtExpiryPlusSkewIsReclaimed(t *testing.T) {
+	ctx := context.Background()
+	expires := time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)
+	in := ciFamilyInput(expires.Add(-time.Hour), expires)
+	in.Now = expires.Add(ownerExpirySkew)
+
+	dec := decideExistingBranch(ctx, in)
+	require.NoError(t, dec.Err)
+	require.True(t, dec.Reset)
+	require.Equal(t, "A database left by another run of this workflow had passed its expiry, so it was reset.", dec.Line)
+}
+
+// TestCIFamilyRecordWithoutExpiryStillRefuses tests that a family record with no
+// expiry is refused, since nothing says when it may be reclaimed.
+func TestCIFamilyRecordWithoutExpiryStillRefuses(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)
+	in := ciFamilyInput(now, time.Time{})
+	in.Now = now.Add(365 * 24 * time.Hour)
+
+	dec := decideExistingBranch(ctx, in)
+	require.False(t, dec.Reset)
+	require.Equal(t, aferrors.AFDB051, codeOf(dec.Err))
+	require.True(t, dec.Superseded)
+}
+
+// stubPlatformMachineID makes the platform machine identifier read as id for the
+// rest of the test, so no test runs ioreg. An empty id means none is readable.
+func stubPlatformMachineID(t *testing.T, id string) {
+	t.Helper()
+	prev := platformMachineID
+	t.Cleanup(func() { platformMachineID = prev })
+	platformMachineID = func() string { return id }
+}
+
+// TestFallbackMachineUsesThePlatformIDWhenNoFileGivesOne tests that with no
+// machine id file giving a value, the platform's own identifier makes the fallback
+// name distinctive, and that a file still wins over it.
+func TestFallbackMachineUsesThePlatformIDWhenNoFileGivesOne(t *testing.T) {
+	files := func(m map[string]string) func(string) ([]byte, error) {
+		return func(name string) ([]byte, error) {
+			if body, ok := m[name]; ok {
+				return []byte(body), nil
+			}
+			return nil, os.ErrNotExist
+		}
+	}
+	stubPlatformMachineID(t, "1A2B3C4D-PLATFORM")
+
+	mid, distinctive := fallbackMachine(files(nil), "host1")
+	require.True(t, distinctive)
+	require.Equal(t, "nohome|"+digest12("1A2B3C4D-PLATFORM")+"|host1", mid)
+
+	mid, distinctive = fallbackMachine(files(map[string]string{"/etc/machine-id": "abc123\n"}), "host1")
+	require.True(t, distinctive)
+	require.Equal(t, "nohome|"+digest12("abc123")+"|host1", mid, "a machine-id file is preferred over the platform id")
+}
+
+// TestFallbackMachineIsUnknownWhenNeitherFilesNorThePlatformIDGiveOne tests that
+// with no file and no platform id the fallback name is not distinctive.
+func TestFallbackMachineIsUnknownWhenNeitherFilesNorThePlatformIDGiveOne(t *testing.T) {
+	stubPlatformMachineID(t, "")
+	mid, distinctive := fallbackMachine(func(string) ([]byte, error) { return nil, os.ErrNotExist }, "host1")
+	require.False(t, distinctive)
+	require.Equal(t, "nohome|host1", mid)
+}
+
+// TestParseIOPlatformUUID tests that the platform id is read from the IOPlatformUUID
+// line of ioreg's output, and that no other output yields an empty id.
+func TestParseIOPlatformUUID(t *testing.T) {
+	real := `+-o Root  <class IORegistryEntry, id 0x100000100, retain 30>
+  {
+    "IOPlatformSerialNumber" = "C02XX0XXXXXX"
+    "IOPlatformUUID" = "4E1F2A3B-5C6D-4E7F-8A9B-0C1D2E3F4A5B"
+    "IOBusyInterest" = "IOCommand is not serializable"
+  }`
+	require.Equal(t, "4E1F2A3B-5C6D-4E7F-8A9B-0C1D2E3F4A5B", parseIOPlatformUUID(real))
+	require.Equal(t, "", parseIOPlatformUUID(`  "IOPlatformSerialNumber" = "C02XX0XXXXXX"`), "no IOPlatformUUID line")
+	require.Equal(t, "", parseIOPlatformUUID(""), "empty output")
+	require.Equal(t, "", parseIOPlatformUUID(`"IOPlatformUUID" = ""`), "an empty value")
 }

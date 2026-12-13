@@ -676,6 +676,13 @@ func (p *Provider) resetFound(ctx context.Context, existing Branch, version, env
 			// No reference is returned, so nothing journals or destroys the branch.
 			return provider.Branch{}, fmt.Errorf("supabase: record the new owner on branch %s: %w", existing.ID, err)
 		}
+		// Two machines can both PATCH this branch, and the last write wins. Read
+		// the annotation back once and fill only when it still names this owner.
+		// Anything else, or a read that fails, refuses with no reference, so the
+		// loser never fills a branch the winner is using.
+		if err := p.requireOwnerRecorded(ctx, existing.ID, owner.OwnerHash); err != nil {
+			return provider.Branch{}, err
+		}
 	}
 
 	// Start the golden dump before the reset, same as the create path.
@@ -692,6 +699,28 @@ func (p *Provider) resetFound(ctx context.Context, existing Branch, version, env
 		return b, err
 	}
 	return b, nil
+}
+
+// requireOwnerRecorded re-reads the branch with the given ID and checks that its
+// annotation still names ownerHash. It fails closed: a read error, a branch
+// that is gone, or an annotation naming another owner all refuse, and the
+// refusal carries no branch reference.
+func (p *Provider) requireOwnerRecorded(ctx context.Context, id, ownerHash string) error {
+	branches, err := p.client.ownBranches(ctx)
+	if err != nil {
+		return fmt.Errorf("supabase: re-read branch %s after recording the owner: %w", id, err)
+	}
+	for _, b := range branches {
+		if b.ID != id {
+			continue
+		}
+		ann := parseAnnotation(b.GitBranch)
+		if ownerHash == "" || ann.OwnerHash != ownerHash {
+			return anotherCheckout(ann)
+		}
+		return nil
+	}
+	return fmt.Errorf("supabase: branch %s is gone after recording the owner", id)
 }
 
 // holdsVersion reports whether a branch already holds the golden it should.
@@ -877,8 +906,9 @@ func (p *Provider) Existing(ctx context.Context, envID string) (provider.Existin
 					ProviderRef: b.ID,
 					CreatedAt:   b.CreatedAt,
 				},
-				Owner:    ownerFromAnnotation(ann),
-				HasOwner: ann.OwnerHash != "" || ann.HostHash != "" || ann.PID != 0 || !ann.Expires.IsZero(),
+				Owner: ownerFromAnnotation(ann),
+				HasOwner: ann.OwnerHash != "" || ann.HostHash != "" || ann.PID != 0 || !ann.Expires.IsZero() ||
+					ann.Family != "" || ann.RunID != 0 || ann.Attempt != 0 || ann.Job != "",
 			}, true, nil
 		}
 	}
@@ -1390,6 +1420,11 @@ func joinInts(vs []int) string {
 // environment it belongs to are kept. It refuses a branch that belongs to
 // another owner, sending no write, and it is a no-op when no branch exists.
 // Like Existing, it refuses the project's default branch with AF-DB-048.
+//
+// A renewal never shortens the lease. When the expiry already recorded is later
+// than the one given, the recorded one is written back, so a renewal from a
+// shorter lease cannot cut a longer one. The PATCH is still sent in that case,
+// so the other owner fields are refreshed from the given record.
 func (p *Provider) Renew(ctx context.Context, envID string, owner provider.OwnerRecord) error {
 	listed, err := p.client.ListBranches(ctx)
 	if err != nil {
@@ -1409,6 +1444,9 @@ func (p *Provider) Renew(ctx context.Context, envID string, owner provider.Owner
 		// An empty owner hash never renews, even on an unowned branch.
 		if owner.OwnerHash == "" || ann.OwnerHash != owner.OwnerHash {
 			return anotherCheckout(ann)
+		}
+		if ann.Expires.After(owner.Expires) {
+			owner.Expires = ann.Expires
 		}
 		next := annotationFromOwner(owner)
 		next.From = ann.From

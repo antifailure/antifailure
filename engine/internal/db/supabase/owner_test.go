@@ -328,3 +328,97 @@ func TestExistingReportsNotFound(t *testing.T) {
 	require.False(t, found)
 	require.Equal(t, provider.ExistingBranch{}, existing)
 }
+
+// TestAnnotationRoundTripsTheRunFields verifies that the CI run identity the
+// owner record carries survives the annotation's encoding and parsing.
+func TestAnnotationRoundTripsTheRunFields(t *testing.T) {
+	owner := provider.OwnerRecord{
+		OwnerHash: "owner-hash-run",
+		HostHash:  "host-hash-run",
+		PID:       777,
+		Created:   time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC),
+		Expires:   time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC),
+		Family:    "family-hash-abc",
+		RunID:     12345678901234,
+		Attempt:   3,
+		Job:       "job-hash-def",
+	}
+
+	ann := annotationFromOwner(owner)
+	ann.From = ownerTestVersion
+	ann.EnvID = "run-fields-env"
+	parsed := parseAnnotation(ann.String())
+
+	require.Equal(t, owner.Family, parsed.Family)
+	require.Equal(t, owner.RunID, parsed.RunID)
+	require.Equal(t, owner.Attempt, parsed.Attempt)
+	require.Equal(t, owner.Job, parsed.Job)
+
+	back := ownerFromAnnotation(parsed)
+	require.Equal(t, owner, back)
+}
+
+// TestAnnotationOmitsZeroRunFields verifies that a branch with no CI run
+// identity writes none of the run keys, the same as the other owner keys.
+func TestAnnotationOmitsZeroRunFields(t *testing.T) {
+	owner := provider.OwnerRecord{
+		OwnerHash: "owner-hash-local",
+		HostHash:  "host-hash-local",
+		PID:       1,
+		Created:   time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC),
+		Expires:   time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC),
+	}
+
+	s := annotationFromOwner(owner).String()
+
+	require.NotContains(t, s, "fam=")
+	require.NotContains(t, s, "run=")
+	require.NotContains(t, s, "att=")
+	require.NotContains(t, s, "job=")
+	require.Equal(t, owner, ownerFromAnnotation(parseAnnotation(s)))
+}
+
+// TestExistingReturnsTheRunFields verifies that Existing reports the CI run
+// identity recorded on a branch, and that a branch carrying only run fields
+// counts as owned.
+func TestExistingReturnsTheRunFields(t *testing.T) {
+	ctx := context.Background()
+	srcURL, tgtURL := stageSourceDBs(t)
+
+	owner := provider.OwnerRecord{
+		Family:  "family-hash-existing",
+		RunID:   987654321,
+		Attempt: 2,
+		Job:     "job-hash-existing",
+		Created: time.Now().UTC().Truncate(time.Second),
+		Expires: time.Now().UTC().Add(24 * time.Hour).Truncate(time.Second),
+	}
+
+	ann := annotationFromOwner(owner)
+	ann.From = ownerTestVersion
+	ann.EnvID = "run-fields-env"
+
+	fake := &fakeAPIForOwner{
+		branches: []Branch{
+			{
+				ID: "run-fields-branch-id", Name: PrefixEnv + branchSafe("run-fields-env"),
+				Status: "MIGRATIONS_PASSED", PreviewStatus: "ACTIVE_HEALTHY",
+				CreatedAt: time.Now().UTC(), GitBranch: ann.String(),
+			},
+		},
+		golden: Branch{
+			ID: stageGoldenID, Name: PrefixGolden + ownerTestVersion, Status: "MIGRATIONS_PASSED",
+			CreatedAt: time.Now().UTC(),
+		},
+	}
+	p := providerForOwnerTest(t, fake, goldenToSource(srcURL, tgtURL))
+
+	existing, found, err := p.Existing(ctx, "run-fields-env")
+	require.NoError(t, err)
+	require.True(t, found)
+	require.True(t, existing.HasOwner, "run fields alone make the branch owned")
+	require.Equal(t, owner.Family, existing.Owner.Family)
+	require.Equal(t, owner.RunID, existing.Owner.RunID)
+	require.Equal(t, owner.Attempt, existing.Owner.Attempt)
+	require.Equal(t, owner.Job, existing.Owner.Job)
+}

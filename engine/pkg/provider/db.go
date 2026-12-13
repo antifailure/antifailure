@@ -375,6 +375,16 @@ type OwnerRecord struct {
 	Created time.Time
 	// Expires is when the branch lease expires.
 	Expires time.Time
+	// Family is a hash of the CI family the run belongs to, empty outside CI.
+	// Like every field here it is a hash or a number, never a name or a path.
+	Family string
+	// RunID is the CI run's numeric identifier, zero outside CI.
+	RunID int64
+	// Attempt is the CI run attempt number, zero outside CI.
+	Attempt int
+	// Job is a hash of the job discriminator within the run, empty outside CI.
+	// Hashes and numbers only: never a job name, a path or a branch name.
+	Job string
 }
 
 // ownerKey is the unexported context key for OwnerRecord.

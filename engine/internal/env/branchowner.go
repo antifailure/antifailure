@@ -9,7 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -52,6 +55,9 @@ type ownerDecision struct {
 	Reset bool
 	Line  string
 	Err   error
+	// Superseded is set on a refusal because another job or run of the same CI
+	// workflow owns the branch now. Its teardown is quietly a no-op.
+	Superseded bool
 }
 
 // decideExistingBranch applies the owner policy to an existing branch.
@@ -76,6 +82,37 @@ func decideExistingBranch(ctx context.Context, in ownerPolicyInput) ownerDecisio
 		return ownerDecision{Reset: true, Line: "", Err: nil}
 	}
 
+	// Case 1b: the branch belongs to another job or run of the same CI workflow on
+	// the same ref. Each run of one workflow is a new runner, so this is decided by
+	// the run and the attempt, never by the host or the expiry: a later run or a
+	// later attempt takes over at once, and anything else is refused. An owner
+	// whose run cannot be read is never ordered, so it is refused.
+	if self.Family != "" && existing.HasOwner && existing.Owner.Family == self.Family {
+		if self.RunID > 0 && existing.Owner.RunID > 0 &&
+			(existing.Owner.RunID < self.RunID ||
+				(existing.Owner.RunID == self.RunID && existing.Owner.Attempt < self.Attempt)) {
+			line := "A database left by an earlier run of this workflow was found and reset."
+			return ownerDecision{Reset: true, Line: line, Err: nil}
+		}
+		// A newer run's record that died must not refuse forever: past its expiry
+		// plus the skew margin it is reclaimed, as an other machine's record is. A
+		// record with no expiry says nothing about when it ends, so it is refused.
+		if !existing.Owner.Expires.IsZero() && !now.Before(existing.Owner.Expires.Add(ownerExpirySkew)) {
+			line := "A database left by another run of this workflow had passed its expiry, so it was reset."
+			return ownerDecision{Reset: true, Line: line, Err: nil}
+		}
+		expiry := "unknown"
+		if !existing.Owner.Expires.IsZero() {
+			expiry = existing.Owner.Expires.Format(time.RFC3339)
+		}
+		return ownerDecision{
+			Reset:      false,
+			Line:       "",
+			Err:        aferrors.Coded(aferrors.AFDB051, "checkout", "another job or run of this workflow, which is using this environment's database; give each job its own environment, for example with --branch, or run them one at a time", "expiry", expiry),
+			Superseded: true,
+		}
+	}
+
 	// Case 2: branch has an owner, same host hash, different owner hash
 	if existing.HasOwner && existing.Owner.HostHash == self.HostHash && existing.Owner.OwnerHash != self.OwnerHash {
 		entry, ok := in.Registry[existing.Owner.OwnerHash]
@@ -93,6 +130,15 @@ func decideExistingBranch(ctx context.Context, in ownerPolicyInput) ownerDecisio
 				}
 			}
 			if now.Before(expiry.Add(ownerExpirySkew)) {
+				return ownerDecision{
+					Reset: false,
+					Line:  "",
+					Err:   aferrors.Coded(aferrors.AFDB051, "checkout", "another checkout on this machine", "expiry", expiry.Format(time.RFC3339)),
+				}
+			}
+			// The owner's expiry has passed, but its environment still has resources
+			// on this machine: something may still be running on them.
+			if in.EnvironmentHasResources != nil && in.EnvironmentHasResources(ctx) {
 				return ownerDecision{
 					Reset: false,
 					Line:  "",
@@ -371,6 +417,51 @@ func machineID(registryPath string) (string, error) {
 // identity. A variable so tests can fake the files.
 var readMachineIDFile = os.ReadFile
 
+// platformMachineID returns the operating system's own machine identifier, or ""
+// when there is none it can read. A variable so tests can fake it without running
+// a program.
+var platformMachineID = defaultPlatformMachineID
+
+// platformIDTimeout bounds the one program run that reads the platform id, so a
+// machine that is slow to answer cannot hold up a checkout.
+const platformIDTimeout = 3 * time.Second
+
+// defaultPlatformMachineID reads the macOS platform UUID from ioreg. Elsewhere, and
+// on any error, it returns "": the caller then names the machine without it. The
+// id is never logged.
+func defaultPlatformMachineID() string {
+	if runtime.GOOS != "darwin" {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), platformIDTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "ioreg", "-rd1", "-c", "IOPlatformExpertDevice").Output()
+	if err != nil {
+		return ""
+	}
+	return parseIOPlatformUUID(string(out))
+}
+
+// parseIOPlatformUUID returns the value of the IOPlatformUUID line in ioreg's
+// output, such as `"IOPlatformUUID" = "4E1F...A5B"`, trimmed. It returns "" when no
+// such line has a value.
+func parseIOPlatformUUID(output string) string {
+	for _, line := range strings.Split(output, "\n") {
+		if !strings.Contains(line, "IOPlatformUUID") {
+			continue
+		}
+		_, value, found := strings.Cut(line, "=")
+		if !found {
+			continue
+		}
+		id := strings.TrimSpace(strings.Trim(strings.TrimSpace(value), `"`))
+		if id != "" {
+			return id
+		}
+	}
+	return ""
+}
+
 // fallbackMachine names this machine when the per user machine id cannot be kept.
 // The first machine id file with a non-empty value makes the name distinctive:
 // the value is digested into it, so two machines with the same hostname still
@@ -386,6 +477,9 @@ func fallbackMachine(readFile func(string) ([]byte, error), hostname string) (mi
 		if id == "" {
 			continue
 		}
+		return "nohome|" + digest12(id) + "|" + hostname, true
+	}
+	if id := strings.TrimSpace(platformMachineID()); id != "" {
 		return "nohome|" + digest12(id) + "|" + hostname, true
 	}
 	return "nohome|" + hostname, false
@@ -429,29 +523,64 @@ func lockBranchDecision(ctx context.Context, registryPath, envID string) (releas
 	return func() { _ = l.Release() }, nil
 }
 
-// ciIdentity derives the owner and host hashes from the environment of a hosted CI
-// job. A hosted runner is a new machine on every run, so the machine id would make
-// a branch left by a cancelled run look like another machine's, and it would refuse
+// ciOwner is the identity of a hosted CI job: the owner and host hashes, and the
+// run the owner belongs to. Family is a hash of the repository, ref and workflow
+// (or GitLab project, ref and job name): every job of one family shares one
+// environment name, so a family is where two owners can collide. RunID and
+// Attempt order the owners of one family, and Job tells the jobs of one run
+// apart. Hashes and numbers only, never a name.
+type ciOwner struct {
+	OwnerHash string
+	HostHash  string
+	Family    string
+	RunID     int64
+	Attempt   int
+	Job       string
+}
+
+// ciIdentity derives the owner and host of a hosted CI job from its environment.
+// A hosted runner is a new machine on every run, so the machine id would make a
+// branch left by a cancelled run look like another machine's, and it would refuse
 // the next run of the same pull request until it expired. The job's own identity
-// survives a rerun: the same repository, ref and workflow own the branch, and a
-// different ref is another host. The hashes carry no repository or ref text.
-// ok is false outside a complete CI environment.
-func ciIdentity(getenv func(string) string) (ownerHash, hostHash string, ok bool) {
+// survives a rerun: the same repository, ref and workflow form the family, and the
+// run, attempt and job tell the owners of that family apart. Separate af
+// invocations inside one job share an environment, so they share one owner.
+//
+// A run id that cannot be read is 0, which the policy never orders: an owner whose
+// run cannot be read is refused rather than taken over. The hashes carry no
+// repository, ref or job text. ok is false outside a complete CI environment.
+func ciIdentity(getenv func(string) string) (ciOwner, bool) {
 	if getenv("GITHUB_ACTIONS") == "true" && getenv("GITHUB_REPOSITORY") != "" && getenv("GITHUB_REF") != "" {
 		repo, ref, workflow := getenv("GITHUB_REPOSITORY"), getenv("GITHUB_REF"), getenv("GITHUB_WORKFLOW")
-		// The workflow is part of the host as well as the owner: another workflow
-		// on the same ref is another job, so it is judged as another host, which
-		// waits for the owner's expiry, instead of as the same machine, which
-		// would find no registry entry and refuse forever.
-		hostHash = digest12("ci|" + repo + "|" + ref + "|" + workflow)
-		ownerHash = digest12("ci|" + repo + "|" + ref + "|" + workflow)
-		return ownerHash, hostHash, true
+		family := digest12("ci|" + repo + "|" + ref + "|" + workflow)
+		runID, err := strconv.ParseInt(getenv("GITHUB_RUN_ID"), 10, 64)
+		if err != nil {
+			runID = 0
+		}
+		attempt, err := strconv.Atoi(getenv("GITHUB_RUN_ATTEMPT"))
+		if err != nil {
+			attempt = 0
+		}
+		job := digest12("job|" + getenv("GITHUB_JOB") + "|" + getenv("RUNNER_NAME"))
+		owner := digest12(family + "|" + strconv.FormatInt(runID, 10) + "|" + strconv.Itoa(attempt) + "|" + job)
+		return ciOwner{
+			OwnerHash: owner, HostHash: digest12("cihost|" + family), Family: family,
+			RunID: runID, Attempt: attempt, Job: job,
+		}, true
 	}
 	if getenv("GITLAB_CI") == "true" && getenv("CI_PROJECT_PATH") != "" && getenv("CI_COMMIT_REF_NAME") != "" {
 		project, ref, job := getenv("CI_PROJECT_PATH"), getenv("CI_COMMIT_REF_NAME"), getenv("CI_JOB_NAME")
-		hostHash = digest12("ci|" + project + "|" + ref + "|" + job)
-		ownerHash = digest12("ci|" + project + "|" + ref + "|" + job)
-		return ownerHash, hostHash, true
+		family := digest12("ci|" + project + "|" + ref + "|" + job)
+		// A retried GitLab job gets a new, higher job id, which orders it after the
+		// attempt it retries.
+		runID, err := strconv.ParseInt(getenv("CI_JOB_ID"), 10, 64)
+		if err != nil {
+			runID = 0
+		}
+		owner := digest12(family + "|" + strconv.FormatInt(runID, 10))
+		return ciOwner{
+			OwnerHash: owner, HostHash: digest12("cihost|" + family), Family: family, RunID: runID,
+		}, true
 	}
-	return "", "", false
+	return ciOwner{}, false
 }
