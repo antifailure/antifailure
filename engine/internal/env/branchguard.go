@@ -20,25 +20,40 @@ import (
 // A hosted CI job is identified by its own repository, ref and workflow, so a
 // rerun on a new runner takes over what a cancelled run left behind. Anywhere else
 // the identity is this checkout on this machine. When the per user config
-// directory cannot be used, the machine is named by its hostname instead and the
-// registry path is empty: the provider's own owner comparison still arbitrates,
-// and a branch owned by another checkout on this machine has no registry entry
-// and is refused.
-func (o *Orchestrator) branchIdentity() (self provider.OwnerRecord, checkout, lockPath, regPath string, now time.Time, err error) {
+// directory cannot be used, the machine is named by its machine id (or, with none,
+// by its hostname alone) and the registry path is empty: the provider's own owner
+// comparison still arbitrates, and a branch owned by another checkout on this
+// machine has no registry entry and is refused.
+//
+// unknown is true when that fallback name is not distinctive either: two machines
+// may share it, so nothing can be proved about an existing branch. Such a checkout
+// gets a new random identity on every call, which matches no branch, so it may
+// create a branch that does not exist but never resets or keeps one that does.
+func (o *Orchestrator) branchIdentity() (self provider.OwnerRecord, checkout, lockPath, regPath string, now time.Time, unknown bool, err error) {
 	checkout, _ = filepath.Abs(o.opts.Root)
 	now = o.opts.Clock.Now().UTC()
 	expires := now.Add(o.ownerTTL())
 	lockPath = filepath.Join(o.opts.Root, StateDir, o.envID+".lock")
 
 	regPath, mid, idErr := registryAndMachine()
+	distinctive := true
 	if idErr != nil {
 		regPath = ""
-		host, herr := os.Hostname()
+		host, herr := hostnameFunc()
 		if herr != nil || host == "" {
 			host = "unknown"
 		}
-		mid = "nohome|" + host
-		o.progress(fmt.Sprintf("The owner registry is not available here (%s), so database ownership is checked without it.", idErr))
+		mid, distinctive = fallbackMachine(readMachineIDFile, host)
+	}
+
+	ownerHash, hostHash, ci := ciIdentity(o.getenv)
+	unknown = idErr != nil && !distinctive && !ci
+	if idErr != nil {
+		if unknown {
+			o.progress(fmt.Sprintf("The owner registry is not available here (%s) and this machine cannot be told apart from another one, so a database that already exists is not touched.", idErr))
+		} else {
+			o.progress(fmt.Sprintf("The owner registry is not available here (%s), so database ownership is checked without it.", idErr))
+		}
 	}
 
 	self = provider.OwnerRecord{
@@ -46,13 +61,70 @@ func (o *Orchestrator) branchIdentity() (self provider.OwnerRecord, checkout, lo
 		Created: now,
 		Expires: expires,
 	}
-	if ownerHash, hostHash, ok := ciIdentity(o.getenv); ok {
+	switch {
+	case ci:
 		self.OwnerHash, self.HostHash = ownerHash, hostHash
-	} else {
+	case unknown:
+		self.OwnerHash, err = unknownHash()
+		if err != nil {
+			return provider.OwnerRecord{}, "", "", "", now, false, err
+		}
+		self.HostHash, err = unknownHash()
+		if err != nil {
+			return provider.OwnerRecord{}, "", "", "", now, false, err
+		}
+	default:
 		self.OwnerHash = ownerHashFor(checkout, mid)
 		self.HostHash = hostHashFor(mid)
 	}
-	return self, checkout, lockPath, regPath, now, nil
+	return self, checkout, lockPath, regPath, now, unknown, nil
+}
+
+// hostnameFunc reads this machine's hostname. A variable so tests can name a
+// machine without changing the real one.
+var hostnameFunc = os.Hostname
+
+// noteNoRegistryHint tells the user why a refusal cannot be proved, when the owner
+// registry is unavailable. It is printed once per refusal. wait is the instant the
+// branch's owner expires, or "later" when that is not recorded.
+func (o *Orchestrator) noteNoRegistryHint(regPath string, ex provider.ExistingBranch) {
+	if regPath != "" {
+		return
+	}
+	wait := "later"
+	if ex.HasOwner && !ex.Owner.Expires.IsZero() {
+		wait = ex.Owner.Expires.Format(time.RFC3339)
+	}
+	o.progress("This checkout cannot prove it made that database because its user config directory is not usable. Make HOME or XDG_CONFIG_HOME writable and run again, or wait until " + wait + ".")
+}
+
+// unknownExpiry is the expiry an AF-DB-051 refusal names for a branch whose owner
+// is recorded, or "unknown" when it is not.
+func unknownExpiry(ex provider.ExistingBranch) string {
+	if ex.HasOwner && !ex.Owner.Expires.IsZero() {
+		return ex.Owner.Expires.Format(time.RFC3339)
+	}
+	return "unknown"
+}
+
+// journalProvesBranch reports whether this checkout's journal records the branch
+// with provider reference ref as created and committed by this checkout. Without
+// such a record an unknown checkout cannot tell its own branch from another's.
+func (o *Orchestrator) journalProvesBranch(ctx context.Context, s *session, ref string) bool {
+	if s.journal == nil || ref == "" {
+		return false
+	}
+	recs, err := s.journal.All(ctx, o.envID)
+	if err != nil {
+		return false
+	}
+	for _, r := range recs {
+		if r.Provider == s.dbProv.Name() && r.Kind == journal.KindDatabaseBranch &&
+			r.State == journal.StateCommitted && r.ExternalID == ref {
+			return true
+		}
+	}
+	return false
 }
 
 // registryAndMachine returns the owner registry path and this machine's id. Both
@@ -167,7 +239,7 @@ func (o *Orchestrator) guardedBranch(
 		return b, false, err
 	}
 
-	self, checkout, lockPath, regPath, now, err := o.branchIdentity()
+	self, checkout, lockPath, regPath, now, unknown, err := o.branchIdentity()
 	if err != nil {
 		return provider.Branch{}, false, err
 	}
@@ -203,6 +275,14 @@ func (o *Orchestrator) guardedBranch(
 		return b, false, err
 	}
 
+	// A checkout whose identity cannot be established cannot prove it owns a branch
+	// that already exists, so it leaves that branch alone and never calls the provider.
+	if unknown {
+		o.noteNoRegistryHint(regPath, ex)
+		return provider.Branch{}, false, aferrors.Coded(aferrors.AFDB051, "checkout",
+			"a checkout whose identity could not be established", "expiry", unknownExpiry(ex))
+	}
+
 	// A checkout that already owns a running environment keeps its database, so
 	// af up on a running environment does not reset it under the running services.
 	if mayKeep && !o.opts.FreshDatabase && ex.HasOwner && ex.Owner.OwnerHash == self.OwnerHash && o.environmentIsUp(ctx, s) {
@@ -213,6 +293,7 @@ func (o *Orchestrator) guardedBranch(
 
 	dec := o.decideForExisting(ctx, s, ex, self, regPath, branchEnvID, now)
 	if dec.Err != nil {
+		o.noteNoRegistryHint(regPath, ex)
 		return provider.Branch{}, false, dec.Err
 	}
 
@@ -246,7 +327,7 @@ func (o *Orchestrator) renewOwner(ctx context.Context, s *session, branchEnvID s
 	if !ok {
 		return
 	}
-	self, _, _, _, _, err := o.branchIdentity()
+	self, _, _, _, _, _, err := o.branchIdentity()
 	if err != nil {
 		o.progress("Could not refresh the database owner record: " + o.opts.Redactor.String(err.Error()))
 		return
@@ -276,7 +357,7 @@ func (o *Orchestrator) guardedDestroy(
 		return destroy(ctx)
 	}
 
-	self, _, _, regPath, now, err := o.branchIdentity()
+	self, _, _, regPath, now, unknown, err := o.branchIdentity()
 	if err != nil {
 		return err
 	}
@@ -304,14 +385,27 @@ func (o *Orchestrator) guardedDestroy(
 		return destroy(ctx)
 	}
 
+	// An unknown checkout removes a branch only when its own journal records that
+	// very branch as made by this checkout.
+	if unknown {
+		if o.journalProvesBranch(ctx, s, ex.Branch.ProviderRef) {
+			return destroy(ctx)
+		}
+		o.noteNoRegistryHint(regPath, ex)
+		return aferrors.Coded(aferrors.AFDB051, "checkout",
+			"a checkout whose identity could not be established", "expiry", unknownExpiry(ex))
+	}
+
 	dec := o.decideForExisting(ctx, s, ex, self, regPath, branchEnvID, now)
 	if dec.Err != nil {
+		o.noteNoRegistryHint(regPath, ex)
 		return dec.Err
 	}
 	if dec.Reset {
 		return destroy(ctx)
 	}
 	// Fail closed: a decision that neither resets nor refuses deletes nothing.
+	o.noteNoRegistryHint(regPath, ex)
 	return aferrors.Coded(aferrors.AFDB051, "checkout", "unknown", "expiry", "unknown")
 }
 

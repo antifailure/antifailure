@@ -1325,3 +1325,110 @@ func TestDecideSameHostMissingRegistryEntryResetsAfterExpiryPlusSkew(t *testing.
 	require.False(t, dec.Reset, "one second short of expiry plus skew is still refused")
 	require.Error(t, dec.Err)
 }
+
+// boundaryOffsets are the instants, measured from an owner's expiry, that pin the
+// skew margin: refused strictly inside it, reset from exactly its end on.
+var boundaryOffsets = []struct {
+	name  string
+	off   time.Duration
+	reset bool
+}{
+	{"expiry minus the skew", -ownerExpirySkew, false},
+	{"exactly at expiry", 0, false},
+	{"one second inside the skew margin", ownerExpirySkew - time.Second, false},
+	{"exactly at expiry plus the skew", ownerExpirySkew, true},
+	{"one second after expiry plus the skew", ownerExpirySkew + time.Second, true},
+}
+
+// TestOtherMachineBoundaryAtTheSkewMargin pins the edge of the skew margin for a
+// branch owned by another machine.
+func TestOtherMachineBoundaryAtTheSkewMargin(t *testing.T) {
+	base := time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)
+	for _, c := range boundaryOffsets {
+		t.Run(c.name, func(t *testing.T) {
+			in := ownerPolicyInput{
+				Existing: provider.ExistingBranch{
+					Branch: provider.Branch{CreatedAt: base.Add(-time.Hour)},
+					Owner: provider.OwnerRecord{
+						OwnerHash: "otherowner", HostHash: "differenthost", Created: base.Add(-time.Hour), Expires: base,
+					},
+					HasOwner: true,
+				},
+				Self:                    provider.OwnerRecord{OwnerHash: "selfowner", HostHash: "host123", Created: base, Expires: base.Add(time.Hour)},
+				Now:                     base.Add(c.off),
+				Registry:                map[string]ownerRegistryEntry{},
+				LockAlive:               func(string) bool { return false },
+				EnvironmentHasResources: func(context.Context) bool { return false },
+				TTLExpiry:               func(created time.Time) time.Time { return created.Add(24 * time.Hour) },
+			}
+			dec := decideExistingBranch(context.Background(), in)
+			if c.reset {
+				require.NoError(t, dec.Err)
+				require.True(t, dec.Reset)
+				return
+			}
+			require.False(t, dec.Reset)
+			require.Equal(t, aferrors.AFDB051, codeOf(dec.Err))
+		})
+	}
+}
+
+// TestLegacyBranchBoundaryAtTheSkewMargin pins the same five instants for a legacy
+// branch with no owner record, judged against its TTL expiry.
+func TestLegacyBranchBoundaryAtTheSkewMargin(t *testing.T) {
+	base := time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)
+	for _, c := range boundaryOffsets {
+		t.Run(c.name, func(t *testing.T) {
+			// The TTL expiry is created plus 24 hours, so created = base - 24h puts it at base.
+			in := ownerPolicyInput{
+				Existing: provider.ExistingBranch{
+					Branch:   provider.Branch{CreatedAt: base.Add(-24 * time.Hour)},
+					HasOwner: false,
+				},
+				Self:                    provider.OwnerRecord{OwnerHash: "selfowner", HostHash: "host123", Created: base, Expires: base.Add(time.Hour)},
+				Now:                     base.Add(c.off),
+				Registry:                map[string]ownerRegistryEntry{},
+				LockAlive:               func(string) bool { return false },
+				EnvironmentHasResources: func(context.Context) bool { return false },
+				TTLExpiry:               func(created time.Time) time.Time { return created.Add(24 * time.Hour) },
+			}
+			dec := decideExistingBranch(context.Background(), in)
+			if c.reset {
+				require.NoError(t, dec.Err)
+				require.True(t, dec.Reset)
+				return
+			}
+			require.False(t, dec.Reset)
+			require.Equal(t, aferrors.AFDB051, codeOf(dec.Err))
+		})
+	}
+}
+
+// TestFallbackMachineMixesTheMachineIDAndTheHostName tests the identity used when
+// the per user config directory cannot be used: the first non-empty machine id
+// file is mixed into the name, and with none the identity is not distinctive.
+func TestFallbackMachineMixesTheMachineIDAndTheHostName(t *testing.T) {
+	files := func(m map[string]string) func(string) ([]byte, error) {
+		return func(name string) ([]byte, error) {
+			if body, ok := m[name]; ok {
+				return []byte(body), nil
+			}
+			return nil, os.ErrNotExist
+		}
+	}
+
+	mid, distinctive := fallbackMachine(files(map[string]string{"/etc/machine-id": "  abc123\n"}), "host1")
+	require.True(t, distinctive)
+	require.Equal(t, "nohome|"+digest12("abc123")+"|host1", mid)
+
+	mid, distinctive = fallbackMachine(files(map[string]string{
+		"/etc/machine-id":          " \n",
+		"/var/lib/dbus/machine-id": "xyz\n",
+	}), "host1")
+	require.True(t, distinctive, "an empty first file falls through to the second")
+	require.Equal(t, "nohome|"+digest12("xyz")+"|host1", mid)
+
+	mid, distinctive = fallbackMachine(files(nil), "host1")
+	require.False(t, distinctive)
+	require.Equal(t, "nohome|host1", mid)
+}

@@ -170,7 +170,9 @@ func decideExistingBranch(ctx context.Context, in ownerPolicyInput) ownerDecisio
 		}
 		ttlExpiry := in.TTLExpiry(created)
 
-		if now.After(ttlExpiry.Add(ownerExpirySkew)) {
+		// At or after the TTL plus the skew margin, reset: the same edge as for an
+		// owner record's expiry.
+		if !now.Before(ttlExpiry.Add(ownerExpirySkew)) {
 			line := "A leftover database for this environment was found and reset."
 			return ownerDecision{Reset: true, Line: line, Err: nil}
 		}
@@ -363,6 +365,40 @@ func machineID(registryPath string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("branchowner: machine id file %s is empty", path)
+}
+
+// readMachineIDFile reads the operating system's machine id files for the fallback
+// identity. A variable so tests can fake the files.
+var readMachineIDFile = os.ReadFile
+
+// fallbackMachine names this machine when the per user machine id cannot be kept.
+// The first machine id file with a non-empty value makes the name distinctive:
+// the value is digested into it, so two machines with the same hostname still
+// differ. With no such file the name is the hostname alone, which another machine
+// may share, and distinctive is false.
+func fallbackMachine(readFile func(string) ([]byte, error), hostname string) (mid string, distinctive bool) {
+	for _, path := range []string{"/etc/machine-id", "/var/lib/dbus/machine-id"} {
+		data, err := readFile(path)
+		if err != nil {
+			continue
+		}
+		id := strings.TrimSpace(string(data))
+		if id == "" {
+			continue
+		}
+		return "nohome|" + digest12(id) + "|" + hostname, true
+	}
+	return "nohome|" + hostname, false
+}
+
+// unknownHash returns a new random 12 hex character value. An unknown checkout uses
+// it for both its owner and its host, so no existing branch can match it.
+func unknownHash() (string, error) {
+	raw := make([]byte, 8)
+	if _, err := rand.Read(raw); err != nil {
+		return "", fmt.Errorf("branchowner: generate identity: %w", err)
+	}
+	return digest12(hex.EncodeToString(raw)), nil
 }
 
 // ownerHashFor computes the owner hash from a checkout path and machine id.

@@ -1529,7 +1529,7 @@ func TestIdentityStampsAnExpiryEvenWithoutARuntimeBlock(t *testing.T) {
 	f := newGuardFixture(t, newGuardWorld(t), t.TempDir())
 	f.o.opts.Manifest.Runtime = nil
 
-	self, _, _, _, now, err := f.o.branchIdentity()
+	self, _, _, _, now, _, err := f.o.branchIdentity()
 	require.NoError(t, err)
 	require.False(t, self.Expires.IsZero(), "a zero expiry makes a foreign host refuse forever")
 	require.Equal(t, now.Add(defaultOwnerTTL), self.Expires)
@@ -1658,7 +1658,7 @@ func TestCIIdentityIgnoresAnIncompleteEnvironment(t *testing.T) {
 
 	_, _, ok := ciIdentity(f.o.getenv)
 	require.False(t, ok)
-	self, _, _, _, _, err := f.o.branchIdentity()
+	self, _, _, _, _, _, err := f.o.branchIdentity()
 	require.NoError(t, err)
 	ownerWant, hostWant := guardIdentity(t, f.root)
 	require.Equal(t, ownerWant, self.OwnerHash)
@@ -1669,14 +1669,14 @@ func TestCIIdentityIgnoresAnIncompleteEnvironment(t *testing.T) {
 // when the owner registry cannot be created, each printing the note once.
 func TestUpWorksWithoutAUsableConfigDirectory(t *testing.T) {
 	unusableConfigDir(t)
+	fakeHostname(t, "runner")
+	fakeMachineID(t, "machine-a")
 	f := newGuardFixture(t, newGuardWorld(t), t.TempDir())
 	envID := f.o.envID
 	f.create(t)
 	require.Equal(t, 1, countRegistryNotes(f.log.snapshot()))
 
-	host, err := os.Hostname()
-	require.NoError(t, err)
-	require.Equal(t, ownerHashFor(absOf(t, f.root), "nohome|"+host), f.w.db.stored(envID).Owner.OwnerHash)
+	require.Equal(t, ownerHashFor(absOf(t, f.root), fallbackMID("machine-a", "runner")), f.w.db.stored(envID).Owner.OwnerHash)
 
 	f.w.db.plantRow(envID, "row")
 	var hook guardHook
@@ -1693,6 +1693,7 @@ func TestUpWorksWithoutAUsableConfigDirectory(t *testing.T) {
 // tear down the branch it created when the owner registry is unavailable.
 func TestDownOfOwnBranchWorksWithoutAUsableConfigDirectory(t *testing.T) {
 	unusableConfigDir(t)
+	fakeMachineID(t, "machine-a")
 	f := newGuardFixture(t, newGuardWorld(t), t.TempDir())
 	envID := f.o.envID
 	f.create(t)
@@ -2078,4 +2079,292 @@ func TestCIRunOfADifferentWorkflowOnTheSameRefIsRefusedUntilExpiry(t *testing.T)
 	require.Equal(t, 1, hook.calls)
 	require.False(t, w.db.hasRow(envID))
 	require.Equal(t, []string{guardAnotherLine}, b.log.snapshot())
+}
+
+// fakeMachineID makes the machine id files read as id, so the fallback identity
+// used without a config directory is distinctive. An empty id makes both files
+// unreadable, which leaves the identity unknown. Cleanup restores the reader.
+func fakeMachineID(t *testing.T, id string) {
+	t.Helper()
+	prev := readMachineIDFile
+	t.Cleanup(func() { readMachineIDFile = prev })
+	readMachineIDFile = func(string) ([]byte, error) {
+		if id == "" {
+			return nil, os.ErrNotExist
+		}
+		return []byte(id + "\n"), nil
+	}
+}
+
+// fakeHostname makes this machine's hostname host, for the fallback identity.
+func fakeHostname(t *testing.T, host string) {
+	t.Helper()
+	prev := hostnameFunc
+	t.Cleanup(func() { hostnameFunc = prev })
+	hostnameFunc = func() (string, error) { return host, nil }
+}
+
+// fallbackMID is the machine name the fallback identity gives a machine with
+// machine id id and hostname host.
+func fallbackMID(id, host string) string {
+	return "nohome|" + digest12(id) + "|" + host
+}
+
+// journalBranch journals this checkout's database branch as committed with the
+// given external id, as af up does after a create.
+func journalBranch(t *testing.T, f *guardFixture, externalID string) {
+	t.Helper()
+	ctx := t.Context()
+	rec, err := f.s.journal.Intent(ctx, f.o.envID, f.s.dbProv.Name(), journal.KindDatabaseBranch, f.o.envID, nil)
+	require.NoError(t, err)
+	require.NoError(t, f.s.journal.Commit(ctx, rec.ID, externalID))
+}
+
+// hintLines returns the progress lines that tell the user the config directory
+// is the reason a refusal cannot be proved.
+func hintLines(lines []string) []string {
+	var out []string
+	for _, l := range lines {
+		if strings.Contains(l, "HOME or XDG_CONFIG_HOME") {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// refusalMessage returns the rendered message of a coded refusal.
+func refusalMessage(t *testing.T, err error) string {
+	t.Helper()
+	var ae *aferrors.Error
+	require.ErrorAs(t, err, &ae)
+	return ae.Message()
+}
+
+// TestSameHostnameOnTwoMachinesWithDifferentMachineIDsAreDifferentOwners tests that
+// two machines with the same hostname and the same checkout path do not share an
+// owner when their machine ids differ, so the second is refused until expiry.
+func TestSameHostnameOnTwoMachinesWithDifferentMachineIDsAreDifferentOwners(t *testing.T) {
+	unusableConfigDir(t)
+	fakeHostname(t, "runner")
+	w := newGuardWorld(t)
+	root := t.TempDir()
+
+	fakeMachineID(t, "machine-a")
+	a := newGuardFixture(t, w, root)
+	a.create(t)
+	envID := a.o.envID
+	w.db.plantRow(envID, "row")
+	ownerA := w.db.stored(envID).Owner.OwnerHash
+
+	fakeMachineID(t, "machine-b")
+	b := newGuardFixture(t, w, root)
+	require.Equal(t, envID, b.o.envID)
+	selfB, _, _, _, _, _, err := b.o.branchIdentity()
+	require.NoError(t, err)
+	require.NotEqual(t, ownerA, selfB.OwnerHash, "the machine id must tell the two owners apart")
+
+	var hook guardHook
+	_, _, err = b.o.guardedBranch(t.Context(), b.s, "v1", envID, false, hook.run)
+	requireRefused(t, err)
+	require.Contains(t, refusalMessage(t, err), "another machine")
+	require.Equal(t, 0, hook.calls)
+	require.True(t, w.db.hasRow(envID))
+
+	w.clk.Advance(a.o.ownerTTL() + ownerExpirySkew)
+	_, _, err = b.o.guardedBranch(t.Context(), b.s, "v1", envID, false, hook.run)
+	require.NoError(t, err)
+	require.Equal(t, 1, hook.calls)
+	require.False(t, w.db.hasRow(envID))
+}
+
+// TestUnknownIdentityCreatesWhenNothingExists tests that with no usable config
+// directory and no distinctive machine id, a checkout still creates a branch that
+// does not exist yet.
+func TestUnknownIdentityCreatesWhenNothingExists(t *testing.T) {
+	unusableConfigDir(t)
+	fakeMachineID(t, "")
+	f := newGuardFixture(t, newGuardWorld(t), t.TempDir())
+	envID := f.o.envID
+	var hook guardHook
+
+	_, kept, err := f.o.guardedBranch(t.Context(), f.s, "v1", envID, false, hook.run)
+	require.NoError(t, err)
+	require.False(t, kept)
+	require.Equal(t, 1, hook.calls)
+	require.Equal(t, 1, f.w.db.calls(envID))
+	require.Equal(t, 1, countRegistryNotes(f.log.snapshot()))
+	require.Contains(t, f.log.snapshot()[0], "cannot be told apart from another one")
+	require.Empty(t, hintLines(f.log.snapshot()), "a create is not a refusal, so no hint")
+}
+
+// TestUnknownIdentityRefusesAFoundBranchAndNeverCallsTheProvider tests that an
+// unknown checkout refuses a database that already exists, without calling the
+// provider, running before, or touching the rows, and says why once.
+func TestUnknownIdentityRefusesAFoundBranchAndNeverCallsTheProvider(t *testing.T) {
+	unusableConfigDir(t)
+	fakeMachineID(t, "")
+	f := newGuardFixture(t, newGuardWorld(t), t.TempDir())
+	envID := f.o.envID
+	f.create(t)
+	require.Equal(t, 1, f.w.db.calls(envID))
+	f.w.db.plantRow(envID, "row")
+	var hook guardHook
+
+	_, kept, err := f.o.guardedBranch(t.Context(), f.s, "v1", envID, false, hook.run)
+	requireRefused(t, err)
+	require.False(t, kept)
+	require.Contains(t, refusalMessage(t, err), "a checkout whose identity could not be established")
+	require.Equal(t, 0, hook.calls, "before must not run")
+	require.Equal(t, 1, f.w.db.calls(envID), "the provider must not be called")
+	require.True(t, f.w.db.hasRow(envID))
+	require.Len(t, hintLines(f.log.snapshot()), 1, "the hint is printed once")
+}
+
+// TestUnknownIdentityDestroysABranchItsJournalProves tests that an unknown checkout
+// removes a branch only when its own journal records it as made by this checkout.
+func TestUnknownIdentityDestroysABranchItsJournalProves(t *testing.T) {
+	unusableConfigDir(t)
+	fakeMachineID(t, "")
+	f := newGuardFixture(t, newGuardWorld(t), t.TempDir())
+	envID := f.o.envID
+	f.create(t)
+	journalBranch(t, f, "branch-"+envID)
+
+	err := f.o.guardedDestroy(t.Context(), f.s, envID, "", func(ctx context.Context) error {
+		return f.w.db.Destroy(ctx, provider.Branch{EnvID: envID})
+	})
+	require.NoError(t, err)
+	require.Equal(t, 1, f.w.db.destroys(envID))
+	require.Empty(t, hintLines(f.log.snapshot()))
+}
+
+// TestUnknownIdentityRefusesToDestroyABranchWithoutJournalProof tests that an
+// unknown checkout does not remove a branch when its journal records a different
+// branch, or records none.
+func TestUnknownIdentityRefusesToDestroyABranchWithoutJournalProof(t *testing.T) {
+	cases := []struct {
+		name    string
+		journal string // external id of a committed record; empty journals nothing
+	}{
+		{"a committed record names a different branch", "branch-someone-else"},
+		{"no record at all", ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			unusableConfigDir(t)
+			fakeMachineID(t, "")
+			f := newGuardFixture(t, newGuardWorld(t), t.TempDir())
+			envID := f.o.envID
+			f.create(t)
+			if c.journal != "" {
+				journalBranch(t, f, c.journal)
+			}
+			f.w.db.plantRow(envID, "row")
+			destroyed := 0
+
+			err := f.o.guardedDestroy(t.Context(), f.s, envID, "", func(ctx context.Context) error {
+				destroyed++
+				return f.w.db.Destroy(ctx, provider.Branch{EnvID: envID})
+			})
+			requireRefused(t, err)
+			require.Equal(t, 0, destroyed)
+			require.Equal(t, 0, f.w.db.destroys(envID))
+			require.True(t, f.w.db.hasRow(envID))
+			require.Len(t, hintLines(f.log.snapshot()), 1, "the hint is printed once")
+		})
+	}
+}
+
+// TestBranchCreatedWithTheConfigDirIdThenHomeLostGivesAClearRefusal tests that a
+// branch made while the config directory worked, and found after it stopped
+// working, is refused with a message that says how to fix it.
+func TestBranchCreatedWithTheConfigDirIdThenHomeLostGivesAClearRefusal(t *testing.T) {
+	isolateGuardRegistry(t)
+	fakeMachineID(t, "machine-a")
+	f := newGuardFixture(t, newGuardWorld(t), t.TempDir())
+	envID := f.o.envID
+	f.create(t)
+	f.w.db.plantRow(envID, "row")
+
+	unusableConfigDir(t)
+	var hook guardHook
+	_, _, err := f.o.guardedBranch(t.Context(), f.s, "v1", envID, false, hook.run)
+	requireRefused(t, err)
+	require.Equal(t, 0, hook.calls)
+	hints := hintLines(f.log.snapshot())
+	require.Len(t, hints, 1)
+	require.Contains(t, hints[0], "This checkout cannot prove it made that database")
+	require.Contains(t, hints[0], "wait until")
+}
+
+// TestCIIdentityIsNeverUsedWithoutGitHubActionsTrue tests that the CI identity
+// needs GITHUB_ACTIONS to be "true": the repository and ref variables alone do not
+// make a job's identity, which stays this machine's.
+func TestCIIdentityIsNeverUsedWithoutGitHubActionsTrue(t *testing.T) {
+	for _, actions := range []string{"", "false"} {
+		t.Run("GITHUB_ACTIONS="+actions, func(t *testing.T) {
+			isolateGuardRegistry(t)
+			f := newGuardFixture(t, newGuardWorld(t), t.TempDir())
+			env := map[string]string{"GITHUB_REPOSITORY": "acme/app", "GITHUB_REF": "refs/heads/main", "GITHUB_WORKFLOW": "ci"}
+			if actions != "" {
+				env["GITHUB_ACTIONS"] = actions
+			}
+			withCIEnv(f, env)
+
+			_, _, ok := ciIdentity(f.o.getenv)
+			require.False(t, ok)
+			self, _, _, _, _, _, err := f.o.branchIdentity()
+			require.NoError(t, err)
+			ownerWant, hostWant := guardIdentity(t, f.root)
+			require.Equal(t, ownerWant, self.OwnerHash)
+			require.Equal(t, hostWant, self.HostHash)
+		})
+	}
+}
+
+// TestTwoConcurrentRunsOfTheSameRefShareOneOwner tests that two runs of the same
+// CI ref share one owner, so the later run resets what the earlier one left.
+//
+// Known limit: the owner is the repository, ref and workflow, not the run. Two
+// runs of one ref that overlap therefore take the same owner, and the later one
+// resets the earlier one's database. The planned fix is a per run id in the owner.
+func TestTwoConcurrentRunsOfTheSameRefShareOneOwner(t *testing.T) {
+	w := newGuardWorld(t)
+	isolateGuardRegistry(t)
+	a := newGuardFixture(t, w, t.TempDir())
+	withCIEnv(a, ghEnv("refs/heads/main", "ci"))
+	a.create(t)
+	envID := a.o.envID
+	w.db.plantRow(envID, "row")
+
+	isolateGuardRegistry(t)
+	b := newGuardFixture(t, w, t.TempDir())
+	withCIEnv(b, ghEnv("refs/heads/main", "ci"))
+	selfA, _, _, _, _, _, err := a.o.branchIdentity()
+	require.NoError(t, err)
+	selfB, _, _, _, _, _, err := b.o.branchIdentity()
+	require.NoError(t, err)
+	require.Equal(t, selfA.OwnerHash, selfB.OwnerHash)
+
+	var hook guardHook
+	_, _, err = b.o.guardedBranch(t.Context(), b.s, "v1", envID, false, hook.run)
+	require.NoError(t, err)
+	require.Equal(t, 1, hook.calls)
+	require.False(t, w.db.hasRow(envID))
+	require.Equal(t, []string{guardLeftoverLine}, b.log.snapshot())
+}
+
+// TestRenewIsANoOpForAProviderWithoutTheInterface tests that a database provider
+// without Renew makes the owner refresh a silent no-op.
+func TestRenewIsANoOpForAProviderWithoutTheInterface(t *testing.T) {
+	isolateGuardRegistry(t)
+	f := newGuardFixture(t, newGuardWorld(t), t.TempDir())
+	f.s.dbProv = newFakeDB("plain")
+	_, isRenewer := f.s.dbProv.(provider.OwnerRenewer)
+	require.False(t, isRenewer)
+
+	require.NotPanics(t, func() {
+		f.o.renewOwner(t.Context(), f.s, f.o.envID, guardNow.Add(time.Hour))
+	})
+	require.Empty(t, f.log.snapshot(), "no warning for a provider that cannot renew")
 }
