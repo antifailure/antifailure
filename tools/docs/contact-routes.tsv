@@ -74,8 +74,8 @@ www/components/home/visuals/headerMinis.tsx	ada@corp.io	not-a-route	the same inv
 www/lib/site.ts	vir@antifailure.dev	receives	Vir Sanghavi supplied this as the business contact on 2026-09-26. MX checked the same day returned `10 mx1.forwardemail.net.` and `10 mx2.forwardemail.net.`; no test message was sent. The owner confirmation establishes the intended recipient, while DNS establishes inbound routing.
 .changes/a-code-of-conduct-that-routed-complaints-into-silence.md	conduct@antifailure.dev	records-a-defect	the fragment recording that the code of conduct stopped naming it, beside the DNS reason nothing sent there was delivered.
 .changes/a-code-of-conduct-that-routed-complaints-into-silence.md	status@antifailure.dev	records-a-defect	the same fragment, recording that the status workflow stopped committing under it.
-.github/workflows/ci.yml	conduct@antifailure.dev	records-a-defect	named in the comment above the contactcheck step as the defect the step exists for, with the DNS reason beside it.
-.github/workflows/ci.yml	security@antifailure.dev	records-a-defect	the other half of the same comment.
+.github/workflows/nightly.yml	conduct@antifailure.dev	records-a-defect	named in the comment above the contactcheck step in the nightly workflow as the defect the step exists for, with the DNS reason beside it.
+.github/workflows/nightly.yml	security@antifailure.dev	records-a-defect	the other half of the same comment.
 justfile	conduct@antifailure.dev	records-a-defect	named in the comment above the contactcheck recipe as the defect the recipe exists for, with the DNS reason beside it.
 justfile	security@antifailure.dev	records-a-defect	the other half of the same comment.
 engine/internal/cli/github.go	git@github.com	not-a-route	the ssh user and host of a GitHub remote URL, git@github.com:owner/repo, which af init reads out of .git/config to decide whether to write the workflow. It is a spelling the code recognises, not an address anybody is sent to.
