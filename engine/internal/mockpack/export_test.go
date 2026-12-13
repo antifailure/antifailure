@@ -34,3 +34,11 @@ func SanitizeWithClockForTest(contentType string, body []byte, deadline time.Tim
 func HiddenByEncodingForTest(in string) (hidden bool, probes int) {
 	return hiddenByEncodingCount(in, nil)
 }
+
+// SetCrossGapWorkBudgetForTest sets the crossGapWorkBudget for testing and
+// returns a function that restores the previous value.
+func SetCrossGapWorkBudgetForTest(n int) (restore func()) {
+	old := crossGapWorkBudget
+	crossGapWorkBudget = n
+	return func() { crossGapWorkBudget = old }
+}

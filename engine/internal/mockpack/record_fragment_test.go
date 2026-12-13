@@ -3,6 +3,7 @@ package mockpack_test
 import (
 	"bytes"
 	"encoding/xml"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -165,4 +166,52 @@ func TestFragment_EmailInOneElementIsCleanedInPlace(t *testing.T) {
 	require.NotContains(t, outText, "a@b.example.test", "real email address was not removed in text/plain")
 	require.Contains(t, outText, "user@example.test", "placeholder email missing in text/plain")
 	require.Contains(t, outText, "<p>x</p>", "clean element <p>x</p> was not preserved in text/plain")
+}
+
+// TestCrossBoundaryWorkBudgetFailsClosed verifies that the cross-boundary
+// work budget bounds the work and fails closed when exhausted.
+func TestCrossBoundaryWorkBudgetFailsClosed(t *testing.T) {
+	// Case 1: one finding that spans many gaps.
+	// Build: <r><e>sk_</e> + 300 x <e>aaaaaaaaaa</e> + </r>
+	// Joined text: sk_aaaaaaaaaa... (token shape spanning 300 gaps, no own span).
+	// With default budget, the document must be replaced whole (Sanitize returns nil).
+	var b strings.Builder
+	b.WriteString("<r><e>sk_</e>")
+	for i := 0; i < 300; i++ {
+		b.WriteString("<e>aaaaaaaaaa</e>")
+	}
+	b.WriteString("</r>")
+	body := b.String()
+	clean, _ := mockpack.Sanitize("application/xml", []byte(body))
+	require.Nil(t, clean, "document with one finding spanning many gaps must be dropped (out == nil)")
+
+	// Case 2: a clean document with 300 <e>word</e> elements plus 300 emails
+	// each inside one run, so nothing spans a gap.
+	// With default budget: must come back non-nil and without any real address.
+	// With budget set to 1: must come back nil (budget exhausted = leak).
+	b.Reset()
+	for i := 0; i < 300; i++ {
+		b.WriteString("<e>word</e>")
+	}
+	for i := 0; i < 300; i++ {
+		b.WriteString("<e>")
+		fmt.Fprintf(&b, "u%d@b.example.test", i)
+		b.WriteString("</e>")
+	}
+	body2 := "<r>" + b.String() + "</r>"
+
+	// Default budget: should pass (non-nil, no real addresses).
+	clean2, _ := mockpack.Sanitize("application/xml", []byte(body2))
+	require.NotNil(t, clean2, "clean document must not be dropped with default budget")
+	out2 := string(clean2)
+	for i := 0; i < 300; i++ {
+		require.NotContains(t, out2, fmt.Sprintf("u%d@b.example.test", i), "real email must be removed")
+		require.Contains(t, out2, "user@example.test", "placeholder email must be present")
+	}
+
+	// Budget = 1: should fail closed (nil).
+	restore := mockpack.SetCrossGapWorkBudgetForTest(1)
+	defer restore()
+	clean3, _ := mockpack.Sanitize("application/xml", []byte(body2))
+	require.Nil(t, clean3, "document must be dropped when budget exhausted (budget=1)")
 }

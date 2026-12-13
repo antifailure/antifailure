@@ -217,6 +217,11 @@ const maxNestDepth = 8
 // attribute names stays cheap.
 const maxXMLAttrs = 1000
 
+// crossGapWorkBudget bounds the work crossesGap may do. It counts steps
+// (each gap examined, each own span examined, each finding examined), not
+// time. A document that needs more is treated as a leak, fail closed.
+var crossGapWorkBudget = 20_000_000
+
 // countXMLAttrs counts the attributes of an element that are not namespace
 // declarations, which are dropped from the output.
 func countXMLAttrs(attrs []xml.Attr) int {
@@ -275,23 +280,16 @@ func (s *sanitizer) now() time.Time {
 	return time.Now()
 }
 
-// leakCount returns how many leak findings s holds. Each finding is one of:
-//   - a URL match changed by probe.urlText;
-//   - each value-rule match that is not skipped and not its own replacement;
-//   - each credentialValues span that the current code treats as a leak
-//     (placeholderTail / first-token / REDACTED-plus-words conditions);
-//   - plus len(secretElementSpans(s)).
-//
-// If limit > 0, returns early as soon as the count reaches limit.
-// limit == 0 counts all findings.
-func leakCount(s string, limit int) int {
-	count := 0
+// leaks reports whether a string still holds a credential or personal shape. It
+// is read-only, and a value that already reads as a placeholder is not a leak,
+// so sanitized output is not flagged when it is checked again. A credential
+// name whose value does not start with the placeholder is a leak, and so is a
+// URL with userinfo or a sensitive parameter, and a value-rule match that is
+// not its own replacement.
+func leaks(s string) bool {
 	probe := &sanitizer{}
 	if urlPattern.ReplaceAllStringFunc(s, probe.urlText) != s {
-		count++
-		if limit > 0 && count >= limit {
-			return count
-		}
+		return true
 	}
 	for _, rule := range valueRules {
 		for _, m := range rule.re.FindAllString(s, -1) {
@@ -299,10 +297,7 @@ func leakCount(s string, limit int) int {
 				continue
 			}
 			if m != rule.replacement {
-				count++
-				if limit > 0 && count >= limit {
-					return count
-				}
+				return true
 			}
 		}
 	}
@@ -316,40 +311,20 @@ func leakCount(s string, limit int) int {
 		}
 		first := firstToken(skipped)
 		if first != "" && first != secretPlaceholder {
-			count++
-			if limit > 0 && count >= limit {
-				return count
-			}
+			return true
 		}
 		// The placeholder followed by more words on the same value, such as
 		// REDACTED hunter2, is not ours: the sanitizer replaces a value to the end
 		// of its line, so it never leaves words after the placeholder.
 		if first == secretPlaceholder {
 			if rest := skipped[len(first):]; rest != "" && isSpaceByte(rest[0]) && strings.TrimSpace(rest) != "" {
-				count++
-				if limit > 0 && count >= limit {
-					return count
-				}
+				return true
 			}
 		}
 	}
 	// A named element whose text is a credential or a personal value is a leak,
 	// the same as elementValues would replace it.
-	count += len(secretElementSpans(s))
-	if limit > 0 && count >= limit {
-		return count
-	}
-	return count
-}
-
-// leaks reports whether a string still holds a credential or personal shape. It
-// is read-only, and a value that already reads as a placeholder is not a leak,
-// so sanitized output is not flagged when it is checked again. A credential
-// name whose value does not start with the placeholder is a leak, and so is a
-// URL with userinfo or a sensitive parameter, and a value-rule match that is
-// not its own replacement.
-func leaks(s string) bool {
-	return leakCount(s, 1) > 0
+	return len(secretElementSpans(s)) > 0
 }
 
 // firstToken returns the part of a value before the first quote, separator or
@@ -542,43 +517,231 @@ func xmlCharData(doc string) (joined, spaced string, ok bool) {
 	return strings.Join(parts, ""), strings.Join(parts, " "), true
 }
 
-// crossBoundaryLeak reports whether the original pre-redaction character data,
-// when joined or spaced, reads as a credential or personal value even after
-// the walk has cleaned each run individually. A name and a value that sit in
-// different runs, separated by markup, read as one credential in the joined or
-// spaced text even when the walk erased the name run; rows W1..W4.
-// A leak that exists only across runs (a name and its value in different runs
-// separated by markup, even when the walk erased the name run) makes the
-// joined or spaced text hold more findings than the runs hold separately;
-// leaks held by one run are cleaned in place and do not fail the value
-// (rows W, X, Y; in place: TestFragment_EmailInOneElementIsCleanedInPlace).
-// Counts are uncapped so many self-contained leaks cannot make equal capped
-// counts read as no cross-run leak; out of time counts as a leak.
-func (s *sanitizer) crossBoundaryLeak(runs []string) bool {
-	if len(runs) == 0 {
+// attrGapSkipsRule reports whether detector 1 (valueRules) should skip an
+// attribute-adjacent gap for this rule. It returns true only for the generic
+// shapes that unrelated attribute values join into: rule.mixed, the phone
+// replacement, or the 32+ hex rule. Prefix-anchored token rules (sk_, AKIA,
+// ghp_, JWT, bearer, private key...) and the email rule are NOT skipped, so
+// they are still checked across attribute gaps.
+func attrGapSkipsRule(rule valueRule) bool {
+	if rule.mixed {
+		return true
+	}
+	if rule.replacement == placeholderPhone {
+		return true
+	}
+	if strings.HasPrefix(rule.re.String(), `\b[0-9a-fA-F]{32,}`) {
+		return true
+	}
+	return false
+}
+
+// crossesGap reports whether any finding in text spans one of the run boundaries.
+// A finding [a,b) spans gap [lo,hi) when:
+//   - for value shapes: a < lo && b > hi
+//   - for credential name+separator spans: a < lo && b >= hi (b = valueStart)
+//
+// For detector 1 (valueRules), a finding that spans a gap is ignored when it
+// overlaps an "own" span: the same finding computed on the run alone, shifted by
+// the run's offset in the joined text. This exempts leaks that one run holds and
+// the walk cleans in place (rows K, TestFragment_EmailInOneElementIsCleanedInPlace).
+// Detector 2 (urlPattern) gets NO own-span exemption: a crossing URL finding
+// always fails the value; a credential URL next to sibling text is replaced
+// whole, which is safe. For detector 1, a gap adjacent to an attribute run is
+// skipped only when attrGapSkipsRule(rule) is true (generic shapes: mixed,
+// placeholderPhone, 32+ hex). Prefix-anchored token rules and the email rule
+// are still checked across attribute gaps. Detector 2 keeps skipping all
+// attribute gaps. Detector 3 (credential name+separator) stays as it was: any
+// span that crosses a boundary fails.
+func crossesGap(text string, runs []string, attr []bool, sep string) bool {
+	// Build gaps and run start offsets from runs and separator.
+	// runOffsets[i] = start offset of runs[i] in the joined text.
+	// gaps[i] = [end of runs[i], end of runs[i] + len(sep)] for i < len(runs)-1.
+	var gaps [][2]int
+	var runOffsets []int
+	offset := 0
+	for i := 0; i < len(runs); i++ {
+		runOffsets = append(runOffsets, offset)
+		if i < len(runs)-1 {
+			offset += len(runs[i])
+			gaps = append(gaps, [2]int{offset, offset + len(sep)})
+			offset += len(sep)
+		} else {
+			offset += len(runs[i])
+		}
+	}
+
+	// Work budget: each examined gap, own span, or finding costs 1.
+	work := 0
+	spend := func(n int) bool {
+		work += n
+		return work <= crossGapWorkBudget
+	}
+
+	// Helper: compute "own" spans for detector 1 (valueRules) on a single run.
+	// Returns spans [start, end) in the run's local coordinates.
+	ownSpans := func(run string) [][2]int {
+		var spans [][2]int
+		// Detector 1: valueRules on this run alone
+		for _, rule := range valueRules {
+			for _, m := range rule.re.FindAllStringIndex(run, -1) {
+				if skipMatch(rule, run[m[0]:m[1]]) {
+					continue
+				}
+				if run[m[0]:m[1]] == rule.replacement {
+					continue
+				}
+				spans = append(spans, [2]int{m[0], m[1]})
+			}
+		}
+		return spans
+	}
+
+	// Collect all own spans shifted to joined-text coordinates.
+	var own [][2]int
+	for i, run := range runs {
+		for _, sp := range ownSpans(run) {
+			own = append(own, [2]int{sp[0] + runOffsets[i], sp[1] + runOffsets[i]})
+		}
+	}
+
+	// Build sorted own spans and prefix-max array for O(log n) overlap queries.
+	sort.Slice(own, func(i, j int) bool { return own[i][0] < own[j][0] })
+	prefMax := make([]int, len(own))
+	for i, o := range own {
+		if i == 0 {
+			prefMax[i] = o[1]
+		} else {
+			if prefMax[i-1] > o[1] {
+				prefMax[i] = prefMax[i-1]
+			} else {
+				prefMax[i] = o[1]
+			}
+		}
+	}
+
+	// overlapsOwn checks whether [a,b) overlaps any own span in O(log n).
+	// own is sorted by start; prefMax[i] = max end of own[0..i].
+	overlapsOwn := func(a, b int) bool {
+		if !spend(1) {
+			return true // budget exhausted = leak
+		}
+		// Find first own span with start >= b.
+		k := sort.Search(len(own), func(i int) bool { return own[i][0] >= b })
+		// Spans starting before b are own[:k]; overlap iff k > 0 && prefMax[k-1] > a.
+		return k > 0 && prefMax[k-1] > a
+	}
+
+	// Helper: should this gap be skipped for detectors 1 and 2?
+	// Gap i sits between runs[i] and runs[i+1]; skip when attr[i] || attr[i+1].
+	skipGap := func(i int) bool {
+		if i < 0 || i >= len(attr) {
+			return false
+		}
+		return attr[i] || attr[i+1]
+	}
+
+	// Detector 1: valueRules matches in joined text
+	for _, rule := range valueRules {
+		for _, m := range rule.re.FindAllStringIndex(text, -1) {
+			if skipMatch(rule, text[m[0]:m[1]]) {
+				continue
+			}
+			if text[m[0]:m[1]] == rule.replacement {
+				continue
+			}
+			// Finding [m[0], m[1]) spans a gap when a < lo && b > hi.
+			// gaps is sorted and non-overlapping. Find first gap with lo > a.
+			a, b := m[0], m[1]
+			gi := sort.Search(len(gaps), func(i int) bool { return gaps[i][0] > a })
+			for ; gi < len(gaps) && gaps[gi][1] < b; gi++ {
+				if !spend(1) {
+					return true // budget exhausted = leak
+				}
+				// Skip gaps adjacent to attribute runs only for generic shapes
+				// that unrelated attribute values join into.
+				if skipGap(gi) && attrGapSkipsRule(rule) {
+					continue
+				}
+				// Exempt if this finding overlaps an own span (leak one run holds).
+				if !overlapsOwn(a, b) {
+					return true
+				}
+			}
+		}
+	}
+
+	// Detector 2: urlPattern matches in joined text
+	probe := &sanitizer{}
+	for _, m := range urlPattern.FindAllStringIndex(text, -1) {
+		if probe.urlText(text[m[0]:m[1]]) != text[m[0]:m[1]] {
+			a, b := m[0], m[1]
+			// Finding spans a gap when a < lo && b > hi.
+			gi := sort.Search(len(gaps), func(i int) bool { return gaps[i][0] > a })
+			for ; gi < len(gaps) && gaps[gi][1] < b; gi++ {
+				if !spend(1) {
+					return true // budget exhausted = leak
+				}
+				// Skip gaps adjacent to attribute runs for detector 2.
+				if skipGap(gi) {
+					continue
+				}
+				// NO own-span exemption for detector 2: a crossing URL always fails.
+				return true
+			}
+		}
+	}
+
+	// Detector 3: credential scan (keyValueMatch) - unchanged logic.
+	// Any credential name+separator span that crosses a boundary fails.
+	for ns, ne, vs, ok := keyValueMatch(text, 0); ok; ns, ne, vs, ok = keyValueMatch(text, vs) {
+		if isSecretName(normalizeName(text[ns:ne])) {
+			// span is [ns, vs) for credential name+separator
+			// spans a gap when ns < lo && vs >= hi.
+			gi := sort.Search(len(gaps), func(i int) bool { return gaps[i][0] > ns })
+			if !spend(1) {
+				return true // budget exhausted = leak
+			}
+			if gi < len(gaps) && gaps[gi][1] <= vs {
+				// Found a gap that this credential span crosses.
+				return true
+			}
+		}
+		// Do NOT cap or consume matches; a name inside an earlier value is still examined.
+	}
+
+	return false
+}
+
+// crossBoundaryLeak reports whether the original pre-redaction character data
+// runs, when joined or spaced, read as a credential or personal value that
+// crosses a run boundary. A leak held by one run is cleaned in place; only a
+// finding that crosses a run boundary fails the whole value (rows AA, W, X, Y,
+// AT). Detector 3 of crossesGap covers a run that ends in a credential name
+// before another run, including a name inside an earlier value.
+// attr marks whether each run is an attribute value. For detector 1
+// (valueRules), an attribute-adjacent gap is skipped only for generic shapes
+// that unrelated attribute values join into: mixed rules, the phone replacement,
+// and the 32+ hex rule (see attrGapSkipsRule). Prefix-anchored token rules and
+// the email rule are still checked across attribute gaps. Detector 2 (URL)
+// keeps skipping all attribute gaps.
+// tick is called before each check; nil means unlimited. A false tick returns
+// true = fail closed.
+func crossBoundaryLeak(runs []string, attr []bool, tick func() bool) bool {
+	if len(runs) < 2 {
 		return false
 	}
-	// own is the total leak count across all runs individually.
-	own := 0
-	for _, r := range runs {
-		if !s.tick() {
+	// Check joined and spaced for findings that cross boundaries.
+	for _, sep := range []string{"", " "} {
+		if tick != nil && !tick() {
 			return true
 		}
-		own += leakCount(r, 0)
+		text := strings.Join(runs, sep)
+		if crossesGap(text, runs, attr, sep) {
+			return true
+		}
 	}
-	// The sanitizer's own placeholders are removed first. Otherwise a placeholder
-	// that sits against other text, such as Test followed by user@example.test,
-	// would read as one new value that no part of the document holds.
-	placeholders := strings.NewReplacer(secretPlaceholder, "", placeholderEmail, "", placeholderPhone, "")
-	if !s.tick() {
-		return true
-	}
-	joined := placeholders.Replace(strings.Join(runs, ""))
-	if !s.tick() {
-		return true
-	}
-	spaced := placeholders.Replace(strings.Join(runs, " "))
-	return leakCount(joined, 0) > own || leakCount(spaced, 0) > own
+	return false
 }
 
 // xmlSplitLeaks reports whether an XML document, as written, still holds a
@@ -1635,6 +1798,10 @@ func (s *sanitizer) xmlWalk(body []byte, fragment bool) ([]byte, bool) {
 	// After the walk ends, crossBoundaryLeak checks whether the joined or spaced
 	// runs still read as a credential.
 	var origRuns []string
+	// attr marks whether each run in origRuns is an attribute value.
+	// Attribute values are not read as value shapes across gaps, because
+	// unrelated attribute values (numbers) would join into a phone shape.
+	var attr []bool
 	// splitChecked guards the fragment-mode raw check at depth zero: it runs once
 	// per walk, before the first run at depth zero is sanitized.
 	splitChecked := false
@@ -1652,6 +1819,7 @@ func (s *sanitizer) xmlWalk(body []byte, fragment bool) ([]byte, bool) {
 		// in the next run (rows Y2, Y3).
 		if strings.TrimSpace(run) != "" {
 			origRuns = append(origRuns, run)
+			attr = append(attr, false)
 		}
 		var level xmlLevel
 		if len(stack) > 0 {
@@ -1701,7 +1869,7 @@ func (s *sanitizer) xmlWalk(body []byte, fragment bool) ([]byte, bool) {
 			}
 			// After the final flush, check whether the original runs, joined or
 			// spaced, still leak a credential split across markup boundaries.
-			if s.crossBoundaryLeak(origRuns) {
+			if crossBoundaryLeak(origRuns, attr, s.tick) {
 				return nil, false
 			}
 			break
@@ -1753,6 +1921,11 @@ func (s *sanitizer) xmlWalk(body []byte, fragment bool) ([]byte, bool) {
 				}
 				if a.Name.Space == "xmlns" || (a.Name.Space == "" && a.Name.Local == "xmlns") {
 					continue
+				}
+				// Record the original attribute value (non-blank) before sanitization.
+				if strings.TrimSpace(a.Value) != "" {
+					origRuns = append(origRuns, a.Value)
+					attr = append(attr, true)
 				}
 				attrName := a.Name.Local
 				if leaks(attrName) {
@@ -2751,6 +2924,13 @@ func xmlDocLeaks(text, at string, depth int, fragment bool) ([]string, error) {
 	dec := xml.NewDecoder(strings.NewReader(text))
 	var stack []xmlLevel
 	var found []string
+	// origRuns collects the original pre-redaction character data runs and
+	// attribute values for cross-boundary leak checking (rows AA, AT).
+	var origRuns []string
+	// attr marks whether each run in origRuns is an attribute value.
+	// Attribute values are not read as value shapes across gaps, because
+	// unrelated attribute values (numbers) would join into a phone shape.
+	var attr []bool
 	// elements counts the start tags, so a leaking element name is reported by
 	// its position. outside is set by non-whitespace text outside the root (document mode only).
 	elements := 0
@@ -2797,6 +2977,11 @@ func xmlDocLeaks(text, at string, depth int, fragment bool) ([]string, error) {
 				found = append(found, nested...)
 			}
 		}
+		// Record non-blank run for cross-boundary check.
+		if trimmed != "" {
+			origRuns = append(origRuns, text)
+			attr = append(attr, false)
+		}
 	}
 	for {
 		tok, err := dec.Token()
@@ -2806,6 +2991,10 @@ func xmlDocLeaks(text, at string, depth int, fragment bool) ([]string, error) {
 			// In fragment mode this check is skipped; text outside is handled in flush.
 			if !fragment && elements > 0 && outside {
 				found = append(found, at+"/text()")
+			}
+			// Cross-boundary leak check (same as xmlWalk).
+			if crossBoundaryLeak(origRuns, attr, nil) {
+				found = append(found, at+"/<cross-run>")
 			}
 			return found, nil
 		}
@@ -2839,6 +3028,11 @@ func xmlDocLeaks(text, at string, depth int, fragment bool) ([]string, error) {
 			for idx, a := range attrs {
 				if a.Name.Space == "xmlns" || (a.Name.Space == "" && a.Name.Local == "xmlns") {
 					continue
+				}
+				// Record the original attribute value (non-blank) for cross-boundary check.
+				if strings.TrimSpace(a.Value) != "" {
+					origRuns = append(origRuns, a.Value)
+					attr = append(attr, true)
 				}
 				key := normalizeName(a.Name.Local)
 				// A leaking attribute name is reported by position, so the name is not
