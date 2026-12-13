@@ -64,7 +64,21 @@ concurrency:
   #
   # There is no clause for tags because this workflow does not run on one. The
   # `on:` block above is a push to main and a pull request and nothing else.
-  group: ${{ github.ref == 'refs/heads/main' && 'ci-main' || format('{0}-{1}', github.workflow, github.ref) }}
+  #
+  # DEPENDABOT PULL REQUESTS SHARE ONE GROUP. Each open Dependabot pull request
+  # started a full run of about twenty-five jobs in a group of its own, so a
+  # batch of them on top of a push used up the organization's concurrent jobs
+  # and the engine jobs waited 275 to 363 seconds for a runner on run
+  # 49020055998 (2 to 8 seconds that morning). With one group and
+  # cancel-in-progress, only the newest Dependabot run occupies runners. What
+  # is lost: an older Dependabot pull request's run is cancelled when a newer
+  # one starts, so that pull request carries a cancelled run, and blocking lane
+  # does not accept a cancelled run as a pass. It gets its verdict by being
+  # re-run once the newer run has finished, or by `@dependabot rebase`, which
+  # pushes a new head and starts a run of its own. A human's pull request, or a
+  # human's push to a Dependabot branch, is judged by author and not by branch,
+  # so it keeps the group of its own ref.
+  group: ${{ github.ref == 'refs/heads/main' && 'ci-main' || (github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' && 'ci-dependabot') || format('{0}-{1}', github.workflow, github.ref) }}
   cancel-in-progress: true
 
 # Read, and only read. No job in this workflow writes anything back, and a
