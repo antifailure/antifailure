@@ -678,8 +678,10 @@ func (p *Provider) resetFound(ctx context.Context, existing Branch, version, env
 		}
 		// Two machines can both PATCH this branch, and the last write wins. Read
 		// the annotation back once and fill only when it still names this owner.
-		// Anything else, or a read that fails, refuses with no reference, so the
-		// loser never fills a branch the winner is using.
+		// Anything else, or a read that fails, refuses with no reference. This
+		// narrows the window and does not close it: if both PATCHes land before
+		// either read, the later PATCH loses at its read, but a taker whose
+		// PATCH and read both finish before the other's PATCH still fills.
 		if err := p.requireOwnerRecorded(ctx, existing.ID, owner.OwnerHash); err != nil {
 			return provider.Branch{}, err
 		}

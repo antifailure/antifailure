@@ -58,6 +58,13 @@ type ownerDecision struct {
 	// Superseded is set on a refusal because another job or run of the same CI
 	// workflow owns the branch now. Its teardown is quietly a no-op.
 	Superseded bool
+	// OlderRun is set only on the Reset of a branch that an earlier run of the same
+	// CI workflow left. That run may still be using the database, so a teardown
+	// that did not take the database over must not delete it.
+	OlderRun bool
+	// FamilyExpired is set only on the Reset of a dead record of the same CI
+	// workflow that passed its expiry plus the skew margin.
+	FamilyExpired bool
 }
 
 // decideExistingBranch applies the owner policy to an existing branch.
@@ -92,14 +99,14 @@ func decideExistingBranch(ctx context.Context, in ownerPolicyInput) ownerDecisio
 			(existing.Owner.RunID < self.RunID ||
 				(existing.Owner.RunID == self.RunID && existing.Owner.Attempt < self.Attempt)) {
 			line := "A database left by an earlier run of this workflow was found and reset."
-			return ownerDecision{Reset: true, Line: line, Err: nil}
+			return ownerDecision{Reset: true, Line: line, Err: nil, OlderRun: true}
 		}
 		// A newer run's record that died must not refuse forever: past its expiry
 		// plus the skew margin it is reclaimed, as an other machine's record is. A
 		// record with no expiry says nothing about when it ends, so it is refused.
 		if !existing.Owner.Expires.IsZero() && !now.Before(existing.Owner.Expires.Add(ownerExpirySkew)) {
 			line := "A database left by another run of this workflow had passed its expiry, so it was reset."
-			return ownerDecision{Reset: true, Line: line, Err: nil}
+			return ownerDecision{Reset: true, Line: line, Err: nil, FamilyExpired: true}
 		}
 		expiry := "unknown"
 		if !existing.Owner.Expires.IsZero() {
@@ -108,7 +115,7 @@ func decideExistingBranch(ctx context.Context, in ownerPolicyInput) ownerDecisio
 		return ownerDecision{
 			Reset:      false,
 			Line:       "",
-			Err:        aferrors.Coded(aferrors.AFDB051, "checkout", "another job or run of this workflow, which is using this environment's database; give each job its own environment, for example with --branch, or run them one at a time", "expiry", expiry),
+			Err:        aferrors.Coded(aferrors.AFDB051, "checkout", "another job or run of this workflow, which is using this environment's database", "expiry", expiry),
 			Superseded: true,
 		}
 	}
@@ -426,6 +433,10 @@ var platformMachineID = defaultPlatformMachineID
 // machine that is slow to answer cannot hold up a checkout.
 const platformIDTimeout = 3 * time.Second
 
+// ioregPath is the absolute path of ioreg, which macOS ships in /usr/sbin. Running
+// it by its path means a PATH entry that another program shadows cannot answer.
+const ioregPath = "/usr/sbin/ioreg"
+
 // defaultPlatformMachineID reads the macOS platform UUID from ioreg. Elsewhere, and
 // on any error, it returns "": the caller then names the machine without it. The
 // id is never logged.
@@ -435,7 +446,7 @@ func defaultPlatformMachineID() string {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), platformIDTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "ioreg", "-rd1", "-c", "IOPlatformExpertDevice").Output()
+	out, err := exec.CommandContext(ctx, ioregPath, "-rd1", "-c", "IOPlatformExpertDevice").Output()
 	if err != nil {
 		return ""
 	}
@@ -546,15 +557,18 @@ type ciOwner struct {
 // run, attempt and job tell the owners of that family apart. Separate af
 // invocations inside one job share an environment, so they share one owner.
 //
-// A run id that cannot be read is 0, which the policy never orders: an owner whose
-// run cannot be read is refused rather than taken over. The hashes carry no
+// A run id that cannot be read is 0, which the policy never orders, and so is a run
+// whose job or runner name is empty, since such jobs cannot be told apart: an owner
+// whose run cannot be read is refused rather than taken over. The hashes carry no
 // repository, ref or job text. ok is false outside a complete CI environment.
 func ciIdentity(getenv func(string) string) (ciOwner, bool) {
 	if getenv("GITHUB_ACTIONS") == "true" && getenv("GITHUB_REPOSITORY") != "" && getenv("GITHUB_REF") != "" {
 		repo, ref, workflow := getenv("GITHUB_REPOSITORY"), getenv("GITHUB_REF"), getenv("GITHUB_WORKFLOW")
 		family := digest12("ci|" + repo + "|" + ref + "|" + workflow)
 		runID, err := strconv.ParseInt(getenv("GITHUB_RUN_ID"), 10, 64)
-		if err != nil {
+		if err != nil || getenv("GITHUB_JOB") == "" || getenv("RUNNER_NAME") == "" {
+			// Without a job or runner name the job cannot be told from its matrix
+			// siblings, so its run is not ordered either.
 			runID = 0
 		}
 		attempt, err := strconv.Atoi(getenv("GITHUB_RUN_ATTEMPT"))

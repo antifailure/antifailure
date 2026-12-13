@@ -297,7 +297,7 @@ func (o *Orchestrator) guardedBranch(
 	if dec.Err != nil {
 		o.noteNoRegistryHint(regPath, ex)
 		if dec.Superseded {
-			o.progress("Another job or run of this workflow is using this environment's database. Give each job its own environment (for example with --branch), or run them one at a time.")
+			o.progress("Another job of this workflow run is using this environment's database. These jobs have to run one at a time for now: set max-parallel: 1 on the matrix, or put them in a concurrency group.")
 		}
 		return provider.Branch{}, false, dec.Err
 	}
@@ -342,6 +342,12 @@ func (o *Orchestrator) renewOwner(ctx context.Context, s *session, branchEnvID s
 		o.progress("Could not refresh the database owner record: " + o.opts.Redactor.String(err.Error()))
 	}
 }
+
+// The lines a teardown prints when it leaves another owner's database alone.
+const (
+	olderRunLeftAloneLine = "The database of this environment belongs to an earlier run of this workflow, which may still be using it, so it was left alone."
+	notOursLeftAloneLine  = "The database of this environment was not made by this job, so it was left alone."
+)
 
 // guardedDestroy runs destroy, which removes the database branch branchEnvID,
 // only when this checkout may remove it. The same owner policy that guards a
@@ -413,6 +419,19 @@ func (o *Orchestrator) guardedDestroy(
 		return dec.Err
 	}
 	if dec.Reset {
+		// An earlier run's database may still be in use by that run, and this
+		// teardown did not take it over, so it is left alone.
+		if dec.OlderRun {
+			o.progress(olderRunLeftAloneLine)
+			return nil
+		}
+		// In CI, a teardown that names no branch reference deletes only a database
+		// its own job owns, or a dead CI record past its expiry. Anything else is
+		// another owner's and is left alone.
+		if self.Family != "" && ref == "" && !dec.FamilyExpired {
+			o.progress(notOursLeftAloneLine)
+			return nil
+		}
 		return destroy(ctx)
 	}
 	// Fail closed: a decision that neither resets nor refuses deletes nothing.

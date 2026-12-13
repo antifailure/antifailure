@@ -2382,8 +2382,10 @@ func TestRenewIsANoOpForAProviderWithoutTheInterface(t *testing.T) {
 
 const (
 	earlierRunLine  = "A database left by an earlier run of this workflow was found and reset."
-	supersededHint  = "Another job or run of this workflow is using this environment's database. Give each job its own environment (for example with --branch), or run them one at a time."
+	supersededHint  = "Another job of this workflow run is using this environment's database. These jobs have to run one at a time for now: set max-parallel: 1 on the matrix, or put them in a concurrency group."
 	supersededQuiet = "The database of this environment now belongs to another run or job of this workflow, so it was left alone."
+	olderRunQuiet   = "The database of this environment belongs to an earlier run of this workflow, which may still be using it, so it was left alone."
+	notOursQuiet    = "The database of this environment was not made by this job, so it was left alone."
 )
 
 // ghRunEnv is the environment of one job of one run of a GitHub Actions workflow.
@@ -2431,9 +2433,11 @@ func TestCIMatrixOfTwoJobsInOneRunSecondIsRefusedAndFirstSurvives(t *testing.T) 
 	_, _, err := b.o.guardedBranch(t.Context(), b.s, "v1", envID, false, hook.run)
 	requireRefused(t, err)
 	require.Contains(t, refusalMessage(t, err), "another job or run")
+	require.NotContains(t, refusalMessage(t, err), "--branch", "the refusal names no flag")
 	require.Equal(t, 0, hook.calls)
 	require.True(t, w.db.hasRow(envID), "the first job's rows must survive the second job's refusal")
 	require.Contains(t, b.log.snapshot(), supersededHint)
+	require.NotContains(t, strings.Join(b.log.snapshot(), "\n"), "--branch", "the hint names no flag")
 
 	require.NoError(t, b.o.guardedDestroy(t.Context(), b.s, envID, "", destroyBranch(w, envID)))
 	require.Equal(t, 0, w.db.destroys(envID), "the second job's teardown deletes nothing")
@@ -2852,4 +2856,149 @@ func TestCISupersededRecordPastExpiryPlusSkewIsDestroyed(t *testing.T) {
 	require.NoError(t, older.o.guardedDestroy(t.Context(), older.s, envID, "", destroyBranch(w, envID)))
 	require.Equal(t, 1, w.db.destroys(envID), "a dead newer record is reclaimable, so the teardown proceeds")
 	require.False(t, w.db.hasRow(envID))
+}
+
+// TestACINewerRunsTeardownDoesNotDeleteAnOlderLiveRunsDatabase tests that run 11,
+// which failed before it touched the database, cannot delete the database run 10
+// is still using when its deferred teardown finds that database with no reference.
+func TestACINewerRunsTeardownDoesNotDeleteAnOlderLiveRunsDatabase(t *testing.T) {
+	w := newGuardWorld(t)
+	isolateGuardRegistry(t)
+	older := newGuardFixture(t, w, t.TempDir())
+	withCIEnv(older, ghRunEnv("refs/heads/main", "ci", "10", "1", "build", "runner-1"))
+	older.create(t)
+	envID := older.o.envID
+	w.db.plantRow(envID, "row-of-run-10")
+
+	isolateGuardRegistry(t)
+	newer := newGuardFixture(t, w, t.TempDir())
+	withCIEnv(newer, ghRunEnv("refs/heads/main", "ci", "11", "1", "build", "runner-2"))
+
+	require.NoError(t, newer.o.guardedDestroy(t.Context(), newer.s, envID, "", destroyBranch(w, envID)))
+	require.Equal(t, 0, w.db.destroys(envID), "the older live run's branch is not deleted")
+	require.True(t, w.db.hasRow(envID), "the older live run's rows must survive")
+	_, found, err := w.db.Existing(t.Context(), envID)
+	require.NoError(t, err)
+	require.True(t, found, "the older live run's branch must still exist")
+	require.Equal(t, int64(10), w.db.lastOwnerOf(envID).RunID, "the branch is still owned by run 10")
+	require.Equal(t, []string{olderRunQuiet}, newer.log.snapshot())
+}
+
+// TestACIRunsTeardownDeletesItsOwnDatabase tests that the exact owner of a branch
+// still deletes it in its own teardown.
+func TestACIRunsTeardownDeletesItsOwnDatabase(t *testing.T) {
+	w := newGuardWorld(t)
+	isolateGuardRegistry(t)
+	run := newGuardFixture(t, w, t.TempDir())
+	withCIEnv(run, ghRunEnv("refs/heads/main", "ci", "10", "1", "build", "runner-1"))
+	run.create(t)
+	envID := run.o.envID
+	w.db.plantRow(envID, "row")
+
+	require.NoError(t, run.o.guardedDestroy(t.Context(), run.s, envID, "", destroyBranch(w, envID)))
+	require.Equal(t, 1, w.db.destroys(envID))
+	require.False(t, w.db.hasRow(envID))
+}
+
+// TestCIExpiredRecordOfAnotherRunIsStillDestroyed tests that an older run's
+// teardown still reclaims a newer run's record once it has passed its expiry plus
+// the skew margin, since that record is dead.
+func TestCIExpiredRecordOfAnotherRunIsStillDestroyed(t *testing.T) {
+	w := newGuardWorld(t)
+	isolateGuardRegistry(t)
+	older := newGuardFixture(t, w, t.TempDir())
+	withCIEnv(older, ghRunEnv("refs/heads/main", "ci", "5", "1", "build", "runner-1"))
+	older.create(t)
+	envID := older.o.envID
+
+	isolateGuardRegistry(t)
+	newer := newGuardFixture(t, w, t.TempDir())
+	withCIEnv(newer, ghRunEnv("refs/heads/main", "ci", "6", "1", "build", "runner-2"))
+	_, _, err := newer.o.guardedBranch(t.Context(), newer.s, "v1", envID, false, nil)
+	require.NoError(t, err)
+	w.db.plantRow(envID, "row-of-the-newer-run")
+
+	w.clk.Advance(newer.o.ownerTTL() + ownerExpirySkew)
+	require.NoError(t, older.o.guardedDestroy(t.Context(), older.s, envID, "", destroyBranch(w, envID)))
+	require.Equal(t, 1, w.db.destroys(envID))
+	require.False(t, w.db.hasRow(envID))
+}
+
+// TestCINewerRunStillTakesOverWhenItUsesTheDatabase tests that a newer run still
+// resets an older run's branch when it takes the database itself.
+func TestCINewerRunStillTakesOverWhenItUsesTheDatabase(t *testing.T) {
+	w := newGuardWorld(t)
+	isolateGuardRegistry(t)
+	older := newGuardFixture(t, w, t.TempDir())
+	withCIEnv(older, ghRunEnv("refs/heads/main", "ci", "10", "1", "build", "runner-1"))
+	older.create(t)
+	envID := older.o.envID
+	w.db.plantRow(envID, "row-of-run-10")
+
+	isolateGuardRegistry(t)
+	newer := newGuardFixture(t, w, t.TempDir())
+	withCIEnv(newer, ghRunEnv("refs/heads/main", "ci", "11", "1", "build", "runner-2"))
+	selfNewer, _, _, _, _, _, err := newer.o.branchIdentity()
+	require.NoError(t, err)
+	var hook guardHook
+
+	_, kept, err := newer.o.guardedBranch(t.Context(), newer.s, "v1", envID, false, hook.run)
+	require.NoError(t, err)
+	require.False(t, kept)
+	require.Equal(t, 1, hook.calls)
+	require.False(t, w.db.hasRow(envID))
+	require.Equal(t, []string{earlierRunLine}, newer.log.snapshot())
+	require.Equal(t, selfNewer.OwnerHash, w.db.lastOwnerOf(envID).OwnerHash)
+}
+
+// TestCIUnreferencedTeardownLeavesAnotherMachinesExpiredBranchAlone tests that a CI
+// teardown with no reference never deletes a branch whose owner is not this job,
+// even one past its expiry: only the family reclaim of a dead CI record may delete
+// it, because a CI job does not own a foreign machine's database.
+func TestCIUnreferencedTeardownLeavesAnotherMachinesExpiredBranchAlone(t *testing.T) {
+	w := newGuardWorld(t)
+	isolateGuardRegistry(t)
+	run := newGuardFixture(t, w, t.TempDir())
+	withCIEnv(run, ghRunEnv("refs/heads/main", "ci", "11", "1", "build", "runner-2"))
+	envID := run.o.envID
+	now := w.clk.Now()
+	w.db.plant(envID, otherCheckoutBranch(envID, "otherowner01", "otherhost001", now, now.Add(time.Hour)))
+	w.db.plantRow(envID, "row")
+	w.clk.Advance(2 * time.Hour)
+
+	require.NoError(t, run.o.guardedDestroy(t.Context(), run.s, envID, "", destroyBranch(w, envID)))
+	require.Equal(t, 0, w.db.destroys(envID))
+	require.True(t, w.db.hasRow(envID))
+	require.Equal(t, []string{notOursQuiet}, run.log.snapshot())
+}
+
+// TestCIWithoutARunnerNameIsNeverOrdered tests that a job whose runner name or job
+// name cannot be read is never ordered against a same-family branch: it is refused
+// rather than taking over a branch of an earlier run.
+func TestCIWithoutARunnerNameIsNeverOrdered(t *testing.T) {
+	cases := []struct{ name, job, runner string }{
+		{"empty runner name", "build", ""},
+		{"empty job name", "", "runner-2"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			w := newGuardWorld(t)
+			isolateGuardRegistry(t)
+			a := newGuardFixture(t, w, t.TempDir())
+			withCIEnv(a, ghRunEnv("refs/heads/main", "ci", "5", "1", "build", "runner-1"))
+			a.create(t)
+			envID := a.o.envID
+			w.db.plantRow(envID, "row")
+
+			isolateGuardRegistry(t)
+			b := newGuardFixture(t, w, t.TempDir())
+			withCIEnv(b, ghRunEnv("refs/heads/main", "ci", "6", "1", c.job, c.runner))
+			var hook guardHook
+
+			_, _, err := b.o.guardedBranch(t.Context(), b.s, "v1", envID, false, hook.run)
+			requireRefused(t, err)
+			require.Equal(t, 0, hook.calls)
+			require.True(t, w.db.hasRow(envID), "the earlier run's rows must survive")
+		})
+	}
 }

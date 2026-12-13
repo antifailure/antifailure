@@ -1569,3 +1569,39 @@ func TestParseIOPlatformUUID(t *testing.T) {
 	require.Equal(t, "", parseIOPlatformUUID(""), "empty output")
 	require.Equal(t, "", parseIOPlatformUUID(`"IOPlatformUUID" = ""`), "an empty value")
 }
+
+// TestIoregIsCalledByAbsolutePath tests that the platform id is read by the absolute
+// path of ioreg, so a PATH entry that another program shadows cannot answer for it.
+func TestIoregIsCalledByAbsolutePath(t *testing.T) {
+	require.True(t, filepath.IsAbs(ioregPath), ioregPath)
+}
+
+// TestCIIdentityWithoutARunnerNameHasNoRunOrder tests that a GitHub job whose runner
+// name or job name is empty is still a CI identity, but with run 0, which the family
+// rule never orders, so its owner cannot take over another job's branch.
+func TestCIIdentityWithoutARunnerNameHasNoRunOrder(t *testing.T) {
+	env := map[string]string{
+		"GITHUB_ACTIONS": "true", "GITHUB_REPOSITORY": "acme/app", "GITHUB_REF": "refs/heads/main",
+		"GITHUB_WORKFLOW": "ci", "GITHUB_RUN_ID": "6", "GITHUB_RUN_ATTEMPT": "1", "GITHUB_JOB": "build",
+	}
+	getenv := func(k string) string { return env[k] }
+
+	ci, ok := ciIdentity(getenv)
+	require.True(t, ok, "a missing runner name is still a CI identity")
+	require.Equal(t, int64(0), ci.RunID, "a missing runner name is unordered")
+
+	env["RUNNER_NAME"] = "runner-1"
+	ci, ok = ciIdentity(getenv)
+	require.True(t, ok)
+	require.Equal(t, int64(6), ci.RunID, "with a runner name the run is ordered")
+
+	env["RUNNER_NAME"] = ""
+	ci, ok = ciIdentity(getenv)
+	require.True(t, ok)
+	require.Equal(t, int64(0), ci.RunID)
+	env["RUNNER_NAME"] = "runner-1"
+	env["GITHUB_JOB"] = ""
+	ci, ok = ciIdentity(getenv)
+	require.True(t, ok)
+	require.Equal(t, int64(0), ci.RunID, "an empty job name is unordered too")
+}
