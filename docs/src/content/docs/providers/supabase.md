@@ -371,6 +371,10 @@ and would discard the data the environment was given. Reset here empties the
 branch and restores the golden, which is the same path a first branch takes,
 sequences included.
 
+Each branch records who made it (hashes only, never a path or host name), and a
+reset or a delete is refused with `AF-DB-051` when another running checkout, run
+or machine owns it. After a teardown that leaves a database alone, nothing removes that branch at its expiry by itself; a later run on the same environment, or a manual delete, does, and the provider bills it until then.
+
 ## Direct and pooled connections
 
 Both are real and they differ. Migrations and restores get the direct string on
