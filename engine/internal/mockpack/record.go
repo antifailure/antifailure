@@ -390,22 +390,34 @@ func sseFieldPrefixLen(value string) int {
 // when the value would not match any pattern. The patterns then run over every
 // remaining string, whatever its field name.
 func Sanitize(contentType string, body []byte) ([]byte, Redactions) {
+	return sanitizeBounded(contentType, body, sanitizeTimeout, time.Now)
+}
+
+// sanitizeBounded is Sanitize with the limit and the clock as arguments, so a
+// test can force either order of a worker that has finished and a limit that has
+// passed. A result is kept only when the run ended before its deadline: when the
+// worker and the timer are both ready, which one select takes is a coin flip,
+// and the limit must not depend on it.
+func sanitizeBounded(contentType string, body []byte, limit time.Duration, now func() time.Time) ([]byte, Redactions) {
 	type result struct {
 		out    []byte
 		report Redactions
 	}
 	// The deadline is read here, not in the worker, so the worker never reads
 	// sanitizeTimeout, which a test may change while a run is still going.
-	deadline := time.Now().Add(sanitizeTimeout)
+	deadline := now().Add(limit)
 	done := make(chan result, 1)
 	go func() {
 		out, report := sanitizeWith(&sanitizer{deadline: deadline}, contentType, body)
 		done <- result{out, report}
 	}()
-	timer := time.NewTimer(sanitizeTimeout)
+	timer := time.NewTimer(limit)
 	defer timer.Stop()
 	select {
 	case r := <-done:
+		if now().After(deadline) {
+			return nil, Redactions{}
+		}
 		return r.out, r.report
 	case <-timer.C:
 		// Fail closed: a body that cannot be sanitized in time is dropped whole.

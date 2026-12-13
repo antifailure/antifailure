@@ -42,3 +42,9 @@ func SetCrossGapWorkBudgetForTest(n int) (restore func()) {
 	crossGapWorkBudget = n
 	return func() { crossGapWorkBudget = old }
 }
+
+// SanitizeBoundedForTest runs Sanitize with its own limit and clock.
+func SanitizeBoundedForTest(contentType string, body []byte, limit time.Duration, now func() time.Time) []byte {
+	out, _ := sanitizeBounded(contentType, body, limit, now)
+	return out
+}
