@@ -581,7 +581,7 @@ func attrGapSkipsRule(rule valueRule) bool {
 // whose text is a credential, written as escaped tags in sibling runs, join into
 // <name>text</name> in the joined text; the span from its opening tag to its
 // closing tag fails when it crosses a gap (rows AX1, AX2).
-func crossesGap(text string, runs []string, attr []bool, sep string) bool {
+func crossesGap(text string, runs []string, attr []bool, sep string, tick func() bool) bool {
 	// Build gaps and run start offsets from runs and separator.
 	// runOffsets[i] = start offset of runs[i] in the joined text.
 	// gaps[i] = [end of runs[i], end of runs[i] + len(sep)] for i < len(runs)-1.
@@ -603,6 +603,11 @@ func crossesGap(text string, runs []string, attr []bool, sep string) bool {
 	work := 0
 	spend := func(n int) bool {
 		work += n
+		// The deadline of the run stops this work too, not only the budget, so
+		// a worker whose caller has given up does not go on to the budget.
+		if tick != nil && !tick() {
+			return false
+		}
 		return work <= crossGapWorkBudget
 	}
 
@@ -903,7 +908,7 @@ func crossBoundaryLeak(runs []string, attr []bool, tick func() bool) bool {
 			return true
 		}
 		text := strings.Join(runs, sep)
-		if crossesGap(text, runs, attr, sep) {
+		if crossesGap(text, runs, attr, sep, tick) {
 			return true
 		}
 	}

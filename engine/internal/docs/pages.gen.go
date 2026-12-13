@@ -14271,7 +14271,9 @@ read the pack before you commit it.
 
 **Markup.** A body that holds XML or HTML is cleaned element by element. When a
 credential name and its value sit in different elements, or a token is split
-across elements, the whole value is replaced instead of cleaned in place. One
+across elements, the whole value is replaced instead of cleaned in place. A
+recorded page that shows a credential-named tag as escaped text followed by more
+content has its whole body replaced. One
 case is not found: a long token of 32 or more letters and digits, or a phone
 number, that is split between an attribute value and the text of its element.
 Tokens with a known prefix, such as an ` + "`" + `sk_` + "`" + ` key, are found there too. Read the

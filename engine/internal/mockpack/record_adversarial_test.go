@@ -760,33 +760,39 @@ func dirtyRows() []row {
 	ax3a := sentinel("AX3a")
 	ax3b := sentinel("AX3b")
 	ax3payload := `<r><a>&lt;password&gt;</a><b>` + ax3a + `&gt;` + ax3b + `</b><c>&lt;/password&gt;</c></r>`
-	rows = append(rows, only("AX3", "xml-escaped-credential-value-escaped-gt", kindXML, ax3payload, ax3a, ax3b))
+	rows = append(rows, wrapped("AX3", "xml-escaped-credential-value-escaped-gt", ax3payload, ax3a, ax3b)...)
+	rows = append(rows, only("AX3r", "xml-escaped-credential-value-escaped-gt-raw", kindXML, ax3payload, ax3a, ax3b))
 
 	// AX4. `<r><a>&lt;password&gt;</a><b>` + Sa + `&lt;x` + Sb + `</b><c>&lt;/password&gt;</c></r>` (value contains an escaped <)
 	ax4a := sentinel("AX4a")
 	ax4b := sentinel("AX4b")
 	ax4payload := `<r><a>&lt;password&gt;</a><b>` + ax4a + `&lt;x` + ax4b + `</b><c>&lt;/password&gt;</c></r>`
-	rows = append(rows, only("AX4", "xml-escaped-credential-value-escaped-lt", kindXML, ax4payload, ax4a, ax4b))
+	rows = append(rows, wrapped("AX4", "xml-escaped-credential-value-escaped-lt", ax4payload, ax4a, ax4b)...)
+	rows = append(rows, only("AX4r", "xml-escaped-credential-value-escaped-lt-raw", kindXML, ax4payload, ax4a, ax4b))
 
 	// AX5. `<r><a>&lt;password&gt;</a><b>` + S + `</b></r>` (UNCLOSED escaped credential tag across siblings)
 	ax5 := sentinel("AX5")
 	ax5payload := `<r><a>&lt;password&gt;</a><b>` + ax5 + `</b></r>`
-	rows = append(rows, only("AX5", "xml-escaped-credential-unclosed", kindXML, ax5payload, ax5))
+	rows = append(rows, wrapped("AX5", "xml-escaped-credential-unclosed", ax5payload, ax5)...)
+	rows = append(rows, only("AX5r", "xml-escaped-credential-unclosed-raw", kindXML, ax5payload, ax5))
 
 	// AX6. `<r><a>&lt;password hint="x&gt;y"&gt;</a><b>` + S + `</b><c>&lt;/password&gt;</c></r>` (> inside a quoted attribute of the escaped opening tag)
 	ax6 := sentinel("AX6")
 	ax6payload := `<r><a>&lt;password hint="x&gt;y"&gt;</a><b>` + ax6 + `</b><c>&lt;/password&gt;</c></r>`
-	rows = append(rows, only("AX6", "xml-escaped-attr-gt-in-attr", kindXML, ax6payload, ax6))
+	rows = append(rows, wrapped("AX6", "xml-escaped-attr-gt-in-attr", ax6payload, ax6)...)
+	rows = append(rows, only("AX6r", "xml-escaped-attr-gt-in-attr-raw", kindXML, ax6payload, ax6))
 
 	// AX7. `<r><a>&lt;secret&gt;</a><b>p` + `&gt;` + `ss` + S + `</b><c>&lt;/secret&gt;</c></r>` (sentinel S)
 	ax7 := sentinel("AX7")
 	ax7payload := `<r><a>&lt;secret&gt;</a><b>p` + `&gt;` + `ss` + ax7 + `</b><c>&lt;/secret&gt;</c></r>`
-	rows = append(rows, only("AX7", "xml-escaped-secret-value-split-gt", kindXML, ax7payload, ax7))
+	rows = append(rows, wrapped("AX7", "xml-escaped-secret-value-split-gt", ax7payload, ax7)...)
+	rows = append(rows, only("AX7r", "xml-escaped-secret-value-split-gt-raw", kindXML, ax7payload, ax7))
 
 	// AX8. `<r><a>&lt;pass</a><b>word&gt;</b><c>` + S + `</c></r>` (the escaped OPENING TAG itself is split across two sibling elements; S := sentinel("AX8"))
 	ax8 := sentinel("AX8")
 	ax8payload := `<r><a>&lt;pass</a><b>word&gt;</b><c>` + ax8 + `</c></r>`
-	rows = append(rows, only("AX8", "xml-escaped-open-tag-split-across-siblings", kindXML, ax8payload, ax8))
+	rows = append(rows, wrapped("AX8", "xml-escaped-open-tag-split-across-siblings", ax8payload, ax8)...)
+	rows = append(rows, only("AX8r", "xml-escaped-open-tag-split-across-siblings-raw", kindXML, ax8payload, ax8))
 
 	// AX9. The element text before the value holds KELVIN SIGN characters (3 bytes,
 	// their lowercase is the 1-byte k): a closing-tag search on lowercased text
@@ -795,14 +801,16 @@ func dirtyRows() []row {
 	ax9a := sentinel("AX9a")
 	ax9b := sentinel("AX9b")
 	ax9payload := `<r><a>&lt;password&gt;` + ax9k + `</a><b>` + ax9a + `&gt;` + ax9b + `</b><c>&lt;/password&gt;</c></r>`
-	rows = append(rows, only("AX9", "xml-escaped-password-kelvin-text", kindXML, ax9payload, ax9a, ax9b))
+	rows = append(rows, wrapped("AX9", "xml-escaped-password-kelvin-text", ax9payload, ax9a, ax9b)...)
+	rows = append(rows, only("AX9r", "xml-escaped-password-kelvin-text-raw", kindXML, ax9payload, ax9a, ax9b))
 
 	// AX10. Same shape with OHM SIGN characters (3 bytes, lowercase omega is 2 bytes) and api_key.
 	ax10k := strings.Repeat("\u2126", 40)
 	ax10a := sentinel("AX10a")
 	ax10b := sentinel("AX10b")
 	ax10payload := `<r><a>&lt;api_key&gt;` + ax10k + `</a><b>` + ax10a + `&gt;` + ax10b + `</b><c>&lt;/api_key&gt;</c></r>`
-	rows = append(rows, only("AX10", "xml-escaped-apikey-ohm-text", kindXML, ax10payload, ax10a, ax10b))
+	rows = append(rows, wrapped("AX10", "xml-escaped-apikey-ohm-text", ax10payload, ax10a, ax10b)...)
+	rows = append(rows, only("AX10r", "xml-escaped-apikey-ohm-text-raw", kindXML, ax10payload, ax10a, ax10b))
 
 	// E1..E7: text-prefixed variants of V1..V7 payloads.
 	// V1 payload: `<b>x</b> pass<![CDATA[word]]>: <i>` + v1 + `</i>`
