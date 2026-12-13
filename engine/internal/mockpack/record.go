@@ -772,6 +772,74 @@ func crossesGap(text string, runs []string, attr []bool, sep string) bool {
 		}
 	}
 
+	// Detector 5: credential opening tags that span across sibling runs.
+	// Catches escaped credential tags across siblings when the value contains < or >,
+	// when the closing tag is missing, and when the opening tag has a quoted attribute with >.
+	// A credential tag followed by sibling text always fails (fail closed).
+	lowerText := strings.ToLower(text)
+	for _, tagInfo := range credentialOpenTagEnds(text) {
+		if !spend(1) {
+			return true // budget exhausted = leak
+		}
+		s := tagInfo[0] // start of '<'
+		e := tagInfo[1] // end of opening tag (just after '>')
+		nameLen := tagInfo[2]
+		name := text[s+1 : s+1+nameLen]
+
+		// Look for the closing tag case-insensitively
+		closeTag := "</" + name + ">"
+		lowerCloseTag := strings.ToLower(closeTag)
+		c := strings.Index(lowerText[e:], lowerCloseTag)
+		if c >= 0 {
+			c += e // absolute offset in text
+		}
+
+		// Check if the whole element [s, c+len(closeTag)) sits in one run (no gap inside)
+		handledInPlace := false
+		if c >= 0 {
+			closeEnd := c + len(closeTag)
+			// Find first gap with lo > s
+			gi := sort.Search(len(gaps), func(i int) bool { return gaps[i][0] > s })
+			// Check if any gap lies inside [s, closeEnd)
+			noGapInside := true
+			for ; gi < len(gaps) && gaps[gi][1] < closeEnd; gi++ {
+				// gap [lo, hi) is inside [s, closeEnd) if s < lo && hi < closeEnd
+				// Actually the condition is: gap.lo > s && gap.hi < closeEnd
+				if gaps[gi][0] > s && gaps[gi][1] < closeEnd {
+					noGapInside = false
+					break
+				}
+			}
+			if noGapInside {
+				handledInPlace = true
+			}
+		}
+
+		if handledInPlace {
+			continue // whole element in one run, skip
+		}
+
+		// Check if a gap lies inside the opening tag itself (s < lo && hi < e)
+		gi := sort.Search(len(gaps), func(i int) bool { return gaps[i][0] > s })
+		if gi < len(gaps) && gaps[gi][1] < e {
+			if !spend(1) {
+				return true
+			}
+			return true // fail closed: gap inside opening tag
+		}
+
+		// Check if some gap has lo >= e (text of another run follows the opening tag)
+		gi = sort.Search(len(gaps), func(i int) bool { return gaps[i][0] >= e })
+		if gi < len(gaps) {
+			if !spend(1) {
+				return true
+			}
+			return true // fail closed: credential opening tag followed by sibling run
+		}
+
+		// No gap follows the tag at all - skip
+	}
+
 	return false
 }
 
@@ -1465,6 +1533,84 @@ var namedElement = regexp.MustCompile(`<([A-Za-z_][A-Za-z0-9_.:-]*)(?:\s[^<>]*)?
 type elementSpan struct {
 	start, end  int
 	replacement string
+}
+
+// credentialOpenTagEnd scans the text for opening tags of credential-named
+// elements. It returns a slice of [3]int{start, end, nameLen} for each such
+// opening tag, where start is the offset of '<', end is the offset just after
+// the closing '>' of the opening tag (or len(text) if no closing '>' is
+// found), and nameLen is the length of the tag name (so the name is
+// text[start+1:start+1+nameLen]). Closing tags (</...) are ignored.
+func credentialOpenTagEnds(text string) [][3]int {
+	var results [][3]int
+	i := 0
+	for i < len(text) {
+		// Find next '<'
+		lt := strings.IndexByte(text[i:], '<')
+		if lt < 0 {
+			break
+		}
+		lt += i
+		// Check if it's a closing tag or declaration
+		if lt+1 < len(text) && (text[lt+1] == '/' || text[lt+1] == '?' || text[lt+1] == '!') {
+			i = lt + 1
+			continue
+		}
+		// Check if followed by letter or underscore
+		if lt+1 >= len(text) {
+			i = lt + 1
+			continue
+		}
+		c := text[lt+1]
+		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && c != '_' {
+			i = lt + 1
+			continue
+		}
+		// Read tag name up to whitespace, '/', or '>'
+		nameStart := lt + 1
+		nameEnd := nameStart
+		for nameEnd < len(text) {
+			ch := text[nameEnd]
+			if ch == ' ' || ch == '\t' || ch == '\n' || ch == '\f' || ch == '\r' || ch == '/' || ch == '>' {
+				break
+			}
+			nameEnd++
+		}
+		if nameEnd == nameStart {
+			i = lt + 1
+			continue
+		}
+		name := text[nameStart:nameEnd]
+		normalized := normalizeName(name)
+		// Check if it's a credential or personal element
+		isCred := isSecretName(normalized)
+		_, isPersonal := personalReplacement(normalized)
+		if !isCred && !isPersonal {
+			i = nameEnd
+			continue
+		}
+		// Scan forward to find the closing '>' of the opening tag,
+		// skipping quoted attribute values
+		tagEnd := nameEnd
+		inSingle := false
+		inDouble := false
+		for tagEnd < len(text) {
+			ch := text[tagEnd]
+			if ch == '\'' && !inDouble {
+				inSingle = !inSingle
+			} else if ch == '"' && !inSingle {
+				inDouble = !inDouble
+			} else if ch == '>' && !inSingle && !inDouble {
+				tagEnd++ // include the '>'
+				break
+			}
+			tagEnd++
+		}
+		// tagEnd is now the offset just after the '>', or len(text) if not found
+		results = append(results, [3]int{lt, tagEnd, nameEnd - nameStart})
+		i = tagEnd
+	}
+	return results
 }
 
 // secretElementSpans returns the inner text of each element whose name is a

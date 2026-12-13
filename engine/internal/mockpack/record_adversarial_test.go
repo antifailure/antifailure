@@ -756,6 +756,38 @@ func dirtyRows() []row {
 	rows = append(rows, wrapped("BA2", "xml-email-sk-token-split", ba2payload, ba2tail)...)
 	rows = append(rows, only("BA2r", "xml-email-sk-token-split-raw", kindXML, ba2payload, ba2tail))
 
+	// AX3. `<r><a>&lt;password&gt;</a><b>` + Sa + `&gt;` + Sb + `</b><c>&lt;/password&gt;</c></r>` (credential value contains an escaped >; sentinels Sa, Sb)
+	ax3a := sentinel("AX3a")
+	ax3b := sentinel("AX3b")
+	ax3payload := `<r><a>&lt;password&gt;</a><b>` + ax3a + `&gt;` + ax3b + `</b><c>&lt;/password&gt;</c></r>`
+	rows = append(rows, only("AX3", "xml-escaped-credential-value-escaped-gt", kindXML, ax3payload, ax3a, ax3b))
+
+	// AX4. `<r><a>&lt;password&gt;</a><b>` + Sa + `&lt;x` + Sb + `</b><c>&lt;/password&gt;</c></r>` (value contains an escaped <)
+	ax4a := sentinel("AX4a")
+	ax4b := sentinel("AX4b")
+	ax4payload := `<r><a>&lt;password&gt;</a><b>` + ax4a + `&lt;x` + ax4b + `</b><c>&lt;/password&gt;</c></r>`
+	rows = append(rows, only("AX4", "xml-escaped-credential-value-escaped-lt", kindXML, ax4payload, ax4a, ax4b))
+
+	// AX5. `<r><a>&lt;password&gt;</a><b>` + S + `</b></r>` (UNCLOSED escaped credential tag across siblings)
+	ax5 := sentinel("AX5")
+	ax5payload := `<r><a>&lt;password&gt;</a><b>` + ax5 + `</b></r>`
+	rows = append(rows, only("AX5", "xml-escaped-credential-unclosed", kindXML, ax5payload, ax5))
+
+	// AX6. `<r><a>&lt;password hint="x&gt;y"&gt;</a><b>` + S + `</b><c>&lt;/password&gt;</c></r>` (> inside a quoted attribute of the escaped opening tag)
+	ax6 := sentinel("AX6")
+	ax6payload := `<r><a>&lt;password hint="x&gt;y"&gt;</a><b>` + ax6 + `</b><c>&lt;/password&gt;</c></r>`
+	rows = append(rows, only("AX6", "xml-escaped-attr-gt-in-attr", kindXML, ax6payload, ax6))
+
+	// AX7. `<r><a>&lt;secret&gt;</a><b>p` + `&gt;` + `ss` + S + `</b><c>&lt;/secret&gt;</c></r>` (sentinel S)
+	ax7 := sentinel("AX7")
+	ax7payload := `<r><a>&lt;secret&gt;</a><b>p` + `&gt;` + `ss` + ax7 + `</b><c>&lt;/secret&gt;</c></r>`
+	rows = append(rows, only("AX7", "xml-escaped-secret-value-split-gt", kindXML, ax7payload, ax7))
+
+	// AX8. `<r><a>&lt;pass</a><b>word&gt;</b><c>` + S + `</c></r>` (the escaped OPENING TAG itself is split across two sibling elements; S := sentinel("AX8"))
+	ax8 := sentinel("AX8")
+	ax8payload := `<r><a>&lt;pass</a><b>word&gt;</b><c>` + ax8 + `</c></r>`
+	rows = append(rows, only("AX8", "xml-escaped-open-tag-split-across-siblings", kindXML, ax8payload, ax8))
+
 	// E1..E7: text-prefixed variants of V1..V7 payloads.
 	// V1 payload: `<b>x</b> pass<![CDATA[word]]>: <i>` + v1 + `</i>`
 	e1 = sentinel("E1")

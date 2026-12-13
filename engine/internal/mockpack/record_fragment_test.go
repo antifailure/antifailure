@@ -235,3 +235,18 @@ func TestFragment_NameThenEmailSiblingsStayInPlace(t *testing.T) {
 	require.Contains(t, out, "user@example.test", "placeholder email missing")
 	require.Contains(t, out, "<a>Bob</a>", "name element <a>Bob</a> was not preserved")
 }
+
+// TestEscapedCredentialElementInOneRunStaysInPlace verifies that an escaped
+// credential element held whole by one element is cleaned in place and its
+// sibling is kept.
+func TestEscapedCredentialElementInOneRunStaysInPlace(t *testing.T) {
+	t.Parallel()
+
+	v := sentinel("AX9")
+	body := `<r><a>&lt;password&gt;` + v + `&lt;/password&gt;</a><b>keepme</b></r>`
+	clean, _ := mockpack.Sanitize("application/xml", []byte(body))
+	require.NotNil(t, clean, "sanitize returned nil")
+	out := string(clean)
+	require.NotContains(t, out, v, "sentinel was not removed")
+	require.Contains(t, out, "<b>keepme</b>", "sibling element <b>keepme</b> was not preserved")
+}
