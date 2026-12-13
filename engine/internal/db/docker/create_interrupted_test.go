@@ -194,6 +194,74 @@ func TestCreateInterrupted_ContainerThatNeverAppearsIsNotDeletedAndReturnsWithin
 		"no container appeared, so no delete may be sent after the create")
 }
 
+func TestCreateInterrupted_AContainerThatAppearsFourSecondsLateIsStillRemoved(t *testing.T) {
+	// The limit stays at the real default. Only the poll is shortened, so the
+	// test proves the window is wide enough for a container that shows up after
+	// the old 3 second limit.
+	setCreateSettleVars(t, 10*time.Millisecond, createSettleLimit)
+	d := newCreateDaemon(4 * time.Second)
+	p := newCreateProvider(t, d)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	errCh := make(chan error, 1)
+	go func() {
+		_, err := p.startWithRetry(ctx, createInterruptName, "postgres:17-alpine", map[string]string{}, nil, nil, 0)
+		errCh <- err
+	}()
+
+	select {
+	case <-d.arrived:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the create request never arrived")
+	}
+	cancel()
+
+	var err error
+	select {
+	case err = <-errCh:
+	case <-time.After(20 * time.Second):
+		t.Fatal("startWithRetry did not return")
+	}
+
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "db.docker: create the container "+createInterruptName)
+	require.ErrorIs(t, err, context.Canceled)
+	require.GreaterOrEqual(t, d.deletesRemoving.Load(), int64(1),
+		"the container that appeared after the old 3 second window must still be removed before the caller returns")
+}
+
+func TestCreateInterrupted_ACreateThatWasNeverSentDoesNotWait(t *testing.T) {
+	setCreateSettleVars(t, 10*time.Millisecond, createSettleLimit)
+	d := newCreateDaemon(-1)
+	p := newCreateProvider(t, d)
+
+	// Cancelled before the call, so the request is never sent and the create
+	// cannot finish later. The call must return at once with the canceled error.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	start := time.Now()
+	errCh := make(chan error, 1)
+	go func() {
+		_, err := p.startWithRetry(ctx, createInterruptName, "postgres:17-alpine", map[string]string{}, nil, nil, 0)
+		errCh <- err
+	}()
+
+	var err error
+	select {
+	case err = <-errCh:
+	case <-time.After(10 * time.Second):
+		t.Fatal("startWithRetry did not return")
+	}
+	elapsed := time.Since(start)
+
+	require.Error(t, err)
+	require.ErrorIs(t, err, context.Canceled)
+	require.Less(t, elapsed, 2*time.Second, "a create that was never sent must not wait for a container")
+}
+
 func TestCreateInterrupted_OrdinaryCreateFailureDoesNotPollForAContainer(t *testing.T) {
 	setCreateSettleVars(t, 10*time.Millisecond, 3*time.Second)
 	fd := fakes.NewFakeDocker(t, map[string]http.HandlerFunc{

@@ -123,6 +123,9 @@ func (p *Provider) startWithRetry(
 	}
 
 	hostPort := network.MustParsePort("5432/tcp")
+	// A create that was never sent cannot produce a container later, so an
+	// interrupt before the request goes out has nothing to wait for.
+	sent := ctx.Err() == nil
 	resp, err := p.cli.ContainerCreate(ctx, client.ContainerCreateOptions{
 		Config: &container.Config{
 			Image:  img,
@@ -176,7 +179,7 @@ func (p *Provider) startWithRetry(
 		if isNoSpace(err) {
 			return started{}, aferrors.Wrap(err, aferrors.AFRUN020, "detail", err.Error())
 		}
-		if ctx.Err() != nil {
+		if sent && ctx.Err() != nil {
 			// The create was interrupted, and the daemon may still finish it.
 			cleanupCtx, cancel := dockerutil.CleanupContext(ctx)
 			defer cancel()
@@ -425,9 +428,14 @@ func (p *Provider) remove(ctx context.Context, ref string) error {
 // createSettlePoll is how often removeAbandonedCreate looks for a container
 // the daemon is still creating. createSettleLimit is how long it looks.
 // Both are variables so a test can shorten them.
+//
+// The limit is 15 seconds because a loaded daemon can take several seconds to
+// finish a create the client abandoned. At 3 seconds, CI run 49074052619 leaked
+// a branch container that the daemon created after the window had closed and
+// after the test's own cleanup had already found nothing.
 var (
 	createSettlePoll  = 100 * time.Millisecond
-	createSettleLimit = 3 * time.Second
+	createSettleLimit = 15 * time.Second
 )
 
 // removeAbandonedCreate cleans up after a ContainerCreate whose client gave up
