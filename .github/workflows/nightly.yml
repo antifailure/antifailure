@@ -194,6 +194,14 @@ jobs:
           sudo apt-get -o Acquire::Retries=5 install -y -qq postgresql-client-17
           test -x /usr/lib/postgresql/17/bin/pg_dump
 
+      # The services and the images the engine suites assume. The shard that
+      # holds internal/env and internal/runtime/local failed on the first
+      # Nightly run (49068580518) with the daemon not finding the small alpine test image in six tests,
+      # because this job had no step that pulls the images the engine job
+      # pulls, and those suites expect them on the machine. The same action
+      # the engine job uses, so the two cannot drift apart.
+      - uses: ./.github/actions/engine-services
+
       - name: The community build does not need ee
         # The proof rather than the assertion. ee is taken away and everything
         # still has to build and pass, which is what the community binary is
