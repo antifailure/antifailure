@@ -66,10 +66,11 @@ on:
 permissions:
   contents: read
 
-# The channel for automatic runs. The orchestrator changes this to live after
-# the test channel has been proven. A manual run ignores it and uses its input.
+# The channel for automatic runs. It is live: every green commit on main is
+# published and promoted, so a push is the whole deploy. The publishing hold
+# file still stops it. A manual run ignores this and uses its input.
 env:
-  AF_CHANNEL: test
+  AF_CHANNEL: live
 
 # Two runs for one commit must not race each other. Different commits run in
 # parallel, and promotion is serialized separately by its own group below.
