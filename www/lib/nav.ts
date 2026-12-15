@@ -56,6 +56,18 @@ export const HEADER_MENUS: HeaderMenu[] = [
           },
         ],
       },
+      {
+        id: "customers",
+        title: "Customers",
+        items: [
+          {
+            id: "case-studies",
+            title: "Case studies",
+            href: "/case-studies",
+            description: "Agentrail: about 7,000 commits in four weeks",
+          },
+        ],
+      },
     ],
     featured: [
       {
@@ -128,6 +140,7 @@ export const FOOTER_MENUS = [
       { id: "fintech", text: "Fintech", href: "/solutions/fintech" },
       { id: "marketplaces", text: "Marketplaces", href: "/solutions/marketplaces" },
       { id: "devtools", text: "Developer tools", href: "/solutions/devtools" },
+      { id: "case-studies", text: "Case studies", href: "/case-studies" },
       { id: "about", text: "About", href: "/about" },
       { id: "careers", text: "Careers", href: "/careers" },
       { id: "contact", text: "Contact", href: "/contact" },

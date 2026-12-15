@@ -237,7 +237,7 @@ export function PageHeading({
 export function FeatureGrid({
   items,
 }: {
-  items: { title: string; body: string }[];
+  items: readonly { title: string; body: string }[];
 }) {
   return (
     <div className="relative mt-16 max-md:mt-10">

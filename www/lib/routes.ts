@@ -202,6 +202,31 @@ export const ROUTES: readonly Route[] = [
     parent: "/terms",
   },
 
+  // Case studies
+  {
+    path: "/case-studies",
+    title: pageTitle("Case studies"),
+    description:
+      "How engineering teams use Antifailure on their own repositories, with the numbers they gave us and the problems they ran into.",
+    summary: "Customer case studies. Currently one: Agentrail.",
+    section: "company",
+    indexable: true,
+    priority: 0.7,
+    parent: "/",
+  },
+  {
+    path: "/case-studies/agentrail",
+    title: pageTitle("Agentrail case study"),
+    description:
+      "Agentrail ran Antifailure across about 7,000 commits in four weeks and caught migration errors between its open source package and closed source product before they shipped.",
+    summary:
+      "What Agentrail used Antifailure for, what it caught, the four problems found in rollout, and what Agentrail asked for next.",
+    section: "company",
+    indexable: true,
+    priority: 0.6,
+    parent: "/case-studies",
+  },
+
   // Trust and contact. Kept as real pages rather than footer-only labels so a
   // person or agent can verify what the project is and which channels work.
   {
