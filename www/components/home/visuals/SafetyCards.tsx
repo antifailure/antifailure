@@ -44,10 +44,10 @@ export function SafetyCards({ className }: { className?: string }) {
       {CARDS.map(({ title, description, Visual }) => (
         <article className="@container relative aspect-[288/350] max-md:aspect-auto" data-card key={title}>
           <div
-            className="absolute inset-0 overflow-hidden border border-black/[0.08] bg-white max-md:relative max-md:inset-auto"
+            className="absolute inset-0 overflow-hidden border border-black/[0.08] bg-white max-md:relative max-md:inset-auto md:flex md:flex-col max-md:block"
             style={{ borderRadius: u(20) }}
           >
-            <div className="relative" style={{ paddingLeft: u(24), paddingRight: u(24), paddingTop: u(28) }}>
+            <div className="relative shrink-0" style={{ paddingLeft: u(24), paddingRight: u(24), paddingTop: u(28), paddingBottom: u(8) }}>
               <h3
                 className="font-medium tracking-extra-tight text-black-pure text-[length:var(--caption-size)] leading-[var(--caption-leading)] max-md:text-base max-md:leading-6"
                 style={{ "--caption-size": u(13), "--caption-leading": u(17) } as CSSProperties}
@@ -61,7 +61,7 @@ export function SafetyCards({ className }: { className?: string }) {
                 {description}
               </p>
             </div>
-            <div className="pointer-events-none absolute inset-x-0 bottom-0 top-[var(--visual-top)] select-none max-md:relative max-md:inset-auto max-md:h-[90cqw]" style={{ "--visual-top": u(90) } as CSSProperties}>
+            <div className="pointer-events-none relative min-h-0 flex-1 select-none max-md:relative max-md:inset-auto max-md:h-[90cqw] max-md:flex-none">
               <Visual />
             </div>
           </div>
