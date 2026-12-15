@@ -72,6 +72,12 @@ body {
   color-scheme: only light;
 }
 
+/* Stop the browser overscroll bounce from showing the page ground past the header and footer */
+html,
+body {
+  overscroll-behavior-y: none;
+}
+
 body {
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;

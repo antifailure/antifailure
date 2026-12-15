@@ -512,6 +512,7 @@ def readingOk: if has("ok") and ((.ok | type) == "boolean") then .ok
 
 * { box-sizing: border-box; }
 
+html, body { overscroll-behavior-y: none; }
 body {
   margin: 0;
   padding: 0 20px 64px;
