@@ -13,20 +13,29 @@ export const STATS = [
   },
 ] as const;
 
-export const COMPANY_FEATURES = [
-  {
-    title: "The company",
-    body:
-      "Agentrail analyzes real AI agent traffic and finds where agents fail to use a product. Engineering teams use it to see their product the way an agent does.",
-  },
-  {
-    title: "Two codebases, one set of migrations",
-    body:
-      "Agentrail ships an open source package and a closed source product that share migrations. Every migration has to merge across both. A change that is correct in one codebase can still be wrong in the other, and nothing in a normal test run puts the two together.",
-  },
-  {
-    title: "What Antifailure caught",
-    body:
-      "Antifailure builds a disposable copy of the stack for a change and rehearses its migrations there. On Agentrail's repositories it found migration merge errors between the open source package and the closed source product. They were found on the copy, before the changes shipped.",
-  },
-] as const;
+export const SPOKESPERSON = {
+  name: "Sidhant Goyal",
+  role: "CEO, Agentrail",
+  photo: "/customers/sidhant-goyal.jpg",
+} as const;
+
+export const QUOTE =
+  "Antifailure caught migration merge errors between our open source package and our closed source version before they shipped. Once it was set up, it was pretty seamless. Without it, we would be shipping about 25% more errors.";
+
+export const SOURCE_NOTE =
+  "The quotation and figures were provided and approved by Sidhant Goyal at Agentrail in December 2026. The commit count is Agentrail's own, and the 25% is his estimate, not a measurement.";
+
+export const NEXT_REQUESTS: [string, string][] = [
+  [
+    "Databases inside a VPC",
+    "Agentrail has not yet confirmed that cloning works for a database inside a VPC.",
+  ],
+  [
+    "GDPR",
+    "Required before Agentrail uses Antifailure at larger scale.",
+  ],
+  [
+    "On-premises deployment",
+    "Requested for the same reason.",
+  ],
+];
