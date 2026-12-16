@@ -564,7 +564,7 @@ function MigrationVisual() {
       </div>
       <div className="lint">
         <code>LINT-004</code>
-        <span>Column type change that rewrites the table. Add a bigint column, backfill it in batches, swap it in a later release.</span>
+        <span>Column type change that rewrites the table. Add a bigint column, backfill it in batches, then swap the columns in a separate deploy.</span>
       </div>
       <div className="lint w">
         <code>LINT-001</code>
