@@ -1,0 +1,157 @@
+@theme {
+  --docs-header-height: 60px;
+  --error-tooltip-bg: #000;
+}
+
+@layer base {
+  body {
+    @apply relative min-w-[320px] overflow-x-hidden! bg-white font-sans text-black antialiased dark:bg-black-pure dark:text-white;
+    -webkit-tap-highlight-color: transparent;
+
+    ::selection {
+      background-color: #39a57d;
+      color: white;
+    }
+
+    ::-moz-selection {
+      background-color: #39a57d;
+      color: white;
+    }
+  }
+
+  input[type='number']::-webkit-outer-spin-button,
+  input[type='number']::-webkit-inner-spin-button,
+  input[type='number'] {
+    -webkit-appearance: none;
+    -moz-appearance: textfield !important;
+  }
+
+  [role='button'],
+  button {
+    @apply cursor-pointer;
+  }
+
+  a,
+  button,
+  input,
+  pre,
+  select {
+    @apply focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#38A57D];
+  }
+
+  /* The ring has to be there the instant focus lands. Tailwind v4's
+     transition-colors animates outline-color too, so on a link or button that
+     carries it the ring faded in from the element's own colour over 200ms, and
+     on a white control it started invisible. Hover still animates; only the
+     ring does not. docs/src/components/SiteChrome.astro has the same rule. */
+  a:focus-visible,
+  button:focus-visible {
+    transition-property: color, background-color, border-color;
+  }
+}
+
+@layer components {
+  .slider-track + span,
+  .slider-track > span {
+    transition: all 0.3s ease-out;
+  }
+
+  .templates-search[type='search']::-webkit-search-cancel-button {
+    -webkit-appearance: none;
+    height: 16px;
+    width: 16px;
+    background-image: url(/images/templates/close-light-mode.svg);
+    cursor: pointer;
+  }
+
+  .dark .templates-search[type='search']::-webkit-search-cancel-button {
+    background-image: url(/images/templates/close-dark-mode.svg);
+  }
+
+  inkeep-portal {
+    @apply relative z-50;
+  }
+}
+
+@utility label-secondary-2 {
+  @apply rounded-[40px] bg-secondary-2 px-4 py-2 text-xs leading-none font-bold text-black uppercase;
+}
+
+@utility with-link-primary {
+  & a {
+    @apply text-green-45 transition-colors duration-200 hover:text-[#00FFAA];
+  }
+}
+
+@utility with-list-style {
+  & ul,
+  & ol {
+    list-style: auto;
+
+    @apply my-5 mr-16 ml-10 md:mx-4;
+
+    & li {
+      @apply relative my-2.5 pl-1 tracking-tight;
+
+      & b {
+        @apply font-medium;
+      }
+
+      & p {
+        @apply mt-0;
+      }
+    }
+  }
+}
+
+@utility flat-none {
+  & br {
+    content: none;
+  }
+
+  & br::after {
+    content: none;
+  }
+}
+
+@utility flat-breaks {
+  & br {
+    content: '';
+  }
+
+  & br::after {
+    content: ' ';
+  }
+}
+
+@utility text-bg-clipped {
+  background-clip: text;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+@keyframes lineAnimation {
+  0% {
+    transform: translateY(0);
+  }
+  100% {
+    transform: translateY(-100%);
+  }
+}
+
+@utility button-line-animation {
+  animation: lineAnimation 5s linear infinite;
+  animation-timing-function: steps(75);
+}
+
+@utility text-with-links {
+  & a {
+    @apply border-b border-gray-new-70/40 whitespace-nowrap text-gray-new-80;
+    @apply transition-colors duration-200 hover:border-green-45/40 hover:text-green-45;
+  }
+}
+
+.header:has([aria-haspopup='menu'][aria-expanded='true']) + .navigation-overlay {
+  opacity: 1;
+  transition-delay: 0s;
+}

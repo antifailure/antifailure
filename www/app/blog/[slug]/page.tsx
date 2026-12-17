@@ -1,12 +1,13 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { pageContentKey } from "@antifailure/website";
 import { CmsText } from "@/components/cms/Editable";
 import { BlogMeta } from "@/components/cms/BlogMeta";
 import { notFound } from "next/navigation";
-import { Container } from "@/components/layout/Container";
-import { Breadcrumbs } from "@/components/layout/Breadcrumbs";
-import { PageShell } from "@/components/pages/kit";
+import { SiteLayout } from "@/components/layout/SiteLayout";
+import ArticleLayout from "@/components/pages/blog/article-layout";
+import { withHeadingIds } from "@/components/pages/blog/data";
+import MoreArticles from "@/components/pages/blog/more-articles";
+import TableOfContents from "@/components/pages/blog/table-of-contents";
 import { POSTS, POSTS_BY_DATE, getPost, getSourcePost, postModified } from "@/lib/blog";
 import { PageJsonLd, PostJsonLd } from "@/lib/jsonld";
 import { OG_IMAGE, SITE_NAME, absoluteUrl, pageTitle } from "@/lib/site";
@@ -77,61 +78,39 @@ export default async function PostPage({ params }: { params: Promise<{ slug: str
   const post = getPost(slug);
   if (!post) notFound();
   const source = getSourcePost(slug) ?? post;
+  const sectionId = `page-blog-${post.slug}`;
+
+  // The body is authored as real semantic HTML rather than a markdown blob,
+  // which is what lets an answer engine lift a single section cleanly. Each h2
+  // gets an id here so the aside can link to it.
+  const { body, toc } = withHeadingIds(post.body);
 
   // The next two posts, so a reader who finished one has somewhere to go and
   // every post has at least two internal links pointing out of it.
-  const others = POSTS_BY_DATE.filter((p) => p.slug !== post.slug).slice(0, 2);
+  const others = POSTS_BY_DATE.filter((p) => p.slug !== post.slug)
+    .slice(0, 2)
+    .map(({ slug: s, title, published, tags }) => ({ slug: s, title, published, tags }));
 
   return (
-    <PageShell>
+    <SiteLayout overlay={false}>
       {/* Both, because they describe different things. PostJsonLd is the
-          article; PageJsonLd is the page it is served at and the breadcrumb
-          trail rendered below, which was visible here and undescribed. */}
+          article; PageJsonLd is the page it is served at and the trail back to
+          the blog that the back link above the title draws. */}
       <PageJsonLd path={`/blog/${post.slug}`} />
       <PostJsonLd post={post} />
 
-      <article>
-        <header className="pt-28 pb-10 safe-paddings max-lg:pt-16 max-md:pt-12">
-          <Container size="1600">
-            <Breadcrumbs path={`/blog/${post.slug}`} />
-            <BlogMeta slug={post.slug} published={source.published} updated={source.updated} tags={source.tags} summary={source.summary} />
-            <CmsText cmsKey={pageContentKey(`/blog/${post.slug}`, "title")} label="Article title" sectionId={`page-blog-${post.slug}`} defaultValue={source.title} as="h1" className="mt-5 max-w-[1000px] text-[56px] leading-dense tracking-tighter max-xl:text-[46px] max-lg:text-[38px] max-md:text-[30px]" />
-            <CmsText cmsKey={pageContentKey(`/blog/${post.slug}`, "description")} label="Article introduction" sectionId={`page-blog-${post.slug}`} defaultValue={source.dek} as="p" className="mt-7 max-w-[680px] text-[20px] leading-snug tracking-extra-tight text-gray-new-40 max-md:text-[17px]" />
-          </Container>
-        </header>
-
-        {/* `prose-post` is defined in globals.css. The body is authored as real
-            semantic HTML rather than a markdown blob, which is what lets an
-            answer engine lift a single section cleanly. */}
-        <div className="pb-24 safe-paddings max-md:pb-16">
-          <Container size="1600">
-            <div className="prose-post max-w-[680px]">{post.body}</div>
-          </Container>
-        </div>
-      </article>
-
-
-      <section className="border-t border-black/12 py-16 safe-paddings max-md:py-12">
-        <Container size="1600">
-          <h2 className="text-[13px] font-medium uppercase tracking-[0.12em] text-gray-new-50">
-            Also here
-          </h2>
-          <ul className="mt-8 grid grid-cols-2 gap-x-12 gap-y-8 max-md:grid-cols-1">
-            {others.map((other) => (
-              <li key={other.slug}>
-                <Link prefetch={false} href={`/blog/${other.slug}`} className="group block">
-                  <h3 className="text-[20px] leading-snug tracking-extra-tight text-black group-hover:underline decoration-black/25 underline-offset-4 max-md:text-[18px]">
-                    {other.title}
-                  </h3>
-                  <p className="mt-2 text-[15px] leading-6 tracking-extra-tight text-gray-new-40">
-                    {other.dek}
-                  </p>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </Container>
-      </section>
-    </PageShell>
+      <ArticleLayout
+        backHref="/blog"
+        backLabel="Blog"
+        category={post.tags[0]}
+        title={<CmsText cmsKey={pageContentKey(`/blog/${post.slug}`, "title")} label="Article title" sectionId={sectionId} defaultValue={source.title} />}
+        description={<CmsText cmsKey={pageContentKey(`/blog/${post.slug}`, "description")} label="Article introduction" sectionId={sectionId} defaultValue={source.dek} />}
+        meta={<BlogMeta slug={post.slug} published={source.published} updated={source.updated} tags={source.tags} summary={source.summary} />}
+        aside={<TableOfContents items={toc} />}
+        footer={others.length > 0 ? <MoreArticles posts={others} /> : null}
+      >
+        {body}
+      </ArticleLayout>
+    </SiteLayout>
   );
 }

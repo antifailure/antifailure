@@ -1,18 +1,19 @@
-import { SOLUTION_PAGE_SLUGS, SolutionVerticalPage } from "@/components/pages/solutions/Vertical";
 import type { Metadata } from "next";
-import { pageMetadata } from "@/lib/seo";
 import { notFound } from "next/navigation";
+import { SiteLayout } from "@/components/layout/SiteLayout";
+import { VERTICALS, getVertical } from "@/components/pages/solutions/data";
+import VerticalPage from "@/components/pages/solutions/vertical";
+import { PageJsonLd } from "@/lib/jsonld";
+import { pageMetadata } from "@/lib/seo";
 import { pageTitle } from "@/lib/site";
 
-const META: Record<string, { title: string; description: string }> = {
-  saas: { title: pageTitle("B2B SaaS"), description: "Daily deploys, migration anxiety, tenant-shaped twins." },
-  fintech: { title: pageTitle("Fintech"), description: "Billing and ledger-safe production twins." },
-  marketplaces: { title: pageTitle("Marketplaces"), description: "Queues, workers, dual-writes." },
-  devtools: { title: pageTitle("Developer tools"), description: "Schema changes on large tables." },
-};
+// Titles and descriptions come from lib/routes.ts through pageMetadata, the
+// same registry the sitemap, the markdown twins and check-seo read, so the
+// use-case content in data.js carries no metadata of its own to drift from it.
+export const dynamicParams = false;
 
 export function generateStaticParams() {
-  return SOLUTION_PAGE_SLUGS.map((slug) => ({ slug }));
+  return VERTICALS.map(({ slug }) => ({ slug }));
 }
 
 export async function generateMetadata({
@@ -21,12 +22,18 @@ export async function generateMetadata({
   params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
   const { slug } = await params;
-  if (!META[slug]) return { title: pageTitle("Use cases") };
+  if (!getVertical(slug)) return { title: pageTitle("Use cases") };
   return pageMetadata(`/solutions/${slug}`);
 }
 
 export default async function Page({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
-  if (!META[slug]) notFound();
-  return <SolutionVerticalPage slug={slug} />;
+  const vertical = getVertical(slug);
+  if (!vertical) notFound();
+  return (
+    <SiteLayout overlay={false}>
+      <PageJsonLd path={`/solutions/${slug}`} />
+      <VerticalPage vertical={vertical} />
+    </SiteLayout>
+  );
 }

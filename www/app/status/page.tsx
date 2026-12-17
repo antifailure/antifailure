@@ -13,5 +13,5 @@ import { pageTitle } from "@/lib/site";
 export const metadata = movedMetadata(STATUS_URL, pageTitle("Status"));
 
 export default function Page() {
-  return <MovedPage to={STATUS_URL} label="the status page" />;
+  return <MovedPage to={STATUS_URL} title="Status" label="the status page" action="Open the status page" />;
 }

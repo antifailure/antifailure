@@ -12,6 +12,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   composeDemoLead,
+  demoRequestProblem,
   looksLikeEmail,
   validateDemoRequest,
   type DemoRequestFields,
@@ -69,6 +70,29 @@ test("the select values must be from the offered lists", () => {
 test("phone is optional and its only rule is a length bound", () => {
   assert.equal(validateDemoRequest(complete({ phone: "" })), null);
   assert.match(validateDemoRequest(complete({ phone: "9".repeat(61) }))!, /phone/i);
+});
+
+test("each refusal names the field it is about, so the form can mark that field", () => {
+  // The form puts the sentence under the field and moves focus there. A
+  // problem pinned to the wrong field would point a reader at a control that
+  // is already fine.
+  const cases: [Partial<DemoRequestFields>, keyof DemoRequestFields][] = [
+    [{ firstName: " " }, "firstName"],
+    [{ lastName: "" }, "lastName"],
+    [{ email: "" }, "email"],
+    [{ email: "not-an-address" }, "email"],
+    [{ company: "" }, "company"],
+    [{ jobTitle: "" }, "jobTitle"],
+    [{ phone: "9".repeat(61) }, "phone"],
+    [{ orgType: "" }, "orgType"],
+    [{ country: "Atlantis" }, "country"],
+  ];
+  for (const [override, field] of cases) {
+    const problem = demoRequestProblem(complete(override));
+    assert.equal(problem?.field, field, JSON.stringify(override));
+    assert.equal(problem?.message, validateDemoRequest(complete(override)));
+  }
+  assert.equal(demoRequestProblem(complete()), null);
 });
 
 test("compose folds the extra fields into the message and marks the source", () => {

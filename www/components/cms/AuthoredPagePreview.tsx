@@ -13,6 +13,6 @@ export function AuthoredPagePreview() {
     if (isAuthoredPagePath(value)) setPath(value);
   }, []);
   const page = authoredPage(cms.document, path);
-  if (!page) return <div className="safe-paddings py-24 text-base text-gray-new-40">Loading this page’s draft…</div>;
+  if (!page) return <div role="status" className="safe-paddings py-40 text-center text-lg tracking-extra-tight text-gray-new-40 xl:py-28 md:py-16">Loading this page’s draft…</div>;
   return <AuthoredPageContent page={page} />;
 }

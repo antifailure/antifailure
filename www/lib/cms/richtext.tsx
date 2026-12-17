@@ -1,20 +1,6 @@
 import { Fragment, type ReactNode } from "react";
 import { safeHref, type RichTextDocument, type RichTextNode } from "@antifailure/website";
 
-/** Source headings historically use only strong/br. Convert that authored
- * subset into the same safe tree as the editor, without an HTML execution path. */
-export function sourceRichText(source: string): RichTextDocument {
-  const content: Array<{ type: "text"; text: string; marks?: [{ type: "emphasis" }] } | { type: "hardBreak" }> = [];
-  let strong = false;
-  for (const token of source.split(/(<\/?strong>|<br\s*\/?\s*>)/i)) {
-    if (/^<strong>$/i.test(token)) strong = true;
-    else if (/^<\/strong>$/i.test(token)) strong = false;
-    else if (/^<br/i.test(token)) content.push({ type: "hardBreak" });
-    else if (token) content.push({ type: "text", text: token, ...(strong ? { marks: [{ type: "emphasis" as const }] } : {}) });
-  }
-  return { type: "doc", content: [{ type: "paragraph", content }] };
-}
-
 export function richTextPlain(value: RichTextDocument): string {
   const read = (node: RichTextNode): string => node.type === "text" ? node.text : node.type === "hardBreak" ? "\n" : (node.content ?? []).map(read).join(node.type === "paragraph" ? "" : "\n");
   return value.content.map(read).join("\n");

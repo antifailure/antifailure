@@ -20,11 +20,11 @@ export function EmbedSection({ section }: { section: CustomSection }) {
   const javascript = useCmsField({ ...options, key: `${section.id}.javascript`, label: "JavaScript", language: "javascript", defaultValue: DEFAULT_JS });
   const title = useCmsString(`${section.id}.title`, "Custom interactive content", { label: "Accessible name", sectionId: section.id });
   const srcDoc = embedDocument(typeof html === "string" ? html : DEFAULT_HTML, typeof css === "string" ? css : DEFAULT_CSS, typeof javascript === "string" ? javascript : DEFAULT_JS);
-  return <CmsSection sectionId={section.id} group={section.group} label="Custom code" id={section.id} className="safe-paddings py-12 max-md:py-8">
+  return <CmsSection sectionId={section.id} group={section.group} label="Custom code" id={section.id} className="safe-paddings py-12 md:py-8">
     <Container size="1344">
       <div className="relative" data-cms-key={`${section.id}.html`}>
         <iframe title={title} srcDoc={srcDoc} sandbox="allow-scripts" referrerPolicy="no-referrer" loading="lazy" className="block w-full border-0" style={{ height: "var(--cms-embed-height, 360px)", pointerEvents: cms.editing && !interact ? "none" : undefined }} />
-        {cms.editing && <button type="button" data-cms-interact className="absolute right-3 top-3 min-h-11 border border-stroke bg-white px-4 text-sm text-black shadow-sm" onClick={() => setInteract((value) => !value)}>{interact ? "Select this block" : "Try this block"}</button>}
+        {cms.editing && <button type="button" data-cms-interact className="absolute top-3 right-3 min-h-11 rounded-full border border-gray-new-60 bg-white px-4 text-sm tracking-extra-tight text-black-pure transition-colors duration-200 hover:border-black-pure" onClick={() => setInteract((value) => !value)}>{interact ? "Select this block" : "Try this block"}</button>}
       </div>
     </Container>
   </CmsSection>;

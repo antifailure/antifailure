@@ -1632,8 +1632,11 @@ func TestEveryWwwLibModuleIsImported(t *testing.T) {
 			}
 			return nil
 		}
+		// .jsx as well: the site's page and home components are JSX, and a lib
+		// module imported only from one of them read as dead here while it
+		// rendered on the front page.
 		switch filepath.Ext(p) {
-		case ".ts", ".tsx", ".mjs", ".js":
+		case ".ts", ".tsx", ".mjs", ".js", ".jsx":
 		default:
 			return nil
 		}

@@ -68,9 +68,6 @@ tools/preview/seed.ts	peter.novak@preview.local	not-a-route	the same seeded set,
 tools/preview/seed.ts	mira.solberg@preview.local	not-a-route	the same seeded set, holding read_only.
 tools/preview/seed.ts	oskar.wojcik@preview.local	not-a-route	the same seeded set, the one seeded suspended so the portal has a suspended operator to show.
 tools/preview/seed.ts	lena.fischer@preview.local	not-a-route	the same seeded set, the one seeded never provisioned so the portal has that state to show.
-www/components/home/visuals/TwinLifecycleScene.tsx	ada@corp.io	not-a-route	a row of invented customer data in the animated lifecycle film, shown being masked. The film is captioned as a shaped example.
-www/components/home/visuals/TwinLifecycleScene.tsx	user_00418@mask.local	not-a-route	what the same film shows that row becoming after masking. A generated value at a domain that does not resolve, which is the output the masker actually produces.
-www/components/home/visuals/headerMinis.tsx	ada@corp.io	not-a-route	the same invented row, in the small header animation that reuses the film's data.
 www/lib/site.ts	vir@antifailure.dev	receives	Vir Sanghavi supplied this as the business contact on 2026-09-26. MX checked the same day returned `10 mx1.forwardemail.net.` and `10 mx2.forwardemail.net.`; no test message was sent. The owner confirmation establishes the intended recipient, while DNS establishes inbound routing.
 .changes/a-code-of-conduct-that-routed-complaints-into-silence.md	conduct@antifailure.dev	records-a-defect	the fragment recording that the code of conduct stopped naming it, beside the DNS reason nothing sent there was delivered.
 .changes/a-code-of-conduct-that-routed-complaints-into-silence.md	status@antifailure.dev	records-a-defect	the same fragment, recording that the status workflow stopped committing under it.

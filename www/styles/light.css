@@ -1,0 +1,80 @@
+/*
+ * Light theme for the homepage sections that Neon drew dark. The site is
+ * light only; html.dark is the saved dark design, switched on when a dark-mode
+ * extension is detected. Utilities are matched as class tokens and this file
+ * is unlayered, so it wins over the layered Tailwind utilities.
+ */
+html:not(.dark) {
+  --af-ink: #0c0d0d;
+  --af-paper: #ffffff;
+  --af-off: #f7f7f5;
+  --af-line: #dcdde0;
+  --af-line-strong: #b4b7bd;
+  --af-mint: #d5ebe0;
+  --af-green: #33bf00;
+  --af-deep: #285d49;
+}
+html.dark {
+  --af-ink: #ffffff;
+  --af-paper: #000000;
+  --af-off: #18191b;
+  --af-line: #242628;
+  --af-line-strong: #494b50;
+  --af-mint: #0d221a;
+  --af-green: #33bf00;
+  --af-deep: #cae6dc;
+}
+
+html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) { color: var(--af-ink); }
+html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .cta) { background-color: var(--af-paper); }
+html:not(.dark) :is(.autoscaling, .built-by) { background-color: var(--af-off); }
+html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) [class~='bg-black-pure'] { background-color: var(--af-paper); }
+html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) [class~='bg-gray-new-8'] { background-color: #fafafa; }
+html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) [class~='bg-gray-new-10'] { background-color: var(--af-off); }
+html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) [class~='bg-gray-new-15'] { background-color: #efeff0; }
+html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) [class~='bg-gray-new-20'] { background-color: var(--af-line); }
+html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) [class~='bg-[#18191b]'] { background-color: #f4f4f5; }
+html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) [class~='bg-[#242628]'] { background-color: #efeff0; }
+html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) [class~='bg-[#303236]'] { background-color: #efeff0; color: var(--af-ink); }
+html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) [class~='bg-[#111315]'] { background-color: var(--af-off); }
+html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) [class~='text-white'], html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) [class~='text-white/90'] { color: var(--af-ink); }
+html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) [class~='text-white/60'] { color: #61646b; }
+html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) [class~='text-gray-new-10'] { color: #d9dbdf; }
+html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) [class~='text-gray-new-60'], html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) [class~='text-gray-new-70'] { color: #4b4e55; }
+html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) [class~='text-gray-new-80'] { color: #303236; }
+html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) [class~='text-[#c9cbcf]'] { color: #303236; }
+html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) [class~='text-[#ACACAC]'] { color: #61646b; }
+html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) [class~='text-[#cae6dc]'] { color: var(--af-deep); }
+html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) [class~='bg-[#0d221a]'] { background-color: var(--af-mint); }
+html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) [class~='border-gray-new-20'], html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) [class~='border-[#242628]'], html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) [class~='before:border-[#242628]']::before { border-color: var(--af-line); }
+html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) [class~='border-gray-new-30'], html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) [class~='border-[#61646b]'] { border-color: var(--af-line-strong); }
+html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) [class~='bg-gray-new-30'] { background-color: var(--af-line-strong); }
+
+/* Dark artwork drawn white on black reads as ink on paper when inverted. */
+html:not(.dark) .af-invert-light,
+html:not(.dark) img[src*='/scale-your-app/deploy-'] {
+  filter: invert(1);
+}
+
+@keyframes af-fade {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Stronger mid grays everywhere in light, so secondary copy holds its own. */
+html:not(.dark) [class~='text-gray-new-50'] { color: #5b5f68; }
+html:not(.dark) [class~='text-gray-new-40'] { color: #464950; }
+html:not(.dark) [class~='text-gray-new-45'] { color: #555960; }
+html:not(.dark) [class~='text-gray-new-60'] { color: #4b4e55; }
+
+/* Hard stops at the top and bottom: no rubber-band bounce exposing blank page. */
+html,
+body {
+  overscroll-behavior-y: none;
+}

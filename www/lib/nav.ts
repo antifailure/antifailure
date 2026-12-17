@@ -1,87 +1,110 @@
-export type NavItem = { id: string; title: string; href: string; description: string };
-export type NavSection = { id: string; title: string; items: NavItem[] };
-export type FeaturedCard = {
+export type NavItem = {
   id: string;
   title: string;
-  description: string;
   href: string;
-  cta?: string;
-  visual?: string;
+  description: string;
+  /** The small drawing on a card-style item: "agents" or "platforms". */
+  graphic?: string;
+};
+export type NavSection = {
+  id: string;
+  title: string;
+  items: NavItem[];
+  /** "cards" draws the items as two illustrated cards instead of a list. */
+  variant?: string;
 };
 export type HeaderMenu = {
   id: string;
   text: string;
   href?: string;
   sections?: NavSection[];
-  featured?: FeaturedCard[];
 };
 
 export const HEADER_MENUS: HeaderMenu[] = [
   {
     id: "product",
     text: "Product",
-    href: "/product",
+    sections: [
+      {
+        id: "twin",
+        title: "The twin",
+        items: [
+          { id: "overview", title: "Production twins", href: "/product", description: "A disposable copy of production per PR" },
+          { id: "masking", title: "Masking", href: "/docs/concepts/masking", description: "Masked data, and the masking proved" },
+          { id: "egress", title: "Egress firewall", href: "/docs/concepts/egress", description: "Third party calls contained per host" },
+          { id: "agents", title: "Agent workflows", href: "/docs/concepts/agents", description: "Workflows written as sentences" },
+          { id: "sql", title: "SQL workloads", href: "/docs/concepts/sql-workloads", description: "Migrations rehearsed at production scale" },
+          { id: "load", title: "Load testing", href: "/docs/concepts/load", description: "Production-shaped traffic on the twin" },
+        ],
+      },
+      {
+        id: "features",
+        title: "Features",
+        items: [
+          { id: "insights", title: "Insights", href: "/docs/concepts/insights", description: "A verdict on every pull request" },
+          { id: "mcp", title: "MCP server", href: "/docs/reference/mcp", description: "Full access for coding agents" },
+          { id: "quickstart", title: "Quickstart", href: "/docs/getting-started/quickstart", description: "Install the engine in one command" },
+          { id: "enterprise", title: "Enterprise", href: "/docs/enterprise/licensing", description: "Governance, residency and SSO" },
+        ],
+      },
+    ],
   },
   {
     id: "solutions",
-    text: "Use cases",
+    text: "Solutions",
     sections: [
       {
         id: "teams",
-        title: "Teams",
+        title: "Use cases",
         items: [
-          {
-            id: "saas",
-            title: "B2B SaaS",
-            href: "/solutions/saas",
-            description: "Subscriptions, tenants, schema changes",
-          },
-          {
-            id: "fintech",
-            title: "Fintech",
-            href: "/solutions/fintech",
-            description: "Payments and ledger checks",
-          },
-          {
-            id: "marketplaces",
-            title: "Marketplaces",
-            href: "/solutions/marketplaces",
-            description: "Queues, workers, dual-writes",
-          },
-          {
-            id: "devtools",
-            title: "Developer tools",
-            href: "/solutions/devtools",
-            description: "Schema changes on large tables",
-          },
+          { id: "saas", title: "B2B SaaS", href: "/solutions/saas", description: "Subscriptions, tenants, schema changes" },
+          { id: "fintech", title: "Fintech", href: "/solutions/fintech", description: "Payments and ledger checks" },
+          { id: "marketplaces", title: "Marketplaces", href: "/solutions/marketplaces", description: "Queues, workers, dual-writes" },
+          { id: "devtools", title: "Developer tools", href: "/solutions/devtools", description: "Schema changes on large tables" },
+          { id: "all", title: "All use cases", href: "/solutions", description: "Every team Antifailure is built for" },
         ],
       },
       {
         id: "customers",
         title: "Customers",
+        variant: "cards",
         items: [
-          {
-            id: "case-studies",
-            title: "Case studies",
-            href: "/case-studies",
-            description: "Agentrail: about 7,000 commits in four weeks",
-          },
+          { id: "case-studies", title: "Case studies", href: "/case-studies", description: "Agentrail: about 7,000 commits in four weeks", graphic: "agents" },
+          { id: "demo", title: "Request a demo", href: "/request-demo", description: "See Antifailure on a change from your team", graphic: "platforms" },
         ],
-      },
-    ],
-    featured: [
-      {
-        id: "demo",
-        title: "Bring your next change",
-        description: "See Antifailure on a change relevant to your team.",
-        href: "/request-demo",
-        visual: "twin",
       },
     ],
   },
   { id: "docs", text: "Docs", href: "/docs" },
-  { id: "writing", text: "Writing", href: "/blog" },
   { id: "pricing", text: "Pricing", href: "/pricing" },
+  {
+    id: "resources",
+    text: "Resources",
+    sections: [
+      {
+        id: "learn",
+        title: "Learn",
+        items: [
+          { id: "writing", title: "Writing", href: "/blog", description: "Technical posts and product updates" },
+          { id: "case-studies", title: "Case studies", href: "/case-studies", description: "Explore customer stories" },
+          { id: "changelog", title: "Changelog", href: "/changelog", description: "Every change, newest first" },
+          { id: "community", title: "Community", href: "https://github.com/antifailure/antifailure", description: "Issues and pull requests on GitHub" },
+          { id: "quickstart", title: "Quickstart", href: "/docs/getting-started/quickstart", description: "Your first twin in minutes" },
+        ],
+      },
+      {
+        id: "company",
+        title: "Company",
+        items: [
+          { id: "about", title: "About us", href: "/about", description: "The company and the mission" },
+          { id: "careers", title: "Careers", href: "/careers", description: "Join the team" },
+          { id: "contact", title: "Contact", href: "/contact", description: "Talk to the team" },
+          { id: "security", title: "Security", href: "/security", description: "How to report a vulnerability" },
+          { id: "status", title: "Status", href: "https://antifailure.github.io/antifailure/", description: "Service status" },
+        ],
+      },
+    ],
+  },
 ];
 
 export const GITHUB_URL = "https://github.com/antifailure/antifailure";
@@ -107,41 +130,22 @@ export const STATUS_URL = "https://antifailure.github.io/antifailure/";
 export const LEGAL_LINKS = [
   { id: "privacy", text: "Privacy", href: "/privacy" },
   { id: "terms", text: "Terms", href: "/terms" },
+  { id: "acceptable-use", text: "Acceptable use", href: "/acceptable-use" },
+  { id: "developer-policy", text: "Developer policy", href: "/developer-policy" },
+  { id: "security", text: "Security", href: "/security" },
 ];
 
-export const FOOTER_MENUS = [
-  {
-    id: "product",
-    heading: "Product",
-    items: [
-      { id: "overview", text: "Overview", href: "/product" },
-      { id: "quickstart", text: "Quickstart", href: "/docs/getting-started/quickstart" },
-      { id: "pricing", text: "Pricing", href: "/pricing" },
-    ],
-  },
-  {
-    id: "features",
-    heading: "Features",
-    items: [
-      { id: "load", text: "Load testing", href: "/docs/concepts/load" },
-      { id: "migration", text: "SQL workloads", href: "/docs/concepts/sql-workloads" },
-      { id: "insights", text: "Insights", href: "/docs/concepts/insights" },
-      { id: "agents", text: "Agents", href: "/docs/concepts/agents" },
-      { id: "egress", text: "Egress", href: "/docs/concepts/egress" },
-      { id: "masking", text: "Masking", href: "/docs/concepts/masking" },
-    ],
-  },
+export type FooterItem = { id: string; text: string; href: string; description?: string; icon?: string };
+
+const REPO_FILE = (name: string) => `${GITHUB_URL}/blob/main/${name}`;
+
+export const FOOTER_MENUS: { id: string; heading: string; items: FooterItem[] }[] = [
   {
     id: "company",
     heading: "Company",
     items: [
-      { id: "solutions", text: "Use cases", href: "/solutions" },
-      { id: "saas", text: "B2B SaaS", href: "/solutions/saas" },
-      { id: "fintech", text: "Fintech", href: "/solutions/fintech" },
-      { id: "marketplaces", text: "Marketplaces", href: "/solutions/marketplaces" },
-      { id: "devtools", text: "Developer tools", href: "/solutions/devtools" },
-      { id: "case-studies", text: "Case studies", href: "/case-studies" },
       { id: "about", text: "About", href: "/about" },
+      { id: "writing", text: "Writing", href: "/blog" },
       { id: "careers", text: "Careers", href: "/careers" },
       { id: "contact", text: "Contact", href: "/contact" },
       { id: "demo", text: "Request a demo", href: "/request-demo" },
@@ -151,23 +155,33 @@ export const FOOTER_MENUS = [
     id: "resources",
     heading: "Resources",
     items: [
-      { id: "docs", text: "Documentation", href: "/docs" },
-      { id: "quickstart", text: "Quickstart", href: "/docs/getting-started/quickstart" },
-      { id: "writing", text: "Writing", href: "/blog" },
+      { id: "docs", text: "Docs", href: "/docs" },
       { id: "changelog", text: "Changelog", href: "/changelog" },
-      { id: "manifest", text: "Manifest", href: "/docs/reference/manifest" },
-      { id: "errors", text: "Error reference", href: "/docs/reference/errors" },
-      { id: "enterprise", text: "Enterprise", href: "/docs/enterprise/licensing" },
+      { id: "quickstart", text: "Quickstart", href: "/docs/getting-started/quickstart" },
+      { id: "mcp", text: "MCP reference", href: "/docs/reference/mcp" },
+      { id: "case-studies", text: "Case studies", href: "/case-studies" },
+      { id: "solutions", text: "Use cases", href: "/solutions" },
+      { id: "pricing", text: "Pricing", href: "/pricing" },
+      { id: "status", text: "Status", href: STATUS_URL },
     ],
   },
   {
-    id: "connect",
-    heading: "Connect",
+    id: "community",
+    heading: "Community",
     items: [
-      { id: "github", text: "GitHub", href: GITHUB_URL },
-      { id: "status", text: "Status", href: STATUS_URL },
-      { id: "signin", text: "Sign in", href: "/signin" },
-      { id: "demo", text: "Request a demo", href: "/request-demo" },
+      { id: "github", text: "GitHub", href: GITHUB_URL, icon: "github-icon" },
+      { id: "issues", text: "Issues", href: `${GITHUB_URL}/issues`, icon: "github-icon" },
+    ],
+  },
+  {
+    id: "project",
+    heading: "Project",
+    items: [
+      { id: "license", text: "License", description: "MIT", href: REPO_FILE("LICENSING.md") },
+      { id: "security", text: "Security", description: "Policy", href: "/security" },
+      { id: "contributing", text: "Contributing", description: "DCO", href: REPO_FILE("CONTRIBUTING.md") },
+      { id: "conduct", text: "Code of conduct", href: REPO_FILE("CODE_OF_CONDUCT.md") },
+      { id: "third-party", text: "Third party", description: "Notices", href: REPO_FILE("THIRD_PARTY_NOTICES.md") },
     ],
   },
 ];

@@ -152,7 +152,7 @@ test("a limit is written with its unit, and a bare count without one", () => {
 });
 
 test("each tier carries a short tag saying how it is come by, and the tag is never a price", () => {
-  // www/components/pages/company/Pricing.tsx marks its bands illustrative
+  // www/components/pages/pricing/data.js marks its bands illustrative
   // and subscriptions.current exposes no amount, so the metadata beside the
   // name says how the plan arrives and never what it costs.
   assert.deepEqual(
@@ -251,13 +251,13 @@ test("a remembered tier that is no longer selectable falls back to free rather t
 
 test("the contact address is the one the control plane's own checkout refusal names, at the enterprise form", () => {
   // routers/subscriptions.ts checkout: PRECONDITION_FAILED names
-  // https://antifailure.dev/contact. www/components/pages/company/Contact.tsx
+  // https://antifailure.dev/contact. www/app/contact/page.tsx
   // puts the enterprise form under id="enterprise".
   const source = repo("web/apps/api/src/routers/subscriptions.ts");
   const named = source.match(/https:\/\/antifailure\.dev\/contact/);
   assert.ok(named, "the refusal names the contact address");
   assert.ok(CONTACT.startsWith(named![0]));
-  assert.ok(repo("www/components/pages/company/Contact.tsx").includes('id="enterprise"'));
+  assert.ok(repo("www/app/contact/page.tsx").includes('id="enterprise"'));
   assert.ok(CONTACT.endsWith("#enterprise"));
 });
 

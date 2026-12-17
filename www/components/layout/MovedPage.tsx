@@ -1,5 +1,8 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import type { ReactNode } from "react";
+import { SiteLayout } from "@/components/layout/SiteLayout";
+import { Button } from "@/components/layout/Button";
+import { Container } from "@/components/layout/Container";
 
 /**
  * A page that has moved, for a host that serves the 301 and a client that may
@@ -31,22 +34,62 @@ export function movedMetadata(to: string, title: string): Metadata {
   };
 }
 
-export function MovedPage({ to, label }: { to: string; label: string }) {
+const inlineLink =
+  "text-[#0c0d0d] underline decoration-[#0c0d0d]/25 underline-offset-4 transition-colors duration-200 hover:decoration-[#0c0d0d]";
+
+/**
+ * Rendered in the site's frame, in the redesign's static page: the title in
+ * the display face, one sentence saying where the page went, and the same
+ * destination as a button. It used to be one grey sentence on an otherwise
+ * empty screen with no header, which on the rare client that does not follow
+ * the redirect looked like a page that had failed to load.
+ *
+ * `title` names the destination, `label` is how the sentence refers to it,
+ * `action` is the button, and `note` is an optional second line for a page
+ * with a second way forward.
+ */
+export function MovedPage({
+  to,
+  label,
+  title,
+  action,
+  note,
+}: {
+  to: string;
+  label: string;
+  title: string;
+  action: string;
+  note?: ReactNode;
+}) {
   return (
     <>
       <script
-        // eslint-disable-next-line react/no-danger
         dangerouslySetInnerHTML={{ __html: `location.replace(${JSON.stringify(to)});` }}
       />
-      <main id="main" tabIndex={-1} className="flex min-h-svh items-center justify-center px-6">
-        <p className="text-[15px] tracking-extra-tight text-gray-new-40">
-          This page moved to{" "}
-          <Link prefetch={false} href={to} className="text-black underline decoration-black/20 underline-offset-4">
-            {label}
-          </Link>
-          .
-        </p>
-      </main>
+      <SiteLayout overlay={false}>
+        <section className="flex flex-1 flex-col justify-center bg-white py-40 safe-paddings text-[#0c0d0d] 2xl:py-36 xl:py-28 lg:py-20 md:py-12">
+          <Container size="860">
+            <h1 className="font-title text-6xl leading-[0.95] font-medium tracking-extra-tight text-balance xl:text-[56px] lg:text-5xl md:text-4xl">
+              {title}
+            </h1>
+            <p className="mt-6 text-xl leading-snug tracking-extra-tight text-gray-new-30 md:mt-4 md:text-lg">
+              This page moved to{" "}
+              {/* A plain anchor: the destination is often another site, and
+                  this page is about to be replaced by it anyway. */}
+              <a href={to} className={inlineLink}>
+                {label}
+              </a>
+              .
+            </p>
+            <Button href={to} theme="filled" className="mt-9 md:mt-7 md:w-full">
+              {action}
+            </Button>
+            {note ? (
+              <p className="mt-7 text-base leading-normal tracking-extra-tight text-gray-new-30">{note}</p>
+            ) : null}
+          </Container>
+        </section>
+      </SiteLayout>
     </>
   );
 }

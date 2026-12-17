@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect } from "react";
-import Link from "next/link";
+import { Button } from "@/components/layout/Button";
+import { Container } from "@/components/layout/Container";
 
 // Keep a recoverable page if a client component fails to render.
 export default function Error({
@@ -17,47 +18,43 @@ export default function Error({
     console.error("[antifailure] render failed", error.digest ?? "", error);
   }, [error]);
 
+  // No SiteLayout: the header and footer are part of what may have failed to
+  // render, so this stands on its own and keeps the way out short.
   return (
-    <main className="flex min-h-screen flex-col justify-center bg-white px-8 py-24 max-sm:px-5">
-      <div className="mx-auto w-full max-w-[46rem]">
-        <p className="font-mono text-[13px] uppercase tracking-[0.14em] text-gray-new-40">
-          Something broke
-        </p>
-        <h1 className="mt-4 max-w-[20ch] text-[40px] font-medium leading-[1.05] tracking-tighter text-black max-lg:text-[32px] max-sm:text-[26px]">
+    <main
+      id="main"
+      tabIndex={-1}
+      className="flex min-h-screen flex-col justify-center bg-white py-40 safe-paddings text-[#0c0d0d] xl:py-28 md:py-16"
+    >
+      <Container size="860" className="w-full">
+        <h1 className="font-title text-6xl leading-[0.95] font-medium tracking-extra-tight text-balance xl:text-[56px] lg:text-5xl md:text-4xl">
           We could not load this page.
         </h1>
-        <p className="mt-5 max-w-[54ch] text-[15px] leading-[1.6] tracking-extra-tight text-gray-new-40">
+        <p className="mt-6 max-w-[54ch] text-xl leading-snug tracking-extra-tight text-gray-new-30 md:mt-4 md:text-lg">
           Try again, or open the documentation. If the problem continues, send us a report.
         </p>
 
         {error.digest ? (
-          <p className="mt-6 font-mono text-[13px] tracking-extra-tight text-gray-new-40">
-            Reference <span className="text-black">{error.digest}</span>
+          <p className="mt-6 font-mono text-sm tracking-extra-tight text-gray-new-40">
+            Reference <span className="text-[#0c0d0d]">{error.digest}</span>
           </p>
         ) : null}
 
-        <div className="mt-10 flex flex-wrap items-center gap-3 max-sm:flex-col max-sm:items-stretch">
-          <button
-            type="button"
-            onClick={reset}
-            className="inline-flex h-11 cursor-pointer items-center justify-center rounded-full bg-black px-7 text-center text-[15px] font-medium leading-none tracking-extra-tight text-white transition-colors duration-200 hover:bg-[#292929]"
-          >
+        <div className="mt-9 flex flex-wrap items-center gap-4 md:flex-col md:items-stretch md:gap-y-3">
+          <Button theme="filled" onClick={reset}>
             Try again
-          </button>
-          <Link prefetch={false}
-            href="/docs"
-            className="inline-flex h-11 items-center justify-center rounded-full border border-black/40 bg-black/[0.02] px-7 text-center text-[15px] leading-none tracking-extra-tight text-black transition-colors duration-200 hover:border-black"
-          >
+          </Button>
+          <Button theme="outlined" href="/docs">
             Read the documentation
-          </Link>
+          </Button>
           <a
             href="https://github.com/antifailure/antifailure/issues/new"
-            className="text-[15px] tracking-extra-tight text-gray-new-40 underline decoration-gray-new-40/40 underline-offset-4 hover:text-black hover:decoration-black"
+            className="inline-flex min-h-11 items-center justify-center text-base tracking-extra-tight text-gray-new-30 underline decoration-gray-new-30/40 underline-offset-4 transition-colors duration-200 hover:text-[#0c0d0d] hover:decoration-[#0c0d0d]"
           >
             Report it
           </a>
         </div>
-      </div>
+      </Container>
     </main>
   );
 }

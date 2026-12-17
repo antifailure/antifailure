@@ -1,4 +1,5 @@
 import { MovedPage, movedMetadata } from "@/components/layout/MovedPage";
+import Link from "next/link";
 import { pageTitle } from "@/lib/site";
 
 /**
@@ -11,7 +12,7 @@ import { pageTitle } from "@/lib/site";
  * and `production.tfvars`, both `true` since 61f8578c6 on 2026-09-02. The
  * default in `variables.tf` is `false` and that is what misled the change that
  * wrote this page. A default is not a value. See
- * components/pages/company/RequestDemo.tsx for the whole of it.
+ * app/request-demo/page.tsx for the whole of it.
  *
  * Existing operators still sign in with GitHub at /signin.
  *
@@ -27,5 +28,21 @@ import { pageTitle } from "@/lib/site";
 export const metadata = movedMetadata("/request-demo", pageTitle("Request a demo"));
 
 export default function Page() {
-  return <MovedPage to="/request-demo" label="request a demo" />;
+  return (
+    <MovedPage
+      to="/request-demo"
+      title="Request a demo"
+      label="request a demo"
+      action="Request a demo"
+      note={
+        <>
+          Already have an organization?{" "}
+          <Link prefetch={false} href="/signin" className="text-[#0c0d0d] underline decoration-[#0c0d0d]/25 underline-offset-4 transition-colors duration-200 hover:decoration-[#0c0d0d]">
+            Sign in
+          </Link>{" "}
+          with GitHub.
+        </>
+      }
+    />
+  );
 }

@@ -802,23 +802,6 @@ export function formatDay(date: string): string {
   });
 }
 
-/**
- * The same day, short, for the column beside an entry.
- *
- * "2 Sep 2026" rather than "2 September 2026", because the long form is 16
- * monospace capitals with 0.12em between them, which is 140px in a 132px
- * column. The `datetime` attribute beside it carries the unabbreviated date
- * for anything reading the page rather than looking at it.
- */
-export function formatShortDay(date: string): string {
-  return new Date(`${date}T00:00:00Z`).toLocaleDateString("en-GB", {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    timeZone: "UTC",
-  });
-}
-
 /** The most recent day anything landed, for the sitemap's lastmod. */
 export function changelogModified(): Date | null {
   const fragmentDates = [...landingDates().values()].sort();

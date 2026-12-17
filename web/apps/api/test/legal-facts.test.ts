@@ -260,7 +260,7 @@ describe('the privacy page describes the code that exists', () => {
     // written. Both became false the day a branch landed, and nothing said so.
     // Both files, because the same false claim was on the privacy page as well
     // as the privacy page and fixing one would have left the other.
-    const page = await read('www/components/pages/company/Legal.tsx')
+    const page = await read('www/components/pages/legal/legal-pages.tsx')
     const forbidden: [RegExp, string][] = [
       [
         // No trailing period. The privacy page said "There is no billing, so
@@ -315,7 +315,7 @@ describe('the privacy page describes the code that exists', () => {
     // it still asserts both states rather than skipping one, and the claim it
     // holds is now the true one. Analytics goes to PostHog, through an endpoint
     // on our own infrastructure, and PostHog is disclosed by name.
-    const page = await read('www/components/pages/company/Legal.tsx')
+    const page = await read('www/components/pages/legal/legal-pages.tsx')
     // EVERY file the beacon is made of, not just the one it started in. The
     // queue, the session rules and the endpoint moved out of analytics.ts into
     // beacon.ts so that a test runner could load them, and this gate went on
@@ -375,7 +375,7 @@ describe('the privacy page describes the code that exists', () => {
     // the page to decide what the page must say is a gate that agrees with
     // itself. www/package.json is the one place that cannot lie about whether
     // the browser bundle contains posthog-js.
-    const page = await read('www/components/pages/company/Legal.tsx')
+    const page = await read('www/components/pages/legal/legal-pages.tsx')
     const manifest = JSON.parse(await read('www/package.json')) as {
       dependencies?: Record<string, string>
       devDependencies?: Record<string, string>
@@ -570,7 +570,7 @@ describe('the privacy page describes the code that exists', () => {
     // can turn the counting off, on a page it publishes, and if that stops
     // being true the honest outcome is a red test asking whether the promise
     // was withdrawn on purpose, not a green one that quietly stopped looking.
-    const page = await read('www/components/pages/company/Legal.tsx')
+    const page = await read('www/components/pages/legal/legal-pages.tsx')
     assert.match(
       page,
       PROMISES_A_SWITCH,
@@ -687,7 +687,7 @@ describe('the privacy page describes the code that exists', () => {
     // Held to three things rather than to the words: the beacon exports a way
     // to set it, a component calls that, and a page renders the component. Any
     // one of the three going missing leaves a promise on a published page.
-    const page = await read('www/components/pages/company/Legal.tsx')
+    const page = await read('www/components/pages/legal/legal-pages.tsx')
     if (!PROMISES_A_SWITCH.test(page)) return
 
     const beacon = await read('www/lib/beacon.ts')
@@ -708,7 +708,7 @@ describe('the privacy page describes the code that exists', () => {
       'the measurement control does not call setMeasurement, so pressing it changes nothing',
     )
 
-    const privacy = await read('www/components/pages/company/Legal.tsx')
+    const privacy = await read('www/components/pages/legal/legal-pages.tsx')
     assert.match(
       privacy,
       /<MeasurementSwitch \/>/,
@@ -800,8 +800,8 @@ describe('the site publishes only its approved business contact', () => {
   const SITE = 'www/lib/site.ts'
   const INVENTORY = 'tools/docs/contact-routes.tsv'
   const PAGES = [
-    'www/components/pages/company/Legal.tsx',
-    'www/components/pages/company/Contact.tsx',
+    'www/components/pages/legal/legal-pages.tsx',
+    'www/app/contact/page.tsx',
   ]
   const APPROVED = 'vir@antifailure.dev'
   const CONTACT_LINK = /<a\b[^>]*\bhref=\{\s*`mailto:\$\{CONTACT_EMAIL\}`\s*\}[^>]*>\s*\{CONTACT_EMAIL\}\s*<\/a>/
@@ -1100,7 +1100,7 @@ describe('the terms describe guards that are really in the engine', () => {
 
 describe('the acceptable use and developer policy pages describe real mechanisms', () => {
   it('reads the pages it is checking, so an empty parse cannot pass', async () => {
-    const legal = await read('www/components/pages/company/Legal.tsx')
+    const legal = await read('www/components/pages/legal/legal-pages.tsx')
     assert.ok(
       /export function AcceptableUsePage/.test(legal) &&
         /export function DeveloperPolicyPage/.test(legal),
@@ -1112,7 +1112,7 @@ describe('the acceptable use and developer policy pages describe real mechanisms
     // The acceptable use page says an organization can be suspended, that this
     // stops new work, and that it leaves the data in place. That is a specific
     // capability and it is the only enforcement action the page claims.
-    const legal = await read('www/components/pages/company/Legal.tsx')
+    const legal = await read('www/components/pages/legal/legal-pages.tsx')
     if (!/can be suspended/.test(legal)) return
 
     const schema = await read('web/packages/db/src/schema.ts')
@@ -1128,7 +1128,7 @@ describe('the acceptable use and developer policy pages describe real mechanisms
   it('does not claim every endpoint is rate limited unless the registry is real', async () => {
     // The developer policy says every public endpoint has a limit declared in
     // one registry that the middleware reads. The registry is the claim.
-    const legal = await read('www/components/pages/company/Legal.tsx')
+    const legal = await read('www/components/pages/legal/legal-pages.tsx')
     if (!/declared in a single registry/.test(legal)) return
 
     const limits = await read('web/apps/api/src/limits.ts')
@@ -1145,7 +1145,7 @@ describe('the acceptable use and developer policy pages describe real mechanisms
     // The whole second half of the developer policy is about a model driving
     // the engine. A page describing a surface that was removed would be
     // telling somebody to be careful about nothing.
-    const legal = await read('www/components/pages/company/Legal.tsx')
+    const legal = await read('www/components/pages/legal/legal-pages.tsx')
     if (!/Model Context Protocol/.test(legal)) return
 
     const { access } = await import('node:fs/promises')
@@ -1198,7 +1198,7 @@ describe('the legal pages do not deny a control plane the webhook creates tenant
     const createsTenants = /INSERT INTO organizations/.test(webhook)
     if (!createsTenants) return
 
-    const pages = await read('www/components/pages/company/Legal.tsx')
+    const pages = await read('www/components/pages/legal/legal-pages.tsx')
     const denials: [RegExp, string][] = [
       [
         /no public production control plane yet/i,
@@ -1279,7 +1279,7 @@ describe('the enterprise licence and the terms it points at agree', () => {
    */
   it('reads both documents, so an empty parse cannot pass', async () => {
     const licence = await read('ee/LICENSE.md')
-    const pages = await read('www/components/pages/company/Legal.tsx')
+    const pages = await read('www/components/pages/legal/legal-pages.tsx')
     assert.ok(licence.length > 500, 'ee/LICENSE.md did not load')
     assert.ok(pages.length > 500, 'Legal.tsx did not load')
     // The operative sentence, so a licence rewritten past recognition fails
@@ -1294,7 +1294,7 @@ describe('the enterprise licence and the terms it points at agree', () => {
 
   it('does not condition production use on a page that disclaims being an agreement', async () => {
     const licence = await read('ee/LICENSE.md')
-    const pages = await read('www/components/pages/company/Legal.tsx')
+    const pages = await read('www/components/pages/legal/legal-pages.tsx')
 
     // Only the OPERATIVE clause. The licence explains at length why it stopped
     // naming that URL and quotes the URL to do it, and a rule that could not
@@ -1325,7 +1325,7 @@ describe('the enterprise licence and the terms it points at agree', () => {
     // says the licence could accept it, and the self serve route stays closed
     // for a reason that has gone away.
     const licence = await read('ee/LICENSE.md')
-    const pages = await read('www/components/pages/company/Legal.tsx')
+    const pages = await read('www/components/pages/legal/legal-pages.tsx')
     const clause = licence.slice(
       licence.indexOf('## Terms'),
       licence.indexOf('### Why this does not name a public terms page'),
@@ -1364,7 +1364,7 @@ describe('the enterprise licence and the terms it points at agree', () => {
   })
 
   it('the page says what the licence actually requires, so the two are readable together', async () => {
-    const pages = await read('www/components/pages/company/Legal.tsx')
+    const pages = await read('www/components/pages/legal/legal-pages.tsx')
     assert.match(
       pages,
       /Running it in production requires a written agreement with Antifailure/,
