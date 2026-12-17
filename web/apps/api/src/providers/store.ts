@@ -139,6 +139,22 @@ export interface SaveInput {
  * nothing will ever open again; they are kept for the record and swept
  * elsewhere.
  */
+/**
+ * An amount in the unit spent_usd keeps, numeric(12,4), rounded UP.
+ *
+ * Each write to spent_usd rounds to four places. A reservation of 0.000149
+ * was stored as 0.0001, and settling it subtracted the unrounded 0.000149 and
+ * added the real 0.000098, so the row went back to 0.0000: a call that cost
+ * just under its estimate was free. A thousand of them cost $0.098 and
+ * recorded nothing. Rounded up here, before the database sees it, the amount
+ * held and the amount released are the same number, and a call is charged at
+ * least the ten-thousandth of a dollar it began to spend.
+ */
+function upToFourPlaces(usd: number): number {
+  if (!(usd > 0)) return 0
+  return Math.ceil(usd * 10_000 - 1e-9) / 10_000
+}
+
 export async function saveKey(
   pool: Pool,
   clock: Clock,
@@ -287,7 +303,7 @@ export async function borrowKey(
   input: { orgId: string; provider: Provider; estimatedUsd?: number },
 ): Promise<Borrowed> {
   const period = periodOf(clock.now())
-  const estimate = input.estimatedUsd ?? 0
+  const estimate = upToFourPlaces(input.estimatedUsd ?? 0)
 
   return pool.withTenant({ orgId: input.orgId }, async (db) => {
     const budget = await readBudget(db, input.orgId, input.provider, period)
@@ -386,8 +402,8 @@ export async function recordSpend(
     reservedUsd?: number
   },
 ): Promise<Budget | null> {
-  const reserved = input.reservedUsd && input.reservedUsd > 0 ? input.reservedUsd : 0
-  const usd = input.usd > 0 ? input.usd : 0
+  const reserved = input.reservedUsd && input.reservedUsd > 0 ? upToFourPlaces(input.reservedUsd) : 0
+  const usd = input.usd > 0 ? upToFourPlaces(input.usd) : 0
   if (usd === 0 && reserved === 0) return null
   const period = input.period ?? periodOf(clock.now())
   return pool.withTenant({ orgId: input.orgId }, async (db) => {

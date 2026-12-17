@@ -660,4 +660,22 @@ describe('spending a key against a budget', {
     }
     assert.equal(seen.length, 0, 'a call with no bound reached the provider')
   })
+
+  test('calls cheaper than the fourth decimal place still add up', async () => {
+    // spent_usd keeps four places. Each reservation of 0.000149 was stored as
+    // 0.0001, and settling subtracted 0.000149 and added 0.000098, which rounds
+    // back to zero: twenty calls that cost 0.00196 together recorded nothing.
+    await ready(100)
+    for (let i = 0; i < 20; i++) {
+      const borrowed = await borrowKey(api.pool, api.clock, keyring, {
+        orgId: org.orgId, provider: 'anthropic', estimatedUsd: 0.000149,
+      })
+      await recordSpend(api.pool, api.clock, {
+        orgId: org.orgId, provider: 'anthropic', usd: 0.000098,
+        period: borrowed.budget.period, reservedUsd: borrowed.reservedUsd,
+      })
+    }
+    const spent = (await listBudgets(api.pool, api.clock, org.orgId))[0]!.spentUsd
+    assert.ok(spent >= 0.00196, `twenty calls costing 0.000098 each recorded ${spent}`)
+  })
 })
