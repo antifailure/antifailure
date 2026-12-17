@@ -118,7 +118,9 @@ export async function forward(
   }
   const model = typeof parsed.model === 'string' ? parsed.model : ''
   if (!model) throw new ProxyError('The request body names no model.', 400)
-  if (parsed.stream === true) {
+  // Anything but absent or false: a provider that reads "true" or 1 as true
+  // streams a body this cannot meter, and that is charged as nothing.
+  if (parsed.stream !== undefined && parsed.stream !== false && parsed.stream !== null) {
     throw new ProxyError(
       'A budgeted key is non-streaming by design. A streamed response carries no ' +
         'total token count until it finishes, so its spend cannot be metered against ' +

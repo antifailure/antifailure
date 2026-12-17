@@ -139,7 +139,7 @@ describe('pricing', () => {
   test('usage is read in the spelling each provider uses', () => {
     assert.deepEqual(
       usageFrom('anthropic', { usage: { input_tokens: 5, output_tokens: 7 } }),
-      { inputTokens: 5, outputTokens: 7 },
+      { inputTokens: 5, outputTokens: 7, cacheWrite5mTokens: 0, cacheWrite1hTokens: 0, cacheReadTokens: 0 },
     )
     assert.deepEqual(
       usageFrom('openai', { usage: { prompt_tokens: 5, completion_tokens: 7 } }),
@@ -148,6 +148,24 @@ describe('pricing', () => {
     // A response with no usage is null rather than zero. Zero would be a real
     // charge of nothing; null means there is nothing to charge.
     assert.equal(usageFrom('anthropic', {}), null)
+  })
+
+  test('a cached prompt is charged, because input_tokens leaves it out', () => {
+    // Anthropic reports cache writes and reads beside input_tokens, not in it.
+    // A request that cached a large system prompt reported one input token.
+    const usage = usageFrom('anthropic', {
+      usage: {
+        input_tokens: 1,
+        output_tokens: 0,
+        cache_creation_input_tokens: 1_000_000,
+        cache_read_input_tokens: 1_000_000,
+        cache_creation: { ephemeral_5m_input_tokens: 600_000, ephemeral_1h_input_tokens: 400_000 },
+      },
+    })!
+    const prices = { m: { inputPerMillion: 10, outputPerMillion: 50 } }
+    // 600k x 1.25 + 400k x 2 + 1M x 0.1 + 1, at $10 a million.
+    const cost = costOf(prices, 'm', usage)
+    assert.ok(Math.abs(cost - (0.75 + 0.8 + 0.1 + 0.000001) * 10) < 1e-9, `charged ${cost}`)
   })
 })
 
@@ -320,6 +338,11 @@ describe('spending a key against a budget', {
     const res = await call(await engineToken(), { model: 'test-model', stream: true, messages: [] })
     assert.equal(res.status, 400)
     assert.match(res.text, /budgeted key is non-streaming by design/)
+    // Spelled any other truthy way, it is refused the same.
+    for (const stream of ['true', 1]) {
+      const other = await call(await engineToken(), { model: 'test-model', stream, messages: [] })
+      assert.equal(other.status, 400, `stream: ${JSON.stringify(stream)} reached the provider`)
+    }
     assert.equal(seen.length, 0)
   })
 
