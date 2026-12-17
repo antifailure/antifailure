@@ -493,23 +493,29 @@ func (s *encodedScan) decodeFrom(at int) (string, bool) {
 		if len(body) < 4 {
 			continue
 		}
-		// Recorded before the decode, as the span it reads: the run up to the
-		// first padding, which is as far as either attempt below can get.
-		read := len(body)
+		// A run carrying padding in the middle, which happens when two values
+		// sit side by side, cannot decode whole, so what is before the padding
+		// is decoded instead. Cut before the attempt rather than after it
+		// fails: the failed attempt still allocated the whole run's worth, and
+		// a run of markers each followed by padding paid that once per marker.
 		if cut := strings.IndexByte(body, '='); cut >= 0 && cut+4 < len(body) {
-			read = cut - cut%4
+			body = body[:cut-cut%4]
 		}
-		s.from[start%4], s.to[start%4] = start, start+read
+		// Recorded before the decode, as the span it reads.
+		s.from[start%4], s.to[start%4] = start, start+len(body)
+		if len(body) < 4 {
+			continue
+		}
 		decoded, err := base64.StdEncoding.DecodeString(body)
 		if err != nil {
-			// A run carrying padding in the middle, which happens when two
-			// values sit side by side, decodes up to that point. Everything
-			// before the padding is still worth reading.
+			// Padding in the last group that is not a valid ending. What
+			// precedes that group still decodes.
 			cut := strings.IndexByte(body, '=')
 			if cut <= 0 {
 				continue
 			}
 			body = body[:cut-cut%4]
+			s.to[start%4] = start + len(body)
 			if len(body) < 4 {
 				continue
 			}

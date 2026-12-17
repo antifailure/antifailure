@@ -16,22 +16,25 @@ import (
 // an encoded marker repeated made every marker walk and decode most of the body
 // again: one megabyte took about a minute, so one request stalled the
 // sidecar's egress for everybody. Each byte is now read a bounded number of
-// times, so the time grows with the body and not with its square.
+// times, so the time grows with the body and not with its square. Each case
+// takes well under a second here; the limit leaves room for the race
+// detector, which CI runs this under, and is still a sixth of the old cost.
 func TestScan_RepeatedEncodedMarkersCostLinearTime(t *testing.T) {
 	pkcs8 := pemHeader + "\n" + fake("", 64, base64s) + "\n" + pemFooter
 	header := base64.StdEncoding.EncodeToString([]byte(pemHeader + "\n" + pemHeader + "\n"))
 	for name, unit := range map[string]string{
-		"the bare marker":                "LS0tLS1CRUdJ",
-		"the other two alignments":       "LS0tQkVHSU4gLS0tLUJFR0lO",
-		"a whole encoded private header": header,
-		"encoded keys back to back":      encoded(pkcs8),
+		"the bare marker":                  "LS0tLS1CRUdJ",
+		"the other two alignments":         "LS0tQkVHSU4gLS0tLUJFR0lO",
+		"a whole encoded private header":   header,
+		"encoded keys back to back":        encoded(pkcs8),
+		"markers each followed by padding": "LS0tLS1CRUdJ=",
 	} {
 		body := strings.Repeat(unit, (1<<20)/len(unit))
 		start := time.Now()
 		livekey.Scan(body, "a request body")
 		took := time.Since(start)
 		t.Logf("%s, %d bytes: %s", name, len(body), took)
-		require.Less(t, took, 3*time.Second, "%s: a megabyte of repeated markers took %s", name, took)
+		require.Less(t, took, 10*time.Second, "%s: a megabyte of repeated markers took %s", name, took)
 	}
 }
 
