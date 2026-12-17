@@ -200,18 +200,28 @@ type Coverage struct {
 	Resolved int64
 }
 
-// checkSeed runs the seed predicate before anything is copied.
+// checkSeed parses the seed predicate before anything is copied.
 //
 // A column name that does not exist is the ordinary mistake here, and finding
 // it after twenty minutes of copying, from an error naming a generated query
 // nobody wrote, is the difference between a typo and an afternoon.
+//
+// It is also what keeps the predicate to one statement. The read only
+// transaction is the boundary around SQL from a manifest, and a statement
+// sent through the simple query protocol may hold several: a predicate of
+// `true)) x; COMMIT; DELETE FROM users; ...` ended the transaction and ran the
+// rest as a writer against the source. Exec with no arguments and CopyTo both
+// use the simple protocol, so the probe is prepared instead: Parse refuses
+// more than one command, and preparing runs nothing at all. Every step whose
+// query holds the predicate has conditions, so every one is checked here
+// before copyStep sends the same text inside a COPY.
 func checkSeed(ctx context.Context, src *pgx.Conn, plan Plan) error {
 	for i, s := range plan.Steps {
 		if len(s.Conditions) == 0 {
 			continue
 		}
 		q := fmt.Sprintf("SELECT 1 FROM (%s) af_probe LIMIT 0", plan.Query(i))
-		if _, err := src.Exec(ctx, q); err != nil {
+		if _, err := src.Prepare(ctx, "", q); err != nil {
 			return fmt.Errorf(
 				"subset: the selection for %s is not a query this database will run: %w\n"+
 					"The condition was: %s",
