@@ -612,4 +612,52 @@ describe('spending a key against a budget', {
     assert.deepEqual(generations, [])
   })
 
+  test('an OpenAI call is reserved for every choice it asks for, and one with no completion cap never goes out', async () => {
+    // OpenAI bills all n choices. Reserved for one, eight concurrent calls of
+    // n:8 each held $0.003 and were each billed $0.024, so all eight fitted
+    // under a cap with room for two and spent almost four times it.
+    await setBudget(api.pool, api.clock, {
+      analytics: testAnalytics(),
+      orgId: org.orgId, provider: 'openai', capUsd: 0.05,
+      actorLabel: 'a test', actorUserId: null,
+    })
+    await saveKey(api.pool, api.clock, keyring, {
+      analytics: testAnalytics(),
+      orgId: org.orgId, provider: 'openai', key: ['sk', 'proj'].join('-') + '-' + 'e'.repeat(40),
+      actorLabel: 'a test', actorUserId: null,
+    })
+    const token = await engineToken()
+    const openai = async (body: unknown) => {
+      const res = await api.fetch('/byok/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: JSON.stringify(body),
+      })
+      return { status: res.status, text: await res.text() }
+    }
+    reply = { status: 200, body: { usage: { prompt_tokens: 0, completion_tokens: 800 }, choices: [] } }
+    slowReplyMs = 300
+    try {
+      const results = await Promise.all(
+        Array.from({ length: 8 }, () => openai({ model: 'test-model', n: 8, max_tokens: 100, messages: [] })),
+      )
+      assert.ok(results.some((r) => r.status === 200), 'not even one call fitted')
+    } finally {
+      slowReplyMs = 0
+    }
+    const spent = (await listBudgets(api.pool, api.clock, org.orgId)).find((b) => b.provider === 'openai')!.spentUsd
+    assert.ok(spent <= 0.05, `${seen.length} concurrent calls spent ${spent} against a cap of 0.05`)
+
+    seen = []
+    for (const body of [
+      { model: 'test-model', messages: [] },
+      { model: 'test-model', max_completion_tokens: null, messages: [] },
+      { model: 'test-model', max_tokens: 10, n: 0, messages: [] },
+      { model: 'test-model', max_tokens: '10', messages: [] },
+    ]) {
+      const res = await openai(body)
+      assert.equal(res.status, 400, JSON.stringify(body))
+    }
+    assert.equal(seen.length, 0, 'a call with no bound reached the provider')
+  })
 })

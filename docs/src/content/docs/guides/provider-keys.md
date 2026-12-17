@@ -209,6 +209,12 @@ client that treats it as an authentication problem will loop.
 unpriced model afterwards means the money is already spent and the only choice
 left is whether to lie about it. The message names the model and how to price it.
 
+**An OpenAI request with no completion cap**: `400`, before the call. The
+allowance is held against the most a call can cost, and without
+`max_completion_tokens` (or `max_tokens`) that is the model's own limit. Every
+one of the `n` choices a request asks for is held for, because every one is
+billed. Anthropic requires `max_tokens` already.
+
 **A streamed request**: `400`. Neither caller in this product streams today, and
 a pass-through that could not read usage out of the stream would cost money and
 record nothing, which is worse than refusing.

@@ -40,11 +40,20 @@ export class ProxyError extends Error {
   }
 }
 
+/** A count the request names, which must be a positive whole number when it is
+ *  there at all. Absent and null are both absent: OpenAI reads a null
+ *  max_completion_tokens as no cap. */
+function positiveCount(field: string, value: unknown): number | undefined {
+  if (value === undefined || value === null) return undefined
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0) return value
+  throw new ProxyError(`"${field}" must be a positive whole number for a budgeted key.`, 400)
+}
+
 /** Where each provider lives, and what it calls its authorization header. */
 /**
- * The completion reserved for a request that names no max_tokens. OpenAI makes
- * the field optional. The real cost is charged whatever this says, so a call
- * that outruns it overshoots the cap by that one call and never by a burst.
+ * The completion reserved for an Anthropic request that names no max_tokens,
+ * which Anthropic refuses before it costs anything. An OpenAI request with no
+ * cap is refused here instead, because OpenAI would serve it.
  */
 const DEFAULT_OUTPUT_RESERVATION = 8_192
 
@@ -148,8 +157,32 @@ export async function forward(
   // priced as an hour-long cache write, the dearest way to pay for input, and
   // the completion is capped by max_tokens, or by a default for a request
   // that names none.
-  const requested = Number(parsed.max_tokens ?? (parsed as { max_completion_tokens?: unknown }).max_completion_tokens)
-  const maxOutput = Number.isSafeInteger(requested) && requested > 0 ? requested : DEFAULT_OUTPUT_RESERVATION
+  //
+  // An upper bound only when the provider is held to it. OpenAI bills every
+  // one of the `n` choices a request asks for, up to 128 of them, and a
+  // request with no completion cap can run to the model's own limit, which for
+  // some models is four times the default below. Reserved for one choice of
+  // 8192 tokens, sixty concurrent calls of n:128 held about a cent each and
+  // were billed about a dollar each, and the cap was a hundredth of what was
+  // spent. So the choices multiply the reservation, and an OpenAI call that
+  // names no cap is refused rather than guessed at. Anthropic requires
+  // max_tokens and refuses a request without it at no charge, so the default
+  // only ever stands for a call that costs nothing.
+  const bounds = parsed as { max_tokens?: unknown; max_completion_tokens?: unknown; n?: unknown }
+  const caps = [
+    positiveCount('max_tokens', bounds.max_tokens),
+    positiveCount('max_completion_tokens', bounds.max_completion_tokens),
+  ].filter((value): value is number => value !== undefined)
+  if (provider === 'openai' && caps.length === 0) {
+    throw new ProxyError(
+      'A budgeted key needs a completion cap. Send "max_completion_tokens" (or ' +
+        '"max_tokens") as a positive whole number, so the most this call can cost ' +
+        'is known before it is made.',
+      400,
+    )
+  }
+  const perChoice = caps.length ? Math.max(...caps) : DEFAULT_OUTPUT_RESERVATION
+  const maxOutput = perChoice * (positiveCount('n', bounds.n) ?? 1)
   const estimatedUsd = costOf(options.prices, model, {
     inputTokens: 0,
     outputTokens: maxOutput,
