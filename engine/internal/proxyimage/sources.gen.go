@@ -4099,13 +4099,49 @@ func basicCredentials(name, value string) (string, bool) {
 		return "", false
 	}
 	encoded := strings.TrimSpace(value[len(scheme):])
-	decoded, err := base64.StdEncoding.DecodeString(encoded)
-	if err != nil {
-		if decoded, err = base64.RawStdEncoding.DecodeString(encoded); err != nil {
-			return "", false
+	// Read the way the most forgiving server reads it, not the way the RFC
+	// writes it. Node's Buffer takes the URL-safe alphabet as well as the
+	// standard one, skips any byte that is in neither, and stops at padding;
+	// the basic-auth package Express applications use lets - _ . and ~ through
+	// to it. The client chooses its password, so it can always put one of
+	// those in the encoding, and a decode in the standard alphabet alone then
+	// failed and nothing was scanned. Two readings are scanned: each run
+	// between padding decoded on its own and joined, which is what a decoder
+	// that stops or restarts at padding sees, and the whole with padding
+	// dropped, which is what one that ignores it sees.
+	var segments []string
+	for _, segment := range strings.Split(encoded, "=") {
+		segments = append(segments, decodeLeniently(segment))
+	}
+	joined := strings.Join(segments, "")
+	whole := decodeLeniently(strings.ReplaceAll(encoded, "=", ""))
+	if joined == whole {
+		return whole, true
+	}
+	return joined + "\n" + whole, true
+}
+
+// decodeLeniently decodes base64 in either alphabet, skipping any byte that
+// belongs to neither, and keeps whatever whole bytes the input holds.
+func decodeLeniently(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '-':
+			b.WriteByte('+')
+		case c == '_':
+			b.WriteByte('/')
+		case c >= 'A' && c <= 'Z', c >= 'a' && c <= 'z', c >= '0' && c <= '9', c == '+', c == '/':
+			b.WriteByte(c)
 		}
 	}
-	return string(decoded), true
+	clean := b.String()
+	// A lone trailing character carries no whole byte.
+	if len(clean)%4 == 1 {
+		clean = clean[:len(clean)-1]
+	}
+	decoded, _ := base64.RawStdEncoding.DecodeString(clean)
+	return string(decoded)
 }
 
 // scanBasic scans decoded Basic credentials.
