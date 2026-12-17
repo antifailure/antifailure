@@ -383,6 +383,7 @@ func scanEncoded(text, where string) []Finding {
 	var out []Finding
 	seen := map[string]bool{}
 	for _, marker := range encodedBeginMarkers {
+		s := newEncodedScan(text)
 		for i := 0; ; {
 			idx := strings.Index(text[i:], marker)
 			if idx < 0 {
@@ -391,7 +392,7 @@ func scanEncoded(text, where string) []Finding {
 			at := i + idx
 			i = at + len(marker)
 
-			decoded, ok := decodeFrom(text, at)
+			decoded, ok := s.decodeFrom(at)
 			if !ok {
 				continue
 			}
@@ -407,13 +408,54 @@ func scanEncoded(text, where string) []Finding {
 	return out
 }
 
+// encodedScan is one pass over a text for one marker, remembering what it has
+// already measured and decoded so that no byte is read again for each marker
+// that shares it.
+//
+// Each marker used to walk to the end of its base64 run and then decode from
+// itself to that end. A body that was nothing but the marker repeated is one
+// run holding a marker every twelve characters, so every marker walked and
+// decoded most of the body again: a megabyte took about a minute of the
+// sidecar's time, and the sidecar scans every request body it inspects, up to
+// eight megabytes, so one request from the application stalled its egress.
+//
+// Two facts make the repeats free without changing any answer. Every marker in
+// one run ends where that run ends, so the end is measured once. And decoding
+// from a later start that sits the same distance from the run's end modulo
+// four, inside what an earlier decode already read, yields exactly the tail of
+// what that decode produced: a key in the tail was in the whole, which was
+// scanned, and a whole that held no key has no tail that does.
+type encodedScan struct {
+	text string
+	// runFrom and runEnd are the last run measured: every byte between them
+	// is base64, so any position inside it ends at runEnd.
+	runFrom, runEnd int
+	// from and to are, for each alignment, the span the last decode read.
+	from, to [4]int
+}
+
+func newEncodedScan(text string) *encodedScan {
+	return &encodedScan{text: text, runFrom: -1, runEnd: -1}
+}
+
 // base64End returns where the base64 run containing at stops.
-func base64End(text string, at int) int {
+func (s *encodedScan) base64End(at int) int {
+	if at >= s.runFrom && at < s.runEnd {
+		return s.runEnd
+	}
 	hi := at
-	for hi < len(text) && base64Rune(rune(text[hi])) {
+	for hi < len(s.text) && base64Rune(rune(s.text[hi])) {
 		hi++
 	}
+	s.runFrom, s.runEnd = at, hi
 	return hi
+}
+
+// covered reports whether a decode from start would only reread the tail of a
+// decode already made.
+func (s *encodedScan) covered(start int) bool {
+	r := start % 4
+	return s.to[r] > s.from[r] && start >= s.from[r] && start < s.to[r]
 }
 
 // decodeFrom decodes the encoding the marker at at belongs to.
@@ -439,10 +481,11 @@ func base64End(text string, at int) int {
 // for makes the decode itself fail, and a decode that fails is already a
 // candidate skipped. A check that cannot say no is worse than no check,
 // because it reads as protection.
-func decodeFrom(text string, at int) (string, bool) {
-	hi := base64End(text, at)
+func (s *encodedScan) decodeFrom(at int) (string, bool) {
+	text := s.text
+	hi := s.base64End(at)
 	for _, start := range []int{at, at - 4} {
-		if start < 0 || hi-start > maxEncoded {
+		if start < 0 || hi-start > maxEncoded || s.covered(start) {
 			continue
 		}
 		body := text[start:hi]
@@ -450,6 +493,13 @@ func decodeFrom(text string, at int) (string, bool) {
 		if len(body) < 4 {
 			continue
 		}
+		// Recorded before the decode, as the span it reads: the run up to the
+		// first padding, which is as far as either attempt below can get.
+		read := len(body)
+		if cut := strings.IndexByte(body, '='); cut >= 0 && cut+4 < len(body) {
+			read = cut - cut%4
+		}
+		s.from[start%4], s.to[start%4] = start, start+read
 		decoded, err := base64.StdEncoding.DecodeString(body)
 		if err != nil {
 			// A run carrying padding in the middle, which happens when two
