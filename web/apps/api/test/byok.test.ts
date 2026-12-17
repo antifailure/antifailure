@@ -182,6 +182,8 @@ describe('spending a key against a budget', {
 
   /** What the stubbed provider was sent, so the key can be asserted on. */
   let seen: { headers: Record<string, string>; body: string }[] = []
+  /** How long the stubbed provider takes to answer, so calls overlap. */
+  let slowReplyMs = 0
   let reply: { status: number; body: unknown } = {
     status: 200,
     body: { usage: { input_tokens: 1_000_000, output_tokens: 0 }, content: [{ text: 'hi' }] },
@@ -196,8 +198,10 @@ describe('spending a key against a budget', {
           headers: req.headers as Record<string, string>,
           body: Buffer.concat(chunks).toString('utf8'),
         })
-        res.writeHead(reply.status, { 'content-type': 'application/json' })
-        res.end(JSON.stringify(reply.body))
+        setTimeout(() => {
+          res.writeHead(reply.status, { 'content-type': 'application/json' })
+          res.end(JSON.stringify(reply.body))
+        }, slowReplyMs)
       })
     })
     await new Promise<void>((resolve) => stub.listen(0, '127.0.0.1', resolve))
@@ -308,6 +312,40 @@ describe('spending a key against a budget', {
     assert.equal(second.status, 402)
     assert.match(second.text, /budget/)
     assert.equal(seen.length, 1, 'a refused call still reached the provider')
+  })
+
+  test('a burst of calls cannot all fit under a cap that fits one', async () => {
+    // Each call can cost up to 100 output tokens at $30 a million, and the
+    // provider is slow. Checked rather than reserved, all eight read the same
+    // spend, all eight fitted, and all eight went out against a cap with room
+    // for three.
+    await ready(0.01)
+    reply = { status: 200, body: { usage: { input_tokens: 0, output_tokens: 100 }, content: [] } }
+    slowReplyMs = 300
+    try {
+      const token = await engineToken()
+      const results = await Promise.all(
+        Array.from({ length: 8 }, () => call(token, { model: 'test-model', max_tokens: 100, messages: [] })),
+      )
+      const admitted = results.filter((r) => r.status === 200).length
+      assert.ok(admitted >= 1, 'not even one call fitted')
+      assert.equal(seen.length, admitted)
+    } finally {
+      slowReplyMs = 0
+    }
+    // Settled to what was used, with nothing left held, and within the cap.
+    const budgets = await listBudgets(api.pool, api.clock, org.orgId)
+    assert.ok(Math.abs(budgets[0]!.spentUsd - seen.length * 0.003) < 1e-9, `spent ${budgets[0]!.spentUsd}`)
+    assert.ok(budgets[0]!.spentUsd <= 0.01, `${seen.length} concurrent calls spent ${budgets[0]!.spentUsd} against a cap of 0.01`)
+  })
+
+  test('a call that fails gives back what it held', async () => {
+    await ready(1)
+    reply = { status: 500, body: { error: { message: 'overloaded' } } }
+    const res = await call(await engineToken(), { model: 'test-model', max_tokens: 1000, messages: [] })
+    assert.equal(res.status, 500)
+    const budgets = await listBudgets(api.pool, api.clock, org.orgId)
+    assert.equal(budgets[0]!.spentUsd, 0, 'a failed call kept its reservation')
   })
 
   test('a provider with no budget row cannot spend at all', async () => {

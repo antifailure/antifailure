@@ -41,6 +41,13 @@ export class ProxyError extends Error {
 }
 
 /** Where each provider lives, and what it calls its authorization header. */
+/**
+ * The completion reserved for a request that names no max_tokens. OpenAI makes
+ * the field optional. The real cost is charged whatever this says, so a call
+ * that outruns it overshoots the cap by that one call and never by a burst.
+ */
+const DEFAULT_OUTPUT_RESERVATION = 8_192
+
 const PROVIDERS: Record<Provider, { base: string; path: string; auth: (key: string) => Record<string, string> }> = {
   anthropic: {
     base: 'https://api.anthropic.com',
@@ -135,12 +142,32 @@ export async function forward(
   // already spent and the only choice left is whether to lie about it.
   costOf(options.prices, model, { inputTokens: 0, outputTokens: 0 })
 
+  // The most this call can cost, reserved against the budget before it goes
+  // out and settled to the real cost when it comes back. Both halves are upper
+  // bounds: no prompt is more tokens than it is bytes, every prompt token is
+  // priced as an hour-long cache write, the dearest way to pay for input, and
+  // the completion is capped by max_tokens, or by a default for a request
+  // that names none.
+  const requested = Number(parsed.max_tokens ?? (parsed as { max_completion_tokens?: unknown }).max_completion_tokens)
+  const maxOutput = Number.isSafeInteger(requested) && requested > 0 ? requested : DEFAULT_OUTPUT_RESERVATION
+  const estimatedUsd = costOf(options.prices, model, {
+    inputTokens: 0,
+    outputTokens: maxOutput,
+    cacheWrite1hTokens: Buffer.byteLength(requestBody, 'utf8'),
+  })
+
   // Budget first, and the decrypt happens inside. A run with no allowance never
   // causes the key to exist in this process's memory.
   const borrowed = await borrowKey(options.pool, options.clock, options.keyring, {
     orgId,
     provider,
+    estimatedUsd,
   })
+  // Gives back what was held when the call costs nothing, or never happened.
+  const release = () =>
+    recordSpend(options.pool, options.clock, {
+      orgId, provider, usd: 0, period: borrowed.budget.period, reservedUsd: borrowed.reservedUsd,
+    })
 
   const doFetch = options.fetchImpl ?? fetch
   const base = options.bases?.[provider] ?? spec.base
@@ -148,18 +175,25 @@ export async function forward(
   // rather than this process's queueing. Milliseconds here; the sink converts
   // to seconds, which is what PostHog's $ai_latency means.
   const startedAt = Date.now()
-  const res = await doFetch(base + spec.path, {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      accept: 'application/json',
-      ...spec.auth(borrowed.key),
-    },
-    body: requestBody,
-  })
+  let res: Response
+  let body: string
+  try {
+    res = await doFetch(base + spec.path, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json',
+        ...spec.auth(borrowed.key),
+      },
+      body: requestBody,
+    })
+    body = await res.text()
+  } catch (err) {
+    await release()
+    throw err
+  }
 
   const latencyMs = Date.now() - startedAt
-  const body = await res.text()
 
   // Usage comes from the provider's own answer rather than from counting
   // tokens here. A local estimate is a number that disagrees with the invoice,
@@ -189,6 +223,7 @@ export async function forward(
         provider,
         usd: costUsd,
         period: borrowed.budget.period,
+        reservedUsd: borrowed.reservedUsd,
       })
       // AFTER the spend is recorded, and never awaited. The spend is the thing
       // that must not be lost; an analytics event is not, and putting a
@@ -210,6 +245,9 @@ export async function forward(
       })
     }
   }
+  // Refused, failed, or answered with no usage: nothing was charged, so the
+  // reservation goes back rather than holding the cap until somebody notices.
+  if (costUsd === null) await release()
 
   return { status: res.status, body, costUsd, model }
 }
