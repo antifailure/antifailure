@@ -598,3 +598,36 @@ func luhnValid(digits string) bool {
 	}
 	return sum%10 == 0
 }
+
+func TestTransforms_ARefusedValueIsNotInTheError(t *testing.T) {
+	// The error goes to the terminal, the CI log, the failure event and the
+	// pull request comment, and the value it refused is production's. A
+	// date of birth handed to date_shift in a format it does not read, or a
+	// national id with dashes handed to int_fpe, used to be quoted in full.
+	cases := []struct {
+		transform, value string
+	}{
+		{"int_fpe", "078-05-1120"},
+		{"numeric_noise", "salary 120000 GBP"},
+		{"date_shift", "14/03/1985 Jane Doe"},
+		{"each:email", "{{jane.doe@corp.example}}"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.transform, func(t *testing.T) {
+			tr, ok := masking.Lookup(tc.transform)
+			require.True(t, ok)
+			in := tc.value
+			_, err := tr.Apply(testKey(t), col("people", "detail"), &in)
+			require.Error(t, err)
+			require.Contains(t, err.Error(), "public.people.detail", "the error still names the column")
+			for _, part := range strings.FieldsFunc(tc.value, func(r rune) bool {
+				return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+			}) {
+				if len(part) < 3 {
+					continue
+				}
+				require.NotContains(t, err.Error(), part, "the refused value reached the error")
+			}
+		})
+	}
+}
