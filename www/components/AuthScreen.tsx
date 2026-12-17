@@ -2,17 +2,10 @@
 
 import { useEffect } from "react";
 import { useChrome } from "./Chrome";
-import { LogoMark } from "./icons";
+import { primaryButtonClassName } from "@/components/pages/contact/form-kit";
+import AuthShell, { GitHubMark, linkClass } from "@/components/pages/signin/auth-shell";
 import { controlPlaneUrl } from "@/lib/control-plane-routes";
 import { ctaEngaged } from "@/lib/analytics";
-
-function GitHubMark({ className }: { className?: string }) {
-  return (
-    <svg className={className} viewBox="0 0 16 16" fill="currentColor" aria-hidden>
-      <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z" />
-    </svg>
-  );
-}
 
 /**
  * The sign-in screen. It used to serve sign-up too, on a `mode` prop, until
@@ -24,9 +17,9 @@ function GitHubMark({ className }: { className?: string }) {
  * `production.tfvars`, both `true` since 61f8578c6 on 2026-09-02. The
  * `variables.tf` default of `false` is what made this comment and six others
  * say the opposite, because a default is not a value. The funnel is the
- * decision; see components/pages/company/RequestDemo.tsx. The cover art and its
- * history below are kept because both the sign-in and the retired sign-up
- * screen wore it.
+ * decision; see app/request-demo/page.tsx. The frame around this screen, the
+ * cover with the mark on the honeycomb ground and the single column beside it,
+ * is components/pages/signin/auth-shell.jsx.
  *
  * WHAT THIS PAGE HAS BEEN, in order, because each version was a true statement
  * about the product at the time and the page is where they went stale.
@@ -60,27 +53,6 @@ function GitHubMark({ className }: { className?: string }) {
  * one button is a link. The screen that DOES take something from a stranger is
  * the enterprise form on /contact, and the states live there.
  */
-function AuthCover() {
-  return (
-    <div className="relative hidden h-full overflow-hidden bg-[#f7f7f5] lg:block">
-      <div
-        className="absolute inset-0"
-        style={{
-          background:
-            "radial-gradient(ellipse 90% 70% at 6% 4%, rgba(51, 191, 0, 0.16) 0%, transparent 52%), radial-gradient(ellipse 85% 70% at 96% 98%, rgba(16, 16, 20, 0.10) 0%, transparent 54%)",
-        }}
-      />
-      <div className="auth-honeycomb absolute inset-0 opacity-80" />
-      <div className="relative z-10 flex h-full flex-col items-center justify-center px-16 text-center">
-        <LogoMark className="h-14 w-14" />
-        <p className="mt-8 max-w-[320px] text-[32px] font-normal leading-dense tracking-tighter text-black">
-          Know what happens before you deploy.
-        </p>
-      </div>
-    </div>
-  );
-}
-
 export function AuthScreen() {
   const { openSheet } = useChrome();
 
@@ -95,110 +67,78 @@ export function AuthScreen() {
     ctaEngaged("waitlist_open");
   }, []);
 
-
   return (
-    // No forced `overflow: hidden` on the document and no `h-dvh` cage. The
-    // previous version pinned the page to the viewport height and hid the
-    // overflow, which put the submit button below the fold and out of reach on
-    // a phone. This scrolls.
-    <div className="grid min-h-dvh w-full bg-[#f7f7f5] lg:grid-cols-[2fr_3fr]">
-      <AuthCover />
-      <div className="relative flex flex-col bg-[#f7f7f5] px-6 py-8 sm:px-8 lg:px-16 max-sm:pb-[max(2rem,env(safe-area-inset-bottom))]">
-        <a
-          href="/"
-          className="inline-flex h-11 w-fit shrink-0 items-center gap-2 text-[13px] text-black/60 hover:text-black"
-        >
-          <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" aria-hidden>
-            <path d="M10 3 5 8l5 5" stroke="currentColor" strokeWidth="1.4" />
-          </svg>
-          Home
-        </a>
+    // No forced `overflow: hidden` on the document and no `h-dvh` cage. An
+    // earlier version pinned the page to the viewport height and hid the
+    // overflow, which put the button below the fold and out of reach on a
+    // phone. This scrolls.
+    <AuthShell>
+      <h1 className="font-title text-[44px] leading-[0.9] font-medium tracking-extra-tight xl:text-4xl md:text-[32px]">
+        {/* The same words as the route title in lib/routes.ts, which is
+            what the tab, the link preview and the markdown twin carry.
+            They differed by one word and the twin check caught it: a
+            reader arriving from a search result should land on the
+            heading they clicked. */}
+        Sign in
+      </h1>
+      <p className="mt-4 text-base leading-snug tracking-extra-tight text-gray-new-30">
+        Use GitHub to access your Antifailure workspace.
+      </p>
 
-        <div className="flex flex-1 items-center justify-center py-10 max-sm:py-6">
-          <div className="w-full max-w-[400px]">
-            <h1 className="text-[32px] font-normal leading-dense tracking-tighter text-black max-sm:text-[28px]">
-              {/* The same words as the route title in lib/routes.ts, which is
-                  what the tab, the link preview and the markdown twin carry.
-                  They differed by one word and the twin check caught it: a
-                  reader arriving from a search result should land on the
-                  heading they clicked. */}
-              Sign in
-            </h1>
-            <p className="mt-4 text-[14px] leading-6 text-black/55">
-              Use GitHub to access your Antifailure workspace.
-            </p>
+      {/* An anchor, not a form: .github/workflows/signup.yml checks the built
+          page for exactly this href, and a button that posted somewhere would
+          leave the address behind as prose. */}
+      <a className={`${primaryButtonClassName} mt-7 h-12 w-full gap-2.5 text-base`} href={controlPlaneUrl("auth.github")}>
+        <GitHubMark className="size-[18px]" />
+        Continue with GitHub
+      </a>
 
-            <a
-              href={controlPlaneUrl("auth.github")}
-              className="mt-6 flex h-12 w-full items-center justify-center gap-2.5 rounded-full bg-black text-[15px] font-medium text-white hover:bg-[#292929]"
-            >
-              <GitHubMark className="h-[18px] w-[18px]" />
-              Continue with GitHub
-            </a>
+      {/* One paragraph, the same shape as the two below it. It names the
+          two things somebody who cannot sign in yet needs: the hosted
+          plane is sold by talking to somebody, which is a decision about
+          the funnel rather than a closed door, and an invitation link puts
+          you in somebody else's organization rather than one of your own.
+          The rendered sentence claims neither, which is why it did not go
+          stale with the comment that used to sit here. */}
+      <p className="mt-7 text-[15px] leading-normal tracking-extra-tight text-gray-new-30">
+        No organization yet?{" "}
+        <a className={linkClass} href="/request-demo">
+          Request a demo
+        </a>{" "}
+        to see Antifailure with your team. Joining an existing workspace? Open your invitation link.
+      </p>
 
-            {/* One paragraph, the same shape as the two below it. It names the
-                two things somebody who cannot sign in yet needs: the hosted
-                plane is sold by talking to somebody, which is a decision about
-                the funnel rather than a closed door, and an invitation link puts
-                you in somebody else's organization rather than one of your own.
-                The rendered sentence claims neither, which is why it did not go
-                stale with the comment that used to sit here. */}
-            <p className="mt-7 text-[13.5px] leading-6 text-black/55">
-              No organization yet?{" "}
-              <a
-                className="text-black underline decoration-black/25 underline-offset-4 hover:decoration-black"
-                href="/request-demo"
-              >
-                Request a demo
-              </a>{" "}
-              to see Antifailure with your team. Joining an existing workspace?
-              Open your invitation link.
-            </p>
-
-            {/* The two cases the button above does not serve, named rather
-                than left for somebody to guess at. Both are real paths: an
-                invitation link is a token the control plane resolves at
-                /auth/invitation, and the contact page reaches a person on a
-                known day, which is the only route on this site that does. */}
-            <div className="mt-9 border-t border-black/10 pt-6">
-              <p className="text-[13.5px] leading-6 text-black/55">
-                Need single sign-on, a security review, or a team agreement?{" "}
-                <a
-                  className="text-black underline decoration-black/25 underline-offset-4 hover:decoration-black"
-                  href="/contact#enterprise"
-                >
-                  Talk to us
-                </a>{" "}
-                about your requirements.
-              </p>
-              <p className="mt-4 text-[13.5px] leading-6 text-black/55">
-                Run the open-source engine locally with the{" "}
-                <a
-                  className="text-black underline decoration-black/25 underline-offset-4 hover:decoration-black"
-                  href="/docs/getting-started/quickstart"
-                >
-                  quickstart
-                </a>{" "}
-                . No account required.
-              </p>
-            </div>
-
-            <p className="mt-7 text-[12px] leading-5 text-black/60">
-              Signing in stores your GitHub account id, login, name, avatar and
-              verified email address, and a session record with your address and
-              browser. Nothing on this site asks for a password. See the{" "}
-              <button
-                type="button"
-                className="text-black/70 underline decoration-black/20"
-                onClick={() => openSheet("privacy")}
-              >
-                privacy notice
-              </button>
-              .
-            </p>
-          </div>
-        </div>
+      {/* The two cases the button above does not serve, named rather
+          than left for somebody to guess at. Both are real paths: an
+          invitation link is a token the control plane resolves at
+          /auth/invitation, and the contact page reaches a person on a
+          known day, which is the only route on this site that does. */}
+      <div className="mt-9 border-t border-gray-new-90 pt-6">
+        <p className="text-[15px] leading-normal tracking-extra-tight text-gray-new-30">
+          Need single sign-on, a security review, or a team agreement?{" "}
+          <a className={linkClass} href="/contact#enterprise">
+            Talk to us
+          </a>{" "}
+          about your requirements.
+        </p>
+        <p className="mt-4 text-[15px] leading-normal tracking-extra-tight text-gray-new-30">
+          Run the open-source engine locally with the{" "}
+          <a className={linkClass} href="/docs/getting-started/quickstart">
+            quickstart
+          </a>
+          . No account required.
+        </p>
       </div>
-    </div>
+
+      <p className="mt-7 text-[13px] leading-normal tracking-extra-tight text-gray-new-40">
+        Signing in stores your GitHub account id, login, name, avatar and verified email address, and
+        a session record with your address and browser. Nothing on this site asks for a password. See
+        the{" "}
+        <button type="button" className={linkClass} onClick={() => openSheet("privacy")}>
+          privacy notice
+        </button>
+        .
+      </p>
+    </AuthShell>
   );
 }

@@ -115,7 +115,7 @@ export const CONTROL_PLANE_ROUTES = {
   "applications.create": {
     method: "POST",
     path: "/v1/applications",
-    calledFrom: "components/pages/company/ApplicationForm.tsx",
+    calledFrom: "components/pages/careers/application-form.tsx",
     whenMissing:
       "The careers form says 'Could not reach the server' and a job application is lost.",
     probeEffect: "inert",
@@ -125,7 +125,7 @@ export const CONTROL_PLANE_ROUTES = {
   "leads.create": {
     method: "POST",
     path: "/v1/leads",
-    calledFrom: "components/pages/company/EnterpriseForm.tsx",
+    calledFrom: "components/pages/contact/contact-form.tsx",
     whenMissing:
       "The enterprise contact form says 'Could not reach the server' and a sales enquiry is lost.",
     probeEffect: "inert",

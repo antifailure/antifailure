@@ -1,19 +1,14 @@
 import type { Metadata, Viewport } from "next";
-import { Inter } from "next/font/google";
+import { GeistMono } from "geist/font/mono";
 import { GeistSans } from "geist/font/sans";
 import "./globals.css";
 import { SiteJsonLd } from "@/lib/jsonld";
 import { PageViews } from "@/components/PageViews";
 import { ProductAnalytics } from "@/components/ProductAnalytics";
 import { CmsProvider } from "@/components/cms/CmsProvider";
+import { esbuild, inter } from "@/components/site/fonts";
+import { TopbarProvider } from "@/contexts/topbar-context";
 import { OG_IMAGE, SITE_DESCRIPTION, SITE_NAME, SITE_TITLE, SITE_URL, pageTitle } from "@/lib/site";
-
-const inter = Inter({
-  weight: ["300", "400", "500", "600", "700"],
-  subsets: ["latin"],
-  display: "swap",
-  variable: "--font-inter",
-});
 
 /**
  * `metadataBase` is the line that makes everything else work. Without it Next
@@ -83,14 +78,14 @@ export const viewport: Viewport = {
   // left the film behind it pale. app/globals.css carries the reasoning and
   // the same value in the cascade.
   colorScheme: "only light",
-  themeColor: "#101014",
+  themeColor: "#ffffff",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html
       lang="en"
-      className={`${inter.variable} ${GeistSans.variable}`}
+      className={`${inter.variable} ${esbuild.variable} ${GeistSans.variable} ${GeistMono.variable}`}
     >
       <head>
         {/* Rendered server side and present in the HTML a crawler receives.
@@ -104,7 +99,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <a href="#main" className="skip-to-content">
           Skip to content
         </a>
-        <CmsProvider>{children}</CmsProvider>
+        <CmsProvider>
+          <TopbarProvider>{children}</TopbarProvider>
+        </CmsProvider>
         {/* One page view per route, and nothing else. No cookie and no vendor:
             www/lib/beacon.ts is the whole of what this one sends and the whole
             of what it does not. */}

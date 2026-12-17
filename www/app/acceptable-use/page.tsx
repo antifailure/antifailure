@@ -1,4 +1,4 @@
-import { AcceptableUsePage } from "@/components/pages/company/Legal";
+import { AcceptableUsePage } from "@/components/pages/legal/legal-pages";
 import { pageMetadata } from "@/lib/seo";
 
 export const metadata = pageMetadata("/acceptable-use");

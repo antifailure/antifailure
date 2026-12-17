@@ -1,0 +1,93 @@
+/*
+ * The document column of Neon's static pages (.prose-doc + .prose-static in
+ * its styles/doc-content.css) as plain CSS, scoped to the legal pages. Neon's
+ * version is a stack of typography-plugin @apply rules that www does not
+ * carry, and copying that whole sheet for four pages would ship it on every
+ * other page too.
+ *
+ * Children marked `not-prose` (the spec tables, the ledgers, the notices, the
+ * related links) draw themselves and are left alone here.
+ */
+.doc {
+  color: #131415;
+  font-size: 18px;
+  line-height: 1.5;
+  letter-spacing: -0.02em;
+}
+
+.doc > :first-child {
+  margin-top: 0;
+}
+
+.doc > :last-child {
+  margin-bottom: 0;
+}
+
+.doc h2 {
+  margin: 56px 0 0;
+  color: #000;
+  font-size: 28px;
+  font-weight: 500;
+  line-height: 1.25;
+  letter-spacing: -0.04em;
+  text-wrap: balance;
+}
+
+.doc > h2:first-child {
+  margin-top: 20px;
+}
+
+.doc p:not(:global(.not-prose) p) {
+  margin: 18px 0 24px;
+  color: #494b50;
+  letter-spacing: -0.01em;
+}
+
+.doc strong:not(:global(.not-prose) strong) {
+  color: #303236;
+  font-weight: 500;
+}
+
+.doc a:not(:global(.not-prose) a) {
+  color: #303236;
+  text-decoration: underline;
+  text-decoration-color: rgb(0 0 0 / 0.4);
+  text-decoration-style: dashed;
+  text-underline-offset: 4px;
+  transition: text-decoration-color 0.2s ease-in-out;
+}
+
+.doc a:not(:global(.not-prose) a):hover {
+  text-decoration-color: rgb(0 0 0 / 0.7);
+}
+
+.doc code:not(:global(.not-prose) code) {
+  border-radius: 4px;
+  background: #efeff0;
+  padding: 2px 6px;
+  color: #0c0d0d;
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-size: 0.8em;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 47.9375rem) {
+  .doc {
+    font-size: 16px;
+  }
+
+  .doc h2 {
+    margin-top: 44px;
+    font-size: 24px;
+  }
+
+  .doc p:not(:global(.not-prose) p) {
+    margin: 16px 0 20px;
+  }
+}
+
+@media (max-width: 25.8125rem) {
+  .doc a:not(:global(.not-prose) a) {
+    overflow-wrap: anywhere;
+  }
+}

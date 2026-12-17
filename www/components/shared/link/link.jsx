@@ -1,0 +1,189 @@
+'use client';
+
+import NextLink from 'next/link';
+import { forwardRef } from 'react';
+
+import ArrowRightIcon from '@/icons/arrow-right.inline.svg';
+import ExternalIcon from '@/icons/external.inline.svg';
+import GlossaryIcon from '@/icons/glossary.inline.svg';
+import { cn } from '@/utils/cn';
+import isFileHref from '@/utils/is-file-href';
+
+const underlineCommonStyles =
+  'relative cursor-pointer transition-colors duration-500 before:absolute before:-bottom-1.5 before:left-0 before:h-1.5 before:w-full before:transition-all before:duration-500 hover:before:bottom-full hover:before:opacity-0 before:pointer-events-none';
+
+const styles = {
+  base: 'inline-flex leading-none! items-center',
+  size: {
+    lg: 't-2xl font-semibold',
+    md: 't-xl font-semibold',
+    sm: 't-lg',
+    xs: 't-base',
+    '2xs': 't-sm',
+  },
+  theme: {
+    black:
+      'text-black transition-colors duration-200 hover:text-primary-2 dark:text-white dark:hover:text-primary-2',
+    'black-no-hover': 'text-black',
+    white: 'text-white transition-colors duration-200 hover:text-primary-2',
+    'black-primary-1': `${underlineCommonStyles} before:bg-primary-1 hover:text-primary-1 dark:before:bg-primary-1 dark:text-white dark:hover:text-primary-1`,
+    'black-secondary-3': `${underlineCommonStyles} before:bg-secondary-3 hover:text-secondary-3`,
+    'black-secondary-5': `${underlineCommonStyles} before:bg-secondary-5 hover:text-secondary-5`,
+    'underline-primary-1':
+      'text-primary-1 border-b-2 border-primary-1 transition-colors duration-200 hover:border-transparent',
+    blue: 'text-blue-80 transition-colors duration-200 hover:text-[#C6EAF1]',
+    green: 'text-green-45 transition-colors duration-200 hover:text-[#00FFAA]',
+    'blue-green': 'text-green-44 transition-colors duration-200 dark:text-green-52',
+    'green-underlined':
+      'underline decoration-green-45/40 hover:decoration-green-45/100 text-green-45 transition-colors duration-200',
+    'gray-30': 'text-gray-new-30 transition-colors duration-200 hover:text-green-45',
+    'white-underlined':
+      'underline decoration-white/40 hover:decoration-white/100 text-white transition-colors duration-200',
+    'gray-50': 'text-gray-new-50 transition-colors duration-200 hover:text-green-45',
+    'gray-70':
+      'text-gray-new-70 dark:text-gray-new-70 transition-colors duration-200 hover:text-green-45',
+    'grey-70-underlined':
+      'underline underline-offset-4 decoration-gray-new-70/40 hover:decoration-gray-new-70/100 text-gray-new-70 transition-colors duration-200',
+    'grey-85-underlined':
+      'underline underline-offset-4 decoration-gray-new-85/40 hover:decoration-gray-new-85/100 text-gray-new-85 transition-colors duration-200',
+    'gray-80': 'text-gray-new-80 transition-colors duration-200 hover:text-green-45',
+    'gray-90': 'text-gray-new-90 transition-colors duration-200 hover:text-green-45',
+  },
+};
+
+const icons = {
+  external: ExternalIcon,
+  glossary: GlossaryIcon,
+};
+
+const Link = forwardRef(
+  (
+    {
+      className: additionalClassName = null,
+      size = null,
+      theme = null,
+      to = null,
+      withArrow = false,
+      arrowClassName = null,
+      icon = null,
+      children,
+      prefetch = undefined,
+      isExternal = false,
+      smoothScroll = false,
+      rel = undefined,
+      ...props
+    },
+    ref
+  ) => {
+    const className = cn(
+      size && theme && styles.base,
+      styles.size[size],
+      styles.theme[theme],
+      withArrow && 'group inline-flex w-fit items-center gap-1 sm:wrap-anywhere',
+      icon && !withArrow && 'group inline',
+      additionalClassName
+    );
+
+    const Icon = icons[icon];
+
+    const linkRel = rel ?? (isExternal ? 'noopener noreferrer' : undefined);
+
+    const handleClick = (event) => {
+      if (
+        !smoothScroll ||
+        event.defaultPrevented ||
+        event.button !== 0 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey ||
+        !to?.startsWith('#')
+      ) {
+        return;
+      }
+
+      const target = document.getElementById(decodeURIComponent(to.slice(1)));
+
+      if (!target) return;
+
+      event.preventDefault();
+      target.scrollIntoView({
+        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+        block: 'start',
+      });
+      window.history.pushState(null, '', to);
+    };
+
+    const content = (
+      <>
+        {withArrow ? <span>{children}</span> : children}
+        {withArrow && (
+          <ArrowRightIcon
+            className={cn(
+              '-mb-px size-3.5 shrink-0 transition-transform duration-200 group-hover:translate-x-[3px]',
+              arrowClassName
+            )}
+          />
+        )}
+        {Icon && (
+          <span className="whitespace-nowrap no-underline">
+            <Icon className="ml-1 inline-block size-3.5! shrink-0 align-[-0.125em]" />
+          </span>
+        )}
+      </>
+    );
+
+    // A plain <a> for anything that is not a page of this Next app: an anchor,
+    // a file (a NextLink would prefetch it as a route and the RSC request
+    // 404s), and /docs, which is a separate site assembled beside this one.
+    const isDocs = to === '/docs' || to?.startsWith('/docs/');
+    if (to?.includes('#') || isFileHref(to) || isDocs) {
+      return (
+        <a
+          className={className}
+          href={to}
+          ref={ref}
+          onClick={handleClick}
+          {...props}
+          {...(linkRel && { rel: linkRel })}
+        >
+          {content}
+        </a>
+      );
+    }
+
+    if (to?.startsWith('/')) {
+      return (
+        <NextLink
+          className={className}
+          href={to}
+          ref={ref}
+          prefetch={prefetch ?? false}
+          rel={rel}
+          onClick={handleClick}
+          {...props}
+        >
+          {content}
+        </NextLink>
+      );
+    }
+
+    return (
+      <a
+        className={className}
+        href={to}
+        ref={ref}
+        onClick={handleClick}
+        {...(isExternal && { target: '_blank', rel: 'noopener noreferrer' })}
+        {...props}
+        {...(linkRel && { rel: linkRel })}
+      >
+        {content}
+      </a>
+    );
+  }
+);
+
+Link.displayName = 'Link';
+
+export default Link;

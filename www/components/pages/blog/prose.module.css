@@ -1,0 +1,150 @@
+/*
+ * Neon's .prose-blog (src/styles/blog-content.css) redrawn for the light theme:
+ * the same sizes, spacing and list markers, with ink on paper instead of white
+ * on black. Scoped to this module so it cannot reach any other page.
+ */
+.prose {
+  color: #303236;
+  font-size: 18px;
+  line-height: 1.5;
+  letter-spacing: -0.01em;
+  overflow-wrap: break-word;
+}
+
+.prose > :first-child {
+  margin-top: 0;
+}
+
+.prose > :last-child {
+  margin-bottom: 0;
+}
+
+.prose p {
+  margin: 18px 0 24px;
+}
+
+.prose h2 {
+  margin: 0;
+  padding-top: 32px;
+  color: #0c0d0d;
+  font-size: 28px;
+  font-weight: 500;
+  line-height: 1.25;
+  letter-spacing: -0.04em;
+  scroll-margin-top: 80px;
+}
+
+.prose h3 {
+  margin: 28px 0 0;
+  color: #0c0d0d;
+  font-size: 20px;
+  font-weight: 500;
+  line-height: 1.375;
+  letter-spacing: -0.02em;
+}
+
+.prose strong {
+  color: #0c0d0d;
+  font-weight: 600;
+}
+
+.prose a {
+  color: #0c0d0d;
+  text-decoration: underline;
+  text-decoration-color: rgb(12 13 13 / 0.4);
+  text-decoration-style: dashed;
+  text-underline-offset: 4px;
+  transition: text-decoration-color 0.2s ease-in-out;
+}
+
+.prose a:hover {
+  text-decoration-color: #0c0d0d;
+}
+
+.prose code {
+  border-radius: 4px;
+  background-color: #efeff0;
+  padding: 2px 6px;
+  color: #0c0d0d;
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-size: 0.85em;
+  overflow-wrap: anywhere;
+}
+
+.prose ul,
+.prose ol {
+  margin: 24px 0;
+  padding-left: 34px;
+  list-style: none;
+}
+
+.prose li {
+  position: relative;
+  margin: 10px 0;
+}
+
+.prose ul > li::before {
+  position: absolute;
+  top: 0;
+  left: -16px;
+  content: '–';
+  color: #61646b;
+}
+
+.prose ol {
+  counter-reset: af-prose;
+}
+
+.prose ol > li {
+  counter-increment: af-prose;
+  padding-left: 6px;
+}
+
+.prose ol > li::before {
+  position: absolute;
+  top: 0;
+  left: -22px;
+  content: counter(af-prose) '.';
+  color: #0c0d0d;
+}
+
+@media (max-width: 47.9375rem) {
+  .prose {
+    font-size: 16px;
+  }
+
+  .prose p {
+    margin: 16px 0 20px;
+  }
+
+  .prose h2 {
+    padding-top: 24px;
+    font-size: 24px;
+  }
+
+  .prose h3 {
+    margin-top: 20px;
+    font-size: 18px;
+  }
+
+  .prose ul,
+  .prose ol {
+    margin: 20px 0;
+    padding-left: 20px;
+  }
+
+  .prose ul > li::before {
+    left: -14px;
+  }
+}
+
+@media (max-width: 39.9375rem) {
+  .prose h2 {
+    font-size: 20px;
+  }
+
+  .prose ul,
+  .prose ol {
+    padding-left: 16px;
+  }
+}

@@ -22,7 +22,7 @@ export function Breadcrumbs({ path }: { path: string }) {
   if (trail.length < 2) return null;
 
   return (
-    <nav aria-label="Breadcrumb" className="mb-6 max-md:mb-4">
+    <nav aria-label="Breadcrumb" className="mb-6 md:mb-4">
       {/* gray-new-40 rather than 50, and it is a contrast fix rather than a
           preference. 50 was #797d86, which at 13px measured 3.85:1 on the
           paper ground, 4.13:1 on white and 3.55:1 on the sage bands, so the

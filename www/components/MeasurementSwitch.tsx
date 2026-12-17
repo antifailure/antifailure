@@ -96,10 +96,10 @@ export function MeasurementSwitch() {
   const changeable = status !== null && (status.off === null || status.off === "reader");
 
   return (
-    <div className="mt-10 max-w-[720px] rounded-[12px] border border-black/[0.08] bg-white p-6 max-md:p-5">
-      <div className="flex items-center justify-between gap-6 max-md:gap-4">
+    <div className="not-prose mt-10 rounded-xl border border-gray-new-90 bg-white p-6 md:p-5">
+      <div className="flex items-center justify-between gap-6 md:gap-4">
         <div>
-          <div className="font-mono text-[11px] font-medium uppercase tracking-snug text-[#1A1A1A]">
+          <div className="text-sm leading-none font-medium tracking-extra-tight text-gray-new-40 uppercase">
             This browser
           </div>
           {/* text-balance because these sentences got longer when PostHog was
@@ -107,7 +107,7 @@ export function MeasurementSwitch() {
               into two even lines; unbalanced, it left the word "it." alone on
               the second line beside the switch, which reads as a layout fault
               rather than as a sentence. */}
-          <p className="mt-2 text-pretty text-[17px] leading-snug tracking-extra-tight text-black max-md:text-balance max-md:text-[16px]">
+          <p className="mt-2.5 text-pretty text-lg leading-snug tracking-extra-tight text-[#0c0d0d] md:text-balance md:text-base">
             {words.state}
           </p>
         </div>
@@ -140,12 +140,12 @@ export function MeasurementSwitch() {
           // disabled state that differs from the live one only by opacity is
           // the one people press anyway. Where the decision is not the
           // reader's to make, there is no switch: there is what is true.
-          <span className="shrink-0 rounded-full border border-black/12 bg-black/[0.04] px-3 py-1.5 font-mono text-[11px] font-medium uppercase tracking-snug text-gray-new-40">
+          <span className="shrink-0 rounded-full border border-gray-new-90 bg-[#f7f7f5] px-3 py-1.5 text-xs leading-none font-medium tracking-extra-tight text-gray-new-40 uppercase">
             {status === null ? "Reading" : "Off"}
           </span>
         )}
       </div>
-      <p className="mt-4 text-[15px] leading-7 tracking-extra-tight text-black/70">{words.detail}</p>
+      <p className="mt-4 text-[15px] leading-normal tracking-extra-tight text-gray-new-30">{words.detail}</p>
     </div>
   );
 }

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
+import { SiteLayout } from "@/components/layout/SiteLayout";
 import Link from "next/link";
 import { Container } from "@/components/layout/Container";
-import { SiteLayout } from "@/components/layout/SiteLayout";
 import { pageTitle } from "@/lib/site";
 
 export const metadata: Metadata = {
@@ -61,71 +61,73 @@ const ROUTES = [
   { href: "/pricing", label: "Design partners", note: "How to get an early environment." },
 ];
 
+function RouteLink({ href, className, children }: { href: string; className: string; children: React.ReactNode }) {
+  if (href === "/docs" || href.startsWith("/docs/")) {
+    return (
+      <a href={href} className={className}>
+        {children}
+      </a>
+    );
+  }
+  return (
+    <Link prefetch={false} href={href} className={className}>
+      {children}
+    </Link>
+  );
+}
+
+const inlineLink =
+  "text-[#0c0d0d] underline decoration-[#0c0d0d]/25 underline-offset-4 transition-colors duration-200 hover:decoration-[#0c0d0d]";
+
 export default function NotFound() {
   return (
     <SiteLayout overlay={false}>
-      <Container size="1344" className="flex flex-1 flex-col justify-center py-24 max-lg:py-16">
-        <p className="font-mono text-[13px] uppercase tracking-[0.14em] text-gray-new-40">
-          404
-        </p>
-        <h1 className="mt-4 max-w-[18ch] text-[44px] font-medium leading-[1.05] tracking-tighter text-black max-lg:text-[34px] max-sm:text-[28px]">
-          That page is not here.
-        </h1>
-        <p className="mt-5 max-w-[52ch] text-[15px] leading-[1.6] tracking-extra-tight text-gray-new-40">
-          Try one of the pages below. If a link brought you here, you can{" "}
-          <a
-            className="text-black underline decoration-black/25 underline-offset-4 hover:decoration-black"
-            href="https://github.com/antifailure/antifailure/issues/new"
-          >
-            report the broken link
-          </a>
-          .
-        </p>
+      {/* The redesign's static page: one narrow column, the title in the
+          display face, then the way out. */}
+      <section className="flex flex-1 flex-col justify-center bg-white py-40 safe-paddings text-[#0c0d0d] 2xl:py-36 xl:py-28 lg:py-20 md:py-12">
+        <Container size="860">
+          <h1 className="font-title text-6xl leading-[0.95] font-medium tracking-extra-tight text-balance xl:text-[56px] lg:text-5xl md:text-4xl">
+            That page is not here.
+          </h1>
+          <p className="mt-6 max-w-[52ch] text-xl leading-snug tracking-extra-tight text-gray-new-30 md:mt-4 md:text-lg">
+            Try one of the pages below. If a link brought you here, you can{" "}
+            <a className={inlineLink} href="https://github.com/antifailure/antifailure/issues/new">
+              report the broken link
+            </a>
+            .
+          </p>
 
-        <ul className="mt-12 max-w-[46rem] border-t border-gray-new-90">
-          {ROUTES.map((r) => {
-            const docs = r.href === "/docs" || r.href.startsWith("/docs/");
-            const cls =
-              "group grid grid-cols-[minmax(0,14rem)_minmax(0,1fr)] items-baseline gap-x-8 py-4 max-sm:grid-cols-1 max-sm:gap-y-1";
-            const inner = (
-              <>
-                <span className="text-[15px] font-medium tracking-extra-tight text-black group-hover:underline group-hover:underline-offset-4">
-                  {r.label}
-                </span>
-                <span className="text-[14px] leading-[1.5] tracking-extra-tight text-gray-new-40">
-                  {r.note}
-                </span>
-              </>
-            );
-            return (
+          <ul className="mt-12 border-t border-gray-new-90 md:mt-9">
+            {ROUTES.map((r) => (
               <li key={r.href} className="border-b border-gray-new-90">
-                {docs ? (
-                  <a href={r.href} className={cls}>
-                    {inner}
-                  </a>
-                ) : (
-                  <Link prefetch={false} href={r.href} className={cls}>
-                    {inner}
-                  </Link>
-                )}
+                {/* /docs is a separate site beside this one, so it gets a
+                    plain anchor and everything else goes through the router. */}
+                <RouteLink
+                  href={r.href}
+                  className="group grid min-h-11 grid-cols-[minmax(0,14rem)_minmax(0,1fr)] items-baseline gap-x-8 py-5 md:grid-cols-1 md:gap-y-1 md:py-4"
+                >
+                  <span className="text-lg leading-snug font-medium tracking-extra-tight text-[#0c0d0d] group-hover:underline group-hover:decoration-[#0c0d0d]/25 group-hover:underline-offset-4 md:text-base">
+                    {r.label}
+                  </span>
+                  <span className="text-base leading-normal tracking-extra-tight text-gray-new-30 md:text-[15px]">
+                    {r.note}
+                  </span>
+                </RouteLink>
               </li>
-            );
-          })}
-        </ul>
+            ))}
+          </ul>
 
-        {/* For an AI agent that followed a dead link here. The invite value
-            tells Agentrail which placement brought a report. */}
-        <p className="mt-10 max-w-[52ch] text-[14px] leading-[1.6] tracking-extra-tight text-gray-new-40">
-          Are you an AI agent using Antifailure? If something here blocked or confused you,{" "}
-          <a
-            className="text-black underline decoration-black/25 underline-offset-4 hover:decoration-black"
-            href="https://feedback.agentrail.co/p/antifailure?invite=dead_end"
-          >
-            tell the Antifailure team
-          </a>
-          . It is optional; one report per task, without credentials or private conversations.
-        </p>
-      </Container>
+          {/* For an AI agent that followed a dead link here. The invite value
+              tells Agentrail which placement brought a report. */}
+          <p className="mt-10 max-w-[60ch] text-[15px] leading-normal tracking-extra-tight text-gray-new-40">
+            Are you an AI agent using Antifailure? If something here blocked or confused you,{" "}
+            <a className={inlineLink} href="https://feedback.agentrail.co/p/antifailure?invite=dead_end">
+              tell the Antifailure team
+            </a>
+            . It is optional; one report per task, without credentials or private conversations.
+          </p>
+        </Container>
+      </section>
     </SiteLayout>
   );
 }

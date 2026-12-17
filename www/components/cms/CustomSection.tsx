@@ -31,9 +31,9 @@ function ShapeSection({ section }: { section: CustomSectionDefinition }) {
     options: CUSTOM_SHAPES.map((value) => ({ value, label: value[0].toUpperCase() + value.slice(1) })),
   }));
   const label = useCmsString(`${id}.label`, "", { label: "Shape caption", sectionId: id });
-  return <CmsSection sectionId={id} label="Shape block" group={group} id={id} className="safe-paddings py-12 max-md:py-8">
+  return <CmsSection sectionId={id} label="Shape block" group={group} id={id} className="safe-paddings py-12 md:py-8">
     <Container size="1344">
-      <div data-cms-key={`${id}.shape`} className="mx-auto w-full max-w-[240px] max-md:max-w-[180px]">
+      <div data-cms-key={`${id}.shape`} className="mx-auto w-full max-w-[240px] md:max-w-[180px]">
         <svg viewBox="0 0 240 240" className="block h-auto w-full" fill="currentColor" aria-hidden="true" focusable="false">
           {shape === "circle" && <circle cx="120" cy="120" r="112" />}
           {shape === "rectangle" && <rect x="8" y="40" width="224" height="160" rx="4" />}
@@ -56,7 +56,7 @@ function DividerSection({ section }: { section: CustomSectionDefinition }) {
     options: DIVIDER_VARIANTS.map((value) => ({ value, label: value[0].toUpperCase() + value.slice(1) })),
   }));
   const label = useCmsString(`${id}.label`, "", { label: "Divider caption", sectionId: id });
-  return <CmsSection sectionId={id} label="Divider block" group={group} id={id} className="safe-paddings py-7 max-md:py-5">
+  return <CmsSection sectionId={id} label="Divider block" group={group} id={id} className="safe-paddings py-7 md:py-5">
     <Container size="1344">
       <div data-cms-key={`${id}.variant`} role="separator" aria-orientation="horizontal">
         <svg viewBox="0 0 1200 32" preserveAspectRatio="none" className="block h-8 w-full" fill="none" stroke="currentColor" aria-hidden="true" focusable="false">
@@ -75,13 +75,13 @@ function ContentSection({ section }: { section: CustomSectionDefinition }) {
   const { id, kind, group } = section;
   const heading = kind === "cta" ? "See your next change in Antifailure." : kind === "features" ? "From a change to a decision." : "Test the change before you ship.";
   const body = paragraph("Give your team a production twin to test the change, inspect the results, and decide what to deploy.");
-  return <CmsSection sectionId={id} label={`${kind[0].toUpperCase()}${kind.slice(1)} block`} group={group} id={id} className={kind === "spacer" ? "h-16 max-md:h-8" : "safe-paddings py-20 max-md:py-12"}>
+  return <CmsSection sectionId={id} label={`${kind[0].toUpperCase()}${kind.slice(1)} block`} group={group} id={id} className={kind === "spacer" ? "h-16 md:h-8" : "safe-paddings py-20 md:py-12"}>
     {kind !== "spacer" && <Container size="1344">
-      {(kind === "image" || kind === "video") ? <CustomMedia id={id} kind={kind} /> : kind === "split" ? <div data-cms-layout="true" className="grid grid-cols-2 items-center gap-16 max-md:grid-cols-1 max-md:gap-8">
-        <div><CustomHeading id={id} defaultValue={heading} className="max-w-[22ch] text-[44px] leading-dense tracking-tighter max-md:text-[30px]" /><CmsText cmsKey={`${id}.body`} label="Body" sectionId={id} defaultValue={body} as="div" className="cms-rich mt-6 max-w-[60ch] text-lg leading-8 text-gray-new-40" /><CustomAction id={id} /></div><CustomMedia id={id} kind="image" />
+      {(kind === "image" || kind === "video") ? <CustomMedia id={id} kind={kind} /> : kind === "split" ? <div data-cms-layout="true" className="grid grid-cols-2 items-center gap-16 md:grid-cols-1 md:gap-8">
+        <div><CustomHeading id={id} defaultValue={heading} className="max-w-[22ch] font-title text-[44px] leading-[0.95] font-medium tracking-extra-tight text-balance text-[#0c0d0d] md:text-[30px]" /><CmsText cmsKey={`${id}.body`} label="Body" sectionId={id} defaultValue={body} as="div" className="cms-rich mt-5 max-w-[60ch] text-lg leading-normal tracking-extra-tight text-gray-new-30 md:text-base" /><CustomAction id={id} /></div><CustomMedia id={id} kind="image" />
       </div> : <>
-        <CustomHeading id={id} defaultValue={heading} className="max-w-[26ch] text-[48px] leading-dense tracking-tighter max-md:text-[32px]" />
-        <CmsText cmsKey={`${id}.body`} label="Body" sectionId={id} defaultValue={body} as="div" className="cms-rich mt-6 max-w-[65ch] text-lg leading-8 text-gray-new-40" />
+        <CustomHeading id={id} defaultValue={heading} className="max-w-[26ch] font-title text-[48px] leading-[0.95] font-medium tracking-extra-tight text-balance text-[#0c0d0d] lg:text-[40px] md:text-[32px]" />
+        <CmsText cmsKey={`${id}.body`} label="Body" sectionId={id} defaultValue={body} as="div" className="cms-rich mt-5 max-w-[65ch] text-lg leading-normal tracking-extra-tight text-gray-new-30 md:text-base" />
         {kind === "features" && <FeatureList id={id} />}
         {kind === "cta" && <CustomAction id={id} />}
       </>}
@@ -105,10 +105,10 @@ function CustomAction({ id }: { id: string }) {
 
 function FeatureList({ id }: { id: string }) {
   const items = useCmsCollection(`${id}.items`, "Features", id, FEATURE_DEFAULTS);
-  return <ul className="mt-12 grid grid-cols-3 gap-10 max-md:grid-cols-1 max-md:gap-7">{items.map((item) => <li key={item.id} className="border-t border-stroke pt-6"><h3 data-cms-key={`${id}.items.${item.id}.title`} className="text-[23px] leading-8 tracking-tight">{item.title}</h3><p data-cms-key={`${id}.items.${item.id}.body`} className="mt-3 text-base leading-7 text-gray-new-40">{item.body}</p></li>)}</ul>;
+  return <ul className="mt-12 grid grid-cols-3 gap-10 md:grid-cols-1 md:gap-7">{items.map((item) => <li key={item.id} className="border-t border-gray-new-90 pt-6"><h3 data-cms-key={`${id}.items.${item.id}.title`} className="font-title text-2xl leading-tight font-medium tracking-extra-tight text-[#0c0d0d]">{item.title}</h3><p data-cms-key={`${id}.items.${item.id}.body`} className="mt-3 text-base leading-normal tracking-extra-tight text-gray-new-30">{item.body}</p></li>)}</ul>;
 }
 
 function CustomMedia({ id, kind }: { id: string; kind: "image" | "video" }) {
   const caption = useCmsString(`${id}.caption`, "", { label: "Media caption", sectionId: id });
-  return <div className="min-w-0" data-cms-media-slot="true"><CmsMedia cmsKey={`${id}.media`} label={kind === "video" ? "Video" : "Image"} sectionId={id} mediaType={kind} />{caption && <p className="mt-4 text-sm text-gray-new-40" data-cms-key={`${id}.caption`}>{caption}</p>}</div>;
+  return <div className="min-w-0" data-cms-media-slot="true"><CmsMedia cmsKey={`${id}.media`} label={kind === "video" ? "Video" : "Image"} sectionId={id} mediaType={kind} />{caption && <p className="mt-4 text-sm tracking-extra-tight text-gray-new-40" data-cms-key={`${id}.caption`}>{caption}</p>}</div>;
 }

@@ -76,7 +76,7 @@ const tryAgain = "Try it again"
 
 // recordedSentence is what the careers page says when a row exists.
 //
-// The site earns it: ApplicationForm.tsx checks that the answer carries
+// The site earns it: application-form.tsx checks that the answer carries
 // recorded:true, the submission key it sent, and a uuid, before it renders
 // this. So a workflow that ends here has proved the whole path, browser to
 // database, and not merely that something answered.
@@ -169,13 +169,13 @@ func contracts() []contract {
 		},
 		{
 			sentence: recordedSentence,
-			file:     filepath.Join("www", "components", "pages", "company", "ApplicationForm.tsx"),
+			file:     filepath.Join("www", "components", "pages", "careers", "application-form.tsx"),
 			why: "It is the confirmation the careers page renders once a row exists, and it is " +
 				"the only thing that tells a completed submission from a submitted one.",
 		},
 		{
 			sentence: tryAgain,
-			file:     filepath.Join("www", "components", "pages", "company", "ApplicationForm.tsx"),
+			file:     filepath.Join("www", "components", "pages", "careers", "application-form.tsx"),
 			why: "It is the button's label after a refusal, and it is what proves the form was " +
 				"sent rather than merely filled in.",
 		},

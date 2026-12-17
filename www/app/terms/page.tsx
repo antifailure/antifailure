@@ -1,5 +1,5 @@
 import { pageMetadata } from "@/lib/seo";
-import { TermsPage } from "@/components/pages/company/Legal";
+import { TermsPage } from "@/components/pages/legal/legal-pages";
 
 export const metadata = pageMetadata("/terms");
 

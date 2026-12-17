@@ -613,19 +613,21 @@ console.log("\nMarkdown twins carry the page's tables and definition lists");
 // Interactive examples must also be readable without JavaScript. The page's
 // Markdown twin is generated from initial HTML, so a tab whose alternate
 // content exists only after a click silently disappears from both surfaces.
-// Source-default builds keep a native disclosure with every outcome; a CMS
-// revision may intentionally replace either example and owns its own copy.
+// The home page's two lock-wait tabs each carry one Agentrail figure, and the
+// second tab's line used to be rendered only once somebody clicked it. Both
+// are now in the initial HTML, the inactive one hidden. A CMS revision may
+// intentionally replace the home page's copy and owns its own.
+//
+// The passages are the case study's approved labels
+// (components/pages/case-studies/agentrail-facts.ts), which is where the page
+// reads them from.
 if (JSON.parse(read("cms-version.json")).revision === 0) {
-  console.log("\nHomepage safety examples in static output");
+  console.log("\nHomepage tab content in static output");
   const htmlText = extract(read("index.html")).join("\n");
   const markdown = read("index.md");
   for (const passage of [
-    "Agent's proposed revision",
-    "This is a proposal, not a passing result.",
-    "Email captured",
-    "The message can be inspected without sending it to a customer.",
-    "Production API blocked",
-    "before it can touch the live service.",
+    "commits Antifailure ran across in four weeks at Agentrail",
+    "problems from the first monorepo run fixed and released the same day",
   ]) {
     assert(
       htmlText.includes(passage) && markdown.includes(passage),

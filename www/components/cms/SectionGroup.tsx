@@ -11,7 +11,7 @@ export function useOrderedSections(group: "page" | "hero", source: readonly Sour
   const cms = useCms();
   const definitions = source.map(({ content: _content, ...definition }) => definition);
   const signature = JSON.stringify(definitions);
-  useEffect(() => { cms.register([], definitions); }, [cms.register, signature]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { cms.register([], definitions); }, [cms.register, signature]);
   const custom = cms.document.sections.custom.filter((section) => section.group === group && (group !== "page" || !section.id.startsWith("custom-p")));
   const moves = [...custom.map(({ id, after }) => ({ id, after })), ...cms.document.sections.moves.filter((move) => !move.group || move.group === group)];
   const order = resolveOrder(source.map((section) => section.id), moves, custom.map((section) => section.id), cms.document.sections.hidden);

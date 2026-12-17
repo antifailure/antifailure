@@ -2,7 +2,9 @@
 /**
  * The site header, for the documentation.
  *
- * Same markup, same classes, same tokens as www/components/layout/SiteHeader.
+ * Same markup, same classes, same tokens as the site header in
+ * www/components/shared/header, and the same top-level destinations in the same
+ * order as HEADER_MENUS in www/lib/nav.ts.
  * The documentation used to wear Starlight's own bar, so moving between
  * antifailure.dev/pricing and antifailure.dev/docs changed the header, the
  * type and the palette, and read as two different products.
@@ -72,7 +74,7 @@ const docsHome = base || "/docs";
 const here = Astro.url.pathname.replace(/\/$/, "") || "/";
 const nav = [
   { id: "product", text: "Product", href: "/product" },
-  { id: "solutions", text: "Use cases", href: "/solutions" },
+  { id: "solutions", text: "Solutions", href: "/solutions" },
   // Two fixes on one line. `base`, not `${base}/`: the host sets
   // "trailingSlash": "never", so the slashed form 301s, and this is the Docs
   // link in the header of all 82 documentation pages, which made it the
@@ -80,8 +82,10 @@ const nav = [
   // hardcoded true, so the one page that IS the Docs home says "page" and the
   // other 81, for which Docs is the section and not the page, say "true".
   { id: "docs", text: "Docs", href: docsHome, current: here === docsHome ? "page" : "true" },
-  { id: "writing", text: "Writing", href: "/blog" },
   { id: "pricing", text: "Pricing", href: "/pricing" },
+  // The site's fifth item is the Resources menu, whose first entry is the
+  // writing. This bar has links, not menus, so it links there directly.
+  { id: "writing", text: "Writing", href: "/blog" },
 ];
 ---
 
@@ -164,7 +168,7 @@ const nav = [
           data-cms-key="header.actions.signin.text"
           data-cms-href="header.actions.signin.href"
           class="inline-flex h-9 cursor-pointer items-center justify-center rounded-full border border-black/40 bg-black/[0.02] px-[18px] text-sm font-medium tracking-extra-tight text-black transition-colors duration-200 hover:border-black"
-          >Sign in</a
+          >Log in</a
         >
         <a
           href="/request-demo"
@@ -196,8 +200,9 @@ const nav = [
    * either. Only the colour is excluded here: hover still animates, because
    * that transition is the reason the class is on these links at all.
    *
-   * The same two lines belong in www/components/layout/SiteHeader.tsx, which
-   * has the identical markup and therefore the identical defect. */
+   * www/styles/main.css carries the same rule for the site's own links and
+   * buttons, which have the identical classes and therefore the identical
+   * defect. */
   .af-header a:focus-visible,
   .af-header button:focus-visible {
     transition-property: color, background-color, border-color;

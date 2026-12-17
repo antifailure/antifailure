@@ -170,7 +170,7 @@ export function CmsProvider({ children }: { children: ReactNode }) {
     });
     const manifest: WebsiteManifest = { schemaVersion: 1, sourceVersion: process.env.NEXT_PUBLIC_SOURCE_VERSION || "source", fields, sections: [...registry.current.sections.values()].filter((section) => activeSection(section.id)), collections, fonts: CMS_FONTS, builtinAssets };
     post({ type: "ready", payload: { manifest } });
-  }, [isPreview, manifestVersion, manifestStructure, post]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [isPreview, manifestVersion, manifestStructure, post]);
 
   useEffect(() => {
     if (!isPreview || !editing) return;
@@ -222,7 +222,7 @@ export function useCmsField(definition: FieldDefinition): FieldValue {
     if (item && Object.hasOwn(item.fields, field)) canonical = { ...definition, defaultValue: item.fields[field] };
   }
   const signature = stableStringify(canonical);
-  useEffect(() => { cms.register([canonical]); }, [cms.register, signature]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { cms.register([canonical]); }, [cms.register, signature]);
   return resolveField(cms.document, canonical.key, canonical.defaultValue);
 }
 export function useCmsString(key: string, defaultValue: string, options: { label: string; sectionId: string; kind?: "text" | "url" | "richtext" }): string {
@@ -256,7 +256,7 @@ export function useCmsCollectionsBatch(definitions: readonly CmsCollectionInput[
       return { key: definition.key, label: definition.label, sectionId: definition.sectionId, items };
     });
     cms.register(fields, [], collections);
-  }, [cms.register, signature]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [cms.register, signature]);
   return Object.fromEntries(definitions.map((definition) => {
     const required = definition.defaults.length ? Object.keys(definition.defaults[0]).filter((key) => key !== "id" && definition.defaults.every((item) => typeof item[key] === "string")) : [];
     const items = resolveCollection(cms.document, definition.key, definition.defaults).flatMap((item) => {

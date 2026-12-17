@@ -1,5 +1,5 @@
 import { pageMetadata } from "@/lib/seo";
-import { PrivacyPage } from "@/components/pages/company/Legal";
+import { PrivacyPage } from "@/components/pages/legal/legal-pages";
 
 export const metadata = pageMetadata("/privacy");
 

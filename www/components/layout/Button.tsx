@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { cn } from "@/lib/cn";
+import { cn } from "@/utils/cn";
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 
 const sizes = {
@@ -9,7 +9,7 @@ const sizes = {
   // target and where small type costs the most, and it was the only place the
   // site's primary action was under 44px. The narrower horizontal padding
   // below `lg` stays, because that is what keeps two buttons on one line.
-  new: "h-11 px-7 tracking-extra-tight max-lg:px-[18px]",
+  new: "h-11 px-7 tracking-extra-tight lg:px-[18px]",
   // `h-9 px-[18px]` rather than `h-8 px-4`, because 36px and 18px is what this
   // size has always rendered as. Both of its call sites passed
   // `className="h-9 px-[18px]"`, and `cn` is a plain join with no
@@ -29,11 +29,14 @@ const sizes = {
  * label would have disappeared into the button. A theme cannot lose that race,
  * because only one theme string is ever emitted.
  */
+// The same colours as the shared design system's `white-filled` and
+// `outlined` buttons (components/shared/button), so a page built from this
+// kit and a redesigned page put the same button beside each other.
 const themes = {
-  filled: "bg-black text-white hover:bg-[#292929] font-medium",
+  filled: "bg-[#0c0d0d] text-white hover:bg-[#303236] font-medium",
   white: "bg-white text-black hover:bg-gray-new-80 font-medium",
   outlined:
-    "border border-black/40 bg-black/[0.02] text-black hover:border-black",
+    "border border-gray-new-60 bg-black-pure/[0.02] text-black-pure hover:border-black-pure",
   "outlined-inverse":
     "border border-white/40 bg-white/[0.02] text-white hover:border-white",
   green: "bg-[#34d59a] text-black hover:bg-[#47d18c] font-medium",

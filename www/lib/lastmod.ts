@@ -58,47 +58,88 @@ function sourcesFor(routePath: string): string[] {
       "app/product/[slug]/page.tsx",
     );
   } else if (routePath === "/product") {
-    candidates.push("app/product/page.tsx", "components/pages/product/Overview.tsx");
+    candidates.push("app/product/page.tsx", "components/pages/product");
   } else if (routePath.startsWith("/solutions/")) {
+    // One data file and one template serve all four use cases, and each
+    // has its own plate file, so the vertical's plates and the shared
+    // content are what can date it.
     candidates.push(
-      `components/pages/solutions/${routePath.slice("/solutions/".length)}.tsx`,
-      "components/pages/solutions/Vertical.tsx",
+      `components/pages/solutions/plates/${routePath.slice("/solutions/".length)}.jsx`,
+      "components/pages/solutions/data.js",
+      "components/pages/solutions/vertical.jsx",
       "app/solutions/[slug]/page.tsx",
     );
   } else if (routePath === "/solutions") {
-    candidates.push("app/solutions/page.tsx", "components/pages/solutions/Hub.tsx");
+    candidates.push("app/solutions/page.tsx", "components/pages/solutions/hub.jsx");
+  } else if (routePath === "/case-studies/agentrail") {
+    candidates.push(
+      "app/case-studies/agentrail/page.tsx",
+      "components/pages/case-studies/agentrail-page.jsx",
+      "components/pages/case-studies/agentrail-facts.ts",
+    );
+  } else if (routePath === "/case-studies") {
+    // These fell through to the legal branch below and were dated by
+    // Legal.tsx, a file neither page renders.
+    candidates.push(
+      "app/case-studies/page.tsx",
+      "components/pages/case-studies/hero.jsx",
+      "components/pages/case-studies/testimonials.jsx",
+      "components/pages/case-studies/agentrail-facts.ts",
+    );
   } else if (routePath.startsWith("/blog/")) {
     const slug = routePath.slice("/blog/".length);
-    candidates.push(`content/blog/${slug}.tsx`, "app/blog/[slug]/page.tsx");
+    candidates.push(
+      `content/blog/${slug}.tsx`,
+      "app/blog/[slug]/page.tsx",
+      "components/pages/blog/article-layout.jsx",
+      "components/cms/BlogMeta.tsx",
+    );
   } else if (routePath === "/blog") {
-    candidates.push("app/blog/page.tsx", "lib/blog.ts");
+    candidates.push(
+      "app/blog/page.tsx",
+      "lib/blog.ts",
+      "components/pages/blog/blog-index.jsx",
+      "components/pages/blog/blog-header.jsx",
+    );
   } else if (routePath === "/changelog") {
-    // Controls.tsx as well, because this list is written by hand and a file
+    // The controls as well, because this list is written by hand and a file
     // added to a route after somebody wrote its line here is exactly what it
     // fails to notice. It is a fallback either way: contentLastModified
     // answers /changelog from the fragments and the commits after the cutoff,
     // and never reaches this unless git cannot date them.
     candidates.push(
       "app/changelog/page.tsx",
-      "app/changelog/Controls.tsx",
+      "components/pages/changelog/changelog.jsx",
+      "components/pages/changelog/controls.jsx",
       "lib/changelog.ts",
     );
+  } else if (routePath === "/security") {
+    // The page restates SECURITY.md, so an edit to the policy is an edit to
+    // the page even when no www file changed.
+    candidates.push("app/security/page.tsx", "components/pages/security/security.jsx", "../SECURITY.md");
   } else if (routePath === "/pricing") {
-    candidates.push("app/pricing/page.tsx", "components/pages/company/Pricing.tsx");
+    // data.js reads lib/plan-facts.ts, so a change to a published limit moves
+    // the date as well as a change to the words.
+    candidates.push("app/pricing/page.tsx", "components/pages/pricing", "lib/plan-facts.ts");
+  } else if (routePath === "/about") {
+    candidates.push("app/about/page.tsx", "components/pages/about");
+  } else if (routePath === "/careers") {
+    candidates.push("app/careers/page.tsx", "components/pages/careers");
+  } else if (routePath === "/contact") {
+    candidates.push("app/contact/page.tsx", "components/pages/contact");
   } else if (routePath === "/request-demo") {
     // /signup left the registry when it became a 301 to this page, so /signin
     // is the only AuthScreen route the branch above used to share. The demo
     // page is its own shell, the request form it holds, and the form's logic.
     candidates.push(
       "app/request-demo/page.tsx",
-      "components/pages/company/RequestDemo.tsx",
-      "components/pages/company/DemoRequestForm.tsx",
+      "components/pages/request-demo",
       "lib/demo-request.ts",
     );
   } else if (routePath === "/signin") {
-    candidates.push("app/signin/page.tsx", "components/AuthScreen.tsx");
+    candidates.push("app/signin/page.tsx", "components/AuthScreen.tsx", "components/pages/signin");
   } else {
-    // The legal pages, all six of which are components/pages/company/Legal.tsx.
+    // The legal pages, all four of which are components/pages/legal/legal-pages.tsx.
     //
     // Three lib/*-content files used to be listed across this function, for
     // the home page, the solutions pages and everything falling through to
@@ -108,7 +149,11 @@ function sourcesFor(routePath: string): string[] {
     // deleted rather than merely unlisted; sourcesFor filters by existsSync,
     // so an entry naming a deleted file drops out in silence, which is how
     // this survived being noticed.
-    candidates.push(`app${routePath}/page.tsx`, "components/pages/company/Legal.tsx");
+    candidates.push(
+      `app${routePath}/page.tsx`,
+      "components/pages/legal/legal-pages.tsx",
+      "components/pages/legal/legal-kit.jsx",
+    );
   }
 
   return candidates.filter((c) => existsSync(path.join(ROOT, c)));

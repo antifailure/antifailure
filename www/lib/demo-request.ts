@@ -113,54 +113,69 @@ export function looksLikeEmail(value: string): boolean {
   );
 }
 
+/** The first thing wrong with a submission: the sentence, and the field it is
+ *  about, so the form can put the sentence under that field and move focus
+ *  there rather than leaving the reader to find it. */
+export interface DemoRequestProblem {
+  field: keyof DemoRequestFields;
+  message: string;
+}
+
 /**
- * What is wrong with what somebody typed, or null when nothing is.
+ * What is wrong with what somebody typed, and where, or null when nothing is.
  *
  * One message at a time, in field order, naming the field, so the person is
  * pointed at the first thing to fix rather than at a wall of complaints. The
  * required fields are the ones marked required on the form; phone and the
  * marketing opt-in are the two that are not.
  */
-export function validateDemoRequest(fields: DemoRequestFields): string | null {
+export function demoRequestProblem(fields: DemoRequestFields): DemoRequestProblem | null {
+  const problem = (field: keyof DemoRequestFields, message: string) => ({ field, message });
+
   const firstName = fields.firstName.trim();
-  if (!firstName) return "Enter your first name.";
+  if (!firstName) return problem("firstName", "Enter your first name.");
   const lastName = fields.lastName.trim();
-  if (!lastName) return "Enter your last name.";
+  if (!lastName) return problem("lastName", "Enter your last name.");
   if ((firstName + " " + lastName).length > DEMO_LIMITS.name) {
-    return `A name has to be under ${DEMO_LIMITS.name} characters.`;
+    return problem("lastName", `A name has to be under ${DEMO_LIMITS.name} characters.`);
   }
 
   const email = fields.email.trim();
-  if (!email) return "Enter your work email.";
-  if (!looksLikeEmail(email)) return "Enter a valid email address.";
+  if (!email) return problem("email", "Enter your work email.");
+  if (!looksLikeEmail(email)) return problem("email", "Enter a valid email address.");
   if (email.length > DEMO_LIMITS.email) {
-    return `An email address has to be under ${DEMO_LIMITS.email} characters.`;
+    return problem("email", `An email address has to be under ${DEMO_LIMITS.email} characters.`);
   }
 
   const company = fields.company.trim();
-  if (!company) return "Tell us who you work for.";
+  if (!company) return problem("company", "Tell us who you work for.");
   if (company.length > DEMO_LIMITS.company) {
-    return `A company name has to be under ${DEMO_LIMITS.company} characters.`;
+    return problem("company", `A company name has to be under ${DEMO_LIMITS.company} characters.`);
   }
 
   const jobTitle = fields.jobTitle.trim();
-  if (!jobTitle) return "Tell us your job title.";
+  if (!jobTitle) return problem("jobTitle", "Tell us your job title.");
   if (jobTitle.length > DEMO_LIMITS.jobTitle) {
-    return `A job title has to be under ${DEMO_LIMITS.jobTitle} characters.`;
+    return problem("jobTitle", `A job title has to be under ${DEMO_LIMITS.jobTitle} characters.`);
   }
 
   if (fields.phone.trim().length > DEMO_LIMITS.phone) {
-    return `A phone number has to be under ${DEMO_LIMITS.phone} characters.`;
+    return problem("phone", `A phone number has to be under ${DEMO_LIMITS.phone} characters.`);
   }
 
   if (!ORG_TYPES.includes(fields.orgType as (typeof ORG_TYPES)[number])) {
-    return "Choose the option that best describes your organization.";
+    return problem("orgType", "Choose the option that best describes your organization.");
   }
   if (!COUNTRIES.includes(fields.country as (typeof COUNTRIES)[number])) {
-    return "Choose your country.";
+    return problem("country", "Choose your country.");
   }
 
   return null;
+}
+
+/** The sentence alone, for a caller that only needs to know whether and why. */
+export function validateDemoRequest(fields: DemoRequestFields): string | null {
+  return demoRequestProblem(fields)?.message ?? null;
 }
 
 /**

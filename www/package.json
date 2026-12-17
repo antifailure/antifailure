@@ -6,8 +6,7 @@
   "license": "MIT",
   "scripts": {
     "dev": "node scripts/cms-snapshot.mjs && next dev",
-    "images": "node scripts/optimize-images.mjs",
-    "build": "node scripts/cms-snapshot.mjs && node scripts/optimize-images.mjs && next build && node scripts/markdown-twins.mjs",
+    "build": "node scripts/cms-snapshot.mjs && next build && node scripts/markdown-twins.mjs",
     "start": "next start",
     "check:seo": "node scripts/check-seo.mjs",
     "test": "ls test/*.test.ts > /dev/null && node --import ./test/resolve.ts --test --test-concurrency=1 test/*.test.ts scripts/cms-snapshot.test.mjs",
@@ -17,20 +16,25 @@
   "dependencies": {
     "@antifailure/website": "file:../web/packages/website",
     "agentrail-browser": "0.7.0",
+    "clsx": "^2.1.1",
     "geist": "^1.10.0",
     "motion": "^13.5.1",
     "next": "^16.5.1",
-    "ogl": "^1.0.11",
     "posthog-js": "^1.458.9",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "tailwind-merge": "^3.5.0"
   },
   "devDependencies": {
+    "@headlessui/tailwindcss": "^0.2.2",
+    "@svgr/webpack": "^8.1.0",
     "@tailwindcss/postcss": "^4.3.5",
+    "@tailwindcss/typography": "^0.5.19",
     "@types/node": "^24.19.5",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "tailwindcss": "^4.3.5",
+    "tailwindcss-safe-area": "^0.5.1",
     "typescript": "^5.9.2"
   }
 }

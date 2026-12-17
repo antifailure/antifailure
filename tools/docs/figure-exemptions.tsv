@@ -28,12 +28,12 @@
 # would leave a careers page that describes the work and hides the compensation,
 # which is the exact thing it was written not to do.
 
-www/components/pages/company/Careers.tsx	0.5%	the lower bound of the founding engineer equity range. A term of the offer set by the founder, stated on the page rather than measured.
-www/components/pages/company/Careers.tsx	0.25%	the lower bound of the founding growth equity range. A term of the offer set by the founder, stated on the page rather than measured.
-www/components/pages/company/Careers.tsx	2%	the upper bound of both founding equity ranges. A term of the offer set by the founder, stated on the page rather than measured.
-www/components/pages/company/ApplicationForm.tsx	0.5%	the founding engineer equity range in the acknowledgment an applicant ticks. The same term as the page above it, repeated in full so somebody who scrolled straight to the form confirms the numbers rather than a summary.
-www/components/pages/company/ApplicationForm.tsx	0.25%	the founding growth equity range in the acknowledgment an applicant ticks. The same term as the page above it, repeated in full for the same reason.
-www/components/pages/company/ApplicationForm.tsx	2%	the upper bound of both ranges in the acknowledgment an applicant ticks. The same term as the page above it.
+www/app/careers/page.tsx	0.5%	the lower bound of the founding engineer equity range. A term of the offer set by the founder, stated on the page rather than measured.
+www/app/careers/page.tsx	0.25%	the lower bound of the founding growth equity range. A term of the offer set by the founder, stated on the page rather than measured.
+www/app/careers/page.tsx	2%	the upper bound of both founding equity ranges. A term of the offer set by the founder, stated on the page rather than measured.
+www/components/pages/careers/application-form.tsx	0.5%	the founding engineer equity range in the acknowledgment an applicant ticks. The same term as the page above it, repeated in full so somebody who scrolled straight to the form confirms the numbers rather than a summary.
+www/components/pages/careers/application-form.tsx	0.25%	the founding growth equity range in the acknowledgment an applicant ticks. The same term as the page above it, repeated in full for the same reason.
+www/components/pages/careers/application-form.tsx	2%	the upper bound of both ranges in the acknowledgment an applicant ticks. The same term as the page above it.
 www/lib/routes.ts	0.5%	the founding engineer equity range in the careers page's meta description, so a search result carries the compensation rather than making somebody open the page to find it.
 www/lib/routes.ts	0.25%	the founding growth equity range in the careers page's meta description, for the same reason.
 www/lib/routes.ts	2%	the upper bound of both ranges in the careers page's meta description.

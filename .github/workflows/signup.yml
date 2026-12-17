@@ -253,8 +253,8 @@ jobs:
           if ! grep -q '<form' /tmp/demo.html; then
             echo "::error::/request-demo RENDERS NO FORM. The page answers 200 and there is nothing"
             echo "::error::on it to fill in, so every call to action on the site now leads to a page"
-            echo "::error::that cannot be acted on. DemoRequestForm is a client component inside"
-            echo "::error::www/components/pages/company/RequestDemo.tsx; a build that dropped it, or"
+            echo "::error::that cannot be acted on. DemoForm is a client component in"
+            echo "::error::www/components/pages/request-demo/demo-form.tsx; a build that dropped it, or"
             echo "::error::an error boundary swallowing it, looks exactly like this."
             exit 1
           fi
@@ -287,7 +287,7 @@ jobs:
             echo "::error::field a bot fills and a person never sees is gone from the markup, so"
             echo "::error::nothing now answers a bot with the confirmation it expects while writing"
             echo "::error::no row, and the queue a person reads fills up. It is company_website in"
-            echo "::error::www/components/pages/company/DemoRequestForm.tsx. If it was renamed, this"
+            echo "::error::www/components/pages/request-demo/demo-form.tsx. If it was renamed, this"
             echo "::error::check is what needs the new name."
             exit 1
           fi

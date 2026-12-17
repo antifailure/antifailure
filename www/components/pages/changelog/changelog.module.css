@@ -1,0 +1,140 @@
+/* Entry styles live here rather than in utility classes because the page
+   renders every entry (over 800), and the long class lists repeated on each
+   one were a large share of the HTML. */
+.entry {
+  border-bottom: 1px solid #e4e5e7;
+  scroll-margin-top: 96px;
+}
+
+details.entry[open] {
+  padding-bottom: 32px;
+}
+
+.row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  column-gap: 24px;
+  padding: 20px 0;
+}
+
+.summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.summary::-webkit-details-marker {
+  display: none;
+}
+
+.summary::marker {
+  content: none;
+}
+
+.main {
+  min-width: 0;
+}
+
+.headline {
+  color: #0c0d0d;
+  font-size: 18px;
+  font-weight: 500;
+  line-height: 1.375;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+
+details:not([open]) .headline {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.chevron {
+  display: block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-top: 8px;
+  border-right: 1px solid #61646b;
+  border-bottom: 1px solid #61646b;
+  transform: rotate(-45deg);
+  transition: transform 0.2s;
+}
+
+details[open] .chevron {
+  transform: rotate(45deg);
+}
+
+.body {
+  font-size: 16px !important;
+}
+
+.body p,
+.body ul {
+  margin-top: 12px !important;
+  margin-bottom: 12px !important;
+}
+
+.source {
+  display: inline-block;
+  margin: -14px 0;
+  padding: 14px 0;
+  color: #5b5f68;
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-size: 12px;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+  text-decoration-color: rgb(0 0 0 / 0.25);
+  text-underline-offset: 4px;
+  transition: color 0.2s;
+}
+
+.source:hover {
+  color: #0c0d0d;
+  text-decoration-color: #0c0d0d;
+}
+
+.foot {
+  margin-top: 20px;
+}
+
+.aside {
+  flex: none;
+  padding-top: 2px;
+}
+
+.section {
+  margin-top: 24px;
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-bottom: 8px;
+  color: #5b5f68;
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-size: 12px;
+  line-height: 1;
+  letter-spacing: -0.01em;
+  text-transform: uppercase;
+}
+
+.tag {
+  color: #285d49;
+  font-weight: 500;
+}
+
+.security {
+  color: #c43d3d;
+}
+
+@media (max-width: 47.9375rem) {
+  .headline {
+    font-size: 16px;
+  }
+}

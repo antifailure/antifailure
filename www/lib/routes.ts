@@ -201,6 +201,20 @@ export const ROUTES: readonly Route[] = [
     priority: 0.3,
     parent: "/terms",
   },
+  {
+    // SECURITY.md at the repository root, as a page. The header and footer
+    // link here, and a researcher looking for where to report lands here
+    // before they find the repository.
+    path: "/security",
+    title: pageTitle("Security policy"),
+    description:
+      "How to report a vulnerability in Antifailure, what we commit to, what is in scope, and the controls you can check for yourself.",
+    summary: "Where to report a vulnerability, the response targets, the scope, and each control with the file that implements it.",
+    section: "legal",
+    indexable: true,
+    priority: 0.3,
+    parent: "/",
+  },
 
   // Case studies
   {

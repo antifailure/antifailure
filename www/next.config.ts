@@ -9,6 +9,26 @@ const nextConfig: NextConfig = {
   transpilePackages: ["@antifailure/website"],
   turbopack: {
     root: path.resolve(__dirname, ".."),
+    // Icons named *.inline.svg are imported as React components so they take
+    // currentColor and a className. Every other SVG stays a plain file URL.
+    // prefixIds keeps two icons on one page from sharing a gradient or clip
+    // id, and the viewBox stays so an icon scales to the box it is given.
+    rules: {
+      "*.inline.svg": {
+        loaders: [
+          {
+            loader: "@svgr/webpack",
+            options: {
+              svgo: true,
+              svgoConfig: {
+                plugins: [{ name: "preset-default", params: { overrides: { removeViewBox: false } } }, "prefixIds"],
+              },
+            },
+          },
+        ],
+        as: "*.js",
+      },
+    },
   },
 
   // Local only. Production does not use this: deploy.yml builds the Starlight
