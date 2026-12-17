@@ -550,3 +550,36 @@ func TestScan_TheNumber(t *testing.T) {
 	require.Equal(t, len(live), detected)
 	require.Zero(t, positives)
 }
+
+// Basic credentials are base64, so a key inside them shows no prefix to the
+// literal pass. git sends a GitHub token this way and Stripe takes its secret
+// key as the user of a Basic login, so both reached the provider unrefused.
+func TestScanHeaders_ReadsInsideBasicCredentials(t *testing.T) {
+	t.Parallel()
+	basic := func(userinfo string) string {
+		return "Basic " + base64.StdEncoding.EncodeToString([]byte(userinfo))
+	}
+	cases := map[string]struct{ header, value string }{
+		"GitHub personal token": {"Authorization", basic("x-access-token:" + fake("ghp"+"_", 36, base62))},
+		"Stripe secret key":     {"authorization", basic(fake("sk"+"_"+"live"+"_", 24, base62) + ":")},
+		"npm token":             {"Proxy-Authorization", "basic " + strings.TrimRight(base64.StdEncoding.EncodeToString([]byte("u:"+fake("npm"+"_", 36, base62))), "=")},
+	}
+	for provider, c := range cases {
+		t.Run(provider, func(t *testing.T) {
+			found := livekey.ScanHeaders(map[string][]string{c.header: {c.value}})
+			require.Len(t, found, 1, "%s inside Basic credentials was not recognised", provider)
+			require.Equal(t, provider, found[0].Provider)
+			require.Contains(t, found[0].Where, c.header)
+		})
+	}
+
+	// A test key in the same place is what a sandbox carries, and the
+	// account identifier Twilio puts in the user is the same shape for its
+	// test credentials as for its live ones.
+	for _, userinfo := range []string{
+		fake("sk"+"_"+"test"+"_", 24, base62) + ":",
+		fake("AC", 32, hexes) + ":" + fake("", 32, hexes),
+	} {
+		require.Empty(t, livekey.ScanHeaders(map[string][]string{"Authorization": {basic(userinfo)}}))
+	}
+}

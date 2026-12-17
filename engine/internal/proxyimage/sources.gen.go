@@ -4062,16 +4062,65 @@ func near(text string, at int, markers []string) bool {
 func ScanHeaders(headers map[string][]string) []Finding {
 	var out []Finding
 	seen := map[string]bool{}
+	add := func(found []Finding) {
+		for _, f := range found {
+			if seen[f.Prefix] {
+				continue
+			}
+			seen[f.Prefix] = true
+			out = append(out, f)
+		}
+	}
 	for name, values := range headers {
 		for _, v := range values {
-			for _, f := range Scan(v, "the "+name+" header") {
-				if seen[f.Prefix] {
-					continue
-				}
-				seen[f.Prefix] = true
-				out = append(out, f)
+			add(Scan(v, "the "+name+" header"))
+			if decoded, ok := basicCredentials(name, v); ok {
+				add(scanBasic(decoded, "the "+name+" header's basic credentials"))
 			}
 		}
+	}
+	return out
+}
+
+// basicCredentials decodes the user and password of an Authorization header
+// that uses the Basic scheme.
+//
+// Basic credentials are base64, so a key carried in them never shows its
+// prefix, and the literal pass reads straight past it. That is not an exotic
+// encoding: it is how git sends a GitHub token over HTTPS, and Stripe takes
+// its secret key as the user of a Basic login, which is what curl -u sends.
+func basicCredentials(name, value string) (string, bool) {
+	if !strings.EqualFold(name, "Authorization") && !strings.EqualFold(name, "Proxy-Authorization") {
+		return "", false
+	}
+	value = strings.TrimSpace(value)
+	const scheme = "basic "
+	if len(value) <= len(scheme) || !strings.EqualFold(value[:len(scheme)], scheme) {
+		return "", false
+	}
+	encoded := strings.TrimSpace(value[len(scheme):])
+	decoded, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		if decoded, err = base64.RawStdEncoding.DecodeString(encoded); err != nil {
+			return "", false
+		}
+	}
+	return string(decoded), true
+}
+
+// scanBasic scans decoded Basic credentials.
+//
+// The Twilio account shape is left out here and only here. In a Basic login it
+// is the user, Twilio's test credentials carry an account identifier of exactly
+// the same shape, and refusing it would refuse every Twilio sandbox request,
+// which is the detector turned off within a day that the package doc warns of.
+func scanBasic(decoded, where string) []Finding {
+	var out []Finding
+	for _, f := range Scan(decoded, where) {
+		if f.Prefix == "AC" {
+			continue
+		}
+		out = append(out, f)
 	}
 	return out
 }

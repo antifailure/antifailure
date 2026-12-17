@@ -1001,3 +1001,29 @@ func TestAttack_AnInspectedTunnelDecidesOnTheInnerHost(t *testing.T) {
 	require.False(t, rec.Allowed)
 	require.Equal(t, "inspect", rec.Via)
 }
+
+// git sends a GitHub token as the password of a Basic login and curl -u sends
+// a Stripe key as its user, so a live key in Basic credentials is base64 and
+// shows no prefix. It reached an allowed origin past the tripwire.
+func TestAttack_LiveCredentialInBasicAuthNeverReachesAnAllowedOrigin(t *testing.T) {
+	o := newOrigin(t)
+	host := hostOf(t, o.URL)
+	s := newSidecar(t, &schema.Egress{
+		Default: schema.ModeBlock,
+		Rules:   []schema.EgressRule{{Host: host, Mode: schema.ModeAllow}},
+	})
+
+	attack, err := http.NewRequest(http.MethodGet, o.URL+"/repos", nil)
+	require.NoError(t, err)
+	attack.SetBasicAuth(liveKey(), "")
+	resp := through(t, s, attack)
+	require.Equal(t, http.StatusForbidden, resp.StatusCode)
+	require.Contains(t, body(t, resp), "basic credentials")
+	require.Zero(t, o.count(), "a live key inside Basic credentials reached the origin")
+
+	control, err := http.NewRequest(http.MethodGet, o.URL+"/repos", nil)
+	require.NoError(t, err)
+	control.SetBasicAuth("x-access-token", "not-a-live-key")
+	require.Equal(t, http.StatusOK, through(t, s, control).StatusCode)
+	require.Equal(t, 1, o.count())
+}
