@@ -187,6 +187,15 @@ type destinations struct {
 func newDestinations(rules []schema.EgressRule, subnet string, allowIPv6 bool) *destinations {
 	d := &destinations{allowIPv6: allowIPv6, named: map[string]bool{}}
 	for _, r := range rules {
+		// Only a rule that sends traffic to the address is consent to open
+		// it. Every mode counted before, so a manifest that blocked
+		// 169.254.169.254 by name, the most careful thing anybody writes about
+		// the metadata endpoint, switched the guard off for it: any allowed
+		// name that resolved there was then dialled, because the guard reads
+		// the address and the address had been named.
+		if r.Mode != schema.ModeAllow && r.Mode != schema.ModeSandbox {
+			continue
+		}
 		host := strings.ToLower(strings.TrimSpace(r.Host))
 		if h, _, err := net.SplitHostPort(host); err == nil {
 			host = h

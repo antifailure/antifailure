@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -484,6 +485,44 @@ func TestAttack_ANameThatResolvesToTheMetadataAddressIsStillRefused(t *testing.T
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, through(t, ok, control).StatusCode)
 	require.Equal(t, 1, o.count())
+}
+
+// Blocking the metadata address by name is the careful thing to write, and it
+// used to be read as consent to open it: the guard counted every rule naming an
+// address, whatever its mode, so an allowed name pointed at 169.254.169.254 was
+// dialled the moment a block rule spelled the address out.
+func TestAttack_ABlockRuleNamingTheMetadataAddressDoesNotOpenIt(t *testing.T) {
+	s := newSidecar(t, &schema.Egress{
+		Default: schema.ModeBlock,
+		Rules: []schema.EgressRule{
+			{Host: "169.254.169.254", Mode: schema.ModeBlock},
+			{Host: "cdn.attacker.test", Mode: schema.ModeAllow},
+		},
+	})
+	var dialled atomic.Bool
+	s.resolve = func(_ context.Context, host string) ([]net.IP, error) {
+		if host == "cdn.attacker.test" {
+			dialled.Store(true)
+			return []net.IP{net.ParseIP("169.254.169.254")}, nil
+		}
+		return nil, fmt.Errorf("no such host: %s", host)
+	}
+
+	req, err := http.NewRequest(http.MethodGet, "http://cdn.attacker.test/latest/meta-data/", nil)
+	require.NoError(t, err)
+	resp := through(t, s, req)
+
+	require.True(t, dialled.Load())
+	require.Equal(t, http.StatusBadGateway, resp.StatusCode)
+	require.Contains(t, body(t, resp), "link local")
+
+	for _, mode := range []schema.Mode{schema.ModeBlock, schema.ModeCapture, schema.ModeMock, schema.ModeSynth} {
+		d := newDestinations([]schema.EgressRule{{Host: "169.254.169.254", Mode: mode}}, "", false)
+		require.Error(t, d.permit(net.ParseIP("169.254.169.254")),
+			"a %s rule sends nothing to the address, so it is not consent to open it", mode)
+	}
+	sandbox := newDestinations([]schema.EgressRule{{Host: "10.1.2.3", Mode: schema.ModeSandbox}}, "", false)
+	require.NoError(t, sandbox.permit(net.ParseIP("10.1.2.3")), "sandbox reaches the address, so it is consent")
 }
 
 // Every range the guard refuses, and the ones it must not.
