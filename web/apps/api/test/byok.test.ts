@@ -28,6 +28,7 @@ import { available, startApi, seedOrg, dropOrg, type ApiHarness, type Org, testA
 import { saveKey, setBudget, listBudgets, borrowKey, recordSpend } from '../src/providers/store.ts'
 import { Keyring } from '../src/providers/seal.ts'
 import { costOf, pricesFrom, PricingError, usageFrom, DEFAULT_PRICES } from '../src/providers/pricing.ts'
+import { neverReachedProvider } from '../src/providers/proxy.ts'
 import { createPostHogSink } from '../src/analytics/posthog-sink.ts'
 
 interface Generation { event: string; distinctId: string; properties: Record<string, unknown> }
@@ -184,6 +185,9 @@ describe('spending a key against a budget', {
   let seen: { headers: Record<string, string>; body: string }[] = []
   /** How long the stubbed provider takes to answer, so calls overlap. */
   let slowReplyMs = 0
+  /** Whether the stubbed provider takes the request and closes the connection
+   *  without answering, which is what a fetch timeout looks like from here. */
+  let hangUp = false
   let reply: { status: number; body: unknown } = {
     status: 200,
     body: { usage: { input_tokens: 1_000_000, output_tokens: 0 }, content: [{ text: 'hi' }] },
@@ -198,6 +202,10 @@ describe('spending a key against a budget', {
           headers: req.headers as Record<string, string>,
           body: Buffer.concat(chunks).toString('utf8'),
         })
+        if (hangUp) {
+          req.socket.destroy()
+          return
+        }
         setTimeout(() => {
           res.writeHead(reply.status, { 'content-type': 'application/json' })
           res.end(JSON.stringify(reply.body))
@@ -235,6 +243,7 @@ describe('spending a key against a budget', {
 
   beforeEach(async () => {
     seen = []
+    hangUp = false
     generations.length = 0
     reply = {
       status: 200,
@@ -346,6 +355,34 @@ describe('spending a key against a budget', {
     assert.equal(res.status, 500)
     const budgets = await listBudgets(api.pool, api.clock, org.orgId)
     assert.equal(budgets[0]!.spentUsd, 0, 'a failed call kept its reservation')
+  })
+
+  test('a call that may have been served keeps what it held, rather than costing nothing', async () => {
+    // The request went out and no answer came back: a fetch timeout after five
+    // minutes, or a connection that closed mid-answer. The provider may well
+    // have finished and billed it. Giving the reservation back made every
+    // answer long enough to outlast the timeout free against the cap.
+    await ready(1)
+    hangUp = true
+    const res = await call(await engineToken(), { model: 'test-model', max_tokens: 1000, messages: [] })
+    assert.notEqual(res.status, 200)
+    assert.equal(seen.length, 1, 'the request did not reach the provider')
+    const budgets = await listBudgets(api.pool, api.clock, org.orgId)
+    assert.ok(budgets[0]!.spentUsd > 0, 'a call the provider may have billed was recorded as free')
+    assert.ok(budgets[0]!.spentUsd <= 1)
+  })
+
+  test('only a failure to connect means a call never reached the provider', () => {
+    const failed = (code: string) =>
+      new TypeError('fetch failed', { cause: Object.assign(new Error(code), { code }) })
+    for (const code of ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT', 'ERR_TLS_CERT_ALTNAME_INVALID']) {
+      assert.equal(neverReachedProvider(failed(code)), true, code)
+    }
+    for (const code of ['UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT', 'UND_ERR_SOCKET', 'ECONNRESET']) {
+      assert.equal(neverReachedProvider(failed(code)), false, code)
+    }
+    assert.equal(neverReachedProvider(new Error('terminated')), false)
+    assert.equal(neverReachedProvider(undefined), false)
   })
 
   test('a provider with no budget row cannot spend at all', async () => {

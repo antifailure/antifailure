@@ -199,6 +199,12 @@ error keeps working.
 What comes back carries one extra header, `x-antifailure-cost-usd`, so a run can
 say what it spent without asking again.
 
+A call that could not reach the provider at all costs nothing. A call that
+reached it and never got an answer back, because the answer took longer than
+five minutes or the connection closed partway through, is charged the most it
+could have cost. The provider may well have finished it and billed for it, and
+nothing came back to say how much.
+
 ### What is refused, and why
 
 **No allowance left**: `402`, and the request never reaches the provider. A `402`

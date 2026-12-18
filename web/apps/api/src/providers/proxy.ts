@@ -49,6 +49,33 @@ function positiveCount(field: string, value: unknown): number | undefined {
   throw new ProxyError(`"${field}" must be a positive whole number for a budgeted key.`, 400)
 }
 
+/**
+ * Whether a failed call certainly never reached the provider, so nothing can
+ * have been billed for it.
+ *
+ * Only a failure to connect says that. Every other way a call can fail after
+ * the request went out, a timeout waiting for the answer, a connection that
+ * closed mid-answer, says nothing about whether the provider finished the work,
+ * and a provider bills a completion it finished whether or not anybody read it.
+ * Node's fetch gives up on an answer after five minutes (undici's headers and
+ * body timeouts), and a non-streaming completion the caller sized to take
+ * longer than that is ordinary for a reasoning model or a long max_tokens. That
+ * failure gave the whole reservation back, so a caller who asked for long
+ * enough answers spent the key without limit and the budget recorded nothing.
+ */
+export function neverReachedProvider(err: unknown): boolean {
+  const before = new Set([
+    'ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH',
+    'UND_ERR_CONNECT_TIMEOUT',
+  ])
+  for (let e: unknown = err, depth = 0; e && depth < 5; e = (e as { cause?: unknown }).cause, depth++) {
+    const code = (e as { code?: unknown }).code
+    if (typeof code !== 'string') continue
+    if (before.has(code) || code.startsWith('ERR_TLS_') || code.includes('CERT')) return true
+  }
+  return false
+}
+
 /** Where each provider lives, and what it calls its authorization header. */
 /**
  * The completion reserved for an Anthropic request that names no max_tokens,
@@ -201,6 +228,14 @@ export async function forward(
     recordSpend(options.pool, options.clock, {
       orgId, provider, usd: 0, period: borrowed.budget.period, reservedUsd: borrowed.reservedUsd,
     })
+  // Keeps what was held as spent, for a call that may have been served and
+  // billed with nothing here to say what it cost. The reservation is the most
+  // the call could cost, so the cap is never short of what was spent.
+  const keepHeld = () =>
+    recordSpend(options.pool, options.clock, {
+      orgId, provider, usd: borrowed.reservedUsd, period: borrowed.budget.period,
+      reservedUsd: borrowed.reservedUsd,
+    })
 
   const doFetch = options.fetchImpl ?? fetch
   const base = options.bases?.[provider] ?? spec.base
@@ -222,7 +257,8 @@ export async function forward(
     })
     body = await res.text()
   } catch (err) {
-    await release()
+    if (neverReachedProvider(err)) await release()
+    else await keepHeld()
     throw err
   }
 
