@@ -13,9 +13,10 @@ const VISUAL_WIDTH = 1184;
 const VISUAL_HEIGHT = 878;
 const RIVE_WIDTH = 704;
 const RIVE_HEIGHT = 878;
+const RIVE_MOBILE_HEIGHT = 600;
 const CHAT_WIDTH = 384;
 const MOBILE_CHAT_HEIGHT = 295;
-const MOBILE_VISUAL_GAP = 32;
+const MOBILE_VISUAL_GAP = 24;
 const MOBILE_VIEWPORT_QUERY = '(max-width: 47.9375rem)';
 const PRE_SEND_PAUSE_DURATION = 100;
 const MESSAGE_REVEAL_DURATION = 250;
@@ -238,7 +239,7 @@ const Animation = () => {
   const chatTop = 0;
   const riveTop = isMobileLayout ? MOBILE_CHAT_HEIGHT * chatScale + MOBILE_VISUAL_GAP : 0;
   const visualHeight = isMobileLayout
-    ? riveTop + RIVE_HEIGHT * riveScale
+    ? riveTop + RIVE_MOBILE_HEIGHT * riveScale
     : VISUAL_HEIGHT * desktopScale;
 
   return (
@@ -251,6 +252,7 @@ const Animation = () => {
           : { height: visualHeight }
       }
       aria-hidden
+      data-cms-skip
     >
       <div
         className="absolute top-0 h-[878px] w-[704px] origin-top-left"
@@ -260,7 +262,7 @@ const Animation = () => {
           transform: `translateY(${riveTop}px) scale(${riveScale})`,
         }}
       >
-        <BranchScene state={riveState} />
+        <BranchScene state={riveState} isMobile={isMobileLayout} />
       </div>
 
       <LazyMotion features={domAnimation}>

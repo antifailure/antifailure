@@ -4,7 +4,7 @@ import FeatureHeading from '@/components/home/scale-your-app/feature-heading';
 import StartupExperience from '@/components/home/scale-your-app/startup-experience';
 
 const Startups = () => (
-  <div className="relative h-[977px] xl:h-[830px] md:h-[790px] sm:h-[720px]">
+  <div className="relative h-[977px] xl:h-[830px] md:h-[790px] sm:h-[650px]">
     <Container
       className="grid h-full grid-cols-[22rem_minmax(0,1fr)] xl:grid-cols-[16rem_minmax(0,1fr)] lg:block"
       size="1600"

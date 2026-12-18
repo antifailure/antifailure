@@ -54,7 +54,7 @@ const Hero = () => (
           <AgentrailWordmark className="h-8 w-auto self-start text-[#0c0d0d] sm:h-6" />
           <div className="mt-auto flex flex-col gap-8 pt-10 lg:gap-6">
             <div className="flex flex-col gap-4">
-              <span className="font-mono text-[13px] leading-none font-medium text-[#285d49] uppercase sm:text-[11px]">
+              <span className="font-mono text-[13px] leading-none font-medium text-[#285d49] uppercase md:text-xs">
                 AI agent analytics
               </span>
               <h2 className="text-[28px] leading-tight font-normal tracking-tighter text-gray-new-50 lg:text-2xl/tight md:text-[26px] sm:text-[22px]/tight xs:text-[20px]">
@@ -74,7 +74,7 @@ const Hero = () => (
         </CardFrame>
 
         <CardFrame>
-          <span className="font-mono text-[13px] leading-none font-medium text-[#285d49] uppercase sm:text-[11px]">
+          <span className="font-mono text-[13px] leading-none font-medium text-[#285d49] uppercase md:text-xs">
             Agentrail in numbers
           </span>
           <div className="mt-auto flex flex-col gap-8 pt-10 lg:gap-6">

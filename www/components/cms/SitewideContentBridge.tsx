@@ -4,30 +4,9 @@ import { useEffect, useRef } from "react";
 import { usePathname } from "next/navigation";
 import { resolveField, safeBuiltinSource, sitePageSlug, type FieldDefinition, type MediaReference } from "@antifailure/website";
 import { useCms } from "./CmsProvider";
+import { pathOf, findSectionRoot, homeFieldKey, pageFieldKey } from "@/lib/cms/keys";
 
-const BLOCKED = "script,style,noscript,pre,code,textarea,input,select,option,svg,[aria-hidden='true'],[contenteditable],[data-cms-key]:not([data-cms-sitewide-key]),[data-cms-field],[data-cms-action],[data-cms-section^='custom-']";
-
-function hash(value: string): string {
-  let first = 2166136261;
-  let second = 1831565813;
-  for (let index = 0; index < value.length; index += 1) {
-    first = Math.imul(first ^ value.charCodeAt(index), 16777619);
-    second = Math.imul(second ^ value.charCodeAt(index), 2246822519);
-  }
-  return `${(first >>> 0).toString(36)}${(second >>> 0).toString(36)}`;
-}
-
-function pathOf(node: Text | Element, root: Element): string {
-  const parts: string[] = [];
-  let element: Element | null = node instanceof Element ? node : node.parentElement;
-  while (element && element !== root) {
-    const siblings = element.parentElement ? [...element.parentElement.children].filter((child) => child.tagName === element!.tagName) : [];
-    parts.unshift(`${element.tagName.toLowerCase()}${siblings.indexOf(element)}`);
-    element = element.parentElement;
-  }
-  if (node instanceof Text) parts.push(`t${[...node.parentNode!.childNodes].filter((child) => child.nodeType === Node.TEXT_NODE).indexOf(node)}`);
-  return parts.join("/");
-}
+const BLOCKED = "script,style,noscript,pre,code,textarea,input,select,option,svg,[aria-hidden='true'],[contenteditable],[data-cms-key]:not([data-cms-sitewide-key]),[data-cms-field],[data-cms-action],[data-cms-section^='custom-'],[data-cms-skip]";
 
 /** Covers source-owned inner-page prose without copying it into the CMS.
  * Keys follow a DOM position, so untouched source copy keeps moving with code.
@@ -39,9 +18,10 @@ export function SitewideContentBridge() {
   const images = useRef(new Map<string, { element: HTMLImageElement; src: string; srcSet: string | null; alt: string; display: string; displayPriority: string; hidden: boolean }>());
   const page = pathname === "/cms-preview" ? "home" : sitePageSlug(pathname);
   const sectionId = `page-${page}`;
+  const isHome = pathname === "/" || pathname === "/cms-preview";
   useEffect(() => {
     if (pathname === "/cms-page-preview") return;
-    const seoSection = pathname === "/" || pathname === "/cms-preview" ? "hero" : sectionId;
+    const seoSection = isHome ? "hero" : sectionId;
     const sourceTitle = window.document.querySelector<HTMLMetaElement>('meta[name="af-cms-source-title"]')?.content ?? window.document.title;
     const sourceDescription = window.document.querySelector<HTMLMetaElement>('meta[name="af-cms-source-description"]')?.content ?? window.document.querySelector<HTMLMetaElement>('meta[name="description"]')?.content ?? "";
     const seoFields: FieldDefinition[] = [
@@ -60,10 +40,11 @@ export function SitewideContentBridge() {
       const tag = window.document.querySelector<HTMLMetaElement>(selector);
       if (tag && typeof title === "string") tag.content = title;
     }
-    if (pathname === "/" || pathname === "/cms-preview" || pathname === "/cms-page-preview") return;
     const root = window.document.querySelector("main");
     if (!root) return;
-    root.setAttribute("data-cms-section", sectionId);
+    if (!isHome) {
+      root.setAttribute("data-cms-section", sectionId);
+    }
     const fields: FieldDefinition[] = [];
     const walker = window.document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     let current: Node | null;
@@ -74,7 +55,19 @@ export function SitewideContentBridge() {
       const source = node.textContent ?? "";
       const value = source.trim();
       if (value.length < 2 || value.length > 3000 || !/[a-zA-Z0-9]/.test(value)) continue;
-      const key = `page.${page}.text.h${hash(pathOf(node, root))}`;
+      let key: string;
+      let fieldSectionId: string;
+      if (isHome) {
+        const sectionRoot = findSectionRoot(parent, root);
+        if (!sectionRoot) continue;
+        const sectionIdAttr = sectionRoot.getAttribute("data-cms-section");
+        if (!sectionIdAttr) continue;
+        key = homeFieldKey(sectionIdAttr, pathOf(node, sectionRoot), "text");
+        fieldSectionId = sectionIdAttr;
+      } else {
+        key = pageFieldKey(page, pathOf(node, root), "text");
+        fieldSectionId = sectionId;
+      }
       let original = originals.current.get(key);
       if (!original || original.node !== node) {
         const start = source.indexOf(value);
@@ -82,7 +75,7 @@ export function SitewideContentBridge() {
         originals.current.set(key, original);
       }
       const label = `${parent.tagName.toLowerCase()} · ${original.value.slice(0, 72)}`;
-      fields.push({ key, label, kind: "text", sectionId, defaultValue: original.value });
+      fields.push({ key, label, kind: "text", sectionId: fieldSectionId, defaultValue: original.value });
       if (!parent.hasAttribute("data-cms-key")) {
         parent.setAttribute("data-cms-key", key);
         parent.setAttribute("data-cms-sitewide-key", "true");
@@ -93,7 +86,19 @@ export function SitewideContentBridge() {
     }
     for (const element of root.querySelectorAll<HTMLImageElement>("img")) {
       if (element.closest("[data-cms-key]:not([data-cms-sitewide-key]),[aria-hidden='true']")) continue;
-      const key = `page.${page}.image.h${hash(pathOf(element, root))}`;
+      let key: string;
+      let fieldSectionId: string;
+      if (isHome) {
+        const sectionRoot = findSectionRoot(element, root);
+        if (!sectionRoot) continue;
+        const sectionIdAttr = sectionRoot.getAttribute("data-cms-section");
+        if (!sectionIdAttr) continue;
+        key = homeFieldKey(sectionIdAttr, pathOf(element, sectionRoot), "image");
+        fieldSectionId = sectionIdAttr;
+      } else {
+        key = pageFieldKey(page, pathOf(element, root), "image");
+        fieldSectionId = sectionId;
+      }
       let original = images.current.get(key);
       if (!original || original.element !== element) {
         const src = element.getAttribute("src") ?? "";
@@ -102,7 +107,7 @@ export function SitewideContentBridge() {
         images.current.set(key, original);
       }
       const defaultValue: MediaReference = { type: "media", source: "builtin", src: original.src, kind: "image", alt: original.alt };
-      fields.push({ key, label: `Image · ${original.alt || page}`, kind: "media", sectionId, defaultValue });
+      fields.push({ key, label: `Image · ${original.alt || page}`, kind: "media", sectionId: fieldSectionId, defaultValue });
       element.setAttribute("data-cms-key", key);
       element.setAttribute("data-cms-sitewide-key", "true");
       const resolved = resolveField(cms.document, key, defaultValue);
@@ -117,7 +122,10 @@ export function SitewideContentBridge() {
         element.alt = resolved.alt ?? original.alt;
       }
     }
-    cms.register(fields, [{ id: sectionId, label: pathname.replace(/^\//, "") || "Page", group: "page" }]);
-  }, [cms.document, cms.mediaUrl, cms.register, pathname, page, sectionId]);
+    const sectionsToRegister = isHome
+      ? []
+      : [{ id: sectionId, label: pathname.replace(/^\//, "") || "Page", group: "page" as const }];
+    cms.register(fields, sectionsToRegister);
+  }, [cms.document, cms.mediaUrl, cms.register, pathname, page, sectionId, isHome]);
   return null;
 }

@@ -99,7 +99,7 @@ const ArchitectureScene = () => {
   const run = inView && !still && step < CALLOUTS.length - 1;
 
   return (
-    <div ref={ref} className="relative aspect-[1184/529] w-full">
+    <div ref={ref} className="relative aspect-[1184/529] w-full" data-cms-skip>
       <svg className="absolute inset-0 size-full" viewBox={`0 0 ${W} ${H}`} aria-hidden="true">
         {Array.from({ length: 74 }).map((_, i) => (
           <rect key={i} x={i * 16} y={0} width={1} height={H} style={{ fill: '#cfe0d8', opacity: 0.6 }} />

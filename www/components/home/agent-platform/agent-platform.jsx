@@ -77,15 +77,15 @@ const AgentPlatform = () => (
       <ul className="mt-22 grid grid-cols-4 gap-4 lg:mt-16 lg:grid-cols-2 sm:mt-12 sm:grid-cols-1 sm:gap-3">
         {CARDS.map(({ icon, title, description }) => (
           <li
-            className="flex min-h-94 flex-col bg-[#CDDFD7] px-8 pt-8 pb-7 xl:min-h-84 lg:min-h-80 lg:px-7 lg:pt-7 lg:pb-6 md:h-75 md:px-5 md:pt-5 md:pb-5 sm:h-63"
+            className="flex min-h-94 flex-col bg-[#CDDFD7] px-8 pt-8 pb-7 xl:min-h-84 lg:min-h-80 lg:px-7 lg:pt-7 lg:pb-6 md:h-75 md:px-5 md:pt-5 md:pb-5 sm:h-52 sm:pt-6 sm:pb-5"
             key={title}
           >
             <Image className="size-14 md:size-10" src={icon} width={56} height={56} alt="" />
-            <div className="mt-auto flex flex-col gap-3">
+            <div className="mt-6 flex flex-col gap-2 sm:mt-4">
               <h3 className="text-[1.75rem] leading-tight font-normal tracking-extra-tight text-balance xl:text-[1.375rem] md:text-2xl/tight sm:text-[1.375rem]/tight">
                 {title}
               </h3>
-              <p className="max-w-xl text-base leading-snug font-normal tracking-tight text-pretty text-gray-new-20 md:text-[0.9375rem] md:leading-snug">
+              <p className="max-w-xl text-base leading-snug font-normal tracking-tight text-pretty text-gray-new-20 md:text-[0.9375rem] md:leading-snug sm:text-sm">
                 {description}
               </p>
             </div>

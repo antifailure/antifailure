@@ -24,7 +24,7 @@ export const SequenceDiagram = () => (
         <div className="grid grid-cols-4">
           {LANES.map((lane) => (
             <div key={lane} className="flex justify-center">
-              <span className="border border-[var(--af-line)] bg-[var(--af-off)] px-2 py-1 font-mono text-[11px] leading-none">
+              <span className="border border-[var(--af-line)] bg-[var(--af-off)] px-2 py-1 font-mono text-[11px] md:text-xs leading-none">
                 {lane}
               </span>
             </div>
@@ -46,7 +46,7 @@ export const SequenceDiagram = () => (
               <div key={msg.label} className="absolute" style={{ left, width, top: 22 + i * 58 }}>
                 <div
                   className={cn(
-                    'absolute bottom-full left-1/2 mb-1.5 -translate-x-1/2 font-mono text-[11px] leading-none whitespace-nowrap',
+                    'absolute bottom-full left-1/2 mb-1.5 -translate-x-1/2 font-mono text-[11px] md:text-xs leading-none whitespace-nowrap',
                     blocked ? TONE_TEXT.block : 'text-[var(--af-ink)]'
                   )}
                 >
@@ -254,9 +254,9 @@ export const DualWriteBoard = () => (
             key={w.ev}
             className="grid grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)_16px] items-center gap-x-3 border-b border-[var(--af-line)] px-4 py-3 last:border-b-0 md:px-3"
           >
-            <span className="font-mono text-[12px] break-all md:text-[11px]">{w.ev}</span>
-            <span className="font-mono text-[12px] break-all text-gray-new-40 md:text-[11px]">{w.base}</span>
-            <span className={cn('font-mono text-[12px] break-all md:text-[11px]', same ? 'text-gray-new-40' : TONE_TEXT.warn)}>
+            <span className="font-mono text-[12px] break-all md:text-[11px] md:text-xs">{w.ev}</span>
+            <span className="font-mono text-[12px] break-all text-gray-new-40 md:text-[11px] md:text-xs">{w.base}</span>
+            <span className={cn('font-mono text-[12px] break-all md:text-[11px] md:text-xs', same ? 'text-gray-new-40' : TONE_TEXT.warn)}>
               {w.cand}
             </span>
             <span className={cn('text-center font-mono text-[13px]', same ? TONE_TEXT.pass : TONE_TEXT.warn)}>

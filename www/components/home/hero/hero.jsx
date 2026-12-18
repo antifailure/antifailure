@@ -49,7 +49,7 @@ const Hero = () => (
         </Button>
       </div>
 
-      <div className="mt-28 3xl:mt-20 md:mt-15" id="build-your-backend">
+      <div className="mt-28 3xl:mt-20 md:mt-15 sm:mt-10" id="build-your-backend">
         <BuildYourBackend />
       </div>
 
@@ -57,7 +57,7 @@ const Hero = () => (
           showed four logos copied with the design, and three of them are
           companies no page of www has ever said use Antifailure. Agentrail is
           the case study, so the logo goes to it. */}
-      <div className="relative mt-11 flex items-end justify-between gap-x-8 gap-y-5 border-t border-gray-new-20 pt-10 select-none lg:mt-10 md:mt-9 sm:mt-8 sm:flex-col sm:items-start sm:pt-8">
+      <div className="relative mt-11 flex items-end justify-between gap-x-8 gap-y-5 border-t border-gray-new-20 pt-10 select-none lg:mt-10 md:mt-9 sm:mt-6 sm:flex-col sm:items-start sm:pt-6">
         <div>
           <p className="mb-7 text-[15px] leading-none tracking-extra-tight text-gray-new-40 sm:mb-5">
             Trusted by

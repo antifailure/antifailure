@@ -100,7 +100,7 @@ const Progress = ({ x, y, k, tone }) => (
   </g>
 );
 
-const BranchScene = ({ state }) => {
+const BranchScene = ({ state, isMobile }) => {
   const t = useStateClock(state);
   const at = (s, start, len) => (state > s ? 1 : state === s ? span(t, start, len) : 0);
 
@@ -113,12 +113,13 @@ const BranchScene = ({ state }) => {
   const pushed = at(3, 1.4, 0.4);
 
   const curve = (x) => `M${MX} 190 C ${MX} 250, ${x} 230, ${x} 300`;
+  const sceneHeight = isMobile ? 680 : H;
   return (
-    <svg className="size-full" viewBox={`0 0 ${W} ${H}`} aria-hidden="true">
+    <svg className="size-full" viewBox={`0 0 ${W} ${sceneHeight}`} aria-hidden="true" data-cms-skip>
       {Array.from({ length: 17 }).map((_, i) => (
-        <rect key={i} x={i * 44} y={0} width={1} height={H} style={{ fill: C.line, opacity: 0.7 }} />
+        <rect key={i} x={i * 44} y={0} width={1} height={sceneHeight} style={{ fill: C.line, opacity: 0.7 }} />
       ))}
-      <rect x={MX - 1} y={150} width={2} height={H - 150} style={{ fill: C.strong }} />
+      <rect x={MX - 1} y={150} width={2} height={sceneHeight - 150} style={{ fill: C.strong }} />
       <Label x={MX} y={120} text="main" />
 
       {[LX, RX].map((x, i) => {

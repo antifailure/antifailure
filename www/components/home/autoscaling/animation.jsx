@@ -77,7 +77,7 @@ const Animation = ({ className, state = 0, half = null }) => {
   const step = HALF / (LOAD.length - 1);
 
   return (
-    <div className={className}>
+    <div className={className} data-cms-skip>
       <svg
         className="size-full"
         viewBox={half === null ? `0 0 ${W} ${H}` : `${half * HALF} 0 ${HALF} ${H}`}

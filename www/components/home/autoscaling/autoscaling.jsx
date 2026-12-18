@@ -51,7 +51,7 @@ const Autoscaling = () => {
     rootMargin: '500px 0px',
   });
   const [activeItem, setActiveItem] = useState(0);
-  const { ref: statsRef, inView: isStatsInView } = useInView();
+  const { ref: statsRef, inView: isStatsInView } = useInView({ rootMargin: '200px', triggerOnce: true });
 
   return (
     <section

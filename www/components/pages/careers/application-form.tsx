@@ -282,7 +282,7 @@ const ApplicationForm = () => {
                 // inside it.
                 htmlFor={`apply-${option.value}`}
                 className={cn(
-                  "flex h-11 scroll-mt-28 cursor-pointer items-center gap-3 border px-4 text-base tracking-tight text-[#0c0d0d] transition-colors duration-200",
+                  "flex min-h-11 scroll-mt-28 cursor-pointer items-center gap-3 border px-4 text-base tracking-tight text-[#0c0d0d] transition-colors duration-200",
                   checked ? "border-[#0c0d0d]" : "border-gray-new-80 hover:border-gray-new-60",
                   errors.role && !checked && "border-[#FF3621]/60",
                 )}

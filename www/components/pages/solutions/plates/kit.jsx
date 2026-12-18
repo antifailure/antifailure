@@ -41,11 +41,11 @@ export const Frame = ({ title, meta = null, children, className = null, bodyClas
   >
     {title && (
       <div className="flex min-h-10 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-[var(--af-line)] px-4 py-2 md:px-3">
-        <span className="min-w-0 font-mono text-[11px] leading-tight font-medium text-[var(--af-ink)] uppercase">
+        <span className="min-w-0 font-mono text-[11px] md:text-xs leading-tight font-medium text-[var(--af-ink)] uppercase">
           {title}
         </span>
         {meta && (
-          <span className="shrink-0 font-mono text-[11px] leading-none text-gray-new-40">
+          <span className="shrink-0 font-mono text-[11px] md:text-xs leading-none text-gray-new-40">
             {meta}
           </span>
         )}
@@ -133,7 +133,7 @@ export const Note = ({ tone = 'pass', kicker = null, title, children = null, cla
 export const HeadRow = ({ className, children }) => (
   <div
     className={cn(
-      'grid items-center gap-x-3 border-b border-[var(--af-line)] bg-[var(--af-off)] px-4 py-2 font-mono text-[10px] leading-none text-gray-new-40 uppercase md:px-3',
+      'grid items-center gap-x-3 border-b border-[var(--af-line)] bg-[var(--af-off)] px-4 py-2 font-mono text-[10px] leading-none text-gray-new-40 uppercase md:px-3 md:text-xs',
       className
     )}
   >

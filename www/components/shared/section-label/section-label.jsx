@@ -34,14 +34,14 @@ const SectionLabel = ({ className, theme = 'black', icon = 'arrow', children }) 
   return (
     <div
       className={cn(
-        'flex h-3.5 gap-2 md:h-2.5 md:gap-1.5',
+        'flex h-3.5 gap-2 md:h-3 md:gap-1.5',
         icon === 'mark' ? 'items-center' : 'items-end',
         themeClassName[theme],
         className
       )}
     >
       <IconRenderer />
-      <span className="font-mono text-xs leading-none font-medium uppercase md:text-[10px]">
+      <span className="font-mono text-xs leading-none font-medium uppercase">
         {children}
       </span>
     </div>

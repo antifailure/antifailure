@@ -53,7 +53,7 @@ export const PacketPath = () => (
                 </span>
                 <span className="flex flex-col items-end gap-1">
                   <Chip tone={hop.tone}>{hop.mode}</Chip>
-                  <span className={cn('font-mono text-[11px]', TONE_TEXT[hop.tone])}>{hop.ms}</span>
+                  <span className={cn('font-mono text-[11px] md:text-xs', TONE_TEXT[hop.tone])}>{hop.ms}</span>
                 </span>
               </span>
             </li>
@@ -218,7 +218,7 @@ export const ReceiptTape = () => (
           key={row.sku}
           className="grid grid-cols-[28px_minmax(0,1fr)_auto] items-center gap-x-3 border-b border-[var(--af-line)] px-4 py-2.5 last:border-b-0 md:px-3"
         >
-          <span className="font-mono text-[11px] text-gray-new-50 tabular-nums">
+          <span className="font-mono text-[11px] md:text-xs text-gray-new-50 tabular-nums">
             {String(i + 1).padStart(2, '0')}
           </span>
           <span className="min-w-0">

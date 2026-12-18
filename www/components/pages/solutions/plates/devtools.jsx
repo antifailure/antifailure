@@ -16,7 +16,7 @@ const PlanNode = ({ title, rel = null, time, cost, rows = null, tone, child = fa
       <span className="truncate text-[13px] font-medium tracking-extra-tight">{title}</span>
       <span className={cn('shrink-0 font-mono text-[12px] tabular-nums', TONE_TEXT[tone])}>{time}</span>
     </div>
-    {rel && <div className="mt-0.5 font-mono text-[11px] break-all text-gray-new-50">on {rel}</div>}
+    {rel && <div className="mt-0.5 font-mono text-[11px] md:text-xs break-all text-gray-new-50">on {rel}</div>}
     <div className="mt-1.5 flex flex-wrap gap-x-3 font-mono text-[10px] text-gray-new-50">
       <span>cost {cost}</span>
       {rows && <span>rows {rows}</span>}
@@ -28,7 +28,7 @@ const PlanColumn = ({ label, tone, children }) => (
   <div className="min-w-0">
     <div className="mb-2.5 flex items-center gap-2">
       <Mark tone={tone} />
-      <span className={cn('font-mono text-[11px] uppercase', TONE_TEXT[tone])}>{label}</span>
+      <span className={cn('font-mono text-[11px] md:text-xs uppercase', TONE_TEXT[tone])}>{label}</span>
     </div>
     <div className="relative flex flex-col gap-2 before:absolute before:top-10 before:bottom-6 before:left-2.5 before:border-l before:border-[var(--af-line-strong)]">
       {children}
@@ -91,7 +91,7 @@ export const LockWaitChain = () => (
             )}
           >
             <span className="min-w-0">
-              <span className="block font-mono text-[11px] text-gray-new-50">{node.who}</span>
+              <span className="block font-mono text-[11px] md:text-xs text-gray-new-50">{node.who}</span>
               <span className="block truncate text-[14px] font-medium tracking-extra-tight">{node.title}</span>
               <span className="block font-mono text-[10px] text-gray-new-50 uppercase">{node.mode}</span>
             </span>
@@ -123,7 +123,7 @@ export const ExpandContract = () => (
           )}
         >
           <div className="flex items-baseline gap-2">
-            <span className="font-mono text-[11px] text-gray-new-50">{stage.n}</span>
+            <span className="font-mono text-[11px] md:text-xs text-gray-new-50">{stage.n}</span>
             <span className="text-[15px] font-medium tracking-extra-tight">{stage.title}</span>
           </div>
           <dl className="mt-3 flex flex-col gap-1.5">
@@ -213,7 +213,7 @@ export const LockHoldStrip = () => (
       {STATS.map((s, i) => (
         <div key={s.k} className={cn('min-w-0 px-4 py-3 md:px-3', i > 0 && 'border-l border-[var(--af-line)]')}>
           <dt className="font-mono text-[10px] text-gray-new-50 uppercase">{s.k}</dt>
-          <dd className={cn('mt-1 font-mono text-[13px] font-medium tabular-nums sm:text-[11px]', TONE_TEXT[s.tone], s.tone === 'plain' && 'text-[var(--af-ink)]')}>
+          <dd className={cn('mt-1 font-mono text-[13px] font-medium tabular-nums sm:text-[11px] md:text-xs', TONE_TEXT[s.tone], s.tone === 'plain' && 'text-[var(--af-ink)]')}>
             {s.v}
           </dd>
         </div>

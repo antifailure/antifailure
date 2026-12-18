@@ -153,7 +153,7 @@ const CtaScene = () => {
   }, []);
 
   return (
-    <div className="relative size-full overflow-hidden bg-[var(--af-off)]" ref={wrapRef} aria-hidden="true">
+    <div className="relative size-full overflow-hidden bg-[var(--af-off)]" ref={wrapRef} aria-hidden="true" data-cms-skip>
       <canvas className="absolute inset-0 size-full" ref={canvasRef} />
       <div className="absolute top-[52%] left-[34%] flex h-12 items-center gap-3 border border-[var(--af-line)] bg-[var(--af-paper)] px-4 font-mono text-[15px] text-[var(--af-ink)] md:left-5">
         <span className="grid size-4 place-items-center bg-[var(--af-green)]">

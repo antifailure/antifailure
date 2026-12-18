@@ -79,7 +79,7 @@ const Facts = () => (
     <dl className="mt-5 flex flex-col gap-4">
       {FACTS.map(([term, value]) => (
         <div key={term}>
-          <dt className="font-mono text-[11px] leading-none font-medium tracking-extra-tight text-gray-new-50 uppercase">
+          <dt className="font-mono text-[11px] md:text-xs leading-none font-medium tracking-extra-tight text-gray-new-50 uppercase">
             {term}
           </dt>
           <dd className="mt-1.5 text-sm leading-snug tracking-extra-tight text-[#0c0d0d]">

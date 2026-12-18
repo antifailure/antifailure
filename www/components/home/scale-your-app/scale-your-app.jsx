@@ -39,7 +39,7 @@ const ScaleYourApp = () => (
       </header>
     </Container>
 
-    <div className="mt-[120px] 2xl:mt-16">
+    <div className="mt-[120px] 2xl:mt-16 md:mt-[80px] sm:mt-[60px]">
       <Startups />
       <Deploy />
       <Scale />

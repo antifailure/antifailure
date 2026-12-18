@@ -34,14 +34,14 @@ export const SubsetNotebook = () => (
             key={row.id}
             className="grid grid-cols-[20px_minmax(0,1fr)_52px_72px] items-center gap-x-3 border-b border-[var(--af-line)] px-4 py-2.5 last:border-b-0 md:grid-cols-[minmax(0,1fr)_52px] md:px-3"
           >
-            <span className="font-mono text-[11px] text-gray-new-50 tabular-nums md:hidden">
+            <span className="font-mono text-[11px] md:text-xs text-gray-new-50 tabular-nums md:hidden">
               {i + 1}
             </span>
             <span className="min-w-0">
               <span className="block truncate text-[14px] leading-snug tracking-extra-tight">
                 {row.label}
               </span>
-              <span className="block font-mono text-[11px] leading-snug text-gray-new-50">
+              <span className="block font-mono text-[11px] md:text-xs leading-snug text-gray-new-50">
                 {row.id}
               </span>
             </span>
@@ -184,7 +184,7 @@ export const TwinRings = () => (
             aria-hidden
           />
           <span className="font-mono text-[12px]">{label}</span>
-          <span className={cn('ml-auto font-mono text-[11px]', TONE_TEXT.pass)}>joins</span>
+          <span className={cn('ml-auto font-mono text-[11px] md:text-xs', TONE_TEXT.pass)}>joins</span>
         </li>
       ))}
     </ul>
@@ -219,7 +219,7 @@ export const TwinRun = () => (
           <Chip tone={row.tone} className="justify-self-start">
             {row.status}
           </Chip>
-          <span className="text-right font-mono text-[11px] text-gray-new-50 tabular-nums md:hidden">
+          <span className="text-right font-mono text-[11px] md:text-xs text-gray-new-50 tabular-nums md:hidden">
             {row.at}
           </span>
         </li>
