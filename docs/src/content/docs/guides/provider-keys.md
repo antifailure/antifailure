@@ -221,6 +221,15 @@ allowance is held against the most a call can cost, and without
 one of the `n` choices a request asks for is held for, because every one is
 billed. Anthropic requires `max_tokens` already.
 
+**Content whose cost the request does not show**: `400`, before the call. A
+document or image given by URL or file id, a PDF (billed by its pages, not its
+size), and a tool the provider runs itself, such as web search or code
+execution. Each is held against the most a call can cost, and nothing in the
+request says what that is: a hundred bytes naming a PDF can be a hundred
+pages. Send the text, or images inline. Each inline image is held for more
+than a provider charges for one, and a request with tools for the prompt the
+provider adds to describe them.
+
 **A streamed request**: `400`. Neither caller in this product streams today, and
 a pass-through that could not read usage out of the stream would cost money and
 record nothing, which is worse than refusing.

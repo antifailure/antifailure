@@ -84,6 +84,107 @@ export function neverReachedProvider(err: unknown): boolean {
  */
 const DEFAULT_OUTPUT_RESERVATION = 8_192
 
+/**
+ * Input tokens a request can cost beyond its own bytes, held as well.
+ *
+ * The bytes bound the text, because no tokenizer makes more than one token of
+ * a byte. They do not bound an image: a small file of a large picture is
+ * resized and billed by its pixels, so each inline image is held for more than
+ * any provider charges for one. Nor the system prompt a provider adds when a
+ * request carries tools, which is a few hundred tokens a tool type, held only
+ * when there are tools.
+ */
+const IMAGE_TOKEN_ALLOWANCE = 6_000
+const TOOLS_TOKEN_ALLOWANCE = 4_000
+
+/** Client tools an Anthropic request may carry: the caller runs them, so they
+ *  cost tokens and nothing else. Server tools (web search, web fetch, code
+ *  execution and the rest) run at the provider, bill per use and pull content
+ *  into the context that no byte of the request accounts for. */
+const ANTHROPIC_CLIENT_TOOLS = /^(custom|bash_|text_editor_|computer_|memory_)/
+
+/**
+ * Refuses what the provider would bill for that the request's own bytes do not
+ * bound, and counts the inline images it may hold for.
+ *
+ * The reservation is the most a call can cost, and it was taken from the
+ * request's size. A document or image given by URL or file id is fetched by
+ * the provider: `{"type":"document","source":{"type":"url",...}}` is under a
+ * hundred bytes and can be a hundred page PDF, hundreds of thousands of input
+ * tokens. A PDF inline is billed by its pages, and a small PDF can have many
+ * pages that share one content stream. A server tool fetches pages, runs code
+ * and bills per use. Each such call was held for a fraction of what it cost,
+ * so a burst of them, which the route allows sixty at once, all fit under a cap
+ * any one of them could exceed, and spent many times the cap before the first
+ * one settled.
+ */
+export function unboundedContent(
+  provider: Provider,
+  body: Record<string, unknown>,
+): { refused: string | null; images: number; tools: boolean } {
+  const tools = Array.isArray(body.tools) && body.tools.length > 0
+  let images = 0
+  let refused: string | null = null
+  const visit = (node: unknown, depth: number): void => {
+    if (refused !== null || depth > 64 || node === null || typeof node !== 'object') return
+    if (Array.isArray(node)) {
+      for (const item of node) visit(item, depth + 1)
+      return
+    }
+    const o = node as Record<string, unknown>
+    const type = typeof o.type === 'string' ? o.type : ''
+    if (provider === 'anthropic') {
+      const source = o.source && typeof o.source === 'object' ? (o.source as Record<string, unknown>) : null
+      if (source && (source.type === 'url' || source.type === 'file')) {
+        refused = 'a document or image the provider fetches by URL or file id'
+        return
+      }
+      if (type === 'container_upload') {
+        refused = 'a file uploaded to the provider'
+        return
+      }
+      if (type === 'document' && source && source.type === 'base64') {
+        refused = 'a PDF document, which is billed by its pages rather than its size'
+        return
+      }
+      if (type === 'image') images++
+    } else {
+      if (type === 'image_url') {
+        const url = o.image_url && typeof o.image_url === 'object'
+          ? (o.image_url as Record<string, unknown>).url
+          : o.image_url
+        if (typeof url !== 'string' || !url.startsWith('data:')) {
+          refused = 'an image the provider fetches by URL'
+          return
+        }
+        images++
+      }
+      if (type === 'file' || type === 'input_file') {
+        refused = 'a file, which is billed by its pages rather than its size'
+        return
+      }
+    }
+    for (const value of Object.values(o)) visit(value, depth + 1)
+  }
+
+  if (provider === 'anthropic') {
+    for (const tool of Array.isArray(body.tools) ? body.tools : []) {
+      const type = tool && typeof tool === 'object' ? (tool as Record<string, unknown>).type : undefined
+      if (type !== undefined && (typeof type !== 'string' || !ANTHROPIC_CLIENT_TOOLS.test(type))) {
+        return { refused: `the server tool ${String(type)}, which the provider runs and bills per use`, images, tools }
+      }
+    }
+    if (body.mcp_servers !== undefined || body.container !== undefined) {
+      return { refused: 'tools the provider runs and bills per use', images, tools }
+    }
+    visit(body.system, 0)
+  } else if (body.web_search_options !== undefined) {
+    return { refused: 'a web search, which the provider runs and bills per use', images, tools }
+  }
+  visit(body.messages, 0)
+  return { refused, images, tools }
+}
+
 const PROVIDERS: Record<Provider, { base: string; path: string; auth: (key: string) => Record<string, string> }> = {
   anthropic: {
     base: 'https://api.anthropic.com',
@@ -178,6 +279,16 @@ export async function forward(
   // already spent and the only choice left is whether to lie about it.
   costOf(options.prices, model, { inputTokens: 0, outputTokens: 0 })
 
+  const content = unboundedContent(provider, parsed as Record<string, unknown>)
+  if (content.refused !== null) {
+    throw new ProxyError(
+      `A budgeted key is held for the most a call can cost before it is made, and this ` +
+        `request carries ${content.refused}, whose cost nothing in the request bounds. ` +
+        `Send the text, or images inline, instead.`,
+      400,
+    )
+  }
+
   // The most this call can cost, reserved against the budget before it goes
   // out and settled to the real cost when it comes back. Both halves are upper
   // bounds: no prompt is more tokens than it is bytes, every prompt token is
@@ -213,7 +324,10 @@ export async function forward(
   const estimatedUsd = costOf(options.prices, model, {
     inputTokens: 0,
     outputTokens: maxOutput,
-    cacheWrite1hTokens: Buffer.byteLength(requestBody, 'utf8'),
+    cacheWrite1hTokens:
+      Buffer.byteLength(requestBody, 'utf8') +
+      content.images * IMAGE_TOKEN_ALLOWANCE +
+      (content.tools ? TOOLS_TOKEN_ALLOWANCE : 0),
   })
 
   // Budget first, and the decrypt happens inside. A run with no allowance never

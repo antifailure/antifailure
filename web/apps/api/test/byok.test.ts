@@ -28,7 +28,7 @@ import { available, startApi, seedOrg, dropOrg, type ApiHarness, type Org, testA
 import { saveKey, setBudget, listBudgets, borrowKey, recordSpend } from '../src/providers/store.ts'
 import { Keyring } from '../src/providers/seal.ts'
 import { costOf, pricesFrom, PricingError, usageFrom, DEFAULT_PRICES } from '../src/providers/pricing.ts'
-import { neverReachedProvider } from '../src/providers/proxy.ts'
+import { neverReachedProvider, unboundedContent } from '../src/providers/proxy.ts'
 import { createPostHogSink } from '../src/analytics/posthog-sink.ts'
 
 interface Generation { event: string; distinctId: string; properties: Record<string, unknown> }
@@ -370,6 +370,57 @@ describe('spending a key against a budget', {
     const budgets = await listBudgets(api.pool, api.clock, org.orgId)
     assert.ok(budgets[0]!.spentUsd > 0, 'a call the provider may have billed was recorded as free')
     assert.ok(budgets[0]!.spentUsd <= 1)
+  })
+
+  test('a document or image the provider fetches itself is refused before the call', async () => {
+    // Under a hundred bytes of request, held as such, and a hundred page PDF
+    // billed at the provider: a burst of these all fit under a cap that any
+    // one of them could exceed.
+    await ready(100)
+    const token = await engineToken()
+    const refusals = [
+      { type: 'document', source: { type: 'url', url: 'https://example.test/big.pdf' } },
+      { type: 'image', source: { type: 'url', url: 'https://example.test/a.png' } },
+      { type: 'document', source: { type: 'file', file_id: 'file_1' } },
+      { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: 'JVBERi0=' } },
+    ]
+    for (const block of refusals) {
+      const res = await call(token, {
+        model: 'test-model', max_tokens: 10,
+        messages: [{ role: 'user', content: [{ type: 'tool_result', tool_use_id: 't', content: [block] }] }],
+      })
+      assert.equal(res.status, 400, JSON.stringify(block))
+      assert.match(res.text, /nothing in the request bounds/)
+    }
+    const tool = await call(token, {
+      model: 'test-model', max_tokens: 10, messages: [],
+      tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 50 }],
+    })
+    assert.equal(tool.status, 400)
+    assert.equal(seen.length, 0, 'a request whose cost nothing bounds reached the provider')
+    const budgets = await listBudgets(api.pool, api.clock, org.orgId)
+    assert.equal(budgets[0]!.spentUsd, 0)
+  })
+
+  test('text, inline images and client tools still go through', () => {
+    const inline = unboundedContent('anthropic', {
+      system: [{ type: 'text', text: 'hi' }],
+      tools: [{ name: 'lookup', input_schema: { type: 'object', properties: { source: { type: 'string' } } } },
+        { type: 'computer_20250124', name: 'computer' }],
+      messages: [{ role: 'user', content: [
+        { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0=' } },
+        { type: 'document', source: { type: 'text', media_type: 'text/plain', data: 'notes' } },
+      ] }],
+    })
+    assert.deepEqual(inline, { refused: null, images: 1, tools: true })
+    const openai = unboundedContent('openai', {
+      messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: 'data:image/png;base64,iVBORw0=' } }] }],
+    })
+    assert.deepEqual(openai, { refused: null, images: 1, tools: false })
+    assert.notEqual(unboundedContent('openai', {
+      messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: 'https://example.test/a.png' } }] }],
+    }).refused, null)
+    assert.notEqual(unboundedContent('openai', { web_search_options: {}, messages: [] }).refused, null)
   })
 
   test('only a failure to connect means a call never reached the provider', () => {
