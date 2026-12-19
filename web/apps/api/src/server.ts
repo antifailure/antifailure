@@ -1644,12 +1644,25 @@ export function createServer(options: ServerOptions) {
 
       try {
         const result = await redeemEmailSignIn(options.pool, clock, token)
+
+        // The same question the GitHub callback asks. An organization that
+        // requires single sign-on has said there is one way in, so a link
+        // lands in the organization only when the policy would have let the
+        // same person in through GitHub, and the identity provider decides
+        // for both. Null means signed in with no tenant, exactly as it does
+        // there, which is also the state a recovery code is presented from.
+        const decision = await decideSignIn({
+          userId: result.userId,
+          orgId: result.orgId,
+          method: 'email_link',
+        })
+
         // Rotation, for the same reason the OAuth callback rotates: a cookie
         // planted before sign-in must not ride the login that follows it.
         const existing = readCookie(c.req.header('cookie'), SESSION_COOKIE)
         const issued = await issueSession(options.pool, clock, {
           userId: result.userId,
-          orgId: result.orgId,
+          orgId: decision.orgId,
           ip: clientAddress(c.req.header('x-forwarded-for'), trustedProxyHops),
           userAgent: c.req.header('user-agent') ?? undefined,
           replacing: existing ?? undefined,
@@ -1657,10 +1670,13 @@ export function createServer(options: ServerOptions) {
         // The same identity report as the GitHub callback, for the same reason.
         options.agentrail?.identifyUser(result.userId)
         c.header('set-cookie', sessionCookie(issued.token, issued.expiresAt, secure))
-        await recordSignIn('email_link', result.userId, result.orgId)
+        await recordSignIn('email_link', result.userId, decision.orgId)
         const base = options.appBaseUrl ?? '/'
         const target = result.redirectTo ?? '/'
-        return c.redirect(new URL(target, base.endsWith('/') ? base : `${base}/`).toString(), 302)
+        const landing = new URL(target, base.endsWith('/') ? base : `${base}/`)
+        // Why they landed with no organization, as on the GitHub callback.
+        if (decision.note) landing.searchParams.set('note', decision.note)
+        return c.redirect(landing.toString(), 302)
       } catch (err) {
         if (err instanceof EmailSignInError) {
           return problem(c, { ...staleEmailLink(), error: err.message })
