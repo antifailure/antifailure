@@ -47,7 +47,12 @@ resource "azurerm_resource_group" "this" {
 
   lifecycle {
     # A group holding a Key Vault and a database is not something a plan should
-    # be able to remove as a side effect of a rename.
+    # be able to remove as a side effect of a rename, and this line is NOT what
+    # stops it: prevent_destroy also refuses `terraform destroy`, the documented
+    # teardown, so it stays false. For the control plane stacks it is
+    # tools/planguard, which fails every CI plan that proposes a destroy nobody
+    # acknowledged. A stack applied by hand, as stacks/tfstate is, has the
+    # person reading its plan and nothing else.
     prevent_destroy = false
   }
 }

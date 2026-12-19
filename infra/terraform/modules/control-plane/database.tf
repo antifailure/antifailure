@@ -225,7 +225,14 @@ resource "azurerm_postgresql_flexible_server_database" "this" {
 
   lifecycle {
     # Dropping the control plane's database because a name changed is not
-    # something a plan should be allowed to do quietly.
+    # something a plan should be allowed to do quietly, and this line is NOT
+    # what stops it. prevent_destroy also refuses `terraform destroy`, the
+    # teardown self-hosting/azure.md documents, and it cannot be set from a
+    # variable, so it stays false. What stops a quiet drop is that every plan
+    # CI makes goes through tools/planguard, which fails one that proposes a
+    # destroy nobody acknowledged, and the deploy's own apply goes through
+    # tools/configguard, which refuses anything but the app's configuration.
+    # A person applying this stack by hand reads the plan.
     prevent_destroy = false
   }
 }
