@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -77,10 +78,52 @@ type Client struct {
 // rather than hang. A login that appears to do nothing is worse than one that
 // says the server did not answer.
 func NewClient(baseURL string) *Client {
+	client := airgap.Client(airgap.SiteDeviceAuth, 20*time.Second)
+	client.CheckRedirect = refuseCleartextRedirect
 	return &Client{
 		BaseURL: strings.TrimSuffix(baseURL, "/"),
-		HTTP:    airgap.Client(airgap.SiteDeviceAuth, 20*time.Second),
+		HTTP:    client,
 	}
+}
+
+// cleartext reports whether a request to u would cross a network unencrypted.
+//
+// The same rule the engine's own client applies in controlplane.New: https, or
+// plain HTTP to this machine, which is a control plane under development and
+// never leaves it.
+func cleartext(u *url.URL) bool {
+	return u.Scheme != "https" && u.Hostname() != "localhost" && u.Hostname() != "127.0.0.1"
+}
+
+// refuseCleartextRedirect is the redirect policy of the client NewClient
+// builds.
+//
+// net/http decides whether the Authorization header follows a redirect by the
+// host name alone, whatever the scheme. So a control plane that answered over
+// TLS with a Location naming itself over plain HTTP, which is the address a
+// server believes it has when the proxy in front of it has dropped the
+// forwarded scheme, was presented the same bearer token a second time in the
+// clear. A 307 or a 308 repeats the body as well, which is where the device
+// code and a provider key travel.
+//
+// What is refused is the step down: a request that began encrypted, or on this
+// machine, is not continued anywhere that is neither. A request that left this
+// machine over plain HTTP has already put its credential on the wire, so
+// refusing its redirects would protect nothing and they are followed as they
+// always were. Whether such a request may be sent at all is not this policy's
+// decision. Replacing the policy also drops net/http's own ten hop limit, so
+// this states it rather than losing it.
+func refuseCleartextRedirect(req *http.Request, via []*http.Request) error {
+	if cleartext(req.URL) && !cleartext(via[0].URL) {
+		return errors.New("the control plane answered with a redirect to an address that is not https, " +
+			"and a credential must not follow it in the clear. Make it redirect to https. If it is " +
+			"behind a proxy, check that the proxy passes the original scheme on")
+	}
+	if len(via) >= 10 {
+		return errors.New("stopped after ten redirects. Check the control plane, or the proxy in " +
+			"front of it, for a redirect loop")
+	}
+	return nil
 }
 
 // Begin asks for a pair of codes.

@@ -116,10 +116,7 @@ func TokenFromWorkflowIdentity(ctx context.Context, opts WorkflowIdentityOptions
 	}
 	httpClient := opts.HTTP
 	if httpClient == nil {
-		// Bounded on purpose. This runs on the path that brings an environment
-		// up, and a control plane that accepts a connection and then never
-		// answers must not hold a build open indefinitely.
-		httpClient = airgap.Client(airgap.SiteControlPlaneID, 30*time.Second)
+		httpClient = identityClient()
 	}
 
 	identity, err := requestWorkflowIdentity(ctx, opts.Lookup, httpClient)
@@ -127,6 +124,17 @@ func TokenFromWorkflowIdentity(ctx context.Context, opts WorkflowIdentityOptions
 		return "", err
 	}
 	return exchangeWorkflowIdentity(ctx, identity, opts.BaseURL, httpClient)
+}
+
+// identityClient is the client the exchange uses when it is handed none.
+//
+// Bounded on purpose. This runs on the path that brings an environment up, and
+// a control plane that accepts a connection and then never answers must not
+// hold a build open indefinitely. Guarded, because both requests carry a
+// credential in a header: the runner's request token, then the identity it is
+// traded for.
+func identityClient() *http.Client {
+	return guarded(airgap.Client(airgap.SiteControlPlaneID, 30*time.Second))
 }
 
 // requestWorkflowIdentity asks the runner for the signed statement.
