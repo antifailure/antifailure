@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -410,4 +411,61 @@ func TestOpen_KeepsAGitignoreAlreadyInTheStateDirectory(t *testing.T) {
 	body, err := os.ReadFile(filepath.Join(dir, ".gitignore"))
 	require.NoError(t, err)
 	require.Equal(t, "mine\n", string(body))
+}
+
+// A checkout can sit under any folder name the filesystem allows, and three
+// characters mean something else to SQLite when they arrive inside the name it
+// is handed: a number sign ends the name, a question mark starts its options,
+// and a percent sign followed by two hex digits is read as one escaped byte.
+// All but the last two cases put the journal somewhere other than the state
+// directory, or failed to open it at all. The last two always opened in the
+// right place, and are here so that escaping never costs a name that worked.
+func TestOpen_KeepsTheDatabaseInsideAStateDirectoryWhosePathSQLiteWouldReadAsSyntax(t *testing.T) {
+	t.Parallel()
+	for name, folder := range map[string]string{
+		"a number sign":    "c#",
+		"a question mark":  "what?",
+		"a percent escape": "my%20repo",
+		// Decoded, this is ../out and then the end of the name, so the
+		// database was a file called out beside the folder that holds this one.
+		"escapes that spell a way out": "%2e%2e%2fout%00",
+		"every one of them":            "a#b?c%41d",
+		"a percent sign alone":         "100%",
+		"a space and an ampersand":     "r & d",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if runtime.GOOS == "windows" && strings.Contains(folder, "?") {
+				t.Skip("Windows does not allow a question mark in a file name")
+			}
+			t.Parallel()
+			parent := filepath.Join(t.TempDir(), folder)
+			dir := filepath.Join(parent, state.DirName)
+			db, err := state.Open(context.Background(), dir)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, db.Close()) })
+
+			require.NoError(t, db.SetMeta(context.Background(), "k", "v"))
+			path := filepath.Join(dir, state.FileName)
+			require.Equal(t, path, db.Path())
+			require.FileExists(t, path,
+				"the database belongs in the state directory, under the name Path reports")
+			privatefstest.RequirePrivate(t, path, 0o600)
+
+			// Nothing else was made beside the checkout: a name cut short at the
+			// number sign is a database written next to the folder instead.
+			siblings, err := os.ReadDir(filepath.Dir(parent))
+			require.NoError(t, err)
+			require.Len(t, siblings, 1)
+			require.Equal(t, folder, siblings[0].Name())
+
+			// And it is the same database the next run opens.
+			require.NoError(t, db.Close())
+			again, err := state.Open(context.Background(), dir)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, again.Close()) })
+			got, err := again.Meta(context.Background(), "k")
+			require.NoError(t, err)
+			require.Equal(t, "v", got)
+		})
+	}
 }
