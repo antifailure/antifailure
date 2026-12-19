@@ -37,6 +37,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -58,7 +59,37 @@ type Report struct {
 	// Missing says what could not be read, and why. An insight that silently
 	// reports nothing looks like a clean bill of health.
 	Missing []string `json:"missing,omitempty"`
+
+	// Below are the statements the database recorded that fell under the cut
+	// Queries was taken at, in the same order. Nobody reads them in a report,
+	// so they are not written with one. A comparison needs them: see
+	// CompareTo. A saved Baseline carries them in a field of its own.
+	Below []Query `json:"-"`
+	// Reach says how far down the database's list Queries and Below go
+	// together. Empty on a report nothing recorded it for: a baseline file
+	// saved before Below existed, and a report whose statement statistics
+	// could not be read at all.
+	Reach Reach `json:"-"`
 }
+
+// Reach is how much of what the database recorded a report holds.
+type Reach string
+
+const (
+	// ReachAll means Queries and Below are every statement recorded.
+	ReachAll Reach = "all"
+	// ReachCut means the database had recorded more than BelowDepth
+	// statements and the rest were left behind.
+	ReachCut Reach = "cut"
+)
+
+// BelowDepth is how many statements a report keeps in all, shown or not.
+//
+// Far more than anybody reads and still a file of a few hundred kilobytes at
+// most. The point is that the comparison should almost never have to guess:
+// an application that runs more than this many distinct statements in one
+// rehearsal exists, and CompareTo says what it does then.
+const BelowDepth = 1000
 
 // Query is one statement the database ran.
 type Query struct {
@@ -137,6 +168,16 @@ func Collect(ctx context.Context, conn *pgx.Conn, limit int) (Report, error) {
 	if limit <= 0 {
 		limit = 20
 	}
+	depth := BelowDepth
+	if limit > depth {
+		depth = limit
+	}
+	return collect(ctx, conn, limit, depth)
+}
+
+// collect is Collect with the number of statements it keeps in all as an
+// argument, so a test can reach the cut without recording a thousand of them.
+func collect(ctx context.Context, conn *pgx.Conn, limit, depth int) (Report, error) {
 	var report Report
 
 	// The extension is created here rather than expected. On a branch the
@@ -147,7 +188,9 @@ func Collect(ctx context.Context, conn *pgx.Conn, limit int) (Report, error) {
 	// cannot, the statement fails and the query below says so.
 	installErr := installStatementStatistics(ctx, conn)
 
-	queries, err := collectQueries(ctx, conn, limit)
+	// One more than is kept, which is how a list that was cut is told from
+	// one that happened to end there.
+	queries, err := collectQueries(ctx, conn, depth+1)
 	if err != nil {
 		// Not a failure of the run, and never silent: silence here reads as
 		// nothing to report. The message names the reason it was not
@@ -155,7 +198,7 @@ func Collect(ctx context.Context, conn *pgx.Conn, limit int) (Report, error) {
 		// an extension that was installed and not preloaded.
 		report.Missing = append(report.Missing, statementStatisticsUnavailable(err, installErr))
 	} else {
-		report.Queries = queries
+		report.Queries, report.Below, report.Reach = cutStatements(queries, limit, depth)
 	}
 
 	if unused, err := collectUnusedIndexes(ctx, conn); err != nil {
@@ -170,6 +213,22 @@ func Collect(ctx context.Context, conn *pgx.Conn, limit int) (Report, error) {
 		report.Scans = scans
 	}
 	return report, nil
+}
+
+// cutStatements splits what the database recorded, worst first, into the
+// statements a report shows and the ones it only remembers.
+func cutStatements(recorded []Query, limit, depth int) (shown, below []Query, reach Reach) {
+	reach = ReachAll
+	if len(recorded) > depth {
+		recorded, reach = recorded[:depth], ReachCut
+	}
+	if len(recorded) <= limit {
+		return recorded, nil, reach
+	}
+	// The shown list ends where the remembered one begins, in one array.
+	// Capped, so that appending to what is shown cannot write over the first
+	// statement that is only remembered.
+	return recorded[:limit:limit], recorded[limit:], reach
 }
 
 func collectQueries(ctx context.Context, conn *pgx.Conn, limit int) ([]Query, error) {
@@ -275,6 +334,14 @@ type Diff struct {
 	Busier []Change `json:"busier"`
 	// Slower are statements whose mean time grew.
 	Slower []Change `json:"slower"`
+
+	// Unjudged counts the statements this run shows that the baseline has no
+	// record of and could not have told from new ones: they cost less than
+	// everything it kept, and it did not keep everything. They are in none of
+	// the lists above. Not part of the published shape; Run turns the count
+	// into a sentence, because a comparison that quietly leaves statements
+	// out reads as one that looked at them.
+	Unjudged int `json:"-"`
 }
 
 // Change is one statement that got worse.
@@ -315,15 +382,44 @@ func (r Report) CompareTo(baseline Report, t Thresholds) Diff {
 		t.TimeGrowth = 1.5
 	}
 
-	before := map[string]Query{}
+	// Both reports show the costliest statements and no more, and which
+	// statement is twentieth by total time moves between two runs of the same
+	// code. Matching the shown lists alone called a statement new when it had
+	// been under the baseline's cut and was above this run's, a tenth of a
+	// millisecond apart. It was reported on a pull request that changed one
+	// documentation file, and a finding that is wrong on a change that cannot
+	// have caused it teaches people to skip the finding beside it that is
+	// right. So the baseline is asked for everything it recorded, and a
+	// statement it only remembered is compared like any other: one that
+	// climbed because it runs a hundred times more often is busier, which is
+	// what it is, and one that climbed on noise is nothing.
+	before := make(map[string]Query, len(baseline.Queries)+len(baseline.Below))
+	for _, q := range baseline.Below {
+		before[q.key()] = q
+	}
 	for _, q := range baseline.Queries {
 		before[q.key()] = q
 	}
+	floor, cut := baseline.floor()
 
 	var diff Diff
 	for _, q := range r.Queries {
 		prior, seen := before[q.key()]
 		if !seen {
+			// Absent from a list that stops somewhere is not the same as
+			// absent. A statement that cost less than the cheapest one the
+			// baseline kept could have been under its cut, and calling it
+			// new would be a guess reported as a fact. It is counted, so the
+			// run can say how many it could not judge.
+			if cut && q.TotalMs < floor {
+				diff.Unjudged++
+				continue
+			}
+			// Above the floor of a list that stops, "new" is still the
+			// likelier reading and not a certain one: the statement may have
+			// been under the cut then and cost more now. A baseline that
+			// holds everything leaves no such doubt, and Run says which kind
+			// it was compared against.
 			diff.NewQueries = append(diff.NewQueries, q)
 			continue
 		}
@@ -344,6 +440,38 @@ func (r Report) CompareTo(baseline Report, t Thresholds) Diff {
 	sort.Slice(diff.Busier, func(i, j int) bool { return diff.Busier[i].Factor > diff.Busier[j].Factor })
 	sort.Slice(diff.Slower, func(i, j int) bool { return diff.Slower[i].Factor > diff.Slower[j].Factor })
 	return diff
+}
+
+// floor is the smallest total time among the statements a baseline kept, and
+// whether the baseline stops there with more beneath it.
+//
+// ReachAll is the only report that is known to hold everything. A report that
+// was cut says so, and a report with no reach is a baseline file from before
+// the reach was written down, which kept only what it showed and did not say
+// whether that was all there was. It is read as cut, because the other reading
+// is the false finding this exists to remove.
+//
+// A baseline with no reach and no statements is one whose statistics were
+// never read: an older file from a database that recorded nothing, or a run
+// that could not see the view. Everything is under its floor. Calling every
+// statement of this run new against it was twenty findings about a baseline
+// that had looked at nothing.
+func (r Report) floor() (ms float64, cut bool) {
+	if r.Reach == ReachAll {
+		return 0, false
+	}
+	if len(r.Queries)+len(r.Below) == 0 {
+		return math.Inf(1), true
+	}
+	first := true
+	for _, list := range [][]Query{r.Queries, r.Below} {
+		for _, q := range list {
+			if first || q.TotalMs < ms {
+				ms, first = q.TotalMs, false
+			}
+		}
+	}
+	return ms, true
 }
 
 // Empty reports whether a diff found anything.

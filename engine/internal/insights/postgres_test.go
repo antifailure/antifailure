@@ -957,6 +957,123 @@ func TestCollect_FindsThePlantedNPlusOne(t *testing.T) {
 	require.Greater(t, diff.Busier[0].Factor, 50.0)
 }
 
+// The same workload, run twice and read with a cut that is shorter than the
+// workload. The statements that land above the cut differ between the two
+// runs: one of them costs a fraction of a millisecond the first five times it
+// runs on a connection and several milliseconds after that, so it is under the
+// cut in the first report and above it in every later one. It ran in both, and
+// must not be called new.
+//
+// Only this test's own statements are asserted on. The statistics view is one
+// for the whole server, so a neighbour's CREATE DATABASE lands in these
+// reports too, and whether that is new is not this test's question. Each
+// statement carries the alias undercut, which no other statement has.
+func TestCollect_RemembersTheStatementsUnderItsCut(t *testing.T) {
+	db, done := requireDatabase(t, "insightsbelowcut")
+	defer done()
+	ctx := context.Background()
+
+	if _, err := db.conn.Exec(ctx, "CREATE EXTENSION IF NOT EXISTS pg_stat_statements"); err != nil {
+		t.Skipf("skipped: pg_stat_statements is not available here: %v", err)
+	}
+	if _, err := db.conn.Exec(ctx, "SELECT 1 FROM pg_stat_statements LIMIT 1"); err != nil {
+		t.Skipf("skipped: pg_stat_statements is present but not tracking: %v", err)
+	}
+
+	// Six statements the server tells apart, each run the same number of
+	// times in both runs.
+	workload := []string{
+		"SELECT undercut.id FROM orders undercut WHERE undercut.user_id = $1 LIMIT 1",
+		"SELECT count(*) FROM orders undercut WHERE undercut.user_id = $1",
+		"SELECT undercut.id FROM users undercut WHERE undercut.id = $1",
+		"SELECT count(*) FROM users undercut WHERE undercut.id > $1",
+		"SELECT max(undercut.id) FROM orders undercut WHERE undercut.user_id < $1",
+		"SELECT min(undercut.id) FROM users undercut WHERE undercut.id < $1",
+	}
+	mine := func(list []insights.Query) (out []insights.Query) {
+		for _, q := range list {
+			if strings.Contains(q.Text, "undercut") {
+				out = append(out, q)
+			}
+		}
+		return out
+	}
+	run := func() insights.Report {
+		for i := 0; i < 5; i++ {
+			for _, statement := range workload {
+				var got any
+				_ = db.conn.QueryRow(ctx, statement, i+1).Scan(&got)
+			}
+		}
+		// A cut of one puts five of the six under it whatever else the
+		// server is running, and a depth past anything the view can hold
+		// keeps the report whole on a server other tests have filled.
+		r, err := insights.CollectTo(ctx, db.conn, 1, 1<<20)
+		require.NoError(t, err)
+		return r
+	}
+
+	base := run()
+	if len(base.Queries) == 0 {
+		t.Skip("skipped: this server records no statements, so there is nothing to compare")
+	}
+	require.Len(t, base.Queries, 1, "the report shows what it was asked to show")
+	require.Equal(t, insights.ReachAll, base.Reach)
+	// At least, because an earlier run of this test on the same server left
+	// its own six behind under another database.
+	require.GreaterOrEqual(t, len(mine(append(append([]insights.Query{}, base.Queries...), base.Below...))), len(workload),
+		"every statement the workload ran is in the report or remembered under its cut")
+	require.GreaterOrEqual(t, len(mine(base.Below)), len(workload)-1)
+
+	again := run()
+	// Read with a cut that shows all of them, so each is compared.
+	again.Queries = append(again.Queries, again.Below...)
+	diff := again.CompareTo(base, insights.Thresholds{})
+	require.Empty(t, mine(diff.NewQueries),
+		"every statement ran in the baseline too; being under its cut does not make one new")
+	require.Zero(t, diff.Unjudged, "and a baseline that holds everything leaves nothing unjudged")
+
+	// The comparison this replaces: the baseline's shown list alone.
+	old := insights.Report{Queries: base.Queries}
+	old.Reach = insights.ReachAll
+	require.NotEmpty(t, mine(again.CompareTo(old, insights.Thresholds{}).NewQueries),
+		"matched against only what the baseline showed, the same statements are called new, which was the defect")
+}
+
+// The cut itself, against a real server: a report that keeps three statements
+// of a workload of six says it was cut, and one that keeps them all says it
+// has everything unless the server holds more than that for other reasons.
+func TestCollect_SaysWhenTheServerHeldMoreThanItKept(t *testing.T) {
+	db, done := requireDatabase(t, "insightsreach")
+	defer done()
+	ctx := context.Background()
+
+	if _, err := db.conn.Exec(ctx, "CREATE EXTENSION IF NOT EXISTS pg_stat_statements"); err != nil {
+		t.Skipf("skipped: pg_stat_statements is not available here: %v", err)
+	}
+	for i, statement := range []string{
+		"SELECT reachtest.id FROM orders reachtest WHERE reachtest.user_id = $1 LIMIT 1",
+		"SELECT count(*) FROM orders reachtest WHERE reachtest.user_id = $1",
+		"SELECT reachtest.id FROM users reachtest WHERE reachtest.id = $1",
+		"SELECT count(*) FROM users reachtest WHERE reachtest.id > $1",
+		"SELECT max(reachtest.id) FROM orders reachtest WHERE reachtest.user_id < $1",
+		"SELECT min(reachtest.id) FROM users reachtest WHERE reachtest.id < $1",
+	} {
+		var got any
+		_ = db.conn.QueryRow(ctx, statement, i+1).Scan(&got)
+	}
+
+	r, err := insights.CollectTo(ctx, db.conn, 2, 3)
+	require.NoError(t, err)
+	if len(r.Queries) == 0 {
+		t.Skip("skipped: this server records no statements, so there is nothing to cut")
+	}
+	require.Len(t, r.Queries, 2)
+	require.Len(t, r.Below, 1)
+	require.Equal(t, insights.ReachCut, r.Reach,
+		"six statements were recorded and three kept; a report that calls that everything makes every later comparison a guess")
+}
+
 // Collect makes the view itself. The module records from server start whether
 // or not the view exists, so a branch whose Postgres was started with the
 // preload and nothing else has every statement the environment ran waiting
@@ -1182,6 +1299,51 @@ func TestRun_HonoursEveryCheckTheManifestTurnedOff(t *testing.T) {
 		"SELECT count(*) FROM information_schema.columns "+
 			"WHERE table_name = 'orders' AND column_name = 'off_col'").Scan(&count))
 	require.Zero(t, count)
+}
+
+// A run compared against a baseline that did not keep everything says how many
+// statements it left out of the comparison, in the list a person reads for
+// what was not measured. Left unsaid, "no new statements" read as a comparison
+// that had looked at all of them.
+func TestRun_SaysWhatABaselineThatWasCutCouldNotSettle(t *testing.T) {
+	db, done := requireDatabase(t, "insightsruncaveat")
+	defer done()
+	ctx := context.Background()
+
+	var got any
+	_ = db.conn.QueryRow(ctx, "SELECT count(*) FROM orders caveat WHERE caveat.user_id = $1", 1).Scan(&got)
+
+	// A file from an older build: the statements it showed and nothing else.
+	// Its one statement cost more than anything a test database runs.
+	older := &insights.Baseline{Report: insights.Report{Queries: []insights.Query{
+		{ID: 1, Text: "SELECT 1", Calls: 1, TotalMs: 1e12, MeanMs: 1e12},
+	}}}
+	config := insights.Config{Enabled: true, QueryRegression: true, RegressionFactor: 2, RegressionMinMS: 10}
+
+	full, err := insights.Run(ctx, insights.Options{Config: config, Branch: db.conn, Limit: 5, Baseline: older})
+	require.NoError(t, err)
+	if len(full.Stats.Queries) == 0 {
+		t.Skip("skipped: this server records no statements, so there is nothing to compare")
+	}
+	require.NotNil(t, full.Regression)
+	require.Empty(t, full.Regression.NewQueries, "nothing here cost more than the baseline's cheapest kept statement")
+	var said string
+	for _, note := range full.Missing {
+		if strings.Contains(note, "could not be compared") {
+			said = note
+		}
+	}
+	require.NotEmpty(t, said, "the run left statements out of the comparison and has to say so: %v", full.Missing)
+	require.Contains(t, said, "Save a new baseline")
+
+	// Against a baseline that kept everything there is nothing to add.
+	whole := insights.BaselineOf(full)
+	full, err = insights.Run(ctx, insights.Options{Config: config, Branch: db.conn, Limit: 5, Baseline: &whole})
+	require.NoError(t, err)
+	for _, note := range full.Missing {
+		require.NotContains(t, note, "could not be compared")
+		require.NotContains(t, note, "may have run before")
+	}
 }
 
 func TestRun_RehearsalOnPlanDiffOffStillRunsTheMigrations(t *testing.T) {
