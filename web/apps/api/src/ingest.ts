@@ -178,12 +178,13 @@ export async function authenticateEngine(
     const rows = await db.execute<{
       id: string
       org_id: string
+      user_id: string | null
       name: string
       token_hash: Buffer
       revoked_at: Date | string | null
       expires_at: Date | string | null
     }>(sql`
-      SELECT id, org_id, name, token_hash, revoked_at, expires_at FROM engine_tokens
+      SELECT id, org_id, user_id, name, token_hash, revoked_at, expires_at FROM engine_tokens
       WHERE token_hash = ${hash}`)
     const row = rows[0]
     if (!row || row.revoked_at) return null
@@ -209,16 +210,40 @@ export async function authenticateEngine(
 
     await db.execute(sql`
       UPDATE engine_tokens SET last_used_at = ${clock.now().toISOString()} WHERE id = ${row.id}`)
-    return { orgId: row.org_id, tokenId: row.id, tokenName: row.name }
+    return { orgId: row.org_id, tokenId: row.id, tokenName: row.name, userId: row.user_id }
   }, { engineTokenHash: hash })
   if (!engine) return null
+  const { userId, ...held } = engine
 
-  const plan = await pool.withTenant({ orgId: engine.orgId }, async (db) => {
+  // A token that acts as a person is refused while that person's account is
+  // suspended. `af login` mints one for a terminal and this function accepts
+  // it beside an engine token, so a suspension read only by identify in
+  // src/auth/device.ts would leave a suspended account's terminal sending
+  // events, claiming runs and commands, and spending a provider budget
+  // through here. Read on every request, the way resolveSession reads it for
+  // a session, so restoring the account brings the terminal back with nobody
+  // logging in again.
+  //
+  // Keyed on user_id, which is who a token acts as and is null for an engine
+  // token. An engine token belongs to the organization, so suspending the
+  // person who created one does not stop the build machine that holds it.
+  //
+  // The person is declared as the actor because a users row is visible only to
+  // its own actor or to an organization the person belongs to. This read asks
+  // about the suspension and nothing else, so its answer must not depend on a
+  // membership it does not look at.
+  const plan = await pool.withTenant({ orgId: held.orgId, userId }, async (db) => {
+    if (userId !== null) {
+      const account = await db.execute(sql`
+        SELECT 1 FROM users WHERE id = ${userId}::uuid AND suspended_at IS NULL`)
+      if (account.length === 0) return null
+    }
     const rows = await db.execute<{ plan: string }>(sql`
-      SELECT plan FROM organizations WHERE id = ${engine.orgId}::uuid`)
+      SELECT plan FROM organizations WHERE id = ${held.orgId}::uuid`)
     return rows[0]?.plan ?? 'free'
   })
-  return { ...engine, plan }
+  if (plan === null) return null
+  return { ...held, plan }
 }
 
 /**

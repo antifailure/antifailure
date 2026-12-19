@@ -197,10 +197,16 @@ export async function identifyMcpToken(pool: Pool, clock: Clock, token: string, 
   }, { mcpTokenHash: hash })
   if (!found) return null
   return pool.withTenant({ orgId: found.org_id, userId: found.user_id }, async (db) => {
+    // A suspended account is refused here, on every request, the way
+    // resolveSession refuses its sessions. Without this an operator's Suspend
+    // ended the console session and left the assistant the person had
+    // connected reading the organization's environments and runs and, with the
+    // write scope, starting and stopping environments until the token ran out.
     const rows = await db.execute<{ role: string; github_login: string; plan: string }>(sql`
       SELECT m.role, u.github_login, o.plan FROM members m
       JOIN users u ON u.id = m.user_id JOIN organizations o ON o.id = m.org_id
-      WHERE m.user_id = ${found.user_id}::uuid AND m.org_id = ${found.org_id}::uuid`)
+      WHERE m.user_id = ${found.user_id}::uuid AND m.org_id = ${found.org_id}::uuid
+        AND u.suspended_at IS NULL`)
     const member = rows[0]
     if (!member || !ROLES.includes(member.role as typeof ROLES[number])) return null
     await db.execute(sql`UPDATE engine_tokens SET last_used_at = ${clock.now().toISOString()}
