@@ -116,7 +116,28 @@ runs:
         # brace: the `{}` a pull request sends reached jq as `{}}`.
         dispatch="${AF_DISPATCH:-}"
         if [ "$dispatch" = "null" ] || [ -z "$dispatch" ]; then dispatch='{}'; fi
-        pick() { printf '%s' "$dispatch" | jq -r --arg k "$1" '.[$k] // empty'; }
+        # One line, whatever the dispatch holds. Each value picked here becomes
+        # a line of $GITHUB_OUTPUT below, the runner keeps the last line written
+        # for a name, and the command is checked before any of them is written.
+        # So every value is made into one line here, and the command the step
+        # that runs af reads is always the one that was checked. A value that
+        # is not a string is made into one string first as well, because jq
+        # prints an object or an array over several lines, and the runner fails
+        # the step on a line that names no output.
+        #
+        # Line feeds at the very end are dropped rather than made into spaces,
+        # because the $(...) that reads this has always dropped them: a command
+        # of "agents" and a line feed ran agents, and as "agents " it would be
+        # refused. So a value that holds no line break, or only line feeds at
+        # its end, is written exactly as it was. split and join rather than a
+        # pattern, because a jq built without its regular expression library
+        # cannot run gsub and would fail every run here.
+        pick() {
+          printf '%s' "$dispatch" | jq -r --arg k "$1" '
+            .[$k] // empty | tostring
+            | split("\n") | until(length == 0 or .[-1] != ""; .[:-1]) | join(" ")
+            | split("\r") | join(" ")'
+        }
         command=$(pick command)
         command="${command:-${AF_COMMAND_INPUT:-ci}}"
         case "$command" in
