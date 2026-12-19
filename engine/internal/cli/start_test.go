@@ -65,9 +65,15 @@ type fakeProber struct {
 	dockerErr     error
 	dockerAPI     string
 	dockerAPIErr  error
-	stat          func(string) (os.FileInfo, error)
-	hostShellErr  error
-	privateErr    error
+	// engineErr is what the engine's own endpoint answered. Nil is a daemon
+	// the engine reaches, which is the machine every other test here is about.
+	engineHost   string
+	engineErr    error
+	contextHost  string
+	contextErr   error
+	stat         func(string) (os.FileInfo, error)
+	hostShellErr error
+	privateErr   error
 }
 
 func (f fakeProber) LookPath(name string) (string, error) {
@@ -95,6 +101,21 @@ func (f fakeProber) DockerAPIVersion(context.Context) (string, error) {
 		return "", errors.New("this probe was given no API version")
 	}
 	return f.dockerAPI, nil
+}
+
+func (f fakeProber) DockerEnginePing(context.Context) (string, error) {
+	host := f.engineHost
+	if host == "" {
+		host = "unix:///var/run/docker.sock"
+	}
+	return host, f.engineErr
+}
+
+func (f fakeProber) DockerContextHost(context.Context) (string, error) {
+	if f.contextErr != nil {
+		return "", f.contextErr
+	}
+	return f.contextHost, nil
 }
 
 func (fakeProber) DialTimeout(string, string, time.Duration) error { return nil }
