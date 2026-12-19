@@ -1430,9 +1430,10 @@ func comparisonFindings(in []oracle.Finding, threshold oracle.Severity) []report
 
 // comparisonDetail locates the difference without carrying data.
 //
-// A body path is structure and is repeated; a row is named by its primary key,
-// which is a VALUE out of the database, so it is replaced by the fact that the
-// finding is about a row. That distinction is the whole of this function.
+// A body path is structure and is repeated while every name in it is a plain
+// one; a row is named by its primary key, which is a VALUE out of the
+// database, so it is replaced by the fact that the finding is about a row.
+// That distinction is the whole of this function.
 func comparisonDetail(f oracle.Finding) string {
 	phase := ""
 	switch f.Phase {
@@ -1451,8 +1452,58 @@ func comparisonDetail(f oracle.Finding) string {
 	if f.Path == "" {
 		return strings.TrimSpace(phase)
 	}
-	return "At " + neutralize(f.Path, 200) + " in the response." + phase
+	// Checked as the comparison wrote it, and clipped only afterwards. Clipping
+	// first appends a marker with a space in it, which would withhold every
+	// long path for its length. Cleaning first would show a key of "total "
+	// as $.total, a field the response does not have. The pattern admits no
+	// control character and no space, so there is nothing left to clean.
+	if !isPlainBodyPath(f.Path) {
+		return "At a place in the response whose path is not repeated here, because the " +
+			"application chose a field name in it that is not a plain name." + phase
+	}
+	return "At " + clip(f.Path, 200) + " in the response." + phase
 }
+
+// isPlainBodyPath reports whether a path into a response body may be repeated.
+//
+// The keys of a response body are the application's to choose, so a path
+// carries text of the candidate's choosing. It is repeated only while every
+// name in it is shaped like an identifier: the path is ASCII letters and
+// digits, underscore, hyphen, the dollar and at signs, and the dots and
+// brackets renderPath writes, and each name between those dots and brackets is
+// at most maxPathName characters. Anything else is withheld whole.
+//
+// That bounds what a path can carry and does not remove it. No space, no
+// control character and no letter outside ASCII gets through, so a key cannot
+// be a paragraph or a sentence in a script written without spaces. But words
+// joined by underscores or hyphens are an identifier as far as any check can
+// tell, so a name of up to maxPathName characters is still repeated as the
+// candidate wrote it.
+//
+// A real key with a space, a slash or an accent in it, or longer than
+// maxPathName, is withheld too. So is a header name with a character such as a
+// plus sign in it, because a header finding carries its name where a body
+// finding carries its path. All of them still show in af oracle.
+func isPlainBodyPath(path string) bool {
+	if !bodyPathPattern.MatchString(path) {
+		return false
+	}
+	for _, name := range strings.FieldsFunc(path, func(r rune) bool {
+		return r == '.' || r == '[' || r == ']'
+	}) {
+		if len(name) > maxPathName {
+			return false
+		}
+	}
+	return true
+}
+
+var bodyPathPattern = regexp.MustCompile(`^[A-Za-z0-9_.$@\[\]-]+$`)
+
+// maxPathName is the longest name a path may hold and still be repeated: the
+// longest identifier Postgres keeps, which is as long as a column, and so a
+// key that mirrors one, can be.
+const maxPathName = 63
 
 func comparisonTitle(k oracle.Kind) string {
 	switch k {
