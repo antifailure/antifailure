@@ -407,6 +407,27 @@ func sqlWorkloadVerdict(out sqlWorkloadOutcome, breaches []sqlload.Breach, inert
 // two rules would send somebody to the wrong block.
 const ruleSQLWorkload = "sql_workload_regression"
 
+// sqlTransactionName is the one step every transaction name in this tool's
+// result goes through. The name comes from the statements the application ran,
+// so control and format characters become a space and it is clipped at 128
+// bytes, wherever in the response it appears.
+func sqlTransactionName(name string) string {
+	return neutralize(name, 128)
+}
+
+// sqlBreachMeanIncrease is how sqlload.Result.Breaches names a mean_increase
+// breach: this, then the transaction's name.
+const sqlBreachMeanIncrease = "mean_increase on "
+
+// sqlBreachWhat names a breach for the finding and for the detail alike, with
+// the transaction in it passed through sqlTransactionName.
+func sqlBreachWhat(b sqlload.Breach) string {
+	if name, ok := strings.CutPrefix(b.What, sqlBreachMeanIncrease); ok {
+		return sqlBreachMeanIncrease + sqlTransactionName(name)
+	}
+	return sqlTransactionName(b.What)
+}
+
 // sqlWorkloadFindings writes the sentence for what the run crossed.
 //
 // Nothing here invents a threshold or a level. Which thresholds were breached
@@ -420,7 +441,13 @@ func sqlWorkloadFindings(
 		where := make([]string, 0, len(breaches))
 		detail := make([]string, 0, len(breaches))
 		for _, b := range breaches {
-			where = append(where, b.What)
+			// A breach is named by its transaction, and a transaction with a
+			// baseline is named after the opening words of a statement the
+			// application ran. Its whitespace is collapsed there, but an
+			// escape character or a direction override in a quoted identifier
+			// is kept. sqlBreachWhat is the step describeSQLWorkload uses for
+			// the same breach, so the finding names it to the detail's standard.
+			where = append(where, sqlBreachWhat(b))
 			detail = append(detail, b.Detail)
 		}
 		findings = append(findings, report.Finding{
@@ -811,7 +838,7 @@ func describeSQLWorkload(
 	}
 	for _, tx := range transactions {
 		doc.ByTransaction = append(doc.ByTransaction, sqlTransactionDoc{
-			Name: neutralize(tx.Name, 128), Executed: tx.Executed, Failed: tx.Failed,
+			Name: sqlTransactionName(tx.Name), Executed: tx.Executed, Failed: tx.Failed,
 			Retries: tx.Retries, Weight: tx.Weight, Latency: latency(tx.Latency),
 			BaselineMeanMs: tx.Baselines.MeanMs, MeanIncrease: tx.Baselines.MeanIncrease,
 			HasBaseline: tx.Baselines.Has,
@@ -827,7 +854,7 @@ func describeSQLWorkload(
 	}
 	for _, st := range statements {
 		doc.ByStatement = append(doc.ByStatement, sqlStatementDoc{
-			Transaction: neutralize(st.Transaction, 128), Label: neutralize(st.Label, 128),
+			Transaction: sqlTransactionName(st.Transaction), Label: neutralize(st.Label, 128),
 			Executed: st.Executed, Errors: st.Errors, Rows: st.Rows,
 			Latency: latency(st.Latency),
 		})
@@ -872,7 +899,7 @@ func describeSQLWorkload(
 
 	for _, b := range breaches {
 		doc.Breaches = append(doc.Breaches, sqlBreachDoc{
-			What: b.What, Detail: b.Detail, Threshold: b.Threshold, Observed: b.Observed,
+			What: sqlBreachWhat(b), Detail: b.Detail, Threshold: b.Threshold, Observed: b.Observed,
 		})
 	}
 	if res.Unverified() {
@@ -1039,9 +1066,9 @@ func describeSQLContention(res *sqlload.Result) sqlContentionDoc {
 	}
 	for _, w := range pairs {
 		out.Pairs = append(out.Pairs, sqlLockPairDoc{
-			BlockedTransaction:  neutralize(w.BlockedTransaction, 128),
+			BlockedTransaction:  sqlTransactionName(w.BlockedTransaction),
 			BlockedStatement:    neutralize(w.BlockedStatement, 128),
-			BlockingTransaction: neutralize(w.BlockingTransaction, 128),
+			BlockingTransaction: sqlTransactionName(w.BlockingTransaction),
 			BlockingStatement:   neutralize(w.BlockingStatement, 128),
 			BlockingState:       neutralize(w.BlockingState, 64),
 			BlockingNamed:       w.BlockingNamed,
