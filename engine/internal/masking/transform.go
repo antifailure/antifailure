@@ -1239,9 +1239,9 @@ func luhnCheckDigit(body string) int {
 	return (10 - sum%10) % 10
 }
 
-// freeTextTransform replaces prose with prose of a similar length.
+// freeTextTransform replaces prose with prose of the same length.
 //
-// Length similarity is the point. A column holding a review or a support note
+// Keeping the length is the point. A column holding a review or a support note
 // is rendered somewhere, and replacing three paragraphs with the word "text"
 // means the layout that has to hold three paragraphs is never exercised.
 type freeTextTransform struct{}
@@ -1249,7 +1249,7 @@ type freeTextTransform struct{}
 func (freeTextTransform) Name() string { return "free_text" }
 
 func (freeTextTransform) Describe() string {
-	return "Replaces prose with synthetic prose of a similar length, so a layout built for three paragraphs still gets three paragraphs."
+	return "Replaces prose with synthetic prose of the same length, so a layout built for three paragraphs still gets three paragraphs."
 }
 
 func (freeTextTransform) PreservesUniqueness() bool { return false }
@@ -1281,8 +1281,13 @@ func (freeTextTransform) Apply(k *Key, c Column, in *string) (*string, error) {
 	if i := strings.LastIndexByte(text, ' '); i > 0 && len(text) == target {
 		text = text[:i] + strings.Repeat(".", target-i)
 	}
-	if text == "" {
-		text = strings.Repeat(".", target)
+	// The cut can land on the space between two words, and trimming that space
+	// left the value one short: a four character value came back as three,
+	// which CHECK (char_length(last4) = 4) refuses. Padded to the input's
+	// length exactly, the same way a trimmed fragment is, which also covers a
+	// value the trim emptied. The words are ASCII, so bytes count runes here.
+	if len(text) < target {
+		text += strings.Repeat(".", target-len(text))
 	}
 	return str(text), nil
 }

@@ -421,6 +421,35 @@ func TestFreeText_KeepsLengthSoLayoutIsStillExercised(t *testing.T) {
 	}
 }
 
+func TestFreeText_KeepsLengthWhenTheCutLandsBetweenTwoWords(t *testing.T) {
+	t.Parallel()
+	// The test above uses one key and four inputs, and none of them happened
+	// to cut the generated prose at the space between two words. Where the cut
+	// does land there, the space was trimmed and the value came back one short:
+	// a four character last4 became three, which CHECK (char_length(last4) = 4)
+	// refuses. The check prober then accepted free_text on some runs and not
+	// on others, by the luck of its random key, so af mask plan named a
+	// different transform for provider_keys.last4 from one run to the next.
+	tr, _ := masking.Lookup("free_text")
+	short := 0
+	for _, seed := range []string{"a-test-key-that-is-long-enough-32", "another-key-that-is-long-enough-3", "a-third-key-that-is-long-enough-3"} {
+		k, err := masking.NewKeyFromBytes([]byte(seed))
+		require.NoError(t, err)
+		for n := 1; n <= 40; n++ {
+			for i := 0; i < 50; i++ {
+				in := fmt.Sprintf("%0*d", n, i)[:n]
+				out, err := tr.Apply(k, col("provider_keys", "last4"), &in)
+				require.NoError(t, err)
+				if len([]rune(*out)) != n {
+					short++
+					t.Errorf("%q (%d characters) became %q (%d)", in, n, *out, len([]rune(*out)))
+				}
+			}
+		}
+	}
+	require.Zero(t, short)
+}
+
 func TestHashHex_KeepsLengthAndUniqueness(t *testing.T) {
 	t.Parallel()
 	tr, _ := masking.Lookup("hash_hex")
