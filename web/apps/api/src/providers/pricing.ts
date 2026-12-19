@@ -106,7 +106,23 @@ export function pricesFrom(raw: string | undefined): Record<string, Price> {
 export interface Usage {
   inputTokens: number
   outputTokens: number
+  /**
+   * Anthropic prompt caching, which `input_tokens` does NOT include. A request
+   * that marks its prompt with cache_control is billed for these and reported
+   * almost nothing as input, so leaving them out let any caller holding a
+   * token spend the organization's key past its cap with a large cached
+   * system prompt. Priced from the input rate at the provider's published
+   * multipliers; see costOf.
+   */
+  cacheWrite5mTokens?: number
+  cacheWrite1hTokens?: number
+  cacheReadTokens?: number
 }
+
+/** Anthropic's prompt caching multipliers on the base input price. */
+const CACHE_WRITE_5M = 1.25
+const CACHE_WRITE_1H = 2
+const CACHE_READ = 0.1
 
 /**
  * What a call cost, in dollars.
@@ -124,8 +140,13 @@ export function costOf(prices: Record<string, Price>, model: string, usage: Usag
         "from the provider's published price list.",
     )
   }
+  const inputEquivalent =
+    usage.inputTokens +
+    (usage.cacheWrite5mTokens ?? 0) * CACHE_WRITE_5M +
+    (usage.cacheWrite1hTokens ?? 0) * CACHE_WRITE_1H +
+    (usage.cacheReadTokens ?? 0) * CACHE_READ
   return (
-    (usage.inputTokens / 1_000_000) * price.inputPerMillion +
+    (inputEquivalent / 1_000_000) * price.inputPerMillion +
     (usage.outputTokens / 1_000_000) * price.outputPerMillion
   )
 }
@@ -137,8 +158,21 @@ export function usageFrom(provider: string, body: unknown): Usage | null {
   if (provider === 'anthropic') {
     const input = Number(u.input_tokens ?? 0)
     const output = Number(u.output_tokens ?? 0)
-    if (!Number.isFinite(input) || !Number.isFinite(output)) return null
-    return { inputTokens: input, outputTokens: output }
+    const written = Number(u.cache_creation_input_tokens ?? 0)
+    const read = Number(u.cache_read_input_tokens ?? 0)
+    // The split by lifetime when the provider gives one; an hour-long write
+    // costs more than a five minute one. Without it every write is the five
+    // minute kind, which is the default lifetime.
+    const split = u.cache_creation as { ephemeral_1h_input_tokens?: unknown } | undefined
+    const hour = Math.min(written, Number(split?.ephemeral_1h_input_tokens ?? 0))
+    if (![input, output, written, read, hour].every(Number.isFinite)) return null
+    return {
+      inputTokens: input,
+      outputTokens: output,
+      cacheWrite5mTokens: written - hour,
+      cacheWrite1hTokens: hour,
+      cacheReadTokens: read,
+    }
   }
   const input = Number(u.prompt_tokens ?? 0)
   const output = Number(u.completion_tokens ?? 0)

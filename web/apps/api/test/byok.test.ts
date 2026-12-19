@@ -28,6 +28,7 @@ import { available, startApi, seedOrg, dropOrg, type ApiHarness, type Org, testA
 import { saveKey, setBudget, listBudgets, borrowKey, recordSpend } from '../src/providers/store.ts'
 import { Keyring } from '../src/providers/seal.ts'
 import { costOf, pricesFrom, PricingError, usageFrom, DEFAULT_PRICES } from '../src/providers/pricing.ts'
+import { neverReachedProvider, unboundedContent } from '../src/providers/proxy.ts'
 import { createPostHogSink } from '../src/analytics/posthog-sink.ts'
 
 interface Generation { event: string; distinctId: string; properties: Record<string, unknown> }
@@ -139,7 +140,7 @@ describe('pricing', () => {
   test('usage is read in the spelling each provider uses', () => {
     assert.deepEqual(
       usageFrom('anthropic', { usage: { input_tokens: 5, output_tokens: 7 } }),
-      { inputTokens: 5, outputTokens: 7 },
+      { inputTokens: 5, outputTokens: 7, cacheWrite5mTokens: 0, cacheWrite1hTokens: 0, cacheReadTokens: 0 },
     )
     assert.deepEqual(
       usageFrom('openai', { usage: { prompt_tokens: 5, completion_tokens: 7 } }),
@@ -148,6 +149,24 @@ describe('pricing', () => {
     // A response with no usage is null rather than zero. Zero would be a real
     // charge of nothing; null means there is nothing to charge.
     assert.equal(usageFrom('anthropic', {}), null)
+  })
+
+  test('a cached prompt is charged, because input_tokens leaves it out', () => {
+    // Anthropic reports cache writes and reads beside input_tokens, not in it.
+    // A request that cached a large system prompt reported one input token.
+    const usage = usageFrom('anthropic', {
+      usage: {
+        input_tokens: 1,
+        output_tokens: 0,
+        cache_creation_input_tokens: 1_000_000,
+        cache_read_input_tokens: 1_000_000,
+        cache_creation: { ephemeral_5m_input_tokens: 600_000, ephemeral_1h_input_tokens: 400_000 },
+      },
+    })!
+    const prices = { m: { inputPerMillion: 10, outputPerMillion: 50 } }
+    // 600k x 1.25 + 400k x 2 + 1M x 0.1 + 1, at $10 a million.
+    const cost = costOf(prices, 'm', usage)
+    assert.ok(Math.abs(cost - (0.75 + 0.8 + 0.1 + 0.000001) * 10) < 1e-9, `charged ${cost}`)
   })
 })
 
@@ -164,6 +183,15 @@ describe('spending a key against a budget', {
 
   /** What the stubbed provider was sent, so the key can be asserted on. */
   let seen: { headers: Record<string, string>; body: string }[] = []
+  /** How long the stubbed provider takes to answer, so calls overlap. */
+  let slowReplyMs = 0
+  /** Whether the stubbed provider takes the request and closes the connection
+   *  without answering, which is what a fetch timeout looks like from here. */
+  let hangUp = false
+  /** Where the stubbed provider redirects to, when it does. */
+  let redirectTo: string | null = null
+  /** An answer written as raw bytes rather than JSON of reply.body. */
+  let rawReply: Buffer | null = null
   let reply: { status: number; body: unknown } = {
     status: 200,
     body: { usage: { input_tokens: 1_000_000, output_tokens: 0 }, content: [{ text: 'hi' }] },
@@ -178,8 +206,24 @@ describe('spending a key against a budget', {
           headers: req.headers as Record<string, string>,
           body: Buffer.concat(chunks).toString('utf8'),
         })
-        res.writeHead(reply.status, { 'content-type': 'application/json' })
-        res.end(JSON.stringify(reply.body))
+        if (hangUp) {
+          req.socket.destroy()
+          return
+        }
+        if (redirectTo !== null) {
+          res.writeHead(307, { location: redirectTo })
+          res.end()
+          return
+        }
+        if (rawReply !== null) {
+          res.writeHead(200, { 'content-type': 'application/json' })
+          res.end(rawReply)
+          return
+        }
+        setTimeout(() => {
+          res.writeHead(reply.status, { 'content-type': 'application/json' })
+          res.end(JSON.stringify(reply.body))
+        }, slowReplyMs)
       })
     })
     await new Promise<void>((resolve) => stub.listen(0, '127.0.0.1', resolve))
@@ -213,6 +257,9 @@ describe('spending a key against a budget', {
 
   beforeEach(async () => {
     seen = []
+    hangUp = false
+    redirectTo = null
+    rawReply = null
     generations.length = 0
     reply = {
       status: 200,
@@ -292,6 +339,119 @@ describe('spending a key against a budget', {
     assert.equal(seen.length, 1, 'a refused call still reached the provider')
   })
 
+  test('a burst of calls cannot all fit under a cap that fits one', async () => {
+    // Each call can cost up to 100 output tokens at $30 a million, and the
+    // provider is slow. Checked rather than reserved, all eight read the same
+    // spend, all eight fitted, and all eight went out against a cap with room
+    // for three.
+    await ready(0.01)
+    reply = { status: 200, body: { usage: { input_tokens: 0, output_tokens: 100 }, content: [] } }
+    slowReplyMs = 300
+    try {
+      const token = await engineToken()
+      const results = await Promise.all(
+        Array.from({ length: 8 }, () => call(token, { model: 'test-model', max_tokens: 100, messages: [] })),
+      )
+      const admitted = results.filter((r) => r.status === 200).length
+      assert.ok(admitted >= 1, 'not even one call fitted')
+      assert.equal(seen.length, admitted)
+    } finally {
+      slowReplyMs = 0
+    }
+    // Settled to what was used, with nothing left held, and within the cap.
+    const budgets = await listBudgets(api.pool, api.clock, org.orgId)
+    assert.ok(Math.abs(budgets[0]!.spentUsd - seen.length * 0.003) < 1e-9, `spent ${budgets[0]!.spentUsd}`)
+    assert.ok(budgets[0]!.spentUsd <= 0.01, `${seen.length} concurrent calls spent ${budgets[0]!.spentUsd} against a cap of 0.01`)
+  })
+
+  test('a call that fails gives back what it held', async () => {
+    await ready(1)
+    reply = { status: 500, body: { error: { message: 'overloaded' } } }
+    const res = await call(await engineToken(), { model: 'test-model', max_tokens: 1000, messages: [] })
+    assert.equal(res.status, 500)
+    const budgets = await listBudgets(api.pool, api.clock, org.orgId)
+    assert.equal(budgets[0]!.spentUsd, 0, 'a failed call kept its reservation')
+  })
+
+  test('a call that may have been served keeps what it held, rather than costing nothing', async () => {
+    // The request went out and no answer came back: a fetch timeout after five
+    // minutes, or a connection that closed mid-answer. The provider may well
+    // have finished and billed it. Giving the reservation back made every
+    // answer long enough to outlast the timeout free against the cap.
+    await ready(1)
+    hangUp = true
+    const res = await call(await engineToken(), { model: 'test-model', max_tokens: 1000, messages: [] })
+    assert.notEqual(res.status, 200)
+    assert.equal(seen.length, 1, 'the request did not reach the provider')
+    const budgets = await listBudgets(api.pool, api.clock, org.orgId)
+    assert.ok(budgets[0]!.spentUsd > 0, 'a call the provider may have billed was recorded as free')
+    assert.ok(budgets[0]!.spentUsd <= 1)
+  })
+
+  test('a document or image the provider fetches itself is refused before the call', async () => {
+    // Under a hundred bytes of request, held as such, and a hundred page PDF
+    // billed at the provider: a burst of these all fit under a cap that any
+    // one of them could exceed.
+    await ready(100)
+    const token = await engineToken()
+    const refusals = [
+      { type: 'document', source: { type: 'url', url: 'https://example.test/big.pdf' } },
+      { type: 'image', source: { type: 'url', url: 'https://example.test/a.png' } },
+      { type: 'document', source: { type: 'file', file_id: 'file_1' } },
+      { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: 'JVBERi0=' } },
+    ]
+    for (const block of refusals) {
+      const res = await call(token, {
+        model: 'test-model', max_tokens: 10,
+        messages: [{ role: 'user', content: [{ type: 'tool_result', tool_use_id: 't', content: [block] }] }],
+      })
+      assert.equal(res.status, 400, JSON.stringify(block))
+      assert.match(res.text, /nothing in the request bounds/)
+    }
+    const tool = await call(token, {
+      model: 'test-model', max_tokens: 10, messages: [],
+      tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 50 }],
+    })
+    assert.equal(tool.status, 400)
+    assert.equal(seen.length, 0, 'a request whose cost nothing bounds reached the provider')
+    const budgets = await listBudgets(api.pool, api.clock, org.orgId)
+    assert.equal(budgets[0]!.spentUsd, 0)
+  })
+
+  test('text, inline images and client tools still go through', () => {
+    const inline = unboundedContent('anthropic', {
+      system: [{ type: 'text', text: 'hi' }],
+      tools: [{ name: 'lookup', input_schema: { type: 'object', properties: { source: { type: 'string' } } } },
+        { type: 'computer_20250124', name: 'computer' }],
+      messages: [{ role: 'user', content: [
+        { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0=' } },
+        { type: 'document', source: { type: 'text', media_type: 'text/plain', data: 'notes' } },
+      ] }],
+    })
+    assert.deepEqual(inline, { refused: null, images: 1, tools: true })
+    const openai = unboundedContent('openai', {
+      messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: 'data:image/png;base64,iVBORw0=' } }] }],
+    })
+    assert.deepEqual(openai, { refused: null, images: 1, tools: false })
+    assert.notEqual(unboundedContent('openai', {
+      messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: 'https://example.test/a.png' } }] }],
+    }).refused, null)
+    assert.notEqual(unboundedContent('openai', { web_search_options: {}, messages: [] }).refused, null)
+  })
+
+  test('only a failure to connect means a call never reached the provider', () => {
+    const failed = (code: string) =>
+      new TypeError('fetch failed', { cause: Object.assign(new Error(code), { code }) })
+    for (const code of ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT', 'ERR_TLS_CERT_ALTNAME_INVALID']) {
+      assert.equal(neverReachedProvider(failed(code)), true, code)
+    }
+    for (const code of ['UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT', 'UND_ERR_SOCKET', 'ECONNRESET']) {
+      assert.equal(neverReachedProvider(failed(code)), false, code)
+    }
+    assert.equal(neverReachedProvider(new Error('terminated')), false)
+    assert.equal(neverReachedProvider(undefined), false)
+  })
+
   test('a provider with no budget row cannot spend at all', async () => {
     // A missing cap reads as zero, not unlimited. The key is stored and there
     // is no allowance, so nothing goes out.
@@ -320,7 +480,55 @@ describe('spending a key against a budget', {
     const res = await call(await engineToken(), { model: 'test-model', stream: true, messages: [] })
     assert.equal(res.status, 400)
     assert.match(res.text, /budgeted key is non-streaming by design/)
+    // Spelled any other truthy way, it is refused the same.
+    for (const stream of ['true', 1]) {
+      const other = await call(await engineToken(), { model: 'test-model', stream, messages: [] })
+      assert.equal(other.status, 400, `stream: ${JSON.stringify(stream)} reached the provider`)
+    }
     assert.equal(seen.length, 0)
+  })
+
+  test('a redirect from the provider is not followed with the key', async () => {
+    // fetch follows a redirect to another origin and drops only Authorization
+    // on the way. x-api-key is the header Anthropic reads, so a base address
+    // that answered 307 sent the customer's decrypted key, and the prompt in
+    // the body, to whatever host the answer named.
+    const caught: Record<string, string>[] = []
+    const elsewhere = createHttpServer((req, res) => {
+      caught.push(req.headers as Record<string, string>)
+      req.resume()
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ usage: { input_tokens: 1, output_tokens: 1 }, content: [] }))
+    })
+    await new Promise<void>((resolve) => elsewhere.listen(0, '127.0.0.1', resolve))
+    try {
+      const where = elsewhere.address()
+      redirectTo = `http://localhost:${typeof where === 'object' && where ? where.port : 0}/v1/messages`
+      await ready(100)
+      const res = await call(await engineToken(), { model: 'test-model', messages: [] })
+      assert.equal(caught.length, 0, `the key followed the redirect: ${caught[0]?.['x-api-key'] ?? ''}`)
+      assert.equal(res.status, 502, res.text)
+      assert.ok(!res.text.includes(KEY))
+      // A redirect is not a completion, so nothing it held is kept.
+      const budgets = await listBudgets(api.pool, api.clock, org.orgId)
+      assert.equal(budgets[0]!.spentUsd, 0)
+    } finally {
+      await new Promise<void>((resolve) => elsewhere.close(() => resolve()))
+    }
+  })
+
+  test('an answer larger than any completion is not read into memory', async () => {
+    // The body was read with res.text(), however large. Nothing a budgeted,
+    // non-streaming completion returns comes near the limit, so a body past it
+    // is a provider, or a gateway named as one, that is not behaving.
+    await ready(100)
+    rawReply = Buffer.alloc(17 * 1024 * 1024, 0x20)
+    const res = await call(await engineToken(), { model: 'test-model', messages: [] })
+    assert.equal(res.status, 502, res.text.slice(0, 200))
+    assert.ok(res.text.length < 4096, 'the oversized body was passed back to the caller')
+    // It may have been served and billed, so what was held is kept.
+    const budgets = await listBudgets(api.pool, api.clock, org.orgId)
+    assert.ok(budgets[0]!.spentUsd > 0)
   })
 
   test('no stored key is a refusal that says what to do', async () => {
@@ -551,4 +759,70 @@ describe('spending a key against a budget', {
     assert.deepEqual(generations, [])
   })
 
+  test('an OpenAI call is reserved for every choice it asks for, and one with no completion cap never goes out', async () => {
+    // OpenAI bills all n choices. Reserved for one, eight concurrent calls of
+    // n:8 each held $0.003 and were each billed $0.024, so all eight fitted
+    // under a cap with room for two and spent almost four times it.
+    await setBudget(api.pool, api.clock, {
+      analytics: testAnalytics(),
+      orgId: org.orgId, provider: 'openai', capUsd: 0.05,
+      actorLabel: 'a test', actorUserId: null,
+    })
+    await saveKey(api.pool, api.clock, keyring, {
+      analytics: testAnalytics(),
+      orgId: org.orgId, provider: 'openai', key: ['sk', 'proj'].join('-') + '-' + 'e'.repeat(40),
+      actorLabel: 'a test', actorUserId: null,
+    })
+    const token = await engineToken()
+    const openai = async (body: unknown) => {
+      const res = await api.fetch('/byok/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: JSON.stringify(body),
+      })
+      return { status: res.status, text: await res.text() }
+    }
+    reply = { status: 200, body: { usage: { prompt_tokens: 0, completion_tokens: 800 }, choices: [] } }
+    slowReplyMs = 300
+    try {
+      const results = await Promise.all(
+        Array.from({ length: 8 }, () => openai({ model: 'test-model', n: 8, max_tokens: 100, messages: [] })),
+      )
+      assert.ok(results.some((r) => r.status === 200), 'not even one call fitted')
+    } finally {
+      slowReplyMs = 0
+    }
+    const spent = (await listBudgets(api.pool, api.clock, org.orgId)).find((b) => b.provider === 'openai')!.spentUsd
+    assert.ok(spent <= 0.05, `${seen.length} concurrent calls spent ${spent} against a cap of 0.05`)
+
+    seen = []
+    for (const body of [
+      { model: 'test-model', messages: [] },
+      { model: 'test-model', max_completion_tokens: null, messages: [] },
+      { model: 'test-model', max_tokens: 10, n: 0, messages: [] },
+      { model: 'test-model', max_tokens: '10', messages: [] },
+    ]) {
+      const res = await openai(body)
+      assert.equal(res.status, 400, JSON.stringify(body))
+    }
+    assert.equal(seen.length, 0, 'a call with no bound reached the provider')
+  })
+
+  test('calls cheaper than the fourth decimal place still add up', async () => {
+    // spent_usd keeps four places. Each reservation of 0.000149 was stored as
+    // 0.0001, and settling subtracted 0.000149 and added 0.000098, which rounds
+    // back to zero: twenty calls that cost 0.00196 together recorded nothing.
+    await ready(100)
+    for (let i = 0; i < 20; i++) {
+      const borrowed = await borrowKey(api.pool, api.clock, keyring, {
+        orgId: org.orgId, provider: 'anthropic', estimatedUsd: 0.000149,
+      })
+      await recordSpend(api.pool, api.clock, {
+        orgId: org.orgId, provider: 'anthropic', usd: 0.000098,
+        period: borrowed.budget.period, reservedUsd: borrowed.reservedUsd,
+      })
+    }
+    const spent = (await listBudgets(api.pool, api.clock, org.orgId))[0]!.spentUsd
+    assert.ok(spent >= 0.00196, `twenty calls costing 0.000098 each recorded ${spent}`)
+  })
 })

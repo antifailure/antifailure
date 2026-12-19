@@ -139,6 +139,22 @@ export interface SaveInput {
  * nothing will ever open again; they are kept for the record and swept
  * elsewhere.
  */
+/**
+ * An amount in the unit spent_usd keeps, numeric(12,4), rounded UP.
+ *
+ * Each write to spent_usd rounds to four places. A reservation of 0.000149
+ * was stored as 0.0001, and settling it subtracted the unrounded 0.000149 and
+ * added the real 0.000098, so the row went back to 0.0000: a call that cost
+ * just under its estimate was free. A thousand of them cost $0.098 and
+ * recorded nothing. Rounded up here, before the database sees it, the amount
+ * held and the amount released are the same number, and a call is charged at
+ * least the ten-thousandth of a dollar it began to spend.
+ */
+function upToFourPlaces(usd: number): number {
+  if (!(usd > 0)) return 0
+  return Math.ceil(usd * 10_000 - 1e-9) / 10_000
+}
+
 export async function saveKey(
   pool: Pool,
   clock: Clock,
@@ -263,6 +279,9 @@ export interface Borrowed {
   key: string
   fingerprint: string
   budget: Budget
+  /** What was charged to the budget up front, to be settled against the real
+   *  cost by recordSpend. Zero when no estimate was given. */
+  reservedUsd: number
 }
 
 /**
@@ -284,7 +303,7 @@ export async function borrowKey(
   input: { orgId: string; provider: Provider; estimatedUsd?: number },
 ): Promise<Borrowed> {
   const period = periodOf(clock.now())
-  const estimate = input.estimatedUsd ?? 0
+  const estimate = upToFourPlaces(input.estimatedUsd ?? 0)
 
   return pool.withTenant({ orgId: input.orgId }, async (db) => {
     const budget = await readBudget(db, input.orgId, input.provider, period)
@@ -301,12 +320,27 @@ export async function borrowKey(
           `Raise the cap or wait for the next month.`,
       )
     }
-    if (estimate > 0 && budget.spentUsd + estimate > budget.capUsd) {
-      throw new ProviderKeyError(
-        `This would take ${input.provider} past its cap: ` +
-          `${budget.spentUsd.toFixed(2)} spent plus ${estimate.toFixed(2)} estimated ` +
-          `against a cap of ${budget.capUsd.toFixed(2)} USD.`,
-      )
+    // The estimate is RESERVED, not compared. Compared, every request that
+    // arrived together read the same spent_usd, every one of them fitted, and
+    // all of them went out: the cap held one request at a time and nothing at
+    // all for a burst. The UPDATE takes the row lock and re-reads the row it
+    // waited for, so concurrent reservations queue and the cap counts each one
+    // the others made. Settled against the real cost by recordSpend.
+    if (estimate > 0) {
+      const reserved = await db.execute<{ spent_usd: string }>(sql`
+        UPDATE provider_budgets SET spent_usd = spent_usd + ${estimate}
+        WHERE provider = ${input.provider} AND period = ${period}::date
+          AND spent_usd + ${estimate} <= cap_usd
+        RETURNING spent_usd`)
+      if (reserved.length === 0) {
+        const now = await readBudget(db, input.orgId, input.provider, period)
+        throw new ProviderKeyError(
+          `This would take ${input.provider} past its cap: ` +
+            `${(now?.spentUsd ?? budget.spentUsd).toFixed(2)} spent or held for calls in flight, ` +
+            `plus ${estimate.toFixed(2)} this call could cost at most, against a cap of ` +
+            `${budget.capUsd.toFixed(2)} USD.`,
+        )
+      }
     }
 
     // key_version is selected because the row decides which key opens it, and
@@ -335,7 +369,7 @@ export async function borrowKey(
       { ciphertext: row.ciphertext, nonce: row.nonce, keyVersion: row.key_version },
       { orgId: input.orgId, provider: input.provider },
     )
-    return { key, fingerprint: row.fingerprint, budget }
+    return { key, fingerprint: row.fingerprint, budget, reservedUsd: estimate > 0 ? estimate : 0 }
   })
 }
 
@@ -363,9 +397,14 @@ export async function recordSpend(
      * is the cap it has to count against.
      */
     period?: string
+    /** What borrowKey reserved for this call, which this replaces with the real
+     *  cost: released in full when the call cost nothing. */
+    reservedUsd?: number
   },
 ): Promise<Budget | null> {
-  if (!(input.usd > 0)) return null
+  const reserved = input.reservedUsd && input.reservedUsd > 0 ? upToFourPlaces(input.reservedUsd) : 0
+  const usd = input.usd > 0 ? upToFourPlaces(input.usd) : 0
+  if (usd === 0 && reserved === 0) return null
   const period = input.period ?? periodOf(clock.now())
   return pool.withTenant({ orgId: input.orgId }, async (db) => {
     // Added in SQL rather than read-modify-written, so two runs finishing at
@@ -376,12 +415,13 @@ export async function recordSpend(
     // not there has to be an error somebody sees, not a zero.
     const updated = await db.execute<{ provider: Provider }>(sql`
       UPDATE provider_budgets
-      SET spent_usd = spent_usd + ${input.usd}, updated_at = ${clock.now().toISOString()}
+      SET spent_usd = GREATEST(0, spent_usd - ${reserved} + ${usd}),
+          updated_at = ${clock.now().toISOString()}
       WHERE provider = ${input.provider} AND period = ${period}::date
       RETURNING provider`)
     if (updated.length === 0) {
       throw new ProviderKeyError(
-        `${input.usd.toFixed(6)} USD was spent on ${input.provider} and there is no budget row ` +
+        `${usd.toFixed(6)} USD was spent on ${input.provider} and there is no budget row ` +
           `for ${period.slice(0, 7)} to charge it to, so it has not been recorded. ` +
           `Set a cap for that month; until then the spend is not counted against anything.`,
       )
