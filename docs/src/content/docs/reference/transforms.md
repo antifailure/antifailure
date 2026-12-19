@@ -27,7 +27,7 @@ before anything runs.
 | `empty_json` | no | Replaces a JSON value with an empty one of the same kind, an object or an array. This is what empties a JSON column that cannot hold null, which nullify cannot do. |
 | `empty_string` | no | Sets the column to an empty string. For a string column an application reads as never null, where nullify would break the reader and a hash would keep a value that is not needed. |
 | `first_name` | no | Replaces a given name with a synthetic one. |
-| `free_text` | no | Replaces prose with synthetic prose of a similar length, so a layout built for three paragraphs still gets three paragraphs. |
+| `free_text` | no | Replaces prose with synthetic prose of the same length, so a layout built for three paragraphs still gets three paragraphs. |
 | `hash_hex` | yes | Replaces a value with a keyed hash of the same length. Equality is preserved and nothing else is. |
 | `int_fpe` | no | Replaces an integer with a different one of the same digit count and sign, so range checks and column widths still hold. |
 | `ip` | no | Replaces an IP address with one from a documentation range reserved by RFC 5737, which can never route anywhere. |

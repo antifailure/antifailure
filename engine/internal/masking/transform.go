@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 // Transform rewrites one value.
@@ -111,7 +112,7 @@ func (a arrayTransform) Apply(k *Key, c Column, in *string) (*string, error) {
 	}
 	elements, err := parseArrayLiteral(*in)
 	if err != nil {
-		return nil, fmt.Errorf("masking: each:%s on %s received %q, which is not a one dimensional array value; nested arrays and arrays with explicit bounds are not supported", a.inner.Name(), c, *in)
+		return nil, fmt.Errorf("masking: each:%s on %s received %s, which is not a one dimensional array value; nested arrays and arrays with explicit bounds are not supported", a.inner.Name(), c, describeValue(*in))
 	}
 	out := make([]*string, len(elements))
 	for i, elem := range elements {
@@ -220,6 +221,42 @@ func parseArrayLiteral(s string) ([]*string, error) {
 		elements = append(elements, str(elem))
 	}
 	return elements, nil
+}
+
+// describeValue says what a value a transform refused looks like, without the
+// value. The value is production data and the error is not: it is printed,
+// written into the failure event the control plane and the pull request
+// comment read, and kept in CI logs, and redaction there removes credentials
+// rather than a date of birth or a national id that a date_shift or int_fpe
+// rule was given. credit_card already reports a digit count for the same
+// reason. The length and the kinds of character are enough to find the row
+// with a query on the source, which is where the value belongs.
+func describeValue(s string) string {
+	var digits, letters, other bool
+	for _, r := range s {
+		switch {
+		case unicode.IsDigit(r):
+			digits = true
+		case unicode.IsLetter(r):
+			letters = true
+		default:
+			other = true
+		}
+	}
+	var kinds []string
+	if digits {
+		kinds = append(kinds, "digits")
+	}
+	if letters {
+		kinds = append(kinds, "letters")
+	}
+	if other {
+		kinds = append(kinds, "other characters")
+	}
+	if len(kinds) == 0 {
+		return "an empty value"
+	}
+	return fmt.Sprintf("a value of %d characters (%s)", utf8.RuneCountInString(s), strings.Join(kinds, ", "))
 }
 
 // errNotOneDimensionalArray is a sentinel error returned by parseArrayLiteral.
@@ -725,7 +762,7 @@ func (intFPETransform) Apply(k *Key, c Column, in *string) (*string, error) {
 	digits := strings.TrimPrefix(s, "-")
 	n, err := strconv.ParseUint(digits, 10, 64)
 	if err != nil {
-		return nil, fmt.Errorf("masking: int_fpe on %s received %q, which is not an integer", c, *in)
+		return nil, fmt.Errorf("masking: int_fpe on %s received %s, which is not an integer", c, describeValue(*in))
 	}
 	width := len(digits)
 	// Zero maps to zero. A count of zero, a balance of zero, and an identifier
@@ -849,7 +886,7 @@ func (dateShiftTransform) Apply(k *Key, c Column, in *string) (*string, error) {
 		}
 		return str(shifted.Format(layout)), nil
 	}
-	return nil, fmt.Errorf("masking: date_shift on %s could not parse %q as a date or timestamp", c, s)
+	return nil, fmt.Errorf("masking: date_shift on %s could not parse %s as a date or timestamp", c, describeValue(s))
 }
 
 // numericNoiseTransform perturbs a number by a bounded percentage.
@@ -878,7 +915,7 @@ func (numericNoiseTransform) Apply(k *Key, c Column, in *string) (*string, error
 	}
 	v, err := strconv.ParseFloat(s, 64)
 	if err != nil {
-		return nil, fmt.Errorf("masking: numeric_noise on %s received %q, which is not a number", c, *in)
+		return nil, fmt.Errorf("masking: numeric_noise on %s received %s, which is not a number", c, describeValue(*in))
 	}
 	if v == 0 {
 		// Zero is a statement, not a magnitude. Perturbing it would turn "no
@@ -1202,9 +1239,9 @@ func luhnCheckDigit(body string) int {
 	return (10 - sum%10) % 10
 }
 
-// freeTextTransform replaces prose with prose of a similar length.
+// freeTextTransform replaces prose with prose of the same length.
 //
-// Length similarity is the point. A column holding a review or a support note
+// Keeping the length is the point. A column holding a review or a support note
 // is rendered somewhere, and replacing three paragraphs with the word "text"
 // means the layout that has to hold three paragraphs is never exercised.
 type freeTextTransform struct{}
@@ -1212,7 +1249,7 @@ type freeTextTransform struct{}
 func (freeTextTransform) Name() string { return "free_text" }
 
 func (freeTextTransform) Describe() string {
-	return "Replaces prose with synthetic prose of a similar length, so a layout built for three paragraphs still gets three paragraphs."
+	return "Replaces prose with synthetic prose of the same length, so a layout built for three paragraphs still gets three paragraphs."
 }
 
 func (freeTextTransform) PreservesUniqueness() bool { return false }
@@ -1244,8 +1281,13 @@ func (freeTextTransform) Apply(k *Key, c Column, in *string) (*string, error) {
 	if i := strings.LastIndexByte(text, ' '); i > 0 && len(text) == target {
 		text = text[:i] + strings.Repeat(".", target-i)
 	}
-	if text == "" {
-		text = strings.Repeat(".", target)
+	// The cut can land on the space between two words, and trimming that space
+	// left the value one short: a four character value came back as three,
+	// which CHECK (char_length(last4) = 4) refuses. Padded to the input's
+	// length exactly, the same way a trimmed fragment is, which also covers a
+	// value the trim emptied. The words are ASCII, so bytes count runes here.
+	if len(text) < target {
+		text += strings.Repeat(".", target-len(text))
 	}
 	return str(text), nil
 }
