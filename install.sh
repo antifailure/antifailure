@@ -1,4 +1,5 @@
 #!/bin/sh
+{
 # Antifailure installer.
 #
 # Downloads the newest build for this platform (or the one AF_VERSION names),
@@ -9,6 +10,24 @@
 # into is as likely to be an Alpine container as a laptop, and a script that
 # needs bash on a machine without it fails with a syntax error rather than a
 # message.
+#
+# EVERYTHING BELOW THE FIRST LINE IS ONE COMMAND, between the brace above and
+# the one on the last line. It is not indented, because the brace is there for
+# the way sh reads this file and not for anything the script does. sh runs a
+# script it is being piped as it reads it, one command at a time, so a download
+# that stopped part way used to be an installer that ran part way: curl failed,
+# sh had already run what arrived, and the end of the stream read as the end of
+# the script. A cut between the command that swaps the runner in and the one
+# that writes af left an upgrade holding the new runner under the old af, and
+# exited 0 with nothing printed after "Checksum verified". A command in braces
+# is not run until its closing brace has been read, so a script that did not
+# all arrive is a syntax error where it stops, and nothing in it has happened.
+#
+# The brace opens on the second line, above this comment, for the same reason.
+# Opened below the header, it would leave every cut inside the header holding
+# nothing but comment, which sh runs as an empty script and reports as a
+# success. A piece no longer than the first line is the one kind that can
+# still do that, and it runs nothing either.
 set -eu
 
 REPO="antifailure/antifailure"
@@ -944,3 +963,8 @@ else
   next_steps_full "$(display_path "$BIN_DIR")"
 fi
 node_note
+# The brace opened on the second line closes on the line below, and nothing may
+# follow it, on that line or after it. Whatever did would be outside the brace,
+# so a download that stopped just before it would run the whole installer and
+# leave it out without a word, which is the defect the brace is for.
+}
