@@ -6,6 +6,7 @@ import { useSession, rest, ApiError } from "@/lib/api";
 import { LogoMark } from "@/components/icons";
 import { Badge, Button, Card, Field, Lede, LinkButton, Standalone, inputClass } from "@/components/ui";
 import { when } from "@/lib/format";
+import { normaliseDeviceCode as normalise, requestForCode } from "@/lib/device";
 
 interface Pending {
   userCode: string;
@@ -13,12 +14,6 @@ interface Pending {
   scopes: string[];
   expiresAt: string;
   organization: string | null;
-}
-
-/** Eight characters, grouped, the way the terminal prints it. */
-function normalise(raw: string): string {
-  const bare = raw.toUpperCase().replace(/[^A-Z0-9]/g, "");
-  return bare.slice(0, 8);
 }
 
 function Approve() {
@@ -29,6 +24,10 @@ function Approve() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<"approved" | "denied" | null>(null);
+
+  // Approve and Refuse act on the request looked up, so it is offered only
+  // while the field still holds its code. See lib/device.ts.
+  const shown = requestForCode(pending, code);
 
   const signedIn = session.status === "ready" && session.data?.signedIn;
   const csrf = session.data?.csrfToken ?? "";
@@ -134,25 +133,29 @@ function Approve() {
         </Button>
       </form>
 
-      {pending ? (
+      {shown ? (
         <div className="mt-6">
           <Card title="This is what it is asking for">
             <dl className="space-y-3 px-4 py-4">
               <div>
+                <dt className="text-[11px] uppercase tracking-[0.08em] text-dim">Code</dt>
+                <dd className="mt-1 font-mono text-[13px] tracking-[0.18em] text-ink">{shown.userCode}</dd>
+              </div>
+              <div>
                 <dt className="text-[11px] uppercase tracking-[0.08em] text-dim">Client</dt>
-                <dd className="mt-1 text-[13px] text-ink">{pending.clientLabel}</dd>
+                <dd className="mt-1 text-[13px] text-ink">{shown.clientLabel}</dd>
               </div>
               <div>
                 <dt className="text-[11px] uppercase tracking-[0.08em] text-dim">Scopes</dt>
                 <dd className="mt-1.5 flex flex-wrap gap-1.5">
-                  {pending.scopes.map((s) => (
+                  {shown.scopes.map((s) => (
                     <Badge key={s}>{s}</Badge>
                   ))}
                 </dd>
               </div>
               <div>
                 <dt className="text-[11px] uppercase tracking-[0.08em] text-dim">Expires</dt>
-                <dd className="mt-1 text-[13px] text-ink">{when(pending.expiresAt)}</dd>
+                <dd className="mt-1 text-[13px] text-ink">{when(shown.expiresAt)}</dd>
               </div>
             </dl>
             <div className="flex flex-wrap gap-2 border-t border-rule px-4 py-3">
@@ -165,7 +168,7 @@ function Approve() {
                   try {
                     await rest("/auth/device/approve", {
                       method: "POST",
-                      body: { user_code: pending.userCode },
+                      body: { user_code: shown.userCode },
                       csrf,
                     });
                     setOutcome("approved");
@@ -187,7 +190,7 @@ function Approve() {
                   try {
                     await rest("/auth/device/deny", {
                       method: "POST",
-                      body: { user_code: pending.userCode },
+                      body: { user_code: shown.userCode },
                       csrf,
                     });
                     setOutcome("denied");
