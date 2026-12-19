@@ -26,6 +26,7 @@ package secrets
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
@@ -80,6 +81,18 @@ type VaultBackend struct {
 	// path.
 	cached map[string]string
 	loaded bool
+
+	// login serialises an AppRole's first login. refused is a first login
+	// Vault turned down, remembered rather than tried again on the next
+	// variable: from Vault 1.13 a role that fails five logins is locked out for
+	// fifteen minutes by default, so a login per variable would lock every
+	// runner that shares the role out of Vault. A login that failed for any
+	// other reason, a 500 or a dropped connection, is not remembered and is
+	// tried again on the next read. loginFailure is the last failure of either
+	// kind, for Caveat.
+	login        sync.Mutex
+	refused      error
+	loginFailure error
 
 	// mixUp remembers whether this mount is being read as the wrong KV
 	// version, asked once and then reported on every lookup.
@@ -151,9 +164,18 @@ func (v *VaultBackend) Describe() string {
 // and reporting it as "connection refused" would send an operator to the
 // network rather than to the unseal keys.
 //
-// The token is not checked here. A token that has expired is discovered on the
+// A token is not checked here. A token that has expired is discovered on the
 // first lookup and handled by the refresh rule, and checking it here would cost
-// a second round trip to learn something the lookup learns for free.
+// a second round trip to learn something the lookup learns for free. An AppRole
+// is different: it has no token until it logs in, and it logs in here, because
+// this is the first time anything asks whether the source can be used.
+//
+// A login that fails does NOT make the source unusable. Available caches this
+// answer for the process and the chain skips an unusable source and asks the
+// next one, so a refused secret id reported here would hand every variable to
+// .env, or to nothing, until a restart, with no error. A Vault that answers is
+// usable; a refused login is reported on every lookup as a rejected credential
+// (AF-SEC-002), the way a refused token is, and at startup through Caveat.
 func (v *VaultBackend) Reach(ctx context.Context) error {
 	resp, err := cloudauth.Do(ctx, cloudauth.Request{
 		Method:  "GET",
@@ -177,7 +199,83 @@ func (v *VaultBackend) Reach(ctx context.Context) error {
 	default:
 		return fmt.Errorf("answered %d to a health check", resp.Status)
 	}
+	if _, err := v.heldToken(ctx); err != nil {
+		// Reachable, and the login failed. The mount check needs a token, so
+		// it waits for the read that has one.
+		return nil
+	}
 	return v.checkMountVersion(ctx)
+}
+
+// Caveat is what the startup line adds beside a usable source: an AppRole
+// login that failed, in Vault's own words, so that a refused secret id is
+// reported at startup without taking the source out of the chain.
+func (v *VaultBackend) Caveat() string {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.token != "" || v.loginFailure == nil {
+		return ""
+	}
+	if v.refused != nil {
+		return reason(v.refused) + "; every variable looked up here will be reported as refused"
+	}
+	return reason(v.loginFailure) + "; the login will be tried again on the first lookup"
+}
+
+// heldToken returns the token to present, logging in first when an AppRole is
+// configured and has no token yet.
+//
+// Without it a source built from VAULT_ROLE_ID and VAULT_SECRET_ID, with no
+// VAULT_TOKEN, sent its first read with no token at all, because the login was
+// a method nothing in the product called. Vault 1.10 and later refuse that read
+// with 403, and the one refresh a rejected credential is given was spent on
+// the first login: a token that expired later in the process then had none
+// left. Vault 1.6 to 1.9 answer 400 "missing client token" instead, which is
+// not a rejected credential, so nothing ever logged in and every lookup failed.
+//
+// Asked on the read as well as in Reach, because Lookup can be reached without
+// Available having run, and a login that depended on the caller having asked
+// the other question first would be the same omission one level up.
+//
+// A refused first login is remembered and returned as it is, a rejected
+// credential, so the lookup spends its one refresh on one more login and then
+// reports AF-SEC-002. Any other failure is returned as an ordinary error and
+// tried again next time, because a 500 that spent the refresh left a token
+// that expired later with nothing to renew it.
+func (v *VaultBackend) heldToken(ctx context.Context) (string, error) {
+	held := func() (string, bool, error) {
+		v.mu.Lock()
+		defer v.mu.Unlock()
+		// A refresh after a refused first login may since have succeeded, and
+		// its token is then the answer rather than the old refusal.
+		if v.token != "" || v.cfg.RoleID == "" {
+			return v.token, true, nil
+		}
+		if v.refused != nil {
+			return "", true, v.refused
+		}
+		return "", false, nil
+	}
+	if token, done, err := held(); done {
+		return token, err
+	}
+
+	v.login.Lock()
+	defer v.login.Unlock()
+	if token, done, err := held(); done {
+		return token, err
+	}
+	err := v.Refresh(ctx)
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if err != nil {
+		v.loginFailure = err
+		if errors.Is(err, ErrRejected) {
+			v.refused = err
+		}
+		return "", err
+	}
+	return v.token, nil
 }
 
 // checkMountVersion catches the misconfiguration that is otherwise silent.
@@ -310,9 +408,10 @@ func (v *VaultBackend) load(ctx context.Context) (map[string]string, error) {
 //
 // Nil data with a nil error means the path is not there.
 func (v *VaultBackend) read(ctx context.Context, path string) (map[string]string, error) {
-	v.mu.Lock()
-	token := v.token
-	v.mu.Unlock()
+	token, err := v.heldToken(ctx)
+	if err != nil {
+		return nil, err
+	}
 
 	full := v.cfg.Address + "/v1/" + v.cfg.Mount + "/" + path
 	if !v.cfg.KVv1 {
@@ -465,8 +564,20 @@ func (v *VaultBackend) Refresh(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("cannot be reached: %s", err)
 	}
-	if resp.Status != 200 {
+	switch {
+	case resp.Status == 200:
+	case resp.Status >= 400 && resp.Status < 500 && resp.Status != 429:
+		// Vault refuses a wrong role id or secret id with 400, and a policy
+		// with 403: the role itself, which another login will not change.
 		return wrap(ErrRejected, "the AppRole login answered %d: %s",
+			resp.Status, vaultErrors(resp.Body))
+	default:
+		// A 500, a 503 from a standby, a 429: Vault having a bad moment. Not a
+		// refusal, so a first login that gets one is not remembered as refused
+		// and is tried again on the next read. The refresh after a token
+		// expired is a different path: Source.Lookup spends it before calling
+		// Refresh and reports any error from it as a rejection.
+		return fmt.Errorf("the AppRole login answered %d: %s",
 			resp.Status, vaultErrors(resp.Body))
 	}
 
@@ -494,9 +605,10 @@ func (v *VaultBackend) Refresh(ctx context.Context) error {
 
 // Login acquires the first token when the source is configured with an AppRole.
 //
-// Called before registration rather than lazily, so that a role id and secret id
-// that are wrong are reported once, at startup, rather than as a rejection on
-// whichever variable happened to be resolved first.
+// For a caller that wants the login made before anything else is asked. A
+// source nobody calls this on logs in the first time it is asked whether it can
+// be used, which the enterprise binary does at startup, or failing that on its
+// first read; see heldToken.
 func (v *VaultBackend) Login(ctx context.Context) error {
 	if v.cfg.RoleID == "" {
 		return nil
