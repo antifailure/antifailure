@@ -32834,6 +32834,15 @@ deploy/cd/health-gate.sh https://app.antifailure.dev <commit-you-rolled-back-to>
 It checks two things: that ` + "`" + `/readyz` + "`" + ` answers, and that it names the commit you
 expect. A healthy answer from the wrong commit is what a plain ` + "`" + `curl` + "`" + ` would miss.
 
+An answer that names no commit fails this check. A revision built with an empty
+` + "`" + `AF_COMMIT` + "`" + ` answers that way, so if the one you went back to is such a build,
+run the gate the way the automatic rollback does, which accepts an unnamed
+answer but still refuses a different commit:
+
+` + "`" + "`" + "`" + `sh
+HEALTH_GATE_ALLOW_UNNAMED=1 deploy/cd/health-gate.sh https://app.antifailure.dev <commit-you-rolled-back-to> 20 3
+` + "`" + "`" + "`" + `
+
 **4. The migration that already applied.**
 
 ` + "`" + `web/packages/db` + "`" + `'s migration runner has no down migration and has never had
