@@ -2802,8 +2802,13 @@ export function createServer(options: ServerOptions) {
       // read as "handled" by the retry, so one transient error would turn into
       // a delivery refused forever while looking successful.
       await releaseDelivery(options.pool, { deliveryId, login }).catch(() => {})
-      const message = err instanceof Error ? err.message : String(err)
-      return c.json({ event, error: message }, 500)
+      // Thrown on, to app.onError, which every other failure on this server
+      // reaches. Answering here sent the error's own message, and a failed
+      // query's message is the whole statement with its parameters after it,
+      // so both went into GitHub's delivery log, which this control plane does
+      // not own, while this side wrote no log line and no row in the failure
+      // store for the request id on that answer to lead to.
+      throw err
     }
   })
 
@@ -3026,15 +3031,21 @@ export function createServer(options: ServerOptions) {
       return c.json({ error: 'The body is not a Stripe event.' }, 400)
     }
 
-    try {
-      const outcome = await handleStripeDelivery(options.pool, clock, billing.config, event, analytics)
-      return c.json(outcome, 200)
-    } catch (err) {
-      // A real failure on our side, and the retry is wanted: a database that
-      // was briefly unreachable must not lose the event that says somebody paid.
-      const message = err instanceof Error ? err.message : String(err)
-      return c.json({ event: event.id, type: event.type, error: message }, 500)
-    }
+    // Not caught. A failure in here is a real one on our side, and the retry
+    // is wanted: a database that was briefly unreachable must not lose the
+    // event that says somebody paid. So it escapes to app.onError, which
+    // answers the 500 Stripe retries on, writes the log line, and counts it in
+    // the failure store. Catching it here to answer with the error's message
+    // did neither of the last two, and the message of a failed query is the
+    // statement and its parameters, which here include the billing object the
+    // event carried.
+    //
+    // Unlike the GitHub endpoint, nothing has to be given back first. The
+    // claim on a Stripe event is its billing_events row, written in the same
+    // transaction as the work, so a failure rolls it back with the rest and
+    // the retry is handled as though it were the first attempt.
+    const outcome = await handleStripeDelivery(options.pool, clock, billing.config, event, analytics)
+    return c.json(outcome, 200)
   })
 
   // -------------------------------------------------------------------------
