@@ -595,7 +595,16 @@ func (r *Runtime) Down(ctx context.Context, envID string) (provider.Teardown, er
 		// network, and the network could then never be removed either, so
 		// "the state goes away with the environment" would have been false in
 		// exactly the way nobody checks.
-		case dockerutil.KindService, dockerutil.KindSidecar, dockerutil.KindEmulator:
+		//
+		// The network_delay helper is here because the environment created it
+		// and nothing else owns it either. The fault removes each helper it
+		// starts before moving on, and labels it as this environment's so that
+		// a run killed between the create and that remove leaves something
+		// this sweep finds. With its kind left out of this list the sweep found it
+		// and skipped it, and nothing else in the engine removes one, so it
+		// stayed on the daemon and af down did not name it among what it
+		// could not remove.
+		case dockerutil.KindService, dockerutil.KindSidecar, dockerutil.KindEmulator, dockerutil.KindNetem:
 		default:
 			// The database branch carries this environment's label because it
 			// belongs to this environment, but the database provider owns it.
