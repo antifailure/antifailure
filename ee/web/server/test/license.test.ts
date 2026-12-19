@@ -7,10 +7,13 @@
 // process. This file is the cheap half: the refusals a token can produce, and
 // the states a valid one moves through, driven directly.
 
-import { describe, it } from 'node:test'
+import { after, before, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { generateKeyPairSync, randomUUID, sign } from 'node:crypto'
-import { clearExtensions, hasSignInPolicy, registeredExtensions, setSignInPolicy, FakeClock, setPermissionResolver, hasPermissionResolver } from '@antifailure/api'
+import { generateKeyPairSync, randomBytes, randomUUID, sign } from 'node:crypto'
+import postgres from 'postgres'
+import { clearExtensions, decideSignIn, hasSignInPolicy, registeredExtensions, setSignInPolicy, FakeClock, setPermissionResolver, hasPermissionResolver } from '@antifailure/api'
+import { createPool, migrate, type Pool } from '@antifailure/db'
+import { enforce } from '@antifailure-ee/sso'
 import {
   LicenseRefused,
   evaluate,
@@ -20,6 +23,9 @@ import {
   trustedKeys,
 } from '../src/license.ts'
 import { registerEnterprise, seatsFrom } from '../src/register.ts'
+import { adminUrl, appUrl, available } from './harness.ts'
+
+const hasDatabase = await available()
 
 function key(): { kid: string; publicKeys: string; token: (claims: object) => string; other: string } {
   const kid = `k-${randomUUID().slice(0, 8)}`
@@ -341,3 +347,179 @@ describe('registering the enterprise edition', () => {
     setPermissionResolver(null)
   })
 })
+
+describe(
+  'a license that stops permitting single sign-on',
+  { skip: hasDatabase ? false : 'no Postgres at AF_TEST_DATABASE_URL' },
+  () => {
+    let admin: postgres.Sql
+    let pool: Pool
+    let orgId: string
+    let ownerId: string
+
+    before(async () => {
+      admin = postgres(adminUrl, { max: 2, connect_timeout: 30, onnotice: () => {} })
+      await migrate(admin)
+      await admin.unsafe(`ALTER ROLE antifailure_app LOGIN PASSWORD 'app-test-password'`)
+      pool = createPool({ url: appUrl(), max: 3, connectTimeoutSeconds: 30, statementTimeoutSeconds: 60 })
+
+      // An organization entitled to single sign-on by its plan, with a
+      // connection it has REQUIRED. Seeded as rows and enforced by the real
+      // `enforce`, so the state under test is the one the product produces.
+      const slug = `lapse-${randomUUID().slice(0, 8)}`
+      const [org] = await admin<{ id: string }[]>`
+        INSERT INTO organizations (slug, name, plan) VALUES (${slug}, 'Lapse', 'enterprise')
+        RETURNING id`
+      orgId = org!.id
+      const [owner] = await admin<{ id: string }[]>`
+        INSERT INTO users (github_id, github_login, email, name)
+        VALUES (${Math.floor(Math.random() * 1e12)}, ${slug}, ${`owner@${slug}.test`}, 'Owner')
+        RETURNING id`
+      ownerId = owner!.id
+      await admin`INSERT INTO members (org_id, user_id, role) VALUES (${orgId}, ${ownerId}, 'owner')`
+      const [connection] = await admin<{ id: string }[]>`
+        INSERT INTO sso_connections (
+          org_id, handle, kind, display_name, enabled, default_role,
+          idp_entity_id, idp_sso_url, idp_certificates)
+        VALUES (
+          ${orgId}, ${randomBytes(32).toString('base64url')}, 'saml', 'Lapse directory', true, 'member',
+          ${`https://idp.test/${slug}`}, 'https://idp.test/sso', ${admin.array([] as string[])})
+        RETURNING id`
+      await enforce({
+        pool,
+        orgId,
+        connectionId: connection!.id,
+        actorUserId: ownerId,
+        actorLabel: 'owner',
+        now: new Date('2026-01-01T00:00:00.000Z'),
+      })
+    })
+
+    after(async () => {
+      clearExtensions()
+      setSignInPolicy(null)
+      setPermissionResolver(null)
+      await admin`DELETE FROM audit_entries WHERE org_id = ${orgId}`
+      await admin`DELETE FROM organizations WHERE id = ${orgId}`
+      await admin`DELETE FROM users WHERE id = ${ownerId}`
+      await pool.close()
+      await admin.end({ timeout: 5 })
+    })
+
+    /** What the recovery code route answers right now, which is the last way
+     *  into an organization that requires single sign-on. */
+    async function recoveryRouteStatus(): Promise<number> {
+      const sso = registeredExtensions().find((e) => e.name === 'sso')!
+      const route = sso.routes.find((r) => r.path === '/sso/break-glass')!
+      // A request with no session cookie, so the two answers it can get are
+      // told apart without a database: 402 is the gate refusing it, and 401 is
+      // the route behind the gate asking the person to sign in first, which is
+      // the route answering.
+      const unsigned = {
+        req: { header: () => undefined },
+        json: (body: unknown, status: number) => new Response(JSON.stringify(body), { status }),
+      }
+      const response = await route.handler(unsigned as never)
+      return response.status
+    }
+
+    function registerUnder(env: NodeJS.ProcessEnv, clock: FakeClock): void {
+      clearExtensions()
+      setSignInPolicy(null)
+      setPermissionResolver(null)
+      registerEnterprise({
+        pool,
+        clock,
+        baseUrl: 'https://enterprise.test',
+        appBaseUrl: 'https://enterprise.test/',
+        secureCookies: true,
+        env,
+        log: () => {},
+        encryptionKey: Buffer.alloc(32, 7),
+      })
+    }
+
+    function licensedFor(k: ReturnType<typeof key>, features: string[]): NodeJS.ProcessEnv {
+      return {
+        AF_LICENSE_KEY: k.token({ id: 'lic-lapse', org: 'acme', features, expires_at: '2026-03-01T00:00:00Z' }),
+        AF_ORG: 'acme',
+        AF_LICENSE_PUBLIC_KEYS: k.publicKeys,
+      }
+    }
+
+    /** The requirement holds, and the recovery codes are there to get round it. */
+    async function assertRequired(state: string): Promise<void> {
+      assert.equal(
+        await recoveryRouteStatus(), 401,
+        `the license is ${state} and the recovery code route was refused, so an owner locked ` +
+          'out by the requirement has no way back in',
+      )
+      assert.deepEqual(
+        await decideSignIn({ userId: ownerId, orgId, method: 'github' }),
+        { orgId: null, note: 'sso_required' },
+        `the license is ${state}, which permits single sign-on, and a GitHub sign-in landed in an ` +
+          'organization that requires it',
+      )
+    }
+
+    /** The routes are refused, so GitHub has to be a way in again. */
+    async function assertLetIn(state: string): Promise<void> {
+      assert.equal(
+        await recoveryRouteStatus(), 402,
+        `the license is ${state} and the recovery code route still answers, so this is not the ` +
+          'state the case is about',
+      )
+      const decision = await decideSignIn({ userId: ownerId, orgId, method: 'github' })
+      assert.equal(
+        decision.orgId, orgId,
+        `the license is ${state}, every /sso route answers 402 including the recovery codes, and ` +
+          'GitHub sign-in still lands every member in no organization: nobody can get in',
+      )
+    }
+
+    it('stops turning GitHub away at the instant the grace period ends, and not before', async () => {
+      const clock = new FakeClock('2026-01-01T00:00:00.000Z')
+      registerUnder(licensedFor(key(), ['sso']), clock)
+
+      // The control, and it has to be able to say no: while the licence is
+      // good the requirement holds, so the answer below is the licence's doing
+      // and not an organization that was never enforcing anything.
+      await assertRequired('active')
+
+      // Expired on 1 March, and inside the fourteen days of grace the routes
+      // still answer, so the requirement still holds. Nothing restarted.
+      clock.advance(Date.parse('2026-03-14T23:59:59.999Z') - clock.now().getTime())
+      await assertRequired('in its grace period')
+
+      // The grace period ends at this instant, for the routes and the policy
+      // alike.
+      clock.advance(1)
+      await assertLetIn('past its grace period')
+    })
+
+    it('stops turning GitHub away when the license is revoked, and holds again once it is not', async () => {
+      const clock = new FakeClock('2026-01-01T00:00:00.000Z')
+      const k = key()
+      registerUnder({ ...licensedFor(k, ['sso']), AF_LICENSE_REVOKED: 'lic-lapse' }, clock)
+      await assertLetIn('revoked')
+
+      // The same key without the revocation, as a restart with it lifted would
+      // read it. The enforced flag was left on the row, so the requirement is
+      // back on the first sign-in without anybody turning it on again.
+      registerUnder(licensedFor(k, ['sso']), clock)
+      await assertRequired('active again')
+    })
+
+    it('stops turning GitHub away when no license is installed', async () => {
+      registerUnder({}, new FakeClock('2026-01-01T00:00:00.000Z'))
+      await assertLetIn('not installed')
+    })
+
+    it('stops turning GitHub away under a good license that does not name single sign-on', async () => {
+      // Honoured, in date, and permitting provisioning only. The /sso routes
+      // answer 402 all the same, so this is the same lockout as an expiry.
+      registerUnder(licensedFor(key(), ['scim']), new FakeClock('2026-01-01T00:00:00.000Z'))
+      await assertLetIn('active without sso')
+    })
+  },
+)
