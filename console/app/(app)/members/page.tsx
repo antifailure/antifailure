@@ -2,6 +2,7 @@
 
 import { useCallback, useState } from "react";
 import { mutate, query, useApi } from "@/lib/api";
+import { withoutRemoved, type Removed } from "@/lib/members-view";
 import { useSessionContext } from "@/components/session";
 import { may } from "@/lib/roles";
 import {
@@ -524,7 +525,7 @@ function Members() {
   const [removing, setRemoving] = useState<Member | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [removed, setRemoved] = useState<Set<string>>(new Set());
+  const [removed, setRemoved] = useState<Removed<Member>>(new Map());
 
   return (
     <Page
@@ -542,7 +543,7 @@ function Members() {
         >
           <Loaded state={state} skeleton={<TableSkeleton rows={4} cols={5} />}>
             {(rows) => {
-              const live = rows.filter((m) => !removed.has(m.github_login));
+              const live = withoutRemoved(rows, removed);
               return live.length === 0 ? (
                 <Empty title="No members">
                   Membership follows a GitHub App installation, so this fills when the app reports
@@ -595,7 +596,14 @@ function Members() {
                           </Td>
                           <Td label="Role">
                             {mayManage ? (
-                              <RolePicker member={m} csrf={csrf} onChanged={reloadMembership} />
+                              <RolePicker
+                                // Keyed by the role the server reports, so a role
+                                // Sync from GitHub changed is the one on screen.
+                                key={m.role}
+                                member={m}
+                                csrf={csrf}
+                                onChanged={reloadMembership}
+                              />
                             ) : (
                               <Badge>{m.role}</Badge>
                             )}
@@ -639,14 +647,16 @@ function Members() {
           if (!m) return;
           setBusy(true);
           setError(null);
-          setRemoved((r) => new Set(r).add(m.github_login));
+          // Hidden in the list on screen only. See lib/members-view.ts.
+          const shown = state.data;
+          if (shown) setRemoved((r) => new Map(r).set(m.github_login, shown));
           try {
             await mutate("members.remove", { githubLogin: m.github_login }, csrf);
             setRemoving(null);
             reloadMembership();
           } catch (err) {
             setRemoved((r) => {
-              const next = new Set(r);
+              const next = new Map(r);
               next.delete(m.github_login);
               return next;
             });
