@@ -234,6 +234,38 @@ export interface ProxyResult {
 }
 
 /**
+ * The most of a provider's answer this reads. A budgeted call is
+ * non-streaming and capped by max_tokens, and even OpenAI's 128 choices of a
+ * long completion come to a few megabytes of JSON; past this the answer is not
+ * a completion, and it is not held in memory to find out.
+ */
+export const MAX_PROVIDER_ANSWER_BYTES = 16 * 1024 * 1024
+
+/** Reads a body up to max bytes, and refuses one that is longer. */
+async function boundedText(res: Response, max: number): Promise<string> {
+  const declared = Number(res.headers.get('content-length') ?? '')
+  if (Number.isFinite(declared) && declared > max) {
+    await res.body?.cancel().catch(() => {})
+    throw new ProxyError(`The provider's answer was larger than ${max} bytes, so it was not read.`, 502)
+  }
+  if (!res.body) return ''
+  const reader = res.body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    total += value.byteLength
+    if (total > max) {
+      await reader.cancel().catch(() => {})
+      throw new ProxyError(`The provider's answer was larger than ${max} bytes, so it was not read.`, 502)
+    }
+    chunks.push(value)
+  }
+  return Buffer.concat(chunks).toString('utf8')
+}
+
+/**
  * Forwards one request, with the budget checked on the way in and the spend
  * recorded on the way out.
  *
@@ -359,6 +391,9 @@ export async function forward(
   const startedAt = Date.now()
   let res: Response
   let body: string
+  // Whether what was held has been settled already, so the catch below does
+  // not settle it a second time.
+  let settled = false
   try {
     res = await doFetch(base + spec.path, {
       method: 'POST',
@@ -368,11 +403,31 @@ export async function forward(
         ...spec.auth(borrowed.key),
       },
       body: requestBody,
+      // Not followed. fetch drops only Authorization on a redirect to another
+      // origin, and x-api-key is the header Anthropic reads: a base address
+      // that answered 307 sent the customer's decrypted key, and the prompt,
+      // to whatever host it named. The posthog relay refuses the same way.
+      redirect: 'manual',
     })
-    body = await res.text()
+    if (res.status >= 300 && res.status < 400) {
+      await res.body?.cancel().catch(() => {})
+      // A redirect is not a completion and costs nothing.
+      settled = true
+      await release()
+      throw new ProxyError(
+        `The provider answered ${res.status} and tried to redirect this request. It was not ` +
+          'followed, because the key would have gone with it.',
+        502,
+      )
+    }
+    body = await boundedText(res, MAX_PROVIDER_ANSWER_BYTES)
   } catch (err) {
-    if (neverReachedProvider(err)) await release()
-    else await keepHeld()
+    // An answer too large to read may still have been served and billed, so
+    // it keeps what it held, like any other failure after the call went out.
+    if (!settled) {
+      if (neverReachedProvider(err)) await release()
+      else await keepHeld()
+    }
     throw err
   }
 

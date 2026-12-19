@@ -188,6 +188,10 @@ describe('spending a key against a budget', {
   /** Whether the stubbed provider takes the request and closes the connection
    *  without answering, which is what a fetch timeout looks like from here. */
   let hangUp = false
+  /** Where the stubbed provider redirects to, when it does. */
+  let redirectTo: string | null = null
+  /** An answer written as raw bytes rather than JSON of reply.body. */
+  let rawReply: Buffer | null = null
   let reply: { status: number; body: unknown } = {
     status: 200,
     body: { usage: { input_tokens: 1_000_000, output_tokens: 0 }, content: [{ text: 'hi' }] },
@@ -204,6 +208,16 @@ describe('spending a key against a budget', {
         })
         if (hangUp) {
           req.socket.destroy()
+          return
+        }
+        if (redirectTo !== null) {
+          res.writeHead(307, { location: redirectTo })
+          res.end()
+          return
+        }
+        if (rawReply !== null) {
+          res.writeHead(200, { 'content-type': 'application/json' })
+          res.end(rawReply)
           return
         }
         setTimeout(() => {
@@ -244,6 +258,8 @@ describe('spending a key against a budget', {
   beforeEach(async () => {
     seen = []
     hangUp = false
+    redirectTo = null
+    rawReply = null
     generations.length = 0
     reply = {
       status: 200,
@@ -470,6 +486,49 @@ describe('spending a key against a budget', {
       assert.equal(other.status, 400, `stream: ${JSON.stringify(stream)} reached the provider`)
     }
     assert.equal(seen.length, 0)
+  })
+
+  test('a redirect from the provider is not followed with the key', async () => {
+    // fetch follows a redirect to another origin and drops only Authorization
+    // on the way. x-api-key is the header Anthropic reads, so a base address
+    // that answered 307 sent the customer's decrypted key, and the prompt in
+    // the body, to whatever host the answer named.
+    const caught: Record<string, string>[] = []
+    const elsewhere = createHttpServer((req, res) => {
+      caught.push(req.headers as Record<string, string>)
+      req.resume()
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ usage: { input_tokens: 1, output_tokens: 1 }, content: [] }))
+    })
+    await new Promise<void>((resolve) => elsewhere.listen(0, '127.0.0.1', resolve))
+    try {
+      const where = elsewhere.address()
+      redirectTo = `http://localhost:${typeof where === 'object' && where ? where.port : 0}/v1/messages`
+      await ready(100)
+      const res = await call(await engineToken(), { model: 'test-model', messages: [] })
+      assert.equal(caught.length, 0, `the key followed the redirect: ${caught[0]?.['x-api-key'] ?? ''}`)
+      assert.equal(res.status, 502, res.text)
+      assert.ok(!res.text.includes(KEY))
+      // A redirect is not a completion, so nothing it held is kept.
+      const budgets = await listBudgets(api.pool, api.clock, org.orgId)
+      assert.equal(budgets[0]!.spentUsd, 0)
+    } finally {
+      await new Promise<void>((resolve) => elsewhere.close(() => resolve()))
+    }
+  })
+
+  test('an answer larger than any completion is not read into memory', async () => {
+    // The body was read with res.text(), however large. Nothing a budgeted,
+    // non-streaming completion returns comes near the limit, so a body past it
+    // is a provider, or a gateway named as one, that is not behaving.
+    await ready(100)
+    rawReply = Buffer.alloc(17 * 1024 * 1024, 0x20)
+    const res = await call(await engineToken(), { model: 'test-model', messages: [] })
+    assert.equal(res.status, 502, res.text.slice(0, 200))
+    assert.ok(res.text.length < 4096, 'the oversized body was passed back to the caller')
+    // It may have been served and billed, so what was held is kept.
+    const budgets = await listBudgets(api.pool, api.clock, org.orgId)
+    assert.ok(budgets[0]!.spentUsd > 0)
   })
 
   test('no stored key is a refusal that says what to do', async () => {
