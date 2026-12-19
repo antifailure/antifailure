@@ -247,6 +247,46 @@ if { [[ "$url" == https://public.example/* ]] && public_is_unhealthy; } ||
   exit 0
 fi
 
+# An origin that is ready and does not say which build it is. `absent` leaves
+# the commit out of the answer and `empty` sends it with nothing in it, which is
+# what the application answers when AF_COMMIT is set to an empty string.
+# `absent-at-first` does it for the first two reads and then names the build,
+# which is a previous build that names nothing still answering for a moment
+# after traffic moved.
+unidentified() {
+  local reads
+  case "$1" in
+    absent) printf '{"ready":true,"version":"dev"}' ;;
+    empty) printf '{"ready":true,"version":"dev","commit":""}' ;;
+    absent-at-first)
+      reads="$(cat "${AF_DEPLOY_TEST_STATE:?}/unidentified-reads" 2>/dev/null || echo 0)"
+      reads=$((reads + 1))
+      printf '%s' "$reads" > "$AF_DEPLOY_TEST_STATE/unidentified-reads"
+      [ "$reads" -le 2 ] || return 1
+      printf '{"ready":true,"version":"dev"}'
+      ;;
+    *) return 1 ;;
+  esac
+}
+if [[ "$url" == https://candidate.example/* ]] &&
+   unidentified "${AF_DEPLOY_TEST_CANDIDATE_COMMIT:-stamped}"; then
+  exit 0
+fi
+# Only while the new revision carries traffic, so the read after a rollback is
+# answered by the previous build, which is what would be serving by then.
+if [[ "$url" == https://public.example/* ]] &&
+   ! grep -Fqx old-revision "${AF_DEPLOY_TEST_STATE:-}/serving" 2>/dev/null &&
+   unidentified "${AF_DEPLOY_TEST_PUBLIC_COMMIT:-stamped}"; then
+  exit 0
+fi
+# The previous build once a rollback has put it back, for a previous build that
+# does not say which it is either.
+if [[ "$url" == https://public.example/* ]] &&
+   grep -Fqx old-revision "${AF_DEPLOY_TEST_STATE:-}/serving" 2>/dev/null &&
+   unidentified "${AF_DEPLOY_TEST_PREVIOUS_COMMIT:-stamped}"; then
+  exit 0
+fi
+
 printf '{"ready":true,"commit":"abcdef123456"}'
 FAKE_CURL
 
@@ -352,6 +392,52 @@ run_deploy revision-failed AF_DEPLOY_TEST_REVISION=fail
 expect "a failed candidate refuses the deploy" is_nonzero "$CASE_RC"
 expect "a failed candidate leaves maintenance alone" omits "job-update maintenance" "$CASE_LOG"
 expect "a failed candidate is never promoted" omits "containerapp ingress traffic set" "$CASE_LOG"
+
+# A build that is ready and names no commit. The gate compares the commit it
+# wanted against the one it was given by prefix, and everything starts with
+# nothing, so both of these used to pass as abcdef123456.
+run_deploy candidate-unidentified AF_DEPLOY_TEST_CANDIDATE_COMMIT=absent
+expect "a candidate that names no commit refuses the deploy" is_nonzero "$CASE_RC"
+expect "a candidate that names no commit is never promoted" omits \
+  "containerapp ingress traffic set" "$CASE_LOG"
+expect "a candidate that names no commit leaves maintenance alone" omits \
+  "job-update maintenance" "$CASE_LOG"
+expect "a candidate that names no commit is said to be unidentified" contains \
+  "healthy but unidentified build" "$CASE_OUT"
+
+run_deploy candidate-empty-commit AF_DEPLOY_TEST_CANDIDATE_COMMIT=empty
+expect "a candidate with an empty commit refuses the deploy" is_nonzero "$CASE_RC"
+expect "a candidate with an empty commit is never promoted" omits \
+  "containerapp ingress traffic set" "$CASE_LOG"
+
+run_deploy public-unidentified AF_DEPLOY_TEST_PUBLIC_COMMIT=absent
+expect "a public origin that names no commit fails the deploy" is_nonzero "$CASE_RC"
+expect "a public origin that names no commit leaves maintenance alone" omits \
+  "job-update maintenance" "$CASE_LOG"
+expect "a public origin that names no commit restores the old revision" contains \
+  "revision-weight old-revision=100" "$CASE_LOG"
+
+# An unidentified answer is a failed attempt and not a verdict, the same as a
+# wrong build. Right after the shift the public origin can still be answered by
+# the previous revision, and when that build names no commit a gate that refused
+# on the first such answer would roll back a release that was arriving.
+run_deploy public-unidentified-at-first AF_DEPLOY_TEST_PUBLIC_COMMIT=absent-at-first
+expect "a public origin that names its build after two unidentified answers is deployed" \
+  is_zero "$CASE_RC"
+expect "a public origin that names no commit at first is waited for" contains \
+  "ready on commit abcdef123456 after 3 attempt(s)" "$CASE_OUT"
+expect "a public origin that names no commit at first is never rolled back" omits \
+  "revision-weight old-revision=100" "$CASE_LOG"
+
+# The rollback is verified with `any`, because the commit it would want is the
+# one this deploy no longer knows. So a previous build that names no commit is
+# still one the rollback restored, and refusing it would report a rollback that
+# worked as one that did not.
+run_deploy rollback-onto-unidentified AF_DEPLOY_TEST_PUBLIC=fail-then-recover \
+  AF_DEPLOY_TEST_PREVIOUS_COMMIT=absent
+expect "a rollback onto a build that names no commit still fails the deploy" is_nonzero "$CASE_RC"
+expect "a rollback onto a build that names no commit is reported as restored" contains \
+  "ROLLED BACK. https://public.example is healthy again on old-revision" "$CASE_OUT"
 
 run_deploy public-failed AF_DEPLOY_TEST_PUBLIC=fail
 expect "a failed public health gate refuses the deploy" is_nonzero "$CASE_RC"
