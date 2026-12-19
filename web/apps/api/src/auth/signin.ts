@@ -840,14 +840,29 @@ export async function syncMembership(
   }, { githubIds: upstream.map((m) => m.user.id) })
 }
 
+/**
+ * The account behind a member GitHub listed, created if this is the first time
+ * anything here has heard of them.
+ *
+ * An address or a name that is ABSENT never replaces one that is there. The
+ * member list carries no address and no name, so the real client reports every
+ * member with an empty email and no name and leaves both for sign-in to fill
+ * in. Written straight over an account that already existed, that emptied the
+ * verified address of anybody a sync added to a second organization: the
+ * emailed sign-in link stopped arriving for them, and they showed as a bare
+ * login in the console and with a blank address in the export, until they next
+ * signed in with GitHub. The login is the one thing the list always carries,
+ * so it is always taken.
+ */
 async function upsertUserInTenant(db: Db, clock: Clock, user: GitHubUser): Promise<string> {
   const rows = await db.execute<{ id: string }>(sql`
     INSERT INTO users (github_id, github_login, email, name, avatar_url, created_at, updated_at)
     VALUES (${user.id}, ${user.login}, ${user.email.toLowerCase()}, ${user.name},
             ${user.avatarUrl}, ${clock.now().toISOString()}, ${clock.now().toISOString()})
     ON CONFLICT (github_id) DO UPDATE SET
-      github_login = EXCLUDED.github_login, email = EXCLUDED.email,
-      name = EXCLUDED.name, updated_at = EXCLUDED.updated_at
+      github_login = EXCLUDED.github_login,
+      email = CASE WHEN EXCLUDED.email <> '' THEN EXCLUDED.email ELSE users.email END,
+      name = COALESCE(EXCLUDED.name, users.name), updated_at = EXCLUDED.updated_at
     RETURNING id`)
   return rows[0]!.id
 }
