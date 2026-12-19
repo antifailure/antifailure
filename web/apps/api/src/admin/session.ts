@@ -377,13 +377,21 @@ export async function adminSignIn(
   )
 
   const row = rows[0] ?? null
-  const ok =
-    row !== null &&
-    row.suspended_at === null &&
-    (await passwordMatches(input.password, {
-      hash: row.password_hash,
-      salt: row.password_salt,
-    }))
+  // THE COMPARISON RUNS FOR EVERY ATTEMPT, before anything about the row
+  // decides the answer, so an address with no operator account, a suspended
+  // operator and a wrong password all cost the same scrypt, and the scrypt is
+  // nearly all of what a refusal costs. Every refusal carries the same
+  // sentence and takes the same work, so neither the words nor the time an
+  // answer takes says whether an address holds an operator account that can
+  // still sign in. passwordMatches already does the work for a NULL
+  // hash for the same reason; this is the same rule one level up, for the row
+  // that is not there at all and for the row that will be refused whatever the
+  // password is.
+  const passwordOk = await passwordMatches(input.password, {
+    hash: row?.password_hash ?? null,
+    salt: row?.password_salt ?? null,
+  })
+  const ok = row !== null && row.suspended_at === null && passwordOk
 
   if (!ok) {
     // Recorded before the refusal is thrown, on the scope that has no session.
