@@ -2,7 +2,9 @@ package mcp
 
 import (
 	"fmt"
+	"net/netip"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -106,6 +108,123 @@ func safeIdentifierList(s string) (string, bool) {
 		out = append(out, safe)
 	}
 	return strings.Join(out, ", "), ok
+}
+
+// maxHostBytes is the longest host this server will repeat, not counting a
+// trailing dot.
+//
+// It is the length a DNS name may have rather than a round number, for the
+// reason maxIdentifierBytes is Postgres's: nothing longer is a host.
+const maxHostBytes = 253
+
+// hostPattern is what a DNS name has to look like to be repeated verbatim.
+//
+// Labels of at most 63 bytes joined by dots, each starting and ending with a
+// letter or a digit, with hyphens and underscores only inside. An IP literal
+// is not matched here but parsed, in isHost.
+var hostPattern = regexp.MustCompile(
+	`^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9])?)*\.?$`)
+
+// isHost reports whether s is a DNS name, an IPv4 address or an IPv6
+// address, bare or in brackets, optionally followed by a port. An IPv6
+// address takes a port only in brackets, and a zone is never accepted.
+func isHost(s string) bool {
+	if len(strings.TrimSuffix(s, ".")) > maxHostBytes {
+		return false
+	}
+	if ipLiteral(s, false) {
+		return true
+	}
+	host, port := s, ""
+	if strings.HasPrefix(s, "[") {
+		end := strings.Index(s, "]")
+		if end < 0 {
+			return false
+		}
+		host, port = s[1:end], s[end+1:]
+		if !ipLiteral(host, true) {
+			return false
+		}
+		return port == "" || validPort(port)
+	}
+	if i := strings.LastIndexByte(s, ':'); i >= 0 {
+		host, port = s[:i], s[i:]
+		if !validPort(port) {
+			return false
+		}
+	}
+	if strings.Contains(host, ":") {
+		return false
+	}
+	return ipLiteral(host, false) || hostPattern.MatchString(host)
+}
+
+// ipLiteral reports whether s parses as an IP address with no zone; with
+// only6 it has to be an IPv6 one, which is all brackets may hold.
+func ipLiteral(s string, only6 bool) bool {
+	addr, err := netip.ParseAddr(s)
+	if err != nil || addr.Zone() != "" {
+		return false
+	}
+	return !only6 || addr.Is6()
+}
+
+// validPort reports whether p is a colon and a port number of 0 to 65535.
+func validPort(p string) bool {
+	digits := strings.TrimPrefix(p, ":")
+	if digits == p || digits == "" || len(digits) > 5 ||
+		strings.Trim(digits, "0123456789") != "" {
+		return false
+	}
+	n, err := strconv.Atoi(digits)
+	return err == nil && n <= 65535
+}
+
+// safeHost repeats a host from the egress decision log only if it really is
+// one.
+//
+// The host in a decision is whatever the application under test asked for. On
+// a TLS connection the sidecar reads it out of the handshake as raw bytes, so
+// the code on the candidate branch chooses every one of them, and a "host"
+// that is a paragraph addressed at the reader is one connection away. It is
+// checked against what a host can be, as safeIdentifier checks a table, and
+// replaced when it is not one. safeIdentifier itself would be the wrong check:
+// its 63 bytes is the limit of one label, and it would withhold the long
+// load balancer names and the IPv6 addresses a reader most needs to see.
+//
+// The value is checked as it arrived and not after neutralize has cleaned it.
+// A host has nothing in it to clean, and cleaning one changes which host it
+// names: a server name of api.stripe.com followed by a NUL matches no rule and
+// is refused as a surprise, and with the NUL trimmed the finding would say the
+// manifest does not mention api.stripe.com when it does.
+func safeHost(s string) string {
+	if isHost(s) {
+		return s
+	}
+	return withheldName
+}
+
+// safeHosts checks each host, names each one once, and stops at limit.
+//
+// Once, because every host that is withheld becomes the same marker and a list
+// of forty identical markers says nothing the first did not. Bounded, because
+// one connection is all it costs the application to add a name. The second
+// return is how many of the hosts no name in the list stands for, so the
+// caller can say so.
+func safeHosts(hosts []string, limit int) (shown []string, more int) {
+	listed := make(map[string]bool, limit)
+	for _, h := range hosts {
+		safe := safeHost(h)
+		switch {
+		case listed[safe]:
+		case len(shown) < limit:
+			listed[safe] = true
+			shown = append(shown, safe)
+		default:
+			more++
+		}
+	}
+	return shown, more
 }
 
 // safeProse bounds a string this engine wrote, and refuses one it did not.
