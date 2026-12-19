@@ -1,8 +1,10 @@
 package webhook_test
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"strconv"
@@ -126,6 +128,44 @@ func TestBuild_ResendUsesSvixHeaders(t *testing.T) {
 	require.NotEmpty(t, e.Headers["svix-id"])
 	require.NotEmpty(t, e.Headers["svix-timestamp"])
 	require.Contains(t, e.Headers["svix-signature"], "v1,")
+}
+
+func TestBuild_ResendSignatureVerifiesTheWaySvixsLibraryDoes(t *testing.T) {
+	t.Parallel()
+	// Reimplemented here for the reason the Stripe test gives. Svix does not
+	// sign with the text of the secret: its library drops the whsec_ prefix,
+	// base64 decodes what is left, and uses those bytes as the key. It then
+	// writes the signature in base64, not in hex. A signer that did neither
+	// produced a header every Resend handler built on that library refused.
+	issued := "whsec_" + base64.StdEncoding.EncodeToString([]byte("not/a/real/signing/key/0"))
+	// An issued secret often holds a + or a /, and a key whose length is not a
+	// multiple of three ends in =. A URL safe or unpadded decoder reads such a
+	// secret differently from the library, and the secret above has neither.
+	padded := "whsec_" + base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0xfb, 0xff}, 16))
+	require.True(t, strings.Contains(padded, "+") && strings.Contains(padded, "/") &&
+		strings.HasSuffix(padded, "="), "the fixture lost the characters it is here for: %s", padded)
+	for name, signing := range map[string]string{
+		"the secret this environment derives":     webhook.SecretFor("env-1", "resend"),
+		"a secret shaped like an issued one":      issued,
+		"a padded secret holding + and /":         padded,
+		"the prefix alone, which is an empty key": "whsec_",
+	} {
+		e, err := webhook.Build("resend", "email.delivered", signing, nil, now)
+		require.NoError(t, err, name)
+
+		key, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(signing, "whsec_"))
+		require.NoError(t, err, "%s: the library cannot decode this secret, so the fixture tests nothing", name)
+
+		id, ts := e.Headers["svix-id"], e.Headers["svix-timestamp"]
+		require.NotEmpty(t, id, name)
+		require.Equal(t, strconv.FormatInt(now.Unix(), 10), ts, name)
+
+		mac := hmac.New(sha256.New, key)
+		mac.Write([]byte(id + "." + ts + "."))
+		mac.Write(e.Body)
+		require.Equal(t, "v1,"+base64.StdEncoding.EncodeToString(mac.Sum(nil)),
+			e.Headers["svix-signature"], name)
+	}
 }
 
 func TestVerify_AcceptsWhatBuildProducedAndRejectsATamperedBody(t *testing.T) {
