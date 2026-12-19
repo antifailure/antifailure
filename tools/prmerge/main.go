@@ -519,9 +519,22 @@ func willCarry(args []string, own string) bool {
 // There is no `--delete-branch` here and there must never be one. It deletes
 // the branch even when the merge is REFUSED, and deleting the branch closes the
 // pull request, so a single refusal discards the work.
-func mergeArgs(repo string, number int, subject, body string) []string {
+//
+// `--match-head-commit` names the head whose contexts were read, and it is
+// what makes "on the pull request's exact head sha" true of the merge rather
+// than only of the reads before it. Without it the command says nothing about
+// which commit it means, so a push that lands between the reads and the merge
+// can be squashed onto the base with every context this command read having
+// been about the commit before it. Protection does not close that gap for the
+// person running this: merge refuses unless it can read protection, which
+// takes administration rights, and protection lets an administrator's merge
+// through unless it has been told to hold administrators to it as well. gh's
+// own look at the pull request before it merges is one more read, so it
+// narrows the gap and does not close it. With the flag GitHub refuses a head
+// that moved, and the answer is to run this again against the new one.
+func mergeArgs(repo string, number int, head, subject, body string) []string {
 	return []string{"pr", "merge", fmt.Sprint(number), "--repo", repo, "--squash",
-		"--subject", subject, "--body", body}
+		"--match-head-commit", head, "--subject", subject, "--body", body}
 }
 
 // identity is the merging clone's own commit identity.
@@ -1326,7 +1339,7 @@ func merge(h hub, r runner, number int, given string, dry bool, attempts int, in
 	problems = append(problems, prose("subject", subject)...)
 	problems = append(problems, prose("body", body)...)
 
-	args := mergeArgs(h.repo, number, subject, body)
+	args := mergeArgs(h.repo, number, p.HeadRefOid, subject, body)
 
 	// The last line of defence, and it is not redundant with bodyFor. That one
 	// builds a body; this one reads the command that is about to be issued and
