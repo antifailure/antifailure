@@ -7,8 +7,11 @@ import {
   Counter,
   Gauge,
   Histogram,
+  MAX_FAILURE_CODES,
   Registry,
+  boundedLabel,
   createMetrics,
+  failureCodeLabel,
   routeLabel,
   statusClass,
 } from '../src/metrics.ts'
@@ -17,6 +20,7 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 const repoRoot = path.resolve(here, '../../../..')
 const rulesPath = path.join(repoRoot, 'observability/alerts/antifailure.rules.yml')
 const dashboardPath = path.join(repoRoot, 'observability/dashboards/control-plane.json')
+const catalogPath = path.join(repoRoot, 'engine/internal/errors/catalog.yaml')
 
 // ---------------------------------------------------------------------------
 // The drift check, which is the reason the rules and the dashboard live in this
@@ -230,6 +234,166 @@ test('an undeclared path becomes one bucket rather than one series per path', ()
 
   assert.equal(routeLabel('POST', '/trpc/environments.list', declared), 'POST /trpc/*')
   assert.equal(routeLabel('POST', '/trpc/runs.get', declared), 'POST /trpc/*')
+})
+
+test('a word an engine wrote is a label only when the control plane knows the word', () => {
+  const verdicts = new Set(['pass', 'fail'])
+  assert.equal(boundedLabel('pass', verdicts), 'pass')
+  assert.equal(boundedLabel('fail', verdicts), 'fail')
+  // Everything else is one series, whatever it says and whatever it is.
+  for (const notAWord of [
+    'passed-with-flying-colours',
+    'PASS',
+    ' pass',
+    'pass\n',
+    '',
+    // Names every object answers to, which a lookup in a plain object would
+    // have found and a lookup in a set does not.
+    'constructor',
+    '__proto__',
+    undefined,
+    null,
+    7,
+    ['pass'],
+    { toString: () => 'pass' },
+  ]) {
+    assert.equal(boundedLabel(notAWord, verdicts), 'unknown', `${JSON.stringify(notAWord)} became a label`)
+  }
+})
+
+test('a failure code is a label only when it is shaped like one', () => {
+  const outcomes = new Counter('af_test_outcomes_total', 'help')
+  assert.equal(failureCodeLabel('AF-DB-001', outcomes), 'AF-DB-001')
+  assert.equal(failureCodeLabel('AF-EE-012', outcomes), 'AF-EE-012')
+
+  for (const notACode of [
+    'a sentence written for a terminal',
+    // A code with something after it, and a code with something before it. The
+    // pattern is anchored at both ends, and each of these is what one missing
+    // anchor lets through.
+    'AF-DB-001 and then the rest of a stack trace',
+    'the rest of a stack trace and then AF-DB-001',
+    'AF-DB-001\n',
+    'AF-DB-001\nAF-DB-002',
+    ' AF-DB-001',
+    'af-db-001',
+    'AF-DB-1',
+    'AF-DB-0001',
+    'AF-D-001',
+    'AF--001',
+    'AF-DB-\u0660\u0660\u0661',
+    `AF-${'A'.repeat(4000)}-001`,
+    'unknown',
+    'other',
+    undefined,
+    null,
+    404,
+    ['AF-DB-001'],
+    { toString: () => 'AF-DB-001' },
+  ]) {
+    assert.equal(
+      failureCodeLabel(notACode, outcomes),
+      'unknown',
+      `${JSON.stringify(notACode)?.slice(0, 40)} became a label`,
+    )
+  }
+})
+
+test('the empty code an engine sends for a failure that has none is labelled as it always was', () => {
+  // codeOf in engine/internal/env/env.go returns the empty string for an error
+  // that is not from the catalog, and environment.failed carries it. That is a
+  // real engine's event, so its label does not move: one value, however often
+  // it arrives, and a panel already grouping by it keeps its series.
+  const outcomes = new Counter('af_test_outcomes_total', 'help')
+  assert.equal(failureCodeLabel('', outcomes), '')
+
+  // Full or not. The cap is for values a sender can vary, and this is not one.
+  for (let i = 0; i < MAX_FAILURE_CODES; i++) {
+    outcomes.inc({ outcome: 'failed', code: `AF-ZZ-${String(i).padStart(3, '0')}` })
+  }
+  assert.equal(failureCodeLabel('', outcomes), '')
+})
+
+test('well-shaped codes stop becoming new series once the counter is full', () => {
+  const outcomes = new Counter('af_test_outcomes_total', 'help')
+  const count = (code: unknown) =>
+    outcomes.inc({ outcome: 'failed', code: failureCodeLabel(code, outcomes) })
+
+  // A sender inventing a well-shaped code per event, which the shape alone
+  // does not bound: there are millions of them.
+  const invented = (i: number) =>
+    `AF-X${String(Math.floor(i / 1000)).padStart(2, '0')}-${String(i % 1000).padStart(3, '0')}`
+  for (let i = 0; i < MAX_FAILURE_CODES * 3; i++) count(invented(i))
+
+  assert.equal(
+    outcomes.size,
+    MAX_FAILURE_CODES + 1,
+    `${MAX_FAILURE_CODES * 3} invented codes made ${outcomes.size} series`,
+  )
+  // Nothing was lost: what did not get a series of its own was still counted.
+  assert.equal(outcomes.get({ outcome: 'failed', code: 'other' }), MAX_FAILURE_CODES * 2)
+
+  // A code that already has a series keeps counting under its own name.
+  count(invented(0))
+  assert.equal(outcomes.get({ outcome: 'failed', code: invented(0) }), 2)
+
+  // And the three values no sender can vary are still counted under their own
+  // names, which is the whole of what a full counter can still grow by.
+  count('')
+  count('not a code')
+  outcomes.inc({ outcome: 'ready' })
+  assert.equal(outcomes.get({ outcome: 'failed', code: '' }), 1)
+  assert.equal(outcomes.get({ outcome: 'failed', code: 'unknown' }), 1)
+  assert.equal(outcomes.get({ outcome: 'ready' }), 1)
+  for (let i = 0; i < MAX_FAILURE_CODES; i++) count(invented(MAX_FAILURE_CODES * 3 + i))
+  assert.equal(outcomes.size, MAX_FAILURE_CODES + 4)
+})
+
+/** Every code the engine's catalog declares, read as whatever follows "code:"
+ *  rather than by the shape under test, so an entry that stopped fitting the
+ *  shape is found rather than skipped. */
+function catalogCodes(): string[] {
+  const catalog = readFileSync(catalogPath, 'utf8')
+  return [...catalog.matchAll(/^\s*- code:\s*["']?([^"'\s#]+)/gm)].map((m) => m[1] ?? '')
+}
+
+test('every code in the engine catalog is counted under its own name', () => {
+  // The catalog is the engine's and the shape is written here, in another
+  // language, with nothing in either able to notice when they stop agreeing. A
+  // code the shape refuses would be counted as "unknown" from the release that
+  // introduced it, and the runbook for a failing creation objective starts by
+  // breaking the count down by code.
+  const codes = catalogCodes()
+  assert.ok(codes.length >= 200, `parsed only ${codes.length} codes out of the catalog`)
+  assert.equal(new Set(codes).size, codes.length, 'the catalog was parsed into repeated codes')
+
+  const outcomes = new Counter('af_test_outcomes_total', 'help')
+  const refused = codes.filter((code) => failureCodeLabel(code, outcomes) !== code)
+  assert.deepEqual(
+    refused,
+    [],
+    `engine/internal/errors/catalog.yaml declares codes the control plane would not label by name: ${refused.join(', ')}. ` +
+      'Widen FAILURE_CODE in web/apps/api/src/metrics.ts so it accepts them.',
+  )
+})
+
+test('the counter has room for every code in the catalog twice over', () => {
+  // Once for the catalog as it is and once for the codes of the engines still
+  // running that it no longer lists. Past the cap a real code is counted as
+  // "other", silently, so the margin is held here rather than in a comment.
+  const codes = catalogCodes()
+  assert.ok(codes.length >= 200, `parsed only ${codes.length} codes out of the catalog`)
+  assert.ok(
+    codes.length * 2 <= MAX_FAILURE_CODES,
+    `The catalog declares ${codes.length} codes and MAX_FAILURE_CODES is ${MAX_FAILURE_CODES}. ` +
+      'Raise it in web/apps/api/src/metrics.ts to at least twice the catalog.',
+  )
+
+  // And all of them at once, each under its own name, on one counter.
+  const outcomes = new Counter('af_test_outcomes_total', 'help')
+  for (const code of codes) outcomes.inc({ outcome: 'failed', code: failureCodeLabel(code, outcomes) })
+  assert.equal(outcomes.get({ outcome: 'failed', code: 'other' }), 0)
+  assert.equal(outcomes.size, codes.length)
 })
 
 test('statuses collapse to a class', () => {
