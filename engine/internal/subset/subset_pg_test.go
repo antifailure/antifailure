@@ -749,6 +749,34 @@ func TestExecute_WillNotWriteToTheSource(t *testing.T) {
 		"and the source still has its rows")
 }
 
+func TestExecute_APredicateCannotEndTheReadOnlyTransaction(t *testing.T) {
+	// The other way out of the read only transaction is to end it. Sent
+	// through the simple query protocol, this predicate is five statements:
+	// the probe, a COMMIT, a DELETE that is no longer read only, a COMMIT of
+	// that, and a query that leaves the whole string valid.
+	pr, done := requirePair(t)
+	defer done()
+	ctx := context.Background()
+	pr.load(t, ctx)
+
+	cat, err := subset.ReadCatalog(ctx, pr.Source)
+	require.NoError(t, err)
+	plan, err := subset.Build(cat, subset.Config{
+		SeedTable: "tenants",
+		SeedWhere: `region = 'eu')) x; COMMIT; DELETE FROM audit_log; COMMIT; ` +
+			`SELECT 1 FROM (SELECT 1 AS region, 1 AS tenant_no WHERE (true`,
+		MaxRows: 100,
+	})
+	require.NoError(t, err)
+
+	_, execErr := subset.Execute(ctx, subset.Options{
+		SourceURL: pr.SourceURL, TargetURL: pr.TargetURL, Plan: plan,
+	})
+	require.Error(t, execErr, "a predicate holding more than one statement is refused")
+	require.Equal(t, int64(2), count(t, ctx, pr.Source, "audit_log"),
+		"and the source still has its rows")
+}
+
 func TestExecute_ReportsWhatArrivedEmptyAndWhatEachKeyCovers(t *testing.T) {
 	// A table that arrives empty and should not have is a bug somebody finds
 	// three days later in a test that returns nothing.
