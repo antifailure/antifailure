@@ -123,10 +123,45 @@ const MAX_RESPONSES = 200;
 const MAX_RESPONSE_BYTES = 64 * 1024;
 const MAX_DOM = 100;
 const MAX_EVIDENCE_BYTES = 4 * 1024 * 1024;
+/** How many console lines and how many failed requests one session keeps, and
+ *  how long one of them may be.
+ *
+ *  Both lists were the two streams with no cap at all, while everything beside
+ *  them was bounded. A page that logs in a loop, a component that rerenders
+ *  forever or a poll that fails every hundred milliseconds, wrote a line each
+ *  time for as long as the workflow ran, and every line was held in memory,
+ *  scrubbed, written into the result document and read back by the engine. The
+ *  first lines are the ones kept, because the first error on a page is usually
+ *  the cause and the thousandth is usually a repeat of it, and the count of
+ *  what was left out is reported in a line of its own so the list never reads
+ *  as complete when it is not. */
+export const MAX_LINES = 500;
+export const MAX_LINE_CHARS = 4_000;
+
 /** How many distinct reached requests one session records. The injection family
  *  fuzzes a de-duplicated set of routes, so this bounds the raw reach before the
  *  dedup, and a page that fetches thousands of times cannot grow it unboundedly. */
 const MAX_REACHED = 1_000;
+
+/** keepLine adds one line to a bounded list and says whether it was kept. A
+ *  line over the length cap is cut, with the number of characters cut named,
+ *  because one stack trace or one data URL must not be the megabyte that
+ *  the count cap was meant to prevent. */
+export function keepLine(list: string[], line: string): boolean {
+  if (list.length >= MAX_LINES) return false;
+  list.push(line.length > MAX_LINE_CHARS
+    ? `${line.slice(0, MAX_LINE_CHARS)} ... (${line.length - MAX_LINE_CHARS} more characters)`
+    : line);
+  return true;
+}
+
+/** withDropped is a bounded list as the evidence reports it: the lines that
+ *  were kept, and after them one line saying how many were not, when any were
+ *  not. The list is copied, so the note is never added to it twice. */
+export function withDropped(list: readonly string[], dropped: number, what: string): string[] {
+  if (dropped === 0) return [...list];
+  return [...list, `${what} past the first ${MAX_LINES} were not kept: ${dropped}.`];
+}
 
 /** originOf is the scheme://host:port of a URL, or undefined when it has none to
  *  speak of, so an about:blank or a data URL is never treated as same-origin. */
@@ -338,6 +373,10 @@ export class Session {
   readonly #page: PWPage;
   readonly #console: string[] = [];
   readonly #failed: string[] = [];
+  /** How many console lines and failed requests arrived after their list was
+   *  full. Counted so close can say how much was left out. */
+  #consoleDropped = 0;
+  #failedDropped = 0;
   /** The rendered text of each page the run stood on and the bounded body of
    *  each same-origin text response it received, for a leak family to scan by
    *  shape. Bounded by the caps above; #evidenceBytes is the running total. */
@@ -563,7 +602,7 @@ export class Session {
     });
     page.on('console', (m) => {
       if (m.type() === 'error' || m.type() === 'warning') {
-        session.#console.push(`${m.type()}: ${m.text()}`);
+        if (!keepLine(session.#console, `${m.type()}: ${m.text()}`)) session.#consoleDropped++;
       }
     });
     page.on('requestfailed', (r) => {
@@ -571,7 +610,9 @@ export class Session {
       if (r === session.#navigating) session.#navigating = undefined;
       // The egress policy is the usual cause, and naming the request is the
       // difference between a mystery and a one line fix.
-      session.#failed.push(`${r.method()} ${r.url()}: ${r.failure()?.errorText ?? 'failed'}`);
+      if (!keepLine(session.#failed, `${r.method()} ${r.url()}: ${r.failure()?.errorText ?? 'failed'}`)) {
+        session.#failedDropped++;
+      }
     });
 
     // The live frame pump samples the page while the run is going, for a
@@ -798,7 +839,9 @@ export class Session {
         const stuck = self.#navigating;
         if (stuck) {
           self.#navigating = undefined;
-          self.#failed.push(`${stuck.method()} ${stuck.url()}: never answered, so the press was abandoned and ${from} opened again`);
+          if (!keepLine(self.#failed, `${stuck.method()} ${stuck.url()}: never answered, so the press was abandoned and ${from} opened again`)) {
+            self.#failedDropped++;
+          }
           await pw.goto(from, { waitUntil: 'domcontentloaded', timeout: 30_000 }).catch(() => {});
           await settled(pw);
         }
@@ -1021,8 +1064,8 @@ export class Session {
 
     this.#closed = {
       ...evidence,
-      console: this.#console,
-      failed: this.#failed,
+      console: withDropped(this.#console, this.#consoleDropped, 'Console lines'),
+      failed: withDropped(this.#failed, this.#failedDropped, 'Failed requests'),
       dom: this.#dom,
       responses: this.#responses,
     };
