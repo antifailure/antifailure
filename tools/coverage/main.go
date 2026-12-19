@@ -20,6 +20,7 @@ import (
 	"bufio"
 	"flag"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -294,11 +295,8 @@ func report(cfg config, byPkg map[string]counts, all bool) {
 		}
 		checked++
 		want, tier := thresholdFor(cfg, p)
-		got := c.percent()
-		// Rounded before comparing, so a package the report prints as 85.0
-		// does not fail a check for 85.
-		if round1(got) < want {
-			below = append(below, shortfall{p, got, want, tier, c.total - c.covered})
+		if !meets(c, want) {
+			below = append(below, shortfall{p, shown(c), want, tier, c.total - c.covered})
 		}
 	}
 
@@ -311,10 +309,10 @@ func report(cfg config, byPkg map[string]counts, all bool) {
 			}
 			want, tier := thresholdFor(cfg, p)
 			mark := " "
-			if round1(c.percent()) < want {
+			if !meets(c, want) {
 				mark = "!"
 			}
-			fmt.Printf("%s %-42s %7.1f%% %7.0f%%  %s\n", mark, p, c.percent(), want, tier)
+			fmt.Printf("%s %-42s %7.1f%% %7.0f%%  %s\n", mark, p, shown(c), want, tier)
 		}
 		fmt.Println()
 	}
@@ -345,4 +343,33 @@ func report(cfg config, byPkg map[string]counts, all bool) {
 
 func round1(f float64) float64 {
 	return float64(int(f*10+0.5)) / 10
+}
+
+// meets reports whether a package is at or above its floor.
+//
+// Below 100 the percentage is rounded to one decimal before it is compared, so
+// a package the report prints as 85.0 does not fail a check for 85.
+//
+// A floor of 100 is met by a count instead: every statement ran, or the package
+// is below. Rounded, 99.95 percent reads 100.0, so the strict tier, where a
+// missed line is a masking, isolation or redaction failure, passed a package of
+// two thousand statements with one of them unrun and a package of four
+// thousand with two. internal/masking is past four thousand statements, which
+// made it the strict package that could keep two unrun and still pass.
+func meets(c counts, want float64) bool {
+	if want >= 100 {
+		return c.covered == c.total
+	}
+	return round1(c.percent()) >= want
+}
+
+// shown is the percentage the report prints for a package. It is the measured
+// figure, except that a package with a statement left unrun is never shown
+// above 99.9: %.1f rounds 99.95 up to 100.0, and a row reading have 100.0, want
+// 100, below would be a report arguing with itself.
+func shown(c counts) float64 {
+	if c.covered < c.total {
+		return math.Min(c.percent(), 99.9)
+	}
+	return c.percent()
 }
