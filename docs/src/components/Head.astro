@@ -52,7 +52,10 @@ const title = titleEdited ? titleValue : sourceTitle;
 const description = descriptionEdited ? descriptionValue : sourceDescription;
 const articleHeadline = titleEdited ? title : entry.data.title;
 for (const tag of head) {
-  if (titleEdited && tag.tag === "title") tag.content = title;
+  // Starlight writes a head tag's content with set:html, so a CMS title holding
+  // `</title><script>` would end the title and run. Attributes are escaped by
+  // Astro and need nothing here.
+  if (titleEdited && tag.tag === "title") tag.content = title.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   if (descriptionEdited && tag.tag === "meta" && (tag.attrs?.name === "description" || tag.attrs?.property === "og:description" || tag.attrs?.name === "twitter:description")) tag.attrs.content = description;
   if (titleEdited && tag.tag === "meta" && (tag.attrs?.property === "og:title" || tag.attrs?.name === "twitter:title")) tag.attrs.content = title;
 }
@@ -80,11 +83,14 @@ const article =
 <meta name="af-cms-source-title" content={sourceTitle} />
 <meta name="af-cms-source-description" content={sourceDescription} />
 <script src="/docs/cms-bridge.js" defer is:inline></script>
+{/* The headline and description can be CMS edits from the snapshot, and a
+    `</script>` in either would close this tag and run what follows. Escaping
+    `<` keeps the JSON identical to a parser and inert to the HTML one. */}
 {
   article && (
     <script
       type="application/ld+json"
-      set:html={JSON.stringify(article)}
+      set:html={JSON.stringify(article).replace(/</g, "\\u003c")}
       is:inline
     />
   )
