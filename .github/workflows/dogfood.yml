@@ -912,8 +912,16 @@ jobs:
           marker='<!-- antifailure-dogfood -->'
           { echo "$marker"; cat report/dogfood-report.md; } > body.md
 
+          # The marker AND the author. The marker alone is something anybody
+          # who can comment here can type: a comment of theirs that started
+          # with it was taken for this one, the report was written into it,
+          # and its author could then rewrite what the pull request said
+          # about the change. GH_TOKEN above is this job's token, and what
+          # that token writes is always authored by github-actions[bot], so
+          # the two change together or the job never finds its own comment.
+          # tools/dogfood/comment_test.go runs this step and holds both.
           existing=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" \
-            --jq "[.[] | select(.body | startswith(\"$marker\")) | .id] | first // empty")
+            --jq "[.[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id] | first // empty")
           if [ -n "$existing" ]; then
             gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$existing" \
               -F body=@body.md > /dev/null
