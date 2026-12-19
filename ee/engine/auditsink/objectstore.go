@@ -333,7 +333,7 @@ func (s *ObjectStore) putS3(ctx context.Context, key string, body []byte) error 
 func (s *ObjectStore) do(req *http.Request) error {
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return err
+		return unanswered(err)
 	}
 	defer func() {
 		_, _ = io.Copy(io.Discard, resp.Body)
