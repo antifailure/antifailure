@@ -463,9 +463,22 @@ func (h hub) commitMessage(sha string) (string, error) {
 // `--body` is always present, even when the body is empty. gh invents a body
 // for a squash commit that has none, and a merge whose body nobody chose is
 // exactly the defect this command exists to prevent.
-func mergeArgs(repo string, number int, subject, body string) []string {
+//
+// `--match-head-commit` names the head whose contexts were read, and it is
+// what makes "on the pull request's exact head sha" true of the merge rather
+// than only of the reads before it. Without it the command says nothing about
+// which commit it means, so a push that lands between the reads and the merge
+// can be squashed onto the base with every context this command read having
+// been about the commit before it. Protection does not close that gap for the
+// person running this: merge refuses unless it can read protection, which
+// takes administration rights, and protection lets an administrator's merge
+// through unless it has been told to hold administrators to it as well. gh's
+// own look at the pull request before it merges is one more read, so it
+// narrows the gap and does not close it. With the flag GitHub refuses a head
+// that moved, and the answer is to run this again against the new one.
+func mergeArgs(repo string, number int, head, subject, body string) []string {
 	return []string{"pr", "merge", fmt.Sprint(number), "--repo", repo, "--squash",
-		"--subject", subject, "--body", body}
+		"--match-head-commit", head, "--subject", subject, "--body", body}
 }
 
 // subjectFor is the squash subject: the pull request's title with its number,
@@ -1163,7 +1176,7 @@ func merge(h hub, number int, given string, dry bool, attempts int, interval tim
 	problems = append(problems, prose("subject", subject)...)
 	problems = append(problems, prose("body", body)...)
 
-	args := mergeArgs(h.repo, number, subject, body)
+	args := mergeArgs(h.repo, number, p.HeadRefOid, subject, body)
 
 	if noted := unrequired(all); len(noted) > 0 {
 		_, _ = fmt.Fprintf(out, "    not required by protection, and not blocking: %s\n", strings.Join(noted, ", "))
