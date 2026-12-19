@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"os/exec"
 	"runtime"
 	"strings"
@@ -554,15 +555,63 @@ func clientLabel(e *Env) string {
 // The whole point of the device grant is that it works where there is no
 // browser, so failing to open one is not a failure. The address has already
 // been printed by the time this runs.
-func openBrowser(url string) {
-	var cmd *exec.Cmd
-	switch runtime.GOOS {
-	case "darwin":
-		cmd = exec.Command("open", url)
-	case "windows":
-		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
-	default:
-		cmd = exec.Command("xdg-open", url)
+func openBrowser(address string) {
+	name, args, ok := browserCommand(runtime.GOOS, address)
+	if !ok {
+		return
 	}
-	_ = cmd.Start()
+	_ = startOpener(name, args...)
+}
+
+// startOpener starts the command that opens a browser and does not wait for
+// it. It is a variable so a test can see what af login would have started on
+// this machine without starting it.
+var startOpener = func(name string, args ...string) error {
+	return exec.Command(name, args...).Start()
+}
+
+// browserCommand is the command that opens address in a browser on goos, and
+// false when address is not something to hand to one.
+//
+// The address is whatever the control plane answered with, and none of these
+// commands is a browser. open and xdg-open start whichever application is
+// registered for the scheme or the file they are given. rundll32 hands its
+// argument to the Windows shell, which runs a program when it is given the
+// path of one, and a path can name somebody else's file share. open reads an
+// argument that begins with a dash as one of its own options. Handed the
+// answer unread, the control plane, or anything answering in its place, chose
+// what this machine launched.
+//
+// So only an absolute http or https address with a host name is opened. An
+// address like that begins with its scheme, so it cannot be read as an option.
+//
+// One that holds a space, a quotation mark or a control character is refused
+// as well, though url.Parse accepts a space or a quotation mark in a path or a
+// query and a control character after a #. Go quotes and escapes an argument
+// that holds a space, a tab or a quotation mark when it builds a Windows
+// command line, and rundll32 passes the rest of that line to the handler as
+// written, so the handler would be given something other than the address that
+// was checked here. The other control characters are refused along with the
+// tab, because no address holds one. The control plane builds the address from
+// its own base address and the percent encoded code, so a real one holds none
+// of them.
+//
+// An address that is refused is not opened, and af login carries on the way it
+// does on a machine with no browser.
+func browserCommand(goos, address string) (string, []string, bool) {
+	u, err := url.Parse(address)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" {
+		return "", nil, false
+	}
+	if strings.ContainsFunc(address, func(r rune) bool { return r <= ' ' || r == '"' || r == 0x7f }) {
+		return "", nil, false
+	}
+	switch goos {
+	case "darwin":
+		return "open", []string{address}, true
+	case "windows":
+		return "rundll32", []string{"url.dll,FileProtocolHandler", address}, true
+	default:
+		return "xdg-open", []string{address}, true
+	}
 }
