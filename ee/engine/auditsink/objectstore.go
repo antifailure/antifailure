@@ -130,6 +130,8 @@ func NewObjectStore(cfg ObjectStoreConfig) (*ObjectStore, error) {
 	if s.client == nil {
 		s.client = airgap.Client(airgap.SiteAuditSink, objectTimeout)
 	}
+	// A redirect is an answer and never a stored object: see answeredAsGiven.
+	s.client = answeredAsGiven(s.client)
 	if s.suffix == nil {
 		s.suffix = randomSuffix
 	}
