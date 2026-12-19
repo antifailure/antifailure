@@ -16,10 +16,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
 	"github.com/antifailure/antifailure/engine/pkg/airgap"
+	"github.com/antifailure/antifailure/engine/pkg/secret"
 )
 
 // The RFC 8628 error codes this client acts on. The first two mean keep going;
@@ -81,6 +83,46 @@ func NewClient(baseURL string) *Client {
 		BaseURL: strings.TrimSuffix(baseURL, "/"),
 		HTTP:    airgap.Client(airgap.SiteDeviceAuth, 20*time.Second),
 	}
+}
+
+// cleartext reports whether a request to u is treated as crossing a network
+// unencrypted.
+//
+// The same rule the engine's own client applies in controlplane.New: https, or
+// plain HTTP to localhost or 127.0.0.1, which is a control plane under
+// development whose traffic never leaves this machine. Any other spelling of
+// this machine is refused along with every other host, so that the two clients
+// cannot disagree about one address.
+func cleartext(u *url.URL) bool {
+	return u.Scheme != "https" && u.Hostname() != "localhost" && u.Hostname() != "127.0.0.1"
+}
+
+// endpoint is the address of one route on this control plane, and the one
+// place a request address is built.
+//
+// It is refused when it is plain HTTP to anywhere but this machine. Every
+// request this client makes carries a credential or is answered with one: the
+// device code, the token it is traded for, a provider key on its way up, an
+// engine token on its way down. The engine's own client refuses to put a token
+// on the wire in the clear, and this one sent whatever address it was given,
+// so af login against an http address received its token where anybody on the
+// path could read it and then presented it the same way.
+//
+// Neither message quotes BaseURL as it was given. The address comes from a
+// flag or from the environment, and one carrying a user and password would
+// print them in the error saying it could not be used.
+func (c *Client) endpoint(path string) (string, error) {
+	base, err := secret.ParseURL(c.BaseURL)
+	if err != nil {
+		return "", fmt.Errorf("the control plane address is not a URL: %w", err)
+	}
+	if cleartext(base) {
+		return "", fmt.Errorf(
+			"%s is not https, and a credential must not be sent in the clear. "+
+				"Use the https address of your control plane, or localhost when it runs on this machine",
+			secret.RedactURL(c.BaseURL))
+	}
+	return c.BaseURL + path, nil
 }
 
 // Begin asks for a pair of codes.
@@ -159,7 +201,11 @@ func (c *Client) Poll(ctx context.Context, start Start, sleep func(time.Duration
 
 // Whoami asks who a token belongs to.
 func (c *Client) Whoami(ctx context.Context, token string) (Identity, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+"/v1/whoami", nil)
+	target, err := c.endpoint("/v1/whoami")
+	if err != nil {
+		return Identity{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		return Identity{}, err
 	}
@@ -211,7 +257,11 @@ func (c *Client) post(ctx context.Context, path, bearer string, body any, out an
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+path, bytes.NewReader(encoded))
+	target, err := c.endpoint(path)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(encoded))
 	if err != nil {
 		return err
 	}

@@ -133,12 +133,15 @@ func (c *Client) do(ctx context.Context, method, path, token string, body any, o
 		reader = strings.NewReader(string(encoded))
 	}
 
+	target, err := c.endpoint(path)
+	if err != nil {
+		return err
+	}
 	var req *http.Request
-	var err error
 	if reader != nil {
-		req, err = http.NewRequestWithContext(ctx, method, c.BaseURL+path, reader)
+		req, err = http.NewRequestWithContext(ctx, method, target, reader)
 	} else {
-		req, err = http.NewRequestWithContext(ctx, method, c.BaseURL+path, nil)
+		req, err = http.NewRequestWithContext(ctx, method, target, nil)
 	}
 	if err != nil {
 		return err
