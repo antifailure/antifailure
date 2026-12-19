@@ -392,11 +392,28 @@ export async function updateUser(
         givenName: update.givenName ?? (before.given_name as string | null),
         familyName: update.familyName ?? (before.family_name as string | null),
       })
+      // ONLY AN ACCOUNT THIS DIRECTORY OWNS, and the rule is in the statement
+      // because no policy enforces it. Migration 0014 wrote the rule down as
+      // the directory_updates policy: never a GitHub identity, and never an
+      // account a second organization also holds. But permissive policies are
+      // ORed, and the profile_refresh policy from 0005 permits every update of
+      // a readable row, so the narrow one decides nothing. Without the two
+      // conditions below, a directory could rewrite the address of any account
+      // a resource is linked to, including a person who signed in with GitHub
+      // and belongs to other organizations as well. The address is where a
+      // sign-in link is sent, so the directory could sign in as that person,
+      // and once it had deactivated its own resource the session landed in the
+      // organization they still belonged to.
+      //
+      // A resource linked to such an account still takes the new userName. It
+      // is this organization's record; the account behind it is not.
       await db.execute(sql`
         UPDATE users SET email = ${userName},
                          name = COALESCE(${nextName}, name),
                          updated_at = ${now.toISOString()}
-        WHERE id = ${localUserId}`)
+        WHERE id = ${localUserId}
+          AND identity_source <> 'github'
+          AND user_belongs_only_to(id, ${caller.orgId}::uuid)`)
 
       // The deprovisioning path, and the reason it is a delete and not a flag.
       // Last, so that the profile write above still had a membership to be
