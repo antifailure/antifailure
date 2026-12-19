@@ -59,7 +59,7 @@ const (
 // the classification lives on the proxy side and is reproduced here over the
 // host string the log does carry.
 func isInternalTarget(host string) bool {
-	h := strings.ToLower(strings.TrimSpace(host))
+	h := canonicalHost(host)
 	if h == "" {
 		return false
 	}
@@ -83,6 +83,28 @@ func isInternalTarget(host string) bool {
 		}
 	}
 	return false
+}
+
+// canonicalHost is a decision's host as the classifier reads it: lowercased,
+// without the one trailing dot of a fully qualified name, and without the
+// brackets of an IPv6 literal.
+//
+// The log carries the host as the request named it. A fully qualified name
+// keeps its trailing dot, so "localhost." arrives with its dot, and the proxy
+// splits a port off only when there is one, so "[::ffff:169.254.169.254]"
+// sent without a port arrives with its brackets. Read through both, each is
+// classified by the address or the name it spells, so a refused request to an
+// internal target is reported as one however its host was written.
+//
+// Exactly one dot comes off, because the policy compares hosts that way: to
+// the firewall "localhost.." is not "localhost", and neither is it here.
+func canonicalHost(host string) string {
+	h := strings.ToLower(strings.TrimSpace(host))
+	h = strings.TrimSuffix(h, ".")
+	if len(h) >= 2 && h[0] == '[' && h[len(h)-1] == ']' {
+		h = h[1 : len(h)-1]
+	}
+	return h
 }
 
 // isCarrierGrade reports whether an address is in the 100.64.0.0/10 shared
@@ -151,10 +173,13 @@ func Detect(decisions []local.Decision, targets []change.Target, pol report.Poli
 		if pol.Level(rule) == report.LevelIgnore {
 			continue
 		}
-		key := string(rule) + "\x00" + strings.ToLower(d.Host)
+		// Grouped and named by the canonical host, so one destination spelled
+		// three ways is one finding and a bracketed loopback is named loopback.
+		host := canonicalHost(d.Host)
+		key := string(rule) + "\x00" + host
 		s, ok := index[key]
 		if !ok {
-			s = &sink{rule: rule, host: strings.ToLower(d.Host)}
+			s = &sink{rule: rule, host: host}
 			index[key] = s
 			order = append(order, key)
 		}
