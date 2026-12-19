@@ -31,6 +31,7 @@ import { createHmac, randomUUID } from 'node:crypto'
 import { sql } from 'drizzle-orm'
 import type { Db, Pool } from '@antifailure/db'
 import type { Clock } from '../clock.ts'
+import { providerCodeOf } from '../failures.ts'
 import {
   CATALOG,
   isEventName,
@@ -448,7 +449,27 @@ function safeName(name: string): string {
  * console.error rather than nothing, because a counter says how many and never
  * says why. The error is logged and the event is not, so a failure that is
  * caused by the row cannot put the row in a log.
+ *
+ * THE CLASS AND THE DRIVER'S CODE, AND NOT THE MESSAGE, which is what makes
+ * that last sentence true. It logged `err.message`, and drizzle writes a query
+ * failure as "Failed query: <the whole statement>" with every bound parameter
+ * after it. So the message WAS the row: the event id exactly as the sender
+ * typed it, the surrogates and the payload, whatever the statement failed on.
+ * From the site beacon the id was a stranger's string and nothing refused a
+ * line break in it, which made this a way to write lines of one's own into
+ * the control plane's log. The SQLSTATE is what tells a revoked grant from a
+ * full disk, and neither it nor a class name carries a value. The same choice
+ * app.onError in server.ts makes, for the same reason.
+ *
+ * The class comes off the cause, one level down, because drizzle's
+ * DrizzleQueryError never sets a name of its own and the server's error is
+ * its cause, so the outer name is "Error" on every line and says nothing. The
+ * code is walked from the top, which is what providerCodeOf is for.
  */
 function reportFailure(err: unknown): void {
-  console.error('analytics insert failed', err instanceof Error ? err.message : String(err))
+  const cause = err instanceof Error && err.cause instanceof Error ? err.cause : err
+  console.error('analytics insert failed', {
+    type: cause instanceof Error ? cause.name : typeof cause,
+    code: providerCodeOf(err),
+  })
 }

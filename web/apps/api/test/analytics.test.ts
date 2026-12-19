@@ -19,6 +19,7 @@
 import { after, before, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import { format } from 'node:util'
 import { sql } from 'drizzle-orm'
 import { available, seedOrg, startApi, TEST_ANALYTICS_SECRET, type ApiHarness, type Org } from './harness.ts'
 import { CATALOG, EVENT_NAMES, validatePayload } from '../src/analytics/catalog.ts'
@@ -170,6 +171,60 @@ describe('the analytics catalog is closed', () => {
     assert.equal(counted, 'failed', 'a failed insert was not counted, so the swallow is silent')
   })
 
+  it('logs a failed insert by its class and driver code, never by a message that carries the row', async (t) => {
+    // drizzle writes a query failure as "Failed query: <statement>" followed by
+    // every bound parameter, so logging the message logged the row: the id as
+    // the sender typed it, both surrogates and the payload. The error here has
+    // that shape, a plain Error wrapping the server's, and the assertion is
+    // that none of it reaches the log. The same failure against a real server
+    // is in the stream block below; this one runs with no Postgres at all.
+    const marker = 'an-event-id-nobody-vetted'
+    const session = 'a-session-identifier'
+    const failing = {
+      transaction: async (fn: (tx: unknown) => Promise<unknown>) =>
+        fn({
+          execute: async () => {
+            throw Object.assign(
+              new Error(`Failed query: INSERT INTO analytics_events\nparams: ${marker},site.page_viewed,{"route":"home"}`),
+              { cause: Object.assign(new Error(`invalid input near "${marker}"`), { name: 'PostgresError', code: '22021' }) },
+            )
+          },
+        }),
+      execute: async () => {
+        throw new Error('record() ran the insert outside a nested transaction')
+      },
+    }
+    const logged = t.mock.method(console, 'error', () => {})
+    const analytics = createAnalytics({
+      secret: TEST_ANALYTICS_SECRET,
+      clock: new FakeClock(),
+      counters: { events: { inc() {} }, rejections: { inc() {} } },
+    })
+
+    const outcome = await analytics.record(failing as never, {
+      name: 'site.page_viewed',
+      eventId: marker,
+      occurredAt: new Date('2026-06-30T00:00:00Z'),
+      session,
+      payload: { route: 'home', source: 'direct', entry: true },
+    })
+
+    assert.equal(outcome.status, 'failed')
+    assert.equal(logged.mock.callCount(), 1, 'a failed insert was not logged, so the counter says how many and nothing says why')
+    // Rendered the way console.error renders it, because that is what reaches
+    // the log. JSON.stringify would not do: it drops an Error's message and
+    // stack, so an error object passed whole would look clean here.
+    const line = format(...logged.mock.calls[0]!.arguments)
+    assert.ok(!line.includes(marker), `the event id reached the log: ${line}`)
+    assert.ok(!line.includes('INSERT INTO'), `the statement reached the log: ${line}`)
+    assert.ok(!line.includes('"route"'), `the payload reached the log: ${line}`)
+    // What is left has to be enough to act on, or the fix is a blindness.
+    assert.deepEqual(logged.mock.calls[0]!.arguments, [
+      'analytics insert failed',
+      { type: 'PostgresError', code: '22021' },
+    ])
+  })
+
   it('records nothing at all when no secret is configured', async () => {
     const off = createAnalytics({
       secret: null,
@@ -311,6 +366,43 @@ describe('the analytics stream', { skip: hasDatabase ? false : 'no Postgres at A
     })
     assert.equal(survived.caught, '23514')
     assert.equal(survived.carriedOn, true, 'the savepoint did not protect the caller transaction')
+  })
+
+  it('logs a real failed insert by the server error class and SQLSTATE, and nothing of the row', async (t) => {
+    // The stub in the catalog block copies drizzle's error by hand. This is
+    // the error itself: a real statement refused by a real server, wrapped by
+    // the shipped driver, through the shipped pool, so a driver upgrade that
+    // nested the server's error deeper or stopped wrapping it shows up here.
+    //
+    // A read-only transaction is how, because it is what every write meets on
+    // a primary that has failed over to a standby, and it is local to this one
+    // transaction. Nothing else running against the database sees it.
+    const eventId = 'log-line-probe-an-id-nobody-vetted'
+    const logged = t.mock.method(console, 'error', () => {})
+    const outcome = await h.pool.withoutTenant(async (db) => {
+      await db.execute(sql`SET TRANSACTION READ ONLY`)
+      return h.analytics.record(db, {
+        name: 'environment.created',
+        eventId,
+        occurredAt: new Date('2026-05-07T00:00:00Z'),
+        orgId: org.orgId,
+        payload: { runtime_class: 'docker' },
+      })
+    })
+
+    assert.equal(outcome.status, 'failed', 'the insert did not fail, so the log line proves nothing')
+    // Every line written while it ran, and not only the recorder's, because
+    // the leak is a value reaching the log by any route.
+    const lines = logged.mock.calls.map((call) => format(...call.arguments))
+    for (const leaked of [eventId, surrogate, 'runtime_class', 'Failed query', 'INSERT INTO']) {
+      for (const line of lines) assert.ok(!line.includes(leaked), `${leaked} reached the log: ${line}`)
+    }
+    const ours = logged.mock.calls.filter((call) => call.arguments[0] === 'analytics insert failed')
+    assert.equal(ours.length, 1, 'a failed insert was not logged, so the counter says how many and nothing says why')
+    assert.deepEqual(ours[0]!.arguments, [
+      'analytics insert failed',
+      { type: 'PostgresError', code: '25006' },
+    ])
   })
 
   it('the application role cannot read the stream, and gets an error rather than nothing', async () => {
