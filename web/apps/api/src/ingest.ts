@@ -300,10 +300,26 @@ export async function ingest(
         continue
       }
 
+      // Serialised here rather than inside the statement, so that a payload
+      // holding a character jsonb refuses is one rejected event. Inside the
+      // statement it was an error from Postgres, which aborts the transaction,
+      // and the transaction is the batch.
+      const payload = JSON.stringify(event.payload ?? {})
+      if (jsonbRefuses(payload)) {
+        outcomes.push({
+          id: event.id,
+          status: 'rejected',
+          reason:
+            'the payload contains a NUL character or half of a surrogate pair, which the ' +
+            'database cannot store; remove it from the string that carries it',
+        })
+        continue
+      }
+
       const rows = await db.execute<{ id: string }>(sql`
         INSERT INTO events (org_id, idempotency_key, env_id, sequence, type, payload, occurred_at, received_at)
         VALUES (${engine.orgId}, ${event.id}, ${event.envId ?? null}, ${event.sequence ?? 0},
-                ${event.type}, ${JSON.stringify(event.payload ?? {})}::jsonb,
+                ${event.type}, ${payload}::jsonb,
                 ${event.occurredAt}, ${clock.now().toISOString()})
         -- occurred_at is in the conflict target because events is partitioned on
         -- it and Postgres requires the partition key in the unique constraint.
@@ -335,13 +351,65 @@ export async function ingest(
 
 const MAX_CLOCK_SKEW_MS = 24 * 60 * 60 * 1000
 
+/** The one character a Postgres text column cannot hold. */
+const NUL = '\u0000'
+
+/** Why a field holding a NUL is refused, worded the same for every field. */
+function holdsNul(field: string): string {
+  return `${field} contains a NUL character, which the database cannot store; remove it`
+}
+
+/**
+ * A JSON escape jsonb refuses, or the backslash of any other escape together
+ * with the character after it.
+ *
+ * Consuming every backslash as a pair is what tells the escape for NUL apart
+ * from an escaped backslash followed by the text u0000, which is how a message
+ * that quotes the escape is written, and which is perfectly storable.
+ */
+const ESCAPE = /\\(?:(u0000|ud[89a-f][0-9a-f]{2})|[^])/g
+
+/**
+ * Whether the output of JSON.stringify holds something a jsonb column refuses.
+ *
+ * Two things do. The NUL character, because jsonb strings are Postgres text
+ * and text cannot hold it; and half of a surrogate pair on its own, which is
+ * not a character. JSON.stringify writes both as escapes in lower case hex and
+ * writes a whole pair as itself, so either escape in its output is one of the
+ * two. Text from anywhere else can spell an escape in upper case or escape a
+ * whole pair, so it is read back through JSON.stringify before it is asked.
+ *
+ * NUL is the one a real engine sends. Its events carry the message of whatever
+ * failed, a message can quote the output of the program that failed, and a
+ * program that crashed prints what it likes. Before this, that one event
+ * failed the statement, the statement failed the transaction, the batch was
+ * answered 500, and the engine sent the same batch again, ahead of everything
+ * newer, until it ran out of room and dropped the oldest events, the good ones
+ * sent beside it among them.
+ */
+function jsonbRefuses(serialised: string): boolean {
+  // Every escape JSON.stringify writes for these begins this way, and most
+  // payloads hold none, so most payloads cost one scan for two characters.
+  if (!serialised.includes('\\u')) return false
+  for (const match of serialised.matchAll(ESCAPE)) {
+    if (match[1] !== undefined) return true
+  }
+  return false
+}
+
 function validate(event: IncomingEvent, clock: Clock): string | null {
   if (!event || typeof event !== 'object') return 'the event is not an object'
   if (typeof event.id !== 'string' || event.id.length === 0) return 'the event has no id'
   if (event.id.length > 200) return 'the id is longer than 200 characters'
+  if (event.id.includes(NUL)) return holdsNul('the id')
   if (typeof event.type !== 'string' || event.type.length === 0) return 'the event has no type'
   if (event.type.length > 100) return 'the type is longer than 100 characters'
+  if (event.type.includes(NUL)) return holdsNul('the type')
   if (typeof event.occurredAt !== 'string') return 'the event has no occurredAt'
+  // Before the date is read rather than left to it, because V8 reads a valid
+  // date out of a timestamp with a NUL after it, and Postgres then refuses the
+  // string the statement hands it.
+  if (event.occurredAt.includes(NUL)) return holdsNul('occurredAt')
 
   const at = new Date(event.occurredAt)
   if (Number.isNaN(at.getTime())) return 'occurredAt is not a timestamp'
@@ -366,6 +434,7 @@ function validate(event: IncomingEvent, clock: Clock): string | null {
   if (event.envId !== undefined && typeof event.envId !== 'string') {
     return 'envId must be a string'
   }
+  if (event.envId?.includes(NUL)) return holdsNul('envId')
   return null
 }
 
@@ -1157,17 +1226,33 @@ function wholeBigNumber(value: unknown): number | null {
  *
  * A string that is not JSON is stored as null rather than thrown, because one
  * malformed field must not discard the row it is attached to.
+ *
+ * So is a document that is JSON and holds a NUL or half of a surrogate pair,
+ * which jsonb refuses, and for the same reason. The engine writes a NUL in a
+ * reproduction step as the escape for one, and inside this string the escape
+ * is only text, so the payload check in ingest() stores the event and this
+ * column is where Postgres reads the escape as the character. Refused there,
+ * it rolled back the whole batch.
+ *
+ * So, last, is a document with a number numeric cannot hold, because jsonb
+ * stores every number as numeric and Postgres reads the number from this text,
+ * where JSON.parse had made it Infinity and the check above saw null. The text
+ * is stored as sent rather than re-serialised, which would keep such a document
+ * as null in place of the number and round every number past a double.
+ *
+ * Exported for the test, which needs no database.
  */
-function jsonDocument(value: unknown): string | null {
+export function jsonDocument(value: unknown): string | null {
   if (value === null || value === undefined) return null
   if (typeof value === 'string') {
     const trimmed = value.trim()
     if (trimmed.length === 0) return null
     try {
-      JSON.parse(trimmed)
+      if (jsonbRefuses(JSON.stringify(JSON.parse(trimmed)))) return null
     } catch {
       return null
     }
+    if (numericRefuses(trimmed)) return null
     return trimmed
   }
   if (typeof value !== 'object') return null
@@ -1176,6 +1261,63 @@ function jsonDocument(value: unknown): string | null {
   } catch {
     return null
   }
+}
+
+const NUMERIC_EXPONENT_MAX = 1073741823 // PG_INT32_MAX / 2
+const NUMERIC_DSCALE_MAX = 16383 // 0x3FFF
+const NUMERIC_WEIGHT_MAX = 32767 // PG_INT16_MAX
+
+/** A JSON number from where it starts, its digits split where Postgres reads
+ *  them. */
+const JSON_NUMBER_AT = /-?(\d+)(?:\.(\d+))?(?:[eE]([+-]?)(\d+))?/y
+
+/**
+ * Whether a JSON text holds a number Postgres's numeric refuses, read the way
+ * numeric_in reads it (Postgres 17, set_var_from_str and make_result): an
+ * exponent past 2^30 is refused even on zero, the digits after the point
+ * (less the exponent) are a 14 bit display scale, and the position of the
+ * first significant digit in base 10000 is a 16 bit weight.
+ *
+ * Only run on text JSON.parse accepted, so outside a string a digit or a minus
+ * sign starts a number. Strings are stepped over by hand: a regular expression
+ * that alternates inside a string runs out of stack on a long one.
+ */
+function numericRefuses(text: string): boolean {
+  // Most documents hold no exponent and no run of digits this long.
+  if (!/\d[eE]|\d{16384}/.test(text)) return false
+  let at = 0
+  while (at < text.length) {
+    const c = text.charCodeAt(at)
+    if (c === 0x22 /* " */) {
+      at++
+      while (at < text.length && text.charCodeAt(at) !== 0x22) {
+        at += text.charCodeAt(at) === 0x5c /* \ */ ? 2 : 1
+      }
+      at++
+      continue
+    }
+    if (c !== 0x2d /* - */ && (c < 0x30 || c > 0x39)) {
+      at++
+      continue
+    }
+    JSON_NUMBER_AT.lastIndex = at
+    const match = JSON_NUMBER_AT.exec(text)
+    if (!match) {
+      at++
+      continue
+    }
+    at = JSON_NUMBER_AT.lastIndex
+    const [, whole = '', fraction = '', sign, power = '0'] = match
+    const digits = power.replace(/^0+/, '')
+    if (digits.length > 10 || Number(digits) > NUMERIC_EXPONENT_MAX) return true
+    const exponent = sign === '-' ? -Number(digits) : Number(digits)
+    if (Math.max(0, fraction.length - exponent) > NUMERIC_DSCALE_MAX) return true
+    const first = (whole + fraction).search(/[1-9]/)
+    if (first === -1) continue
+    const weight = Math.floor((whole.length - 1 - first + exponent) / 4)
+    if (weight > NUMERIC_WEIGHT_MAX || weight < -NUMERIC_WEIGHT_MAX - 1) return true
+  }
+  return false
 }
 
 /**
