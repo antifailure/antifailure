@@ -22,6 +22,27 @@ export type Segment =
 const INLINE =
   /(\*\*[^*]+\*\*)|(`[^`]+`)|(<code>[^<]*<\/code>)|(<a\s+href="[^"]+"[^>]*>[^<]*<\/a>)|(\[[^\]]+\]\([^)]+\))|(https?:\/\/[^\s)<]+)/g;
 
+/**
+ * Whether a link target is one the report should follow: the web, mail, or a
+ * path on this site. A report is written from what a run observed, so a link
+ * can carry text the tested application chose.
+ *
+ * The scheme is read the way a browser reads it, which ignores whitespace and
+ * control characters inside and around it, so `java\tscript:` is still caught.
+ * A target starting `//` or `/\` is another host, not a relative path.
+ */
+export function safeLinkTarget(href: string): boolean {
+  const squeezed = href.replace(/[\u0000-\u0020\u007f]/g, "");
+  if (/^[/\\]{2}/.test(squeezed)) return false;
+  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(squeezed)?.[1]?.toLowerCase();
+  return scheme === undefined || scheme === "http" || scheme === "https" || scheme === "mailto";
+}
+
+/** A link, or its label alone when the target is not one to follow. */
+function link(text: string, href: string): Segment {
+  return safeLinkTarget(href) ? { kind: "link", text, href } : { kind: "text", text };
+}
+
 /** A run of text split into its inline shapes. A pure function of the string. */
 export function segments(text: string): Segment[] {
   const out: Segment[] = [];
@@ -39,10 +60,10 @@ export function segments(text: string): Segment[] {
     } else if (token.startsWith("<a")) {
       const href = /href="([^"]+)"/.exec(token)?.[1] ?? "#";
       const label = token.slice(token.indexOf(">") + 1, token.lastIndexOf("</a>"));
-      out.push({ kind: "link", text: label, href });
+      out.push(link(label, href));
     } else if (token.startsWith("[")) {
       const cut = token.indexOf("](");
-      out.push({ kind: "link", text: token.slice(1, cut), href: token.slice(cut + 2, -1) });
+      out.push(link(token.slice(1, cut), token.slice(cut + 2, -1)));
     } else {
       out.push({ kind: "link", text: token, href: token });
     }
