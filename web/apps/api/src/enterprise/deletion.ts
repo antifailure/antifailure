@@ -1000,6 +1000,17 @@ async function purge(deps: DeletionDeps, orgId: string): Promise<boolean> {
         AND exported_at IS NOT NULL`)
     if (ready.length === 0) return false
 
+    // The organization's invitations are locked BEFORE its row, the order an
+    // acceptance takes them in: the invitation first, then a share of the
+    // organization's row through the foreign key on the membership it adds.
+    // Left to the cascade, the DELETE took the organization's row first and the
+    // invitation second, and an acceptance between its two locks deadlocked
+    // with it; Postgres aborted one side, failing this step or the acceptance.
+    // In this order the purge waits for an acceptance in progress to commit
+    // and then removes its membership with everything else.
+    await db.execute(sql`
+      SELECT id FROM invitations WHERE org_id = ${orgId}::uuid ORDER BY id FOR UPDATE`)
+
     const gone = await db.execute<{ id: string }>(sql`
       DELETE FROM organizations WHERE id = ${orgId}::uuid RETURNING id`)
 
