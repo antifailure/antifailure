@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError } from "@/lib/api";
 import { Button, When } from "@/components/ui";
+import { latestWins } from "@/lib/latest";
 
 /**
  * A refresh is not a load, and the shared `useApi` cannot tell them apart.
@@ -58,19 +59,23 @@ export function useLive<T>(fetcher: () => Promise<T>, deps: unknown[] = []): Liv
   // state, so a refresh triggered in the same tick as a dependency change
   // cannot mistake itself for a first load.
   const loaded = useRef(false);
+  // A poll still in flight when the run on screen changes would otherwise land
+  // after the new run's first fetch and show the old run under the new URL.
+  const gate = useRef(latestWins()).current;
 
   const fetchNow = useCallback((first: boolean) => {
+    const current = gate.begin();
     if (!first) setRefreshing(true);
     run
       .current()
       .then((data) => {
-        if (!alive.current) return;
+        if (!alive.current || !current()) return;
         loaded.current = true;
         setState({ status: "ready", data, error: null, updatedAt: new Date() });
         setRefreshError(null);
       })
       .catch((e: unknown) => {
-        if (!alive.current) return;
+        if (!alive.current || !current()) return;
         const err =
           e instanceof ApiError
             ? e
@@ -83,9 +88,10 @@ export function useLive<T>(fetcher: () => Promise<T>, deps: unknown[] = []): Liv
         }
       })
       .finally(() => {
-        if (alive.current) setRefreshing(false);
+        // Only the latest, which clears the flag when it answers.
+        if (alive.current && current()) setRefreshing(false);
       });
-  }, []);
+  }, [gate]);
 
   useEffect(() => {
     alive.current = true;
