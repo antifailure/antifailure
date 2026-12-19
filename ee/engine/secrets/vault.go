@@ -356,7 +356,11 @@ func (v *VaultBackend) headers(token string) map[string]string {
 // Fetch reads a variable.
 func (v *VaultBackend) Fetch(ctx context.Context, name string) (string, bool, error) {
 	if v.cfg.PathPerName {
-		data, err := v.read(ctx, strings.Trim(v.cfg.Path, "/")+"/"+name)
+		under, err := v.pathUnder(name)
+		if err != nil {
+			return "", false, err
+		}
+		data, err := v.read(ctx, under)
 		if err != nil {
 			return "", false, err
 		}
@@ -376,6 +380,39 @@ func (v *VaultBackend) Fetch(ctx context.Context, name string) (string, bool, er
 	}
 	value, ok := data[name]
 	return value, ok, nil
+}
+
+// pathUnder is where one name is read when each has a secret of its own: the
+// configured path, then the name, as path segments and nothing else.
+//
+// The name is the one part of the address this installation did not write. It
+// comes from a manifest, which is a file in the repository under test, and
+// `from:` there takes any string, so the name is held to being a name: every
+// read stays below the configured path, and the name's text never becomes
+// part of the request beyond the path segments it spells.
+//
+// So a name with a .. segment is refused rather than reported as a miss,
+// because a miss falls through to the next source and says nothing. An empty
+// or . segment is refused with it: neither is part of a secret's name, and
+// refusing them keeps the rule to one sentence, that what is read is the name
+// as written below the configured path. Each segment is escaped so that
+// whatever it holds names a secret rather than changing the request. A name
+// with a slash still reads further down, which is how an organization with a
+// policy per path lays its secrets out.
+func (v *VaultBackend) pathUnder(name string) (string, error) {
+	base := strings.Trim(v.cfg.Path, "/")
+	segments := strings.Split(name, "/")
+	for i, segment := range segments {
+		if segment == "" || segment == "." || segment == ".." {
+			return "", fmt.Errorf(
+				"%q cannot be read from Vault: every name is read below %s/%s, and an "+
+					"empty, . or .. segment does not name a secret there. Name the secret "+
+					"by its path below %s/%s, such as team/DATABASE_URL",
+				name, v.cfg.Mount, base, v.cfg.Mount, base)
+		}
+		segments[i] = url.PathEscape(segment)
+	}
+	return base + "/" + strings.Join(segments, "/"), nil
 }
 
 // load reads the one secret holding every variable, once.
