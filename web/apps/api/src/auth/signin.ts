@@ -762,6 +762,24 @@ export async function syncMembership(
   github: GitHubClient,
   input: { orgId: string; installationId: number; orgLogin: string; actorLabel: string },
 ): Promise<SyncReport> {
+  return (await syncMembershipWithIds(pool, clock, github, input)).report
+}
+
+/**
+ * syncMembership, plus the account id of every member it added.
+ *
+ * The report names people by login because that is what an administrator
+ * reads, but a login is not who somebody is: a member this application keeps
+ * after GitHub stops listing them can hold the same login as the account that
+ * has just joined. A caller that has to find the people who were added, such
+ * as the route recording one "member joined" each, matches on these ids.
+ */
+export async function syncMembershipWithIds(
+  pool: Pool,
+  clock: Clock,
+  github: GitHubClient,
+  input: { orgId: string; installationId: number; orgLogin: string; actorLabel: string },
+): Promise<{ report: SyncReport; addedUserIds: string[] }> {
   const upstream = await github.membersOf(input.installationId, input.orgLogin)
   if (upstream.length === 0) {
     throw new SignInError(
@@ -771,23 +789,42 @@ export async function syncMembership(
   }
 
   return pool.withTenant({ orgId: input.orgId }, async (db) => {
-    const current = await db.execute<{ user_id: string; github_login: string; role: Role; source: string }>(sql`
-      SELECT m.user_id, u.github_login, m.role, m.source
+    const current = await db.execute<{
+      user_id: string
+      github_id: string
+      github_login: string
+      role: Role
+      source: string
+    }>(sql`
+      SELECT m.user_id, u.github_id::text AS github_id, u.github_login, m.role, m.source
       FROM members m JOIN users u ON u.id = m.user_id
       WHERE m.org_id = ${input.orgId}`)
 
     const report: SyncReport = { added: [], removed: [], changed: [] }
-    const byLogin = new Map(current.map((m) => [m.github_login.toLowerCase(), m]))
+    const addedUserIds: string[] = []
+    // Matched on the GitHub id, which is the rule at the top of this file and
+    // the one this function used to break by matching on the login. Three
+    // things followed. Somebody who renamed their account was not found under
+    // the new name, so they were reported as added and, when GitHub had made
+    // their membership, removed under the old name and signed out while GitHub
+    // still listed them. Somebody GitHub had added who then left kept their
+    // membership for as long as a different account answered to their old
+    // login, with that account's role written onto it. And an account that
+    // came in through SSO or SCIM has no login, so one such member made every
+    // sync of the organization fail before it changed anything. It has no
+    // GitHub id either, so it is never in `seen`, and the source check further
+    // down is what keeps it.
+    const byGitHubId = new Map(current.map((m) => [m.github_id, m]))
     const seen = new Set<string>()
 
     for (const { user, role } of upstream) {
-      const login = user.login.toLowerCase()
-      seen.add(login)
+      const githubId = String(user.id)
+      seen.add(githubId)
       // GitHub has two roles. An organization owner becomes an admin here
       // rather than an owner, because owner also controls billing and that is
       // a decision for this application, not for GitHub.
       const mapped: Role = role === 'admin' ? 'admin' : 'member'
-      const existing = byLogin.get(login)
+      const existing = byGitHubId.get(githubId)
 
       if (!existing) {
         const userId = await upsertUserInTenant(db, clock, user)
@@ -796,7 +833,18 @@ export async function syncMembership(
           VALUES (${input.orgId}, ${userId}, ${mapped}, 'github')
           ON CONFLICT (org_id, user_id) DO NOTHING`)
         report.added.push(user.login)
+        addedUserIds.push(userId)
         continue
+      }
+
+      // The same person under a new name. Only the login is written, whatever
+      // the source of the membership: besides the id they were just matched
+      // on, it is the one thing about them the member list knows, and the
+      // empty email and name it reports are placeholders rather than changes.
+      if (existing.github_login !== user.login) {
+        await db.execute(sql`
+          UPDATE users SET github_login = ${user.login}, updated_at = ${clock.now().toISOString()}
+          WHERE id = ${existing.user_id}`)
       }
 
       // A role set by hand in this application is not overwritten by GitHub's
@@ -810,7 +858,7 @@ export async function syncMembership(
     }
 
     for (const member of current) {
-      if (seen.has(member.github_login.toLowerCase())) continue
+      if (seen.has(member.github_id)) continue
       // Only memberships GitHub created are removed by GitHub. One added here
       // by an administrator is theirs to remove.
       if (member.source !== 'github') continue
@@ -836,7 +884,7 @@ export async function syncMembership(
         occurredAt: clock.now(),
       })
     }
-    return report
+    return { report, addedUserIds }
   }, { githubIds: upstream.map((m) => m.user.id) })
 }
 
