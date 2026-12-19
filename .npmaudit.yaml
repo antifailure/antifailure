@@ -46,3 +46,55 @@ allow:
       and sig on an allowlisted request and requires none of them to reach the
       collector; patching the exporter to keep the query turns it red. Ends
       when agentrail-node releases with instrumentation-http 0.222.0 or later.
+
+  # css-what, three advisories, one dependency path, one argument. www is the
+  # only lockfile carrying it, as a dev dependency: @svgr/webpack 8 -> svgo 3 ->
+  # css-select 5 / svgo itself, both asking for css-what ^6.1.0. The fix is
+  # 8.1.0, two majors on; svgo 4 still asks for ^7 and @svgr/plugin-svgo 8 asks
+  # for svgo ^3, so no published chain reaches it and an override across two
+  # majors of a parser svgo calls into is a build nobody here can vouch for.
+  # What it parses: the style selectors inside the 41 *.inline.svg files in
+  # www's own tree, at build time, which next.config.ts routes to @svgr/webpack
+  # and nothing else. CMS media is served as files and never imported, so no
+  # selector from outside the repository reaches it. The worst a hostile one
+  # could do is fail the build of the commit that added it. Ends when an
+  # @svgr release reaches css-what 8.1.0, or when anything but a committed SVG
+  # can reach svgo.
+  - id: GHSA-2xp8-p559-r942
+    package: css-what
+    expires: 2027-03-17
+    reason: >
+      Build-time only, through @svgr/webpack -> svgo on www's own committed
+      *.inline.svg files; no published dependency chain reaches the fixed
+      8.1.0. See the comment above this entry.
+  - id: GHSA-4x64-245j-54h4
+    package: css-what
+    expires: 2027-03-17
+    reason: >
+      Build-time only, through @svgr/webpack -> svgo on www's own committed
+      *.inline.svg files; no published dependency chain reaches the fixed
+      8.1.0. See the comment above GHSA-2xp8-p559-r942.
+  - id: GHSA-9j36-46c5-8qff
+    package: css-what
+    expires: 2027-03-17
+    reason: >
+      Build-time only, through @svgr/webpack -> svgo on www's own committed
+      *.inline.svg files; no published dependency chain reaches the fixed
+      8.1.0. See the comment above GHSA-2xp8-p559-r942.
+
+  # postcss-selector-parser 6.0.10, pinned EXACTLY by @tailwindcss/typography,
+  # whose newest release (0.5.20) still pins it, so the fixed 6.1.5 is not
+  # reachable without overriding a plugin's exact pin. www only, dev only. It
+  # parses the typography plugin's own selectors and the CSS in www's tree when
+  # globals.css loads tailwind.config.js through @config, at build time. The
+  # advisory is quadratic time on a long flat selector, so the worst a hostile
+  # stylesheet could do is slow the build of the commit that added it. CMS
+  # styles never reach PostCSS: they are validated numbers and enums rendered
+  # as inline style. Ends when @tailwindcss/typography moves its pin.
+  - id: GHSA-rj75-hqrm-r3gf
+    package: postcss-selector-parser
+    expires: 2027-03-17
+    reason: >
+      Build-time only, through @tailwindcss/typography's exact pin on 6.0.10
+      over www's own stylesheets; no release of the plugin reaches the fixed
+      6.1.5. See the comment above this entry.
