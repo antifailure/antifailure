@@ -435,8 +435,16 @@ runs:
       run: |
         set -euo pipefail
         marker='<!-- antifailure:report -->'
+        # The comment this action wrote, which is the marker AND the author.
+        # Both together, so every run writes the report into the comment the
+        # action posted itself and no other, and what the pull request says
+        # about this check is what the action wrote, whoever else has
+        # commented. GH_TOKEN above is the job's token, and what that token
+        # writes is always authored by github-actions[bot]. The login is
+        # compared whole: any app comments as a bot, and a person's account
+        # name may begin with github-actions.
         existing=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments?per_page=100" \
-          --jq "map(select(.body | startswith(\"$marker\"))) | .[0].id // empty")
+          --jq "map(select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\")))) | .[0].id // empty")
         if [ -n "$existing" ]; then
           gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$existing" \
             -F body=@"$AF_REPORT" > /dev/null
