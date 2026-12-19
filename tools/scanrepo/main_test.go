@@ -2,7 +2,9 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -305,5 +307,146 @@ func TestAFileItCannotOpenIsNotACleanTree(t *testing.T) {
 	}
 	if verdict(res) != refused {
 		t.Fatalf("a tree with a file that would not open reached verdict %v, want refused", verdict(res))
+	}
+}
+
+// TestMain takes the machine's own git out of the suite before a test runs.
+//
+// git hands its location to what it starts: GIT_DIR to a hook or a
+// `rebase --exec` command run from a linked worktree, and GIT_INDEX_FILE to a
+// pre-commit hook anywhere. A suite started from one of those would build its
+// fixtures in the repository it was started from, staging a file that holds a
+// fake key into that repository's index, and the scan under test would ask
+// that repository about a temporary directory. The names are the ones
+// `git rev-parse --local-env-vars` prints.
+//
+// The configuration and the locale go the same way, so that neither a fixture
+// nor the scan depends on whoever runs the suite: a global ignore file cannot
+// decide what a fixture tracks, and git's refusal arrives in the words a test
+// can look for.
+func TestMain(m *testing.M) {
+	for _, name := range []string{
+		"GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS",
+		"GIT_CONFIG_COUNT", "GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE",
+		"GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE", "GIT_INDEX_FILE",
+		"GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX",
+		"GIT_SHALLOW_FILE", "GIT_COMMON_DIR",
+	} {
+		os.Unsetenv(name)
+	}
+	os.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	os.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	os.Setenv("LC_ALL", "C")
+	os.Exit(m.Run())
+}
+
+// git runs one git command in a fixture, in the environment TestMain left.
+func git(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+}
+
+func TestADirectoryGitTracksIsSourceWhateverItIsCalled(t *testing.T) {
+	// The hole, on the path it was found on. web/packages/db/bin is the
+	// staging seeder's entry point and it is tracked, and `bin` in skipDirs
+	// matched it at any depth, so a credential pasted into a seed script was
+	// reported as a clean tree.
+	//
+	// The second tracked file sits two directories below the one whose name
+	// would skip it, with nothing tracked in between. A scan that only knew
+	// the directory a tracked file is in, and not every directory above it,
+	// would still stop at vendor.
+	//
+	// The build output of the same name at the root, an installed dependency
+	// and the build output inside the seeder's own directory are still not
+	// this repository's source. Each carries a key so that reading it would
+	// show.
+	root := tree(t, map[string]string{
+		"readme.md":                              "nothing here\n",
+		"web/packages/db/bin/seed.ts":            "const k = '" + fakeKey("sk_live_", 24) + "'\n",
+		"examples/api/vendor/lib/deep/client.go": "const k = \"" + fakeKey("napi_", 30) + "\"\n",
+		"bin/af":                                 "K=" + fakeKey("ghp_", 36),
+		"web/node_modules/pkg/fixture.js":        "const k = '" + fakeKey("napi_", 30) + "'",
+		"web/packages/db/bin/dist/built.js":      "var k='" + fakeKey("ghp_", 36) + "'",
+	})
+	git(t, root, "init", "-q")
+	git(t, root, "add", "-f", "--",
+		"readme.md", "web/packages/db/bin/seed.ts", "examples/api/vendor/lib/deep/client.go")
+
+	res, err := scan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Unreadable) != 0 {
+		t.Fatalf("a readable work tree reported paths it could not look at: %v", res.Unreadable)
+	}
+	var got []string
+	for _, f := range res.Findings {
+		rel, err := filepath.Rel(root, f.Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, filepath.ToSlash(rel))
+	}
+	sort.Strings(got)
+	want := []string{"examples/api/vendor/lib/deep/client.go", "web/packages/db/bin/seed.ts"}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("found credentials in %q, want the two tracked files and nothing else: %q", got, want)
+	}
+	if verdict(res) != refused {
+		t.Fatalf("a credential in tracked source reached verdict %v, want refused", verdict(res))
+	}
+}
+
+func TestAnIndexItCannotReadIsNotACleanTree(t *testing.T) {
+	// Inside a checkout the index is what tells source from build output. A
+	// checkout whose index cannot be read is one where that question went
+	// unasked, and falling back to the names would report a clean tree from
+	// the one machine where git is broken. The .git here points at a
+	// repository that does not exist, which git refuses with exit status 128.
+	//
+	// Scanned from the top, from a directory below it, and through a symbolic
+	// link that leads to that directory from somewhere else. git finds the
+	// same broken checkout from all three, and a scan that looked for .git
+	// only where it was pointed, or only along the path it was given, would
+	// call the last two a tree that was never cloned.
+	root := tree(t, map[string]string{
+		"readme.md":       "nothing here\n",
+		"bin/seed.ts":     "const k = '" + fakeKey("sk_live_", 24) + "'\n",
+		"web/readme.md":   "nothing here\n",
+		"web/bin/seed.ts": "const k = '" + fakeKey("sk_live_", 24) + "'\n",
+		".git":            "gitdir: " + filepath.Join(t.TempDir(), "does-not-exist") + "\n",
+	})
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(filepath.Join(root, "web"), link); err != nil {
+		t.Fatal(err)
+	}
+	// The separator is what makes the walk enter the link. Without it the
+	// link is one entry that is not a regular file, and nothing is read.
+	for _, from := range []string{root, filepath.Join(root, "web"), link + string(filepath.Separator)} {
+		res, err := scan(from)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res.Unreadable) != 1 {
+			t.Fatalf("an unreadable index, scanned from %s, produced %d unreadable entries, want 1: %v",
+				from, len(res.Unreadable), res.Unreadable)
+		}
+		// The entry has to be the index, in git's own words, with the next
+		// step: "could not look" with no reason sends nobody anywhere.
+		for _, part := range []string{
+			"git could not list what it tracks", "exit status 128", "not a git repository", "Run git ls-files",
+		} {
+			if !strings.Contains(res.Unreadable[0], part) {
+				t.Errorf("scanned from %s, the unreadable entry does not say %q: %s", from, part, res.Unreadable[0])
+			}
+		}
+		if verdict(res) != refused {
+			t.Fatalf("a checkout whose index could not be read, scanned from %s, reached verdict %v, want refused",
+				from, verdict(res))
+		}
 	}
 }
