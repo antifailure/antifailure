@@ -254,8 +254,14 @@ func migrationSummary(
 				worst, worstTable = l.HeldMS, l.Table
 			}
 		}
-		fmt.Fprintf(&b, "The longest lock was held on %s for at least %.0fms. ",
-			neutralize(worstTable, maxIdentifierBytes), worst)
+		// Checked as a name, not only cleaned of control characters. The lock
+		// sampler reads relation names out of the catalogue, where a quoted
+		// name can be a sentence with spaces in it, and cleaning a sentence
+		// leaves a sentence. The summary comes before the findings and the
+		// locks list in a result, so a name repeated here would undo the
+		// withholding both of them already do.
+		table, _ := safeIdentifier(worstTable)
+		fmt.Fprintf(&b, "The longest lock was held on %s for at least %.0fms. ", table, worst)
 	}
 
 	fail, warn := report.Run{Findings: findings}.Counts()
