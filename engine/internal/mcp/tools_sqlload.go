@@ -420,7 +420,13 @@ func sqlWorkloadFindings(
 		where := make([]string, 0, len(breaches))
 		detail := make([]string, 0, len(breaches))
 		for _, b := range breaches {
-			where = append(where, b.What)
+			// A breach is named by its transaction, and a transaction with a
+			// baseline is named after the opening words of a statement the
+			// application ran. Its whitespace is collapsed there, but an
+			// escape character or a direction override in a quoted identifier
+			// is kept. Neutralised as describeSQLWorkload neutralises the same
+			// name, so the finding names it to the detail's standard.
+			where = append(where, neutralize(b.What, 200))
 			detail = append(detail, b.Detail)
 		}
 		findings = append(findings, report.Finding{
