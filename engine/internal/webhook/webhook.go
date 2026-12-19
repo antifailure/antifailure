@@ -124,9 +124,9 @@ func EventNames(provider string) []string {
 }
 
 // EventIDOverride is the override key that pins the provider's event
-// identifier, the Stripe event id or the GitHub delivery id, instead of
-// setting a payload field. Sending one event twice with the same value is how
-// a retry is rehearsed.
+// identifier, the Stripe event id, the GitHub delivery id or the svix-id
+// Resend sends, instead of setting a payload field. Sending one event twice
+// with the same value is how a retry is rehearsed.
 const EventIDOverride = "event_id"
 
 // Event is a webhook ready to deliver.
@@ -204,6 +204,16 @@ func Build(provider, eventType, secret string, overrides map[string]any, now tim
 		headers["X-GitHub-Delivery"] = deliveryID(eventType, data, now)
 		if pinned != "" {
 			headers["X-GitHub-Delivery"] = pinned
+		}
+	}
+	if p.Name == "resend" && pinned != "" {
+		// Resend's identifier is the svix-id. The override used to be dropped
+		// for it, which went unseen while every message shared one id; with an
+		// id per message it left a Resend retry impossible to rehearse except
+		// by racing the clock. Signed, not written over, for the reason
+		// signSvixAs gives.
+		for k, v := range signSvixAs(pinned, body, secret, now) {
+			headers[k] = v
 		}
 	}
 	return Event{Provider: provider, Type: eventType, Body: body, Headers: headers}, nil
@@ -316,7 +326,15 @@ func signGitHub(body []byte, secret string, _ time.Time) map[string]string {
 // signSvix produces the headers Svix uses, which Resend and several others
 // send.
 func signSvix(body []byte, secret string, now time.Time) map[string]string {
-	id := "msg_afmock"
+	return signSvixAs(svixID(body, now), body, secret, now)
+}
+
+// signSvixAs signs one message under the id it is given. Svix signs
+// "id.timestamp.body", so the id is part of what is signed: a retry pinned
+// with event_id is signed under the pinned id here, because an id written over
+// the header after signing would carry a signature that an application
+// verifying it refuses.
+func signSvixAs(id string, body []byte, secret string, now time.Time) map[string]string {
 	ts := strconv.FormatInt(now.Unix(), 10)
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write([]byte(id + "." + ts + "."))
@@ -326,6 +344,23 @@ func signSvix(body []byte, secret string, now time.Time) map[string]string {
 		"svix-timestamp": ts,
 		"svix-signature": "v1," + hex.EncodeToString(mac.Sum(nil)),
 	}
+}
+
+// svixID is the svix-id of one message: unique per event and the same for two
+// runs of one workflow, for the same reason eventID is.
+//
+// It was the constant "msg_afmock". Svix retries a message under the id it
+// first sent it with, so a handler that is right about retries keeps the ids
+// it has processed and answers a repeat without acting on it. Against one
+// constant, such a handler acted on the first Resend event an environment
+// sent and on none after it. The digest covers the body, which carries the
+// event type and its payload, and the second it was signed in.
+func svixID(body []byte, now time.Time) string {
+	digest := sha256.New()
+	digest.Write([]byte(strconv.FormatInt(now.Unix(), 10)))
+	digest.Write([]byte{0})
+	digest.Write(body)
+	return "msg_afmock" + hex.EncodeToString(digest.Sum(nil))[:16]
 }
 
 // Verify checks a signature the way an application would.
@@ -339,6 +374,13 @@ func Verify(provider string, body []byte, headers map[string]string, secret stri
 		return false
 	}
 	want := p.Sign(body, secret, now)
+	if p.Name == "resend" {
+		// An application reads the svix-id off the message and checks the
+		// signature over it, rather than working the id out. Working it out
+		// here would refuse a pinned retry that the application accepts, and
+		// accept an id changed after signing that the application refuses.
+		want = signSvixAs(headers["svix-id"], body, secret, now)
+	}
 	for k, v := range want {
 		if k == "Content-Type" || strings.Contains(k, "id") || strings.Contains(k, "Delivery") {
 			continue
