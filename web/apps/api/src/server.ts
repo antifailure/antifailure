@@ -3791,7 +3791,10 @@ function clientKey(forwardedFor: string | undefined, trustedHops: number): strin
  */
 function countIngestion(
   metrics: ControlPlaneMetrics,
-  result: { accepted: number; duplicates: number; rejected: number; unprojected: number },
+  result: {
+    accepted: number; duplicates: number; rejected: number; unprojected: number
+    outcomes: readonly { status: string }[]
+  },
   events: IncomingEvent[],
 ) {
   metrics.ingestBatches.inc({ outcome: result.rejected > 0 ? 'partial' : 'accepted' })
@@ -3805,7 +3808,19 @@ function countIngestion(
   // loss objective is measured on rejected and is deliberately not affected.
   metrics.ingestEvents.inc({ outcome: 'unprojected' }, result.unprojected)
 
-  for (const event of events) {
+  for (const [index, event] of events.entries()) {
+    // Only what this batch stored, read off the outcome ingestion gave the
+    // entry in the same place. A duplicate is a resend of an event that was
+    // counted when it first landed. The engine sends a batch again whenever it
+    // is not told the batch landed, and relies on the copy being dropped here.
+    // Resends come when responses are being lost, so counting them again moved
+    // the creation success ratio and the alert that pages on it while
+    // something was already wrong. A rejected entry was not stored and need
+    // not be an event at all: it can be a bare string, or carry a type that is
+    // not one, and reading it here threw after the rest of the batch had been
+    // committed. That answered 500 for a batch that was stored, and a sender
+    // that keeps a failed batch sends it again to the same answer.
+    if (result.outcomes[index]?.status !== 'accepted') continue
     switch (event.type) {
       case 'environment.ready':
         metrics.environmentOutcomes.inc({ outcome: 'ready' })

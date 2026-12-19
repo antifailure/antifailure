@@ -91,6 +91,9 @@ export interface IngestResult {
    * too old to report which repository it is running against.
    */
   unprojected: number
+  /** One per entry of the batch, in the order the batch carried them, so the
+   *  outcome at an index is the answer to the entry at that index. The
+   *  server's metrics read them that way to count only what was stored. */
   outcomes: EventOutcome[]
 }
 
@@ -271,7 +274,10 @@ export async function ingest(
     for (const event of events) {
       const problem = validate(event, clock)
       if (problem) {
-        outcomes.push({ id: event.id ?? '(no id)', status: 'rejected', reason: problem })
+        // The entry may not be an object at all, and null is the one value
+        // whose id cannot even be asked for: asking threw inside the
+        // transaction and rolled back the whole batch, good events and all.
+        outcomes.push({ id: event?.id ?? '(no id)', status: 'rejected', reason: problem })
         continue
       }
 
