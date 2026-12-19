@@ -250,7 +250,7 @@ func (r *Runtime) startInstance(
 		return id, nil
 	}
 
-	created, err := r.create(ctx, spec, s, nets, proxyIP, name, "", []string{s.Name})
+	created, err := r.create(ctx, spec, s, nets, proxyIP, name, "", "", []string{s.Name})
 	if err != nil {
 		return "", err
 	}
@@ -296,6 +296,11 @@ func (r *Runtime) runsImage(ctx context.Context, existing container.InspectRespo
 }
 
 // create makes a container without starting it.
+//
+// oneShot is the name suffix of a command that runs to completion, and empty
+// for a service's own container. It is recorded as oneShotLabel, so that the
+// next run can tell a container this one left behind from a service that
+// happens to hold the same name.
 func (r *Runtime) create(
 	ctx context.Context,
 	spec provider.EnvSpec,
@@ -304,10 +309,14 @@ func (r *Runtime) create(
 	proxyIP string,
 	name string,
 	overrideCmd string,
+	oneShot string,
 	aliases []string,
 ) (string, error) {
 	labels := r.managed(dockerutil.KindService, spec.EnvID)
 	labels[dockerutil.LabelService] = s.Name
+	if oneShot != "" {
+		labels[oneShotLabel] = oneShot
+	}
 	labels[dockerutil.LabelServiceKind] = s.Kind
 	labels[configurationLabel] = r.serviceFingerprint(spec, s, proxyIP, overrideCmd)
 
@@ -793,14 +802,56 @@ func (r *Runtime) runOnceAs(
 	if err := journal(kindContainer, name); err != nil {
 		return err
 	}
-	id, err := r.create(ctx, spec, s, nets, proxyIP, name, command, aliases)
+	// A run that was killed while this command ran never reached the removal
+	// below, and one whose removal was cut short did not finish it, so the
+	// container is still there holding the name, which is the same on every
+	// run. The create would be refused as a conflict, on this af up and on
+	// every one after it until somebody ran af down. startInstance replaces a
+	// container an interrupted run left for exactly this reason, and a command
+	// that runs to completion has nothing worth reusing, so whatever holds the
+	// name goes, running or not, when it is provably one of these commands'
+	// containers: a run that was killed outright can leave the command still
+	// running in it. Anything else holding the name stops the run, as the
+	// create's conflict always did, because the name is also what a service
+	// called <service>-migrate or <store>-stance gets, and a running service
+	// is not ours to delete. Through dockerutil, so a container this engine did
+	// not label is refused rather than removed.
+	//
+	// The messages name the container rather than the role, because a stance's
+	// role already starts with "the" and a migration's does not.
+	if existing, err := r.cli.ContainerInspect(ctx, name, client.ContainerInspectOptions{}); err == nil {
+		var labels map[string]string
+		if existing.Container.Config != nil {
+			labels = existing.Container.Config.Labels
+		}
+		if dockerutil.IsOurs(labels) && !leftoverOneShot(labels, spec.EnvID, s.Name, suffix) {
+			return aferrors.Coded(aferrors.AFRUN040, "detail", fmt.Sprintf(
+				"%s, the name this environment runs a migration or stance command under, "+
+					"is already held by another Antifailure container (service %s) that no "+
+					"earlier run of the command left behind, so it is left alone; rename that "+
+					"service so that its name does not end in -migrate or -stance, then start "+
+					"the environment again",
+				name, labelOr(labels, dockerutil.LabelService, "unknown")))
+		}
+		if rmErr := dockerutil.RemoveContainer(ctx, r.cli, existing.Container.ID); rmErr != nil {
+			detail := fmt.Sprintf("removing %s, which an earlier run left behind: %v", name, rmErr)
+			if errors.Is(rmErr, dockerutil.ErrNotOurs) {
+				detail = fmt.Sprintf("a container Antifailure did not create is already called %s, "+
+					"the name this environment runs a migration or stance command under; "+
+					"rename or remove that container, then start the environment again", name)
+			}
+			return aferrors.Wrap(rmErr, aferrors.AFRUN040, "detail", detail)
+		}
+	}
+	id, err := r.create(ctx, spec, s, nets, proxyIP, name, command, suffix, aliases)
 	if err != nil {
 		return err
 	}
-	if err := r.installCA(ctx, id, spec); err != nil {
-		return err
-	}
 	var output string
+	// Arranged as soon as the container exists rather than once it has been
+	// prepared: a certificate that could not be copied in used to return
+	// before this, and left a container that was created and never started
+	// under the name the next run needs.
 	defer func() {
 		// The container is removed on any exit path. The 60 second budget is
 		// longer than InterruptWait, so we use CleanupContextWithin to keep
@@ -809,6 +860,9 @@ func (r *Runtime) runOnceAs(
 		defer cancel()
 		_ = dockerutil.RemoveContainer(cleanupCtx, r.cli, id)
 	}()
+	if err := r.installCA(ctx, id, spec); err != nil {
+		return err
+	}
 
 	if _, err := r.cli.ContainerStart(ctx, id, client.ContainerStartOptions{}); err != nil {
 		return aferrors.Wrap(err, aferrors.AFRUN040,
@@ -826,6 +880,43 @@ func (r *Runtime) runOnceAs(
 			"code", strconv.FormatInt(code, 10)+"\n"+output)
 	}
 	return nil
+}
+
+// oneShotLabel is stamped on the container of a command that runs to
+// completion, a migration or a stance command, with the suffix its name was
+// made from.
+const oneShotLabel = "dev.antifailure.one-shot"
+
+// leftoverOneShot says whether a container found under a one shot command's
+// name is one that an earlier run of that same command left behind, and so is
+// safe to remove, running or not.
+//
+// The name alone proves nothing: it is also the name of a service called
+// <service>-migrate or <store>-stance in the same environment. So the
+// container must belong to this environment, be of the service kind, and
+// either carry oneShotLabel with this command's suffix, or, for one an
+// earlier release made before that label existed, run in the image of the
+// service that owns the command (owner) while not being that service. A
+// service's own container always carries its own name as the service label,
+// and owner is never the suffix of a name it lends, so no service matches.
+func leftoverOneShot(labels map[string]string, envID, owner, suffix string) bool {
+	if !dockerutil.IsOurs(labels) ||
+		labels[dockerutil.LabelKind] != dockerutil.KindService ||
+		labels[dockerutil.LabelEnv] != envID {
+		return false
+	}
+	if mark, ok := labels[oneShotLabel]; ok {
+		return mark == suffix
+	}
+	return owner != "" && owner != suffix && labels[dockerutil.LabelService] == owner
+}
+
+// labelOr is a label's value, or fallback when the container does not carry it.
+func labelOr(labels map[string]string, key, fallback string) string {
+	if v := labels[key]; v != "" {
+		return v
+	}
+	return fallback
 }
 
 // Readiness is polled on a backoff. The first wait is short, because a service
