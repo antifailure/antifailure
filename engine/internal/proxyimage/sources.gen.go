@@ -187,6 +187,15 @@ type destinations struct {
 func newDestinations(rules []schema.EgressRule, subnet string, allowIPv6 bool) *destinations {
 	d := &destinations{allowIPv6: allowIPv6, named: map[string]bool{}}
 	for _, r := range rules {
+		// Only a rule that sends traffic to the address is consent to open
+		// it. Every mode counted before, so a manifest that blocked
+		// 169.254.169.254 by name, the most careful thing anybody writes about
+		// the metadata endpoint, switched the guard off for it: any allowed
+		// name that resolved there was then dialled, because the guard reads
+		// the address and the address had been named.
+		if r.Mode != schema.ModeAllow && r.Mode != schema.ModeSandbox {
+			continue
+		}
 		host := strings.ToLower(strings.TrimSpace(r.Host))
 		if h, _, err := net.SplitHostPort(host); err == nil {
 			host = h
@@ -3805,7 +3814,7 @@ var patterns = []pattern{
 // comment beside it said the encoding was chosen because the validator refuses
 // a literal beginning with BEGIN.
 func Scan(text, where string) []Finding {
-	out := scanPatterns(text, where)
+	out := scanPatterns(text, where, true)
 	seen := map[string]bool{}
 	for _, f := range out {
 		seen[f.Prefix] = true
@@ -3821,7 +3830,13 @@ func Scan(text, where string) []Finding {
 }
 
 // scanPatterns is the literal pass, over the text exactly as it arrived.
-func scanPatterns(text, where string) []Finding {
+//
+// honorUnless controls whether excusing markers are consulted. The literal
+// pass over the text as it arrived honours them. The scan of decoded base64
+// content does not: decoded content is already a PEM private key bundle, and
+// an excuse that depends on what precedes a match is exactly what makes
+// skipping a covered tail decode unsound.
+func scanPatterns(text, where string, honorUnless bool) []Finding {
 	var out []Finding
 	seen := map[string]bool{}
 	for _, p := range patterns {
@@ -3848,7 +3863,7 @@ func scanPatterns(text, where string) []Finding {
 			if len(p.also) > 0 && !near(text, at, p.also) {
 				continue
 			}
-			if near(text, at, p.unless) {
+			if honorUnless && near(text, at, p.unless) {
 				continue
 			}
 			if seen[p.prefix] {
@@ -3905,6 +3920,7 @@ func scanEncoded(text, where string) []Finding {
 	var out []Finding
 	seen := map[string]bool{}
 	for _, marker := range encodedBeginMarkers {
+		s := newEncodedScan(text)
 		for i := 0; ; {
 			idx := strings.Index(text[i:], marker)
 			if idx < 0 {
@@ -3913,11 +3929,13 @@ func scanEncoded(text, where string) []Finding {
 			at := i + idx
 			i = at + len(marker)
 
-			decoded, ok := decodeFrom(text, at)
+			decoded, ok := s.decodeFrom(at)
 			if !ok {
 				continue
 			}
-			for _, f := range scanPatterns(decoded, where) {
+			// Decoded content is already a PEM bundle, so unless excuses are
+			// not consulted here: see scanPatterns.
+			for _, f := range scanPatterns(decoded, where, false) {
 				if seen[f.Prefix] {
 					continue
 				}
@@ -3929,13 +3947,61 @@ func scanEncoded(text, where string) []Finding {
 	return out
 }
 
+// encodedScan is one pass over a text for one marker, remembering what it has
+// already measured and decoded so that no byte is read again for each marker
+// that shares it.
+//
+// Each marker used to walk to the end of its base64 run and then decode from
+// itself to that end. A body that was nothing but the marker repeated is one
+// run holding a marker every twelve characters, so every marker walked and
+// decoded most of the body again: a megabyte took about a minute of the
+// sidecar's time, and the sidecar scans every request body it inspects, up to
+// eight megabytes, so one request from the application stalled its egress.
+//
+// Two facts make the repeats free without changing any answer, provided the
+// scan of decoded content ignores unless. Every marker in one run ends where
+// that run ends, so the end is measured once. And decoding from a later start
+// that sits the same distance from the run's end modulo four, inside what an
+// earlier decode already read, yields exactly the tail of what that decode
+// produced. A key in the tail was in the whole, which was scanned, so a whole
+// that held no key has no tail that does. That last step is only sound when
+// unless is not consulted: an excusing marker that sits before the tail can
+// excuse a key the tail would report, and the whole's near window reaches back
+// to it. The decoded scan does not consult unless. Without unless, also
+// corroboration only gains context in the whole and hasTail reads to the same
+// end, so a tail's matches are a subset of the whole's and skipping the tail
+// loses nothing.
+type encodedScan struct {
+	text string
+	// runFrom and runEnd are the last run measured: every byte between them
+	// is base64, so any position inside it ends at runEnd.
+	runFrom, runEnd int
+	// from and to are, for each alignment, the span the last decode read.
+	from, to [4]int
+}
+
+func newEncodedScan(text string) *encodedScan {
+	return &encodedScan{text: text, runFrom: -1, runEnd: -1}
+}
+
 // base64End returns where the base64 run containing at stops.
-func base64End(text string, at int) int {
+func (s *encodedScan) base64End(at int) int {
+	if at >= s.runFrom && at < s.runEnd {
+		return s.runEnd
+	}
 	hi := at
-	for hi < len(text) && base64Rune(rune(text[hi])) {
+	for hi < len(s.text) && base64Rune(rune(s.text[hi])) {
 		hi++
 	}
+	s.runFrom, s.runEnd = at, hi
 	return hi
+}
+
+// covered reports whether a decode from start would only reread the tail of a
+// decode already made.
+func (s *encodedScan) covered(start int) bool {
+	r := start % 4
+	return s.to[r] > s.from[r] && start >= s.from[r] && start < s.to[r]
 }
 
 // decodeFrom decodes the encoding the marker at at belongs to.
@@ -3961,10 +4027,11 @@ func base64End(text string, at int) int {
 // for makes the decode itself fail, and a decode that fails is already a
 // candidate skipped. A check that cannot say no is worse than no check,
 // because it reads as protection.
-func decodeFrom(text string, at int) (string, bool) {
-	hi := base64End(text, at)
+func (s *encodedScan) decodeFrom(at int) (string, bool) {
+	text := s.text
+	hi := s.base64End(at)
 	for _, start := range []int{at, at - 4} {
-		if start < 0 || hi-start > maxEncoded {
+		if start < 0 || hi-start > maxEncoded || s.covered(start) {
 			continue
 		}
 		body := text[start:hi]
@@ -3972,16 +4039,29 @@ func decodeFrom(text string, at int) (string, bool) {
 		if len(body) < 4 {
 			continue
 		}
+		// A run carrying padding in the middle, which happens when two values
+		// sit side by side, cannot decode whole, so what is before the padding
+		// is decoded instead. Cut before the attempt rather than after it
+		// fails: the failed attempt still allocated the whole run's worth, and
+		// a run of markers each followed by padding paid that once per marker.
+		if cut := strings.IndexByte(body, '='); cut >= 0 && cut+4 < len(body) {
+			body = body[:cut-cut%4]
+		}
+		// Recorded before the decode, as the span it reads.
+		s.from[start%4], s.to[start%4] = start, start+len(body)
+		if len(body) < 4 {
+			continue
+		}
 		decoded, err := base64.StdEncoding.DecodeString(body)
 		if err != nil {
-			// A run carrying padding in the middle, which happens when two
-			// values sit side by side, decodes up to that point. Everything
-			// before the padding is still worth reading.
+			// Padding in the last group that is not a valid ending. What
+			// precedes that group still decodes.
 			cut := strings.IndexByte(body, '=')
 			if cut <= 0 {
 				continue
 			}
 			body = body[:cut-cut%4]
+			s.to[start%4] = start + len(body)
 			if len(body) < 4 {
 				continue
 			}
@@ -4053,16 +4133,101 @@ func near(text string, at int, markers []string) bool {
 func ScanHeaders(headers map[string][]string) []Finding {
 	var out []Finding
 	seen := map[string]bool{}
+	add := func(found []Finding) {
+		for _, f := range found {
+			if seen[f.Prefix] {
+				continue
+			}
+			seen[f.Prefix] = true
+			out = append(out, f)
+		}
+	}
 	for name, values := range headers {
 		for _, v := range values {
-			for _, f := range Scan(v, "the "+name+" header") {
-				if seen[f.Prefix] {
-					continue
-				}
-				seen[f.Prefix] = true
-				out = append(out, f)
+			add(Scan(v, "the "+name+" header"))
+			if decoded, ok := basicCredentials(name, v); ok {
+				add(scanBasic(decoded, "the "+name+" header's basic credentials"))
 			}
 		}
+	}
+	return out
+}
+
+// basicCredentials decodes the user and password of an Authorization header
+// that uses the Basic scheme.
+//
+// Basic credentials are base64, so a key carried in them never shows its
+// prefix, and the literal pass reads straight past it. That is not an exotic
+// encoding: it is how git sends a GitHub token over HTTPS, and Stripe takes
+// its secret key as the user of a Basic login, which is what curl -u sends.
+func basicCredentials(name, value string) (string, bool) {
+	if !strings.EqualFold(name, "Authorization") && !strings.EqualFold(name, "Proxy-Authorization") {
+		return "", false
+	}
+	value = strings.TrimSpace(value)
+	const scheme = "basic "
+	if len(value) <= len(scheme) || !strings.EqualFold(value[:len(scheme)], scheme) {
+		return "", false
+	}
+	encoded := strings.TrimSpace(value[len(scheme):])
+	// Read the way the most forgiving server reads it, not the way the RFC
+	// writes it. Node's Buffer takes the URL-safe alphabet as well as the
+	// standard one, skips any byte that is in neither, and stops at padding;
+	// the basic-auth package Express applications use lets - _ . and ~ through
+	// to it. The client chooses its password, so it can always put one of
+	// those in the encoding, and a decode in the standard alphabet alone then
+	// failed and nothing was scanned. Two readings are scanned: each run
+	// between padding decoded on its own and joined, which is what a decoder
+	// that stops or restarts at padding sees, and the whole with padding
+	// dropped, which is what one that ignores it sees.
+	var segments []string
+	for _, segment := range strings.Split(encoded, "=") {
+		segments = append(segments, decodeLeniently(segment))
+	}
+	joined := strings.Join(segments, "")
+	whole := decodeLeniently(strings.ReplaceAll(encoded, "=", ""))
+	if joined == whole {
+		return whole, true
+	}
+	return joined + "\n" + whole, true
+}
+
+// decodeLeniently decodes base64 in either alphabet, skipping any byte that
+// belongs to neither, and keeps whatever whole bytes the input holds.
+func decodeLeniently(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '-':
+			b.WriteByte('+')
+		case c == '_':
+			b.WriteByte('/')
+		case c >= 'A' && c <= 'Z', c >= 'a' && c <= 'z', c >= '0' && c <= '9', c == '+', c == '/':
+			b.WriteByte(c)
+		}
+	}
+	clean := b.String()
+	// A lone trailing character carries no whole byte.
+	if len(clean)%4 == 1 {
+		clean = clean[:len(clean)-1]
+	}
+	decoded, _ := base64.RawStdEncoding.DecodeString(clean)
+	return string(decoded)
+}
+
+// scanBasic scans decoded Basic credentials.
+//
+// The Twilio account shape is left out here and only here. In a Basic login it
+// is the user, Twilio's test credentials carry an account identifier of exactly
+// the same shape, and refusing it would refuse every Twilio sandbox request,
+// which is the detector turned off within a day that the package doc warns of.
+func scanBasic(decoded, where string) []Finding {
+	var out []Finding
+	for _, f := range Scan(decoded, where) {
+		if f.Prefix == "AC" {
+			continue
+		}
+		out = append(out, f)
 	}
 	return out
 }
