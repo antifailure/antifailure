@@ -388,6 +388,8 @@ func TestABlockerWithADifferentRemedyGetsNoInstallHint(t *testing.T) {
 	t.Setenv("PLAYWRIGHT_BROWSERS_PATH", browsers)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	// os.UserHomeDir reads %USERPROFILE% on Windows, not HOME.
+	t.Setenv("USERPROFILE", home)
 	runner := filepath.Join(home, ".antifailure", "runner")
 	if err := os.MkdirAll(filepath.Dir(runner), 0o755); err != nil {
 		t.Fatal(err)

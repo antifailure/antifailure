@@ -136,7 +136,13 @@ func TestQuadraticKeyValueBodyFinishesQuickly(t *testing.T) {
 		out, _ := Sanitize("text/plain", []byte(body))
 		elapsed := time.Since(start)
 		require.NotNil(t, out, name)
-		require.Less(t, elapsed, time.Second*sanitizeSlowdown, name)
+		// Five seconds, not one. Both bodies together take about 0.15 s on a
+		// developer Mac, and one took 1.02 s on a loaded windows-latest runner
+		// with the rest of the package running beside it, which failed a bound of
+		// one second on a healthy scan. The regression this guards is quadratic:
+		// about 3.4e10 steps for 256 KiB, tens of seconds at any realistic speed,
+		// so five seconds still fails it by an order of magnitude.
+		require.Less(t, elapsed, 5*time.Second*sanitizeSlowdown, name)
 	}
 }
 
