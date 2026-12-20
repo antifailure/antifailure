@@ -124,25 +124,45 @@ func TestWordsAndUUIDsAreNotRedactedAsValues(t *testing.T) {
 	require.Equal(t, text, string(out))
 }
 
-func TestQuadraticKeyValueBodyFinishesQuickly(t *testing.T) {
+// TestKeyValueScanStaysLinearOnALongLine guards the name and value scan against
+// the defect that once made Sanitize quadratic. A name's value runs to the end
+// of its line, and the old scan read the rest of the line again for every name
+// on it, so one 64 KiB line of ab= pairs took tens of seconds. The scan counts
+// the bytes it reads, and the test checks that count rather than the time a run
+// took, which a loaded machine stretches whatever the code does.
+func TestKeyValueScanStaysLinearOnALongLine(t *testing.T) {
 	t.Parallel()
-	bodies := map[string]string{
-		"plain pairs":  strings.Repeat("a=", 128<<10),
-		"secret names": strings.Repeat("token=x ", 32<<10),
+	// A count tells linear from quadratic at any length past a few dozen bytes.
+	// A short line keeps a quadratic scan quick to fail, where a long one would
+	// leave the test running for minutes before it could say so.
+	const size = 4 << 10
+	cases := map[string]struct{ body, want string }{
+		// Names that are not credentials. The scan looks for the next name inside
+		// each value, which is where the old one read to the end of the line.
+		"plain pairs": {strings.Repeat("ab=", size/3), strings.Repeat("ab=", size/3)},
+		// Names that are credentials. The first value runs to the end of the
+		// line, and the names inside it are skipped rather than read again.
+		"secret names": {strings.Repeat("token=x ", size/8), "token=" + secretPlaceholder},
 	}
-	for name, body := range bodies {
-		require.Len(t, body, 256<<10, name)
-		start := time.Now()
-		out, _ := Sanitize("text/plain", []byte(body))
-		elapsed := time.Since(start)
-		require.NotNil(t, out, name)
-		// Five seconds, not one. Both bodies together take about 0.15 s on a
-		// developer Mac, and one took 1.02 s on a loaded windows-latest runner
-		// with the rest of the package running beside it, which failed a bound of
-		// one second on a healthy scan. The regression this guards is quadratic:
-		// about 3.4e10 steps for 256 KiB, tens of seconds at any realistic speed,
-		// so five seconds still fails it by an order of magnitude.
-		require.Less(t, elapsed, 5*time.Second*sanitizeSlowdown, name)
+	for name, c := range cases {
+		_, read := credentialValues(c.body)
+		// Every byte has to be read to find the separators, so a count below the
+		// length means the scan has stopped counting what it reads.
+		require.GreaterOrEqual(t, read, len(c.body), name)
+		// A byte is read by the search for the next separator or the walk past
+		// one, by the walk back from the next separator, by the search for the
+		// first letter of a name and by the search for the end of its line: four
+		// times at most. Reading every value to the end of the line, as the old
+		// scan did, is about n*n/6 bytes for the plain pairs, 2.8e6 here.
+		require.LessOrEqual(t, read, 4*len(c.body), name)
+		// Twice the text is twice the work. A quadratic scan does four times.
+		_, readTwice := credentialValues(c.body + c.body)
+		require.Less(t, readTwice, 3*read, name)
+
+		// Sanitize keeps the whole body and cleans it. No deadline is set, so the
+		// result does not depend on how busy the machine is.
+		out, _ := sanitizeWith(&sanitizer{}, "text/plain", []byte(c.body))
+		require.True(t, string(out) == c.want, "%s: %d bytes came back, want %d", name, len(out), len(c.want))
 	}
 }
 
