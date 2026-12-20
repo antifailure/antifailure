@@ -11703,6 +11703,12 @@ opening a bundle returns before the application is ready, so the process still
 has to be found afterwards. It belongs to a native application only, and an
 Electron one carrying it is refused rather than quietly ignored.
 
+An application the run opened is quit when the run ends. One that was already
+running when the run asked for it is a copy somebody had open: opening the
+bundle brings that copy forward rather than starting another, the workflows are
+driven in it, and it is left running at the end with whatever was open in it.
+Quit it first for a run that starts from a fresh launch.
+
 The kind is stated rather than guessed from the path, because a wrong guess
 means an application driven the wrong way reports as an application that does
 not work.
@@ -16667,6 +16673,13 @@ budget:
 Thirty seconds by default. Past it the program is stopped and the workflow is
 reported as blocked with the budget named, never judged on a half drawn screen.
 
+Stopping a program stops what it started. On macOS and Linux a program that
+prints lines runs in its own process group, and when it exits, or when its
+budget runs out, everything still in that group is stopped too, so a server or
+watcher it left in the background does not outlive the run. A program that
+exits is judged when it exits, not when the last process holding its output
+lets go. On Windows only the program itself is stopped.
+
 There is no step budget and no cost ceiling, because neither exists here: the
 keys are written down rather than decided by an agent, and no model is asked
 anything.
@@ -16682,6 +16695,13 @@ The budget also bounds the reading, not only the running. A program that exits
 having written more than its budget can draw is reported as blocked, with the
 bytes it wrote and how many of them were never drawn, rather than judged on the
 part that was.
+
+A program that prints lines rather than drawing a screen is stopped once it has
+printed sixteen million characters, and reported as blocked with that named,
+unless it already printed something it must never show, which still fails it.
+A program that prints in a loop costs its own workflow and not the rest of the
+run. Every line it prints is judged; the report keeps the first 2,000 as steps
+and says how many more there were.
 
 ## What the report shows
 

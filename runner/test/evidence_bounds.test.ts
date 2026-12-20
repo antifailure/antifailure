@@ -76,7 +76,10 @@ test('a page that logs and fails in a loop leaves a bounded record', { timeout: 
       RAW_LINE_CHARS,
       'the long first line is cut at the raw cap and keeps no note',
     );
-    assert.ok(evidence.console[0]!.startsWith('y'.repeat(RAW_LINE_CHARS)));
+    // Every console line is recorded with its level in front, as the next
+    // line's 'error: rerender 0' shows, so the cut keeps the level and fills
+    // the rest of the raw cap with the page's own characters.
+    assert.equal(evidence.console[0], 'error: ' + 'y'.repeat(RAW_LINE_CHARS - 'error: '.length));
     assert.ok(!evidence.console[0]!.includes('more characters'));
     assert.equal(evidence.console[1], 'error: rerender 0');
     // Three requests the page could not make, under the cap, so all three are
