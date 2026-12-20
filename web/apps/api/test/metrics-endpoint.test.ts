@@ -22,6 +22,7 @@ const hasDatabase = await startPostgres()
 if (hasDatabase) process.env.AF_TEST_DATABASE_URL = drUrl()
 
 const { dropOrg, seedOrg, startApi } = await import('./harness.ts')
+const { MAX_FAILURE_CODES } = await import('../src/metrics.ts')
 type ApiHarness = Awaited<ReturnType<typeof startApi>>
 type Org = Awaited<ReturnType<typeof seedOrg>>
 
@@ -236,6 +237,140 @@ describe('metrics', { skip: hasDatabase ? false : 'no Docker daemon to stand a d
     )
     assert.doesNotMatch(body, /a sentence written for a terminal/,
       'the detail reached a metric label, which is unbounded cardinality and possibly a secret')
+  })
+
+  it('never makes a series out of a word an engine invented', async () => {
+    // Three counters are labelled from an event: the failure code, the verdict
+    // and the state entered. Every event here carries a value no engine sends
+    // and a different one each time, which is what an engine token filling the
+    // registry looks like. The registry is one per process and the process is
+    // every organization's.
+    const words = Array.from({ length: 5 }, (_, i) => `nobody-sends-this-${i}`)
+    const now = h.clock.now().toISOString()
+    const events = words.flatMap((word, i) => [
+      {
+        id: randomUUID(), type: 'environment.failed', envId: org.envId, sequence: 800 + i * 3,
+        occurredAt: now, payload: { code: `code-${word}` },
+      },
+      {
+        id: randomUUID(), type: 'verdict.recorded', envId: org.envId, sequence: 801 + i * 3,
+        occurredAt: now, payload: { run_id: 'r1', workflow: 'checkout', value: `verdict-${word}` },
+      },
+      {
+        id: randomUUID(), type: `environment.state-${word}`, envId: org.envId, sequence: 802 + i * 3,
+        occurredAt: now, payload: {},
+      },
+    ])
+    const res = await h.fetch('/v1/events', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ events }),
+    })
+    assert.equal(res.status, 202)
+
+    const body = await scrape()
+    assert.ok(!body.includes('nobody-sends-this'), 'a word the sender made up reached a metric label')
+    // Counted all the same, under the one series that stands for all of them.
+    assert.match(body, /af_environment_outcomes_total\{code="unknown",outcome="failed"\} [1-9]/)
+    assert.match(body, /af_run_verdicts_total\{verdict="unknown"\} [1-9]/)
+    assert.match(body, /af_environment_transitions_total\{to_state="unknown"\} [1-9]/)
+  })
+
+  it('still labels what an engine really sends by name', async () => {
+    // The other half of the test above: bounding the labels must not move the
+    // series a real engine's events already land in. A verdict the runner can
+    // reach, two states the engine announces, and the empty code the engine
+    // sends for a failure that is not from its catalog.
+    //
+    // On a server of its own, so the three counters hold what this test sent
+    // and nothing else, and every line can be asserted exactly.
+    const own = await startApi()
+    try {
+      const now = own.clock.now().toISOString()
+      const res = await own.fetch('/v1/events', {
+        method: 'POST',
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          events: [
+            {
+              id: randomUUID(), type: 'environment.failed', envId: org.envId, sequence: 900,
+              occurredAt: now, payload: { code: '' },
+            },
+            {
+              id: randomUUID(), type: 'verdict.recorded', envId: org.envId, sequence: 901,
+              occurredAt: now, payload: { run_id: 'r1', workflow: 'checkout', value: 'flaky' },
+            },
+            {
+              id: randomUUID(), type: 'environment.torn_down', envId: org.envId, sequence: 902,
+              occurredAt: now, payload: {},
+            },
+          ],
+        }),
+      })
+      assert.equal(res.status, 202)
+
+      const body = await (await own.fetch('/metrics')).text()
+      const lines = (metric: string) =>
+        body.split('\n').filter((l) => l.startsWith(`${metric}{`)).sort()
+      assert.deepEqual(lines('af_environment_outcomes_total'), [
+        'af_environment_outcomes_total{code="",outcome="failed"} 1',
+      ])
+      assert.deepEqual(lines('af_run_verdicts_total'), [
+        'af_run_verdicts_total{verdict="flaky"} 1',
+      ])
+      assert.deepEqual(lines('af_environment_transitions_total'), [
+        'af_environment_transitions_total{to_state="failed"} 1',
+        'af_environment_transitions_total{to_state="torn_down"} 1',
+      ])
+    } finally {
+      await own.close()
+    }
+  })
+
+  it('stops giving invented failure codes a series each once the counter is full', async () => {
+    // Shaped like a catalog code, every one of them, so the shape does not stop
+    // them and only the cap does. On a server of its own: the counters are per
+    // server and this fills one, and on the shared server every test that
+    // reported a code afterwards would find it counted as "other".
+    const own = await startApi()
+    try {
+      const beyond = 40
+      const codes = Array.from(
+        { length: MAX_FAILURE_CODES + beyond },
+        (_, i) => `AF-ZZ${Math.floor(i / 1000)}-${String(i % 1000).padStart(3, '0')}`,
+      )
+      const now = own.clock.now().toISOString()
+      // In batches, because one request carries at most five hundred events.
+      for (let at = 0; at < codes.length; at += 250) {
+        const res = await own.fetch('/v1/events', {
+          method: 'POST',
+          headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+          body: JSON.stringify({
+            events: codes.slice(at, at + 250).map((code, i) => ({
+              id: randomUUID(), type: 'environment.failed', envId: org.envId, sequence: 2000 + at + i,
+              occurredAt: now, payload: { code },
+            })),
+          }),
+        })
+        assert.equal(res.status, 202)
+      }
+
+      const body = await (await own.fetch('/metrics')).text()
+      const series = body.split('\n').filter((l) => l.startsWith('af_environment_outcomes_total{'))
+      assert.equal(
+        series.length,
+        MAX_FAILURE_CODES + 1,
+        `${codes.length} invented codes made ${series.length} series`,
+      )
+      // Counted all the same: the ones past the cap are in the one series that
+      // stands for all of them, so the failures still add up.
+      assert.ok(
+        series.includes(`af_environment_outcomes_total{code="other",outcome="failed"} ${beyond}`),
+        `the codes past the cap were not counted as "other": ${series.filter((l) => l.includes('"other"')).join(' | ')}`,
+      )
+    } finally {
+      await own.close()
+    }
   })
 
   it('counts a refusal, because a metric that only sees successes cannot see a limit set too low', async () => {

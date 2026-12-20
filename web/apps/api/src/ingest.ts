@@ -1117,7 +1117,7 @@ function runStateFrom(value: unknown): string {
   return typeof value === 'string' && RUN_STATES.has(value) ? value : 'complete'
 }
 
-const VERDICT_VALUES = new Set(['pass', 'fail', 'flaky', 'blocked', 'unverified'])
+export const VERDICT_VALUES: ReadonlySet<string> = new Set(['pass', 'fail', 'flaky', 'blocked', 'unverified'])
 
 /** The verdict a workflow reached, or unverified.
  *

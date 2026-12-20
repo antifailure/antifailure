@@ -87,6 +87,12 @@ export class Counter {
     return this.series.get(labelKey(labels))?.value ?? 0
   }
 
+  /** How many series this counter holds, which is what a caller labelling by
+   *  something a sender wrote reads before it admits a value it has not seen. */
+  get size(): number {
+    return this.series.size
+  }
+
   render(): string {
     const lines = [`# HELP ${this.name} ${escapeHelp(this.help)}`, `# TYPE ${this.name} counter`]
     for (const s of this.series.values()) {
@@ -410,6 +416,65 @@ export function routeLabel(method: string, path: string, declared: readonly stri
   // Everything the server does not declare, in one series. A 404 storm from a
   // scanner is one line here rather than one line per URL it tried.
   return `${verb} other`
+}
+
+/**
+ * Reduces a word an engine wrote to something bounded before it becomes a label.
+ *
+ * The same rule routeLabel applies to a path, for the counters whose label
+ * comes out of an ingested event. The verdict and the state entered were each
+ * copied from the event as it arrived, and an event is whatever the holder of
+ * an engine token chose to send: a new word on every event was a new series on
+ * every event, kept for the life of the process and written out on every
+ * scrape, for every organization this process serves. A word outside the set
+ * the control plane itself understands is counted as "unknown" rather than as
+ * itself, which is what the analytics counters do with a name the catalog does
+ * not hold.
+ */
+export function boundedLabel(value: unknown, allowed: ReadonlySet<string>): string {
+  return typeof value === 'string' && allowed.has(value) ? value : 'unknown'
+}
+
+/** What a code in engine/internal/errors/catalog.yaml looks like. */
+const FAILURE_CODE = /^AF-[A-Z0-9]{2,8}-\d{3}$/
+
+/**
+ * How many series the outcomes counter may hold and still give a failure code
+ * it has not counted a series of its own.
+ *
+ * The catalog is the engine's and this process has no copy of it, and an
+ * engine newer than this control plane can send a code this build has never
+ * heard of, so the set cannot be closed by name the way the verdicts are. The
+ * shape bounds what one label can hold and this bounds how many there can be.
+ * It is at least twice the codes the catalog carries, which a test holds it
+ * to, so engines reporting real failures do not reach it, and a sender
+ * inventing well-shaped codes stops adding series when it does.
+ *
+ * What such a sender can still do is fill it. From then until the process
+ * restarts, a real code this process has not counted yet is counted as
+ * "other". The totals the creation objective is measured on do not read the
+ * code and are not affected.
+ */
+export const MAX_FAILURE_CODES = 512
+
+/**
+ * The failure code an environment reported, as a label.
+ *
+ * "unknown" for anything that is not shaped like a catalog code, which is what
+ * an event with no code at all already was. "other" for a well-shaped code
+ * that arrives once the counter is full, so the failure is still counted and
+ * the registry stops growing.
+ */
+export function failureCodeLabel(value: unknown, outcomes: Counter): string {
+  // The empty string is what an engine sends for a failure that carries no
+  // catalog code: codeOf in engine/internal/env/env.go returns it and the
+  // event carries it as it is. It has always been the empty label and it stays
+  // one, because it is a single value however often it arrives, and renaming
+  // it would empty whatever panel or rule already reads it.
+  if (value === '') return ''
+  if (typeof value !== 'string' || !FAILURE_CODE.test(value)) return 'unknown'
+  if (outcomes.get({ outcome: 'failed', code: value }) > 0) return value
+  return outcomes.size < MAX_FAILURE_CODES ? value : 'other'
 }
 
 /** 2xx, 4xx, 5xx rather than every code, for the same bounding reason. */

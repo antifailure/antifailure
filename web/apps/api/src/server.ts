@@ -61,7 +61,9 @@ import {
   authenticateEngine,
   ingest,
   suspensionReason,
+  EVENT_TYPES,
   IngestRefused,
+  VERDICT_VALUES,
   type IncomingEvent,
 } from './ingest.ts'
 import type { GitHubClient } from './auth/github.ts'
@@ -180,7 +182,9 @@ import { PostgresArtifactStore } from './artifacts/postgres-store.ts'
 import {
   limitFor, bucketFor, bodyLimitFor, servedRoute, ENDPOINT_LIMITS, type EndpointLimit,
 } from './limits.ts'
-import { createMetrics, routeLabel, statusClass, type ControlPlaneMetrics } from './metrics.ts'
+import {
+  boundedLabel, createMetrics, failureCodeLabel, routeLabel, statusClass, type ControlPlaneMetrics,
+} from './metrics.ts'
 import {
   createFailureStore,
   failureStoreEnabledFrom,
@@ -3780,6 +3784,16 @@ function clientKey(forwardedFor: string | undefined, trustedHops: number): strin
   return clientIP(forwardedFor, trustedHops)
 }
 
+/** The states an environment event can announce, which with "unknown" is every
+ *  value the to_state label may hold. Read off the list of types the control
+ *  plane understands rather than written out again, so a state added there is
+ *  counted by name here. */
+const ENVIRONMENT_STATES: ReadonlySet<string> = new Set(
+  EVENT_TYPES.filter((type) => type.startsWith('environment.')).map((type) =>
+    type.slice('environment.'.length),
+  ),
+)
+
 /**
  * Turns one ingested batch into the numbers the objectives are measured on.
  *
@@ -3821,20 +3835,22 @@ function countIngestion(
         metrics.environmentOutcomes.inc({
           outcome: 'failed',
           // The code, not the message. A dashboard can group by AF-DB-001; it
-          // cannot group by a sentence written for a terminal.
-          code: typeof event.payload?.code === 'string' ? event.payload.code : 'unknown',
+          // cannot group by a sentence written for a terminal. Only a code,
+          // though: the payload is the sender's, so text that is not shaped
+          // like one never becomes a label. See failureCodeLabel.
+          code: failureCodeLabel(event.payload?.code, metrics.environmentOutcomes),
         })
         break
       case 'verdict.recorded':
-        metrics.runVerdicts.inc({
-          verdict: typeof event.payload?.value === 'string' ? event.payload.value : 'unknown',
-        })
+        metrics.runVerdicts.inc({ verdict: boundedLabel(event.payload?.value, VERDICT_VALUES) })
         break
       default:
         break
     }
     if (event.type.startsWith('environment.')) {
-      metrics.environmentTransitions.inc({ to_state: event.type.slice('environment.'.length) })
+      metrics.environmentTransitions.inc({
+        to_state: boundedLabel(event.type.slice('environment.'.length), ENVIRONMENT_STATES),
+      })
     }
   }
 }
