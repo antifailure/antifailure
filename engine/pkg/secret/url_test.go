@@ -67,6 +67,13 @@ func TestParseURLNeverQuotesTheCredentialOfAnAddressThatDoesNotParse(t *testing.
 			said:    []string{"invalid URL escape", "hooks.example.test"},
 		},
 		{
+			name:    "an email address in the query of an address broken in its path",
+			raw:     "https://hooks.example.test/a%zz?notify=ops@example.test&token=Tk5Rw9",
+			leaked:  "Tk5Rw9",
+			secrets: []string{"Tk5Rw9", "token="},
+			said:    []string{"not quoted"},
+		},
+		{
 			name:    "a space pasted before the scheme",
 			raw:     " https://svc:Lp2Vn8@hooks.example.test/x",
 			leaked:  "Lp2Vn8",
@@ -141,6 +148,75 @@ func TestRedactURLKeepsWhereAnAddressPointsAndNothingThatCanHoldACredential(t *t
 			require.Equal(t, c.want, got)
 			require.False(t, strings.Contains(got, "[redacted]"),
 				"a square bracket is not legal in user information, so the redacted address would not parse")
+		})
+	}
+}
+
+// An @ after the query or the fragment has begun has two readings, and each
+// puts the credential in a different half. Cutting at the @ alone kept
+// everything after it, and the query mask had nothing left to cut at because
+// the question mark had gone with the first half: an email address in a query
+// printed every parameter that followed it, and a signed storage URL printed
+// its signature.
+func TestRedactURLKeepsNothingAfterAnAtSignInsideTheQueryOrTheFragment(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		raw     string
+		secrets []string
+		want    string
+	}{
+		{
+			name:    "an email address in the query, before a token",
+			raw:     "https://hooks.example.test/services?notify=ops@example.test&token=Tk5Rw9",
+			secrets: []string{"Tk5Rw9", "token="},
+			want:    "https://***",
+		},
+		{
+			name: "a signed storage address that names its service account",
+			raw: "https://storage.example.test/bucket/o.csv?GoogleAccessId=sa@proj.example.test" +
+				"&Expires=1790000000&Signature=Zx8Qv2Lm",
+			secrets: []string{"Zx8Qv2Lm", "Signature"},
+			want:    "https://***",
+		},
+		{
+			// The question mark is before the LAST @ and after the first. A
+			// check made at the first @ sees user information and nothing else.
+			name:    "user information, and an email address in the query before a token",
+			raw:     "https://svc:Lp2Vn8@hooks.example.test/s?notify=ops@example.test&token=Tk5Rw9",
+			secrets: []string{"Lp2Vn8", "svc", "Tk5Rw9", "token="},
+			want:    "https://***",
+		},
+		{
+			name:    "an @ that opens the query, as a parameter alias does",
+			raw:     "https://api.example.test/odata/Items?@p1=10&sig=Qr6Ty2",
+			secrets: []string{"Qr6Ty2", "sig="},
+			want:    "https://***",
+		},
+		{
+			name:    "an email address in the fragment, before a token",
+			raw:     "https://app.example.test/cb#login_hint=ops@example.test&access_token=Gh4Nw7",
+			secrets: []string{"Gh4Nw7", "access_token"},
+			want:    "https://***",
+		},
+		{
+			name:    "a password holding a question mark, which reads the same way",
+			raw:     "postgres://admin:Pw3?Kd9@db.example.test/app",
+			secrets: []string{"Pw3", "Kd9", "admin"},
+			want:    "postgres://***",
+		},
+		{
+			name:    "no scheme at all",
+			raw:     "hooks.example.test/s?notify=ops@example.test&token=Tk5Rw9",
+			secrets: []string{"Tk5Rw9"},
+			want:    "***",
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got := RedactURL(c.raw)
+			for _, s := range c.secrets {
+				require.NotContains(t, got, s)
+			}
+			require.Equal(t, c.want, got)
 		})
 	}
 }
