@@ -35,6 +35,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	afclock "github.com/antifailure/antifailure/engine/internal/clock"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
@@ -71,6 +72,12 @@ type Options struct {
 	Timeout time.Duration
 	// MaxRows is how many violating rows to keep. Zero means DefaultMaxRows.
 	MaxRows int
+	// Clock is what a polled invariant reads the time from and pauses on
+	// between polls. Nil means the wall clock, which is what every caller in
+	// production passes. A test passes a clock.Fake, so the number of polls is
+	// the one the schedule makes and not the number a loaded machine had time
+	// for.
+	Clock afclock.Clock
 }
 
 func (o Options) timeout() time.Duration {
@@ -85,6 +92,13 @@ func (o Options) maxRows() int {
 		return DefaultMaxRows
 	}
 	return o.MaxRows
+}
+
+func (o Options) clock() clock {
+	if o.Clock == nil {
+		return realClock{}
+	}
+	return o.Clock
 }
 
 // Result is what one invariant did.
