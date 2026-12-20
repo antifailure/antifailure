@@ -471,10 +471,12 @@ matched, so a surprising answer is diagnosable rather than mysterious.`),
 // URL is where people put a token.
 func parseRequest(method, raw string) (policy.Request, error) {
 	var req policy.Request
-	method = strings.ToUpper(strings.TrimSpace(method))
-	if method == "" || strings.ContainsAny(method, " \t/:") {
+	method, err := policy.ParseMethod(method, raw)
+	if err != nil {
+		// Only the address is quoted. What was in the method's place is most
+		// often the address itself, given first, and it was quoted whole.
 		return req, aferrors.Coded(aferrors.AFNET002,
-			"request", method+" "+secret.RedactURL(raw), "detail", fmt.Sprintf("%q is not an HTTP method", method))
+			"request", secret.RedactURL(raw), "detail", err.Error())
 	}
 
 	if !strings.Contains(raw, "://") {
