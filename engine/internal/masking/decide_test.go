@@ -3,6 +3,7 @@ package masking_test
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -310,7 +311,11 @@ func TestDecideRule_KeepsTheModeOfAnExistingFile(t *testing.T) {
 
 	info, err := os.Stat(path)
 	require.NoError(t, err)
-	require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	if runtime.GOOS != "windows" {
+		// Windows has no POSIX permission bits: Go reports 0666 for any file
+		// that is not read only, so the mode says nothing there.
+		require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	}
 }
 
 // Automatic lists only the choices the planner made itself, with a transform
