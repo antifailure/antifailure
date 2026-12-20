@@ -495,12 +495,28 @@ func (c *Client) do(ctx context.Context, method, path string, body io.Reader) (*
 
 	res, err := c.http.Do(req)
 	if err != nil {
-		// The URL is included and the token is not. A transport error names the
-		// host, which is what somebody needs to see, and nothing else about the
-		// request.
-		return nil, fmt.Errorf("controlplane: could not reach %s: %w", c.baseURL.Host, err)
+		// The host is named, which is what somebody needs to see, and nothing
+		// else about the request is: not the token, and not the rest of the
+		// address, which the transport's own error quotes in front of its
+		// reason.
+		return nil, fmt.Errorf("controlplane: could not reach %s: %w", c.baseURL.Host, transportCause(err))
 	}
 	return res, nil
+}
+
+// transportCause is why a request failed, without the address net/http quotes
+// in front of the reason.
+//
+// A *url.Error prints the whole request URL and masks a password and nothing
+// else. A user name and a query are printed as given, and both are places a
+// token is put, so a message written to name the host alone carried the rest
+// of the address behind it into the build log.
+func transportCause(err error) error {
+	var quoted *url.Error
+	if errors.As(err, &quoted) {
+		return quoted.Err
+	}
+	return err
 }
 
 func (c *Client) statusError(res *http.Response) error {

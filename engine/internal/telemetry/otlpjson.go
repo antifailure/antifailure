@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -99,9 +101,19 @@ func (e *otlpJSONExporter) ExportSpans(ctx context.Context, spans []sdktrace.Rea
 		req.Header.Set(k, v)
 	}
 
+	// The endpoint is shown redacted, and the transport's error is unwrapped
+	// before it is wrapped again, because it quotes the whole request address
+	// in front of its reason and masks a password and nothing else. A
+	// collector's key can as easily be the user name or a query parameter, and
+	// the SDK hands this error to a handler that prints it, so an unreachable
+	// collector wrote its own credential into the build log.
 	resp, err := e.client.Do(req)
 	if err != nil {
-		return fmt.Errorf("telemetry: export to %s: %w", e.endpoint, err)
+		var quoted *url.Error
+		if errors.As(err, &quoted) {
+			err = quoted.Err
+		}
+		return fmt.Errorf("telemetry: export to %s: %w", secret.RedactURL(e.endpoint), err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	// Drained rather than ignored, so the connection can be reused. A collector
@@ -110,7 +122,7 @@ func (e *otlpJSONExporter) ExportSpans(ctx context.Context, spans []sdktrace.Rea
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
 
 	if resp.StatusCode/100 != 2 {
-		return fmt.Errorf("telemetry: %s answered %s", e.endpoint, resp.Status)
+		return fmt.Errorf("telemetry: %s answered %s", secret.RedactURL(e.endpoint), resp.Status)
 	}
 	return nil
 }
