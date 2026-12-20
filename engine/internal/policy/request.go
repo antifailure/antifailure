@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -26,9 +27,9 @@ import (
 // confidently wrong rather than obviously wrong.
 func ParseRequest(method, raw string) (Request, error) {
 	var req Request
-	method = strings.ToUpper(strings.TrimSpace(method))
-	if method == "" || strings.ContainsAny(method, " \t/:") {
-		return req, fmt.Errorf("%q is not an HTTP method", method)
+	method, err := ParseMethod(method, raw)
+	if err != nil {
+		return req, err
 	}
 
 	if !strings.Contains(raw, "://") {
@@ -70,4 +71,51 @@ func ParseRequest(method, raw string) (Request, error) {
 		req.Port = n
 	}
 	return req, nil
+}
+
+// ParseMethod returns method in upper case, or says why it is not a method.
+//
+// raw is the address given with it, and is read only to tell a reader who
+// passed the two the other way round that they did.
+//
+// The refusal never repeats what it refused. The commonest thing to find in
+// the method's place is the address, given first, and the address is where a
+// password or a token is: "af net explain" printed one whole, upper cased, to
+// the terminal and to any build log, because only the address was redacted.
+func ParseMethod(method, raw string) (string, error) {
+	method = strings.ToUpper(strings.TrimSpace(method))
+	if ValidMethod(method) {
+		return method, nil
+	}
+	if ValidMethod(strings.ToUpper(strings.TrimSpace(raw))) {
+		return "", errors.New("the method is not an HTTP method such as GET or POST, and the address is one, so the two look the wrong way round")
+	}
+	return "", errors.New("the method is not an HTTP method, which is one word such as GET or POST")
+}
+
+// ValidMethod reports whether method is one a request can carry: a token, as
+// RFC 9110 defines a method, made of letters, digits and the marks
+// !#$%&'*+-.^_`|~ and nothing else. Go's net/http holds a request to the same
+// rule when it sends one and when it reads one, so a method outside it is not
+// one the sidecar can be asked about.
+//
+// The rule is also what keeps an address from being taken for a method and
+// printed as one. Every part of an address that can carry a credential is
+// introduced by a character a token cannot hold: the scheme ends in a colon,
+// the user information in an @, the path starts with a slash and the query
+// with a question mark.
+func ValidMethod(method string) bool {
+	if method == "" {
+		return false
+	}
+	for i := 0; i < len(method); i++ {
+		c := method[i]
+		if ('A' <= c && c <= 'Z') || ('a' <= c && c <= 'z') || ('0' <= c && c <= '9') {
+			continue
+		}
+		if !strings.ContainsRune("!#$%&'*+-.^_`|~", rune(c)) {
+			return false
+		}
+	}
+	return true
 }

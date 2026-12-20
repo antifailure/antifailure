@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -40,4 +41,23 @@ func TestNetExplainRefusesAPatternHostWithoutTheCredentialInItsURL(t *testing.T)
 	require.Contains(t, err.Error(), "is a pattern", "the refusal this test is about did not fire")
 	require.NotContains(t, err.Error(), "Ns6Pass")
 	require.NotContains(t, err.Error(), "Nq9Tok")
+}
+
+// The method's place is where the address lands when the two arguments are
+// given the other way round, and the refusal quoted the method whole: "af net
+// explain https://me:pass@host/?key=token GET" printed the password and the
+// token, upper cased, in the request and again in the detail. A bare host with
+// a query was taken for a method, explained, and printed in the heading.
+func TestNetExplainRefusesTheAddressGivenFirstWithoutRepeatingIt(t *testing.T) {
+	for _, tc := range []struct{ method, url string }{
+		{"https://me:Nm3Pass@api.example.test/v1?key=Nm4Tok", "GET"},
+		{"api.example.test?key=Nm4Tok", "GET"},
+		{"me:Nm3Pass@api.example.test", "post"},
+	} {
+		_, err := parseRequest(tc.method, tc.url)
+		require.Error(t, err, "%q was taken for a method", tc.method)
+		require.NotContains(t, strings.ToUpper(err.Error()), "NM3PASS")
+		require.NotContains(t, strings.ToUpper(err.Error()), "NM4TOK")
+		require.Contains(t, err.Error(), "the wrong way round", "the refusal no longer says what is wrong")
+	}
 }
