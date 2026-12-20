@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { mutate, query, useApi } from "@/lib/api";
 import { when } from "@/lib/format";
+import { currentSubscription } from "@/lib/subscription";
 import { useSessionContext } from "@/components/session";
 import {
   Badge,
@@ -181,6 +182,10 @@ function Billing() {
     }
   }, []);
   const subscription = state.data?.billing.subscription ?? null;
+  // The one to manage. A subscription Stripe has ended keeps its row, and the
+  // plans are offered again in its place rather than a Manage and a Cancel
+  // that the server refuses.
+  const current = currentSubscription(subscription);
   const activated = subscription !== null && ENTITLING.includes(subscription.status);
   const confirming = returned === "success" && state.status === "ready" && !activated && !slow;
   const { reload } = state;
@@ -348,11 +353,11 @@ function Billing() {
                   plan={data.billing.subscription?.plan ?? data.billing.plan}
                 />
               ) : null}
-              {data.billing.subscription ? (
+              {current ? (
                 <div className="grid gap-5 px-4 py-4 sm:grid-cols-2 lg:grid-cols-4">
                   <div>
                     <p className="text-[11px] uppercase tracking-[0.08em] text-dim">Plan</p>
-                    <p className="mt-1 text-[13px] text-ink">{data.billing.subscription.plan}</p>
+                    <p className="mt-1 text-[13px] text-ink">{current.plan}</p>
                   </div>
                   <div>
                     {/* What STRIPE reported, not a seat allowance. This said
@@ -361,14 +366,14 @@ function Billing() {
                         subscription bought before the seat count was removed
                         from checkout. */}
                     <p className="text-[11px] uppercase tracking-[0.08em] text-dim">Stripe quantity</p>
-                    <p className="tnum mt-1 text-[13px] text-ink">{data.billing.subscription.quantity}</p>
+                    <p className="tnum mt-1 text-[13px] text-ink">{current.quantity}</p>
                   </div>
                   <div>
                     <p className="text-[11px] uppercase tracking-[0.08em] text-dim">
-                      {data.billing.subscription.cancelAtPeriodEnd ? "Ends" : "Renews"}
+                      {current.cancelAtPeriodEnd ? "Ends" : "Renews"}
                     </p>
                     <p className="mt-1 text-[13px] text-ink">
-                      <When value={data.billing.subscription.currentPeriodEnd} />
+                      <When value={current.currentPeriodEnd} />
                     </p>
                   </div>
                   <div>
@@ -383,7 +388,7 @@ function Billing() {
                     <Button variant="primary" busy={busy === "portal"} onClick={portal}>
                       {busy === "portal" ? "Opening" : "Manage in Stripe"}
                     </Button>
-                    {!data.billing.subscription.cancelAtPeriodEnd ? (
+                    {!current.cancelAtPeriodEnd ? (
                       <Button
                         variant="danger"
                         busy={busy === "cancel"}
