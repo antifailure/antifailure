@@ -3,6 +3,7 @@ package build
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -184,6 +185,9 @@ func TestCacheFailure_MatchesCacheProblemsNotDockerfileErrors(t *testing.T) {
 // argument per line, then runs the behaviour given for the invocation number.
 func fakeDocker(t *testing.T, behaviour string) (dockerPath, record string) {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in docker is a shell script")
+	}
 	dir := t.TempDir()
 	dockerPath = filepath.Join(dir, "docker")
 	record = filepath.Join(dir, "argv.log")
