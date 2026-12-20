@@ -126,7 +126,12 @@ export function unboundedContent(
   let images = 0
   let refused: string | null = null
   const visit = (node: unknown, depth: number): void => {
-    if (refused !== null || depth > 64 || node === null || typeof node !== 'object') return
+    if (refused !== null) return
+    if (depth > 64) {
+      refused = 'a request nested deeper than 64 levels, which is not inspected'
+      return
+    }
+    if (node === null || typeof node !== 'object') return
     if (Array.isArray(node)) {
       for (const item of node) visit(item, depth + 1)
       return
@@ -483,9 +488,14 @@ export async function forward(
       })
     }
   }
-  // Refused, failed, or answered with no usage: nothing was charged, so the
-  // reservation goes back rather than holding the cap until somebody notices.
-  if (costUsd === null) await release()
+  // A 2xx answer whose body is not JSON, or carries no usage, keeps the
+  // reservation as spent: the call may have been served and billed, and nothing
+  // here says what it cost. An answer that was not 2xx gives it back, because
+  // nothing was spent on a call that did not succeed.
+  if (costUsd === null) {
+    if (res.ok) await keepHeld()
+    else await release()
+  }
 
   return { status: res.status, body, costUsd, model }
 }

@@ -388,6 +388,44 @@ describe('spending a key against a budget', {
     assert.ok(budgets[0]!.spentUsd <= 1)
   })
 
+  function reservationFor(body: unknown): number {
+    // What borrowKey held for this request, the same arithmetic forward uses:
+    // inputTokens is always 0 here, output is max_tokens, and every request
+    // byte is held as an hour-long cache write.
+    const text = JSON.stringify(body)
+    const estimated = costOf(PRICES, 'test-model', {
+      inputTokens: 0,
+      outputTokens: 10,
+      cacheWrite1hTokens: Buffer.byteLength(text, 'utf8'),
+    })
+    return Math.ceil(estimated * 10_000 - 1e-9) / 10_000
+  }
+
+  test('a 200 answer that is not JSON keeps the reservation as spent', async () => {
+    // The provider answered and may have billed, but its body is not JSON, so
+    // nothing here can say what the call cost. The reservation stays spent.
+    await ready(100)
+    rawReply = Buffer.from('not JSON at all')
+    const body = { model: 'test-model', max_tokens: 10, messages: [] }
+    const res = await call(await engineToken(), body)
+    assert.equal(res.status, 200, res.text)
+    assert.equal(seen.length, 1, 'the provider answered, so nothing was released for it')
+    const budgets = await listBudgets(api.pool, api.clock, org.orgId)
+    assert.equal(budgets[0]!.spentUsd, reservationFor(body), 'the reservation was kept as spent rather than released')
+  })
+
+  test('a 200 answer with JSON but no usage keeps the reservation as spent', async () => {
+    // The provider answered and may have billed, its body is JSON, and it
+    // reports no usage, so again nothing here can say what the call cost.
+    await ready(100)
+    reply = { status: 200, body: { content: [{ text: 'hi' }] } }
+    const body = { model: 'test-model', max_tokens: 10, messages: [] }
+    const res = await call(await engineToken(), body)
+    assert.equal(res.status, 200, res.text)
+    const budgets = await listBudgets(api.pool, api.clock, org.orgId)
+    assert.equal(budgets[0]!.spentUsd, reservationFor(body), 'the reservation was kept as spent rather than released')
+  })
+
   test('a document or image the provider fetches itself is refused before the call', async () => {
     // Under a hundred bytes of request, held as such, and a hundred page PDF
     // billed at the provider: a burst of these all fit under a cap that any
@@ -414,6 +452,25 @@ describe('spending a key against a budget', {
     })
     assert.equal(tool.status, 400)
     assert.equal(seen.length, 0, 'a request whose cost nothing bounds reached the provider')
+    const budgets = await listBudgets(api.pool, api.clock, org.orgId)
+    assert.equal(budgets[0]!.spentUsd, 0)
+  })
+
+  test('a document by URL nested 70 levels deep is refused before any fetch', async () => {
+    // visit stops inspecting past 64 levels, so a document that deep would
+    // otherwise slip through and be fetched and billed by the provider. It is
+    // refused here instead, before anything goes out.
+    await ready(100)
+    const token = await engineToken()
+    let block: unknown = { type: 'document', source: { type: 'url', url: 'https://example.test/big.pdf' } }
+    for (let i = 0; i < 70; i++) block = [block]
+    const res = await call(token, {
+      model: 'test-model', max_tokens: 10,
+      messages: [{ role: 'user', content: [block] }],
+    })
+    assert.equal(res.status, 400, res.text)
+    assert.match(res.text, /nested deeper than 64 levels/)
+    assert.equal(seen.length, 0, 'a refused call still reached the provider')
     const budgets = await listBudgets(api.pool, api.clock, org.orgId)
     assert.equal(budgets[0]!.spentUsd, 0)
   })
@@ -747,10 +804,10 @@ describe('spending a key against a budget', {
     assert.equal(generations[0]!.distinctId, api.analytics.surrogate(org.orgId))
   })
 
-  test('a call the provider reported no usage for is charged nothing and reported not at all', async () => {
-    // The spend and the report move together. A response with no usage is a
-    // charge of nothing, and reporting a generation with zero tokens would put
-    // a row on a dashboard for a call nobody can price.
+  test('a call the provider reported no usage for is reported not at all', async () => {
+    // A response with no usage keeps what it held as spent (the tests above say
+    // why), but it is not reported: a generation with zero tokens would put a
+    // row on a dashboard for a call nobody can price.
     await ready(100)
     reply = { status: 200, body: { content: [{ text: 'hi' }] } }
     const token = await engineToken()
