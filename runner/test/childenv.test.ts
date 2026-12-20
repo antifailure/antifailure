@@ -140,7 +140,9 @@ test('the pipe path gives a program no credential from the runner environment', 
     });
     assert.equal(results[0]!.outcome.verdict, 'pass', results[0]!.outcome.detail);
     const shown = results[0]!.steps.join('\n');
-    assert.ok(shown.includes('"PATH"'), 'the program did not show its environment');
+    // Windows names it Path, and its environment ignores case, so the name is
+    // compared without it, as the expectation above already is.
+    assert.ok(shown.toUpperCase().includes('"PATH"'), 'the program did not show its environment');
     assert.ok(!shown.includes(FAKE_DB), 'the database address reached the program');
     assert.ok(!shown.includes(FAKE_TOKEN), 'the GitHub token reached the program');
   } finally {
