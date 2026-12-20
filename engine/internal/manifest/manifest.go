@@ -19,6 +19,7 @@ package manifest
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -270,6 +271,9 @@ func Parse(data []byte, displayPath, root string) (*schema.Manifest, error) {
 		}
 		return nil, &Errors{Path: displayPath, Problems: problems}
 	}
+	if err := afterManifest(dec, displayPath); err != nil {
+		return nil, err
+	}
 	m.Version = version
 	// Recorded before normalize, which fills defaults in: ChecksOnly reads the
 	// keys the author wrote, not the sections normalization gave values to.
@@ -287,6 +291,48 @@ func Parse(data []byte, displayPath, root string) (*schema.Manifest, error) {
 		return nil, &Errors{Path: displayPath, Problems: problems}
 	}
 	return &m, nil
+}
+
+// afterManifest refuses a file that holds a second YAML document.
+//
+// The decoder reads the first document in the file and stops, so everything
+// after the "---" that ends it was accepted and never read: a security
+// section, an egress rule or a policy written there did not reach the
+// environment, a typo in it was not reported, and nothing said so. That is the
+// silently ignored key this package exists to refuse, at the size of a whole
+// document.
+//
+// A "---" with nothing after it holds no keys, so it is left alone rather than
+// refusing a file that has always loaded as written.
+func afterManifest(dec *yaml.Decoder, displayPath string) error {
+	for {
+		var extra yaml.Node
+		err := dec.Decode(&extra)
+		if aferrors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			// Text that is not YAML is refused here the way it is in the
+			// first document, with the parser's own complaint.
+			return aferrors.Coded(aferrors.AFMAN002,
+				"path", displayPath, "detail", cleanYAMLError(err))
+		}
+		content := &extra
+		if extra.Kind == yaml.DocumentNode && len(extra.Content) > 0 {
+			content = extra.Content[0]
+		}
+		// A document with nothing in it decodes to a null: a bare "---", one
+		// followed only by comments, or a null somebody wrote out. The loop
+		// goes on, because a document with keys in it can follow an empty one.
+		if content.Kind == yaml.ScalarNode && content.Tag == "!!null" {
+			continue
+		}
+		return &Errors{Path: displayPath, Problems: []Problem{{
+			Line: content.Line, Column: content.Column,
+			Message: "The manifest holds a second YAML document, and nothing in it would be read.",
+			Hint:    "Remove the '---' before it and keep every section in one document.",
+		}}}
+	}
 }
 
 // capProblems bounds a report. Nobody reads the fortieth message, and locating
