@@ -150,7 +150,7 @@ func (c *Client) UploadArtifact(ctx context.Context, up ArtifactUpload, body io.
 	}
 	res, err := client.Do(req)
 	if err != nil {
-		return zero, fmt.Errorf("controlplane: could not reach %s: %w", c.baseURL.Host, err)
+		return zero, fmt.Errorf("controlplane: could not reach %s: %w", c.baseURL.Host, transportCause(err))
 	}
 	defer func() { _ = res.Body.Close() }()
 

@@ -165,7 +165,7 @@ func requestWorkflowIdentity(
 		// The error names nothing from the request. The URL carries a token in
 		// its query on some runners and the header carries one on all of them,
 		// so neither goes into a message that ends up in a build log.
-		return "", fmt.Errorf("controlplane: the runner would not answer with a workflow identity: %w", err)
+		return "", fmt.Errorf("controlplane: the runner would not answer with a workflow identity: %w", transportCause(err))
 	}
 	defer func() { _ = res.Body.Close() }()
 
@@ -218,7 +218,7 @@ func exchangeWorkflowIdentity(
 
 	res, err := httpClient.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("controlplane: could not reach the control plane to exchange this job's identity: %w", err)
+		return "", fmt.Errorf("controlplane: could not reach the control plane to exchange this job's identity: %w", transportCause(err))
 	}
 	defer func() { _ = res.Body.Close() }()
 

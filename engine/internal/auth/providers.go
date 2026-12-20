@@ -155,7 +155,7 @@ func (c *Client) do(ctx context.Context, method, path, token string, body any, o
 	if err != nil {
 		// The URL, never the body. A transport error that quoted the request
 		// would put a key in whatever captured the terminal.
-		return fmt.Errorf("reach %s: %w", c.BaseURL+path, err)
+		return fmt.Errorf("reach %s: %w", c.shown(path), transportCause(err))
 	}
 	defer res.Body.Close()
 
@@ -174,14 +174,14 @@ func (c *Client) do(ctx context.Context, method, path, token string, body any, o
 			// checked not to contain a key.
 			return errors.New(payload.Error)
 		default:
-			return fmt.Errorf("%s answered %d", c.BaseURL+path, res.StatusCode)
+			return fmt.Errorf("%s answered %d", c.shown(path), res.StatusCode)
 		}
 	}
 	if out == nil {
 		return nil
 	}
 	if err := json.NewDecoder(res.Body).Decode(out); err != nil {
-		return fmt.Errorf("read the answer from %s: %w", c.BaseURL+path, err)
+		return fmt.Errorf("read the answer from %s: %w", c.shown(path), err)
 	}
 	return nil
 }

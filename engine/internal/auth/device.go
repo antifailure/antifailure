@@ -245,18 +245,18 @@ func (c *Client) Whoami(ctx context.Context, token string) (Identity, error) {
 	req.Header.Set("authorization", "Bearer "+token)
 	res, err := c.HTTP.Do(req)
 	if err != nil {
-		return Identity{}, fmt.Errorf("ask %s who this token belongs to: %w", c.BaseURL, err)
+		return Identity{}, fmt.Errorf("ask %s who this token belongs to: %w", c.shown(""), transportCause(err))
 	}
 	defer res.Body.Close()
 	if res.StatusCode == http.StatusUnauthorized {
 		return Identity{}, ErrNotSignedIn
 	}
 	if res.StatusCode != http.StatusOK {
-		return Identity{}, fmt.Errorf("%s answered %d", c.BaseURL+"/v1/whoami", res.StatusCode)
+		return Identity{}, fmt.Errorf("%s answered %d", c.shown("/v1/whoami"), res.StatusCode)
 	}
 	var id Identity
 	if err := json.NewDecoder(res.Body).Decode(&id); err != nil {
-		return Identity{}, fmt.Errorf("read the answer from %s: %w", c.BaseURL, err)
+		return Identity{}, fmt.Errorf("read the answer from %s: %w", c.shown(""), err)
 	}
 	return id, nil
 }
@@ -304,7 +304,7 @@ func (c *Client) post(ctx context.Context, path, bearer string, body any, out an
 	}
 	res, err := c.HTTP.Do(req)
 	if err != nil {
-		return fmt.Errorf("reach %s: %w", c.BaseURL+path, err)
+		return fmt.Errorf("reach %s: %w", c.shown(path), transportCause(err))
 	}
 	defer res.Body.Close()
 
@@ -317,13 +317,38 @@ func (c *Client) post(ctx context.Context, path, bearer string, body any, out an
 		if payload.Error != "" {
 			return &oauthError{Code: payload.Error, Description: payload.Description, Status: res.StatusCode}
 		}
-		return fmt.Errorf("%s answered %d", c.BaseURL+path, res.StatusCode)
+		return fmt.Errorf("%s answered %d", c.shown(path), res.StatusCode)
 	}
 	if out == nil {
 		return nil
 	}
 	if err := json.NewDecoder(res.Body).Decode(out); err != nil {
-		return fmt.Errorf("read the answer from %s: %w", c.BaseURL+path, err)
+		return fmt.Errorf("read the answer from %s: %w", c.shown(path), err)
 	}
 	return nil
+}
+
+// shown is the address of one route on this control plane in the form a
+// message may print: the address this client was given with the user, the
+// password and the query removed, followed by the route.
+//
+// The address comes from a flag or from the environment, and one carrying a
+// password was printed whole by the error saying the control plane did not
+// answer. The route is added after the redaction and not before it, because
+// the redaction cuts at the last @ it finds, and a token id typed with one in
+// it would take the host out of the message.
+func (c *Client) shown(path string) string {
+	return secret.RedactURL(c.BaseURL) + path
+}
+
+// transportCause is why a request failed, without the address net/http quotes
+// in front of the reason. That address has a password masked and nothing else,
+// so with it left in, the user name and the query that shown removes were
+// printed again later in the same sentence.
+func transportCause(err error) error {
+	var quoted *url.Error
+	if errors.As(err, &quoted) {
+		return quoted.Err
+	}
+	return err
 }
