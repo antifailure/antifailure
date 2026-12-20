@@ -101,6 +101,7 @@ func main() {
 	gateControl := flag.String("gate-control", "", "actual sidecar IP and port for the network readiness control")
 	forwardListen := flag.String("forward-listen", "", "run as the ingress forwarder: accept on this address and relay to -forward-to, reading no configuration")
 	forwardTo := flag.String("forward-to", "", "the host and port every connection accepted on -forward-listen is relayed to")
+	forwardWithin := flag.String("forward-within", "", "the environment's network as an address range: -forward-to is looked up as an absolute name and dialed only at an address inside it")
 	dialTarget := flag.String("dial", "", "connect once to this host and port on the environment's own network, and report whether anything is listening")
 	dialTimeout := flag.Duration("dial-timeout", dialDefaultTimeout, "how long the -dial attempt waits")
 	evidenceStatus := flag.Bool("evidence-status", false, "read the running sidecar evidence watermark over its private control socket")
@@ -125,7 +126,7 @@ func main() {
 	// one given without the other is refused by name rather than falling
 	// through to start a proxy nobody asked for.
 	if *forwardListen != "" || *forwardTo != "" {
-		if err := forwardMode(*forwardListen, *forwardTo); err != nil {
+		if err := forwardMode(*forwardListen, *forwardTo, *forwardWithin); err != nil {
 			log.Fatalf("af-proxy forward: %v", err)
 		}
 		return

@@ -12424,13 +12424,12 @@ one repository need different answers.
 AF_PORT_RANGE_START=51000 af up
 ` + "`" + "`" + "`" + `
 
-A port that is free when Antifailure reserves it can be taken by something else
+A port that is free when Antifailure picks it can be taken by something else
 before the daemon binds it. That is retried on a fresh port rather than
-reported, so the address ` + "`" + `af up` + "`" + ` prints is the one that was bound, which is not
-always the one a service was told at startup: an application that builds
-absolute URLs from ` + "`" + `AF_PUBLIC_URL` + "`" + ` or ` + "`" + `AF_ENV_URL` + "`" + ` may name the port it lost.
-Bringing the environment up again after freeing the port gives every container
-the same answer.
+reported. Every service's port is bound before the first service is created, so
+the address ` + "`" + `af up` + "`" + ` prints is also the one each service reads in
+` + "`" + `AF_PUBLIC_URL` + "`" + ` and ` + "`" + `AF_ENV_URL` + "`" + `, and a link an application builds from either
+opens this environment.
 
 ## Networks
 
