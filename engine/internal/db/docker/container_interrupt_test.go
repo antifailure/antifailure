@@ -66,13 +66,19 @@ func TestStartFailure_CleanupDoesNotHangOnDeadDaemon(t *testing.T) {
 		errCh <- err
 	}()
 
-	// Wait for create to be called.
+	// Wait for start to be called, then cancel to simulate the interrupt.
+	// Not on create: the fake records a request before its answer reaches
+	// the client, so a cancel on seeing create could land while create was
+	// still in flight, and the call then failed at create, before the start
+	// and the cleanup this test is about. A loaded CI runner did exactly
+	// that. By the time start is asked for, the container exists, so the
+	// cleanup runs against it with a cancelled parent either way: start
+	// fails with its 500 or with the cancel, and both are a start failure.
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		reqs := fd.Requests()
 		for _, req := range reqs {
-			if strings.HasPrefix(req, "POST /containers/create") {
-				// Create succeeded, now cancel to simulate interrupt.
+			if strings.HasPrefix(req, "POST /containers/") && strings.HasSuffix(strings.SplitN(req, "?", 2)[0], "/start") {
 				cancel()
 				goto waitResult
 			}
@@ -80,7 +86,7 @@ func TestStartFailure_CleanupDoesNotHangOnDeadDaemon(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	t.Logf("Requests received: %v", fd.Requests())
-	t.Fatal("timed out waiting for container create")
+	t.Fatal("timed out waiting for container start")
 
 waitResult:
 	t.Logf("Requests received: %v", fd.Requests())
