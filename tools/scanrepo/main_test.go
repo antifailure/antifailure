@@ -436,9 +436,11 @@ func TestAnIndexItCannotReadIsNotACleanTree(t *testing.T) {
 				from, len(res.Unreadable), res.Unreadable)
 		}
 		// The entry has to be the index, in git's own words, with the next
-		// step: "could not look" with no reason sends nobody anywhere.
+		// step: "could not look" with no reason sends nobody anywhere. The
+		// sentence after "fatal: " is not held to, because git has changed it
+		// between versions.
 		for _, part := range []string{
-			"git could not list what it tracks", "exit status 128", "not a git repository", "Run git ls-files",
+			"git could not list what it tracks", "exit status 128", "fatal: ", "Run git ls-files",
 		} {
 			if !strings.Contains(res.Unreadable[0], part) {
 				t.Errorf("scanned from %s, the unreadable entry does not say %q: %s", from, part, res.Unreadable[0])
