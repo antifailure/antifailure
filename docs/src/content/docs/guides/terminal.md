@@ -223,6 +223,13 @@ having written more than its budget can draw is reported as blocked, with the
 bytes it wrote and how many of them were never drawn, rather than judged on the
 part that was.
 
+A program that prints lines rather than drawing a screen is stopped once it has
+printed sixteen million characters, and reported as blocked with that named,
+unless it already printed something it must never show, which still fails it.
+A program that prints in a loop costs its own workflow and not the rest of the
+run. Every line it prints is judged; the report keeps the first 2,000 as steps
+and says how many more there were.
+
 ## What the report shows
 
 Each rendered screen is a step, so the run's own report carries the screens the
