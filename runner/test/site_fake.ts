@@ -38,6 +38,14 @@ export interface SiteOptions {
   /** Whether a sign in's page shows its signed in state. False means the page
    *  shows neither outcome, which is the sign in that did not settle. */
   readonly settles?: boolean;
+  /** What a navigation to an address throws, if anything: the message the
+   *  browser gives when it cannot load one. Undefined means the navigation works. */
+  readonly refuses?: (url: string) => string | undefined;
+  /** What typing a value throws, if anything: the message the browser gives
+   *  when a field is on the page and cannot be typed into. */
+  readonly fillFails?: (value: string) => string | undefined;
+  /** What a read of an address answers, for the access probe. */
+  readonly answers?: (url: string) => { status: number; body: string };
 }
 
 /** SiteSession is the browser an attempt drives. */
@@ -69,8 +77,15 @@ export class SiteSession {
   page(): Page {
     const session = this;
     return {
-      async goto(url: string) { session.#navigate(url); },
-      async fill() {},
+      async goto(url: string) {
+        const refused = session.#options.refuses?.(url);
+        if (refused !== undefined) throw new Error(refused);
+        session.#navigate(url);
+      },
+      async fill(_field: RegExp, value: string) {
+        const failed = session.#options.fillFails?.(value);
+        if (failed !== undefined) throw new Error(failed);
+      },
       async check() {},
       async has() { return true; },
       async click(control: RegExp) {
@@ -104,6 +119,10 @@ export class SiteSession {
 
   markSignedIn(): void {
     this.#log.clear();
+  }
+
+  async reach(url: string): Promise<{ status: number; body: string }> {
+    return this.#options.answers?.(url) ?? { status: 200, body: '' };
   }
 
   async close(): Promise<Evidence> {
