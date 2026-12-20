@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -479,7 +480,11 @@ func TestSetup_SecretsAreGeneratedOnlyWhereAfMayMakeThem(t *testing.T) {
 
 		info, err := os.Stat(secrets.GeneratedEnvPath(dir))
 		require.NoError(t, err)
-		require.Equal(t, os.FileMode(0o600), info.Mode().Perm(), "the generated file must be private")
+		if runtime.GOOS != "windows" {
+			// Windows has no POSIX permission bits: Go reports 0666 for any file
+			// that is not read only, so the mode says nothing there.
+			require.Equal(t, os.FileMode(0o600), info.Mode().Perm(), "the generated file must be private")
+		}
 		require.NotContains(t, f.outText(), f.randomValue, "no generated value may reach the output")
 	})
 
