@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -22,6 +23,9 @@ import (
 )
 
 func TestSystemProber_TheEnginePingDialsDOCKER_HOSTAndNamesIt(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a unix socket DOCKER_HOST is not how an engine is reached on Windows, and the client reports one it cannot reach as its own connection error without the dial underneath")
+	}
 	// Not parallel: it sets the variable the engine's client reads.
 	//
 	// A short path, deliberately. t.TempDir() builds one from the test's name,

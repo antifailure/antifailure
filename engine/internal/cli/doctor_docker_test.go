@@ -13,6 +13,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -119,8 +120,10 @@ func TestCheckDocker_ADaemonOnlyTheDockerCommandReachesFails(t *testing.T) {
 		"the endpoint that did not answer is the one the reader has to recognise")
 	require.Contains(t, r.Detail, "no such file or directory",
 		"and what the engine got there is said in its own words")
+	// In the shell this platform leaves a person in: export on POSIX, the
+	// PowerShell form on Windows, which is what setVariable writes.
 	require.Contains(t, r.Remediation,
-		"export DOCKER_HOST=unix:///Users/somebody/.colima/default/docker.sock",
+		setVariable(runtime.GOOS, "DOCKER_HOST", "unix:///Users/somebody/.colima/default/docker.sock"),
 		"the value comes from the context, so nobody has to know what a context is to find it")
 	require.Contains(t, r.Remediation, "af doctor")
 	require.Equal(t, 1, strings.Count(r.Remediation, "unix:///Users/somebody/.colima/default/docker.sock"),
