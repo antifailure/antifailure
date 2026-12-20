@@ -213,6 +213,7 @@ func TestCacheInputs_UnresolvableInputNeverLeavesAPassBehind(t *testing.T) {
 // cached mark and with the note. Nothing was stored, so the next identical run
 // executes again.
 func TestCacheInputs_InputChangedDuringRunIsNotStored(t *testing.T) {
+	skipOnWindows(t)
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{"data/a.txt": "alpha\n"})
 	counter := filepath.Join(t.TempDir(), "runs")

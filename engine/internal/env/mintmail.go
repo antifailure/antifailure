@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -234,6 +235,7 @@ func (o *Orchestrator) acquireMintLock(ctx context.Context, d issueDeps, deadlin
 		return nil, fmt.Errorf("creating mint lock directory: %w", err)
 	}
 
+	denied := 0
 	for {
 		if !d.now().Before(deadline) {
 			return nil, aferrors.Coded(aferrors.AFNET011,
@@ -244,6 +246,19 @@ func (o *Orchestrator) acquireMintLock(ctx context.Context, d issueDeps, deadlin
 			_ = f.Close()
 			// Lock acquired; return a release function.
 			return func() { _ = os.Remove(lockPath) }, nil
+		}
+		if releasingOnWindows(err) && denied < maxReleasingRetries {
+			// The holder has just released it. Windows keeps a removed file
+			// in a delete pending state until its last handle closes, and
+			// creating it again meanwhile is refused as access denied rather
+			// than as existing, which failed a waiter that only had to try
+			// again. Bounded, so a lock genuinely refused to this process
+			// still says so instead of waiting out the deadline.
+			denied++
+			if err := d.sleep(ctx, 50*time.Millisecond); err != nil {
+				return nil, err
+			}
+			continue
 		}
 		if !errors.Is(err, os.ErrExist) {
 			return nil, fmt.Errorf("creating mint lock: %w", err)
@@ -259,6 +274,17 @@ func (o *Orchestrator) acquireMintLock(ctx context.Context, d issueDeps, deadlin
 			return nil, err
 		}
 	}
+}
+
+// maxReleasingRetries bounds how often a lock refused as access denied on
+// Windows is tried again: forty tries at 50ms is two seconds, far longer than a
+// delete pending file outlives its last handle.
+const maxReleasingRetries = 40
+
+// releasingOnWindows reports whether err is how Windows refuses to create a
+// file another holder is in the middle of removing.
+func releasingOnWindows(err error) bool {
+	return runtime.GOOS == "windows" && errors.Is(err, os.ErrPermission)
 }
 
 // issueCode returns the newest matching message for `to` with Seq > since.
