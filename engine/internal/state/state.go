@@ -347,7 +347,7 @@ func open(ctx context.Context, path string) (*DB, error) {
 	// _txlock=immediate takes the write lock at BEGIN rather than on the first
 	// write, which turns SQLITE_BUSY under concurrency into a clean wait
 	// instead of a mid transaction failure.
-	dsn := "file:" + path + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(10000)" +
+	dsn := "file:" + uriPath(path) + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(10000)" +
 		"&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(ON)&_txlock=immediate"
 	sqldb, err := sql.Open("sqlite", dsn)
 	if err != nil {
@@ -402,6 +402,26 @@ func open(ctx context.Context, path string) (*DB, error) {
 	}
 	return db, nil
 }
+
+// uriPath writes a file path the way SQLite reads one after "file:".
+//
+// SQLite is handed the whole name as a URI, and in a URI three characters of
+// an ordinary path are syntax: a number sign ends the name, a question mark
+// starts the options, and a percent sign followed by two hex digits is one
+// escaped byte. A checkout under a folder called c# therefore kept its journal
+// in a file called c beside that folder, shared with every other checkout
+// under it and never narrowed to its owner, and one under my%20repo could not
+// open its state at all. A folder name could also spell ../ in escapes and
+// have the database created outside the repository that holds it. Escaping
+// exactly those three is what makes the name SQLite opens the name this
+// package reports and secures.
+func uriPath(path string) string {
+	return uriSyntax.Replace(path)
+}
+
+// The percent sign is first in the list only for the reader: a Replacer makes
+// one pass over the input, so an escape it writes is never escaped again.
+var uriSyntax = strings.NewReplacer("%", "%25", "?", "%3f", "#", "%23")
 
 // rebuild moves a corrupt database aside and returns the backup path.
 func rebuild(_ context.Context, path string) (string, error) {
