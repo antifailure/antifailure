@@ -421,6 +421,35 @@ func TestFreeText_KeepsLengthSoLayoutIsStillExercised(t *testing.T) {
 	}
 }
 
+func TestFreeText_KeepsLengthWhenTheCutLandsBetweenTwoWords(t *testing.T) {
+	t.Parallel()
+	// The test above uses one key and four inputs, and none of them happened
+	// to cut the generated prose at the space between two words. Where the cut
+	// does land there, the space was trimmed and the value came back one short:
+	// a four character last4 became three, which CHECK (char_length(last4) = 4)
+	// refuses. The check prober then accepted free_text on some runs and not
+	// on others, by the luck of its random key, so af mask plan named a
+	// different transform for provider_keys.last4 from one run to the next.
+	tr, _ := masking.Lookup("free_text")
+	short := 0
+	for _, seed := range []string{"a-test-key-that-is-long-enough-32", "another-key-that-is-long-enough-3", "a-third-key-that-is-long-enough-3"} {
+		k, err := masking.NewKeyFromBytes([]byte(seed))
+		require.NoError(t, err)
+		for n := 1; n <= 40; n++ {
+			for i := 0; i < 50; i++ {
+				in := fmt.Sprintf("%0*d", n, i)[:n]
+				out, err := tr.Apply(k, col("provider_keys", "last4"), &in)
+				require.NoError(t, err)
+				if len([]rune(*out)) != n {
+					short++
+					t.Errorf("%q (%d characters) became %q (%d)", in, n, *out, len([]rune(*out)))
+				}
+			}
+		}
+	}
+	require.Zero(t, short)
+}
+
 func TestHashHex_KeepsLengthAndUniqueness(t *testing.T) {
 	t.Parallel()
 	tr, _ := masking.Lookup("hash_hex")
@@ -597,4 +626,37 @@ func luhnValid(digits string) bool {
 		sum += d
 	}
 	return sum%10 == 0
+}
+
+func TestTransforms_ARefusedValueIsNotInTheError(t *testing.T) {
+	// The error goes to the terminal, the CI log, the failure event and the
+	// pull request comment, and the value it refused is production's. A
+	// date of birth handed to date_shift in a format it does not read, or a
+	// national id with dashes handed to int_fpe, used to be quoted in full.
+	cases := []struct {
+		transform, value string
+	}{
+		{"int_fpe", "078-05-1120"},
+		{"numeric_noise", "salary 120000 GBP"},
+		{"date_shift", "14/03/1985 Jane Doe"},
+		{"each:email", "{{jane.doe@corp.example}}"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.transform, func(t *testing.T) {
+			tr, ok := masking.Lookup(tc.transform)
+			require.True(t, ok)
+			in := tc.value
+			_, err := tr.Apply(testKey(t), col("people", "detail"), &in)
+			require.Error(t, err)
+			require.Contains(t, err.Error(), "public.people.detail", "the error still names the column")
+			for _, part := range strings.FieldsFunc(tc.value, func(r rune) bool {
+				return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+			}) {
+				if len(part) < 3 {
+					continue
+				}
+				require.NotContains(t, err.Error(), part, "the refused value reached the error")
+			}
+		})
+	}
 }
