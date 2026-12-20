@@ -54,6 +54,7 @@ import {
   readExplorations,
   readWorkloadRow,
   runStateOf,
+  seconds,
   verdictContradiction,
   verdictOf,
   whatDecidedIt,
@@ -1021,6 +1022,22 @@ describe('formatting', () => {
     assert.equal(duration(840), '840 ms')
     assert.equal(duration(4200), '4.20 s')
     assert.equal(duration(125_000), '2m 5s')
+  })
+
+  test('a figure that rounds up to the next unit is written in that unit', () => {
+    // The unit used to be chosen before rounding, so a run of 1 minute 59.6
+    // seconds read "1m 60s" on every screen that shows how long a run took.
+    assert.equal(duration(119_600), '2m')
+    assert.equal(duration(179_700), '3m')
+    assert.equal(seconds(119.6), '2m')
+    assert.equal(seconds(59.6), '1m')
+    assert.equal(ms(999.7), '1.00 s')
+    assert.equal(duration(59_996), '1m')
+    // And a figure that rounds down stays where it was.
+    assert.equal(duration(119_400), '1m 59s')
+    assert.equal(seconds(59.4), '59s')
+    assert.equal(ms(999.4), '999 ms')
+    assert.equal(duration(59_994), '59.99 s')
   })
 
 })
