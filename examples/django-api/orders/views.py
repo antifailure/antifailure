@@ -61,6 +61,10 @@ def customers(request: HttpRequest) -> HttpResponse:
     )
 
 
+# The largest value orders.total_cents holds: a Postgres integer.
+MAX_TOTAL_CENTS = 2**31 - 1
+
+
 @csrf_exempt
 @require_http_methods(["POST"])
 def create_order(request: HttpRequest) -> HttpResponse:
@@ -74,7 +78,16 @@ def create_order(request: HttpRequest) -> HttpResponse:
     # Refused rather than stored. An order with no customer is the row the
     # invariant in the manifest exists to catch, and a service that can create
     # one makes that invariant a report rather than a guarantee.
-    if not isinstance(customer_id, int) or not isinstance(total_cents, int) or total_cents <= 0:
+    #
+    # `type(x) is int` and not isinstance: Python counts True as an int, so
+    # {"customer_id": true, "total_cents": true} would pass as customer 1 and
+    # one cent. The upper bound is the column's: IntegerField is 32 bits, and
+    # a larger total would reach the database and come back as a 500.
+    if (
+        type(customer_id) is not int
+        or type(total_cents) is not int
+        or not 0 < total_cents <= MAX_TOTAL_CENTS
+    ):
         return JsonResponse(
             {"error": "customer_id and a positive total_cents are required"}, status=422
         )
