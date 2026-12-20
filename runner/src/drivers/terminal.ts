@@ -276,6 +276,33 @@ function reproduction(
   ];
 }
 
+/** How long after a line oriented program exits its output may stay open
+ *  before the driver stops waiting for it. The output closes when every
+ *  process holding it has gone, and a program that left a child behind
+ *  (a server it started, a watcher, `sh -c 'x &'`) leaves a holder that may
+ *  never go. Its group is stopped when it exits, so this covers only a
+ *  holder that left the group, and a platform without process groups. */
+export const ORPHAN_OUTPUT_MS = 2_000;
+
+/** stopGroup stops a program and everything it started that is still in
+ *  its process group. On POSIX the program leads its own group, because it
+ *  was spawned detached, so a negative pid reaches all of it: a wrapper
+ *  killed at its budget (`npm run`, `sh -c`) took only itself before, and
+ *  its children ran on after the runner had exited. Windows has no process
+ *  groups to signal, and there only the program itself is stopped. */
+function stopGroup(child: ReturnType<typeof spawn>): void {
+  if (process.platform !== 'win32' && child.pid !== undefined) {
+    try {
+      process.kill(-child.pid, 'SIGKILL');
+      return;
+    } catch {
+      // Already gone, every member of it. Nothing to stop.
+      return;
+    }
+  }
+  child.kill('SIGKILL');
+}
+
 /** The pipe path, for a program that reads lines and prints lines. Unchanged
  *  in what it judges: the program's own output and nothing the driver typed. */
 function driveThroughAPipe(
@@ -293,6 +320,10 @@ function driveThroughAPipe(
         ...(cwd ? { cwd } : {}),
         env: childEnvironment(process.env, env),
         stdio: ['pipe', 'pipe', 'pipe'],
+        // Its own process group on POSIX, so stopping it reaches what it
+        // started. On Windows detached opens a new console instead, which is
+        // not wanted and not needed.
+        detached: process.platform !== 'win32',
       });
     } catch (err) {
       // The program could not be started. That is the runner's own failure,
@@ -324,7 +355,7 @@ function driveThroughAPipe(
     child.stderr?.on('data', onChunk);
 
     const timer = setTimeout(() => {
-      child.kill('SIGKILL');
+      stopGroup(child);
       // A contradiction already printed is a fact however the run ends, and
       // nothing the program could have printed afterwards would take it back.
       const forbidden = firstShown(workflow.never, output);
@@ -343,6 +374,25 @@ function driveThroughAPipe(
     child.on('error', (err) => {
       clearTimeout(timer);
       resolve({ cause: 'runner-failure', detail: err.message, output });
+    });
+    // The verdict is taken on 'close', when the output has been read to its
+    // end. That waits for every process holding the output, and a program
+    // that started something in the background and exited left a holder
+    // that may never go: the run then waited out its whole budget, was
+    // reported as a program still running when it had exited at once, and
+    // the background process outlived the runner. So when the program
+    // exits, whatever it left in its group is stopped, which lets the
+    // output close with everything the program itself printed still in it,
+    // and if something outside the group still holds it, the driver stops
+    // waiting after a short grace.
+    child.on('exit', () => {
+      stopGroup(child);
+      const orphaned = setTimeout(() => {
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+      }, ORPHAN_OUTPUT_MS);
+      orphaned.unref?.();
+      child.once('close', () => clearTimeout(orphaned));
     });
     child.on('close', (code) => {
       clearTimeout(timer);
