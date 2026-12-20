@@ -57,7 +57,7 @@ func TestServiceForwarder_CleanupDoesNotHangOnDeadDaemon(t *testing.T) {
 	nets := networks{inner: "fake-inner", edge: "fake-edge"}
 
 	start := time.Now()
-	err = r.createIngress(ctx, spec, s, nets, "test-ingress", 12345)
+	err = r.createIngress(ctx, spec, s, nets, "test-ingress", 12345, "10.89.0.0/24")
 	elapsed := time.Since(start)
 
 	// Debug: print all requests received
@@ -115,7 +115,7 @@ func TestServiceForwarder_CleanupDoesNotHangOnDeadDaemon_StartFail(t *testing.T)
 	nets := networks{inner: "fake-inner", edge: "fake-edge"}
 
 	start := time.Now()
-	err = r.createIngress(ctx, spec, s, nets, "test-ingress", 12345)
+	err = r.createIngress(ctx, spec, s, nets, "test-ingress", 12345, "10.89.0.0/24")
 	elapsed := time.Since(start)
 
 	// Debug: print all requests received
