@@ -79,16 +79,20 @@ func WriteGenerated(root, name, value string) error {
 	if err := privatefs.MkdirAll(filepath.Dir(path)); err != nil {
 		return err
 	}
-	// Before any value is written: a repository that never ran af init has no
-	// .gitignore entry for .antifailure, and git add -A would commit the secrets.
-	if err := ensureDirIgnored(filepath.Dir(path)); err != nil {
-		return err
-	}
 	unlock, err := lockGenerated(path)
 	if err != nil {
 		return err
 	}
 	defer unlock()
+	// Before any value is written: a repository that never ran af init has no
+	// .gitignore entry for .antifailure, and git add -A would commit the secrets.
+	// Under the lock, because the first writer renames a new .gitignore into
+	// place: on Windows a rename over a file another writer has open for reading
+	// fails that reader with a sharing violation, so concurrent writers outside
+	// the lock failed writes that should have succeeded.
+	if err := ensureDirIgnored(filepath.Dir(path)); err != nil {
+		return err
+	}
 
 	existing, err := readGeneratedFile(path)
 	if err != nil {
