@@ -34,6 +34,11 @@ func FuzzParse(f *testing.F) {
 		"version: 1\nservices:\n  - name: web\n    port: 99999999999999999999\n",
 		"version: 1\ninvariants:\n  - name: a\n    sql: \"SELECT 1;DROP TABLE t\"\n",
 		"version: 1\negress:\n  rules:\n    - host: \"*\"\n      mode: allow\n",
+		// More than one document: a later one that holds something, one that
+		// holds nothing, and one that does not parse.
+		minimal + "---\negress:\n  default: allow\n",
+		minimal + "---\n",
+		minimal + "---\n- [unclosed\n",
 	}
 	for _, s := range seeds {
 		f.Add([]byte(s))
