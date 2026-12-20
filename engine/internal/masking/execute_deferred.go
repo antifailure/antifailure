@@ -225,6 +225,7 @@ func (e *Executor) applyDeferredGroup(ctx context.Context, conn *pgx.Conn, g def
 // rewriteWhole rewrites every row of a table on tx, chunk by chunk, and returns
 // how many it wrote. It takes no checkpoint: the group is atomic.
 func (e *Executor) rewriteWhole(ctx context.Context, tx pgx.Tx, tp TablePlan) (int64, error) {
+	tp = readWhole(tp)
 	var total int64
 	var after []string
 	for {
