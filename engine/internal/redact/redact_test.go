@@ -2,6 +2,7 @@ package redact_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
 	"strings"
 	"sync"
@@ -94,6 +95,97 @@ func TestRedactor_RegisterReplacesAnExactValueInEveryEncoding(t *testing.T) {
 		got := r.String(in)
 		require.NotContains(t, got, secret, "case %s leaked", name)
 	}
+}
+
+// encodeMessage returns the JSON line an event sink writes for an event whose
+// message is msg, and the spelling of value inside that line's strings. With
+// escapeHTML set it is the line json.Marshal writes; without it, the line of
+// an encoder with HTML escaping turned off.
+func encodeMessage(t require.TestingT, msg, value string, escapeHTML bool) (line, spelled string) {
+	encode := func(v any) string {
+		var b bytes.Buffer
+		enc := json.NewEncoder(&b)
+		enc.SetEscapeHTML(escapeHTML)
+		require.NoError(t, enc.Encode(v))
+		return strings.TrimSuffix(b.String(), "\n")
+	}
+	quoted := encode(value)
+	return encode(map[string]string{"msg": msg}), quoted[1 : len(quoted)-1]
+}
+
+// The event sinks and the telemetry spool encode an event as JSON first and
+// redact the encoded line second. A registered value holding a character the
+// encoder rewrites is not in that line as it was registered, so the plain form
+// never matches it, or, for a value ending in a backslash, matches half of the
+// escape and leaves a line that no longer decodes. Both spellings
+// encoding/json writes are checked, and the line has to decode to the same
+// message with only the value replaced.
+func TestRedactor_RegisterReplacesAValueTheJSONEncoderRewrote(t *testing.T) {
+	t.Parallel()
+	// No pattern rule knows these shapes, so only exact registration can
+	// catch them.
+	values := map[string]string{
+		"an ampersand, angle brackets, a quote and a backslash": `Vq7&rN2<kP9>xT4"mB6\zL1`,
+		"a trailing backslash": `kP9xT4mB6zL1\`,
+		"a tab and a newline":  "kP9xT4\tmB6\nzL1",
+	}
+	encodings := map[string]bool{
+		"the default encoding":            true,
+		"the encoding with HTML left raw": false,
+	}
+	for name, value := range values {
+		for encoding, escapeHTML := range encodings {
+			line, spelled := encodeMessage(t, "the database refused "+value+" for app_user", value, escapeHTML)
+			require.NotEqual(t, value, spelled,
+				"%s, %s: the encoder writes the value unchanged, so the case tests nothing", name, encoding)
+
+			r := redact.New()
+			require.True(t, r.Register(value))
+			got := r.String(line)
+			var back map[string]string
+			require.NoError(t, json.Unmarshal([]byte(got), &back),
+				"%s, %s: the redacted line is no longer JSON: %s", name, encoding, got)
+			require.Equal(t, "the database refused "+redact.Marker+" for app_user", back["msg"],
+				"%s, %s: the line was %s", name, encoding, line)
+		}
+	}
+}
+
+// Whatever a registered value holds, a JSON line carrying it decodes to the
+// same message with only the value replaced, in either spelling encoding/json
+// writes. The runes drawn lean on the ones the encoder rewrites, next to
+// letters and to the characters of an escape itself, and raw bytes cover
+// invalid UTF-8, which the encoder also rewrites.
+func TestRedactor_RegisteredValueLeavesNothingInAJSONLine(t *testing.T) {
+	t.Parallel()
+	runes := rapid.SampledFrom([]rune{
+		'a', 'Z', 'u', '0', '2', '6', '/', '&', '<', '>', '"', '\\',
+		'\n', '\t', 0x01, 0x7f, 0xe9, 0x2028, 0x2029,
+	})
+	values := rapid.OneOf(
+		rapid.Custom(func(rt *rapid.T) string { return string(rapid.SliceOfN(runes, 12, 32).Draw(rt, "runes")) }),
+		rapid.Custom(func(rt *rapid.T) string { return string(rapid.SliceOfN(rapid.Byte(), 12, 32).Draw(rt, "bytes")) }),
+	)
+	rapid.Check(t, func(rt *rapid.T) {
+		value := values.Draw(rt, "value")
+		escapeHTML := rapid.Bool().Draw(rt, "escapeHTML")
+		line, _ := encodeMessage(rt, "the database refused "+value+" for app_user", value, escapeHTML)
+
+		// Only exact rules: a drawn value can look like an assignment to a
+		// pattern rule, and this property is about the registered forms.
+		r := redact.NewWithRules(nil)
+		if !r.Register(value) {
+			rt.Fatalf("a value of %d bytes was refused", len(value))
+		}
+		got := r.String(line)
+		var back map[string]string
+		if err := json.Unmarshal([]byte(got), &back); err != nil {
+			rt.Fatalf("the redacted line is no longer JSON:\n  in:  %s\n  out: %s", line, got)
+		}
+		if want := "the database refused " + redact.Marker + " for app_user"; back["msg"] != want {
+			rt.Fatalf("the value was not replaced whole:\n  in:  %s\n  out: %s", line, got)
+		}
+	})
 }
 
 func TestRedactor_RegisterRefusesShortValues(t *testing.T) {
