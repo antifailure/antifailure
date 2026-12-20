@@ -41,6 +41,7 @@ package xata
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -499,7 +500,13 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 		return provider.Branch{}, err
 	}
 	if _, err := p.client.AwaitReady(ctx, created.ID); err != nil {
-		return provider.Branch{}, err
+		// The branch exists whether or not it ever becomes ready, and it is
+		// billed either way. Its id goes back with the error, which is how the
+		// engine records it beside the failure and af down removes it.
+		return provider.Branch{
+			EnvID: envID, From: version, ProviderRef: created.ID,
+			CreatedAt: created.CreatedAt,
+		}, err
 	}
 
 	return provider.Branch{
@@ -519,11 +526,42 @@ func (p *Provider) Reset(context.Context, provider.Branch) error {
 }
 
 // Destroy removes a branch. Removing one that is already gone succeeds.
+//
+// A branch with no reference is looked for, not assumed absent. The engine
+// records a branch's Xata id only once Branch has returned it, so a create
+// Xata accepted whose wait for ready then failed, an af up stopped in between,
+// or state from a build that kept no reference leave a branch the caller knows
+// only by its environment. Answering nil for those is how af down said it
+// removed a branch that was still billed and still held a copy of the
+// golden's data. It is found by the name Branch gives it and matches a retry
+// on, and when Xata cannot be asked the error names the branch to delete by
+// hand.
 func (p *Provider) Destroy(ctx context.Context, b provider.Branch) error {
-	if b.ProviderRef == "" {
-		return nil
+	if b.ProviderRef != "" {
+		return p.client.DeleteBranch(ctx, b.ProviderRef)
 	}
-	return p.client.DeleteBranch(ctx, b.ProviderRef)
+	if b.EnvID == "" {
+		return errors.New("db.xata: the branch to remove carries neither a Xata branch id nor an " +
+			"environment, so there is nothing to find it by")
+	}
+	want := PrefixEnv + branchSafe(b.EnvID)
+	branches, err := p.client.ListBranches(ctx)
+	if err != nil {
+		return fmt.Errorf("db.xata: no Xata branch id is recorded for environment %s, and its "+
+			"branch could not be looked for, so it may still exist: %w. Run af down again, or "+
+			"delete the branch %s of Xata project %s/%s by hand", b.EnvID, err, want,
+			p.client.OrgID, p.client.ProjectID)
+	}
+	for _, found := range branches {
+		if found.Name != want {
+			continue
+		}
+		if err := p.client.DeleteBranch(ctx, found.ID); err != nil {
+			return fmt.Errorf("db.xata: remove the branch %s (%s) of environment %s: %w",
+				found.Name, found.ID, b.EnvID, err)
+		}
+	}
+	return nil
 }
 
 // ConnString returns a connection string for a branch, as a secret.
