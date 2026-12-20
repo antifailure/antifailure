@@ -55,6 +55,29 @@ func TestContext_IncludesWhatIsNotIgnored(t *testing.T) {
 	require.Positive(t, c.Size())
 }
 
+// Antifailure's state directory is never sent, whatever the ignore file says.
+// A generated Dockerfile copies the whole context, so without this a
+// repository with no .dockerignore entry for it put the generated secrets file
+// and the state database into the image.
+func TestContext_NeverSendsTheStateDirectory(t *testing.T) {
+	t.Parallel()
+	root := tree(t, map[string]string{
+		"Dockerfile":                         "FROM alpine\n",
+		"src/index.ts":                       "export {}\n",
+		".antifailure/generated.env":         "WORKER_TOKEN=secret\n",
+		".antifailure/state.db":              "sqlite",
+		".antifailure/recordings/api.jsonl":  "{}\n",
+		"services/api/.antifailure/state.db": "sqlite",
+		"services/api/main.go":               "package main\n",
+	})
+	// An exception in the ignore file cannot put it back.
+	c := build(t, root, "!.antifailure/generated.env\n")
+
+	require.Equal(t, []string{"Dockerfile", "services/api/main.go", "src/index.ts"}, c.Files)
+	require.False(t, c.Has(".antifailure/generated.env"))
+	require.Equal(t, 2, c.Excluded, "the two state directories, counted once each")
+}
+
 func TestContext_DigestIsTheSameForTheSameContent(t *testing.T) {
 	t.Parallel()
 	// The whole point. Two clones of one commit on two machines must produce
