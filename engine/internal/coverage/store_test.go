@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -33,7 +34,9 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat saved report: %v", err)
 	}
-	if got := info.Mode().Perm(); got != 0o600 {
+	// Windows has no POSIX permission bits: Go reports 0666 for any file
+	// that is not read only, so the mode says nothing there.
+	if got := info.Mode().Perm(); runtime.GOOS != "windows" && got != 0o600 {
 		t.Errorf("report mode %o, want 600", got)
 	}
 	entries, err := os.ReadDir(dir)
