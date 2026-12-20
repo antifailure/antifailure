@@ -278,6 +278,79 @@ function guardUnder(secureCookies: boolean) {
         }
       })
 
+      it('refuses an operator mutation hidden behind an encoded comma in a batch', async () => {
+        // The router decodes the path and THEN splits the batch, so `%2C` is a
+        // separator to it. The gate used to split first, saw one procedure
+        // whose name merely contained "admin.", and stood aside. The route's
+        // own 404 for a flag that does not exist is what running looks like,
+        // and it is what this answered with no token presented.
+        //
+        // Three spellings, because the router reads each as a batch whose
+        // second procedure is admin.flags.kill: the hex digit in either case,
+        // and an encoded question mark in the name before the comma, which a
+        // gate that decoded before cutting the query off would take for the
+        // end of the path.
+        for (const batch of [
+          'nothing.atall%2Cadmin.flags.kill',
+          'nothing.atall%2cadmin.flags.kill',
+          'nothing.atall%3F%2Cadmin.flags.kill',
+        ]) {
+          const refused = await h.fetch(`/trpc/${batch}?batch=1`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', cookie },
+            body: JSON.stringify({ 0: {}, 1: { key: 'nothing.here', reason: 'a reason long enough' } }),
+          })
+          const text = await refused.text()
+          assert.doesNotMatch(
+            text,
+            /no flag called nothing.here/,
+            `the operator route ran with no cross-site token for ${batch}`,
+          )
+          assert.equal(refused.status, 403, `${batch}: ${text}`)
+          assert.match(text, /x-antifailure-admin-csrf/)
+        }
+      })
+
+      it('refuses a customer mutation hidden behind an encoded comma in a batch', async () => {
+        // The same differential from the other cookie. Led by a name under
+        // `admin.`, the whole path read as one operator procedure, so the
+        // customer check stood aside, and with no operator cookie in the
+        // browser the operator check had nothing to judge either.
+        const org = await seedOrg(h.admin, 'csrf-comma')
+        try {
+          const customer = await signInAs(h, org, 'owner', 'csrf-comma')
+          const refused = await h.fetch('/trpc/admin.x%2Csubscriptions.checkout?batch=1', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', cookie: customer.cookie },
+            body: JSON.stringify({ 0: {}, 1: { plan: 'team' } }),
+          })
+          const text = await refused.text()
+          assert.equal(refused.status, 403, text)
+          assert.match(text, /x-antifailure-csrf header from GET \/auth\/session/)
+        } finally {
+          await dropOrg(h.admin, org.orgId)
+        }
+      })
+
+      it('a path that does not decode is refused as a request, not answered as a server failure', async () => {
+        const org = await seedOrg(h.admin, 'csrf-escape')
+        try {
+          const customer = await signInAs(h, org, 'owner', 'csrf-escape')
+          const answered = await h.fetch('/trpc/%E0%A4%A', {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              cookie: customer.cookie,
+              'x-antifailure-csrf': customer.csrfToken,
+            },
+            body: '{}',
+          })
+          assert.equal(answered.status, 400, await answered.text())
+        } finally {
+          await dropOrg(h.admin, org.orgId)
+        }
+      })
+
       it('a QUERY needs no token, or the portal could not render before it had one', async () => {
         const read = await h.fetch('/trpc/admin.flags.list', { headers: { cookie } })
         assert.equal(read.status, 200)
@@ -324,6 +397,28 @@ describe('which requests the operator transport check applies to', () => {
     assert.equal(namesOperatorProcedure('/trpc/administrator.anything'), false)
     assert.equal(namesOperatorProcedure('/trpc/adminstuff'), false)
   })
+
+  it('an encoded comma separates a batch, because it does to the router', () => {
+    assert.equal(namesOperatorProcedure('/trpc/subscriptions.current%2Cadmin.flags.kill'), true)
+    assert.equal(namesOperatorProcedure('/trpc/subscriptions.current%2cadmin.flags.kill'), true)
+    assert.equal(namesOperatorProcedure('/trpc/%2Cadmin.flags.kill'), true)
+    // An encoded percent sign is not an encoded comma: the router decodes
+    // once, so this names one procedure with "%2C" in it, which is nothing.
+    assert.equal(namesOperatorProcedure('/trpc/subscriptions.current%252Cadmin.flags.kill'), false)
+  })
+
+  it('an encoded question mark is part of a name, not the end of the path', () => {
+    // The query is cut off before the decoding. Cut off after it, `%3F` would
+    // end the path and hide the operator procedure behind it, which the router
+    // goes on to run.
+    assert.equal(namesOperatorProcedure('/trpc/subscriptions.current%3F%2Cadmin.flags.kill'), true)
+    assert.equal(namesOperatorProcedure('/trpc/subscriptions.current%3F,admin.flags.kill?batch=1'), true)
+  })
+
+  it('a path that does not decode is checked rather than waved through', () => {
+    assert.equal(namesOperatorProcedure('/trpc/%E0%A4%A'), true)
+    assert.equal(namesOperatorProcedure('/trpc/admin.flags.kill%'), true)
+  })
 })
 
 describe('which requests the customer transport check applies to', () => {
@@ -336,5 +431,15 @@ describe('which requests the customer transport check applies to', () => {
     assert.equal(namesCustomerProcedure('/trpc/admin.flags.kill,admin.flags.list?batch=1'), false)
     assert.equal(namesCustomerProcedure('/trpc/admin'), false)
     assert.equal(namesCustomerProcedure('/trpc/'), false)
+  })
+  it('an encoded comma separates a batch, because it does to the router', () => {
+    assert.equal(namesCustomerProcedure('/trpc/admin.flags.list%2Csubscriptions.checkout'), true)
+    assert.equal(namesCustomerProcedure('/trpc/admin.flags.list%2Cadmin.flags.kill'), false)
+  })
+  it('an encoded question mark is part of a name, not the end of the path', () => {
+    assert.equal(namesCustomerProcedure('/trpc/admin.flags.list%3F%2Csubscriptions.checkout'), true)
+  })
+  it('a path that does not decode is checked rather than waved through', () => {
+    assert.equal(namesCustomerProcedure('/trpc/%E0%A4%A'), true)
   })
 })

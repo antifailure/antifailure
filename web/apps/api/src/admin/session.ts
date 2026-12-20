@@ -179,19 +179,64 @@ export const ADMIN_CSRF_HEADER = 'x-antifailure-admin-csrf'
  * checks apply to it, because each check refuses the request as a unit.
  */
 export function namesCustomerProcedure(path: string): boolean {
-  const procedures = path.replace(/^\/trpc\/?/, '').split('?')[0] ?? ''
-  return procedures
-    .split(',')
-    .map((procedure) => decodeURIComponent(procedure))
-    .some((procedure) => procedure !== '' && procedure !== 'admin' && !procedure.startsWith('admin.'))
+  const procedures = proceduresNamed(path)
+  if (procedures === null) return true
+  return procedures.some(
+    (procedure) => procedure !== '' && procedure !== 'admin' && !procedure.startsWith('admin.'),
+  )
 }
 
 export function namesOperatorProcedure(path: string): boolean {
-  const procedures = path.replace(/^\/trpc\/?/, '').split('?')[0] ?? ''
-  return procedures
-    .split(',')
-    .map((procedure) => decodeURIComponent(procedure))
-    .some((procedure) => procedure === 'admin' || procedure.startsWith('admin.'))
+  const procedures = proceduresNamed(path)
+  if (procedures === null) return true
+  return procedures.some((procedure) => procedure === 'admin' || procedure.startsWith('admin.'))
+}
+
+/**
+ * The procedures a tRPC request path names, read in the order the router
+ * reads them, or null when the path cannot be read at all.
+ *
+ * DECODED FIRST AND SPLIT SECOND, and the order is the whole function. The
+ * router decodes the entire path and only then splits a batch on its commas,
+ * so `%2C` is a separator to the router. This used to split on the literal
+ * comma and decode each piece afterwards, to which `%2C` is a character inside
+ * one name. The two readings disagreed about every path that held one:
+ *
+ *   POST /trpc/anything%2Cadmin.flags.kill?batch=1
+ *
+ * was one procedure called "anything,admin.flags.kill" here, which is not
+ * under `admin.`, and two procedures to the router, the second of which ran.
+ * Measured with a live operator cookie and no token at all, the route answered
+ * for itself instead of the gate answering 403. The mirror,
+ * `admin.x%2Csubscriptions.checkout`, did the same to the customer check. A
+ * gate that parses a request differently from the thing it guards is checking
+ * a request nobody is going to run.
+ *
+ * Always split, although the router only splits a request that says
+ * `batch=1`: this function is given the path and not the query, and a name
+ * with a comma in it is no procedure in either reading, so the extra split can
+ * only ever apply a check, never skip one.
+ *
+ * THE QUERY IS CUT OFF THE ENCODED PATH, before the decoding and not after
+ * it. `%3F` is a question mark inside a name to the router, which was handed
+ * the path with the query already removed. Decoded first, it would end the
+ * path here, and `anything%3F%2Cadmin.flags.kill` would hide the procedure
+ * after it exactly as the encoded comma did.
+ *
+ * NULL FOR A PATH THAT DOES NOT DECODE, and both callers answer true for it.
+ * The router refuses such a request by itself, so nothing depends on the
+ * answer today, but the answer that needs no such argument is the one that
+ * applies the check. The decoding also used to throw, which turned a
+ * malformed escape in the path of any mutation carrying a session cookie into
+ * a 500 and a row in the failure store.
+ */
+function proceduresNamed(path: string): string[] | null {
+  const encoded = path.replace(/^\/trpc\/?/, '').split('?')[0] ?? ''
+  try {
+    return decodeURIComponent(encoded).split(',')
+  } catch {
+    return null
+  }
 }
 
 export function adminCsrfTokenFor(sessionToken: string): string {
