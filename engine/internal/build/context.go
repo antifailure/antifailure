@@ -135,6 +135,10 @@ func (o ContextOptions) withDefaults() ContextOptions {
 	return o
 }
 
+// StateDirName is the directory Antifailure keeps its local state in, at the
+// root of a repository. NewContext never sends it.
+const StateDirName = ".antifailure"
+
 // epoch is the modification time every entry gets.
 //
 // Not zero, because some tools treat a zero time as missing, and not now,
@@ -184,6 +188,20 @@ func NewContext(opts ContextOptions) (*Context, error) {
 			return relErr
 		}
 		rel = filepath.ToSlash(rel)
+
+		// Antifailure's own state directory is never part of what is built,
+		// and no ignore rule can put it back. It holds the state database, the
+		// generated secrets file and recordings, and a generated Dockerfile
+		// copies the whole context with COPY . ., so a repository with no
+		// .dockerignore entry for it baked generated.env into the image. The
+		// generated Dockerfile itself is added to the archive from memory, so
+		// nothing on disk here is needed. On Windows it was also the cause of
+		// af up failing: the walk read state.db-shm while the state database
+		// held a lock on it, which Windows enforces on readers.
+		if d.IsDir() && d.Name() == StateDirName {
+			excluded++
+			return fs.SkipDir
+		}
 
 		if drop, _ := ig.Excluded(rel, d.IsDir()); drop {
 			excluded++
