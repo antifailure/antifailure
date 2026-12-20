@@ -11703,6 +11703,12 @@ opening a bundle returns before the application is ready, so the process still
 has to be found afterwards. It belongs to a native application only, and an
 Electron one carrying it is refused rather than quietly ignored.
 
+An application the run opened is quit when the run ends. One that was already
+running when the run asked for it is a copy somebody had open: opening the
+bundle brings that copy forward rather than starting another, the workflows are
+driven in it, and it is left running at the end with whatever was open in it.
+Quit it first for a run that starts from a fresh launch.
+
 The kind is stated rather than guessed from the path, because a wrong guess
 means an application driven the wrong way reports as an application that does
 not work.
@@ -15603,6 +15609,12 @@ error keeps working.
 What comes back carries one extra header, ` + "`" + `x-antifailure-cost-usd` + "`" + `, so a run can
 say what it spent without asking again.
 
+A call that could not reach the provider at all costs nothing. A call that
+reached it and never got an answer back, because the answer took longer than
+five minutes or the connection closed partway through, is charged the most it
+could have cost. The provider may well have finished it and billed for it, and
+nothing came back to say how much.
+
 ### What is refused, and why
 
 **No allowance left**: ` + "`" + `402` + "`" + `, and the request never reaches the provider. A ` + "`" + `402` + "`" + `
@@ -15612,6 +15624,21 @@ client that treats it as an authentication problem will loop.
 **A model with no configured price**: ` + "`" + `400` + "`" + `, before the call. Discovering an
 unpriced model afterwards means the money is already spent and the only choice
 left is whether to lie about it. The message names the model and how to price it.
+
+**An OpenAI request with no completion cap**: ` + "`" + `400` + "`" + `, before the call. The
+allowance is held against the most a call can cost, and without
+` + "`" + `max_completion_tokens` + "`" + ` (or ` + "`" + `max_tokens` + "`" + `) that is the model's own limit. Every
+one of the ` + "`" + `n` + "`" + ` choices a request asks for is held for, because every one is
+billed. Anthropic requires ` + "`" + `max_tokens` + "`" + ` already.
+
+**Content whose cost the request does not show**: ` + "`" + `400` + "`" + `, before the call. A
+document or image given by URL or file id, a PDF (billed by its pages, not its
+size), and a tool the provider runs itself, such as web search or code
+execution. Each is held against the most a call can cost, and nothing in the
+request says what that is: a hundred bytes naming a PDF can be a hundred
+pages. Send the text, or images inline. Each inline image is held for more
+than a provider charges for one, and a request with tools for the prompt the
+provider adds to describe them.
 
 **A streamed request**: ` + "`" + `400` + "`" + `. Neither caller in this product streams today, and
 a pass-through that could not read usage out of the stream would cost money and
@@ -16646,6 +16673,13 @@ budget:
 Thirty seconds by default. Past it the program is stopped and the workflow is
 reported as blocked with the budget named, never judged on a half drawn screen.
 
+Stopping a program stops what it started. On macOS and Linux a program that
+prints lines runs in its own process group, and when it exits, or when its
+budget runs out, everything still in that group is stopped too, so a server or
+watcher it left in the background does not outlive the run. A program that
+exits is judged when it exits, not when the last process holding its output
+lets go. On Windows only the program itself is stopped.
+
 There is no step budget and no cost ceiling, because neither exists here: the
 keys are written down rather than decided by an agent, and no model is asked
 anything.
@@ -16661,6 +16695,13 @@ The budget also bounds the reading, not only the running. A program that exits
 having written more than its budget can draw is reported as blocked, with the
 bytes it wrote and how many of them were never drawn, rather than judged on the
 part that was.
+
+A program that prints lines rather than drawing a screen is stopped once it has
+printed sixteen million characters, and reported as blocked with that named,
+unless it already printed something it must never show, which still fails it.
+A program that prints in a loop costs its own workflow and not the rest of the
+run. Every line it prints is judged; the report keeps the first 2,000 as steps
+and says how many more there were.
 
 ## What the report shows
 
@@ -31217,7 +31258,7 @@ before anything runs.
 | ` + "`" + `empty_json` + "`" + ` | no | Replaces a JSON value with an empty one of the same kind, an object or an array. This is what empties a JSON column that cannot hold null, which nullify cannot do. |
 | ` + "`" + `empty_string` + "`" + ` | no | Sets the column to an empty string. For a string column an application reads as never null, where nullify would break the reader and a hash would keep a value that is not needed. |
 | ` + "`" + `first_name` + "`" + ` | no | Replaces a given name with a synthetic one. |
-| ` + "`" + `free_text` + "`" + ` | no | Replaces prose with synthetic prose of a similar length, so a layout built for three paragraphs still gets three paragraphs. |
+| ` + "`" + `free_text` + "`" + ` | no | Replaces prose with synthetic prose of the same length, so a layout built for three paragraphs still gets three paragraphs. |
 | ` + "`" + `hash_hex` + "`" + ` | yes | Replaces a value with a keyed hash of the same length. Equality is preserved and nothing else is. |
 | ` + "`" + `int_fpe` + "`" + ` | no | Replaces an integer with a different one of the same digit count and sign, so range checks and column widths still hold. |
 | ` + "`" + `ip` + "`" + ` | no | Replaces an IP address with one from a documentation range reserved by RFC 5737, which can never route anywhere. |

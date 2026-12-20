@@ -411,6 +411,48 @@ describe('the switch on the privacy page, which has to reach the vendor too', ()
     unwatch()
   })
 
+  it('captures again for a reader who switched off and then back on', async () => {
+    // The switch is a toggle and the client outlives the first press. Opting
+    // out is written to localStorage by the vendor, so a second press that
+    // only notices the client exists leaves it refusing every capture, on
+    // this page and on every page after it, while the switch says counting.
+    install()
+    const beacon = await clearCachedDecision()
+    const posthog = await load()
+    await posthog.startProductAnalytics()
+    const unwatch = posthog.watchMeasurement()
+    beacon.setMeasurement(false)
+    assert.equal(stubRecord().storedOptOut, true)
+    beacon.setMeasurement(true)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    assert.equal(stubRecord().storedOptOut, false, 'the vendor still holds the opt out')
+    const last = stubRecord().reconfigured.filter((c) => 'request_batching' in c).at(-1)
+    assert.equal(last?.request_batching, true, 'request batching was left off')
+    assert.equal(stubRecord().inits.length, 1, 'it initialised a second time')
+    unwatch()
+  })
+
+  it('clears an opt out the vendor stored on an earlier page once the reader is measured', async () => {
+    // The page after a switch back on: the site's own preference says yes and
+    // the vendor's stored flag from the earlier opt out still says no. The
+    // site's gate is the one decision, so the stale flag must not outlive it.
+    install()
+    await clearCachedDecision()
+    stubRecord().storedOptOut = true
+    const posthog = await load()
+    await posthog.startProductAnalytics()
+    assert.equal(stubRecord().inits.length, 1)
+    assert.equal(stubRecord().storedOptOut, false, 'the stale vendor opt out silenced a measured reader')
+  })
+
+  it('does not opt in at start for a reader the vendor never opted out', async () => {
+    install()
+    await clearCachedDecision()
+    const posthog = await load()
+    await posthog.startProductAnalytics()
+    assert.equal(stubRecord().optedIn, 0)
+  })
+
   it('starts for a reader who arrived opted out and then switched on', async () => {
     // The other direction, and the reason watchMeasurement is called before
     // startProductAnalytics in the component: the gate refused, so nothing

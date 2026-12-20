@@ -75,6 +75,13 @@ type Prober interface {
 	DockerInfo(ctx context.Context) (version, osType string, err error)
 	// DockerAPIVersion returns the API version the daemon speaks, or an error.
 	DockerAPIVersion(ctx context.Context) (string, error)
+	// DockerEnginePing asks the endpoint the engine itself dials, which is
+	// DOCKER_HOST or the platform default and never a docker context. It
+	// returns that endpoint, and an error when nothing answered there.
+	DockerEnginePing(ctx context.Context) (endpoint string, err error)
+	// DockerContextHost returns the endpoint the docker command's current
+	// context names, or an error when it could not be read.
+	DockerContextHost(ctx context.Context) (string, error)
 	// DialTimeout attempts a TCP connection.
 	DialTimeout(network, address string, timeout time.Duration) error
 	// LookupHost resolves a name.
@@ -103,8 +110,9 @@ func (p systemProber) DockerInfo(ctx context.Context) (string, string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	// The Docker CLI is used rather than the SDK so that the check reports the
-	// same thing the user would see typing the command themselves, including
-	// a context or socket misconfiguration the SDK would paper over.
+	// same thing the user would see typing the command themselves. It is one
+	// of two questions: DockerEnginePing asks the endpoint the engine dials,
+	// which the command does not when a context is in use.
 	out, err := exec.CommandContext(ctx, "docker", "info",
 		"--format", "{{.ServerVersion}} {{.OSType}}").Output()
 	if err != nil {
@@ -133,6 +141,40 @@ func (p systemProber) DockerAPIVersion(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("docker version returned no API version")
 	}
 	return v, nil
+}
+
+// DockerEnginePing dials the way every command that creates something dials.
+//
+// The two probes above go through the docker command, which follows the
+// current context. The engine does not: it reads DOCKER_HOST and falls back to
+// the platform's default socket. On a machine whose daemon is only reachable
+// through a context, which is how Colima arrives and how any install arrives
+// that never linked the default socket, the command answers and the engine
+// cannot connect. This check then said the daemon was fine and af up failed
+// on its first call.
+func (p systemProber) DockerEnginePing(ctx context.Context) (string, error) {
+	cli, err := dockerutil.Client()
+	if err != nil {
+		return dockerutil.Host(), err
+	}
+	defer func() { _ = cli.Close() }()
+	return cli.DaemonHost(), dockerutil.Alive(ctx, cli, 10*time.Second)
+}
+
+func (p systemProber) DockerContextHost(ctx context.Context) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	// With no name, inspect reads the context in use.
+	out, err := exec.CommandContext(ctx, "docker", "context", "inspect",
+		"--format", "{{.Endpoints.docker.Host}}").Output()
+	if err != nil {
+		return "", fmt.Errorf("docker context inspect: %w", err)
+	}
+	host := strings.TrimSpace(string(out))
+	if host == "" {
+		return "", fmt.Errorf("docker context inspect returned no endpoint")
+	}
+	return host, nil
 }
 
 func (p systemProber) DialTimeout(network, address string, timeout time.Duration) error {
@@ -509,6 +551,19 @@ func checkDocker(ctx context.Context, _ *Env, p Prober) CheckResult {
 		r.Remediation = dockerStartHint()
 		return r
 	}
+	// The docker command answered. That is not yet the question, because the
+	// engine does not ask through the docker command. Without this a machine
+	// whose daemon sits behind a context passed here and failed in af up.
+	if endpoint, err := p.DockerEnginePing(ctx); err != nil {
+		r.Status = CheckFail
+		// The engine's own words for what went wrong, because "nothing
+		// answered" is one cause of several: a certificate path that does not
+		// exist never dials at all, and a daemon that is slow answers late.
+		r.Detail = fmt.Sprintf("the docker command reaches a daemon, version %s, and af cannot: af dials %s and got %q",
+			version, endpoint, engineReason(err))
+		r.Remediation = dockerEndpointHint(ctx, p, endpoint, runtime.GOOS)
+		return r
+	}
 	// The floor is the Docker client library's, not a policy of ours. Below it
 	// the client refuses to negotiate a version and sends every request
 	// unversioned, so the daemon answers in whatever shape it has and the
@@ -531,6 +586,94 @@ func checkDocker(ctx context.Context, _ *Env, p Prober) CheckResult {
 	r.Detail = fmt.Sprintf("version %s, %s containers", version, osType)
 	r.Remediation = dockerStartHint()
 	return r
+}
+
+// dockerEndpointHint is the next step when the docker command reaches a daemon
+// the engine cannot.
+//
+// The endpoint the command is using is the one to hand to the engine, so it is
+// read and printed whole. A reader told only to "set DOCKER_HOST" has to know
+// what a context is to find the value, and that is the reader this failure
+// reaches: somebody whose install chose a context for them.
+//
+// It is printed as a line to paste only where pasting it works. The engine
+// connects with the Docker client library, which has no ssh transport, so an
+// ssh:// context handed over in DOCKER_HOST fails again and then reads as the
+// same endpoint on both sides. And a name with a space or a quote in it is not
+// one to put inside a command somebody will copy.
+func dockerEndpointHint(ctx context.Context, p Prober, dialed, goos string) string {
+	const why = "af does not read docker contexts. It dials DOCKER_HOST, and the default socket when that is unset."
+	const again = ", then run 'af doctor' again."
+	host, err := p.DockerContextHost(ctx)
+	switch {
+	case err != nil || host == "":
+		return why + " Run 'docker context inspect' to find the endpoint the docker command is using, set DOCKER_HOST to it" + again
+	case host == dialed:
+		// Not a context, then, and sending the reader to DOCKER_HOST would
+		// send them to the value they already have.
+		return "The docker command and af are both using " + host + ", so a context is not the cause. " +
+			"af connects with the Docker client library and not through the docker command: it cannot use an ssh:// endpoint, " +
+			"and it reads DOCKER_TLS_VERIFY and DOCKER_CERT_PATH for itself. Fix what af reported above" + again
+	case !dialable(host):
+		return why + " The docker command is using " + host + ", which af cannot dial: it connects to unix://, npipe:// and tcp:// endpoints only. " +
+			"Set DOCKER_HOST to one of those that reaches the same daemon" + again
+	case !pasteable(host):
+		return why + " The docker command is using " + host + ". Set DOCKER_HOST to that endpoint" + again
+	}
+	hint := why + " Run " + setVariable(goos, "DOCKER_HOST", host) + ", which is the endpoint the docker command is using" + again
+	if strings.HasPrefix(host, "tcp://") {
+		hint += " If that daemon asks for TLS, set DOCKER_TLS_VERIFY and DOCKER_CERT_PATH as well."
+	}
+	return hint
+}
+
+// engineReason is why the engine could not reach its endpoint, short enough
+// for a row of a table.
+//
+// The connection's own error where there is one. The Docker client wraps it
+// in a sentence that names the endpoint a second time and suggests checking
+// that the daemon is running, which is the one thing this row has just
+// established, and cut to fit a row that sentence loses the cause at its end.
+func engineReason(err error) string {
+	var dial *net.OpError
+	if errors.As(err, &dial) {
+		return truncate(dial.Error(), 240)
+	}
+	return truncate(oneLine(err), 240)
+}
+
+// dialable reports whether the engine's Docker client can connect to an
+// endpoint of this kind.
+func dialable(host string) bool {
+	for _, scheme := range []string{"unix://", "npipe://", "tcp://"} {
+		if strings.HasPrefix(host, scheme) {
+			return true
+		}
+	}
+	return false
+}
+
+// pasteable reports whether an endpoint can sit unquoted in a command.
+func pasteable(host string) bool {
+	for _, r := range host {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case strings.ContainsRune("_./:@%+,=~-", r):
+		default:
+			return false
+		}
+	}
+	return host != ""
+}
+
+// setVariable is the line that sets a variable in the shell the platform's
+// installer leaves a person in, quoted the way the surrounding sentence can
+// carry it. The value is one pasteable has passed.
+func setVariable(goos, name, value string) string {
+	if goos == "windows" {
+		return `"$env:` + name + ` = '` + value + `'"`
+	}
+	return "'export " + name + "=" + value + "'"
 }
 
 func dockerInstallHint() string {

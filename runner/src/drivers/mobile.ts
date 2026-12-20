@@ -21,6 +21,7 @@ import { judgeAll, DeterministicPlanner, freshIdentity, anchored,
 import { classify, type Attempt, type Cause } from '../verdict.ts';
 import { finalJudgement, stepsExhausted, type WorkflowResult } from '../execute.ts';
 import { readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { nullSink, type LiveSink } from '../live.ts';
 import { snapshotFrom, type AxLocation, type AxNode } from './ax.ts';
 import { Patience, withSettling, type SettleOptions } from './settle.ts';
@@ -225,7 +226,7 @@ async function runOneMobile(
     // Started after the session exists, so the recording covers the run rather
     // than the session's own startup, and so a session that never opened does
     // not leave a recorder behind.
-    recorder = await platform.record(`${job.artifacts}/${safe(workflow.name)}`);
+    recorder = await platform.record(`${job.artifacts}/${recordingName(workflow.name)}`);
 
     const history: Action[] = [];
     let stopped: { cause: Cause; detail: string } | undefined;
@@ -417,6 +418,22 @@ function offered(snapshot: Snapshot): string {
 /** safe turns a workflow name into something that can be a filename. */
 export function safe(name: string): string {
   return name.replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'workflow';
+}
+
+/** recordingName is the file a workflow's screen recording is written to,
+ *  without its extension: the readable form of the name, and a short hash of
+ *  the name exactly as written.
+ *
+ *  The readable form alone is not one file per workflow. "Sign in" and
+ *  "Sign-in" both read as Sign-in, and every name with no Latin letters at
+ *  all reads as workflow. Both recorders overwrite what is already there, so
+ *  the later workflow's recording replaced the earlier one's, and the earlier
+ *  result pointed at a video of something else, or at a broken file if the
+ *  later recording was cut short, after its own check had said it was
+ *  playable. Names are unique within a run, so their hashes are too. */
+export function recordingName(name: string): string {
+  const tag = createHash('sha256').update(name).digest('hex').slice(0, 8);
+  return `${safe(name)}-${tag}`;
 }
 
 /** xpathLiteral quotes a string for an XPath expression.

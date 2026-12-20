@@ -78,6 +78,32 @@ export interface Completion {
   readonly text: string;
   readonly usage?: CallUsage;
   readonly from?: 'provider' | 'cassette';
+  /** Why the provider stopped writing, as it said it: `max_tokens`,
+   *  `refusal`, `length`, `content_filter`. Kept only when it is not the
+   *  ordinary end of an answer, so an answer that came back empty can say
+   *  why instead of quoting nothing. */
+  readonly stopped?: string;
+}
+
+/** The output allowance a call asks for when the configuration names none.
+ *
+ * The answer itself is one line of JSON and needs well under a hundred
+ * tokens. The allowance is larger because a model that thinks before it
+ * answers spends its thinking from the same allowance: Claude Sonnet 5, the
+ * default here, thinks adaptively whenever a request does not turn thinking
+ * off, and a request cannot turn it off without being refused by the models
+ * after it. At 512 a call could spend everything on thinking, stop with
+ * `max_tokens` and no text, and be paid for and then ignored. A larger
+ * allowance costs nothing unless it is used: a provider charges for the
+ * tokens written, not for the ones allowed. */
+export const DEFAULT_MAX_TOKENS = 4096;
+
+/** The stop reasons that mean an answer ended the ordinary way. Anything
+ *  else is kept on the Completion. */
+const ORDINARY_STOPS = new Set(['end_turn', 'stop_sequence', 'stop', 'tool_use', 'tool_calls']);
+
+function unusualStop(reason: unknown): string | undefined {
+  return typeof reason === 'string' && reason !== '' && !ORDINARY_STOPS.has(reason) ? reason : undefined;
 }
 
 /** Sends one request to a model and returns its answer. A bare string keeps
@@ -148,7 +174,7 @@ export class ModelPlanner implements Planner {
     const decision = parseDecision(completed.text);
     if (!decision) {
       if (this.#fallback) return this.#fallback.next(workflow, snapshot, history);
-      return { kind: 'stuck', why: `The model did not answer with an action: ${clip(completed.text)}` };
+      return { kind: 'stuck', why: noDecision(completed, this.#config.maxTokens ?? DEFAULT_MAX_TOKENS) };
     }
     return toAction(decision, snapshot, this.#fallback === undefined);
   }
@@ -297,13 +323,39 @@ function normalize(result: string | Completion): Completion {
 /** completion packages an answer and what it cost into a Completion,
  *  omitting usage entirely when there is none to report. */
 function completion(
-  text: string, usage: CallUsage | undefined, from: 'provider' | 'cassette',
+  text: string, usage: CallUsage | undefined, from: 'provider' | 'cassette', stopped?: string,
 ): Completion {
   return {
     text,
     ...(usage === undefined ? {} : { usage }),
     from,
+    ...(stopped === undefined ? {} : { stopped }),
   };
+}
+
+/** What the planner says when an answer held no decision. An empty answer
+ *  quotes nothing, so it says why the provider stopped when the provider
+ *  said, and that the answer was empty when it did not. */
+function noDecision(completed: Completion, maxTokens: number): string {
+  if (completed.text.trim() !== '') {
+    return `The model did not answer with an action: ${clip(completed.text)}`;
+  }
+  switch (completed.stopped) {
+    case 'max_tokens':
+    case 'length':
+      return `The model used its whole allowance of ${maxTokens} output tokens before it wrote an answer, ` +
+        `so there was no action to take. Thinking is spent from the same allowance. ` +
+        `Raise it, or choose a model that thinks less.`;
+    case 'refusal':
+    case 'content_filter':
+      return `The model declined to answer (the provider stopped it with "${completed.stopped}"), ` +
+        `so there was no action to take.`;
+    case undefined:
+      return 'The model answered with nothing, so there was no action to take.';
+    default:
+      return `The model answered with nothing and the provider stopped it with "${completed.stopped}", ` +
+        `so there was no action to take.`;
+  }
 }
 
 /** callModel sends one request, using whichever provider the key belongs to. */
@@ -322,15 +374,22 @@ export const callModel: Complete = async (text, config) => {
         },
         body: JSON.stringify({
           model: config.model,
-          max_tokens: config.maxTokens ?? 512,
+          max_tokens: config.maxTokens ?? DEFAULT_MAX_TOKENS,
           messages: [{ role: 'user', content: text }],
         }),
         signal: controller.signal,
       });
       if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
-      const body = await res.json() as { content?: { text?: string }[]; usage?: unknown };
-      const answer = body.content?.map((c) => c.text ?? '').join('') ?? '';
-      return completion(answer, usageFromResponse('anthropic', body), 'provider');
+      const body = await res.json() as {
+        content?: { type?: string; text?: string }[]; stop_reason?: unknown; usage?: unknown;
+      };
+      // Only text blocks are the answer. A thinking block carries its words
+      // under another field, and reading a text field off it is reading
+      // nothing, but saying which blocks count keeps that true if a block
+      // type ever carries a field named text.
+      const answer = body.content?.filter((c) => c.type === undefined || c.type === 'text')
+        .map((c) => c.text ?? '').join('') ?? '';
+      return completion(answer, usageFromResponse('anthropic', body), 'provider', unusualStop(body.stop_reason));
     }
 
     const res = await fetch((config.baseURL ?? 'https://api.openai.com') + '/v1/chat/completions', {
@@ -341,15 +400,17 @@ export const callModel: Complete = async (text, config) => {
       },
       body: JSON.stringify({
         model: config.model,
-        max_tokens: config.maxTokens ?? 512,
+        max_tokens: config.maxTokens ?? DEFAULT_MAX_TOKENS,
         messages: [{ role: 'user', content: text }],
       }),
       signal: controller.signal,
     });
     if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
-    const body = await res.json() as { choices?: { message?: { content?: string } }[]; usage?: unknown };
+    const body = await res.json() as {
+      choices?: { message?: { content?: string }; finish_reason?: unknown }[]; usage?: unknown;
+    };
     const answer = body.choices?.[0]?.message?.content ?? '';
-    return completion(answer, usageFromResponse('openai', body), 'provider');
+    return completion(answer, usageFromResponse('openai', body), 'provider', unusualStop(body.choices?.[0]?.finish_reason));
   } finally {
     clearTimeout(timer);
   }

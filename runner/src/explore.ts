@@ -25,7 +25,7 @@
 // like it destroys state, and it says in `missing` which ones it refused, so
 // an unexplored corner reads as unexplored rather than as clean.
 
-import { DEFAULT_VIEWPORT, Session } from './browser.ts';
+import { DEFAULT_VIEWPORT, Session, clipReported } from './browser.ts';
 // The surface an exploration reads and drives. A test passes a fake that
 // implements these, so the scrub and the sign in leg are proven on the real
 // exploration code rather than on a copy of it.
@@ -1045,8 +1045,8 @@ export function finaliseExploration(raw: RawExploration, secrets: readonly strin
     missing: raw.missing.map(scrub),
     evidence: {
       ...raw.evidence,
-      console: raw.evidence.console.map(scrub),
-      failed: raw.evidence.failed.map(scrub),
+      console: raw.evidence.console.map(scrub).map(clipReported),
+      failed: raw.evidence.failed.map(scrub).map(clipReported),
     },
     requests: raw.requests.map((r) => ({ ...r, path: scrub(r.path) })),
     durationMs: raw.durationMs,

@@ -334,6 +334,9 @@ let client: PostHog | null = null;
 let starting = false;
 let subscribed = false;
 let previewPaused = false;
+/** Set by stopProductAnalytics. The vendor's opt out is written to storage
+ *  and outlives the press, so switching back on has to undo it explicitly. */
+let optedOut = false;
 
 function previewContentMounted(): boolean {
   return typeof document !== "undefined" && typeof document.querySelector === "function" &&
@@ -378,6 +381,10 @@ export async function startProductAnalytics(): Promise<void> {
     return;
   }
   if (client) {
+    if (optedOut) {
+      optedOut = false;
+      resumeCapturing(client);
+    }
     if (previewPaused) {
       previewPaused = false;
       client.set_config({ autocapture: true, capture_pageview: "history_change", capture_pageleave: true });
@@ -397,6 +404,13 @@ export async function startProductAnalytics(): Promise<void> {
     // loading. The first check cannot authorize this later initialization.
     if (!measurementStatus().measuring || previewContentMounted()) return;
     posthog.init(POSTHOG_KEY, options);
+    // The vendor reads back an opt out it stored on an earlier page, and this
+    // reader is measured by the gate above, which is the one decision. Left
+    // alone, a reader who switched off and later back on is never captured
+    // again in this browser while the switch says they are.
+    try {
+      if (posthog.has_opted_out_capturing()) posthog.opt_in_capturing({ captureEventName: false });
+    } catch { /* Fails closed: the vendor keeps refusing. */ }
     client = posthog;
   } catch {
     // A blocked or failed chunk is a page that is not measured. It is never a
@@ -443,6 +457,7 @@ export async function startProductAnalytics(): Promise<void> {
  */
 export function stopProductAnalytics(): void {
   if (!client) return;
+  optedOut = true;
   try {
     client.sessionRecording?.dispose({ discardBufferedEvents: true });
   } catch {
@@ -461,6 +476,31 @@ export function stopProductAnalytics(): void {
   }
   try {
     client.set_config({ request_batching: false });
+  } catch {
+    // Same.
+  }
+}
+
+/**
+ * Undoes stopProductAnalytics for a reader who switched back on while the
+ * client was live: the vendor's opt out, which it stored, and request
+ * batching, which the opt out turned off. No `$opt_in` event is sent, because
+ * the switch is already counted by the beacon. Each call is wrapped on its own
+ * for the reason the four in stopProductAnalytics are.
+ */
+function resumeCapturing(live: PostHog): void {
+  try {
+    live.opt_in_capturing({ captureEventName: false });
+  } catch {
+    // Fails closed: nothing is captured.
+  }
+  try {
+    live.set_config({ request_batching: true });
+  } catch {
+    // Same.
+  }
+  try {
+    live.startSessionRecording();
   } catch {
     // Same.
   }

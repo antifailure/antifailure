@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, requestIdIn, trpcResponse } from "@/lib/wire";
 import { isCurrentResponse } from "@/lib/session-freshness";
+import { latestWins } from "@/lib/latest";
 
 export { ApiError } from "@/lib/wire";
 
@@ -352,7 +353,10 @@ export function usePages<Row>(
   // is losing data the reader had.
   const seen = useRef<{ nonce: number; deps: unknown[] } | null>(null);
   const ready = useRef(false);
-  const seq = useRef(0);
+  // A filter change or a poll replaces the list, and a "Load more" extends it.
+  // Without the second half, a next page of the old list landing after the new
+  // first page was appended to it, with the old list's cursor.
+  const gate = useRef(latestWins()).current;
 
   useEffect(() => {
     alive.current = true;
@@ -364,7 +368,7 @@ export function usePages<Row>(
     seen.current = { nonce, deps };
     const reloading = sameDeps && before.nonce !== nonce && ready.current;
 
-    const mine = ++seq.current;
+    const current = gate.begin();
     setRefreshError(null);
     setMoreError(null);
     if (reloading) {
@@ -379,7 +383,7 @@ export function usePages<Row>(
     run
       .current(null)
       .then((page) => {
-        if (!alive.current || mine !== seq.current) return;
+        if (!alive.current || !current()) return;
         // A reload starts again from the first page on purpose. Holding the
         // pages somebody had already asked for would mean stitching a fresh
         // first page onto stale later ones, and the cursor that joined them
@@ -391,7 +395,7 @@ export function usePages<Row>(
         ready.current = true;
       })
       .catch((e: unknown) => {
-        if (!alive.current || mine !== seq.current) return;
+        if (!alive.current || !current()) return;
         setRefreshing(false);
         if (reloading) setRefreshError(asApiError(e));
         else {
@@ -409,21 +413,24 @@ export function usePages<Row>(
     if (busy || next === null) return;
     setBusy(true);
     setMoreError(null);
+    const current = gate.watch();
     run
       .current(next)
       .then((page) => {
-        if (!alive.current) return;
+        if (!alive.current || !current()) return;
         setData((held) => [...held, ...page.rows]);
         setNext(page.next);
       })
       .catch((e: unknown) => {
-        if (!alive.current) return;
+        if (!alive.current || !current()) return;
         setMoreError(asApiError(e));
       })
       .finally(() => {
+        // Even when stale: nothing else clears it, and a stuck flag would
+        // disable "Load more" on the list that replaced this one.
         if (alive.current) setBusy(false);
       });
-  }, [busy, next]);
+  }, [busy, next, gate]);
 
   const reload = useCallback(() => setNonce((n) => n + 1), []);
   // `data` rather than `rows` so this drops into `Loaded` where a `useApi`

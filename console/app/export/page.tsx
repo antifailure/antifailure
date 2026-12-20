@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { ApiError, rest } from "@/lib/api";
 import { LogoMark } from "@/components/icons";
 import { Lede, Standalone, When } from "@/components/ui";
+import { bytes } from "@/lib/format";
 
 interface Held {
   organization: string;
@@ -12,12 +13,6 @@ interface Held {
   generatedAt: string | null;
   expiresAt: string;
   sizeBytes: number;
-}
-
-function size(bytes: number): string {
-  if (bytes < 1024) return `${bytes} bytes`;
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 /**
@@ -112,7 +107,7 @@ function Download() {
   return (
     <Standalone title={`Export of ${held.organization}`} width={460}>
       <Lede>
-        A complete copy, taken before anything was deleted. One JSON file, {size(held.sizeBytes)}:
+        A complete copy, taken before anything was deleted. One JSON file, {bytes(held.sizeBytes)}:
         people, repositories, masking rules, egress policy, environments, runs, verdicts, billing
         history and the audit log.
       </Lede>

@@ -833,6 +833,53 @@ describe('the queue batches, and a retry cannot double count', () => {
     assert.equal(delivered().length, 1)
   })
 
+  it('keeps the newest events when a failed retry overflows the queue', async () => {
+    // The queue drops its oldest events first, because those are the ones
+    // closest to the day old cutoff the server enforces. Putting a failed
+    // batch back in front of what arrived during the request has to keep that
+    // rule, or the overflow throws away the newest event instead.
+    const beacon = await loadBeacon()
+    for (let i = 0; i < 100; i += 1) beacon.ctaEngaged('waitlist_open')
+    h.respond = (attempt) => {
+      if (attempt === 0) beacon.pageViewed('pricing')
+      return attempt < 5 ? 500 : 202
+    }
+    advance(4000)
+    // Five sequential requests, so more turns than one settle gives.
+    for (let i = 0; i < 4; i += 1) await settle()
+    assert.equal(delivered().length, 0)
+    assert.equal(h.attempts, 5)
+    advance(120_000)
+    for (let i = 0; i < 4; i += 1) await settle()
+    const names = events().map((e) => e.name)
+    assert.ok(names.includes('site.page_viewed'), 'the event captured during the failed request was dropped')
+    assert.equal(names.length, 100)
+  })
+
+  it('backs off after a failure even when an event arrived during the request', async () => {
+    // An event captured while a request is in flight arms the ordinary flush
+    // timer, because no timer is pending then. The backoff after that request
+    // fails has to replace it, or every retry goes out three seconds later
+    // however many times the server has said no.
+    const beacon = await loadBeacon()
+    h.respond = (attempt) => {
+      // A microtask rather than inline, so it lands while the request is in
+      // flight but after advance() has stopped running due timers.
+      if (attempt === 2) queueMicrotask(() => beacon.ctaEngaged('waitlist_open'))
+      return 500
+    }
+    beacon.pageViewed('home')
+    for (let round = 0; round < 3; round += 1) {
+      advance(60_000)
+      for (let i = 0; i < 4; i += 1) await settle()
+    }
+    assert.equal(h.attempts, 3)
+    // The third failure waits retryDelay(2): twelve seconds, plus or minus
+    // half, so never under six whatever the jitter drew.
+    const soonest = Math.min(...h.timers.map((t) => t.at - h.now))
+    assert.ok(soonest >= 6000, `the retry was scheduled ${soonest}ms out, inside the backoff`)
+  })
+
   it('backs off further each time, and never past a minute', async () => {
     const beacon = await loadBeacon()
     // Jitter is plus or minus half, so the bounds are what can be asserted.
@@ -1012,5 +1059,23 @@ describe('the query switch and the announcement do not eat each other', () => {
     assert.equal(events().length, 0)
     beacon.setMeasurement(true)
     assert.equal(beacon.measurementStatus().measuring, false, 'the link is still in the URL')
+  })
+})
+
+describe('the channel a referrer names', () => {
+  // The search rule matches every subdomain of google.com, so when it ran first
+  // the more specific Google products below it could never be reached: Gemini
+  // was counted as search and Gmail as search, on the chart that exists to tell
+  // those three apart.
+  it('names a Google product by what it is, and Google itself as search', async () => {
+    install({ href: 'https://antifailure.dev/' })
+    const { sourceFor } = await loadBeacon()
+    const here = 'https://antifailure.dev/'
+    assert.equal(sourceFor('https://gemini.google.com/app', here), 'ai')
+    assert.equal(sourceFor('https://mail.google.com/mail/u/0/', here), 'email')
+    assert.equal(sourceFor('https://www.google.com/', here), 'search')
+    assert.equal(sourceFor('https://chatgpt.com/', here), 'ai')
+    assert.equal(sourceFor('https://outlook.office.com/mail/', here), 'email')
+    assert.equal(sourceFor('https://www.bing.com/search?q=x', here), 'search')
   })
 })

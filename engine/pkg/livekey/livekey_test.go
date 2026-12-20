@@ -550,3 +550,79 @@ func TestScan_TheNumber(t *testing.T) {
 	require.Equal(t, len(live), detected)
 	require.Zero(t, positives)
 }
+
+// Basic credentials are base64, so a key inside them shows no prefix to the
+// literal pass. git sends a GitHub token this way and Stripe takes its secret
+// key as the user of a Basic login, so both reached the provider unrefused.
+func TestScanHeaders_ReadsInsideBasicCredentials(t *testing.T) {
+	t.Parallel()
+	basic := func(userinfo string) string {
+		return "Basic " + base64.StdEncoding.EncodeToString([]byte(userinfo))
+	}
+	cases := map[string]struct{ header, value string }{
+		"GitHub personal token": {"Authorization", basic("x-access-token:" + fake("ghp"+"_", 36, base62))},
+		"Stripe secret key":     {"authorization", basic(fake("sk"+"_"+"live"+"_", 24, base62) + ":")},
+		"npm token":             {"Proxy-Authorization", "basic " + strings.TrimRight(base64.StdEncoding.EncodeToString([]byte("u:"+fake("npm"+"_", 36, base62))), "=")},
+	}
+	for provider, c := range cases {
+		t.Run(provider, func(t *testing.T) {
+			found := livekey.ScanHeaders(map[string][]string{c.header: {c.value}})
+			require.Len(t, found, 1, "%s inside Basic credentials was not recognised", provider)
+			require.Equal(t, provider, found[0].Provider)
+			require.Contains(t, found[0].Where, c.header)
+		})
+	}
+
+	// A test key in the same place is what a sandbox carries, and the
+	// account identifier Twilio puts in the user is the same shape for its
+	// test credentials as for its live ones.
+	for _, userinfo := range []string{
+		fake("sk"+"_"+"test"+"_", 24, base62) + ":",
+		fake("AC", 32, hexes) + ":" + fake("", 32, hexes),
+	} {
+		require.Empty(t, livekey.ScanHeaders(map[string][]string{"Authorization": {basic(userinfo)}}))
+	}
+}
+
+// Basic credentials are base64, and a server is not bound to the standard
+// alphabet when it decodes them: Node's Buffer reads the URL-safe one too,
+// and the basic-auth package Express applications use lets both through. The
+// password is the client's to choose, so it can always be chosen to put a - or
+// a _ in the encoding, and a decode in the standard alphabet alone then failed
+// and scanned nothing.
+func TestScanHeaders_ReadsBasicCredentialsInEveryBase64Alphabet(t *testing.T) {
+	t.Parallel()
+	userinfo := fake("sk"+"_"+"live"+"_", 24, base62) + ":???>>>"
+	for name, encoded := range map[string]string{
+		"URL safe":                   base64.URLEncoding.EncodeToString([]byte(userinfo)),
+		"URL safe without padding":   base64.RawURLEncoding.EncodeToString([]byte(userinfo)),
+		"the two alphabets together": strings.Replace(base64.StdEncoding.EncodeToString([]byte(userinfo)), "/", "_", 1),
+	} {
+		require.True(t, strings.ContainsAny(encoded, "-_"), "%s: the encoding has to differ from the standard one", name)
+		found := livekey.ScanHeaders(map[string][]string{"Authorization": {"Basic " + encoded}})
+		require.Len(t, found, 1, "%s: a live key inside Basic credentials was not recognised", name)
+	}
+
+	// A test key written the same way is still left alone.
+	test := fake("sk"+"_"+"test"+"_", 24, base62) + ":???>>>"
+	require.Empty(t, livekey.ScanHeaders(map[string][]string{
+		"Authorization": {"Basic " + base64.URLEncoding.EncodeToString([]byte(test))},
+	}))
+}
+
+// A byte outside both alphabets is skipped by Node's decoder rather than
+// refused, and the basic-auth package lets . and ~ through to it, so one
+// dropped into the encoding broke the standard decode and nothing else.
+func TestScanHeaders_ReadsBasicCredentialsAroundBytesADecoderSkips(t *testing.T) {
+	t.Parallel()
+	encoded := base64.StdEncoding.EncodeToString([]byte(fake("sk"+"_"+"live"+"_", 24, base62) + ":x"))
+	for _, value := range []string{
+		encoded[:4] + "." + encoded[4:],
+		encoded[:8] + "~" + encoded[8:],
+		// Padding in the middle: a decoder that restarts there reads on.
+		base64.StdEncoding.EncodeToString([]byte("u")) + encoded,
+	} {
+		found := livekey.ScanHeaders(map[string][]string{"Authorization": {"Basic " + value}})
+		require.Len(t, found, 1, "%q: a live key inside Basic credentials was not recognised", value)
+	}
+}

@@ -5,8 +5,11 @@
 # that somebody can `terraform output` in plain text.
 #
 # They ARE in the state file, because Terraform generated them. That is why the
-# state account in stacks/tfstate has public network access disabled, blob
-# versioning on, soft delete on, and no key-based access.
+# state account in stacks/tfstate has no key-based access, so that a read needs
+# an Entra identity holding a data role on it, blob versioning on and soft
+# delete on. It is reachable from the internet, on purpose and by an exemption
+# that stacks/tfstate/exemption.tf explains: reachable is not readable, and the
+# grants on it are what decide who reads it.
 
 data "azurerm_client_config" "current" {}
 

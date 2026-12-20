@@ -435,9 +435,45 @@ async function signInWithLink(
       detail: `The message to ${persona.email} carried no link to follow.`,
     };
   }
-  await page.goto(message.link);
+  try {
+    await page.goto(message.link);
+  } catch (err) {
+    // Returned, not thrown. The browser's error names the whole address it
+    // could not load, and an error that escaped here took the link out with it
+    // and left its values behind: the caller scrubs a report with the secrets a
+    // sign in hands back, and a sign in that threw handed back none. A link
+    // whose token sits in its path then reached the report whenever the token
+    // was not shaped like one.
+    //
+    // Blocked, as the same failure was when it was thrown. A link the browser
+    // cannot load says where the application was told to send people, which is
+    // usually its real hostname rather than this environment's, and that is
+    // not evidence about the change.
+    return {
+      ok: false, blocked: true,
+      detail:
+        `The sign in link sent to ${persona.email} could not be opened (${browserReason(err)}). ` +
+        `The application writes that link, so check that the address it builds links from is ` +
+        `this environment's.`,
+      secrets: linkSecrets(message.link),
+    };
+  }
   const done = await settle(page, timeoutMs, persona);
   return { ...done, secrets: linkSecrets(message.link) };
+}
+
+/** browserReason says why the browser gave up, in the browser's own short
+ *  words and nothing else from its error.
+ *
+ *  A browser error quotes what it was given: a failed navigation names the
+ *  address, and a failed fill names the value. Only the two shapes that hold
+ *  neither are taken from it, the network error code and the timeout, so the
+ *  reason can be reported whatever the rest of the message carried. */
+function browserReason(err: unknown): string {
+  const message = err instanceof Error ? err.message : String(err);
+  return /net::ERR_[A-Z0-9_]+/.exec(message)?.[0]
+    ?? /Timeout \d+ms exceeded/.exec(message)?.[0]
+    ?? 'the browser gave no reason';
 }
 
 async function signInWithCode(
@@ -579,7 +615,21 @@ async function signInWithTOTP(
     };
   }
 
-  await page.fill(FIELD.code, code);
+  try {
+    await page.fill(FIELD.code, code);
+  } catch (err) {
+    // Returned with the code, for the reason the magic link's failure is: the
+    // browser's error for a field it found and could not type into quotes the
+    // value, and a throw left the caller without the code to scrub it by.
+    return {
+      ok: false, blocked: true,
+      detail:
+        `The page asked ${persona.name} for a one time code and showed no field the code could ` +
+        `be typed into (${browserReason(err)}). Label the field as a code, or check that it is ` +
+        `not disabled when the challenge appears.`,
+      secrets: [code],
+    };
+  }
   await page.click(CONTROL.signIn);
   return { ...(await settle(page, timeoutMs, persona)), secrets: [code] };
 }

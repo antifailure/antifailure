@@ -20,6 +20,11 @@ export interface StubRecord {
   /** Configuration changed after init. Turning request batching off is what
    *  stops the vendor's unload handler flushing what is already queued. */
   reconfigured: Record<string, unknown>[]
+  /** Opt ins, and whether the vendor's stored opt out is set. The vendor
+   *  writes that flag to localStorage, so it outlives the page that set it
+   *  and every later init reads it back. */
+  optedIn: number
+  storedOptOut: boolean
 }
 
 declare global {
@@ -28,12 +33,12 @@ declare global {
 }
 
 export function stubRecord(): StubRecord {
-  globalThis.__posthogStub ??= { inits: [], stopped: 0, started: 0, optedOut: 0, discarded: 0, reconfigured: [] }
+  globalThis.__posthogStub ??= { inits: [], stopped: 0, started: 0, optedOut: 0, discarded: 0, reconfigured: [], optedIn: 0, storedOptOut: false }
   return globalThis.__posthogStub
 }
 
 export function resetStub(): void {
-  globalThis.__posthogStub = { inits: [], stopped: 0, started: 0, optedOut: 0, discarded: 0, reconfigured: [] }
+  globalThis.__posthogStub = { inits: [], stopped: 0, started: 0, optedOut: 0, discarded: 0, reconfigured: [], optedIn: 0, storedOptOut: false }
 }
 
 export default {
@@ -56,5 +61,13 @@ export default {
   },
   opt_out_capturing(): void {
     stubRecord().optedOut += 1
+    stubRecord().storedOptOut = true
+  },
+  opt_in_capturing(_options?: { captureEventName?: string | null | false }): void {
+    stubRecord().optedIn += 1
+    stubRecord().storedOptOut = false
+  },
+  has_opted_out_capturing(): boolean {
+    return stubRecord().storedOptOut
   },
 }

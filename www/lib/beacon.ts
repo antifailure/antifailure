@@ -274,18 +274,20 @@ export function sourceFor(referrer: string, here: string): VisitSource {
 
   const has = (...needles: string[]) => needles.some((n) => host === n || host.endsWith(`.${n}`));
 
-  if (has("google.com", "bing.com", "duckduckgo.com", "search.brave.com", "ecosia.org", "yandex.com", "baidu.com")) {
-    return "search";
-  }
+  // The AI and mail hosts come before search because two of them are
+  // subdomains of google.com, and the search rule matches every subdomain.
   if (has("chatgpt.com", "openai.com", "claude.ai", "anthropic.com", "perplexity.ai", "gemini.google.com", "copilot.microsoft.com")) {
     return "ai";
+  }
+  if (has("mail.google.com", "outlook.com", "outlook.office.com", "mail.yahoo.com")) return "email";
+  if (has("google.com", "bing.com", "duckduckgo.com", "search.brave.com", "ecosia.org", "yandex.com", "baidu.com")) {
+    return "search";
   }
   if (has("github.com", "gist.github.com")) return "github";
   if (has("news.ycombinator.com", "lobste.rs", "reddit.com", "slashdot.org")) return "news";
   if (has("x.com", "twitter.com", "linkedin.com", "bsky.app", "mastodon.social", "youtube.com", "facebook.com")) {
     return "social";
   }
-  if (has("mail.google.com", "outlook.com", "outlook.office.com", "mail.yahoo.com")) return "email";
   return "referral";
 }
 
@@ -902,7 +904,16 @@ async function flush(): Promise<void> {
     attempts = 0;
     return;
   }
-  queue = [...failed, ...queue].slice(0, MAX_QUEUED);
+  // The oldest go when this overflows, as in enqueue: slicing from the front
+  // kept the failed batch and dropped what was captured during the request.
+  queue = [...failed, ...queue].slice(-MAX_QUEUED);
+  // An event captured during the request armed the ordinary flush timer, and
+  // scheduleFlush keeps a pending timer, so the backoff has to replace it or
+  // the retry goes out at the ordinary delay.
+  if (flushTimer !== null) {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+  }
   scheduleFlush(retryDelay(attempts - 1));
 }
 

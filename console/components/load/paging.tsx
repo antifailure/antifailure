@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError } from "@/lib/api";
 import { Button } from "@/components/ui";
 import { LIST_CAP, type Windowed } from "@/lib/load";
+import { latestWins } from "@/lib/latest";
 
 /**
  * A list that says how much of itself you are looking at.
@@ -83,8 +84,13 @@ export function useWindow<T>(
   /** Whether anything has ever loaded. A refresh over an empty error state has
    *  nothing to preserve, so it is allowed to show the skeleton again. */
   const loaded = useRef(false);
+  // Every fetch here replaces the window on screen: a filter change, a widen
+  // and a reload. An older one answering last put the previous filter's rows
+  // under the new one, or narrowed a widened table back to fifty.
+  const gate = useRef(latestWins()).current;
 
   const fetchAt = useCallback((limit: number, blank: boolean) => {
+    const current = gate.begin();
     width.current = limit;
     if (blank) {
       setState({ status: "loading", items: [], error: null, more: false, limit });
@@ -96,7 +102,7 @@ export function useWindow<T>(
     run
       .current(limit)
       .then((page) => {
-        if (!alive.current) return;
+        if (!alive.current || !current()) return;
         loaded.current = true;
         width.current = page.limit;
         setState({
@@ -109,7 +115,7 @@ export function useWindow<T>(
         setWidenError(null);
       })
       .catch((e: unknown) => {
-        if (!alive.current) return;
+        if (!alive.current || !current()) return;
         const err =
           e instanceof ApiError
             ? e
@@ -122,9 +128,11 @@ export function useWindow<T>(
         }
       })
       .finally(() => {
-        if (alive.current) setWidening(false);
+        // Only the latest: the fetch that replaced this one owns the flag and
+        // clears it when it answers.
+        if (alive.current && current()) setWidening(false);
       });
-  }, []);
+  }, [gate]);
 
   useEffect(() => {
     alive.current = true;

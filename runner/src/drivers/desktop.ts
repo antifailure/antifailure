@@ -136,13 +136,19 @@ export async function drive(job: DesktopJob): Promise<WorkflowResult[]> {
  *  not with one a caller supplies, so a variable set here would be silently
  *  dropped. Saying nothing is better than appearing to pass it. */
 export function withEnvironmentAddress(app: DesktopApp, baseURL: string | undefined): DesktopApp {
-  if (app.kind !== 'electron' || !baseURL) return app;
+  if (app.kind !== 'electron') return app;
   // The runner's environment passes through the same allowlist a terminal
   // program gets, with the window names added, so the application under test
-  // never inherits a credential the runner holds.
+  // never inherits a credential the runner holds. That holds with no address
+  // too: an environment with no web service sends an empty one, and an
+  // application handed no environment at all is started by Playwright with
+  // the runner's whole process environment, model key and database address
+  // included.
   return {
     ...app,
-    env: childEnvironment(process.env, { ...(app.env ?? {}), AF_BASE_URL: baseURL }, [], { gui: true }),
+    env: childEnvironment(
+      process.env, { ...(app.env ?? {}), ...(baseURL ? { AF_BASE_URL: baseURL } : {}) }, [], { gui: true },
+    ),
   };
 }
 

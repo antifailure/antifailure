@@ -2,6 +2,7 @@ package insights
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/jackc/pgx/v5"
 
@@ -103,6 +104,94 @@ func (c Config) Thresholds() Thresholds {
 type Baseline struct {
 	Report Report `json:"report"`
 	Plans  []Plan `json:"plans,omitempty"`
+	// Below and Reach are the report's own, written here because a report is
+	// published without them and a baseline is the one place they are read.
+	// A file saved before they existed has neither, and CompareTo says how it
+	// reads one.
+	Below []Query `json:"below,omitempty"`
+	Reach Reach   `json:"reach,omitempty"`
+}
+
+// BaselineOf is what a run saves for a later one to be compared against.
+//
+// The statements under the cut are saved without their text wherever the
+// database gave them an id. The comparison matches on the id and reads the
+// numbers, and never the text of a statement nobody is shown. The text is
+// worth leaving out: pg_stat_statements keeps utility statements as they were
+// written, so the long tail is where a CREATE ROLE with its password sits,
+// and this file is made to travel from one run to another.
+func BaselineOf(full Full) Baseline {
+	below := make([]Query, len(full.Stats.Below))
+	for i, q := range full.Stats.Below {
+		if q.ID != 0 {
+			q.Text = ""
+		}
+		below[i] = q
+	}
+	if len(below) == 0 {
+		below = nil
+	}
+	return Baseline{
+		Report: full.Stats, Plans: full.Plans,
+		Below: below, Reach: full.Stats.Reach,
+	}
+}
+
+// Caveats says what a comparison against this baseline could not settle, in
+// sentences for the list of things a run did not measure.
+//
+// A comparison that leaves statements out, or calls one new on the likelier
+// of two readings, has to say so where the finding is read. Otherwise the
+// first reads as "nothing new" and the second as a fact.
+func (b Baseline) Caveats(diff Diff) []string {
+	if b.Reach == ReachAll {
+		return nil
+	}
+	why := "the baseline was saved by an older af, which kept only the statements it showed"
+	if b.Reach == ReachCut {
+		why = fmt.Sprintf("the baseline's database had recorded more than %d statements and the rest were not kept", BelowDepth)
+	}
+	var out []string
+	if diff.Unjudged > 0 {
+		out = append(out, fmt.Sprintf(
+			"%s this run shows could not be compared: %s, and %s less than the cheapest of those. Save a new baseline to compare %s.",
+			count(diff.Unjudged, "statement"), why, costs(diff.Unjudged), them(diff.Unjudged)))
+	}
+	if len(diff.NewQueries) > 0 {
+		out = append(out, fmt.Sprintf(
+			"%s reported as new may have run before and cost more now: %s. Save a new baseline to settle it.",
+			count(len(diff.NewQueries), "statement"), why))
+	}
+	return out
+}
+
+func count(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
+}
+
+func costs(n int) string {
+	if n == 1 {
+		return "it costs"
+	}
+	return "they cost"
+}
+
+func them(n int) string {
+	if n == 1 {
+		return "it"
+	}
+	return "them"
+}
+
+// Whole is the baseline's report as it was when it was saved, with the
+// statements under its cut put back.
+func (b Baseline) Whole() Report {
+	r := b.Report
+	r.Below, r.Reach = b.Below, b.Reach
+	return r
 }
 
 // Target is a database to rehearse migrations against.
@@ -240,8 +329,9 @@ func Run(ctx context.Context, opts Options) (Full, error) {
 
 	if opts.Config.QueryRegression {
 		if opts.Baseline != nil {
-			diff := stats.CompareTo(opts.Baseline.Report, opts.Config.Thresholds())
+			diff := stats.CompareTo(opts.Baseline.Whole(), opts.Config.Thresholds())
 			f.Regression = &diff
+			f.Missing = append(f.Missing, opts.Baseline.Caveats(diff)...)
 		}
 	} else {
 		f.Off = append(f.Off, "query regression, because insights.query_regression is false")

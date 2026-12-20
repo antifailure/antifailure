@@ -364,8 +364,11 @@ export function loadRunArgs(
 ): LoadRunArgs {
   // A positive number, rounded, because a duration is whole seconds and a
   // caller who typed 60.5 meant a minute rather than nothing.
+  // Positive after rounding, not only before it: 0.4 rounds to the zero this
+  // file never sends, so it is left out like 0 is.
   const secondsNumber = optionalPositiveNumber(secondsRaw);
-  const seconds = secondsNumber === undefined ? undefined : Math.round(secondsNumber);
+  const rounded = secondsNumber === undefined ? undefined : Math.round(secondsNumber);
+  const seconds = rounded !== undefined && rounded >= 1 ? rounded : undefined;
   const scale = optionalPositiveNumber(scaleRaw);
   const concurrency = optionalPositiveInt(concurrencyRaw);
   const seed = optionalNonNegativeInt(seedRaw);

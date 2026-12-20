@@ -19,7 +19,8 @@
 import { DEFAULT_VIEWPORT, Session } from './browser.ts';
 import type { Exploration, Observation } from './explore.ts';
 import type { InboxSource } from './inbox.ts';
-import { type Persona, signIn } from './login.ts';
+import { type Persona, credentialsOf, signIn } from './login.ts';
+import { scrubReported } from './observe.ts';
 import { classify } from './verdict.ts';
 
 /** AccessOwnerDoc is the resolved owning identity of an access object. The
@@ -48,6 +49,30 @@ export interface AccessProbeJob {
   readonly personas: readonly Persona[];
   readonly inbox?: InboxSource;
   readonly headless?: boolean;
+  /** open starts one actor's browser session. Session.open by default. A test
+   *  passes a fake here, so no browser is needed to prove what is reported. */
+  readonly open?: (options: Parameters<typeof Session.open>[0]) => Promise<AccessSession>;
+}
+
+/** The part of a browser session the pass drives: the page a persona signs in
+ *  on, the read of an object as that persona, and the close. */
+export type AccessSession = Pick<Session, 'page' | 'reach' | 'close'>;
+
+/** SignInIncomplete is an actor whose sign in did not complete, with every
+ *  value that sign in held or minted.
+ *
+ *  The message is what the sign in said, and a sign in says where it ended up:
+ *  the address a magic link landed on, the mailbox a code never reached. The
+ *  values travel with the error so the pass can keep them out of the step it
+ *  writes, including the one-time values only the sign in knew. */
+export class SignInIncomplete extends Error {
+  readonly secrets: readonly string[];
+
+  constructor(message: string, secrets: readonly string[]) {
+    super(message);
+    this.name = 'SignInIncomplete';
+    this.secrets = secrets;
+  }
 }
 
 /** ProbeReach is one reach's answer: the status and the body, still inside the
@@ -80,23 +105,40 @@ export interface Prober {
 export function browserProber(job: AccessProbeJob): Prober {
   return {
     async open(persona: Persona | undefined): Promise<ProbeSession> {
-      const session = await Session.open({
+      const open = job.open ?? Session.open;
+      const session = await open({
         artifacts: job.artifacts,
         ...(job.headless === undefined ? {} : { headless: job.headless }),
         viewport: { width: DEFAULT_VIEWPORT.width, height: DEFAULT_VIEWPORT.height },
       });
       if (persona) {
-        const login = await signIn(session.page(), persona, {
-          baseURL: job.baseURL,
-          ...(persona.signInPath ? { signInPath: persona.signInPath } : {}),
-          ...(job.inbox ? { inbox: job.inbox } : {}),
-        });
+        let login: Awaited<ReturnType<typeof signIn>>;
+        try {
+          login = await signIn(session.page(), persona, {
+            baseURL: job.baseURL,
+            ...(persona.signInPath ? { signInPath: persona.signInPath } : {}),
+            ...(job.inbox ? { inbox: job.inbox } : {}),
+          });
+        } catch (err) {
+          // A sign in that threw left its browser open, and a browser nobody
+          // closes keeps this process alive. The error is the browser's own and
+          // quotes what it was given, a password it could not type among them,
+          // so it leaves with the credentials that keep those out of the step.
+          await session.close(`access-${persona.name}`).catch(() => undefined);
+          throw new SignInIncomplete(
+            `Sign in for ${persona.name} did not complete: ${err instanceof Error ? err.message : String(err)}`,
+            credentialsOf(persona),
+          );
+        }
         if (!login.ok) {
           await session.close(`access-${persona.name}`).catch(() => undefined);
           // The environment's problem, not the change's, and named. A persona
           // whose sign in fails cannot make an authorization reading, so the
           // pass throws rather than record a reach it never authenticated.
-          throw new Error(`Sign in for ${persona.name} did not complete: ${login.detail}`);
+          throw new SignInIncomplete(
+            `Sign in for ${persona.name} did not complete: ${login.detail}`,
+            [...credentialsOf(persona), ...(login.secrets ?? [])],
+          );
         }
       }
       return {
@@ -129,6 +171,10 @@ export async function accessProbe(
   const started = Date.now();
   const observations: Observation[] = [];
   const steps: string[] = [];
+  // Every credential a persona holds, and every one-time value a failed sign in
+  // minted, so no step this pass writes can carry one. A step quotes what a
+  // sign in said, and that text names addresses and mailboxes.
+  const secrets: string[] = job.personas.flatMap((p) => credentialsOf(p));
   let reached = 0;
 
   const actors: Actor[] = [
@@ -142,6 +188,7 @@ export async function accessProbe(
     try {
       session = await prober.open(actor.persona);
     } catch (err) {
+      if (err instanceof SignInIncomplete) secrets.push(...err.secrets);
       steps.push(`Skipped ${who}: ${err instanceof Error ? err.message : String(err)}`);
       continue;
     }
@@ -182,7 +229,10 @@ export async function accessProbe(
     viewport: { name: '', ...DEFAULT_VIEWPORT, mobile: false },
     outcome: { ...outcome, reproduction: [] },
     reached: reached > 0,
-    steps,
+    // Scrubbed here, once every actor has run, so each step is scrubbed by
+    // every value the pass came to hold and not only by those known when the
+    // step was written.
+    steps: steps.map((step) => scrubReported(step, secrets)),
     journey: [],
     findings: [],
     visited: [],

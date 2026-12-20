@@ -7,7 +7,7 @@
 // problem from reading as an application failure.
 
 import { availableParallelism } from 'node:os';
-import { BrowserHost, Session } from './browser.ts';
+import { BrowserHost, Session, clipReported } from './browser.ts';
 import { signIn, credentialsOf, type Persona, type Page } from './login.ts';
 import type { InboxSource } from './inbox.ts';
 import {
@@ -810,8 +810,8 @@ export function finaliseWorkflowResult(raw: RawWorkflowResult, known: readonly s
     steps: raw.steps.map(scrub),
     evidence: {
       ...raw.evidence,
-      console: raw.evidence.console.map(scrub),
-      failed: raw.evidence.failed.map(scrub),
+      console: raw.evidence.console.map(scrub).map(clipReported),
+      failed: raw.evidence.failed.map(scrub).map(clipReported),
     },
     durationMs: raw.durationMs,
     startedAt: raw.startedAt,

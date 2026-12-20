@@ -68,15 +68,25 @@ func ParseURL(raw string) (*url.URL, error) {
 // replaced, for use in a message.
 //
 // It works on the text rather than on a parsed URL, because the address it is
-// most needed for is one that does not parse. Three things go.
+// most needed for is one that does not parse. Four things go.
 //
 // Everything before the LAST @ after the scheme. The last, because that is
 // where net/url splits user information from the host, and because an
 // unescaped @ in a password is the commonest reason there are two. Cutting
-// there also covers a password holding a slash, a question mark or a hash,
-// each of which would otherwise end the authority early and leave the rest of
-// the password looking like a host, a path or a fragment. The user name goes
-// with the password, because a token is often sent as the user name alone.
+// there also covers a password holding a slash, which would otherwise end the
+// authority early and leave the rest of the password looking like a path. The
+// user name goes with the password, because a token is often sent as the user
+// name alone.
+//
+// Everything after the scheme, when a question mark or a hash comes before
+// that last @. Such an address has two readings and each hides a credential in
+// a different half: a password holding the character, with the host after the
+// @, or an @ inside the query or the fragment, with every parameter after it
+// still to come. Cutting at the @ and keeping what follows printed the second
+// reading's parameters whole, because the question mark that would have
+// masked them had gone with the first half. An email address in a query was
+// enough: "?notify=ops@example.test&token=..." kept the token. Neither half
+// can be shown without trusting one reading, so neither is.
 //
 // A port that is not a number, when there is no @ at all, together with
 // everything after it. "postgres://admin:hunter2" with the host forgotten
@@ -92,6 +102,9 @@ func ParseURL(raw string) (*url.URL, error) {
 func RedactURL(raw string) string {
 	head, rest := splitScheme(raw)
 	if at := strings.LastIndex(rest, "@"); at >= 0 {
+		if strings.ContainsAny(rest[:at], "?#") {
+			return head + urlMask
+		}
 		rest = urlMask + rest[at:]
 	} else if head != "" {
 		authority := rest

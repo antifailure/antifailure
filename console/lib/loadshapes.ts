@@ -1531,7 +1531,8 @@ export function ms(value: number | null): string {
   if (value === null) return "--";
   if (value < 1) return `${value.toFixed(2)} ms`;
   if (value < 10) return `${value.toFixed(1)} ms`;
-  if (value < 1000) return `${Math.round(value)} ms`;
+  // Rounded before the unit is chosen, so 999.7 reads 1.00 s, not 1000 ms.
+  if (Math.round(value) < 1000) return `${Math.round(value)} ms`;
   return `${(value / 1000).toFixed(2)} s`;
 }
 
@@ -1560,9 +1561,12 @@ export function percent(fraction: number | null): string {
 
 export function seconds(value: number | null): string {
   if (value === null) return "--";
-  if (value < 60) return `${Math.round(value)}s`;
-  const m = Math.floor(value / 60);
-  const s = Math.round(value % 60);
+  // Rounded once, before it is split, so 119.6 carries into "2m" rather than
+  // reading "1m 60s".
+  const whole = Math.round(value);
+  if (whole < 60) return `${whole}s`;
+  const m = Math.floor(whole / 60);
+  const s = whole % 60;
   return s === 0 ? `${m}m` : `${m}m ${s}s`;
 }
 
@@ -1571,7 +1575,9 @@ export function seconds(value: number | null): string {
  *  scenario that took 840ms rounding to "1s" loses the only interesting part. */
 export function duration(msValue: number | null): string {
   if (msValue === null) return "--";
-  return msValue < 60_000 ? ms(msValue) : seconds(msValue / 1000);
+  // In hundredths, the precision ms() writes seconds at, so 59,996ms is "1m"
+  // rather than "60.00 s".
+  return Math.round(msValue / 10) < 6000 ? ms(msValue) : seconds(msValue / 1000);
 }
 
 // No bytes() here. `console/lib/format.ts` already has one, and two

@@ -87,6 +87,21 @@ export interface TerminalJob {
 
 const DEFAULT_MAX_MS = 30_000;
 
+/** The most output a line oriented program may print before it is stopped,
+ *  in characters. Everything it prints is held to judge against, and a
+ *  program that prints in a loop, `yes`, a log tail, a build stuck retrying,
+ *  reached V8's largest string in a few seconds: the append threw inside a
+ *  stream handler nothing could catch, and the runner exited with no result
+ *  for this workflow or any other in the run. Sixteen million characters is
+ *  far more than any expectation needs to be found in, and far less than a
+ *  string can hold. */
+export const MAX_OUTPUT_CHARS = 16_000_000;
+
+/** The most output lines kept as steps. Every line is still streamed live
+ *  and still judged; past this many, the result keeps one line saying how
+ *  many more there were instead of carrying each of them. */
+export const MAX_OUTPUT_STEPS = 2_000;
+
 /** How long the driver waits for the screen to stop changing before it decides
  *  a redraw is finished. Quiet rather than a fixed sleep: a program that
  *  redraws in one millisecond is not waited on for two hundred, and one that
@@ -276,6 +291,33 @@ function reproduction(
   ];
 }
 
+/** How long after a line oriented program exits its output may stay open
+ *  before the driver stops waiting for it. The output closes when every
+ *  process holding it has gone, and a program that left a child behind
+ *  (a server it started, a watcher, `sh -c 'x &'`) leaves a holder that may
+ *  never go. Its group is stopped when it exits, so this covers only a
+ *  holder that left the group, and a platform without process groups. */
+export const ORPHAN_OUTPUT_MS = 2_000;
+
+/** stopGroup stops a program and everything it started that is still in
+ *  its process group. On POSIX the program leads its own group, because it
+ *  was spawned detached, so a negative pid reaches all of it: a wrapper
+ *  killed at its budget (`npm run`, `sh -c`) took only itself before, and
+ *  its children ran on after the runner had exited. Windows has no process
+ *  groups to signal, and there only the program itself is stopped. */
+function stopGroup(child: ReturnType<typeof spawn>): void {
+  if (process.platform !== 'win32' && child.pid !== undefined) {
+    try {
+      process.kill(-child.pid, 'SIGKILL');
+      return;
+    } catch {
+      // Already gone, every member of it. Nothing to stop.
+      return;
+    }
+  }
+  child.kill('SIGKILL');
+}
+
 /** The pipe path, for a program that reads lines and prints lines. Unchanged
  *  in what it judges: the program's own output and nothing the driver typed. */
 function driveThroughAPipe(
@@ -293,6 +335,10 @@ function driveThroughAPipe(
         ...(cwd ? { cwd } : {}),
         env: childEnvironment(process.env, env),
         stdio: ['pipe', 'pipe', 'pipe'],
+        // Its own process group on POSIX, so stopping it reaches what it
+        // started. On Windows detached opens a new console instead, which is
+        // not wanted and not needed.
+        detached: process.platform !== 'win32',
       });
     } catch (err) {
       // The program could not be started. That is the runner's own failure,
@@ -308,31 +354,67 @@ function driveThroughAPipe(
 
     let output = '';
     let carry = '';
+    let settled = false;
+    let kept = 0;
+    let unkept = 0;
+    const settle = (outcome: Outcome) => {
+      if (settled) return;
+      settled = true;
+      if (unkept > 0) {
+        record(`${unkept} more output lines past the first ${MAX_OUTPUT_STEPS} were not kept as steps.`, 'output');
+      }
+      resolve(outcome);
+    };
+    const outputLine = (text: string) => {
+      if (!text.trim()) return;
+      if (kept < MAX_OUTPUT_STEPS) {
+        kept++;
+        record(text, 'output');
+      } else {
+        unkept++;
+      }
+    };
     // Each finished output line is a step, which is what makes the terminal
     // cast live: a watcher sees the program's output as it prints.
     const onChunk = (chunk: Buffer) => {
+      if (settled) return;
       const text = chunk.toString('utf8');
+      if (output.length + text.length > MAX_OUTPUT_CHARS) {
+        // Stopped the way the time budget stops it, and judged the same way:
+        // a forbidden string already printed is a fact, and anything else is
+        // a program that did not finish inside what a run allows it.
+        clearTimeout(timer);
+        stopGroup(child);
+        const forbidden = firstShown(workflow.never, output);
+        settle(forbidden !== undefined
+          ? { cause: 'expectation-not-met', detail: shownDetail(forbidden, 'output'), output }
+          : {
+            cause: 'budget-exhausted',
+            detail: `The program printed more than ${MAX_OUTPUT_CHARS} characters of output and was stopped. ` +
+              `A program that prints in a loop is judged on what it printed before that.`,
+            output,
+          });
+        return;
+      }
       output += text;
       carry += text;
       const lines = carry.split('\n');
       carry = lines.pop() ?? '';
-      for (const line of lines) {
-        if (line.trim()) record(line, 'output');
-      }
+      for (const each of lines) outputLine(each);
     };
     child.stdout?.on('data', onChunk);
     child.stderr?.on('data', onChunk);
 
     const timer = setTimeout(() => {
-      child.kill('SIGKILL');
+      stopGroup(child);
       // A contradiction already printed is a fact however the run ends, and
       // nothing the program could have printed afterwards would take it back.
       const forbidden = firstShown(workflow.never, output);
       if (forbidden !== undefined) {
-        resolve({ cause: 'expectation-not-met', detail: shownDetail(forbidden, 'output'), output });
+        settle({ cause: 'expectation-not-met', detail: shownDetail(forbidden, 'output'), output });
         return;
       }
-      resolve({
+      settle({
         cause: 'budget-exhausted',
         detail: `The program was still running after its budget of ${workflow.maxMs ?? DEFAULT_MAX_MS} ms and was stopped.`,
         output,
@@ -342,11 +424,30 @@ function driveThroughAPipe(
 
     child.on('error', (err) => {
       clearTimeout(timer);
-      resolve({ cause: 'runner-failure', detail: err.message, output });
+      settle({ cause: 'runner-failure', detail: err.message, output });
+    });
+    // The verdict is taken on 'close', when the output has been read to its
+    // end. That waits for every process holding the output, and a program
+    // that started something in the background and exited left a holder
+    // that may never go: the run then waited out its whole budget, was
+    // reported as a program still running when it had exited at once, and
+    // the background process outlived the runner. So when the program
+    // exits, whatever it left in its group is stopped, which lets the
+    // output close with everything the program itself printed still in it,
+    // and if something outside the group still holds it, the driver stops
+    // waiting after a short grace.
+    child.on('exit', () => {
+      stopGroup(child);
+      const orphaned = setTimeout(() => {
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+      }, ORPHAN_OUTPUT_MS);
+      orphaned.unref?.();
+      child.once('close', () => clearTimeout(orphaned));
     });
     child.on('close', (code) => {
       clearTimeout(timer);
-      if (carry.trim()) record(carry, 'output');
+      if (!settled) outputLine(carry);
       // The same three way check the web driver uses, with the exit code
       // playing the part HTTP status plays there: a nonzero exit is a program
       // that failed, which outranks an unread expectation, exactly as a page
@@ -358,12 +459,12 @@ function driveThroughAPipe(
       // it promised never to print did not do what the workflow says.
       const forbidden = firstShown(workflow.never, output);
       if (forbidden !== undefined) {
-        resolve({ cause: 'expectation-not-met', detail: shownDetail(forbidden, 'output'), output });
+        settle({ cause: 'expectation-not-met', detail: shownDetail(forbidden, 'output'), output });
         return;
       }
       const verdict = judgeAll(workflow.expect, output);
       if (verdict === 'met') {
-        resolve({
+        settle({
           cause: 'succeeded',
           detail: workflow.never?.length
             ? 'Every expectation appeared in the output, and nothing it must never show did.'
@@ -371,15 +472,15 @@ function driveThroughAPipe(
           output,
         });
       } else if (code !== 0) {
-        resolve({
+        settle({
           cause: 'application-error',
           detail: `The program exited ${code} and the output did not show what was expected.`,
           output,
         });
       } else if (verdict === 'unmet') {
-        resolve({ cause: 'expectation-not-met', detail: unmetDetail(workflow.expect, output, 'output', output), output });
+        settle({ cause: 'expectation-not-met', detail: unmetDetail(workflow.expect, output, 'output', output), output });
       } else {
-        resolve({
+        settle({
           cause: 'page-unreadable',
           detail: 'Nothing in the output confirmed or contradicted what was expected.',
           output,
