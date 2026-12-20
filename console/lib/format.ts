@@ -6,13 +6,16 @@ export function bytes(value: string | number | null | undefined): string {
   if (!Number.isFinite(n)) return "--";
   if (n < 1024) return `${n} B`;
   const units = ["KiB", "MiB", "GiB", "TiB"];
+  const shown = (x: number) => (x < 10 ? x.toFixed(1) : String(Math.round(x)));
   let v = n / 1024;
   let i = 0;
-  while (v >= 1024 && i < units.length - 1) {
+  // The unit follows the rounded figure, not the raw one, so a size just
+  // under a boundary reads 1.0 MiB rather than 1024 KiB.
+  while (Number(shown(v)) >= 1024 && i < units.length - 1) {
     v /= 1024;
     i += 1;
   }
-  return `${v < 10 ? v.toFixed(1) : Math.round(v)} ${units[i]}`;
+  return `${shown(v)} ${units[i]}`;
 }
 
 /** An absolute timestamp, in the reader's own zone. Never "3 days ago" on its

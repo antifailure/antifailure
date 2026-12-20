@@ -7,7 +7,7 @@
 
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { ago, until, usd } from "./format.ts";
+import { ago, bytes, until, usd } from "./format.ts";
 
 describe("how far away a time is", () => {
   const now = Date.now();
@@ -105,5 +105,33 @@ describe("until", () => {
   test("an absent or unparseable instant says unknown rather than NaN", () => {
     assert.equal(until(null, NOW), "unknown");
     assert.equal(until("not a date", NOW), "unknown");
+  });
+});
+
+describe("bytes", () => {
+  test("reads small sizes in bytes and the rest in the unit they round to", () => {
+    assert.equal(bytes(0), "0 B");
+    assert.equal(bytes(1023), "1023 B");
+    assert.equal(bytes(1024), "1.0 KiB");
+    assert.equal(bytes(1536), "1.5 KiB");
+    assert.equal(bytes("5368709120"), "5.0 GiB");
+  });
+
+  test("carries a size that rounds up to 1024 into the next unit", () => {
+    // The unit used to be chosen before rounding, so a size just under a
+    // boundary was shown as 1024 of the smaller unit.
+    assert.equal(bytes(1048575), "1.0 MiB");
+    assert.equal(bytes(1073741823), "1.0 GiB");
+    assert.equal(bytes(1024 * 1023.6), "1.0 MiB");
+    assert.equal(bytes(1024 * 1023.4), "1023 KiB");
+  });
+
+  test("stops at the largest unit it has", () => {
+    assert.equal(bytes(1024 ** 5), "1024 TiB");
+  });
+
+  test("says nothing for a value that is not a size", () => {
+    assert.equal(bytes(null), "--");
+    assert.equal(bytes("nope"), "--");
   });
 });
