@@ -6,7 +6,7 @@ import SectionLabel from '@/components/shared/section-label';
 import LINKS from '@/constants/links';
 import twinUnderline from '@/images/pages/home/hero/twin-underline.svg';
 
-import AgentrailLogo from '@/components/home/hero/agentrail.inline.svg';
+import AgentrailLogo from '@/components/home/hero/agentrail-logo.inline.svg';
 
 const TWIN_UNDERLINE_STYLE = {
   backgroundColor: 'currentColor',
@@ -53,16 +53,28 @@ const Hero = () => (
         <BuildYourBackend />
       </div>
 
-      {/* One customer, because one is what this site can name. The strip
-          showed four logos copied with the design, and three of them are
-          companies no page of www has ever said use Antifailure. Agentrail is
-          the case study, so the logo goes to it. */}
+      {/* Only customers the team can name. The strip once showed four logos
+          copied with the design, and three of them were companies no page of
+          www had ever said use Antifailure. Agentrail is the case study, so
+          the link goes to it; Heedeo uses Antifailure too. */}
       <div className="relative mt-11 flex items-end justify-between gap-x-8 gap-y-5 border-t border-gray-new-20 pt-10 select-none lg:mt-10 md:mt-9 sm:mt-6 sm:flex-col sm:items-start sm:pt-6">
         <div>
           <p className="mb-7 text-[15px] leading-none tracking-extra-tight text-gray-new-40 sm:mb-5">
             Trusted by
           </p>
-          <AgentrailLogo className="h-7 w-auto xl:h-6 lg:h-[22px] md:h-5" role="img" aria-label="Agentrail" />
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-4 md:gap-x-5">
+            <AgentrailLogo className="h-7 w-auto xl:h-6 lg:h-[22px] md:h-5" role="img" aria-label="Agentrail" />
+            {/* Heedeo's header logo as heedeo.com draws it: its mark and its
+                name set in Funnel Sans, captured from the page, because the
+                name is text in a font this site does not load. */}
+            <img
+              className="h-7 w-auto xl:h-6 lg:h-[22px] md:h-5"
+              src="/customers/heedeo-logo.png"
+              alt="Heedeo"
+              width={98}
+              height={30}
+            />
+          </div>
         </div>
         <Link
           className="text-[15px] leading-none tracking-extra-tight text-gray-new-40 transition-colors duration-200 hover:text-black-pure"
