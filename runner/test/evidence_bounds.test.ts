@@ -10,7 +10,7 @@ import { createServer } from 'node:http';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { MAX_LINES, MAX_LINE_CHARS, Session, keepLine, withDropped } from '../src/browser.ts';
+import { MAX_LINES, MAX_LINE_CHARS, RAW_LINE_CHARS, Session, keepLine, withDropped } from '../src/browser.ts';
 
 test('a list keeps its first lines and refuses the rest', () => {
   const list: string[] = [];
@@ -21,11 +21,11 @@ test('a list keeps its first lines and refuses the rest', () => {
   assert.ok(!list.includes('one too many'));
 });
 
-test('a line over the length cap is cut and says by how much', () => {
+test('a line over the raw cap is cut without a note', () => {
   const list: string[] = [];
-  keepLine(list, 'x'.repeat(MAX_LINE_CHARS + 123));
-  assert.ok(list[0]!.startsWith('x'.repeat(MAX_LINE_CHARS)));
-  assert.ok(list[0]!.endsWith('... (123 more characters)'), list[0]!.slice(-60));
+  keepLine(list, 'x'.repeat(RAW_LINE_CHARS + 123));
+  assert.equal(list[0], 'x'.repeat(RAW_LINE_CHARS));
+  assert.ok(!list[0]!.includes('more characters'), 'keepLine keeps no note; the clip comes later');
   keepLine(list, 'short');
   assert.equal(list[1], 'short', 'a line under the cap is kept as written');
 });
@@ -71,10 +71,13 @@ test('a page that logs and fails in a loop leaves a bounded record', { timeout: 
     const evidence = await session.close('bounds');
     session = undefined;
     assert.equal(evidence.console.length, MAX_LINES + 1, 'the kept lines and one line saying what was left out');
-    assert.ok(
-      evidence.console[0]!.endsWith('more characters)'),
-      `the long first line was kept whole: ${evidence.console[0]!.length} characters`,
+    assert.equal(
+      evidence.console[0]!.length,
+      RAW_LINE_CHARS,
+      'the long first line is cut at the raw cap and keeps no note',
     );
+    assert.ok(evidence.console[0]!.startsWith('y'.repeat(RAW_LINE_CHARS)));
+    assert.ok(!evidence.console[0]!.includes('more characters'));
     assert.equal(evidence.console[1], 'error: rerender 0');
     // Three requests the page could not make, under the cap, so all three are
     // kept and nothing says a line was left out.
@@ -88,7 +91,7 @@ test('a page that logs and fails in a loop leaves a bounded record', { timeout: 
       `Console lines past the first ${MAX_LINES} were not kept: ${logged - MAX_LINES}.`,
     );
     for (const line of evidence.console) {
-      assert.ok(line.length <= MAX_LINE_CHARS + 40, `a console line of ${line.length} characters was kept whole`);
+      assert.ok(line.length <= RAW_LINE_CHARS, `a console line of ${line.length} characters was kept whole`);
     }
   } finally {
     if (session) await session.close('bounds').catch(() => undefined);

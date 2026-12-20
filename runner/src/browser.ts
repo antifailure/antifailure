@@ -137,6 +137,16 @@ const MAX_EVIDENCE_BYTES = 4 * 1024 * 1024;
  *  as complete when it is not. */
 export const MAX_LINES = 500;
 export const MAX_LINE_CHARS = 4_000;
+/** SECRET_SLACK is the extra room keepLine leaves above the visible cap, so a
+ *  secret that straddles the cap stays whole until the scrub runs at
+ *  finalisation. The scrub needs the whole secret to remove it: once keepLine
+ *  has cut a line in two, the prefix that survived the cut no longer matches
+ *  the known secret and survives into the report. One thousand and twenty four
+ *  characters covers the sign in codes and links this protects; a longer
+ *  secret that straddles the raw bound can still leave a prefix, because
+ *  nothing can remove what was already cut in half. */
+export const SECRET_SLACK = 1024;
+export const RAW_LINE_CHARS = MAX_LINE_CHARS + SECRET_SLACK;
 
 /** How many distinct reached requests one session records. The injection family
  *  fuzzes a de-duplicated set of routes, so this bounds the raw reach before the
@@ -144,15 +154,23 @@ export const MAX_LINE_CHARS = 4_000;
 const MAX_REACHED = 1_000;
 
 /** keepLine adds one line to a bounded list and says whether it was kept. A
- *  line over the length cap is cut, with the number of characters cut named,
- *  because one stack trace or one data URL must not be the megabyte that
- *  the count cap was meant to prevent. */
+ *  line over the raw cap is cut at RAW_LINE_CHARS with no note, because the
+ *  visible clip happens later, after the scrub: a secret that straddles the
+ *  visible bound must stay whole here so scrubReported can remove it whole.
+ *  The count cap and the dropped count are unchanged. */
 export function keepLine(list: string[], line: string): boolean {
   if (list.length >= MAX_LINES) return false;
-  list.push(line.length > MAX_LINE_CHARS
-    ? `${line.slice(0, MAX_LINE_CHARS)} ... (${line.length - MAX_LINE_CHARS} more characters)`
-    : line);
+  list.push(line.length > RAW_LINE_CHARS ? line.slice(0, RAW_LINE_CHARS) : line);
   return true;
+}
+
+/** clipReported applies the visible clip that keepLine deliberately postponed.
+ *  Text at or under the cap is returned unchanged. Longer text is cut at
+ *  MAX_LINE_CHARS and the number of characters cut is named, so a report line
+ *  never reads as complete when it was cut. */
+export function clipReported(text: string): string {
+  if (text.length <= MAX_LINE_CHARS) return text;
+  return `${text.slice(0, MAX_LINE_CHARS)} ... (${text.length - MAX_LINE_CHARS} more characters)`;
 }
 
 /** withDropped is a bounded list as the evidence reports it: the lines that
