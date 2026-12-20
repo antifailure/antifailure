@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseXml, fromIOS, fromAndroid, AxSourceError } from '../src/drivers/axsource.ts';
 import { snapshotFrom, type AxNode } from '../src/drivers/ax.ts';
-import { isPlayable, mobileSnapshot, xpathLiteral, runMobile } from '../src/drivers/mobile.ts';
+import { isPlayable, mobileSnapshot, xpathLiteral, runMobile, recordingName } from '../src/drivers/mobile.ts';
 import { judgeAll } from '../src/workflow.ts';
 import { finalJudgement } from '../src/execute.ts';
 import { driverFor, surfaces } from '../src/drivers/driver.ts';
@@ -334,6 +334,22 @@ function boxes(...specs: readonly (readonly [string, Buffer])[]): Buffer {
     return Buffer.concat([head, body]);
   }));
 }
+
+test('two workflows never share a recording file', () => {
+  // Both recorders overwrite an existing file, so two workflows written to
+  // one name left the first result pointing at the second one's video.
+  const names = ['Sign in', 'Sign-in', 'sign in', '登录', 'Регистрация', '注册', 'Sign in!'];
+  const files = names.map(recordingName);
+  assert.equal(new Set(files).size, names.length, files.join(', '));
+  for (const file of files) {
+    assert.match(file, /^[a-zA-Z0-9._-]+$/, `${file} is not a plain filename`);
+  }
+  // The same workflow is written to the same file every run, and the name a
+  // person would look for is still the readable part of it.
+  assert.equal(recordingName('Sign in'), recordingName('Sign in'));
+  assert.match(recordingName('Sign in'), /^Sign-in-[0-9a-f]{8}$/);
+  assert.match(recordingName('登录'), /^workflow-[0-9a-f]{8}$/);
+});
 
 test('a recording is playable only when it actually carries its index', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'af-mob-'));
