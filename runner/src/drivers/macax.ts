@@ -144,6 +144,28 @@ async function helper(): Promise<string> {
   }
 }
 
+/** readerFailure says why the reader failed without repeating its command
+ *  line. Node's own message for a failed command is `Command failed:` and
+ *  the command line, and the reader's argument is the whole request: for a
+ *  fill, that includes the value being typed. Reported as the run's detail,
+ *  it put that value in the result, where the step for the same fill
+ *  deliberately names the field and not the value. What the reader printed
+ *  to stderr is its own account, and is kept. */
+export function readerFailure(
+  err: Error & { code?: unknown; killed?: boolean; signal?: unknown },
+  stderr: string,
+): string {
+  const said = stderr.trim();
+  if (said) return said;
+  if (err.killed && err.signal === 'SIGTERM') {
+    return `it did not answer within ${HELPER_TIMEOUT_MS} ms and was stopped.`;
+  }
+  if (typeof err.signal === 'string' && err.signal) return `it was stopped by ${err.signal} and said nothing.`;
+  if (typeof err.code === 'number') return `it exited ${err.code} and said nothing.`;
+  if (typeof err.code === 'string' && err.code) return `it could not be started (${err.code}).`;
+  return 'it failed and said nothing.';
+}
+
 /** ask runs one helper request and returns its answer.
  *
  * osascript is spawned per request rather than held open, because the
@@ -160,9 +182,7 @@ async function ask(request: Record<string, unknown>): Promise<HelperOk> {
       { timeout: HELPER_TIMEOUT_MS, maxBuffer: 32 * 1024 * 1024 },
       (err, stdout, stderr) => {
         if (err) {
-          reject(new AxError(
-            `The accessibility reader could not run: ${stderr.trim() || err.message}`,
-          ));
+          reject(new AxError(`The accessibility reader could not run: ${readerFailure(err, stderr)}`));
           return;
         }
         resolve(stdout);
