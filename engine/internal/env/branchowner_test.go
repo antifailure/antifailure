@@ -773,11 +773,14 @@ func TestRecordOwner_CreatesRegistryAtomically(t *testing.T) {
 	// Verify permissions
 	info, err := os.Stat(regPath)
 	require.NoError(t, err)
-	require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
-
 	dirInfo, err := os.Stat(filepath.Dir(regPath))
 	require.NoError(t, err)
-	require.Equal(t, os.FileMode(0o700), dirInfo.Mode().Perm())
+	if runtime.GOOS != "windows" {
+		// Windows has no POSIX permission bits: Go reports 0666 for any file
+		// that is not read only, so the mode says nothing there.
+		require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+		require.Equal(t, os.FileMode(0o700), dirInfo.Mode().Perm())
+	}
 }
 
 // TestRecordOwnerSetsACorruptRegistryAside tests that a registry nobody can
@@ -802,7 +805,11 @@ func TestRecordOwnerSetsACorruptRegistryAside(t *testing.T) {
 
 	info, err := os.Stat(regPath)
 	require.NoError(t, err)
-	require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	if runtime.GOOS != "windows" {
+		// Windows has no POSIX permission bits: Go reports 0666 for any file
+		// that is not read only, so the mode says nothing there.
+		require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	}
 }
 
 // TestRecordOwner_ConcurrentWritesDontLoseEntries tests that concurrent writes
@@ -1573,7 +1580,9 @@ func TestParseIOPlatformUUID(t *testing.T) {
 // TestIoregIsCalledByAbsolutePath tests that the platform id is read by the absolute
 // path of ioreg, so a PATH entry that another program shadows cannot answer for it.
 func TestIoregIsCalledByAbsolutePath(t *testing.T) {
-	require.True(t, filepath.IsAbs(ioregPath), ioregPath)
+	// ioreg is a macOS path, so it is absolute in the slash form on every
+	// platform; filepath.IsAbs asks for a drive letter on Windows.
+	require.True(t, strings.HasPrefix(ioregPath, "/"), ioregPath)
 }
 
 // TestCIIdentityWithoutARunnerNameHasNoRunOrder tests that a GitHub job whose runner
