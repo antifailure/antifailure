@@ -111,3 +111,28 @@ test("the runs page mounts the report and the report reads the pull request", ()
   const view = readFileSync(new URL("./reportmarkdown.tsx", import.meta.url), "utf8");
   assert.ok(view.includes("parseReport("), "the renderer never calls the parser this file tests");
 });
+
+// A report is written from what a run observed, so a link in it can carry text
+// the tested application chose. React 19 blocks a javascript: href today; this
+// does not lean on that, and turns any link it would not follow into its label.
+test("a link to anything but the web, mail or this site is kept as its label", () => {
+  for (const href of [
+    "javascript:alert%281%29",
+    "JavaScript:alert%281%29",
+    " javascript:alert%281%29",
+    "java\tscript:alert%281%29",
+    "data:text/html;base64,PHNjcmlwdD4=",
+    "vbscript:msgbox%281%29",
+    "//evil.example/x",
+    "/\\evil.example/x",
+  ]) {
+    assert.deepEqual(segments(`[t](${href})`), [{ kind: "text", text: "t" }], href);
+    assert.deepEqual(segments(`<a href="${href}">t</a>`), [{ kind: "text", text: "t" }], href);
+  }
+});
+
+test("web, mail and relative links are still links", () => {
+  for (const href of ["https://x.example/a", "http://x.example", "mailto:a@x.example", "/runs?run=1", "#top", "report.md"]) {
+    assert.deepEqual(segments(`[t](${href})`), [{ kind: "link", text: "t", href }], href);
+  }
+});
