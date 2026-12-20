@@ -458,6 +458,68 @@ describe('the environments projection', {
     assert.equal(Number(again[0]!.n), 1)
   })
 
+  it('keeps a preview address only when it is http or https, and still applies the event that carried another', async () => {
+    // preview_url is rendered as a link, on the console's environment list and
+    // on the operators' twin page, and it comes from a machine this service
+    // does not trust. Every one of these fits in the length the column allows,
+    // and the length was the only thing checked.
+    const refused = [
+      'javascript:alert(document.cookie)',
+      'JavaScript:alert(1)',
+      'java\tscript:alert(1)',
+      '\u0001javascript:alert(1)',
+      'data:text/html,<script>alert(1)</script>',
+      'vbscript:msgbox(1)',
+      'file:///etc/passwd',
+      'httpx://preview.example.test',
+      '//preview.example.test/app',
+      'preview.example.test',
+    ]
+    const ids = refused.map((_, i) => envId(`scheme-${i}`))
+    const res = await send(refused.map((url, i) => event('environment.ready', ids[i]!, 1, {
+      payload: { preview_url: url },
+    })))
+
+    // Accepted and applied, not rejected. A rejected event is not stored, so
+    // the environment would never read running because of one field, and a
+    // whole batch refused is one the engine spools and sends again.
+    assert.equal(res.status, 202)
+    assert.equal(res.body.accepted, refused.length)
+    assert.equal(res.body.rejected, 0)
+    assert.equal(res.body.unprojected, 0)
+    for (const [i, url] of refused.entries()) {
+      const row = await one(ids[i]!)
+      assert.equal(row.state, 'running', `the event carrying ${JSON.stringify(url)} was not applied`)
+      assert.equal(row.preview_url, null, `${JSON.stringify(url)} was stored as a preview address`)
+    }
+  })
+
+  it('stores an http or https preview address as it was sent, and a refused one never replaces it', async () => {
+    const id = envId('scheme-kept')
+    await send([event('environment.ready', id, 2, {
+      payload: { preview_url: '  HTTP://127.0.0.1:3000/app?tab=1 ' },
+    })])
+    assert.equal((await one(id)).preview_url, 'HTTP://127.0.0.1:3000/app?tab=1')
+
+    await send([event('environment.ready', id, 3, {
+      payload: { preview_url: 'javascript:alert(1)' },
+    })])
+    // And through the statement an engine too old to name its repository
+    // reaches, which writes the same column.
+    await send([{
+      id: randomUUID(),
+      type: 'environment.ready',
+      envId: id,
+      sequence: 4,
+      occurredAt: h.clock.now().toISOString(),
+      payload: { preview_url: 'data:text/html,<script>alert(1)</script>' },
+    }])
+
+    const row = await one(id)
+    assert.equal(Number(row.last_sequence), 4, 'the later events still advanced the row')
+    assert.equal(row.preview_url, 'HTTP://127.0.0.1:3000/app?tab=1')
+  })
+
   // -------------------------------------------------------------------------
   // What happens when the sender cannot say who it is
   // -------------------------------------------------------------------------

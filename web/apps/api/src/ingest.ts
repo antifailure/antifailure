@@ -503,7 +503,7 @@ async function applyEnvironment(
 
   const sequence = event.sequence ?? 0
   const payload = event.payload ?? {}
-  const previewUrl = text(payload.preview_url, 2048)
+  const previewUrl = webAddress(payload.preview_url, 2048)
   const runtime = text(payload.runtime, 200)
   const golden = text(payload.golden_version, 200)
   const branch = text(payload.branch, 255)
@@ -1204,6 +1204,31 @@ function text(value: unknown, max: number): string | null {
   const trimmed = value.trim()
   if (trimmed.length === 0 || trimmed.length > max) return null
   return trimmed
+}
+
+/**
+ * An http or https address, bounded, or null.
+ *
+ * For preview_url, which the console renders as a link on the environments
+ * page and on the operators' twin page, so a length alone let javascript: and
+ * data: through. Parsed with the URL parser a browser uses for a link rather
+ * than matched by hand, so a tab inside the scheme or a control character in
+ * front of it cannot make this and the browser read two different schemes.
+ * Kept as it was sent, not as the parser rewrites it.
+ *
+ * Null like any field the column cannot hold, never a rejection: a rejected
+ * event is not stored, so its environment would not advance, and the row
+ * keeps the last address that was good.
+ */
+function webAddress(value: unknown, max: number): string | null {
+  const address = text(value, max)
+  if (address === null) return null
+  try {
+    const { protocol } = new URL(address)
+    return protocol === 'http:' || protocol === 'https:' ? address : null
+  } catch {
+    return null
+  }
 }
 
 /**
