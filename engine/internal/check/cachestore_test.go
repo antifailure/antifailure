@@ -85,6 +85,10 @@ func TestCacheLocation_RefusesACacheDirectoryInsideTheRepository(t *testing.T) {
 	t.Setenv("HOME", root)
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(root, ".cache"))
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	// Windows reads neither HOME nor XDG: os.UserCacheDir is %LocalAppData% and
+	// os.UserConfigDir is %AppData%, so those are pointed the same way.
+	t.Setenv("LocalAppData", filepath.Join(root, ".cache"))
+	t.Setenv("AppData", filepath.Join(t.TempDir(), "config"))
 
 	_, _, _, err := CacheLocation(root)
 	require.Error(t, err, "a cache directory inside the repository must be refused")
@@ -164,6 +168,9 @@ func TestCacheLocation_RefusesAKeyDirectoryInsideTheRepository(t *testing.T) {
 	t.Setenv("HOME", root)
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(root, ".config"))
+	// Windows reads %LocalAppData% and %AppData% instead, as above.
+	t.Setenv("LocalAppData", filepath.Join(t.TempDir(), "cache"))
+	t.Setenv("AppData", filepath.Join(root, ".config"))
 
 	_, _, _, err := CacheLocation(root)
 	require.Error(t, err)
