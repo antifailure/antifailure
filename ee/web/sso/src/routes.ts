@@ -65,6 +65,7 @@ import {
 import { provision, ProvisioningRefused } from './provision.ts'
 import { spendRecoveryCode, BreakGlassRefused } from './enforce.ts'
 import { keyFromEnv, open as openSecret, SecretUnavailable } from './secrets.ts'
+import { callerAddress } from './address.ts'
 
 /** How long a browser has to come back from the identity provider. */
 export const LOGIN_TTL_MS = 10 * 60 * 1000
@@ -78,6 +79,10 @@ export interface SsoOptions {
   appBaseUrl: string
   /** Set false only for local HTTP development. */
   secureCookies?: boolean
+  /** How many proxies every request passes through, which decides the entry of
+   *  X-Forwarded-For that is the caller. One when absent, the ingress alone,
+   *  which is the community server's default for AF_TRUSTED_PROXY_HOPS. */
+  trustedProxyHops?: number
   /** The key the stored client secret is encrypted under. Read once, at
    *  registration, so a missing one is a startup failure and not a failure on
    *  the first login somebody attempts. */
@@ -637,7 +642,8 @@ async function finish(
   const issued = await issueSession(options.pool, options.clock, {
     userId: result.userId,
     orgId: connection.orgId,
-    ip: c.req.header('x-forwarded-for') ?? undefined,
+    // One address or nothing. The header is a list, and the column is inet.
+    ip: callerAddress(c.req.header('x-forwarded-for'), options.trustedProxyHops),
     userAgent: c.req.header('user-agent') ?? undefined,
     // Rotation. A cookie planted before the sign-in cannot ride the login that
     // follows it.
@@ -687,6 +693,11 @@ async function breakGlass(c: Context, options: SsoOptions): Promise<Response> {
     return c.json({ error: 'Send the organization and the recovery code.' }, 400)
   }
 
+  // Read once, for the audit entry and for the session both. The entry the
+  // trusted proxy wrote, never the whole header: what a caller typed in front
+  // of it is not evidence of where a recovery code was spent from.
+  const ip = callerAddress(c.req.header('x-forwarded-for'), options.trustedProxyHops)
+
   try {
     await spendRecoveryCode({
       pool: options.pool,
@@ -694,7 +705,7 @@ async function breakGlass(c: Context, options: SsoOptions): Promise<Response> {
       userId: session.userId,
       code,
       now: options.clock.now(),
-      ip: c.req.header('x-forwarded-for') ?? null,
+      ip: ip ?? null,
       userAgent: c.req.header('user-agent') ?? null,
     })
   } catch (err) {
@@ -709,7 +720,7 @@ async function breakGlass(c: Context, options: SsoOptions): Promise<Response> {
   const issued = await issueSession(options.pool, options.clock, {
     userId: session.userId,
     orgId,
-    ip: c.req.header('x-forwarded-for') ?? undefined,
+    ip,
     userAgent: c.req.header('user-agent') ?? undefined,
     replacing: token,
   })

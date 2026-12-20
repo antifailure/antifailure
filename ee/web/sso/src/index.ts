@@ -104,3 +104,5 @@ export {
 } from './enforce.ts'
 
 export { keyFromEnv, seal, open, SecretUnavailable } from './secrets.ts'
+
+export { trustedProxyHopsFrom } from './address.ts'

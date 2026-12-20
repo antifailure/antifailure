@@ -104,7 +104,10 @@ describe('OIDC end to end', { skip: hasDatabase ? false : 'no Postgres at AF_TES
 
     const response = await h.request(
       `/sso/oidc/${org.handle}/callback?code=the-code&state=${encodeURIComponent(state)}`,
-      { headers: { 'x-forwarded-for': '203.0.113.61' } },
+      // Two entries, which is what arrives when the request crossed a proxy
+      // before the ingress. The whole header used to go to an inet column,
+      // and this sign-in answered 500 after the state had been consumed.
+      { headers: { 'x-forwarded-for': '10.1.2.3, 203.0.113.61' } },
     )
     assert.equal(response.status, 302, await response.text())
     const cookie = cookieFrom(response)
@@ -125,9 +128,13 @@ describe('OIDC end to end', { skip: hasDatabase ? false : 'no Postgres at AF_TES
       `ada is not a member: ${JSON.stringify(members)}`,
     )
 
-    const rows = await h.admin<{ org_id: string }[]>`
-      SELECT org_id FROM sessions WHERE token_hash = ${hashToken(cookie)}`
+    const rows = await h.admin<{ org_id: string; ip: string | null }[]>`
+      SELECT org_id, host(ip) AS ip FROM sessions WHERE token_hash = ${hashToken(cookie)}`
     assert.equal(rows[0]?.org_id, org.orgId)
+    assert.equal(
+      rows[0]?.ip, '203.0.113.61',
+      'the session does not carry the address the trusted proxy reported',
+    )
   })
 
   it('refuses a token carrying a nonce from a different login', async () => {

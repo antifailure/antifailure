@@ -20,11 +20,14 @@
 import { describe, it, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import postgres from 'postgres'
-import { migrate } from '@antifailure/db'
+import { createPool, migrate } from '@antifailure/db'
+import { CSRF_HEADER, SESSION_COOKIE, csrfTokenFor, hashToken, issueSession, systemClock } from '@antifailure/api'
+import { generateCode, hashCode } from '@antifailure-ee/sso'
 import {
   COMMUNITY_ENTRY,
   ENTERPRISE_ENTRY,
   adminUrl,
+  appUrl,
   available,
   licenseFor,
   seed,
@@ -201,6 +204,79 @@ describe('the enterprise entry point', { skip: hasDatabase ? false : 'no Postgre
     // must not be printing an enterprise mount line, or the check that the
     // enterprise one does would pass on any process at all.
     assert.doesNotMatch(community.output(), /extension sso is mounted/)
+  })
+
+  // -------------------------------------------------------------------------
+  // The proxy count reaches the routes this entry point mounts
+  // -------------------------------------------------------------------------
+
+  it('records the caller, not the outer proxy, when a recovery code is spent behind two proxies', async () => {
+    // AF_TRUSTED_PROXY_HOPS is read by boot.ts for the community routes. The
+    // single sign-on routes write a session row and an audit entry of their
+    // own, and an entry point that did not hand them the count would have them
+    // take the last entry of X-Forwarded-For on every installation. Behind a
+    // second proxy that entry is the proxy, so every recovery code would be
+    // audited as spent from the installation's own front door. A process and
+    // an environment variable, because the count is only ever set that way.
+    const behindTwo = await startEntryPoint(ENTERPRISE_ENTRY, {
+      AF_ORG: org.slug,
+      AF_LICENSE_PUBLIC_KEYS: key.publicKeys,
+      AF_LICENSE_KEY: licenseFor(key, org.slug, ['sso']),
+      AF_TRUSTED_PROXY_HOPS: '2',
+    })
+    const pool = createPool({ url: appUrl(), max: 1, connectTimeoutSeconds: 30, statementTimeoutSeconds: 60 })
+    let tenant: Seeded | undefined
+    let ownerId: string | undefined
+    try {
+      // An organization of its own, because this case writes to the audit log
+      // and the shared one is removed with a single DELETE.
+      tenant = await seed(admin)
+      const [owner] = await admin<{ id: string }[]>`
+        INSERT INTO users (github_id, github_login, email, name)
+        VALUES (${Math.floor(Math.random() * 1e12)}, ${`owner-${tenant.slug}`}, ${`owner@${tenant.slug}.test`}, 'Owner')
+        RETURNING id`
+      ownerId = owner!.id
+      await admin`INSERT INTO members (org_id, user_id, role) VALUES (${tenant.orgId}, ${ownerId}, 'owner')`
+      const code = generateCode()
+      await admin`INSERT INTO sso_break_glass_codes (org_id, code_hash) VALUES (${tenant.orgId}, ${hashCode(code)})`
+      const issued = await issueSession(pool, systemClock, { userId: ownerId, orgId: null })
+
+      const response = await behindTwo.get('/sso/break-glass', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          cookie: `${SESSION_COOKIE}=${issued.token}`,
+          [CSRF_HEADER]: csrfTokenFor(issued.token),
+          // What the caller typed, then the caller as the outer proxy saw
+          // them, then the outer proxy as the ingress saw it.
+          'x-forwarded-for': '192.0.2.200, 203.0.113.81, 10.0.0.9',
+        },
+        body: JSON.stringify({ orgId: tenant.orgId, code }),
+      })
+      assert.equal(response.status, 200, `the recovery code did not sign the owner in: ${await response.text()}`)
+
+      const token = new RegExp(`${SESSION_COOKIE}=([^;]+)`).exec(response.headers.get('set-cookie') ?? '')?.[1]
+      assert.ok(token, 'no new session was issued')
+      const sessions = await admin<{ ip: string | null }[]>`
+        SELECT host(ip) AS ip FROM sessions WHERE token_hash = ${hashToken(token)}`
+      assert.equal(
+        sessions[0]?.ip, '203.0.113.81',
+        'the session row does not carry the entry two from the end, so the count never reached the route',
+      )
+      const audit = await admin<{ detail: { ip?: string | null } }[]>`
+        SELECT detail FROM audit_entries
+        WHERE org_id = ${tenant.orgId} AND action = 'sso.break_glass.used'`
+      assert.equal(audit.length, 1, 'the break-glass sign-in was not audited')
+      assert.equal(audit[0]!.detail.ip, '203.0.113.81', 'the audit entry names the outer proxy and not the caller')
+    } finally {
+      await behindTwo.stop()
+      await pool.close()
+      if (tenant) {
+        await admin`DELETE FROM audit_entries WHERE org_id = ${tenant.orgId}`
+        await admin`DELETE FROM organizations WHERE id = ${tenant.orgId}`
+      }
+      if (ownerId) await admin`DELETE FROM users WHERE id = ${ownerId}`
+    }
   })
 
   // -------------------------------------------------------------------------
