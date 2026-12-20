@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -176,7 +177,11 @@ func TestCoverageDraft_PrintsAndWritesStubsAndNeverTouchesTheManifest(t *testing
 	require.Equal(t, got.stdout, string(drafts), "the file holds the text that was printed")
 	info, err := os.Stat(filepath.Join(dir, coverageDir, coverageDraftsName))
 	require.NoError(t, err)
-	require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	if runtime.GOOS != "windows" {
+		// Windows has no POSIX permission bits: Go reports 0666 for any file
+		// that is not read only, so the mode says nothing there.
+		require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	}
 
 	after, err := os.ReadFile(manifestPath)
 	require.NoError(t, err)
