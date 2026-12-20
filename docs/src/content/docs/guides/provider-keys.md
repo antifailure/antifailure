@@ -199,6 +199,12 @@ error keeps working.
 What comes back carries one extra header, `x-antifailure-cost-usd`, so a run can
 say what it spent without asking again.
 
+A call that could not reach the provider at all costs nothing. A call that
+reached it and never got an answer back, because the answer took longer than
+five minutes or the connection closed partway through, is charged the most it
+could have cost. The provider may well have finished it and billed for it, and
+nothing came back to say how much.
+
 ### What is refused, and why
 
 **No allowance left**: `402`, and the request never reaches the provider. A `402`
@@ -208,6 +214,21 @@ client that treats it as an authentication problem will loop.
 **A model with no configured price**: `400`, before the call. Discovering an
 unpriced model afterwards means the money is already spent and the only choice
 left is whether to lie about it. The message names the model and how to price it.
+
+**An OpenAI request with no completion cap**: `400`, before the call. The
+allowance is held against the most a call can cost, and without
+`max_completion_tokens` (or `max_tokens`) that is the model's own limit. Every
+one of the `n` choices a request asks for is held for, because every one is
+billed. Anthropic requires `max_tokens` already.
+
+**Content whose cost the request does not show**: `400`, before the call. A
+document or image given by URL or file id, a PDF (billed by its pages, not its
+size), and a tool the provider runs itself, such as web search or code
+execution. Each is held against the most a call can cost, and nothing in the
+request says what that is: a hundred bytes naming a PDF can be a hundred
+pages. Send the text, or images inline. Each inline image is held for more
+than a provider charges for one, and a request with tools for the prompt the
+provider adds to describe them.
 
 **A streamed request**: `400`. Neither caller in this product streams today, and
 a pass-through that could not read usage out of the stream would cost money and
