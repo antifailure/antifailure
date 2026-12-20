@@ -73,7 +73,8 @@ const Hero = () => (
               alt="Heedeo"
               width={98}
               height={30}
-            />          </div>
+            />
+          </div>
         </div>
         <Link
           className="text-[15px] leading-none tracking-extra-tight text-gray-new-40 transition-colors duration-200 hover:text-black-pure"
