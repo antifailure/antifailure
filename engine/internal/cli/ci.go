@@ -925,7 +925,7 @@ func readDatabase(
 	}
 	if savePath != "" {
 		body, mErr := json.MarshalIndent(
-			insights.Baseline{Report: full.Stats, Plans: full.Plans}, "", "  ")
+			insights.BaselineOf(full), "", "  ")
 		if mErr == nil {
 			if wErr := os.WriteFile(savePath, body, 0o644); wErr != nil {
 				e.Out.Printf("  could not save the baseline: %v\n", wErr)
