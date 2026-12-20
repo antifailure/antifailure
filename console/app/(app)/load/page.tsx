@@ -324,7 +324,11 @@ function Load() {
   if (runId) {
     return (
       <Page title="Run" lede="What this run did, what it found, and how to run it again.">
+        {/* Keyed by the run, so moving to another run through a retry link or
+            the back button starts a fresh view rather than carrying the last
+            one's "Stopping" and notes onto a run nobody acted on. */}
         <RunView
+          key={runId}
           runId={runId}
           onClose={() => router.push("/load")}
           onOpenRun={openRun}
