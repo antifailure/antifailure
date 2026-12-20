@@ -117,7 +117,7 @@ func New(opts Options) (*Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("controlplane: the control plane address is not a URL: %w", err)
 	}
-	if base.Scheme != "https" && base.Hostname() != "localhost" && base.Hostname() != "127.0.0.1" {
+	if cleartext(base) {
 		// A token sent over plain HTTP to anywhere but the local machine is a
 		// token on the wire. Refused rather than warned about, because a
 		// warning during a CI run is a warning nobody reads.
@@ -149,8 +149,8 @@ func New(opts Options) (*Client, error) {
 	httpClient := opts.HTTP
 	uploadClient := opts.HTTP
 	if httpClient == nil {
-		httpClient = airgap.Client(airgap.SiteControlPlane, 30*time.Second)
-		uploadClient = airgap.Client(airgap.SiteControlPlane, UploadTimeout)
+		httpClient = guarded(airgap.Client(airgap.SiteControlPlane, 30*time.Second))
+		uploadClient = guarded(airgap.Client(airgap.SiteControlPlane, UploadTimeout))
 	}
 	return &Client{
 		baseURL:  base,
@@ -161,6 +161,43 @@ func New(opts Options) (*Client, error) {
 		clock:    c,
 		redactor: opts.Redactor,
 	}, nil
+}
+
+// cleartext reports whether a request to u would cross a network unencrypted.
+// Plain HTTP to this machine does not: that is a control plane under
+// development, and its traffic never leaves the machine.
+func cleartext(u *url.URL) bool {
+	return u.Scheme != "https" && u.Hostname() != "localhost" && u.Hostname() != "127.0.0.1"
+}
+
+// guarded gives a client this package built its redirect policy.
+//
+// New refuses a plain HTTP address, and a redirect is an address the far end
+// chooses instead. net/http decides whether the Authorization header follows
+// one by the host name alone, whatever the scheme. So a control plane that
+// answered over TLS with a Location naming itself over plain HTTP, which is
+// the address a server believes it has when the proxy in front of it has
+// dropped the forwarded scheme, was presented the same bearer token a second
+// time in the clear, on every batch.
+//
+// Every address a request is sent on to has to pass the rule New applies to
+// the first, so a redirect that stays on TLS is followed as before. Replacing
+// the policy also drops net/http's own ten hop limit, so this states it rather
+// than losing it.
+func guarded(c *http.Client) *http.Client {
+	c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if cleartext(req.URL) {
+			return errors.New("the server answered with a redirect to an address that is not https, " +
+				"and a token must not follow it in the clear. Make it redirect to https. If it is " +
+				"behind a proxy, check that the proxy passes the original scheme on")
+		}
+		if len(via) >= 10 {
+			return errors.New("stopped after ten redirects. Check the server, or the proxy in front " +
+				"of it, for a redirect loop")
+		}
+		return nil
+	}
+	return c
 }
 
 // bearer reads the credential currently presented.
@@ -495,12 +532,28 @@ func (c *Client) do(ctx context.Context, method, path string, body io.Reader) (*
 
 	res, err := c.http.Do(req)
 	if err != nil {
-		// The URL is included and the token is not. A transport error names the
-		// host, which is what somebody needs to see, and nothing else about the
-		// request.
-		return nil, fmt.Errorf("controlplane: could not reach %s: %w", c.baseURL.Host, err)
+		// The host is named, which is what somebody needs to see, and nothing
+		// else about the request is: not the token, and not the rest of the
+		// address, which the transport's own error quotes in front of its
+		// reason.
+		return nil, fmt.Errorf("controlplane: could not reach %s: %w", c.baseURL.Host, transportCause(err))
 	}
 	return res, nil
+}
+
+// transportCause is why a request failed, without the address net/http quotes
+// in front of the reason.
+//
+// A *url.Error prints the whole request URL and masks a password and nothing
+// else. A user name and a query are printed as given, and both are places a
+// token is put, so a message written to name the host alone carried the rest
+// of the address behind it into the build log.
+func transportCause(err error) error {
+	var quoted *url.Error
+	if errors.As(err, &quoted) {
+		return quoted.Err
+	}
+	return err
 }
 
 func (c *Client) statusError(res *http.Response) error {

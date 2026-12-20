@@ -180,10 +180,13 @@ func (h *Hook) Check(ctx context.Context, req extension.EnvironmentRequest) erro
 }
 
 func (h *Hook) checkEgress(req extension.EnvironmentRequest) error {
-	denied := make(map[string]bool, len(h.policy.DeniedHosts))
+	// Sorted, so that the entry a rule is told about when it runs into two of
+	// them does not change when somebody reorders the list.
+	denied := make([]string, 0, len(h.policy.DeniedHosts))
 	for _, host := range h.policy.DeniedHosts {
-		denied[denyKey(host)] = true
+		denied = append(denied, denyKey(host))
 	}
+	sort.Strings(denied)
 
 	// Sorted, so that a repository violating the policy for two hosts is told
 	// about the same one every time rather than whichever the map reached first.
@@ -198,14 +201,35 @@ func (h *Hook) checkEgress(req extension.EnvironmentRequest) error {
 		// blocked. Refusing the rule outright would mean a repository cannot
 		// document that it deliberately blocks something, which is exactly the
 		// thing a policy wants to encourage.
-		if mode != "block" && matchesAny(normalized, denied) {
-			return &Refusal{
-				Policy: "egress deny list",
-				Detail: fmt.Sprintf(
-					"%s is on the organization's deny list and this manifest names it in %s mode. "+
-						"Change the rule to block, or ask an administrator to remove it from the list.",
-					host, mode),
+		//
+		// A wildcard is held to every entry it shares a host with, and a block
+		// rule for the denied host elsewhere in the manifest does not rescue
+		// it. The policy engine would let that more specific rule win, but this
+		// hook is told each rule's host and mode and not its paths or methods,
+		// and a block rule confined to one path leaves the rest of the host to
+		// the wildcard.
+		if entry, on := deniedBy(normalized, denied); on && mode != "block" {
+			detail := fmt.Sprintf(
+				"%s is on the organization's deny list and this manifest names it in %s mode. "+
+					"Change the rule to block, or ask an administrator to remove it from the list.",
+				host, mode)
+			// A rule that is a pattern is not itself on the list, it runs into
+			// something that is, and the sentence above would send its author
+			// looking for a wildcard nobody wrote there. Blocking is still a
+			// way out, and so is naming hosts, which is the one that keeps the
+			// rule doing what it was written for.
+			//
+			// It says overlaps where reaches would read more easily, because
+			// the rule may be in a mode that answers locally, and everywhere
+			// else in this package reaching a host means contacting it.
+			if strings.Contains(normalized, "*") && entry != normalized {
+				detail = fmt.Sprintf(
+					"the rule for %s is in %s mode and overlaps %s, which is on the organization's "+
+						"deny list. Name the hosts the repository needs in place of the wildcard, "+
+						"change the rule to block, or ask an administrator to remove %s from the list.",
+					host, mode, entry, entry)
 			}
+			return &Refusal{Policy: "egress deny list", Detail: detail}
 		}
 
 		if len(h.policy.AllowedModes) > 0 && mode != "" && !contains(h.policy.AllowedModes, mode) {
@@ -449,15 +473,6 @@ func (h *Hook) checkPlacement(req extension.EnvironmentRequest) error {
 	return nil
 }
 
-// matchesAny reports whether a host matches a deny entry, treating a wildcard
-// the way the egress policy does.
-//
-// Both wildcard shapes the policy engine compiles are handled here, and that
-// is not tidiness. A deny entry the list understands less well than the
-// manifest does is a deny list that silently permits: an organization writing
-// s3.*.amazonaws.com would have had it compared as a literal string, matched
-// nothing, and refused nothing, while reading in the console as though it
-// covered every region.
 // denyKey is a host as the deny list compares it: lowercased, with a port and
 // a trailing dot removed.
 //
@@ -475,36 +490,93 @@ func denyKey(host string) string {
 	return strings.TrimSuffix(h, ".")
 }
 
-func matchesAny(host string, denied map[string]bool) bool {
-	if denied[host] {
+// hostPattern is a host the way the egress policy compiles one.
+//
+// Every wildcard shape the policy engine compiles is read here, and that is
+// not tidiness. A deny entry the list understands less well than the manifest
+// does is a deny list that silently permits: an organization writing
+// s3.*.amazonaws.com would have had it compared as a literal string, matched
+// nothing, and refused nothing, while reading in the console as though it
+// covered every region.
+//
+// Both sides are compiled, because both sides can be patterns. The list was
+// once asked only whether a rule's host, taken as a name, satisfied an entry,
+// and a rule for *.evil.com is not the name api.evil.com: the manifest carrying
+// it passed a list naming api.evil.com, and the sidecar forwarded
+// api.evil.com through the wildcard.
+type hostPattern struct {
+	// every is the lone star, which names every host.
+	every bool
+	// leading is a leading star, which stands for one or more labels.
+	leading bool
+	// labels are what follows it. A star among them is exactly one label.
+	labels []string
+}
+
+func compileHost(key string) hostPattern {
+	if key == "*" {
+		return hostPattern{every: true}
+	}
+	var p hostPattern
+	if rest, found := strings.CutPrefix(key, "*."); found {
+		p.leading, key = true, rest
+	}
+	p.labels = strings.Split(key, ".")
+	return p
+}
+
+// meets reports whether some host satisfies both patterns.
+//
+// Compared label by label from the right, which is where two hosts have to
+// agree. A leading star absorbs whatever the other side has in front of that,
+// as long as there is at least one label for it to stand for, which is what
+// keeps an apex out of reach of its own wildcard.
+func (p hostPattern) meets(q hostPattern) bool {
+	if p.every || q.every {
 		return true
 	}
-	for entry := range denied {
-		switch {
-		case strings.HasPrefix(entry, "*."):
-			suffix := entry[1:]
-			if strings.HasSuffix(host, suffix) && len(host) > len(suffix) {
-				return true
-			}
-		case strings.Contains(entry, "*"):
-			star := strings.IndexByte(entry, '*')
-			head, tail := entry[:star], entry[star+1:]
-			if !strings.HasSuffix(head, ".") || !strings.HasPrefix(tail, ".") {
-				continue
-			}
-			if !strings.HasPrefix(host, head) || !strings.HasSuffix(host, tail) {
-				continue
-			}
-			middle := len(host) - len(head) - len(tail)
-			if middle < 1 {
-				continue
-			}
-			if !strings.Contains(host[len(head):len(head)+middle], ".") {
-				return true
-			}
+	np, nq := len(p.labels), len(q.labels)
+	switch {
+	case p.leading && q.leading:
+	case p.leading:
+		if nq <= np {
+			return false
+		}
+	case q.leading:
+		if np <= nq {
+			return false
+		}
+	default:
+		if np != nq {
+			return false
 		}
 	}
-	return false
+	for i := 1; i <= min(np, nq); i++ {
+		a, b := p.labels[np-i], q.labels[nq-i]
+		if a != b && a != "*" && b != "*" {
+			return false
+		}
+	}
+	return true
+}
+
+// deniedBy returns the deny entry a rule's host runs into.
+//
+// The entry itself when the list carries the host as written, and otherwise the
+// first entry, in the list's sorted order, that shares a host with it.
+func deniedBy(host string, denied []string) (string, bool) {
+	for _, entry := range denied {
+		if entry == host {
+			return entry, true
+		}
+	}
+	pattern := compileHost(host)
+	for _, entry := range denied {
+		if pattern.meets(compileHost(entry)) {
+			return entry, true
+		}
+	}
+	return "", false
 }
 
 func contains(list []string, want string) bool {

@@ -119,6 +119,14 @@ export interface StartOptions {
    * and no suite that registered only one of them could ever have seen it.
    */
   scim?: boolean
+  /**
+   * How many proxies the installation says every request crosses.
+   *
+   * Handed to the extension and to the server both, because the session row
+   * and the rate limiter choose the caller's entry of X-Forwarded-For by the
+   * same count. Absent is one, the ingress alone.
+   */
+  trustedProxyHops?: number
 }
 
 export async function start(options: StartOptions = {}): Promise<Harness> {
@@ -171,6 +179,7 @@ export async function start(options: StartOptions = {}): Promise<Harness> {
       baseUrl: BASE_URL,
       appBaseUrl: APP_URL,
       secureCookies: false,
+      trustedProxyHops: options.trustedProxyHops,
       encryptionKey: ENCRYPTION_KEY,
       seats: options.seats === undefined ? undefined : async () => options.seats ?? null,
       fetch: fakeFetch,
@@ -191,6 +200,7 @@ export async function start(options: StartOptions = {}): Promise<Harness> {
     github: {} as never,
     clock,
     secureCookies: false,
+    trustedProxyHops: options.trustedProxyHops,
     appBaseUrl: APP_URL,
   })
 

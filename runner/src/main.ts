@@ -16,7 +16,7 @@ import { run, type Job, type WorkflowResult } from './execute.ts';
 import { addUsage, type Usage } from './usage.ts';
 import { explore, type Exploration } from './explore.ts';
 import { accessProbe } from './access.ts';
-import { CommandInbox } from './inbox.ts';
+import { engineInbox } from './inbox.ts';
 import { exitCodeFor } from './verdict.ts';
 import { callModel, fromEnvironment, type ModelConfig } from './model.ts';
 import { cassetteFromEnvironment } from './cassette.ts';
@@ -208,15 +208,7 @@ async function main(): Promise<number> {
     live,
     ...(doc.headless === undefined ? {} : { headless: doc.headless }),
     ...(doc.af
-      ? {
-          inbox: new CommandInbox(async (args) => {
-            const { stdout } = await exec(doc.af!, [...args], {
-              cwd: doc.work_dir ?? process.cwd(),
-              maxBuffer: 32 * 1024 * 1024,
-            });
-            return stdout;
-          }),
-        }
+      ? { inbox: engineInbox(doc.af, doc, (file, args, options) => exec(file, [...args], options)) }
       : {}),
   };
 

@@ -498,11 +498,24 @@ export async function identify(
       FROM users u
       JOIN members m ON m.user_id = u.id AND m.org_id = ${found.org_id}::uuid
       JOIN organizations o ON o.id = m.org_id
-      WHERE u.id = ${found.user_id}::uuid`)
+      WHERE u.id = ${found.user_id}::uuid
+        AND u.suspended_at IS NULL`)
     const row = rows[0]
     // A token whose membership has been removed is not an identity any more.
     // The token still exists; the person is no longer in the organization, and
     // answering with a stale role is how a removed member keeps working.
+    //
+    // A suspended ACCOUNT is refused by the same read, for the reason
+    // resolveSession gives. Suspension was enforced where a session is
+    // resolved and nowhere else, so an operator's Suspend signed somebody out
+    // of the console and left the terminal they had logged in answering
+    // whoami and, where the token had been approved for it, minting engine
+    // tokens and storing provider keys until its ninety days ran out. Read on
+    // every request rather than acted on once, so restoring the account brings
+    // the terminal back without anybody logging in again.
+    //
+    // authenticateEngine in src/ingest.ts makes the same read, because the
+    // engine routes accept this token too and never come through here.
     if (!row) return null
     return {
       login: row.github_login,

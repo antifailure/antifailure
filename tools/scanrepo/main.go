@@ -24,16 +24,30 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"github.com/antifailure/antifailure/engine/pkg/livekey"
 )
 
 // skipDirs are not source and would make the scan slow and noisy.
+//
+// A NAME IS NOT A PLACE, and this list is names. `bin` was meant to be the
+// build output at the root and it matched a directory of that name at any
+// depth, which is the mistake .gitignore records having cost this repository
+// twice. web/packages/db/bin holds the staging seeder's entry point, it is
+// tracked source, and this scan never opened it: a credential pasted into
+// that file was reported as a clean tree with the file count one short.
+//
+// So a name here skips a directory only while git tracks nothing under it. A
+// directory holding tracked files is source whatever it is called, and it is
+// read. See trackedDirs.
 var skipDirs = map[string]bool{
 	".git": true, "node_modules": true, "dist": true, "bin": true,
 	".next": true, "vendor": true, "test-results": true, "playwright-report": true,
@@ -161,13 +175,19 @@ func main() {
 // the list. Skipping quietly is what this tool used to do.
 func scan(root string) (Result, error) {
 	var res Result
+	tracked, trackedErr := trackedDirs(root)
+	if trackedErr != nil {
+		res.Unreadable = append(res.Unreadable, fmt.Sprintf(
+			"every directory named like build output under %s (%v). Run git ls-files "+
+				"there and repair what it reports", root, trackedErr))
+	}
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			res.Unreadable = append(res.Unreadable, fmt.Sprintf("%s (%v)", path, err))
 			return nil
 		}
 		if d.IsDir() {
-			if skipDirs[d.Name()] {
+			if skipDirs[d.Name()] && !tracked[relSlash(root, path)] {
 				return fs.SkipDir
 			}
 			return nil
@@ -199,4 +219,90 @@ func scan(root string) (Result, error) {
 	})
 	sort.Strings(res.Unreadable)
 	return res, err
+}
+
+// trackedDirs returns every directory under root that holds a file git
+// tracks, as slash separated paths relative to root.
+//
+// It is what tells source from build output when both carry the same name.
+// The index is asked once, because it is the one list of what this repository
+// would publish: a directory git tracks nothing under cannot ship a credential
+// in a commit, and one it tracks a file under can.
+//
+// Outside a checkout there is no index to ask and the names decide alone,
+// which is how a tree that was never cloned is scanned, and most of this
+// tool's own tests. Inside one, an index that cannot be read is an error
+// rather than an empty answer: falling back to the names there would reopen
+// the hole in exactly the checkout where git is missing or misconfigured, and
+// report a clean tree while doing it.
+func trackedDirs(root string) (map[string]bool, error) {
+	out, err := exec.Command("git", "-C", root, "ls-files", "-z").Output()
+	if err != nil {
+		if !insideCheckout(root) {
+			return nil, nil
+		}
+		var said string
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			if text := strings.TrimSpace(string(exit.Stderr)); text != "" {
+				said = ": " + text
+			}
+		}
+		return nil, fmt.Errorf("git could not list what it tracks: %w%s", err, said)
+	}
+	dirs := map[string]bool{}
+	for _, dir := range strings.Split(string(out), "\x00") {
+		// Every directory above the file, stopping at the first one already
+		// recorded, since everything above that one is recorded too.
+		for {
+			slash := strings.LastIndexByte(dir, '/')
+			if slash < 0 {
+				break
+			}
+			dir = dir[:slash]
+			if dirs[dir] {
+				break
+			}
+			dirs[dir] = true
+		}
+	}
+	return dirs, nil
+}
+
+// insideCheckout reports whether root, or a directory above it, holds a .git.
+//
+// That is where git looks for a repository, and the scan has to look in the
+// same places: a check of root alone would call a subdirectory of a broken
+// checkout a tree that was never cloned, and read it by the names.
+//
+// The path grows by one ".." at a time and is never cleaned. Cleaning works
+// on the text, and above a symbolic link the text and the disk disagree about
+// which directory is the parent. git starts from where root really is, and so
+// does this. A root that is not there ends the search at once, and the walk
+// reports it.
+func insideCheckout(root string) bool {
+	const sep = string(filepath.Separator)
+	for dir := root; ; dir += sep + ".." {
+		if _, err := os.Lstat(dir + sep + ".git"); err == nil {
+			return true
+		}
+		here, err := os.Stat(dir)
+		if err != nil {
+			return false
+		}
+		// The top of the file system is its own parent.
+		above, err := os.Stat(dir + sep + "..")
+		if err != nil || os.SameFile(here, above) {
+			return false
+		}
+	}
+}
+
+// relSlash is a walked path as git spells it: relative to root, with slashes.
+func relSlash(root, walked string) string {
+	rel, err := filepath.Rel(root, walked)
+	if err != nil {
+		return ""
+	}
+	return filepath.ToSlash(rel)
 }

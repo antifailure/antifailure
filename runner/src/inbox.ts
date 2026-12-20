@@ -170,6 +170,53 @@ function describeMatch(want: Match): string {
   return parts.length > 0 ? parts.join(' ') : 'anything';
 }
 
+/** engineArguments is one engine command as the runner sends it: the command,
+ *  and the environment it is about.
+ *
+ *  Told nothing, the engine reads the branch that is checked out in the
+ *  directory it runs in. That is the wrong environment for the baseline the
+ *  security check brings up beside the one under test, which is driven from
+ *  the same directory under a branch name of its own, and for a run that was
+ *  given a branch other than the one checked out.
+ *  The runner pressed sign in on the baseline's page, the link was captured in
+ *  the baseline's inbox, and the wait below looked in the candidate's inbox
+ *  for thirty seconds and gave up, for every sign in that reads a link or a
+ *  code. A persona that signs in with a session was handed one minted for the
+ *  candidate. The baseline was then compared as an application nobody had
+ *  signed in to.
+ *
+ *  One argument rather than a flag and a value, so a branch whose name begins
+ *  with a dash is still a name.
+ */
+export function engineArguments(args: readonly string[], branch: string | undefined): string[] {
+  return branch ? [...args, `--branch=${branch}`] : [...args];
+}
+
+/** How the engine binary is run. main.ts hands over execFile; a test hands
+ *  over something that writes down what it was asked. */
+export type EngineExec = (
+  file: string,
+  args: readonly string[],
+  options: { readonly cwd: string; readonly maxBuffer: number },
+) => Promise<{ readonly stdout: string }>;
+
+/** engineInbox is the inbox of the environment a job drives, read through the
+ *  engine that sent the job. Every command it sends names the job's branch. */
+export function engineInbox(
+  af: string,
+  job: { readonly work_dir?: string; readonly branch?: string },
+  exec: EngineExec,
+): CommandInbox {
+  const cwd = job.work_dir ?? process.cwd();
+  return new CommandInbox(async (args) => {
+    const { stdout } = await exec(af, engineArguments(args, job.branch), {
+      cwd,
+      maxBuffer: 32 * 1024 * 1024,
+    });
+    return stdout;
+  });
+}
+
 /** CommandInbox reads the inbox through the engine's own command.
  *
  * Going through af rather than talking to the sidecar directly means the

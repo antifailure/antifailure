@@ -13,8 +13,9 @@
 //     JSON Web Token shapes, and passwords inside connection strings.
 //   - Exact rules match values the engine actually loaded. The secrets
 //     subsystem registers each one the moment it is read, in plain, base64,
-//     and percent encoded forms, because a value that survives a round trip
-//     through an HTTP client or a container environment often arrives encoded.
+//     percent encoded and JSON string forms, because a value that survives a
+//     round trip through an HTTP client, a container environment or a JSON
+//     encoder often arrives encoded.
 //
 // The redactor never logs what it redacted. Reporting "redacted a Stripe live
 // key" tells an attacker reading the log which line was interesting.
@@ -23,6 +24,7 @@ package redact
 import (
 	"bufio"
 	"encoding/base64"
+	"encoding/json"
 	"io"
 	"net/url"
 	"regexp"
@@ -264,7 +266,7 @@ func NewWithRules(rules []Rule) *Redactor {
 }
 
 // Register adds a secret value to be replaced wherever it appears, in plain,
-// base64 standard, base64 URL, and percent encoded forms.
+// base64 standard, base64 URL, percent encoded, and JSON string forms.
 //
 // It reports whether the value was long enough to register. A shorter value is
 // ignored rather than registered, because a short exact match produces false
@@ -282,6 +284,7 @@ func (r *Redactor) Register(secret string) bool {
 		url.QueryEscape(secret),
 		url.PathEscape(secret),
 	}
+	forms = append(forms, jsonStringForms(secret)...)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
@@ -308,6 +311,42 @@ func (r *Redactor) Register(secret string) bool {
 	})
 	r.exact.Store(&exactSet{values: next, filter: newMatcher(next, false)})
 	return true
+}
+
+// jsonStringForms returns secret as it reads inside a JSON string, without the
+// surrounding quotes, in both spellings encoding/json writes: the default,
+// which also rewrites an ampersand and an angle bracket, and the one an
+// encoder writes with HTML escaping turned off.
+//
+// The event sinks and the telemetry spool encode an event first and redact
+// the encoded line second. A password holding an ampersand, a quote or a
+// backslash is in that line as \u0026, \" or \\, so the plain form never
+// matched it and the value went to the log file whole. A value ending in a
+// backslash was replaced, but the plain form took the first half of its \\
+// and left the second to escape whatever followed, so the line was no longer
+// JSON and the readers of the log and the spool skipped the event. A spelling
+// that differs from the plain form is longer than it, and Register replaces
+// the longest first.
+//
+// For a value the encoder writes unchanged, which is the common credential,
+// both spellings are the plain form, and Register's duplicate check drops
+// them.
+func jsonStringForms(secret string) []string {
+	out := make([]string, 0, 2)
+	for _, escapeHTML := range []bool{true, false} {
+		var b strings.Builder
+		enc := json.NewEncoder(&b)
+		enc.SetEscapeHTML(escapeHTML)
+		if err := enc.Encode(secret); err != nil {
+			continue
+		}
+		quoted := strings.TrimSuffix(b.String(), "\n")
+		if len(quoted) < 2 {
+			continue
+		}
+		out = append(out, quoted[1:len(quoted)-1])
+	}
+	return out
 }
 
 // loadExact returns the current exact set, which callers must treat as read

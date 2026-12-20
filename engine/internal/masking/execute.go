@@ -241,9 +241,10 @@ func (e *Executor) Apply(ctx context.Context, conn *pgx.Conn, plan Plan) (Result
 		if err != nil {
 			res.Duration = e.clock.Since(started)
 			// Resumable is what the checkpoint promises for this table, not what the
-			// store said. A table with no primary key is never checkpointed.
+			// store said. A table with no primary key is never checkpointed, and
+			// neither is one whose key is rewritten, which is read whole (readWhole).
 			return res, interruption(ctx, err, tp.Table.String(), res.Rows,
-				e.checkpoints != nil && len(tp.OrderBy) > 0)
+				e.checkpoints != nil && len(tp.OrderBy) > 0 && !rewritesKey(tp))
 		}
 		res.Tables++
 	}
@@ -356,11 +357,46 @@ func describeProblems(problems []Assignment) string {
 	return strings.Join(parts, "; ")
 }
 
+// rewritesKey reports whether the plan rewrites a column of the table's own
+// primary key, which is the order its chunks are read in.
+func rewritesKey(tp TablePlan) bool {
+	for _, k := range tp.OrderBy {
+		for _, c := range tp.Columns {
+			if c.Column.Name == k {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// readWhole returns the plan to run for a table: unchanged, or with no chunking
+// when the table's primary key is itself rewritten.
+//
+// A chunk resumes after the last key the one before it read, and a rewrite
+// moves a key: one masked in an earlier chunk lands anywhere in the order,
+// including after the resume point, where a later chunk reads it again and
+// masks the masked value. A column elsewhere that shares the link, masked once,
+// then no longer joins it. A table that fits in one chunk is not spared: the
+// loop stops at a chunk that reads nothing, so it reads once more after the
+// last real key and finds every key that was masked to a value past it. That
+// is a few keys of a table of random ones, and every key when the real ones
+// sort before the masked ones. Read whole, every row is read before any is
+// written, at the cost of holding the table's rewritten columns in memory,
+// which is what a table with no key at all already costs.
+func readWhole(tp TablePlan) TablePlan {
+	if rewritesKey(tp) {
+		tp.ChunkSize = 0
+	}
+	return tp
+}
+
 // applyTable rewrites one table, chunk by chunk.
 func (e *Executor) applyTable(ctx context.Context, conn *pgx.Conn, tp TablePlan) (int64, bool, error) {
 	if len(tp.Columns) == 0 {
 		return 0, false, nil
 	}
+	tp = readWhole(tp)
 
 	var after []string
 	resumed := false

@@ -9,7 +9,7 @@
 
 import { registerExtension, setPermissionResolver, setSignInPolicy, type Clock, type Keyring } from '@antifailure/api'
 import type { Pool } from '@antifailure/db'
-import { ssoExtension, signInPolicy, keyFromEnv } from '@antifailure-ee/sso'
+import { ssoExtension, signInPolicy, keyFromEnv, trustedProxyHopsFrom } from '@antifailure-ee/sso'
 import { scimExtension } from '@antifailure-ee/scim'
 import { customRoleResolver, rbacExtension } from '@antifailure-ee/rbac'
 import { declare, licensed } from '@antifailure-ee/features'
@@ -185,6 +185,10 @@ export function registerEnterprise(options: RegisterOptions): Registered {
       baseUrl: options.baseUrl,
       appBaseUrl: options.appBaseUrl,
       secureCookies: options.secureCookies,
+      // The same count the community server selects a caller's address with,
+      // so a deployment behind two proxies records the caller on a sign-in
+      // through its identity provider and not its own outer proxy.
+      trustedProxyHops: trustedProxyHopsFrom(options.env),
       encryptionKey,
       // The seat limit, supplied at last.
       //

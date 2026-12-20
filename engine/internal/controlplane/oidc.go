@@ -116,10 +116,7 @@ func TokenFromWorkflowIdentity(ctx context.Context, opts WorkflowIdentityOptions
 	}
 	httpClient := opts.HTTP
 	if httpClient == nil {
-		// Bounded on purpose. This runs on the path that brings an environment
-		// up, and a control plane that accepts a connection and then never
-		// answers must not hold a build open indefinitely.
-		httpClient = airgap.Client(airgap.SiteControlPlaneID, 30*time.Second)
+		httpClient = identityClient()
 	}
 
 	identity, err := requestWorkflowIdentity(ctx, opts.Lookup, httpClient)
@@ -127,6 +124,17 @@ func TokenFromWorkflowIdentity(ctx context.Context, opts WorkflowIdentityOptions
 		return "", err
 	}
 	return exchangeWorkflowIdentity(ctx, identity, opts.BaseURL, httpClient)
+}
+
+// identityClient is the client the exchange uses when it is handed none.
+//
+// Bounded on purpose. This runs on the path that brings an environment up, and
+// a control plane that accepts a connection and then never answers must not
+// hold a build open indefinitely. Guarded, because both requests carry a
+// credential in a header: the runner's request token, then the identity it is
+// traded for.
+func identityClient() *http.Client {
+	return guarded(airgap.Client(airgap.SiteControlPlaneID, 30*time.Second))
 }
 
 // requestWorkflowIdentity asks the runner for the signed statement.
@@ -157,7 +165,7 @@ func requestWorkflowIdentity(
 		// The error names nothing from the request. The URL carries a token in
 		// its query on some runners and the header carries one on all of them,
 		// so neither goes into a message that ends up in a build log.
-		return "", fmt.Errorf("controlplane: the runner would not answer with a workflow identity: %w", err)
+		return "", fmt.Errorf("controlplane: the runner would not answer with a workflow identity: %w", transportCause(err))
 	}
 	defer func() { _ = res.Body.Close() }()
 
@@ -210,7 +218,7 @@ func exchangeWorkflowIdentity(
 
 	res, err := httpClient.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("controlplane: could not reach the control plane to exchange this job's identity: %w", err)
+		return "", fmt.Errorf("controlplane: could not reach the control plane to exchange this job's identity: %w", transportCause(err))
 	}
 	defer func() { _ = res.Body.Close() }()
 

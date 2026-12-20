@@ -347,6 +347,17 @@ func (o *Orchestrator) runnerDocument(job jobDocument) ([]byte, error) {
 	if job.Goals == nil {
 		job.Goals = []goalDoc{}
 	}
+	// Here rather than where each job is built, because there are five places
+	// that build one and the one that forgot would be a baseline again: the
+	// environment whose sign ins nobody watches. Every job reaches the runner
+	// through this function, and the security check's baseline sends its own
+	// through its own orchestrator, so the branch is the baseline's.
+	//
+	// The rolling deploy check is the one caller this does not help. It drives
+	// the previous release from the candidate's orchestrator, against an
+	// environment that has an identifier and no branch of its own, so its job
+	// names the candidate, which is what the runner read before.
+	job.Branch = o.opts.Branch
 	return json.Marshal(job)
 }
 
