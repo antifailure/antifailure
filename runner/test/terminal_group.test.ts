@@ -132,3 +132,23 @@ test('everything the program printed before it exited is still judged', { skip: 
   });
   assert.equal(results[0]!.outcome.verdict, 'pass', results[0]!.outcome.detail);
 });
+
+test('a program stopped for flooding its output takes its background child with it', { skip: !posix }, async (t) => {
+  // The output cap stops a program the way its time budget does. It used to
+  // stop only the program, so a wrapper that started something in the
+  // background and then printed without end left that child running after
+  // the run had moved on.
+  const { pidfile, pid } = scratch(t);
+  const results = await runTerminal({
+    workflows: [{
+      name: 'floods-and-leaves',
+      command: 'sh',
+      args: ['-c', `sleep 37 & echo $! > '${pidfile}'; while :; do echo "flood flood flood flood flood flood"; done`],
+      expect: ['Done'],
+      maxMs: 60_000,
+    }],
+  });
+  const result = results[0]!;
+  assert.equal(result.outcome.verdict, 'blocked', result.outcome.detail);
+  assert.ok(await gone(pid()), 'the background child outlived a program stopped for its output');
+});

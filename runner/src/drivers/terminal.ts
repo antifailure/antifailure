@@ -384,7 +384,7 @@ function driveThroughAPipe(
         // a forbidden string already printed is a fact, and anything else is
         // a program that did not finish inside what a run allows it.
         clearTimeout(timer);
-        child.kill('SIGKILL');
+        stopGroup(child);
         const forbidden = firstShown(workflow.never, output);
         settle(forbidden !== undefined
           ? { cause: 'expectation-not-met', detail: shownDetail(forbidden, 'output'), output }
