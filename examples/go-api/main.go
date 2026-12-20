@@ -106,6 +106,22 @@ func main() {
 				http.StatusUnprocessableEntity)
 			return
 		}
+		// Checked before the payment, not left to the foreign key. The insert
+		// below refuses an order for a customer that does not exist, but only
+		// after the payment has been taken, which leaves a payment with no
+		// order: the outcome the comment on the payment says must not happen.
+		var known bool
+		if err := pool.QueryRow(r.Context(),
+			`SELECT EXISTS (SELECT 1 FROM customers WHERE id = $1)`, in.CustomerID,
+		).Scan(&known); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if !known {
+			http.Error(w, fmt.Sprintf("customer %d does not exist", in.CustomerID),
+				http.StatusUnprocessableEntity)
+			return
+		}
 
 		// The payment happens before the row, and a failed payment means no
 		// order. This is the call the egress rule in the manifest is about:
