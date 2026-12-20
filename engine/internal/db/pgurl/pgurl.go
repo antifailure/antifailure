@@ -753,15 +753,30 @@ func (p *Provider) list(ctx context.Context, prefix string) ([]row, error) {
 	for attempt := 0; attempt < 3; attempt++ {
 		out, err := p.listOnce(ctx, prefix)
 		var pgErr *pgconn.PgError
-		if !errors.As(err, &pgErr) || pgErr.Code != "3D000" {
+		if !errors.As(err, &pgErr) || !droppedWhileListed(pgErr.Code) {
 			return out, err
 		}
-		// undefined_database: a database the snapshot still listed was gone
-		// by the time a function looked it up. Asking again sees the
-		// catalog without it.
 		lastErr = err
 	}
 	return nil, lastErr
+}
+
+// droppedWhileListed reports whether a listing failed because a database it
+// read was being dropped at the time, which asking again resolves.
+//
+// 3D000, undefined_database: a database the snapshot still listed was gone by
+// the time a function looked it up.
+//
+// 58P01, undefined_file: pg_database_size was walking the database's
+// directory while DROP DATABASE deleted it. On Linux a directory removed under
+// a reader ends the walk early and the size reads as zero, but on Windows the
+// half deleted directory cannot be read and the server raises "could not read
+// directory base/<oid>". It is the same drop, reported by the file system
+// instead of the catalog, and it failed TestAListingSurvivesADatabaseDroppedWhileItReads
+// on the Windows runner. A file genuinely missing from a database nobody is
+// dropping fails all three attempts and is returned, so it is not hidden.
+func droppedWhileListed(code string) bool {
+	return code == "3D000" || code == "58P01"
 }
 
 func (p *Provider) listOnce(ctx context.Context, prefix string) ([]row, error) {
