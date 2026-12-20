@@ -3814,7 +3814,7 @@ var patterns = []pattern{
 // comment beside it said the encoding was chosen because the validator refuses
 // a literal beginning with BEGIN.
 func Scan(text, where string) []Finding {
-	out := scanPatterns(text, where)
+	out := scanPatterns(text, where, true)
 	seen := map[string]bool{}
 	for _, f := range out {
 		seen[f.Prefix] = true
@@ -3830,7 +3830,13 @@ func Scan(text, where string) []Finding {
 }
 
 // scanPatterns is the literal pass, over the text exactly as it arrived.
-func scanPatterns(text, where string) []Finding {
+//
+// honorUnless controls whether excusing markers are consulted. The literal
+// pass over the text as it arrived honours them. The scan of decoded base64
+// content does not: decoded content is already a PEM private key bundle, and
+// an excuse that depends on what precedes a match is exactly what makes
+// skipping a covered tail decode unsound.
+func scanPatterns(text, where string, honorUnless bool) []Finding {
 	var out []Finding
 	seen := map[string]bool{}
 	for _, p := range patterns {
@@ -3857,7 +3863,7 @@ func scanPatterns(text, where string) []Finding {
 			if len(p.also) > 0 && !near(text, at, p.also) {
 				continue
 			}
-			if near(text, at, p.unless) {
+			if honorUnless && near(text, at, p.unless) {
 				continue
 			}
 			if seen[p.prefix] {
@@ -3927,7 +3933,9 @@ func scanEncoded(text, where string) []Finding {
 			if !ok {
 				continue
 			}
-			for _, f := range scanPatterns(decoded, where) {
+			// Decoded content is already a PEM bundle, so unless excuses are
+			// not consulted here: see scanPatterns.
+			for _, f := range scanPatterns(decoded, where, false) {
 				if seen[f.Prefix] {
 					continue
 				}
@@ -3950,12 +3958,19 @@ func scanEncoded(text, where string) []Finding {
 // sidecar's time, and the sidecar scans every request body it inspects, up to
 // eight megabytes, so one request from the application stalled its egress.
 //
-// Two facts make the repeats free without changing any answer. Every marker in
-// one run ends where that run ends, so the end is measured once. And decoding
-// from a later start that sits the same distance from the run's end modulo
-// four, inside what an earlier decode already read, yields exactly the tail of
-// what that decode produced: a key in the tail was in the whole, which was
-// scanned, and a whole that held no key has no tail that does.
+// Two facts make the repeats free without changing any answer, provided the
+// scan of decoded content ignores unless. Every marker in one run ends where
+// that run ends, so the end is measured once. And decoding from a later start
+// that sits the same distance from the run's end modulo four, inside what an
+// earlier decode already read, yields exactly the tail of what that decode
+// produced. A key in the tail was in the whole, which was scanned, so a whole
+// that held no key has no tail that does. That last step is only sound when
+// unless is not consulted: an excusing marker that sits before the tail can
+// excuse a key the tail would report, and the whole's near window reaches back
+// to it. The decoded scan does not consult unless. Without unless, also
+// corroboration only gains context in the whole and hasTail reads to the same
+// end, so a tail's matches are a subset of the whole's and skipping the tail
+// loses nothing.
 type encodedScan struct {
 	text string
 	// runFrom and runEnd are the last run measured: every byte between them
