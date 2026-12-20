@@ -292,7 +292,21 @@ type jobDocument struct {
 	Diversity *personality.Resolved `json:"diversity,omitempty"`
 	AF        string                `json:"af,omitempty"`
 	WorkDir   string                `json:"work_dir,omitempty"`
-	Attempts  int                   `json:"attempts,omitempty"`
+	// Branch names the environment this run drives, for the engine commands
+	// the runner makes on the way: the inbox it reads a sign in link or code
+	// from, and the session it asks for. Those commands run in WorkDir, and
+	// told nothing they read the branch checked out there. The baseline the
+	// security check brings up beside the candidate is driven from the
+	// candidate's directory under a branch name of its own, so the runner
+	// pressed sign in on the baseline's page, the link was captured in the
+	// baseline's inbox, and the runner waited thirty seconds on the
+	// candidate's inbox for it and gave up. Every sign in by link or by code
+	// on that baseline went that way, and the candidate's side effects were
+	// compared with an application nobody had signed in to. A run given
+	// --branch for a branch that is not the one checked out read the wrong
+	// inbox in the same way. See runnerDocument for where it is set.
+	Branch   string `json:"branch,omitempty"`
+	Attempts int    `json:"attempts,omitempty"`
 	// Concurrency is how many independent workflows the runner may run at once.
 	// Omitted when zero, so the runner's own default applies and the document
 	// reads as it did before this was a choice.

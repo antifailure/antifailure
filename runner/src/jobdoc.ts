@@ -49,6 +49,12 @@ export interface JobDocument {
    *  failed. */
   readonly af?: string;
   readonly work_dir?: string;
+  /** branch names the environment this job drives, and is handed back to the
+   *  engine on every command the runner sends it. Absent from an engine that
+   *  predates it, and then the engine reads the branch checked out in
+   *  work_dir, as it always did. See engineArguments in inbox.ts for what
+   *  that cost. */
+  readonly branch?: string;
   readonly attempts?: number;
   /** concurrency is how many `independent: true` workflows run at once. Absent
    *  means the runner's own default, which is AF_CONCURRENCY or the smaller of
