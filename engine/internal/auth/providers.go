@@ -92,7 +92,7 @@ var ErrScopeMissing = errors.New("this token does not carry the scope")
 // ListProviders reads what is configured. Needs providers.view.
 func (c *Client) ListProviders(ctx context.Context, token string) (Providers, error) {
 	var out Providers
-	err := c.do(ctx, http.MethodGet, "/v1/providers", token, nil, &out)
+	err := c.do(ctx, http.MethodGet, "/v1/providers", token, nil, &out, maxAnswer)
 	return out, err
 }
 
@@ -100,7 +100,7 @@ func (c *Client) ListProviders(ctx context.Context, token string) (Providers, er
 func (c *Client) SetProviderKey(ctx context.Context, token, provider, key string) (SavedKey, error) {
 	var out SavedKey
 	err := c.do(ctx, http.MethodPut, "/v1/providers/"+url.PathEscape(provider), token,
-		map[string]any{"key": key}, &out)
+		map[string]any{"key": key}, &out, maxAnswer)
 	return out, err
 }
 
@@ -109,7 +109,7 @@ func (c *Client) RemoveProviderKey(ctx context.Context, token, provider string) 
 	var out struct {
 		Revoked bool `json:"revoked"`
 	}
-	err := c.do(ctx, http.MethodDelete, "/v1/providers/"+url.PathEscape(provider), token, nil, &out)
+	err := c.do(ctx, http.MethodDelete, "/v1/providers/"+url.PathEscape(provider), token, nil, &out, maxAnswer)
 	return out.Revoked, err
 }
 
@@ -117,13 +117,17 @@ func (c *Client) RemoveProviderKey(ctx context.Context, token, provider string) 
 func (c *Client) SetProviderBudget(ctx context.Context, token, provider string, capUSD float64) (ProviderBudget, error) {
 	var out ProviderBudget
 	err := c.do(ctx, http.MethodPut, "/v1/providers/"+url.PathEscape(provider)+"/budget", token,
-		map[string]any{"capUsd": capUSD}, &out)
+		map[string]any{"capUsd": capUSD}, &out, maxAnswer)
 	return out, err
 }
 
 // do is the one place a request is built, so that a key placed in a body cannot
 // end up in a query string by somebody adding a call in a hurry.
-func (c *Client) do(ctx context.Context, method, path, token string, body any, out any) error {
+//
+// limit is how much of a successful answer is read: maxAnswer, or wholeAnswer
+// for the one answer that has no ceiling of its own. A refusal is held to
+// maxAnswer whichever it is.
+func (c *Client) do(ctx context.Context, method, path, token string, body any, out any, limit int64) error {
 	var reader *strings.Reader
 	if body != nil {
 		encoded, err := json.Marshal(body)
@@ -163,7 +167,7 @@ func (c *Client) do(ctx context.Context, method, path, token string, body any, o
 		var payload struct {
 			Error string `json:"error"`
 		}
-		_ = json.NewDecoder(res.Body).Decode(&payload)
+		_ = decodeAnswer(res.Body, &payload, maxAnswer)
 		switch {
 		case res.StatusCode == http.StatusUnauthorized:
 			return ErrNotSignedIn
@@ -180,7 +184,7 @@ func (c *Client) do(ctx context.Context, method, path, token string, body any, o
 	if out == nil {
 		return nil
 	}
-	if err := json.NewDecoder(res.Body).Decode(out); err != nil {
+	if err := decodeAnswer(res.Body, out, limit); err != nil {
 		return fmt.Errorf("read the answer from %s: %w", c.shown(path), err)
 	}
 	return nil
