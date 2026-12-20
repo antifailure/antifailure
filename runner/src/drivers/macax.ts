@@ -297,6 +297,12 @@ export async function openMac(target: MacTarget): Promise<AxSurface> {
   // asked for.
   if (state['locked'] === true) throw new AxError(LOCKED_SCREEN, true, true);
 
+  // Looked for BEFORE launching. `open -a` on an application that is already
+  // running brings that copy forward rather than starting another, and the
+  // process found afterwards is then the person's own, with whatever they
+  // had open in it. Only a process this surface started is quit at the end.
+  const alreadyRunning = target.bundlePath ? await findPid(target.name) : undefined;
+
   let launched: ChildProcess | undefined;
   if (target.bundlePath) {
     // `open` rather than exec'ing the binary, so the application is launched
@@ -347,10 +353,12 @@ export async function openMac(target: MacTarget): Promise<AxSurface> {
   // can aim a failing case at is scaffolding however reasonable it sounds.
   if (!ready) throw new AxError(`${target.name} never opened a window: ${lastError}`);
 
-  return macSurface(found, target, launched);
+  return macSurface(found, target, launched, alreadyRunning !== found);
 }
 
-function macSurface(pid: number, target: MacTarget, launched?: ChildProcess): AxSurface {
+function macSurface(
+  pid: number, target: MacTarget, launched: ChildProcess | undefined, startedHere: boolean,
+): AxSurface {
   let tree: AxNode | undefined;
   let where = { url: `macos://${target.name}`, title: target.name };
 
@@ -413,8 +421,10 @@ function macSurface(pid: number, target: MacTarget, launched?: ChildProcess): Ax
     async close(): Promise<void> {
       // Only an application this surface launched is closed. Attaching to
       // something a person already had open and then quitting it would take
-      // their work with it.
-      if (!target.bundlePath) return;
+      // their work with it. Naming a bundle is not enough to say it was
+      // launched here: an application that was already running when the run
+      // asked for it is that person's copy, brought forward, not a new one.
+      if (!target.bundlePath || !startedHere) return;
       launched?.kill();
       await new Promise<void>((resolve) => {
         execFile('kill', [String(pid)], () => resolve());

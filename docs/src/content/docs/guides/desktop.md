@@ -80,6 +80,12 @@ opening a bundle returns before the application is ready, so the process still
 has to be found afterwards. It belongs to a native application only, and an
 Electron one carrying it is refused rather than quietly ignored.
 
+An application the run opened is quit when the run ends. One that was already
+running when the run asked for it is a copy somebody had open: opening the
+bundle brings that copy forward rather than starting another, the workflows are
+driven in it, and it is left running at the end with whatever was open in it.
+Quit it first for a run that starts from a fresh launch.
+
 The kind is stated rather than guessed from the path, because a wrong guess
 means an application driven the wrong way reports as an application that does
 not work.
