@@ -403,6 +403,10 @@ test("load seconds is a positive number, rounded to whole seconds", () => {
   // Zero and negative seconds are no duration at all, so the default stands.
   assert.deepEqual(loadRunArgs("web-42", "0", "", "", ""), { envId: "web-42" });
   assert.deepEqual(loadRunArgs("web-42", "-5", "", "", ""), { envId: "web-42" });
+  // Positive, but it rounds to zero: the zero this file promises never to
+  // send, and one the server refuses (seconds is at least 1).
+  assert.deepEqual(loadRunArgs("web-42", "0.4", "", "", ""), { envId: "web-42" });
+  assert.deepEqual(loadRunArgs("web-42", "0.5", "", "", ""), { envId: "web-42", seconds: 1 });
 });
 
 test("load scale may be fractional but must be positive", () => {
