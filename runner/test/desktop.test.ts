@@ -433,10 +433,35 @@ test('a native application is not handed an address it could never receive', () 
   assert.equal(withEnvironmentAddress(mac, 'http://127.0.0.1:39000'), mac);
 });
 
-test('with no environment behind the run, the application is launched as it was', () => {
-  const app: DesktopApp = { kind: 'electron', executablePath: 'unused' };
-  assert.equal(withEnvironmentAddress(app, undefined), app);
-  assert.equal(withEnvironmentAddress(app, ''), app);
+test('with no environment address, the application still gets no credential the runner holds', () => {
+  // An environment with no web service sends an empty address. Returning the
+  // target untouched left it with no env, and Playwright then starts the
+  // application with the runner's whole process environment.
+  const planted = { ANTHROPIC_API_KEY: 'sk-ant-planted', DATABASE_URL: 'postgres://u:planted@db/x', GITHUB_TOKEN: 'ghp_planted' };
+  const before = { ...process.env };
+  Object.assign(process.env, planted);
+  try {
+    for (const address of [undefined, '']) {
+      const app = withEnvironmentAddress({ kind: 'electron', executablePath: 'unused' }, address);
+      assert.ok(app.kind === 'electron');
+      assert.ok(app.env, `no environment for address ${JSON.stringify(address)}, so Playwright would hand over its own`);
+      for (const name of Object.keys(planted)) {
+        assert.equal(app.env[name], undefined, `${name} reached the application with address ${JSON.stringify(address)}`);
+      }
+      assert.equal(app.env['AF_BASE_URL'], undefined, 'no address is invented');
+      assert.equal(app.env['PATH'] ?? app.env['Path'], process.env['PATH'], 'it can still start');
+    }
+  } finally {
+    for (const name of Object.keys(planted)) {
+      if (before[name] === undefined) delete process.env[name]; else process.env[name] = before[name];
+    }
+  }
+});
+
+test('with no environment address, a variable the job set is kept', () => {
+  const app = withEnvironmentAddress({ kind: 'electron', executablePath: 'unused', env: { LEDGER_MODE: 'demo' } }, '');
+  assert.ok(app.kind === 'electron');
+  assert.equal(app.env?.['LEDGER_MODE'], 'demo');
 });
 
 test('runDesktop fails when the screen does not show what the workflow expected', async () => {

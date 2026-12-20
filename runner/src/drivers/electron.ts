@@ -22,6 +22,7 @@ import {
 } from './ax.ts';
 import type { Snapshot } from '../workflow.ts';
 import type { AxSurface } from './surface.ts';
+import { childEnvironment } from './childenv.ts';
 
 /** What one Electron application needs to be launched. */
 export interface ElectronTarget {
@@ -235,7 +236,11 @@ export async function openElectron(target: ElectronTarget): Promise<AxSurface> {
       executablePath: target.executablePath,
       args: [...(target.args ?? [])],
       ...(target.cwd ? { cwd: target.cwd } : {}),
-      ...(target.env ? { env: { ...target.env } } : {}),
+      // Always an environment, never Playwright's default. Handed none,
+      // Playwright starts the application with the runner's own process
+      // environment, which holds the model key and every credential the
+      // runner was started with. A caller that built one passes it through.
+      env: target.env ? { ...target.env } : childEnvironment(process.env, undefined, [], { gui: true }),
       timeout: target.timeoutMs ?? DEFAULT_TIMEOUT_MS,
     }));
   } catch (err) {
