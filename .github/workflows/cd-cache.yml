@@ -1,0 +1,46 @@
+# The layers the next deploy's build starts from.
+#
+# Apart from cd.yml so that writing the cache costs a deploy nothing: a job in
+# that workflow would hold its queue until the upload finished. A failure here
+# means a slower next build and nothing else.
+name: cd-cache
+
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: cd-cache
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/control-plane-enterprise
+
+jobs:
+  cache:
+    name: cache
+    runs-on: ubuntu-latest
+    if: github.repository == 'antifailure/antifailure'
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to ghcr.io
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Keep the layers
+        run: |
+          docker buildx build \
+            --cache-from "type=registry,ref=${IMAGE}:buildcache" \
+            --cache-to "type=registry,ref=${IMAGE}:buildcache,mode=max" \
+            -f deploy/docker/control-plane-enterprise.Dockerfile \
+            --output type=cacheonly \
+            .

@@ -67,6 +67,10 @@
 # the tested image with the maintenance job. It is created by a guarded hand
 # apply rather than by Terraform's configuration apply, so a deploy that runs
 # before that apply finds no such job, says so, and carries on.
+#
+# SKIP_MIGRATIONS=true leaves out the bootstrap execution in step 1, which costs
+# most of a minute and does nothing when no migration is new. The job itself
+# still moves to the tested image, after traffic, with the other jobs.
 
 set -euo pipefail
 
@@ -78,6 +82,9 @@ IMAGE="${5:?image reference, digest-pinned}"
 COMMIT="${6:?commit being deployed}"
 BASE_URL="${7:?public origin}"
 RESEAL_JOB="${RESEAL_JOB:-}"
+# Only the literal word true skips. cd.yml sets it when changed-since.sh proved
+# that nothing the bootstrap job runs has changed since the live commit.
+SKIP_MIGRATIONS="${SKIP_MIGRATIONS:-false}"
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -449,6 +456,51 @@ assert_connection_budget() {
 }
 
 # ---------------------------------------------------------------------------
+# Moving a scheduled or on demand job to the image that is now serving.
+#
+# The image is read back rather than assumed. A failure returns 1 with an error
+# annotation and rolls nothing back, because the application is healthy.
+# ---------------------------------------------------------------------------
+move_job() {
+  local label="$1" job="$2" title="$3" readback
+  say "updating $label job $job to the tested image"
+  if az containerapp job update -n "$job" -g "$RG" --image "$IMAGE" -o none; then
+    readback="$(az containerapp job show -n "$job" -g "$RG" \
+      --query "properties.template.containers[0].image" -o tsv 2>/dev/null || true)"
+    if [ "$readback" = "$IMAGE" ]; then
+      say "$label job now uses $IMAGE"
+      return 0
+    fi
+    echo "$label image read back as ${readback:-nothing}; expected $IMAGE"
+  fi
+  echo "::error title=$title::$APP is healthy on $COMMIT, but $job is not on $IMAGE. The application remains on the healthy revision."
+  return 1
+}
+
+# The re-sealing job, for the maintenance job's reason and at its point: after
+# both health gates, so a failed release never becomes the image that rewrites
+# every stored credential. Terraform ignores this job's image, so nothing else
+# moves it. Absent is a notice rather than a failure, because the job only
+# exists once the hand apply in docs/self-hosting/rotating-secrets has run; a
+# list that could not be READ is a failure, because it cannot say which.
+move_reseal_job() {
+  local present
+  if [ -z "$RESEAL_JOB" ]; then
+    say "no re-sealing job named, so none moved"
+    return 0
+  fi
+  if ! present="$(az containerapp job list -g "$RG" --query "[?name=='$RESEAL_JOB'].name" -o tsv)"; then
+    echo "::error title=Re-sealing job could not be read::the container app jobs in $RG could not be listed, so whether $RESEAL_JOB exists and which image it runs are unknown."
+    return 1
+  fi
+  if [ -z "$present" ]; then
+    echo "::notice title=No re-sealing job yet::$RESEAL_JOB does not exist in $RG. The guarded hand apply in docs/self-hosting/rotating-secrets creates it once, and every deploy after that moves it."
+    return 0
+  fi
+  move_job re-sealing "$RESEAL_JOB" "Re-sealing image stayed behind"
+}
+
+# ---------------------------------------------------------------------------
 # What is serving right now. Captured BEFORE anything changes, because it is
 # the thing we go back to, and reading it after a failure means reading it from
 # a system that is already in the state we are trying to escape.
@@ -463,6 +515,9 @@ say "currently serving: ${PREVIOUS:-nothing this script can name}"
 # ---------------------------------------------------------------------------
 # 1. Migrations, before traffic.
 # ---------------------------------------------------------------------------
+if [ "$SKIP_MIGRATIONS" = true ]; then
+  say "migrations skipped: nothing $BOOTSTRAP_JOB runs has changed since the live commit"
+else
 say "migration pre-check: running $BOOTSTRAP_JOB on the new image"
 
 az containerapp job update -n "$BOOTSTRAP_JOB" -g "$RG" --image "$IMAGE" -o none
@@ -472,7 +527,7 @@ say "bootstrap execution: $EXEC"
 
 # Poll rather than trusting a single read: the execution is Running for a while
 # and its terminal state is the only one worth acting on.
-for _ in $(seq 1 60); do
+for _ in $(seq 1 150); do
   STATUS="$(az containerapp job execution show -n "$BOOTSTRAP_JOB" -g "$RG" --job-execution-name "$EXEC" \
     --query "properties.status" -o tsv 2>/dev/null || echo Unknown)"
   case "$STATUS" in
@@ -484,7 +539,7 @@ for _ in $(seq 1 60); do
       exit 1
       ;;
   esac
-  sleep 5
+  sleep 2
 done
 
 if [ "${STATUS:-}" != "Succeeded" ]; then
@@ -493,6 +548,7 @@ if [ "${STATUS:-}" != "Succeeded" ]; then
   exit 1
 fi
 say "migrations applied"
+fi
 
 # ---------------------------------------------------------------------------
 # 2. The new revision, at zero traffic.
@@ -506,7 +562,7 @@ NEW="$APP--$SUFFIX"
 
 # Wait for it to be ready before checking it, so that a slow start is not read
 # as a failure.
-for _ in $(seq 1 60); do
+for _ in $(seq 1 150); do
   STATE="$(az containerapp revision show -n "$APP" -g "$RG" --revision "$NEW" \
     --query "properties.runningState" -o tsv 2>/dev/null || echo Unknown)"
   [ "$STATE" = "Running" ] && break
@@ -517,7 +573,7 @@ for _ in $(seq 1 60); do
       exit 1
       ;;
   esac
-  sleep 5
+  sleep 2
 done
 
 # The budget running out is a verdict too, and this loop used to have no way to
@@ -547,7 +603,7 @@ REV_FQDN="$(az containerapp revision show -n "$APP" -g "$RG" --revision "$NEW" \
 # ---------------------------------------------------------------------------
 if [ -n "$REV_FQDN" ] && [ "$REV_FQDN" != "None" ]; then
   say "smoke test on the new revision only: https://$REV_FQDN"
-  if ! "$HERE/health-gate.sh" "https://$REV_FQDN" "$COMMIT" 30 3; then
+  if ! "$HERE/health-gate.sh" "https://$REV_FQDN" "$COMMIT" 90 1; then
     say "THE NEW REVISION IS NOT HEALTHY. Traffic never moved; $PREVIOUS is still serving."
     az containerapp revision deactivate -n "$APP" -g "$RG" --revision "$NEW" -o none || true
     exit 1
@@ -586,7 +642,7 @@ if ! shift_traffic "$NEW"; then
 fi
 
 say "post-deploy health gate on $BASE_URL"
-if "$HERE/health-gate.sh" "$BASE_URL" "$COMMIT" 40 3; then
+if "$HERE/health-gate.sh" "$BASE_URL" "$COMMIT" 120 1; then
   say "DEPLOYED: $BASE_URL is serving $COMMIT from $NEW"
   reap_superseded "$NEW" "$PREVIOUS"
 
@@ -601,63 +657,31 @@ if "$HERE/health-gate.sh" "$BASE_URL" "$COMMIT" 40 3; then
   # A failure here does not roll back a healthy application. It makes the run
   # fail with the app serving and the scheduled job unchanged, which is the
   # exact state an operator has to repair.
-  maintenance_updated=true
-  say "updating scheduled maintenance job $MAINTENANCE_JOB to the tested image"
-  if az containerapp job update -n "$MAINTENANCE_JOB" -g "$RG" --image "$IMAGE" -o none; then
-    maintenance_image="$(az containerapp job show -n "$MAINTENANCE_JOB" -g "$RG" \
-      --query "properties.template.containers[0].image" -o tsv 2>/dev/null || true)"
-    if [ "$maintenance_image" = "$IMAGE" ]; then
-      say "maintenance job now uses $IMAGE"
-    else
-      maintenance_updated=false
-      echo "maintenance image read back as ${maintenance_image:-nothing}; expected $IMAGE"
-    fi
-  else
-    maintenance_updated=false
+  #
+  # The jobs move at the same time, because each update takes Azure twenty
+  # seconds and none depends on another. Each writes to its own file, printed
+  # whole afterwards, and one failing neither stops nor hides the others.
+  moves="$(mktemp -d)"
+  jobs_moved=true
+  move_job maintenance "$MAINTENANCE_JOB" "Maintenance image stayed behind" > "$moves/maintenance" 2>&1 &
+  maintenance_pid=$!
+  move_reseal_job > "$moves/reseal" 2>&1 &
+  reseal_pid=$!
+  bootstrap_pid=""
+  if [ "$SKIP_MIGRATIONS" = true ]; then
+    move_job bootstrap "$BOOTSTRAP_JOB" "Bootstrap image stayed behind" > "$moves/bootstrap" 2>&1 &
+    bootstrap_pid=$!
   fi
-  if [ "$maintenance_updated" != true ]; then
-    echo "::error title=Maintenance image stayed behind::$APP is healthy on $COMMIT, but $MAINTENANCE_JOB is not on $IMAGE. The application remains on the healthy revision."
+  wait "$maintenance_pid" || jobs_moved=false
+  wait "$reseal_pid" || jobs_moved=false
+  if [ -n "$bootstrap_pid" ]; then
+    wait "$bootstrap_pid" || jobs_moved=false
   fi
-
-  # The re-sealing job, for the maintenance job's reason and at its point: after
-  # both health gates, so a failed release never becomes the image that rewrites
-  # every stored credential. Terraform ignores this job's image, so nothing else
-  # moves it. Absent is a notice rather than a failure, because the job only
-  # exists once the hand apply in docs/self-hosting/rotating-secrets has run; a
-  # list that could not be READ is a failure, because it cannot say which.
-  reseal_updated=true
-  if [ -z "$RESEAL_JOB" ]; then
-    say "no re-sealing job named, so none moved"
-  else
-    reseal_present="$(az containerapp job list -g "$RG" --query "[?name=='$RESEAL_JOB'].name" -o tsv)" \
-      || reseal_present="__could_not_list__"
-    if [ "$reseal_present" = "__could_not_list__" ]; then
-      reseal_updated=false
-      echo "::error title=Re-sealing job could not be read::the container app jobs in $RG could not be listed, so whether $RESEAL_JOB exists and which image it runs are unknown."
-    elif [ -z "$reseal_present" ]; then
-      echo "::notice title=No re-sealing job yet::$RESEAL_JOB does not exist in $RG. The guarded hand apply in docs/self-hosting/rotating-secrets creates it once, and every deploy after that moves it."
-    else
-      say "updating re-sealing job $RESEAL_JOB to the tested image"
-      if az containerapp job update -n "$RESEAL_JOB" -g "$RG" --image "$IMAGE" -o none; then
-        reseal_image="$(az containerapp job show -n "$RESEAL_JOB" -g "$RG" \
-          --query "properties.template.containers[0].image" -o tsv 2>/dev/null || true)"
-        if [ "$reseal_image" = "$IMAGE" ]; then
-          say "re-sealing job now uses $IMAGE"
-        else
-          reseal_updated=false
-          echo "re-sealing image read back as ${reseal_image:-nothing}; expected $IMAGE"
-        fi
-      else
-        reseal_updated=false
-      fi
-      if [ "$reseal_updated" != true ]; then
-        echo "::error title=Re-sealing image stayed behind::$APP is healthy on $COMMIT, but $RESEAL_JOB is not on $IMAGE. The application remains on the healthy revision."
-      fi
-    fi
-  fi
+  cat "$moves"/*
+  rm -rf "$moves"
 
   assert_connection_budget
-  if [ "$maintenance_updated" != true ] || [ "$reseal_updated" != true ]; then
+  if [ "$jobs_moved" != true ]; then
     exit 1
   fi
   exit 0

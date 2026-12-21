@@ -46,9 +46,10 @@ concurrency:
   #                      descendant. It still refuses a cancelled run at the
   #                      tip, one with no successful descendant, a skipped run,
   #                      and every other conclusion that is not a verdict.
-  #   publish.yml, cd.yml  act only on a CI run whose conclusion is `success`
+  #   publish.yml        acts only on a CI run whose conclusion is `success`
   #                      for that run's own head sha. A cancelled run never
-  #                      publishes or deploys, and the next green head does.
+  #                      publishes, and the next green head does.
+  #   cd-rollback.yml    acts only on a failed job. A cancelled run is not one.
   #   deploy/cd/fresh-check.sh  moves production forward by ancestry only.
   #   tools/cigate       a release cut from a cancelled sha is refused.
   #   `blocking lane`    still fails on any needed job that was skipped or
@@ -537,6 +538,16 @@ jobs:
         # update have different safe end states. This runs the real deploy
         # script against fake Azure and health endpoints and proves all three.
         run: ./deploy/cd/deploy_test.sh
+
+      - name: A deploy skips only what did not change, and goes back when main is red
+        # Every push deploys without waiting for this workflow, so three scripts
+        # decide what reaches production and what is taken back out of it. Each
+        # runs for real: against throwaway repositories, and against a fake
+        # Azure, GitHub and origin for the rollback.
+        run: |
+          ./deploy/cd/fresh-check_test.sh
+          ./deploy/cd/changed-since_test.sh
+          ./deploy/cd/rollback_test.sh
 
       - name: The deploy refuses an environment that cannot run this edition
         # cd.yml deploys the enterprise image, whose entry point exits before it

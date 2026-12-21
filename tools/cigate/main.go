@@ -9,7 +9,7 @@
 // the commit worked, and nothing else did either.
 //
 // WHY IT WAITS FOR CI RATHER THAN CHECKING ANYTHING ITSELF. The same reasoning
-// cd.yml's gate is built on, and deliberately not a second opinion. CI already
+// publish.yml's gate is built on, and deliberately not a second opinion. CI already
 // ran on this commit and is the promise the repository makes about itself.
 // Running the checks again here would double the work and could disagree with
 // the first run, and then nobody knows which verdict was real.

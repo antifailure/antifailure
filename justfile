@@ -183,6 +183,7 @@ gate-full: _reports
     run "gate matches CI"                just gatecheck
     run "every script can be executed"   just execcheck
     run "deploy keeps jobs on one image" just deploycheck
+    run "deploy order and rollback"      just deployorder
     run "the deployed edition is the one sold" just editiondeploycheck
     run "configuration applies itself safely" just applycheck
     run "the rotation check command checks" just resealrunbookcheck
@@ -1880,6 +1881,13 @@ execcheck:
 # including every failure ordering that must leave maintenance unchanged.
 deploycheck:
     ./deploy/cd/deploy_test.sh
+
+# Every push to main deploys without waiting for CI. These are the scripts that
+# decide the order, what a deploy may skip, and when production goes back.
+deployorder:
+    ./deploy/cd/fresh-check_test.sh
+    ./deploy/cd/changed-since_test.sh
+    ./deploy/cd/rollback_test.sh
 
 # The deploy refuses an environment that cannot run the edition it is about to
 # be given, and says so after the shift when the origin does not serve it. Runs
