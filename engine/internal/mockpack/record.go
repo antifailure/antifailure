@@ -301,7 +301,8 @@ func leaks(s string) bool {
 			}
 		}
 	}
-	for _, span := range credentialValues(s) {
+	spans, _ := credentialValues(s)
+	for _, span := range spans {
 		value := s[span[0]:span[1]]
 		skipped := skipValueLead(value)
 		// A value that runs to the end of its line in markup, such as REDACTED</note>
@@ -749,7 +750,7 @@ func crossesGap(text string, runs []string, attr []bool, sep string, tick func()
 
 	// Detector 3: credential scan (keyValueMatch) - unchanged logic.
 	// Any credential name+separator span that crosses a boundary fails.
-	for ns, ne, vs, ok := keyValueMatch(text, 0); ok; ns, ne, vs, ok = keyValueMatch(text, vs) {
+	for ns, ne, vs, _, ok := keyValueMatch(text, 0); ok; ns, ne, vs, _, ok = keyValueMatch(text, vs) {
 		if isSecretName(normalizeName(text[ns:ne])) {
 			// span is [ns, vs) for credential name+separator
 			// spans a gap when ns < lo && vs >= hi.
@@ -1808,7 +1809,8 @@ func (s *sanitizer) elementValues(in string) string {
 func (s *sanitizer) keyValues(in string) string {
 	var b strings.Builder
 	last := 0
-	for _, span := range credentialValues(in) {
+	spans, _ := credentialValues(in)
+	for _, span := range spans {
 		s.report.Patterns++
 		b.WriteString(in[last:span[0]])
 		b.WriteString(secretPlaceholder)
@@ -1819,9 +1821,9 @@ func (s *sanitizer) keyValues(in string) string {
 }
 
 // credentialValues returns the spans of the values that belong to credential
-// names in text, as start and end offsets. A value runs to the end of its line.
-// A plain name is scanned again inside its value, so a credential name that
-// follows it on the same line is still found.
+// names in text, as start and end offsets, and how many bytes of text it read.
+// A value runs to the end of its line. A plain name is scanned again inside its
+// value, so a credential name that follows it on the same line is still found.
 //
 // The scan is a single left-to-right pass. strings.IndexAny jumps to each ':' or
 // '=', so the whole text is not handed to a regex. Matches use the same
@@ -1829,13 +1831,23 @@ func (s *sanitizer) keyValues(in string) string {
 // the previous match end. A name is [A-Za-z][A-Za-z0-9_.-]{1,60}, greedy up to
 // 61 characters total; a separator is ["']?\s*[:=]\s*, with \s = [ \t\n\f\r];
 // the value starts at the end of the optional trailing ["']?. A credential's
-// value is cut at the end of its line, and matches inside that value are
-// skipped, so no part of the text is read twice.
-func credentialValues(in string) [][2]int {
-	var spans [][2]int
+// value is cut at the end of its line, the end of a line is searched for only
+// once, and matches inside that value are skipped, so the scan reads each byte
+// of text a bounded number of times however many names share a line. It
+// returns that count so a test can check the work rather than the time: an
+// earlier scan read every name's value to the end of its line, and a long line
+// of name=value pairs made it quadratic.
+func credentialValues(in string) (spans [][2]int, scanned int) {
 	consumed := 0 // matches that start before this offset sit inside a value
 	lineEnd := -1 // end of the line the last value ran to, when it is still valid
-	for start, nameEnd, valueStart, ok := keyValueMatch(in, 0); ok; start, nameEnd, valueStart, ok = keyValueMatch(in, valueStart) {
+	pos := 0
+	for {
+		start, nameEnd, valueStart, read, ok := keyValueMatch(in, pos)
+		scanned += read
+		if !ok {
+			return spans, scanned
+		}
+		pos = valueStart
 		if start < consumed {
 			continue
 		}
@@ -1847,32 +1859,33 @@ func credentialValues(in string) [][2]int {
 			if i := strings.IndexAny(in[valueStart:], "\r\n"); i >= 0 {
 				end = valueStart + i
 			}
+			scanned += end - valueStart
 			lineEnd = end
 		}
 		spans = append(spans, [2]int{valueStart, lineEnd})
 		consumed = lineEnd
 	}
-	return spans
 }
 
 // keyValueMatch finds one match of the old key-value pattern at or after pos.
 // It returns the name start (match start and group 1 start), the name end
-// (group 1 end), the value start (group 3 end, where the value begins), and
-// whether any match exists. The pattern is:
+// (group 1 end), the value start (group 3 end, where the value begins), how many
+// bytes of in it read, and whether any match exists. The pattern is:
 //
 //	name   [A-Za-z][A-Za-z0-9_.-]{1,60}   2 to 61 characters, greedy
 //	sep    ["']?\s*[:=]\s*                \s is [ \t\n\f\r]
 //	quote  ["']?
 //
 // The next search starts at valueStart.
-func keyValueMatch(in string, pos int) (nameStart, nameEnd, valueStart int, ok bool) {
+func keyValueMatch(in string, pos int) (nameStart, nameEnd, valueStart, scanned int, ok bool) {
 	const maxName = 61
 	n := len(in)
 	for {
 		p := strings.IndexAny(in[pos:], ":=")
 		if p < 0 {
-			return 0, 0, 0, false
+			return 0, 0, 0, scanned + n - pos, false
 		}
+		scanned += p + 1
 		p += pos
 
 		// Walk back over the separator's leading ["']?\s*: the \s* sits against
@@ -1893,11 +1906,13 @@ func keyValueMatch(in string, pos int) (nameStart, nameEnd, valueStart int, ok b
 		for runStart > 0 && isNameByte(in[runStart-1]) {
 			runStart--
 		}
+		scanned += p - runStart
 		start := runStart
 		if start < runEnd-maxName {
 			start = runEnd - maxName
 		}
 		for start <= runEnd-2 {
+			scanned++
 			if isLetterByte(in[start]) {
 				// Walk forward over the separator's trailing \s* and the final
 				// ["']?. The value starts right after them.
@@ -1908,7 +1923,7 @@ func keyValueMatch(in string, pos int) (nameStart, nameEnd, valueStart int, ok b
 				if valueStart < n && (in[valueStart] == '"' || in[valueStart] == '\'') {
 					valueStart++
 				}
-				return start, runEnd, valueStart, true
+				return start, runEnd, valueStart, scanned + valueStart - p - 1, true
 			}
 			start++
 		}

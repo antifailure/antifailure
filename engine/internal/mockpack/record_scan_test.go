@@ -45,7 +45,7 @@ func referenceCredentialValues(in string) [][2]int {
 func checkCredentialSpans(t *testing.T, in string) {
 	t.Helper()
 	want := referenceCredentialValues(in)
-	got := credentialValues(in)
+	got, _ := credentialValues(in)
 	if len(want) != len(got) {
 		t.Fatalf("input %q: old regex found %d spans, new scan found %d: old=%v new=%v",
 			in, len(want), len(got), want, got)
@@ -167,7 +167,7 @@ func TestKeyValueMatchEqualsTheRegexOnEveryMatch(t *testing.T) {
 		var got [][3]int
 		pos := 0
 		for {
-			start, nameEnd, valueStart, ok := keyValueMatch(in, pos)
+			start, nameEnd, valueStart, _, ok := keyValueMatch(in, pos)
 			if !ok {
 				break
 			}
