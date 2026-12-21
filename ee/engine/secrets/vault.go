@@ -81,6 +81,14 @@ type VaultBackend struct {
 	cached map[string]string
 	loaded bool
 
+	// firstLogin is an AppRole's first login, tried once per process, and
+	// loginErr is why it failed. A refused login is remembered rather than
+	// tried again on the next variable: from Vault 1.13 a role that fails five
+	// logins is locked out for fifteen minutes by default, so a login per
+	// variable would lock every runner that shares the role out of Vault.
+	firstLogin sync.Once
+	loginErr   error
+
 	// mixUp remembers whether this mount is being read as the wrong KV
 	// version, asked once and then reported on every lookup.
 	mixUpOnce sync.Once
@@ -151,9 +159,13 @@ func (v *VaultBackend) Describe() string {
 // and reporting it as "connection refused" would send an operator to the
 // network rather than to the unseal keys.
 //
-// The token is not checked here. A token that has expired is discovered on the
+// A token is not checked here. A token that has expired is discovered on the
 // first lookup and handled by the refresh rule, and checking it here would cost
-// a second round trip to learn something the lookup learns for free.
+// a second round trip to learn something the lookup learns for free. An AppRole
+// is different: it has no token until it logs in, and it logs in here, because
+// this is the first time anything asks whether the source can be used and a
+// role id or secret id that Vault refuses should be reported at startup, as
+// that, rather than on whichever variable happens to be resolved first.
 func (v *VaultBackend) Reach(ctx context.Context) error {
 	resp, err := cloudauth.Do(ctx, cloudauth.Request{
 		Method:  "GET",
@@ -177,7 +189,45 @@ func (v *VaultBackend) Reach(ctx context.Context) error {
 	default:
 		return fmt.Errorf("answered %d to a health check", resp.Status)
 	}
+	if _, err := v.heldToken(ctx); err != nil {
+		return err
+	}
 	return v.checkMountVersion(ctx)
+}
+
+// heldToken returns the token to present, logging in first when an AppRole is
+// configured and has no token yet.
+//
+// Without it a source built from VAULT_ROLE_ID and VAULT_SECRET_ID, with no
+// VAULT_TOKEN, sent its first read with no token at all, because the login was
+// a method nothing in the product called. Vault 1.10 and later refuse that read
+// with 403, and the one refresh a rejected credential is given was spent on
+// the first login: a token that expired later in the process then had none
+// left. Vault 1.6 to 1.9 answer 400 "missing client token" instead, which is
+// not a rejected credential, so nothing ever logged in and every lookup failed.
+//
+// Asked on the read as well as in Reach, because Lookup can be reached without
+// Available having run, and a login that depended on the caller having asked
+// the other question first would be the same omission one level up.
+func (v *VaultBackend) heldToken(ctx context.Context) (string, error) {
+	if v.cfg.RoleID != "" {
+		v.firstLogin.Do(func() {
+			v.mu.Lock()
+			held := v.token != ""
+			v.mu.Unlock()
+			if !held {
+				v.loginErr = v.Refresh(ctx)
+			}
+		})
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	// A refresh after a refused first login may since have succeeded, and its
+	// token is then the answer rather than the old refusal.
+	if v.token == "" && v.loginErr != nil {
+		return "", v.loginErr
+	}
+	return v.token, nil
 }
 
 // checkMountVersion catches the misconfiguration that is otherwise silent.
@@ -310,9 +360,10 @@ func (v *VaultBackend) load(ctx context.Context) (map[string]string, error) {
 //
 // Nil data with a nil error means the path is not there.
 func (v *VaultBackend) read(ctx context.Context, path string) (map[string]string, error) {
-	v.mu.Lock()
-	token := v.token
-	v.mu.Unlock()
+	token, err := v.heldToken(ctx)
+	if err != nil {
+		return nil, err
+	}
 
 	full := v.cfg.Address + "/v1/" + v.cfg.Mount + "/" + path
 	if !v.cfg.KVv1 {
@@ -494,9 +545,10 @@ func (v *VaultBackend) Refresh(ctx context.Context) error {
 
 // Login acquires the first token when the source is configured with an AppRole.
 //
-// Called before registration rather than lazily, so that a role id and secret id
-// that are wrong are reported once, at startup, rather than as a rejection on
-// whichever variable happened to be resolved first.
+// For a caller that wants the login made before anything else is asked. A
+// source nobody calls this on logs in the first time it is asked whether it can
+// be used, which the enterprise binary does at startup, or failing that on its
+// first read; see heldToken.
 func (v *VaultBackend) Login(ctx context.Context) error {
 	if v.cfg.RoleID == "" {
 		return nil
