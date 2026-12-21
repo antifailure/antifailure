@@ -5,7 +5,7 @@ set -euo pipefail
 [ -f /home/runner/actions/.runner ] || { echo "no registered runner is mounted at /home/runner/actions" >&2; exit 1; }
 
 rm -f /var/run/docker.pid /var/run/docker/containerd/containerd.pid
-dockerd > /var/log/dockerd.log 2>&1 &
+dockerd --registry-mirror=http://172.17.0.1:5000 > /var/log/dockerd.log 2>&1 &
 dockerd=$!
 for _ in $(seq 1 60); do
   docker info > /dev/null 2>&1 && break
@@ -15,7 +15,7 @@ done
 docker info > /dev/null 2>&1 || { echo "dockerd never answered:" >&2; tail -40 /var/log/dockerd.log >&2; exit 1; }
 
 for dir in go-build go-mod npm ms-playwright; do install -d -o runner -g runner "/cache/$dir"; done
-install -d -o runner -g runner /home/runner/.cache /home/runner/.config
+install -d -o runner -g runner /home/runner/.cache /home/runner/.config /home/runner/actions/_work
 
 # A job killed with the last container could not clean up after itself.
 sudo -u runner /usr/local/bin/af-job-hook.sh

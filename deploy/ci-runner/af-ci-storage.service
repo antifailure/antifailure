@@ -1,0 +1,19 @@
+[Unit]
+Description=Antifailure CI caches and Docker Hub copy
+After=docker.service
+Requires=docker.service
+RequiresMountsFor=/mnt
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=300
+ExecStart=/usr/local/bin/af-ci-storage load
+ExecStart=-/usr/bin/docker rm -f af-registry
+# Reachable from the runner containers and from nowhere outside the machine.
+ExecStart=/usr/bin/docker run -d --restart=always --name af-registry -p 172.17.0.1:5000:5000 \
+  -v /srv/af-ci/registry:/var/lib/registry -e REGISTRY_PROXY_REMOTEURL=https://registry-1.docker.io \
+  registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+
+[Install]
+WantedBy=multi-user.target

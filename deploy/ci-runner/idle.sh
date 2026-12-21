@@ -30,6 +30,8 @@ if [ "$quiet" -lt $((idle_minutes * 2)) ]; then
 fi
 
 logger -t af-idle "no job for $quiet minutes, turning off"
+# The fast disk is emptied when the machine is turned off.
+/usr/local/bin/af-ci-storage save || logger -t af-idle "the caches were not saved"
 imds=http://169.254.169.254/metadata
 id="$(curl -fsS -m 10 -H Metadata:true "$imds/instance/compute?api-version=2021-02-01" | jq -r .resourceId)"
 token="$(curl -fsS -m 10 -H Metadata:true "$imds/identity/oauth2/token?api-version=2018-02-01&resource=https://management.azure.com/" | jq -r .access_token)"

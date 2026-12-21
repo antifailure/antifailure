@@ -17,10 +17,13 @@ for unit in $(systemctl list-unit-files --no-legend 'actions.runner.antifailure-
   systemctl disable --now "$unit"
 done
 
-install -d -o 1001 -g 1001 /srv/af-ci/cache
 install -m 0644 "$here/af-runner@.service" /etc/systemd/system/af-runner@.service
 install -m 0755 "$here/idle.sh" /usr/local/bin/af-idle-deallocate
+install -m 0755 "$here/storage.sh" /usr/local/bin/af-ci-storage
+install -m 0644 "$here/af-ci-storage.service" /etc/systemd/system/af-ci-storage.service
 systemctl daemon-reload
+systemctl enable af-ci-storage 2>/dev/null
+systemctl restart af-ci-storage
 
 skipped=""
 units=()
