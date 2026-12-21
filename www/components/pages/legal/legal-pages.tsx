@@ -464,7 +464,7 @@ export function DeveloperPolicyPage() {
     <StaticPage
       path="/developer-policy"
       title="Developer Policy"
-      heading="Two programmable surfaces, and what each one is allowed to do."
+      heading="Two programmable interfaces, and what each one is allowed to do."
       lead="The control plane has an HTTP API, and the engine serves its tools to a model over the Model Context Protocol. They have different threat models, so they get different rules rather than one paragraph covering both."
     >
       <h2>Tokens, limits, and what a token can reach.</h2>

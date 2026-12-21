@@ -324,7 +324,10 @@ func TestOverlap_BuildRunsBesideTheDatabaseAndTheResultIsTheSerialOne(t *testing
 	dbTiming, buildTiming := f.timing("database"), f.timing("build")
 	require.Less(t, buildTiming.Start, dbTiming.Start+dbTiming.Seconds,
 		"the build must start before the database phase ends")
-	require.GreaterOrEqual(t, buildTiming.Start+buildTiming.Seconds, dbTiming.Start+dbTiming.Seconds,
+	// Start+Seconds is a float sum, so two phases ending on the same clock tick
+	// can differ in the last bit. Windows ticks are coarse enough to hit that.
+	const rounding = 1e-9
+	require.GreaterOrEqual(t, buildTiming.Start+buildTiming.Seconds+rounding, dbTiming.Start+dbTiming.Seconds,
 		"the build finishes after the database phase, because it was released after it")
 
 	// The serial reference: the same two steps, in the order the serial path runs
