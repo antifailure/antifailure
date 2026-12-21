@@ -377,13 +377,22 @@ export async function adminSignIn(
   )
 
   const row = rows[0] ?? null
-  const ok =
-    row !== null &&
-    row.suspended_at === null &&
-    (await passwordMatches(input.password, {
-      hash: row.password_hash,
-      salt: row.password_salt,
-    }))
+  // THE COMPARISON RUNS FOR EVERY ATTEMPT, before anything about the row
+  // decides the answer. It used to sit last in an `&&`, so an address with no
+  // operator account and a suspended operator were both refused without the
+  // scrypt, and the scrypt is nearly all of what a refusal costs: those two
+  // came back about ten times sooner than a wrong password did. Every refusal
+  // carried the same sentence and the clock said the rest: which addresses
+  // hold an operator account that can still sign in, which is the oracle the
+  // sentence exists to deny. passwordMatches already does the work for a NULL
+  // hash for the same reason; this is the same rule one level up, for the row
+  // that is not there at all and for the row that will be refused whatever the
+  // password is.
+  const passwordOk = await passwordMatches(input.password, {
+    hash: row?.password_hash ?? null,
+    salt: row?.password_salt ?? null,
+  })
+  const ok = row !== null && row.suspended_at === null && passwordOk
 
   if (!ok) {
     // Recorded before the refusal is thrown, on the scope that has no session.
