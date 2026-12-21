@@ -10,7 +10,7 @@ import { after, before, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID, createHash } from 'node:crypto'
 import { applyPartitions } from '@antifailure/db'
-import { MAX_BATCH } from '../src/ingest.ts'
+import { MAX_BATCH, runRowFor } from '../src/ingest.ts'
 import {
   available, startApi, seedOrg, dropOrg, type ApiHarness, type Org,
 } from './harness.ts'
@@ -349,6 +349,124 @@ describe('event ingestion', { skip: hasDatabase ? false : 'no Postgres at AF_TES
     // guarantee across machines they do not control.
     const res = await send([event({ type: 'something.invented.later' })])
     assert.equal(res.body.accepted, 1)
+  })
+
+  it('rejects an event the database cannot hold, and keeps the batch it arrived in', async () => {
+    const good = event({ sequence: 220 })
+    const alsoGood = event({ sequence: 221 })
+    // What an engine actually sends: the message of a failure, quoting the
+    // output of the program that failed.
+    const crashed = event({
+      type: 'environment.failed',
+      sequence: 222,
+      payload: { message: 'migrate exited 139: \u0000\u0000ELF' },
+    })
+    const cases: Record<string, Record<string, unknown>> = {
+      'a NUL in a payload string': crashed,
+      'a NUL in a payload key': event({ payload: { ['ke\u0000y']: 1 } }),
+      'a NUL deep in a payload': event({ payload: { steps: [{ output: ['fine', 'not\u0000fine'] }] } }),
+      'half a surrogate pair in a payload': event({ payload: { message: 'cut in the middle of \ud83d' } }),
+      'the second half of a pair in a payload': event({ payload: { message: '\ude80 is all that arrived' } }),
+      'a NUL in the id': event({ id: `id\u0000${randomUUID()}` }),
+      'a NUL in the type': event({ type: 'environment.re\u0000ady' }),
+      'a NUL in the environment': event({ envId: `env\u0000${randomUUID()}` }),
+      // A date to V8, which reads past the NUL, and not to Postgres.
+      'a NUL after the timestamp': event({ occurredAt: `${h.clock.now().toISOString()}\u0000` }),
+    }
+
+    const res = await send([good, ...Object.values(cases), alsoGood])
+    assert.equal(res.status, 207, `the batch was answered ${res.status}: ${JSON.stringify(res.body)}`)
+    assert.equal(res.body.accepted, 2)
+    assert.equal(res.body.rejected, Object.keys(cases).length)
+    for (const [index, name] of Object.keys(cases).entries()) {
+      const outcome = res.body.outcomes[index + 1]
+      assert.equal(outcome.status, 'rejected', `${name} was not rejected`)
+      assert.match(outcome.reason, /cannot store/, `${name} was rejected without saying why`)
+    }
+
+    const [row] = await h.admin<{ n: string }[]>`
+      SELECT count(*) AS n FROM events
+      WHERE org_id = ${org.orgId} AND idempotency_key IN (${good.id as string}, ${alsoGood.id as string})`
+    assert.equal(Number(row!.n), 2, 'the good events were not stored')
+  })
+
+  it('stores a payload that only writes about a character it does not contain', async () => {
+    // The text of an escape is not the character. A message quoting the
+    // database's own complaint and a Windows path hold the letters of one, a
+    // whole pair of surrogates is one character, and a terminal colour is an
+    // escape jsonb accepts. All of them are storable, and each is here because
+    // a simpler check would have refused it.
+    const payload = {
+      message: 'unsupported Unicode escape sequence: \\u0000 cannot be converted to text',
+      path: 'C:\\users\\ud83d\\build',
+      escaped: '\\\\u0000',
+      emoji: 'shipped \ud83d\ude80',
+      colour: '\u001b[31mfailed\u001b[0m',
+    }
+    const sent = event({ sequence: 230, payload })
+    const res = await send([sent])
+    assert.equal(res.status, 202, JSON.stringify(res.body))
+    assert.equal(res.body.accepted, 1)
+
+    const [row] = await h.admin<{ payload: typeof payload }[]>`
+      SELECT payload FROM events
+      WHERE org_id = ${org.orgId} AND idempotency_key = ${sent.id as string}`
+    assert.deepEqual(row?.payload, payload, 'the payload was changed on the way in')
+  })
+
+  it('keeps the batch when a reproduction or an attestation quotes what jsonb refuses', async () => {
+    // Both arrive as a JSON document inside a string, and the engine writes a
+    // NUL in a reproduction step as the escape for one. In the payload that
+    // escape is only text, so the event is storable; the document is not,
+    // because the column it goes to reads the escape as the character.
+    const runId = `run_${randomUUID().slice(0, 8)}`
+    const version = `gv_${randomUUID().slice(0, 8)}`
+    const verdict = (sequence: number, workflow: string, reproduction: string) => event({
+      type: 'verdict.recorded',
+      sequence,
+      payload: { run_id: runId, workflow, value: 'fail', reproduction },
+    })
+    const crashed = verdict(240, 'checkout', '["open the page", "it printed \\u0000\\u0000ELF"]')
+    // Upper case hex, which JSON allows and JSON.stringify never writes.
+    const cut = verdict(241, 'search', '["cut in the middle of \\uD83D"]')
+    // An escaped whole pair is a character, and jsonb stores it.
+    const whole = verdict(242, 'signup', '["shipped \\ud83d\\ude80"]')
+    const golden = event({
+      type: 'golden.published',
+      sequence: 243,
+      payload: {
+        version, verified: true, repository: org.repository,
+        attestation: '{"report": {"sample": "a\\u0000b"}}',
+      },
+    })
+
+    const res = await send([crashed, cut, whole, golden])
+    assert.equal(res.status, 202, `the batch was answered ${res.status}: ${JSON.stringify(res.body)}`)
+    assert.equal(res.body.accepted, 4)
+
+    const verdicts = await h.admin<{ workflow: string; reproduction: unknown }[]>`
+      SELECT workflow, reproduction FROM verdicts
+      WHERE org_id = ${org.orgId} AND run_id = ${runRowFor(org.orgId, org.envId, runId)}::uuid`
+    const reproductionOf = (workflow: string) => {
+      const row = verdicts.find((v) => v.workflow === workflow)
+      assert.ok(row, `the ${workflow} verdict was not stored`)
+      return row.reproduction
+    }
+    assert.equal(reproductionOf('checkout'), null, 'a reproduction jsonb refuses was stored')
+    assert.equal(reproductionOf('search'), null, 'a reproduction jsonb refuses was stored')
+    assert.deepEqual(reproductionOf('signup'), ['shipped \ud83d\ude80'])
+
+    const [stored] = await h.admin<{ verified: boolean; attestation: unknown }[]>`
+      SELECT verified, attestation FROM golden_versions
+      WHERE org_id = ${org.orgId} AND version = ${version}`
+    assert.equal(stored?.verified, true, 'the golden was not stored')
+    assert.equal(stored?.attestation, null, 'an attestation jsonb refuses was stored')
+
+    // The event keeps the document as it was sent, so nothing is lost.
+    const [kept] = await h.admin<{ reproduction: string }[]>`
+      SELECT payload->>'reproduction' AS reproduction FROM events
+      WHERE org_id = ${org.orgId} AND idempotency_key = ${crashed.id as string}`
+    assert.equal(kept?.reproduction, (crashed.payload as { reproduction: string }).reproduction)
   })
 
   it('returns structured JSON when an unexpected database failure escapes', async () => {
