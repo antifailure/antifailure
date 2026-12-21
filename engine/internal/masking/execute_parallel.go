@@ -335,6 +335,11 @@ func (e *Executor) applyParallel(
 	if err := e.checkForeignKeys(ctx, conn, plan); err != nil {
 		return res, err
 	}
+	// On the main connection, once every worker has finished: a view can read
+	// tables from several units.
+	if err := e.refreshMaterializedViews(ctx, conn, plan, res.Rows); err != nil {
+		return res, err
+	}
 	return res, nil
 }
 
