@@ -81,7 +81,7 @@ gate: _reports
     run "the gates lint too" just lint-tools
     run "the gates themselves" just test-tools
     run "engine, short tests" just test-engine-fast
-    run "authorship and sign-off" just authorship
+    run "authorship" just authorship
     run "no commit attributes itself" just attribution
 
     echo
@@ -211,7 +211,7 @@ gate-full: _reports
     run "builds are reproducible"        just reproducible
     run "license parser fuzz"            just fuzz-license
     run "engine parser fuzz"             just fuzz-engine
-    run "authorship and sign-off"        just authorship
+    run "authorship"                     just authorship
 
     echo
     if [ ${#failed[@]} -eq 0 ]; then
@@ -302,16 +302,16 @@ setup:
       exit 1
     fi
 
-# CONTRIBUTING.md has always required a Developer Certificate of Origin
-# trailer, and `just setup` has always been able to tell you the hook was off.
-# Neither turned it on, and the gap between knowing and doing is how an
-# unsigned commit reached main: the author's clone had never run the one line,
-# nothing local objected, and the check that would have caught it is a check
-# that runs after the commit exists.
+# The pre-commit hook refuses a commit authored by an address that belongs to
+# somebody else. A local git config once sent 62 commits in this repository to
+# a GitHub account that was not the author's, and a config is exactly the kind
+# of thing the next machine, the next clone, or a helpful tool quietly sets
+# again. CI checks this too; the hook is here so the answer arrives before the
+# push rather than after it.
 #
 # Local config rather than anything global, so it cannot affect another
 # repository on this machine.
-[doc("Point git at this repository's hooks, so commits carry a sign-off.")]
+[doc("Point git at this repository's hooks, so commits are checked before they are written.")]
 hooks:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -323,28 +323,24 @@ hooks:
     else
       echo "UNSET -- run: git config user.email you@example.com"
       echo
-      echo "The sign-off trailer is built from this, so a commit made without" >&2
-      echo "one cannot be signed off." >&2
+      echo "A commit without an identity is attributed to nobody, and the hook" >&2
+      echo "refuses it for the same reason it refuses the wrong address." >&2
       exit 1
     fi
 
-# Squash merge a pull request so the commit it creates carries a sign-off.
+# Squash merge a pull request, and prove the commit it created landed.
 #
-# `gh pr merge --squash --body ""` makes a squash commit with no
-# `Signed-off-by` trailer. Six pull requests were merged that way on
-# 2026-09-05. Main's `commits are attributed to their author` context failed on
-# the result, cd.yml's gate read that failure and skipped its build, staging
-# and production jobs, and staging sat six merges behind at cb3f30f1 until the
-# next merge, 597b3819, carried the trailer and let it move again. The commit
-# hooks cannot help: a squash commit is created on GitHub's side, so nothing
-# local runs at the moment the button is pressed.
-#
-# See tools/prmerge for what it refuses and why. Three read only modes, all of
-# which merge nothing: `-dry-run` checks everything and prints the command it
-# would run, `-check-fields` asks the real API whether the field names this
-# command reads still exist, and `-confirm-only` reads an already merged pull
-# request and proves its commit carries the sign-off.
-[doc("Squash merge a pull request with a Developer Certificate of Origin sign-off.")]
+# See tools/prmerge for what it refuses and why: the required contexts report
+# the literal word `success` on the pull request's exact head sha, that list is
+# confirmed against branch protection, `mergeStateStatus` is read and never
+# `mergeable`, and `--delete-branch` is never passed. After the merge it reads
+# the commit back off the remote and refuses to report success until the merge
+# commit is there. Three read only modes, all of which merge nothing:
+# `-dry-run` checks everything and prints the command it would run,
+# `-check-fields` asks the real API whether the field names this command reads
+# still exist, and `-confirm-only` reads an already merged pull request and
+# proves the commit it created landed.
+[doc("Squash merge a pull request and prove the commit it created landed.")]
 merge pr *args:
     go run ./tools/prmerge -pr {{pr}} {{args}}
 
@@ -2305,7 +2301,8 @@ edition:
     fi
     echo "no enterprise symbols in the community binary"
 
-# New commits are attributed correctly and signed off.
+# No new commit is authored by an address that belongs to somebody else. The
+# pre-commit hook says so locally and CI says so on every push.
 authorship:
     #!/usr/bin/env bash
     set -uo pipefail
@@ -2318,19 +2315,7 @@ authorship:
       echo "  git commit --amend --reset-author --no-edit"
       exit 1
     fi
-    missing=0
-    for sha in $(git rev-list "$base..HEAD"); do
-      [ "$(git rev-list --no-walk --count --merges "$sha")" = "1" ] && continue
-      if ! git log -1 --format='%B' "$sha" | grep -q '^Signed-off-by: '; then
-        echo "no sign-off: $(git log -1 --format='%h %s' "$sha")"
-        missing=$((missing+1))
-      fi
-    done
-    if [ "$missing" -gt 0 ]; then
-      echo "Add one with 'git commit -s', or turn the hook on once: just hooks"
-      exit 1
-    fi
-    echo "attributed and signed off"
+    echo "attributed"
 
 # Nothing this repository created is still running.
 #

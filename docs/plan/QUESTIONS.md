@@ -20,14 +20,15 @@ files whenever the entity name is known.
 
 The licensing amendment left this deliberately open. PostHog uses a CLA; the
 plan's decision 2 specifies the Developer Certificate of Origin with no CLA,
-and the repository currently implements DCO only.
+and the repository required a DCO sign-off until 2026-12-21, when it was
+removed. It now asks for neither.
 
 A CLA is only needed if contributions might ever be relicensed, for example to
 move a community feature into `ee/`, or to relicense the project wholesale. It
 has a real cost: some contributors will not sign one, and the friction shows up
 on first time contributions, which are the ones most sensitive to friction.
 
-**Proceeding under:** DCO, no CLA. Reversing this later is possible but
+**Proceeding under:** no CLA and no sign-off. Reversing this later is possible but
 requires contacting every prior contributor, so it is worth an explicit answer
 before the contributor count grows.
 

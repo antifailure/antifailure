@@ -7522,7 +7522,8 @@ bring it back with its checks if a feature is ever in that state again.
 
 ## Contributing
 
-Contributions are under the DCO, not a CLA. You keep your copyright. See
+There is no CLA and no sign-off to add. You keep your copyright, and what you
+contribute is licensed under the license of the directory it lands in. See
 ` + "`" + `CONTRIBUTING.md` + "`" + `.
 
 Related: [policy](/docs/enterprise/policy), [runtimes](/docs/enterprise/runtimes),
