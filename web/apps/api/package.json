@@ -35,7 +35,7 @@
     "@opentelemetry/sdk-logs": "0.223.2",
     "@opentelemetry/sdk-trace": "2.12.1",
     "@trpc/server": "^11.36.13",
-    "agentrail-node": "0.7.0",
+    "agentrail-node": "0.4.1",
     "hono": "^4.13.24",
     "postgres": "^3.4.11",
     "posthog-node": "^5.74.0",

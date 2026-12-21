@@ -31,10 +31,10 @@ windows/amd64, windows/arm64.
 - `github.com/Microsoft/go-winio` v0.6.4, MIT
 - `github.com/aymanbagabas/go-osc52/v2` v2.0.1, MIT
 - `github.com/cespare/xxhash/v2` v2.3.0, MIT
-- `github.com/charmbracelet/bubbletea` v1.3.10, MIT
+- `github.com/charmbracelet/bubbletea` v1.3.11, MIT
 - `github.com/charmbracelet/colorprofile` v0.4.1, MIT
 - `github.com/charmbracelet/lipgloss` v1.1.0, MIT
-- `github.com/charmbracelet/x/ansi` v0.11.9, MIT
+- `github.com/charmbracelet/x/ansi` v0.12.0, MIT
 - `github.com/charmbracelet/x/cellbuf` v0.0.15, MIT
 - `github.com/charmbracelet/x/term` v0.2.2, MIT
 - `github.com/clipperhouse/displaywidth` v0.11.0, MIT
@@ -66,22 +66,22 @@ windows/amd64, windows/arm64.
 - `github.com/go-openapi/swag/stringutils` v0.27.1, Apache-2.0
 - `github.com/go-openapi/swag/typeutils` v0.27.1, Apache-2.0
 - `github.com/go-openapi/swag/yamlutils` v0.27.1, Apache-2.0
-- `github.com/go-sql-driver/mysql` v1.10.1, MPL-2.0
+- `github.com/go-sql-driver/mysql` v1.11.0, MPL-2.0
 - `github.com/google/gnostic-models` v0.7.0, Apache-2.0
 - `github.com/google/uuid` v1.6.0, BSD-3-Clause
 - `github.com/inconshreveable/mousetrap` v1.1.0, Apache-2.0
 - `github.com/jackc/pgpassfile` v1.0.0, MIT
 - `github.com/jackc/pgservicefile` v0.0.0-20240606120523-5a60cdf6a761, MIT
-- `github.com/jackc/pgx/v5` v5.11.0, MIT
-- `github.com/jackc/puddle/v2` v2.2.2, MIT
+- `github.com/jackc/pgx/v5` v5.13.0, MIT
+- `github.com/jackc/puddle/v2` v2.2.3, MIT
 - `github.com/json-iterator/go` v1.1.12, MIT
 - `github.com/lucasb-eyer/go-colorful` v1.4.1, MIT
 - `github.com/mattn/go-isatty` v0.0.24, MIT
 - `github.com/mattn/go-localereader` v0.0.1, MIT (declared in its README.md, no licence file shipped)
 - `github.com/mattn/go-runewidth` v0.0.27, MIT
 - `github.com/moby/docker-image-spec` v1.3.1, Apache-2.0
-- `github.com/moby/moby/api` v1.56.1, Apache-2.0
-- `github.com/moby/moby/client` v0.6.2, Apache-2.0
+- `github.com/moby/moby/api` v1.57.1, Apache-2.0
+- `github.com/moby/moby/client` v0.6.4, Apache-2.0
 - `github.com/modern-go/concurrent` v0.0.0-20180306012644-bacd9c7ef1dd, Apache-2.0
 - `github.com/modern-go/reflect2` v1.0.3-0.20250322232337-35a7c28c31ee, Apache-2.0
 - `github.com/muesli/ansi` v0.0.0-20230316100256-276c6243b2f6, MIT
@@ -94,40 +94,40 @@ windows/amd64, windows/arm64.
 - `github.com/remyoudompheng/bigfft` v0.0.0-20230129092748-24d4a6f8daec, BSD-3-Clause
 - `github.com/rivo/uniseg` v0.4.7, MIT
 - `github.com/spf13/cobra` v1.10.2, Apache-2.0
-- `github.com/spf13/pflag` v1.0.10, BSD-3-Clause
+- `github.com/spf13/pflag` v1.1.0, BSD-3-Clause
 - `github.com/x448/float16` v0.8.4, MIT
 - `github.com/xo/terminfo` v0.0.0-20220910002029-abceb7e1c41e, MIT
-- `go.opentelemetry.io/auto/sdk` v1.2.1, Apache-2.0
+- `go.opentelemetry.io/auto/sdk` v1.2.2, Apache-2.0
 - `go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp` v0.70.0, Apache-2.0 AND BSD-3-Clause
-- `go.opentelemetry.io/otel` v1.47.0, Apache-2.0 AND BSD-3-Clause
-- `go.opentelemetry.io/otel/log` v1.47.0, Apache-2.0 AND BSD-3-Clause
-- `go.opentelemetry.io/otel/metric` v1.47.0, Apache-2.0 AND BSD-3-Clause
-- `go.opentelemetry.io/otel/sdk` v1.47.0, Apache-2.0 AND BSD-3-Clause
-- `go.opentelemetry.io/otel/trace` v1.47.0, Apache-2.0 AND BSD-3-Clause
+- `go.opentelemetry.io/otel` v1.48.0, Apache-2.0 AND BSD-3-Clause
+- `go.opentelemetry.io/otel/log` v1.48.0, Apache-2.0 AND BSD-3-Clause
+- `go.opentelemetry.io/otel/metric` v1.48.0, Apache-2.0 AND BSD-3-Clause
+- `go.opentelemetry.io/otel/sdk` v1.48.0, Apache-2.0 AND BSD-3-Clause
+- `go.opentelemetry.io/otel/trace` v1.48.0, Apache-2.0 AND BSD-3-Clause
 - `go.yaml.in/yaml/v2` v2.4.4, Apache-2.0 AND MIT
-- `go.yaml.in/yaml/v3` v3.0.5, MIT
-- `golang.org/x/crypto` v0.60.0, BSD-3-Clause
-- `golang.org/x/net` v0.64.0, BSD-3-Clause
-- `golang.org/x/oauth2` v0.36.0, BSD-3-Clause
+- `go.yaml.in/yaml/v3` v3.0.6, MIT
+- `golang.org/x/crypto` v0.61.0, BSD-3-Clause
+- `golang.org/x/net` v0.65.0, BSD-3-Clause
+- `golang.org/x/oauth2` v0.37.0, BSD-3-Clause
 - `golang.org/x/sync` v0.25.0, BSD-3-Clause
-- `golang.org/x/sys` v0.50.0, BSD-3-Clause
-- `golang.org/x/term` v0.48.0, BSD-3-Clause
-- `golang.org/x/text` v0.44.0, BSD-3-Clause
+- `golang.org/x/sys` v0.51.0, BSD-3-Clause
+- `golang.org/x/term` v0.49.0, BSD-3-Clause
+- `golang.org/x/text` v0.45.0, BSD-3-Clause
 - `golang.org/x/time` v0.15.0, BSD-3-Clause
 - `google.golang.org/protobuf` v1.36.12, BSD-3-Clause
 - `gopkg.in/evanphx/json-patch.v4` v4.13.0, BSD-3-Clause
 - `gopkg.in/inf.v0` v0.9.1, BSD-3-Clause
 - `gopkg.in/yaml.v3` v3.0.1, MIT
-- `k8s.io/api` v0.37.1, Apache-2.0
-- `k8s.io/apimachinery` v0.37.1, Apache-2.0
-- `k8s.io/client-go` v0.37.1, Apache-2.0
+- `k8s.io/api` v0.37.4, Apache-2.0
+- `k8s.io/apimachinery` v0.37.4, Apache-2.0
+- `k8s.io/client-go` v0.37.4, Apache-2.0
 - `k8s.io/klog/v2` v2.140.0, Apache-2.0
 - `k8s.io/kube-openapi` v0.0.0-20260721132016-d427ff9ee9ad, Apache-2.0
 - `k8s.io/utils` v0.0.0-20260626114624-be93311217bd, Apache-2.0
-- `modernc.org/libc` v1.79.0, BSD-3-Clause AND MIT
+- `modernc.org/libc` v1.80.1, BSD-3-Clause AND MIT
 - `modernc.org/mathutil` v1.7.1, BSD-3-Clause
 - `modernc.org/memory` v1.12.1, BSD-3-Clause
-- `modernc.org/sqlite` v1.61.0, Apache-2.0 AND BSD-3-Clause AND LicenseRef-SQLite-public-domain AND MIT
+- `modernc.org/sqlite` v1.64.0, Apache-2.0 AND BSD-3-Clause AND LicenseRef-SQLite-public-domain AND MIT
 - `sigs.k8s.io/json` v0.0.0-20250730193827-2d320260d730, Apache-2.0 AND BSD-3-Clause
 - `sigs.k8s.io/randfill` v1.0.0, Apache-2.0
 - `sigs.k8s.io/structured-merge-diff/v6` v6.4.2, Apache-2.0
@@ -724,30 +724,38 @@ identical to. A licence is read from the text a package ships, and a
 package that ships no licence text is attributed from its declaration and
 says so.
 
-### npm packages (128)
+### npm packages (137)
 
 - `@hono/node-server` 2.1.11, MIT
 - `@hono/trpc-server` 0.4.2, MIT (declared, no licence file shipped)
 - `@modelcontextprotocol/sdk` 1.32.2, MIT
+- `@opentelemetry/api` 1.10.0, Apache-2.0
 - `@opentelemetry/api` 1.9.1, Apache-2.0
+- `@opentelemetry/api-config` 0.302.0, Apache-2.0
 - `@opentelemetry/api-logs` 0.221.0, Apache-2.0
-- `@opentelemetry/api-logs` 0.222.0, Apache-2.0
+- `@opentelemetry/api-logs` 0.223.0, Apache-2.0
+- `@opentelemetry/api-logs` 0.223.2, Apache-2.0
 - `@opentelemetry/context-async-hooks` 2.10.0, Apache-2.0
+- `@opentelemetry/context-async-hooks` 2.12.1, Apache-2.0
 - `@opentelemetry/core` 2.10.0, Apache-2.0
-- `@opentelemetry/core` 2.11.0, Apache-2.0
+- `@opentelemetry/core` 2.12.1, Apache-2.0
+- `@opentelemetry/core` 3.1.2, Apache-2.0
 - `@opentelemetry/exporter-logs-otlp-proto` 0.221.0, Apache-2.0
 - `@opentelemetry/exporter-trace-otlp-proto` 0.221.0, Apache-2.0
 - `@opentelemetry/instrumentation` 0.221.0, Apache-2.0
-- `@opentelemetry/instrumentation` 0.222.0, Apache-2.0
+- `@opentelemetry/instrumentation` 0.302.0, Apache-2.0
 - `@opentelemetry/instrumentation-http` 0.221.0, Apache-2.0
-- `@opentelemetry/instrumentation-http` 0.222.0, Apache-2.0
+- `@opentelemetry/instrumentation-http` 0.302.0, Apache-2.0
 - `@opentelemetry/instrumentation-undici` 0.31.0, Apache-2.0
 - `@opentelemetry/otlp-exporter-base` 0.221.0, Apache-2.0
 - `@opentelemetry/otlp-transformer` 0.221.0, Apache-2.0
 - `@opentelemetry/resources` 2.10.0, Apache-2.0
+- `@opentelemetry/resources` 2.12.1, Apache-2.0
 - `@opentelemetry/sdk-logs` 0.221.0, Apache-2.0
+- `@opentelemetry/sdk-logs` 0.223.2, Apache-2.0
 - `@opentelemetry/sdk-metrics` 2.10.0, Apache-2.0
 - `@opentelemetry/sdk-trace` 2.10.0, Apache-2.0
+- `@opentelemetry/sdk-trace` 2.12.1, Apache-2.0
 - `@opentelemetry/semantic-conventions` 1.45.0, Apache-2.0
 - `@posthog/core` 1.73.1, Apache-2.0 AND MIT
 - `@posthog/types` 1.428.2, Apache-2.0 AND MIT
@@ -790,6 +798,7 @@ says so.
 - `finalhandler` 2.1.1, MIT
 - `forwarded` 0.2.0, MIT
 - `forwarded-parse` 2.1.2, MIT
+- `forwarded-parse` 2.2.0, MIT
 - `fresh` 2.0.0, MIT
 - `function-bind` 1.1.2, MIT
 - `get-intrinsic` 1.3.0, MIT
@@ -855,50 +864,10 @@ says so.
 - `zod` 4.6.7, MIT
 - `zod-to-json-schema` 3.25.2, ISC
 
-### The console export (42)
+### The console export (2)
 
-- `@swc/helpers` 0.5.23, Apache-2.0
-- `@tiptap/core` 3.35.2, MIT
-- `@tiptap/extension-blockquote` 3.35.2, MIT
-- `@tiptap/extension-bold` 3.35.2, MIT
-- `@tiptap/extension-code` 3.35.2, MIT
-- `@tiptap/extension-code-block` 3.35.2, MIT
-- `@tiptap/extension-document` 3.35.2, MIT
-- `@tiptap/extension-hard-break` 3.35.2, MIT
-- `@tiptap/extension-heading` 3.35.2, MIT
-- `@tiptap/extension-horizontal-rule` 3.35.2, MIT
-- `@tiptap/extension-italic` 3.35.2, MIT
-- `@tiptap/extension-link` 3.35.2, MIT
-- `@tiptap/extension-list` 3.35.2, MIT
-- `@tiptap/extension-paragraph` 3.35.2, MIT
-- `@tiptap/extension-strike` 3.35.2, MIT
-- `@tiptap/extension-text` 3.35.2, MIT
-- `@tiptap/extension-underline` 3.35.2, MIT
-- `@tiptap/extensions` 3.35.2, MIT
-- `@tiptap/react` 3.35.2, MIT
-- `@tiptap/starter-kit` 3.35.2, MIT
 - `geist` 1.10.0, OFL-1.1
-- `linkifyjs` 4.4.0, MIT
-- `next` 16.4.6, MIT
-- `next/dist/compiled/process` vendored in next 16.4.6, MIT
-- `next/dist/compiled/react` vendored in next 16.4.6, MIT
-- `next/dist/compiled/react-dom` vendored in next 16.4.6, MIT
-- `next/dist/compiled/react-server-dom-turbopack` vendored in next 16.4.6, MIT
-- `next/dist/compiled/scheduler` vendored in next 16.4.6, MIT
-- `orderedmap` 2.1.1, MIT
-- `prosemirror-commands` 1.7.2, MIT
-- `prosemirror-dropcursor` 1.8.4, MIT
-- `prosemirror-gapcursor` 1.4.1, MIT
-- `prosemirror-history` 1.5.3, MIT
-- `prosemirror-keymap` 1.2.3, MIT
-- `prosemirror-model` 1.25.13, MIT
-- `prosemirror-schema-list` 1.6.1, MIT
-- `prosemirror-state` 1.4.4, MIT
-- `prosemirror-transform` 1.12.8, MIT
-- `prosemirror-view` 1.44.3, MIT
-- `rope-sequence` 1.3.4, MIT
-- `use-sync-external-store` 1.7.0, MIT
-- `w3c-keyname` 2.2.8, MIT
+- `next` 16.5.1, MIT
 
 ### Notices the packages ship
 
