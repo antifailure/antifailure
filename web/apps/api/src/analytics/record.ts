@@ -407,6 +407,18 @@ function check(event: AnalyticsEvent): Rejection | null {
     return { reason: 'bad_envelope', detail: `${event.name} carries an event id of a length the column cannot hold.` }
   }
 
+  // The one value in the row that no catalog entry vets, and from the site
+  // beacon it is whatever a stranger sent. Postgres refuses a NUL in a text
+  // value (22021), so an id carrying one was not a rejection at all: it reached
+  // the statement, the statement failed, and it was counted as `failed`, the
+  // series that is supposed to mean a producer or the database has broken.
+  // Anybody could draw that line on the graph. Control characters as a class
+  // rather than NUL alone, because no producer's identifier holds one, and an
+  // id with a line break in it is a forged line in any log that prints it.
+  if (event.eventId !== undefined && /[\u0000-\u001f\u007f]/.test(event.eventId)) {
+    return { reason: 'bad_envelope', detail: `${event.name} carries an event id with a control character in it.` }
+  }
+
   const hasOrg = Boolean(event.orgId)
   if (spec.organization === 'required' && !hasOrg) {
     return {
