@@ -285,6 +285,13 @@ func ScanSource(ctx context.Context, src Source, opts Options) (Report, error) {
 	seenTables := map[string]bool{}
 	for _, c := range columns {
 		seenTables[c.Schema+"."+c.Table] = true
+		// A column the caller's list does not name is taken as ruled, and the
+		// list names table columns only: it comes from a masking plan, and a
+		// plan reads tables, so no rule ever reaches a materialized view. An
+		// unreadable column of a view is therefore a note and not a finding.
+		// The finding asks for a rule, and one on a view would refuse the
+		// golden with no rule the reader could write to clear it. A view's
+		// readable columns are still read and judged like any table's.
 		ruled := !unruled[c.Schema+"."+c.Table+"."+c.Name]
 
 		if c.kind == kindUnread {
