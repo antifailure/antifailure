@@ -724,38 +724,30 @@ identical to. A licence is read from the text a package ships, and a
 package that ships no licence text is attributed from its declaration and
 says so.
 
-### npm packages (137)
+### npm packages (128)
 
 - `@hono/node-server` 2.1.11, MIT
 - `@hono/trpc-server` 0.4.2, MIT (declared, no licence file shipped)
 - `@modelcontextprotocol/sdk` 1.32.2, MIT
-- `@opentelemetry/api` 1.10.0, Apache-2.0
 - `@opentelemetry/api` 1.9.1, Apache-2.0
-- `@opentelemetry/api-config` 0.302.0, Apache-2.0
 - `@opentelemetry/api-logs` 0.221.0, Apache-2.0
-- `@opentelemetry/api-logs` 0.223.0, Apache-2.0
-- `@opentelemetry/api-logs` 0.223.2, Apache-2.0
+- `@opentelemetry/api-logs` 0.222.0, Apache-2.0
 - `@opentelemetry/context-async-hooks` 2.10.0, Apache-2.0
-- `@opentelemetry/context-async-hooks` 2.12.1, Apache-2.0
 - `@opentelemetry/core` 2.10.0, Apache-2.0
-- `@opentelemetry/core` 2.12.1, Apache-2.0
-- `@opentelemetry/core` 3.1.2, Apache-2.0
+- `@opentelemetry/core` 2.11.0, Apache-2.0
 - `@opentelemetry/exporter-logs-otlp-proto` 0.221.0, Apache-2.0
 - `@opentelemetry/exporter-trace-otlp-proto` 0.221.0, Apache-2.0
 - `@opentelemetry/instrumentation` 0.221.0, Apache-2.0
-- `@opentelemetry/instrumentation` 0.302.0, Apache-2.0
+- `@opentelemetry/instrumentation` 0.222.0, Apache-2.0
 - `@opentelemetry/instrumentation-http` 0.221.0, Apache-2.0
-- `@opentelemetry/instrumentation-http` 0.302.0, Apache-2.0
+- `@opentelemetry/instrumentation-http` 0.222.0, Apache-2.0
 - `@opentelemetry/instrumentation-undici` 0.31.0, Apache-2.0
 - `@opentelemetry/otlp-exporter-base` 0.221.0, Apache-2.0
 - `@opentelemetry/otlp-transformer` 0.221.0, Apache-2.0
 - `@opentelemetry/resources` 2.10.0, Apache-2.0
-- `@opentelemetry/resources` 2.12.1, Apache-2.0
 - `@opentelemetry/sdk-logs` 0.221.0, Apache-2.0
-- `@opentelemetry/sdk-logs` 0.223.2, Apache-2.0
 - `@opentelemetry/sdk-metrics` 2.10.0, Apache-2.0
 - `@opentelemetry/sdk-trace` 2.10.0, Apache-2.0
-- `@opentelemetry/sdk-trace` 2.12.1, Apache-2.0
 - `@opentelemetry/semantic-conventions` 1.45.0, Apache-2.0
 - `@posthog/core` 1.73.1, Apache-2.0 AND MIT
 - `@posthog/types` 1.428.2, Apache-2.0 AND MIT
@@ -798,7 +790,6 @@ says so.
 - `finalhandler` 2.1.1, MIT
 - `forwarded` 0.2.0, MIT
 - `forwarded-parse` 2.1.2, MIT
-- `forwarded-parse` 2.2.0, MIT
 - `fresh` 2.0.0, MIT
 - `function-bind` 1.1.2, MIT
 - `get-intrinsic` 1.3.0, MIT
