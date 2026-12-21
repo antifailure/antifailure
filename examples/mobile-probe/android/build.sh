@@ -27,7 +27,12 @@ platform="$(ls -d "$sdk"/platforms/*/ 2>/dev/null | sort -V | tail -1)"
 androidjar="$platform/android.jar"
 [ -f "$androidjar" ] || { echo "no android.jar at $androidjar" >&2; exit 1; }
 
-rm -rf "$out"
+# Only what this script writes, never the folder itself. The folder is the
+# caller's: `build.sh ~/Desktop` used to delete the Desktop, where
+# ios/build.sh removes only the Probe.app it builds. The keystore goes too,
+# because keytool refuses to generate a key into one that already exists.
+rm -rf "$out/classes"
+rm -f "$out/base.apk" "$out/probe-aligned.apk" "$out/classes.dex"   "$out/debug.keystore" "$out/probe.apk"
 mkdir -p "$out/classes"
 
 # 1. Link the manifest into a base APK. No res/ directory: every view is built
