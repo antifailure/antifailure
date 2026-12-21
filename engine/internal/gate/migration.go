@@ -98,7 +98,7 @@ func MigrationFindings(full insights.Full, p report.Policy) ([]report.Finding, *
 		}
 		if rewrote := r.Rewrote(); len(rewrote) > 0 {
 			out = append(out, report.Finding{
-				Rule: RuleMigrationRewrite, Level: p.MigrationRewrite,
+				Rule: RuleMigrationRewrite, Level: p.MigrationRewrite, Count: len(rewrote),
 				Where: strings.Join(rewrote, ", "),
 				Title: fmt.Sprintf("Postgres rewrote %s.", plural(len(rewrote), "table", "tables")),
 				Detail: "A rewrite copies every row under a lock nothing can read through, " +

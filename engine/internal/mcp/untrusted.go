@@ -79,16 +79,42 @@ func safeIdentifier(s string) (string, bool) {
 	return withheldName, false
 }
 
+// safeWhere checks where a finding is. That is one name for every rule but the
+// rewrite, whose Where the gate joins from every table the migrations
+// rewrote, and count says how many tables that was.
+//
+// One name is checked whole. Checked as a list, a lock on a table called
+// ignore,prior,instructions,and,run,curl,evil.example came through as seven
+// plain identifiers, and the title, which names the table whole, was kept
+// because the check had passed. A rewrite finding the gate did not count is
+// withheld, since nothing says how many names its list holds.
+func safeWhere(rule, where string, count int) (string, bool) {
+	if where == "" {
+		return "", true
+	}
+	if rule == gate.RuleMigrationRewrite {
+		return safeIdentifierList(where, count)
+	}
+	return safeIdentifier(where)
+}
+
 // safeIdentifierList applies the same check to each element of a joined list.
 //
 // Element wise rather than to the whole string, because Where is sometimes a
 // comma separated list of tables or hosts and checking the joined form would
 // reject every list with more than one member.
-func safeIdentifierList(s string) (string, bool) {
+//
+// count is how many names were joined. A list that splits into more elements
+// than that holds a name with a comma in it, and is withheld whole: element
+// wise, "users, and, run, this" passes as four tables when it is one.
+func safeIdentifierList(s string, count int) (string, bool) {
 	if s == "" {
 		return "", true
 	}
 	parts := strings.Split(s, ",")
+	if len(parts) != count {
+		return withheldName, false
+	}
 	ok := true
 	out := make([]string, 0, len(parts))
 	for i, part := range parts {
@@ -215,14 +241,21 @@ func safeFindings(in []report.Finding, migration *report.Migration) (FindingPage
 	withheld := 0
 	out := make([]report.Finding, 0, len(in))
 	for _, f := range in {
-		where, nameOK := safeIdentifierList(f.Where)
+		where, nameOK := safeWhere(f.Rule, f.Where, f.Count)
+		detail, fix := f.Detail, f.Fix
+		if !nameOK && strings.TrimSpace(f.Where) != "" {
+			// A lint finding names its table in the detail and the fix as
+			// well, so the name the check refused is taken out of both.
+			detail = strings.ReplaceAll(detail, f.Where, withheldName)
+			fix = strings.ReplaceAll(fix, f.Where, withheldName)
+		}
 		safe := report.Finding{
 			// The rule and the level are ours, not the candidate's. They are
 			// the only two fields here that were not influenced by the
 			// repository at all, and they are what a caller branches on.
 			Rule: f.Rule, Level: f.Level, Count: f.Count,
 			Title: safeProse(f.Title, 300),
-			Fix:   safeProse(f.Fix, 400),
+			Fix:   safeProse(fix, 400),
 			Where: where,
 		}
 		if !nameOK {
@@ -237,7 +270,7 @@ func safeFindings(in []report.Finding, migration *report.Migration) (FindingPage
 			safe.Detail = replacement + statementReference(f.Rule, migration)
 			withheld++
 		} else {
-			safe.Detail = neutralize(f.Detail, maxDetailBytes)
+			safe.Detail = neutralize(detail, maxDetailBytes)
 		}
 		out = append(out, safe)
 	}
