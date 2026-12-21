@@ -179,7 +179,7 @@ export const FOOTER_MENUS: { id: string; heading: string; items: FooterItem[] }[
     items: [
       { id: "license", text: "License", description: "MIT", href: REPO_FILE("LICENSING.md") },
       { id: "security", text: "Security", description: "Policy", href: "/security" },
-      { id: "contributing", text: "Contributing", description: "DCO", href: REPO_FILE("CONTRIBUTING.md") },
+      { id: "contributing", text: "Contributing", description: "Guide", href: REPO_FILE("CONTRIBUTING.md") },
       { id: "conduct", text: "Code of conduct", href: REPO_FILE("CODE_OF_CONDUCT.md") },
       { id: "third-party", text: "Third party", description: "Notices", href: REPO_FILE("THIRD_PARTY_NOTICES.md") },
     ],
