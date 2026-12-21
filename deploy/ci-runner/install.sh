@@ -23,11 +23,16 @@ install -m 0755 "$here/idle.sh" /usr/local/bin/af-idle-deallocate
 systemctl daemon-reload
 
 skipped=""
+units=()
 for i in $(seq 1 "$count"); do
   if [ ! -f "/home/runner/r$i/.runner" ]; then skipped="$skipped $i"; continue; fi
   chown -R 1001:1001 "/home/runner/r$i"
-  systemctl enable "af-runner@$i" 2>/dev/null
-  systemctl restart "af-runner@$i"
+  units+=("af-runner@$i")
 done
+if [ "${#units[@]}" -gt 0 ]; then
+  systemctl enable "${units[@]}" 2>/dev/null
+  # All in one command, which systemd carries out side by side.
+  systemctl restart "${units[@]}"
+fi
 [ -z "$skipped" ] || echo "not registered, so not started:$skipped (register.sh does that)"
 systemctl list-units --no-legend 'af-runner@*' | awk '{print $1, $4}'
