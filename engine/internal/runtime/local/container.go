@@ -793,14 +793,39 @@ func (r *Runtime) runOnceAs(
 	if err := journal(kindContainer, name); err != nil {
 		return err
 	}
+	// A run that was killed while this command ran never reached the removal
+	// below, and one whose removal was cut short did not finish it, so the
+	// container is still there holding the name, which is the same on every
+	// run. The create would be refused as a conflict, on this af up and on
+	// every one after it until somebody ran af down. startInstance replaces a
+	// container an interrupted run left for exactly this reason, and a command
+	// that runs to completion has nothing worth reusing, so whatever holds the
+	// name goes, running or not: a run that was killed outright can leave the
+	// command still running in it. Through dockerutil, so a container this
+	// engine did not label is refused rather than removed.
+	//
+	// The messages name the container rather than the role, because a stance's
+	// role already starts with "the" and a migration's does not.
+	if existing, err := r.cli.ContainerInspect(ctx, name, client.ContainerInspectOptions{}); err == nil {
+		if rmErr := dockerutil.RemoveContainer(ctx, r.cli, existing.Container.ID); rmErr != nil {
+			detail := fmt.Sprintf("removing %s, which an earlier run left behind: %v", name, rmErr)
+			if errors.Is(rmErr, dockerutil.ErrNotOurs) {
+				detail = fmt.Sprintf("a container Antifailure did not create is already called %s, "+
+					"the name this environment runs a migration or stance command under; "+
+					"rename or remove that container, then start the environment again", name)
+			}
+			return aferrors.Wrap(rmErr, aferrors.AFRUN040, "detail", detail)
+		}
+	}
 	id, err := r.create(ctx, spec, s, nets, proxyIP, name, command, aliases)
 	if err != nil {
 		return err
 	}
-	if err := r.installCA(ctx, id, spec); err != nil {
-		return err
-	}
 	var output string
+	// Arranged as soon as the container exists rather than once it has been
+	// prepared: a certificate that could not be copied in used to return
+	// before this, and left a container that was created and never started
+	// under the name the next run needs.
 	defer func() {
 		// The container is removed on any exit path. The 60 second budget is
 		// longer than InterruptWait, so we use CleanupContextWithin to keep
@@ -809,6 +834,9 @@ func (r *Runtime) runOnceAs(
 		defer cancel()
 		_ = dockerutil.RemoveContainer(cleanupCtx, r.cli, id)
 	}()
+	if err := r.installCA(ctx, id, spec); err != nil {
+		return err
+	}
 
 	if _, err := r.cli.ContainerStart(ctx, id, client.ContainerStartOptions{}); err != nil {
 		return aferrors.Wrap(err, aferrors.AFRUN040,
