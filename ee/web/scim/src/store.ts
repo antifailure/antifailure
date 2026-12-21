@@ -369,7 +369,7 @@ export async function updateUser(
       WHERE id = ${id}
       RETURNING ${USER_SELECT}`)
 
-    const localUserId = (before.user_id as string | null) ?? null
+    let localUserId = (before.user_id as string | null) ?? null
     if (localUserId) {
       // Reactivation grants the membership FIRST. The policy that lets a
       // directory write a profile is only true while the membership exists, so
@@ -382,7 +382,12 @@ export async function updateUser(
         // after the seats filled up must be refused here, or the limit is one
         // PATCH away from meaning nothing.
         await refuseWithoutASeat(db, caller.orgId, seats, (before.user_name as string | null) ?? id)
-        await grantMembership(db, caller.orgId, localUserId, defaultRole, now)
+        localUserId = await reinstate(db, caller.orgId, id, localUserId, userName, {
+          userName,
+          displayName: update.displayName ?? (before.display_name as string | null),
+          givenName: update.givenName ?? (before.given_name as string | null),
+          familyName: update.familyName ?? (before.family_name as string | null),
+        }, defaultRole, now)
       }
       // COALESCE rather than an overwrite: a PATCH that says nothing about the
       // name must not blank one. The directory owns this profile, and owning it
@@ -586,6 +591,68 @@ async function grantMembership(
     VALUES (${orgId}, ${userId}, ${role}::member_role, 'scim',
             ${now.toISOString()}, ${now.toISOString()})
     ON CONFLICT (org_id, user_id) DO UPDATE SET updated_at = ${now.toISOString()}`)
+}
+
+/**
+ * Gives a reactivated resource its membership back, on an account that is
+ * still this organization's to give it to.
+ *
+ * THE ACCOUNT THE RESOURCE REMEMBERS MAY HAVE BEEN TAKEN SINCE. Deactivation
+ * deletes the membership, and a directory account with no membership left
+ * belongs to nobody. Such an account is adoptable by address: any organization
+ * with a provisioning token can create a user under that address, and from
+ * then on its directory writes that account's profile. Granting the remembered
+ * id again would put an account another tenant's directory controls into this
+ * organization. That tenant could rename it afterwards, and the address on an
+ * account is where a sign-in link for it is sent, so the member this
+ * organization believed it had restored would be whoever the other tenant
+ * named. When the other tenant let go, this organization would be left
+ * holding a member under an address somebody else chose, and the person's
+ * next sign-in through the identity provider could create a second account
+ * that a later offboard does not revoke.
+ *
+ * So the grant is checked the moment it makes the account readable. A
+ * directory account that a second organization also holds is no longer this
+ * organization's to give back: the grant is taken back and the resource is
+ * linked the way a fresh one is, to a member here under the address, an
+ * unclaimed account under it, or a new one.
+ *
+ * A GitHub identity is left alone. It may belong to several organizations
+ * legitimately, and adoption by address never takes one, so another
+ * organization holding it is no sign that it was taken. So is an account that
+ * was already a member here before this call, through an invitation for
+ * instance: nothing is being given back to it, and the membership is not the
+ * directory's to remove.
+ */
+async function reinstate(
+  db: Db,
+  orgId: string,
+  resourceId: string,
+  userId: string,
+  userName: string,
+  input: UserInput,
+  role: string,
+  now: Date,
+): Promise<string> {
+  const already = await db.execute<{ user_id: string }>(
+    sql`SELECT user_id FROM members WHERE org_id = ${orgId} AND user_id = ${userId}`,
+  )
+  await grantMembership(db, orgId, userId, role, now)
+  if (already.length > 0) return userId
+
+  // Asked after the grant on purpose. An account with no membership here is
+  // not readable from this tenant at all, so the question could not be asked
+  // before it, and everything is one transaction either way.
+  const held = await db.execute<{ elsewhere: boolean }>(sql`
+    SELECT (identity_source <> 'github' AND NOT user_belongs_only_to(id, ${orgId}::uuid)) AS elsewhere
+    FROM users WHERE id = ${userId}`)
+  if (held[0]?.elsewhere !== true) return userId
+
+  await db.execute(sql`DELETE FROM members WHERE org_id = ${orgId} AND user_id = ${userId}`)
+  const fresh = await upsertLocalUser(db, orgId, userName, input, now)
+  await db.execute(sql`UPDATE scim_resources SET user_id = ${fresh} WHERE id = ${resourceId}`)
+  await grantMembership(db, orgId, fresh, role, now)
+  return fresh
 }
 
 /**
