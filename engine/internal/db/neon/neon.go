@@ -339,7 +339,7 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 	// Idempotent by environment. The engine retries after a timeout, and a
 	// retry that creates a second branch is how an orphan is made.
 	for _, b := range branches {
-		if b.Annotation[AnnEnvID] == envID && strings.HasPrefix(b.Name, PrefixEnv) {
+		if envBranch(b, envID) {
 			return provider.Branch{
 				EnvID: envID, From: b.Annotation[AnnFrom],
 				ProviderRef: b.ID, CreatedAt: b.CreatedAt,
@@ -391,7 +391,15 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 		}
 		// Left in place rather than cleaned up. Inventory reports it, so the
 		// leak detector can see it; deleting it here would hide the evidence.
-		return provider.Branch{}, err
+		// Its id goes back with the error when Neon made it, which is how the
+		// engine records it beside the failure and af down removes it.
+		if created.ID == "" {
+			return provider.Branch{}, err
+		}
+		return provider.Branch{
+			EnvID: envID, From: version, ProviderRef: created.ID,
+			CreatedAt: created.CreatedAt,
+		}, err
 	}
 
 	return provider.Branch{
@@ -414,11 +422,40 @@ func (p *Provider) Reset(ctx context.Context, b provider.Branch) error {
 }
 
 // Destroy removes a branch. Removing one that is already gone succeeds.
+//
+// A branch with no reference is looked for, not assumed absent. The engine
+// records a branch's Neon id only once Branch has returned it, so a create
+// that failed after Neon made the branch, an af up stopped in between, or
+// state from a build that kept no reference leave a branch the caller knows
+// only by its environment. Answering nil for those is how af down said it
+// removed a branch that was still billed and still held a copy of the
+// golden's data. It is found the way Branch finds one for a retry, and when
+// Neon cannot be asked the error names the branch to delete by hand.
 func (p *Provider) Destroy(ctx context.Context, b provider.Branch) error {
-	if b.ProviderRef == "" {
-		return nil
+	if b.ProviderRef != "" {
+		return p.client.DeleteBranch(ctx, b.ProviderRef)
 	}
-	return p.client.DeleteBranch(ctx, b.ProviderRef)
+	if b.EnvID == "" {
+		return errors.New("db.neon: the branch to remove carries neither a Neon branch id nor an " +
+			"environment, so there is nothing to find it by")
+	}
+	branches, err := p.client.ListBranches(ctx)
+	if err != nil {
+		return fmt.Errorf("db.neon: no Neon branch id is recorded for environment %s, and its "+
+			"branch could not be looked for, so it may still exist: %w. Run af down again, or "+
+			"delete the branch %s of Neon project %s by hand", b.EnvID, err,
+			PrefixEnv+branchSafe(b.EnvID), p.client.ProjectID)
+	}
+	for _, found := range branches {
+		if !envBranch(found, b.EnvID) {
+			continue
+		}
+		if err := p.client.DeleteBranch(ctx, found.ID); err != nil {
+			return fmt.Errorf("db.neon: remove the branch %s (%s) of environment %s: %w",
+				found.Name, found.ID, b.EnvID, err)
+		}
+	}
+	return nil
 }
 
 // ConnString returns a connection string for a branch, as a secret.
@@ -602,6 +639,16 @@ func (p *Provider) sweepCandidates(ctx context.Context) {
 		}
 		_ = p.client.DeleteBranch(ctx, b.ID)
 	}
+}
+
+// envBranch reports whether b is the branch made for envID.
+//
+// By the annotation, which holds the identifier exactly, and not by the name,
+// which holds it folded: two environments whose identifiers differ only in a
+// character branchSafe folds would otherwise each take the other's branch, and
+// Destroy would remove another environment's database.
+func envBranch(b Branch, envID string) bool {
+	return strings.HasPrefix(b.Name, PrefixEnv) && b.Annotation[AnnEnvID] == envID
 }
 
 func findGolden(branches []Branch, version string) (Branch, bool) {
