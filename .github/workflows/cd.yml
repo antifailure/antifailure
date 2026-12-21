@@ -2,16 +2,14 @@
 #
 # THE SHAPE
 #
-#   CI passes on main  ->  plan  ->  build  ->  production  ->  health gate
+#   push to main  ->  plan and build together  ->  production  ->  health gate
 #
-# Every commit on main that CI passed is deployed to production, in order. There
-# is no staging hop and no tag, and no human approval is written in this file.
-# The plan job refuses anything CI did not pass on that exact commit, and
-# anything that is not on main. The build job makes one image and records its
-# digest. The production job applies the configuration, creates the new
-# revision at zero traffic, shifts traffic to it, and checks that the public
-# origin answers on that commit. If that check fails, the previous revision gets
-# the traffic back. The rollback lives in deploy/cd/deploy.sh (its step 6).
+# Every push to main is deployed to production at once. There is no release, no
+# tag, no staging hop and no approval written in this file. The build job makes
+# one image and records its digest. The production job creates the new revision
+# at zero traffic, checks it on its own address, shifts traffic to it, and
+# checks that the public origin answers on that commit. If that check fails, the
+# previous revision gets the traffic back, in deploy/cd/deploy.sh (its step 6).
 #
 # ORDERING. Runs for two commits can finish in either order, and production can
 # be unreachable while a run decides. Each row below is a case. The ordering
@@ -20,7 +18,7 @@
 #
 #   ORDER OR STATE                        WHAT HAPPENS
 #   A then B (B is newer)                 A deploys. B proceeds, ahead of live A.
-#   B finishes before A                   B deploys. A is superseded by live B and skips.
+#   B is live before A starts             A is superseded by live B and skips.
 #   the same commit, twice                proceeds as a redeploy.
 #   readyz unreachable                    the serving revision names the commit: the
 #                                         revision suffix carries its first eight
@@ -30,28 +28,25 @@
 #   live commit not on main's line        refused, red.
 #   publishing on hold                    refused, red, for every run. The hold is the
 #                                         line `hold:` in .github/publish-hold.txt.
-# Each deploy is two steps in a fixed order: the CONFIGURATION, then the IMAGE.
-# deploy/cd/apply-config.sh plans the environment's tfvars targeted at the
-# container app alone, refuses anything that is not an env or secret reference
-# change, and applies. deploy/cd/deploy.sh then creates the revision that takes
-# traffic from that template. The order is the whole point: before it, a
-# variable merged into production.tfvars was inert until a person ran a
-# targeted apply and a traffic shift by hand, and on 2026-09-05 three of them
-# were, while the marketing site pointed at a proxy the missing variable had
-# not yet turned on. Anything in the tfvars that is not the app's configuration
-# still needs a person: the runbook's hand apply is how the rest of the stack
-# moves.
 #
-# WHY IT WAITS FOR CI RATHER THAN CHECKING ANYTHING ITSELF. CI already runs on
-# this push and is the promise the repository makes about itself. Re-running the
-# checks here would double the work and could disagree with the first run, and
-# then nobody knows which verdict was real. So the plan job waits for CI's
-# conclusion on this exact commit and refuses anything but success.
+# WHAT EACH DEPLOY DOES. The image always. The configuration apply and the
+# migrations only when something they read changed since the LIVE commit, which
+# deploy/cd/changed-since.sh decides and which it answers yes to whenever it
+# cannot tell, or when the deploy before this one did not finish or was taken
+# back out (deploy/cd/settled.sh). A manual run always does both. The order is fixed: configuration
+# (deploy/cd/apply-config.sh, which refuses anything that is not an env or
+# secret reference change), then migrations, then the revision. Anything in the
+# tfvars that is not the app's configuration still needs a person: the runbook's
+# hand apply is how the rest of the stack moves.
 #
-# The cost is real and was chosen deliberately: while main is red for a reason
-# that has nothing to do with the control plane, nothing deploys. Production
-# keeps serving the last green build, which is a working system, and the fix is
-# to fix main.
+# WHY IT DOES NOT WAIT FOR CI. It used to, and a finished change took fifteen
+# minutes to reach anyone, ten of them spent re-running checks the pull request
+# had already passed. Branch protection is what keeps a red change off main.
+# What it cannot catch is two changes that are each green and are broken
+# together. CI still runs on every push to find that, and when a job that judges
+# the control plane goes red, cd-rollback.yml puts the previous revision back.
+# The cost is stated rather than hidden: such a change can be live for the
+# minutes CI needs to notice it, and a rollback does not undo a migration.
 #
 # WHICH EDITION THIS DEPLOYS, AND WHY IT IS NOT THE COMMUNITY ONE.
 #
@@ -80,10 +75,13 @@
 # whatever rules are set on that environment in the repository settings.
 name: cd
 
+# A run started by hand names the commit it was given, because rollback.sh reads
+# this title to tell a commit somebody chose from one that arrived by a push. An
+# empty title is GitHub's default, the commit's own subject.
+run-name: ${{ github.event_name == 'workflow_dispatch' && format('by hand {0}', inputs.sha || github.sha) || '' }}
+
 on:
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
+  push:
     branches: [main]
   workflow_dispatch:
     inputs:
@@ -107,8 +105,13 @@ on:
 #
 # Every run in this workflow is on main now, so this group is the whole queue.
 # GitHub keeps one pending run per group, so a newer commit replaces a queued
-# older one and never waits behind it. The production job has its own group on
-# top of this one, which is the guard that names the app it deploys to.
+# older one and never waits behind it.
+#
+# The group covers the build as well as the deploy, on purpose. With only the
+# production job queued, an older commit whose build was slow would arrive after
+# a newer one, take its place as the pending run, and the newer commit would
+# never be deployed. The production job has its own group on top of this one,
+# which cd-rollback.yml shares.
 concurrency:
   group: cd-${{ github.ref }}
   cancel-in-progress: false
@@ -143,77 +146,26 @@ env:
 
 jobs:
   # ---------------------------------------------------------------------------
-  # Decides what this run deploys, and refuses anything that should not go.
-  # It builds nothing and deploys nothing.
+  # Refuses what should not go: a commit that is not on main, and any commit
+  # while deploys are on hold. It runs beside the build, and production needs
+  # both.
   # ---------------------------------------------------------------------------
   plan:
     name: plan
     runs-on: ubuntu-latest
-    timeout-minutes: 45
-    # A workflow_run is a CI conclusion for a push to main from this repository,
-    # not from a fork. A manual run is allowed for any sha on main.
-    if: >-
-      github.repository == 'antifailure/antifailure'
-      && (github.event_name == 'workflow_dispatch'
-      || (github.event.workflow_run.conclusion == 'success'
-      && github.event.workflow_run.event == 'push'
-      && github.event.workflow_run.head_repository.full_name == github.repository))
+    timeout-minutes: 5
+    if: github.repository == 'antifailure/antifailure'
     permissions:
       contents: read
-      # Reading CI runs for the commit, which cigate asks about.
-      actions: read
-    outputs:
-      sha: ${{ steps.resolve.outputs.sha }}
-      id: ${{ steps.buildid.outputs.id }}
     steps:
-      # Runs before checkout, because checkout needs the full sha. A short sha
-      # typed into the input is expanded here, and anything that does not name a
-      # commit stops the run. The commit CI ran on is the one this deploys, not
-      # whatever main points at by the time the run starts.
-      - name: Resolve the commit
-        id: resolve
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          REQUESTED: ${{ github.event.workflow_run.head_sha || inputs.sha || 'main' }}
-        run: |
-          set -euo pipefail
-          sha=$(gh api "repos/$REPO/commits/$REQUESTED" --jq .sha)
-          if ! grep -Eq '^[0-9a-f]{40}$' <<< "$sha"; then
-            echo "::error::GitHub did not return a full commit sha for '$REQUESTED'."
-            exit 1
-          fi
-          echo "deploying $sha"
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ steps.resolve.outputs.sha }}
-          fetch-depth: 1
 
       - name: The commit is on main
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          SHA: ${{ steps.resolve.outputs.sha }}
-        run: |
-          set -euo pipefail
-          # The compare asks where the commit sits relative to main. Behind
-          # means it is an ancestor of main, identical means it is main's
-          # head. Anything else is a commit main does not contain.
-          status=$(gh api "repos/$REPO/compare/main...$SHA" --jq .status)
-          case "$status" in
-            behind|identical) echo "$SHA is $status against main, so it is on main." ;;
-            *)
-              echo "::error::$SHA is '$status' against main. Only commits on main deploy."
-              exit 1
-              ;;
-          esac
-
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: tools/go.mod
-          cache-dependency-path: tools/go.sum
+          REQUESTED: ${{ inputs.sha || github.sha }}
+        run: deploy/cd/resolve-commit.sh "$REQUESTED"
 
       # PUBLISHING HOLD. A file on main, .github/publish-hold.txt, holds every
       # deploy while it has a line starting with `hold:`. It is read from main's
@@ -248,32 +200,6 @@ jobs:
             exit 1
           fi
 
-      - name: CI is green on the commit
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPO: ${{ github.repository }}
-          SHA: ${{ steps.resolve.outputs.sha }}
-        # cigate refuses cancelled and skipped runs as well as red ones, for the
-        # reasons its tests record. It waits for a verdict within its own budget,
-        # which is why this job's timeout is 45 minutes.
-        run: |
-          GOTOOLCHAIN=local go run ./tools/cigate -repo "$REPO" -sha "$SHA"
-
-      - name: The build id
-        id: buildid
-        env:
-          SHA: ${{ steps.resolve.outputs.sha }}
-        run: |
-          set -euo pipefail
-          out=$(GOTOOLCHAIN=local go run ./tools/buildid -repo . -commit "$SHA")
-          id=$(sed -n 's/^id=//p' <<< "$out")
-          if ! grep -Eq '^[0-9]{8}-[0-9]{6}-[0-9a-f]{7}$' <<< "$id"; then
-            echo "::error::buildid returned '$id', which is not a build id."
-            exit 1
-          fi
-          echo "id=$id" >> "$GITHUB_OUTPUT"
-          echo "build $id for $SHA"
-
   # ---------------------------------------------------------------------------
   # One image, referenced everywhere afterwards by DIGEST.
   #
@@ -283,44 +209,86 @@ jobs:
   build:
     name: build
     runs-on: ubuntu-latest
-    needs: plan
     timeout-minutes: 20
+    if: github.repository == 'antifailure/antifailure'
     permissions:
       contents: read
       packages: write
-    # The commit and the build id come from the plan job. GITHUB_SHA is not the
-    # commit here: a workflow_run runs on main's head, which may be newer.
-    env:
-      SHA: ${{ needs.plan.outputs.sha }}
-      BUILD_ID: ${{ needs.plan.outputs.id }}
     outputs:
+      sha: ${{ steps.commit.outputs.sha }}
       digest: ${{ steps.push.outputs.digest }}
-      ref: ${{ steps.push.outputs.ref }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          ref: ${{ needs.plan.outputs.sha }}
+          go-version-file: tools/go.mod
+          cache: false
+
+      # The commit this run deploys, which on a manual run is not GITHUB_SHA. It
+      # is resolved and refused here too, not only in plan, because the two jobs
+      # run side by side and an image is built from whatever this checks out.
+      - name: The commit and its build id
+        id: commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REQUESTED: ${{ inputs.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          sha="$(deploy/cd/resolve-commit.sh "$REQUESTED")"
+          out=$(GOTOOLCHAIN=local go run ./tools/buildid -repo . -commit "$sha")
+          id=$(sed -n 's/^id=//p' <<< "$out")
+          if ! grep -Eq '^[0-9]{8}-[0-9]{6}-[0-9a-f]{7}$' <<< "$id"; then
+            echo "::error::buildid returned '$id', which is not a build id."
+            exit 1
+          fi
+          echo "build $id for $sha"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "SHA=$sha" >> "$GITHUB_ENV"
+          echo "BUILD_ID=$id" >> "$GITHUB_ENV"
+          echo "BUILD_DATE=$(git show -s --format=%cI HEAD)" >> "$GITHUB_ENV"
+          echo "TAG=${IMAGE}:cd-${sha::12}" >> "$GITHUB_ENV"
 
       - name: Log in to ghcr.io
         run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
 
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # Unchanged layers come from the cache cd-cache.yml keeps, and a missing
+      # cache is a slower build rather than a failed one. It is GitHub's cache
+      # and not a tag in the registry, because every branch in this repository
+      # can push to the registry and what this builds goes to production. GitHub
+      # does not let a run on main read a cache another branch wrote.
       - name: Build and push
+        id: image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/docker/control-plane-enterprise.Dockerfile
+          tags: ${{ env.TAG }}
+          push: true
+          # Loaded as well, because the checks below run it.
+          load: true
+          provenance: false
+          cache-from: type=gha,scope=control-plane-enterprise
+          build-args: |
+            AF_VERSION=${{ env.BUILD_ID }}
+            AF_COMMIT=${{ env.SHA }}
+            AF_BUILD_DATE=${{ env.BUILD_DATE }}
+
+      - name: The image by its digest
         id: push
+        env:
+          DIGEST: ${{ steps.image.outputs.digest }}
         run: |
           set -euo pipefail
-          tag="cd-${SHA::12}"
-          docker build \
-            -f deploy/docker/control-plane-enterprise.Dockerfile \
-            -t "${IMAGE}:${tag}" \
-            --build-arg AF_VERSION="${BUILD_ID}" \
-            --build-arg AF_COMMIT="${SHA}" \
-            --build-arg AF_BUILD_DATE="$(git show -s --format=%cI HEAD)" \
-            .
-          docker push "${IMAGE}:${tag}"
-          digest="$(docker inspect --format '{{index .RepoDigests 0}}' "${IMAGE}:${tag}")"
-          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
-          echo "ref=${digest}" >> "$GITHUB_OUTPUT"
-          echo "built ${BUILD_ID} as ${digest}" >> "$GITHUB_STEP_SUMMARY"
+          if ! [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::the build returned '$DIGEST', which is not a digest."
+            exit 1
+          fi
+          echo "digest=${IMAGE}@${DIGEST}" >> "$GITHUB_OUTPUT"
+          echo "built ${BUILD_ID} as ${IMAGE}@${DIGEST}" >> "$GITHUB_STEP_SUMMARY"
 
       # The image has to be able to do what the deployment depends on before it
       # is allowed near a running system. Same two checks as
@@ -329,7 +297,7 @@ jobs:
       - name: The entrypoints exist and refuse cleanly
         run: |
           set -euo pipefail
-          img="${IMAGE}:cd-${SHA::12}"
+          img="$TAG"
           test "$(docker run --rm --entrypoint sh "$img" -c 'ls bootstrap.mjs maintenance.mjs | wc -l')" = "2"
           out="$(docker run --rm "$img" node bootstrap.mjs 2>&1)" && { echo "FAIL: bootstrap exited 0 with no credential"; exit 1; }
           case "$out" in
@@ -351,7 +319,7 @@ jobs:
       - name: The image is the enterprise edition
         run: |
           set -euo pipefail
-          img="${IMAGE}:cd-${SHA::12}"
+          img="$TAG"
           cmd="$(docker inspect --format '{{json .Config.Cmd}}' "$img")"
           if [ "$cmd" != '["node","/app/ee/web/server/src/main.ts"]' ]; then
             echo "FAIL: this image starts ${cmd}, which is not the enterprise entry point."
@@ -381,29 +349,24 @@ jobs:
           echo "the re-sealing launcher lists: $(printf '%s' "$tables" | tr '\n' ' ')"
 
   # ---------------------------------------------------------------------------
-  # Production. Every commit on main that CI passed, in order, with no approval
-  # written here. The health gate is the check that matters: it runs after the
-  # traffic shift, and a failed gate puts the previous revision back.
+  # Production. Every push to main, in order, with no approval written here. The
+  # health gate is the check that matters: it runs after the traffic shift, and a
+  # failed gate puts the previous revision back.
   #
   # WHY THE JOB ASKS WHETHER A NEWER COMMIT IS ALREADY LIVE.
   #
-  # CI for commit A can finish after CI for the newer commit B. Then the run for
-  # A starts after B is live, and deploying A would move production backwards
-  # to an older build that CI also passed. The first step after login asks
-  # production what it serves and where that sits against this commit. A commit
-  # behind the live one deploys nothing, and every step after that step is
-  # skipped.
+  # A re-run, or a manual run for an older commit, can start after a newer one is
+  # live, and deploying it would move production backwards. The first step after
+  # login asks production what it serves and where that sits against this commit.
+  # A commit behind the live one deploys nothing, and every step after that step
+  # is skipped.
   #
-  # The group below is the other half of the ordering. Only the newest pending
+  # The group below is the other half of the ordering. A deploy in flight is
+  # never cancelled, because a cancelled one can leave the schema ahead of the
+  # running code with nothing left to finish the job. Only the newest pending
   # run in the group is kept, so a queued older commit is replaced by a newer
-  # one, and a deploy in flight is never cancelled.
+  # one.
   # ---------------------------------------------------------------------------
-  # THE DEFAULT TOKEN CANNOT READ ENVIRONMENT PROTECTION RULES (measured
-  # 2026-12-12), so this workflow does not try. While the production environment
-  # has a required reviewers rule, each automatic run waits at this job for
-  # approval, which GitHub shows as a named waiting job. The owner removes the
-  # rule at https://github.com/antifailure/antifailure/settings/environments for
-  # continuous deploy.
   production:
     name: production
     runs-on: ubuntu-latest
@@ -415,18 +378,22 @@ jobs:
     environment:
       name: production
       url: https://app.antifailure.dev
-    # The commit this run deploys, from the plan job. GITHUB_SHA is not it here.
+    # The commit this run deploys, from the build job. On a manual run it is not
+    # GITHUB_SHA.
     env:
-      SHA: ${{ needs.plan.outputs.sha }}
+      SHA: ${{ needs.build.outputs.sha }}
     permissions:
       contents: read
       id-token: write
+      # The ordering step asks how the deploy before this one ended.
+      actions: read
     steps:
       # Full history, so the ordering decision can read main's ancestry.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.plan.outputs.sha }}
+          ref: ${{ needs.build.outputs.sha }}
           fetch-depth: 0
+          filter: blob:none
 
       - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
@@ -496,6 +463,12 @@ jobs:
           case "$rc" in
             0)
               echo "deploying $SHA"
+              if [ "$EVENT" = "workflow_dispatch" ]; then
+                printf 'config=true\nmigrations=true\n' | tee -a "$GITHUB_OUTPUT"
+              else
+                base="$(deploy/cd/settled.sh "$live" "${PRODUCTION_RESOURCE_GROUP}" "${PRODUCTION_APP}" "$GITHUB_RUN_ID")"
+                deploy/cd/changed-since.sh "$base" "$SHA" | tee -a "$GITHUB_OUTPUT"
+              fi
               ;;
             10)
               echo "skip=true" >> "$GITHUB_OUTPUT"
@@ -556,7 +529,7 @@ jobs:
       # on afcpprod-kv-centralus; ci.tf declares that grant beside the Contributor
       # one.
       - name: Install Terraform
-        if: steps.fresh.outputs.skip != 'true'
+        if: steps.fresh.outputs.skip != 'true' && steps.fresh.outputs.config != 'false'
         run: |
           set -euo pipefail
           url="https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
@@ -565,7 +538,7 @@ jobs:
           sudo unzip -o -q /tmp/tf.zip -d /usr/local/bin
 
       - name: Apply configuration
-        if: steps.fresh.outputs.skip != 'true'
+        if: steps.fresh.outputs.skip != 'true' && steps.fresh.outputs.config != 'false'
         env:
           ARM_USE_OIDC: "true"
           ARM_USE_AZUREAD: "true"
@@ -597,6 +570,7 @@ jobs:
         env:
           IMAGE_DIGEST: ${{ needs.build.outputs.digest }}
           RESEAL_JOB: ${{ env.PRODUCTION_RESEAL_JOB }}
+          SKIP_MIGRATIONS: ${{ steps.fresh.outputs.migrations == 'false' }}
         run: |
           deploy/cd/deploy.sh \
             "${PRODUCTION_RESOURCE_GROUP}" "${PRODUCTION_APP}" \

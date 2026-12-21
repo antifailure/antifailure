@@ -51,7 +51,7 @@ concurrency:
   #
   # THIS WORKFLOW DELIBERATELY DOES NOT DO THE SAME, and the difference is
   # whether anything reads a per commit conclusion from it. Nothing reads one
-  # from this: `tools/cigate` and `cd.yml` both gate on ci.yml, and
+  # from this: `tools/cigate` and `publish.yml` both gate on ci.yml, and
   # `tools/mainverdict` watches ci.yml alone. A push run skipped here is an
   # answer nobody was going to ask for, and the next push covers the same tree
   # plus a change. A CI run skipped there was the only verdict that commit
