@@ -64,8 +64,11 @@ decide() {
   fi
 
   last="$(gh api "repos/$REPO/actions/workflows/cd.yml/runs?branch=main&status=success&per_page=1" \
-    --jq '.workflow_runs[0].event')"
-  if [ "$last" = workflow_dispatch ]; then
+    --jq '.workflow_runs[0] | select(.event == "workflow_dispatch") | .display_title')"
+  # Only when the commit it named is the live one. A run by hand for an older
+  # commit skips itself and still succeeds, having deployed nothing.
+  last="${last#by hand }"
+  if [[ "$last" =~ ^[0-9a-f]{7,40}$ && "$live" == "$last"* ]]; then
     echo "$live was put there by a person running cd by hand, so it stays" >&2
     echo "go=false"
     return 0

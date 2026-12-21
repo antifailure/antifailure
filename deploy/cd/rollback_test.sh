@@ -44,7 +44,10 @@ cat > "$WORK/bin/gh" <<'FAKE'
 #!/usr/bin/env bash
 [ "${GH_FAILS:-}" != yes ] || exit 1
 case "$*" in
-  *"/cd.yml/runs?"*"status=success"*) echo "${LAST_DEPLOY:-push}" ;;
+  *"/cd.yml/runs?"*"status=success"*)
+    while [ "$1" != --jq ]; do shift; done
+    jq -nr --arg e "${LAST_EVENT:-push}" --arg t "${LAST_TITLE:-a subject}" \
+      "{workflow_runs:[{event:\$e,display_title:\$t}]} | $2" ;;
   *"/cd.yml/runs?"*) echo "${DEPLOYING:-0}" ;;
   *"/jobs?"*) while [ "$1" != --jq ]; do shift; done; jq -r "$2" <<<"$JOBS" ;;
   *"head_sha=$RED"*) while [ "$1" != --jq ]; do shift; done; jq -r "$2" <<<"$CI_RUNS" ;;
@@ -103,10 +106,14 @@ decide_is "a cancelled run does not" "$no" "$bad" CI_RUNS='{"workflow_runs":[{"i
 decide_is "a re-run that passed does not" "$no" "$bad" CI_RUNS='{"workflow_runs":[{"id":8,"conclusion":"success"},{"id":7,"conclusion":"failure"}]}'
 decide_is "CI that has not finished does not" "$no" "$bad" CI_RUNS='{"workflow_runs":[]}'
 decide_is "a deploy still on its way is waited for" "$no" "$bad" DEPLOYING=1
-decide_is "a commit a person deployed stays" "$no" "$bad" LAST_DEPLOY=workflow_dispatch
+decide_is "a commit a person deployed stays" "$no" "$bad" LAST_EVENT=workflow_dispatch LAST_TITLE="by hand $RED"
+decide_is "and so does one they named by a short sha" "$no" "$bad" LAST_EVENT=workflow_dispatch LAST_TITLE="by hand ${RED:0:8}"
+decide_is "a run by hand for another commit protects nothing" "$yes" "$bad" LAST_EVENT=workflow_dispatch LAST_TITLE="by hand $GOOD"
+decide_is "a run by hand that names no commit protects nothing" "$yes" "$bad" LAST_EVENT=workflow_dispatch LAST_TITLE="by hand "
+decide_is "a pushed commit with that subject protects nothing" "$yes" "$bad" LAST_EVENT=push LAST_TITLE="by hand $RED"
 decide_is "an origin that names no commit is an error, not a no" error "$bad" LIVE=silent
 decide_is "GitHub not answering is an error, not a no" error "$bad" GH_FAILS=yes
 
-[ "$checked" -eq 21 ] || { echo "FAIL ran $checked checks, not 21"; exit 1; }
+[ "$checked" -eq 25 ] || { echo "FAIL ran $checked checks, not 25"; exit 1; }
 [ "$failed" -eq 0 ] || { echo "$failed of $checked failed"; exit 1; }
 echo "rollback: $checked checks passed"

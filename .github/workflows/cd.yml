@@ -75,6 +75,11 @@
 # whatever rules are set on that environment in the repository settings.
 name: cd
 
+# A run started by hand names the commit it was given, because rollback.sh reads
+# this title to tell a commit somebody chose from one that arrived by a push. An
+# empty title is GitHub's default, the commit's own subject.
+run-name: ${{ github.event_name == 'workflow_dispatch' && format('by hand {0}', inputs.sha || github.sha) || '' }}
+
 on:
   push:
     branches: [main]
