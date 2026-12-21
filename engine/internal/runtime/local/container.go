@@ -155,7 +155,9 @@ func (r *Runtime) launchService(
 
 	// The service itself is on a network with no route out, which is also a
 	// network the host cannot publish a port from. A forwarder on both sides
-	// is what makes it reachable without giving the service a way out.
+	// is what makes it reachable without giving the service a way out. Up
+	// started it before this service was created, so this reads the port it
+	// already holds, and starts one only for a caller that published nothing.
 	hostPort := 0
 	if s.Kind == "web" && s.Port > 0 {
 		p, ingressErr := r.startIngress(ctx, spec, s, nets, journal)
@@ -411,22 +413,28 @@ func ingressName(envID, service string) string {
 
 // startIngress publishes a service on the host's loopback.
 //
-// The port was reserved before any service started, so that the service could
-// be told its own address, and the daemon binds it here, after that service has
-// been built and started. Anything else on the machine can take it in between,
-// which is the half of the race the allocator cannot close and this loop is the
-// other half of. A conflict is retried on a fresh port rather than reported,
-// because the situation is transient by construction and reporting it turns a
-// port bump into a failed `af up`. Anything that is not a conflict, a
-// permission refusal or an unreachable daemon, surfaces on the first attempt
-// rather than being retried into a longer wait for the same answer.
+// Up calls it for every web service before it creates the first one, because
+// a service is told its own address when it is created, and the only address
+// that can be promised is one the daemon has already bound. The allocator says
+// a port was free when it looked. Anything else on the machine can take it
+// before the bind, which is the half of the race the allocator cannot close
+// and this loop is the other half of. A conflict is retried on a fresh port
+// rather than reported, because the situation is transient by construction and
+// reporting it turns a port bump into a failed `af up`. Anything that is not a
+// conflict, a permission refusal or an unreachable daemon, surfaces on the
+// first attempt rather than being retried into a longer wait for the same
+// answer.
 //
-// A retry moves the address, and the containers already created were told the
-// old one in AF_PUBLIC_URL and AF_ENV_URL, so those two go stale. That is worth
-// it against the whole environment failing, and it is as far as the staleness
-// reaches: the address `af up` prints comes from this function's answer and the
-// one `af status` prints is read back off the forwarder itself, so only a
-// variable baked into a container at creation can name the port that was lost.
+// A retry moves the address, and that is harmless only while nobody has been
+// told the old one. The bind used to come after the service had been built and
+// started, so a port lost in that time stayed in AF_PUBLIC_URL and AF_ENV_URL
+// inside every container already created. Two environments starting in the
+// same minute both reserved the lowest free port, and the one that lost mailed
+// sign in links that opened the other.
+//
+// Asked again for a service that is already published, it finds the forwarder
+// and answers with the port it holds. That is how launchService learns the
+// address, and how a second Up addresses the same environment.
 func (r *Runtime) startIngress(
 	ctx context.Context,
 	spec provider.EnvSpec,
