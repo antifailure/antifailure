@@ -37,8 +37,10 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -61,6 +63,18 @@ var markers = []struct {
 
 // skipDirs are not source, and one of them is the reason this is not a plain
 // grep: .git holds real conflict markers in its own objects and index.
+//
+// A NAME IS NOT A PLACE, and this list is names. `coverage` and `bin` were
+// meant to be build output and they matched a directory of that name at any
+// depth, which is the mistake .gitignore records having cost this repository
+// twice. Tracked source sat under these names and was never opened:
+// engine/internal/coverage, tools/coverage with the thresholds gate G4
+// enforces, the staging seeder in web/packages/db/bin, and the example
+// service's command in examples/go-api/bin. An unfinished merge in any of them
+// was reported as a clean tree.
+//
+// So a name here skips a directory only while git tracks nothing under it. See
+// trackedDirs.
 var skipDirs = map[string]bool{
 	".git": true, "node_modules": true, "dist": true, "bin": true,
 	".next": true, "vendor": true, "test-results": true, "playwright-report": true,
@@ -93,6 +107,12 @@ func main() {
 		os.Exit(1)
 	}
 
+	tracked, err := trackedDirs(root)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "conflictcheck: %v\n", err)
+		os.Exit(1)
+	}
+
 	var findings []finding
 	files := 0
 	used := map[string]bool{}
@@ -101,8 +121,13 @@ func main() {
 		if err != nil {
 			return err
 		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return nil
+		}
+		rel = filepath.ToSlash(rel)
 		if d.IsDir() {
-			if skipDirs[d.Name()] {
+			if skipDirs[d.Name()] && !tracked[rel] {
 				return filepath.SkipDir
 			}
 			return nil
@@ -111,11 +136,6 @@ func main() {
 		if err != nil || info.Size() > maxFile || !info.Mode().IsRegular() {
 			return nil
 		}
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			return nil
-		}
-		rel = filepath.ToSlash(rel)
 
 		f, err := os.Open(path)
 		if err != nil {
@@ -190,6 +210,55 @@ func isMarker(line string) bool {
 		}
 	}
 	return false
+}
+
+// trackedDirs returns every directory under root that holds a file git
+// tracks, as slash separated paths relative to root.
+//
+// It is what tells source from build output when both carry the same name.
+// The index is asked once, because it is what the next commit from this
+// checkout is made of: a directory git tracks nothing under cannot put a
+// conflict marker on main, and one it tracks a file under can.
+//
+// When git cannot answer and root has no .git of its own, root is taken to be
+// a tree outside any checkout, and the names decide alone as they always did.
+// When root does have a .git, an answer that did not come is an error rather
+// than an empty list: falling back to the names there would reopen the hole
+// in exactly the checkout where git is broken, and report a clean tree while
+// doing it.
+func trackedDirs(root string) (map[string]bool, error) {
+	out, err := exec.Command("git", "-C", root, "ls-files", "-z").Output()
+	if err != nil {
+		if _, statErr := os.Lstat(filepath.Join(root, ".git")); statErr != nil {
+			return nil, nil
+		}
+		var said string
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			said = ": " + strings.TrimSpace(string(exit.Stderr))
+		}
+		return nil, fmt.Errorf("git could not list the files it tracks in %s (%v%s). Without that list this "+
+			"check cannot tell source in a directory named coverage, bin or dist from build output of the same "+
+			"name, so it checked nothing. Make `git -C %s ls-files` work in this checkout and run this again",
+			root, err, said, root)
+	}
+	dirs := map[string]bool{}
+	for _, dir := range strings.Split(string(out), "\x00") {
+		// Every directory above the file, stopping at the first one already
+		// recorded, since everything above that one is recorded too.
+		for {
+			slash := strings.LastIndexByte(dir, '/')
+			if slash < 0 {
+				break
+			}
+			dir = dir[:slash]
+			if dirs[dir] {
+				break
+			}
+			dirs[dir] = true
+		}
+	}
+	return dirs, nil
 }
 
 // readExemptions reads path<TAB>reason. A missing file is not an error: the
