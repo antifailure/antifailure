@@ -133,7 +133,7 @@ jobs:
           LOGIN: ${{ steps.login.outcome }}
         run: |
           set -uo pipefail
-          label=ubuntu-latest
+          label=af-ci; echo "label=$label" >> "$GITHUB_OUTPUT"; exit 0 # MEASURING ONLY, removed before merge
           if [ "$OURS" = true ]; then
             if [ "$LOGIN" = success ] && timeout 200 az vm start -g af-ci-runner -n af-ci -o none; then
               label=af-ci
