@@ -1430,9 +1430,10 @@ func comparisonFindings(in []oracle.Finding, threshold oracle.Severity) []report
 
 // comparisonDetail locates the difference without carrying data.
 //
-// A body path is structure and is repeated; a row is named by its primary key,
-// which is a VALUE out of the database, so it is replaced by the fact that the
-// finding is about a row. That distinction is the whole of this function.
+// A body path is structure and is repeated while every name in it is a plain
+// one; a row is named by its primary key, which is a VALUE out of the
+// database, so it is replaced by the fact that the finding is about a row.
+// That distinction is the whole of this function.
 func comparisonDetail(f oracle.Finding) string {
 	phase := ""
 	switch f.Phase {
@@ -1451,8 +1452,33 @@ func comparisonDetail(f oracle.Finding) string {
 	if f.Path == "" {
 		return strings.TrimSpace(phase)
 	}
-	return "At " + neutralize(f.Path, 200) + " in the response." + phase
+	// Checked as the comparison wrote it, and clipped only afterwards. Clipping
+	// first appends a marker with a space in it, which would withhold every
+	// long path for its length. Cleaning first would show a key of "total "
+	// as $.total, a field the response does not have. The pattern admits no
+	// control character and no space, so there is nothing left to clean.
+	if !bodyPathPattern.MatchString(f.Path) {
+		return "At a place in the response whose path is not repeated here, because the " +
+			"application chose a field name in it that is not a plain name." + phase
+	}
+	return "At " + clip(f.Path, 200) + " in the response." + phase
 }
+
+// bodyPathPattern is what a path into a response body has to look like to be
+// repeated.
+//
+// A path is structure only while its keys are names. The keys are the
+// application's to choose, and the candidate can answer with an object whose
+// one key is a paragraph addressed at the reader, which the comparison then
+// reports as a field the baseline did not have. So the path is held to ASCII
+// letters and digits, underscore, hyphen, the dollar and at signs, and the dots
+// and brackets renderPath writes. There is no space in it, so a key cannot be
+// a paragraph, and no letter outside ASCII, because a sentence in a script
+// written without spaces needs none. A real key with a space, a slash or an
+// accent in it is withheld too. So is a header name with a character such as a
+// plus sign in it, because a header finding carries its name where a body
+// finding carries its path. Both still show in af oracle.
+var bodyPathPattern = regexp.MustCompile(`^[A-Za-z0-9_.$@\[\]-]+$`)
 
 func comparisonTitle(k oracle.Kind) string {
 	switch k {
