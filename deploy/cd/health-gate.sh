@@ -61,6 +61,22 @@ for attempt in $(seq 1 "$ATTEMPTS"); do
   got_commit="$(printf '%s' "$body" | sed -n 's/.*"commit"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')"
 
   if [ "$WANT_COMMIT" != "any" ]; then
+    # AN ANSWER THAT NAMES NO COMMIT IS NOT THE BUILD WE DEPLOYED. The prefix
+    # comparison below asks whether one string starts with the other, and every
+    # string starts with the empty one, so a ready answer with no commit string
+    # in it, or an empty one, passed as whichever commit had been asked for and
+    # was reported as the deploy. That is the healthy wrong build this gate
+    # exists to refuse, arriving without a name. Like a wrong build it is a
+    # failed attempt rather than a verdict, because the public origin can still
+    # be answered by the previous revision for a moment after traffic moves.
+    # `any` is left alone: the rollback check that passes it asks only whether
+    # the origin is ready.
+    if [ -z "$got_commit" ]; then
+      last_reason="ready, but the answer names no commit, so it does not show that '$WANT_COMMIT' is serving. An image built with an empty AF_COMMIT answers this way; read $BASE/readyz to see which build is answering"
+      say "attempt $attempt/$ATTEMPTS: healthy but unidentified build - $last_reason"
+      sleep "$INTERVAL"
+      continue
+    fi
     # Compared on the prefix, because the image is stamped with the full sha and
     # a short sha is what a person pastes. Anchored at the start so one is a
     # prefix of the other rather than merely containing it.
