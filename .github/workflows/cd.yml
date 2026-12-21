@@ -2,14 +2,14 @@
 #
 # THE SHAPE
 #
-#   push to main  ->  plan and build together  ->  production  ->  health gate
+#   push to main  ->  build  ->  production  ->  health gate
 #
 # Every push to main is deployed to production at once. There is no release, no
-# tag, no staging hop and no approval written in this file. The build job makes
-# one image and records its digest. The production job creates the new revision
-# at zero traffic, checks it on its own address, shifts traffic to it, and
-# checks that the public origin answers on that commit. If that check fails, the
-# previous revision gets the traffic back, in deploy/cd/deploy.sh (its step 6).
+# tag, no staging hop and no approval written in this file. One job makes one
+# image, creates the new revision from its digest at zero traffic, checks it on
+# its own address, shifts traffic to it, and checks that the public origin
+# answers on that commit. If that check fails, the previous revision gets the
+# traffic back, in deploy/cd/deploy.sh (its step 6).
 #
 # ORDERING. Runs for two commits can finish in either order, and production can
 # be unreachable while a run decides. Each row below is a case. The ordering
@@ -146,26 +146,78 @@ env:
 
 jobs:
   # ---------------------------------------------------------------------------
-  # Refuses what should not go: a commit that is not on main, and any commit
-  # while deploys are on hold. It runs beside the build, and production needs
-  # both.
+  # Production. Every push to main, in order, with no approval written here. The
+  # health gate is the check that matters: it runs after the traffic shift, and a
+  # failed gate puts the previous revision back.
+  #
+  # WHY THE JOB ASKS WHETHER A NEWER COMMIT IS ALREADY LIVE.
+  #
+  # A re-run, or a manual run for an older commit, can start after a newer one is
+  # live, and deploying it would move production backwards. The first step after
+  # login asks production what it serves and where that sits against this commit.
+  # A commit behind the live one deploys nothing, and every step after that step
+  # is skipped.
+  #
+  # The group below is the other half of the ordering. A deploy in flight is
+  # never cancelled, because a cancelled one can leave the schema ahead of the
+  # running code with nothing left to finish the job. Only the newest pending
+  # run in the group is kept, so a queued older commit is replaced by a newer
+  # one.
+  #
+  # WHY IT IS ONE JOB. It was three, and each waited in GitHub's queue for a
+  # machine of its own. On the first deploy of this shape the last of them
+  # waited 115 seconds to do 95 seconds of work (run 50821666112).
   # ---------------------------------------------------------------------------
-  plan:
-    name: plan
+  production:
+    name: production
     runs-on: ubuntu-latest
-    timeout-minutes: 5
     if: github.repository == 'antifailure/antifailure'
+    timeout-minutes: 30
+    concurrency:
+      group: cd-deploy-production
+      cancel-in-progress: false
+    environment:
+      name: production
+      url: https://app.antifailure.dev
     permissions:
       contents: read
+      packages: write
+      id-token: write
+      # The ordering step asks how the deploy before this one ended.
+      actions: read
     steps:
+      # Full history, so the ordering decision can read main's ancestry.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
 
-      - name: The commit is on main
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: tools/go.mod
+          cache: false
+
+      # The commit this run deploys, which on a manual run is not GITHUB_SHA. One
+      # that is not on main is refused before anything is built from it.
+      - name: The commit and its build id
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           REQUESTED: ${{ inputs.sha || github.sha }}
-        run: deploy/cd/resolve-commit.sh "$REQUESTED"
+        run: |
+          set -euo pipefail
+          sha="$(deploy/cd/resolve-commit.sh "$REQUESTED")"
+          out=$(GOTOOLCHAIN=local go run ./tools/buildid -repo . -commit "$sha")
+          id=$(sed -n 's/^id=//p' <<< "$out")
+          if ! grep -Eq '^[0-9]{8}-[0-9]{6}-[0-9a-f]{7}$' <<< "$id"; then
+            echo "::error::buildid returned '$id', which is not a build id."
+            exit 1
+          fi
+          echo "build $id for $sha"
+          echo "SHA=$sha" >> "$GITHUB_ENV"
+          echo "BUILD_ID=$id" >> "$GITHUB_ENV"
+          echo "BUILD_DATE=$(git show -s --format=%cI HEAD)" >> "$GITHUB_ENV"
+          echo "TAG=${IMAGE}:cd-${sha::12}" >> "$GITHUB_ENV"
 
       # PUBLISHING HOLD. A file on main, .github/publish-hold.txt, holds every
       # deploy while it has a line starting with `hold:`. It is read from main's
@@ -200,56 +252,9 @@ jobs:
             exit 1
           fi
 
-  # ---------------------------------------------------------------------------
-  # One image, referenced everywhere afterwards by DIGEST.
-  #
-  # A tag can be moved between the build and the deploy. A digest cannot, so the
-  # thing production promotes is provably the thing the build produced.
-  # ---------------------------------------------------------------------------
-  build:
-    name: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    if: github.repository == 'antifailure/antifailure'
-    permissions:
-      contents: read
-      packages: write
-    outputs:
-      sha: ${{ steps.commit.outputs.sha }}
-      digest: ${{ steps.push.outputs.digest }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: tools/go.mod
-          cache: false
-
-      # The commit this run deploys, which on a manual run is not GITHUB_SHA. It
-      # is resolved and refused here too, not only in plan, because the two jobs
-      # run side by side and an image is built from whatever this checks out.
-      - name: The commit and its build id
-        id: commit
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          REQUESTED: ${{ inputs.sha || github.sha }}
-        run: |
-          set -euo pipefail
-          sha="$(deploy/cd/resolve-commit.sh "$REQUESTED")"
-          out=$(GOTOOLCHAIN=local go run ./tools/buildid -repo . -commit "$sha")
-          id=$(sed -n 's/^id=//p' <<< "$out")
-          if ! grep -Eq '^[0-9]{8}-[0-9]{6}-[0-9a-f]{7}$' <<< "$id"; then
-            echo "::error::buildid returned '$id', which is not a build id."
-            exit 1
-          fi
-          echo "build $id for $sha"
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          echo "SHA=$sha" >> "$GITHUB_ENV"
-          echo "BUILD_ID=$id" >> "$GITHUB_ENV"
-          echo "BUILD_DATE=$(git show -s --format=%cI HEAD)" >> "$GITHUB_ENV"
-          echo "TAG=${IMAGE}:cd-${sha::12}" >> "$GITHUB_ENV"
-
+      # ONE IMAGE, REFERENCED EVERYWHERE AFTERWARDS BY DIGEST. A tag can be moved
+      # between the build and the deploy and a digest cannot, so the thing that is
+      # deployed is provably the thing this built and checked.
       - name: Log in to ghcr.io
         run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
 
@@ -347,53 +352,6 @@ jobs:
             fi
           done
           echo "the re-sealing launcher lists: $(printf '%s' "$tables" | tr '\n' ' ')"
-
-  # ---------------------------------------------------------------------------
-  # Production. Every push to main, in order, with no approval written here. The
-  # health gate is the check that matters: it runs after the traffic shift, and a
-  # failed gate puts the previous revision back.
-  #
-  # WHY THE JOB ASKS WHETHER A NEWER COMMIT IS ALREADY LIVE.
-  #
-  # A re-run, or a manual run for an older commit, can start after a newer one is
-  # live, and deploying it would move production backwards. The first step after
-  # login asks production what it serves and where that sits against this commit.
-  # A commit behind the live one deploys nothing, and every step after that step
-  # is skipped.
-  #
-  # The group below is the other half of the ordering. A deploy in flight is
-  # never cancelled, because a cancelled one can leave the schema ahead of the
-  # running code with nothing left to finish the job. Only the newest pending
-  # run in the group is kept, so a queued older commit is replaced by a newer
-  # one.
-  # ---------------------------------------------------------------------------
-  production:
-    name: production
-    runs-on: ubuntu-latest
-    needs: [plan, build]
-    timeout-minutes: 30
-    concurrency:
-      group: cd-deploy-production
-      cancel-in-progress: false
-    environment:
-      name: production
-      url: https://app.antifailure.dev
-    # The commit this run deploys, from the build job. On a manual run it is not
-    # GITHUB_SHA.
-    env:
-      SHA: ${{ needs.build.outputs.sha }}
-    permissions:
-      contents: read
-      id-token: write
-      # The ordering step asks how the deploy before this one ended.
-      actions: read
-    steps:
-      # Full history, so the ordering decision can read main's ancestry.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.build.outputs.sha }}
-          fetch-depth: 0
-          filter: blob:none
 
       - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
@@ -505,11 +463,6 @@ jobs:
       # The boundary, enforced rather than trusted. azguard refuses any command
       # whose resource group is not one this project owns, offline, and it fails
       # closed.
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        if: steps.fresh.outputs.skip != 'true'
-        with:
-          go-version-file: tools/go.mod
-          cache-dependency-path: tools/go.sum
 
       - name: The target group is ours
         if: steps.fresh.outputs.skip != 'true'
@@ -568,7 +521,7 @@ jobs:
       - name: Deploy
         if: steps.fresh.outputs.skip != 'true'
         env:
-          IMAGE_DIGEST: ${{ needs.build.outputs.digest }}
+          IMAGE_DIGEST: ${{ steps.push.outputs.digest }}
           RESEAL_JOB: ${{ env.PRODUCTION_RESEAL_JOB }}
           SKIP_MIGRATIONS: ${{ steps.fresh.outputs.migrations == 'false' }}
         run: |
