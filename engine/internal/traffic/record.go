@@ -67,7 +67,7 @@ func FromOTLP(data []byte, source string, now time.Time) (Profile, error) {
 		// way to be wrong about a latency.
 		p.Missing = append(p.Missing, fmt.Sprintf(
 			"%s carried too few requests in this window for a p95, so no threshold can compare against %s: %s",
-			plural(int64(len(thin)), "route", "routes"), oneOrThem(len(thin)), list(thin)))
+			plural(int64(len(thin)), "route", "routes"), oneOrThem(len(thin)), list(firstFew(thin))))
 	}
 	return finish(p)
 }
@@ -134,7 +134,9 @@ func finish(p Profile) (Profile, error) {
 	return p, nil
 }
 
-// routesWithoutBaseline names the routes the export could not give a p95 for.
+// routesWithoutBaseline names the routes the export could not give a p95 for,
+// every one of them, so the caller counts the routes rather than the names it
+// has room to print.
 func routesWithoutBaseline(routes []Route) []string {
 	var out []string
 	for _, r := range routes {
@@ -143,11 +145,22 @@ func routesWithoutBaseline(routes []Route) []string {
 		}
 	}
 	sort.Strings(out)
-	const most = 5
-	if len(out) > most {
-		return append(out[:most:most], fmt.Sprintf("and %d more", len(out)-most))
-	}
 	return out
+}
+
+// firstFew keeps a list short enough for one line of a profile: the first five
+// names and a count of the rest.
+//
+// The count is an item with no "and" of its own, because list supplies the one
+// before the last item. The cut used to happen before the routes were counted
+// and the item used to begin with "and", so a profile with eight such routes
+// said "6 routes" and ended "and and 3 more".
+func firstFew(names []string) []string {
+	const most = 5
+	if len(names) <= most {
+		return names
+	}
+	return append(names[:most:most], fmt.Sprintf("%d more", len(names)-most))
 }
 
 // skippedReasons turns the reader's skip counts into lines of a profile.
