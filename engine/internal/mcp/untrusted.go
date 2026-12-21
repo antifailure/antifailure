@@ -108,6 +108,69 @@ func safeIdentifierList(s string) (string, bool) {
 	return strings.Join(out, ", "), ok
 }
 
+// maxHostBytes is the longest host this server will repeat, not counting a
+// trailing dot.
+//
+// It is the length a DNS name may have rather than a round number, for the
+// reason maxIdentifierBytes is Postgres's: nothing longer is a host.
+const maxHostBytes = 253
+
+// hostPattern is what a host has to look like to be repeated verbatim.
+//
+// Labels of at most 63 bytes joined by dots, which is what a DNS name is, with
+// the colon and the brackets an IP literal needs. There is no space in it, so
+// a value cannot be a sentence, and no slash, so it cannot be a destination
+// with a path.
+var hostPattern = regexp.MustCompile(
+	`^[A-Za-z0-9_:\[\]-]{1,63}(\.[A-Za-z0-9_:\[\]-]{1,63})*\.?$`)
+
+// safeHost repeats a host from the egress decision log only if it really is
+// one.
+//
+// The host in a decision is whatever the application under test asked for. On
+// a TLS connection the sidecar reads it out of the handshake as raw bytes, so
+// the code on the candidate branch chooses every one of them, and a "host"
+// that is a paragraph addressed at the reader is one connection away. It is
+// checked against what a host can be, as safeIdentifier checks a table, and
+// replaced when it is not one. safeIdentifier itself would be the wrong check:
+// its 63 bytes is the limit of one label, and it would withhold the long
+// load balancer names and the IPv6 addresses a reader most needs to see.
+//
+// The value is checked as it arrived and not after neutralize has cleaned it.
+// A host has nothing in it to clean, and cleaning one changes which host it
+// names: a server name of api.stripe.com followed by a NUL matches no rule and
+// is refused as a surprise, and with the NUL trimmed the finding would say the
+// manifest does not mention api.stripe.com when it does.
+func safeHost(s string) string {
+	if len(strings.TrimSuffix(s, ".")) <= maxHostBytes && hostPattern.MatchString(s) {
+		return s
+	}
+	return withheldName
+}
+
+// safeHosts checks each host, names each one once, and stops at limit.
+//
+// Once, because every host that is withheld becomes the same marker and a list
+// of forty identical markers says nothing the first did not. Bounded, because
+// one connection is all it costs the application to add a name. The second
+// return is how many of the hosts no name in the list stands for, so the
+// caller can say so.
+func safeHosts(hosts []string, limit int) (shown []string, more int) {
+	listed := make(map[string]bool, limit)
+	for _, h := range hosts {
+		safe := safeHost(h)
+		switch {
+		case listed[safe]:
+		case len(shown) < limit:
+			listed[safe] = true
+			shown = append(shown, safe)
+		default:
+			more++
+		}
+	}
+	return shown, more
+}
+
 // safeProse bounds a string this engine wrote, and refuses one it did not.
 //
 // Titles and fixes are written as literals in engine/internal/gate and
