@@ -32,7 +32,8 @@
 # WHAT EACH DEPLOY DOES. The image always. The configuration apply and the
 # migrations only when something they read changed since the LIVE commit, which
 # deploy/cd/changed-since.sh decides and which it answers yes to whenever it
-# cannot tell. A manual run always does both. The order is fixed: configuration
+# cannot tell, or when the deploy before this one did not finish or was taken
+# back out (deploy/cd/settled.sh). A manual run always does both. The order is fixed: configuration
 # (deploy/cd/apply-config.sh, which refuses anything that is not an env or
 # secret reference change), then migrations, then the revision. Anything in the
 # tfvars that is not the app's configuration still needs a person: the runbook's
@@ -241,29 +242,48 @@ jobs:
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "SHA=$sha" >> "$GITHUB_ENV"
           echo "BUILD_ID=$id" >> "$GITHUB_ENV"
+          echo "BUILD_DATE=$(git show -s --format=%cI HEAD)" >> "$GITHUB_ENV"
+          echo "TAG=${IMAGE}:cd-${sha::12}" >> "$GITHUB_ENV"
 
       - name: Log in to ghcr.io
         run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
 
-      # Unchanged layers come from the cache cd-cache.yml keeps. A
-      # missing cache is a slower build and never a failed one.
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # Unchanged layers come from the cache cd-cache.yml keeps, and a missing
+      # cache is a slower build rather than a failed one. It is GitHub's cache
+      # and not a tag in the registry, because every branch in this repository
+      # can push to the registry and what this builds goes to production. GitHub
+      # does not let a run on main read a cache another branch wrote.
       - name: Build and push
+        id: image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/docker/control-plane-enterprise.Dockerfile
+          tags: ${{ env.TAG }}
+          push: true
+          # Loaded as well, because the checks below run it.
+          load: true
+          provenance: false
+          cache-from: type=gha,scope=control-plane-enterprise
+          build-args: |
+            AF_VERSION=${{ env.BUILD_ID }}
+            AF_COMMIT=${{ env.SHA }}
+            AF_BUILD_DATE=${{ env.BUILD_DATE }}
+
+      - name: The image by its digest
         id: push
+        env:
+          DIGEST: ${{ steps.image.outputs.digest }}
         run: |
           set -euo pipefail
-          tag="cd-${SHA::12}"
-          docker build \
-            --cache-from "type=registry,ref=${IMAGE}:buildcache" \
-            -f deploy/docker/control-plane-enterprise.Dockerfile \
-            -t "${IMAGE}:${tag}" \
-            --build-arg AF_VERSION="${BUILD_ID}" \
-            --build-arg AF_COMMIT="${SHA}" \
-            --build-arg AF_BUILD_DATE="$(git show -s --format=%cI HEAD)" \
-            .
-          docker push "${IMAGE}:${tag}"
-          digest="$(docker inspect --format '{{index .RepoDigests 0}}' "${IMAGE}:${tag}")"
-          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
-          echo "built ${BUILD_ID} as ${digest}" >> "$GITHUB_STEP_SUMMARY"
+          if ! [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::the build returned '$DIGEST', which is not a digest."
+            exit 1
+          fi
+          echo "digest=${IMAGE}@${DIGEST}" >> "$GITHUB_OUTPUT"
+          echo "built ${BUILD_ID} as ${IMAGE}@${DIGEST}" >> "$GITHUB_STEP_SUMMARY"
 
       # The image has to be able to do what the deployment depends on before it
       # is allowed near a running system. Same two checks as
@@ -272,7 +292,7 @@ jobs:
       - name: The entrypoints exist and refuse cleanly
         run: |
           set -euo pipefail
-          img="${IMAGE}:cd-${SHA::12}"
+          img="$TAG"
           test "$(docker run --rm --entrypoint sh "$img" -c 'ls bootstrap.mjs maintenance.mjs | wc -l')" = "2"
           out="$(docker run --rm "$img" node bootstrap.mjs 2>&1)" && { echo "FAIL: bootstrap exited 0 with no credential"; exit 1; }
           case "$out" in
@@ -294,7 +314,7 @@ jobs:
       - name: The image is the enterprise edition
         run: |
           set -euo pipefail
-          img="${IMAGE}:cd-${SHA::12}"
+          img="$TAG"
           cmd="$(docker inspect --format '{{json .Config.Cmd}}' "$img")"
           if [ "$cmd" != '["node","/app/ee/web/server/src/main.ts"]' ]; then
             echo "FAIL: this image starts ${cmd}, which is not the enterprise entry point."
@@ -360,6 +380,8 @@ jobs:
     permissions:
       contents: read
       id-token: write
+      # The ordering step asks how the deploy before this one ended.
+      actions: read
     steps:
       # Full history, so the ordering decision can read main's ancestry.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -439,7 +461,8 @@ jobs:
               if [ "$EVENT" = "workflow_dispatch" ]; then
                 printf 'config=true\nmigrations=true\n' | tee -a "$GITHUB_OUTPUT"
               else
-                deploy/cd/changed-since.sh "$live" "$SHA" | tee -a "$GITHUB_OUTPUT"
+                base="$(deploy/cd/settled.sh "$live" "${PRODUCTION_RESOURCE_GROUP}" "${PRODUCTION_APP}" "$GITHUB_RUN_ID")"
+                deploy/cd/changed-since.sh "$base" "$SHA" | tee -a "$GITHUB_OUTPUT"
               fi
               ;;
             10)

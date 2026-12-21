@@ -44,8 +44,10 @@ cat > "$WORK/bin/gh" <<'FAKE'
 #!/usr/bin/env bash
 [ "${GH_FAILS:-}" != yes ] || exit 1
 case "$*" in
+  *"/cd.yml/runs?"*"status=success"*) echo "${LAST_DEPLOY:-push}" ;;
+  *"/cd.yml/runs?"*) echo "${DEPLOYING:-0}" ;;
   *"/jobs?"*) while [ "$1" != --jq ]; do shift; done; jq -r "$2" <<<"$JOBS" ;;
-  *"/commits/main"*) echo "$HEAD_OF_MAIN" ;;
+  *"head_sha=$RED"*) while [ "$1" != --jq ]; do shift; done; jq -r "$2" <<<"$CI_RUNS" ;;
   *"head_sha=$GOOD"*) printf '%s\n' "${VERDICT-success}" ;;
   *) echo "unexpected gh $*" >&2; exit 9 ;;
 esac
@@ -82,21 +84,29 @@ case_is "an earlier commit whose run was superseded is" 1 "$R_GOOD" "Production 
 case_is "a verdict that cannot be read moves nothing" 1 "$R_RED" "could not be read" GH_FAILS=yes
 case_is "an unhealthy earlier revision asks for a person" 1 "$R_GOOD" "needs a person now" SICK=yes
 
-# decide <name> <wanted> <head of main> <jobs>
+# decide_is <name> <wanted> <jobs> [VAR=value...]
 decide_is() {
-  local name="$1" want="$2" head="$3" jobs="$4" got
-  got="$(env PATH="$WORK/bin:$PATH" REPO=o/r HEAD_OF_MAIN="$head" JOBS="$jobs" "$ROOT/deploy/cd/rollback.sh" decide 7 "$RED" 2>/dev/null)" || got="error"
+  local name="$1" want="$2" jobs="$3" got; shift 3
+  export STATE="$WORK/state"; rm -rf "$STATE"; mkdir "$STATE"; echo "$R_RED" > "$STATE/serving"
+  got="$(env PATH="$WORK/bin:$PATH" REPO=o/r JOBS="$jobs" CI_RUNS='{"workflow_runs":[{"id":7,"conclusion":"failure"}]}' "$@" \
+    "$ROOT/deploy/cd/rollback.sh" decide https://x.example 2>/dev/null | tr '\n' ' ')" || got="error"
   checked=$((checked + 1))
   if [ "$got" = "$want" ]; then echo "ok   $name"; else echo "FAIL $name: got '$got'"; failed=$((failed + 1)); fi
 }
 job() { printf '{"jobs":[{"name":"engine","conclusion":"%s"},{"name":"control plane","conclusion":"%s"},{"name":"enterprise","conclusion":"%s"}]}' "$1" "$2" "$3"; }
-decide_is "a red control plane on the head of main goes back" go=true "$RED" "$(job success failure success)"
-decide_is "a red enterprise edition does too" go=true "$RED" "$(job success success failure)"
-decide_is "a red engine does not" go=false "$RED" "$(job failure success success)"
-decide_is "a cancelled run does not" go=false "$RED" "$(job cancelled cancelled cancelled)"
-decide_is "a commit main has moved past does not" go=false "$GOOD" "$(job success failure success)"
-GH_FAILS=yes decide_is "GitHub not answering is an error, not a no" error "$RED" '{}'
+yes="red=$RED go=true "; no="go=false "; bad="$(job success failure success)"
+decide_is "a red control plane on the live commit goes back" "$yes" "$bad"
+decide_is "a red enterprise edition does too" "$yes" "$(job success success failure)"
+decide_is "a red engine does not" "$no" "$(job failure success success)"
+decide_is "cancelled jobs do not" "$no" "$(job cancelled cancelled cancelled)"
+decide_is "a cancelled run does not" "$no" "$bad" CI_RUNS='{"workflow_runs":[{"id":7,"conclusion":"cancelled"}]}'
+decide_is "a re-run that passed does not" "$no" "$bad" CI_RUNS='{"workflow_runs":[{"id":8,"conclusion":"success"},{"id":7,"conclusion":"failure"}]}'
+decide_is "CI that has not finished does not" "$no" "$bad" CI_RUNS='{"workflow_runs":[]}'
+decide_is "a deploy still on its way is waited for" "$no" "$bad" DEPLOYING=1
+decide_is "a commit a person deployed stays" "$no" "$bad" LAST_DEPLOY=workflow_dispatch
+decide_is "an origin that names no commit is an error, not a no" error "$bad" LIVE=silent
+decide_is "GitHub not answering is an error, not a no" error "$bad" GH_FAILS=yes
 
-[ "$checked" -eq 16 ] || { echo "FAIL ran $checked checks, not 16"; exit 1; }
+[ "$checked" -eq 21 ] || { echo "FAIL ran $checked checks, not 21"; exit 1; }
 [ "$failed" -eq 0 ] || { echo "$failed of $checked failed"; exit 1; }
 echo "rollback: $checked checks passed"

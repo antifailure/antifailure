@@ -3,14 +3,20 @@
 #
 # cd.yml deploys a push without waiting for CI, so a commit can be live for the
 # ten minutes CI needs to find something wrong with it. This is what happens
-# next: cd-rollback.yml runs when CI finishes on main and calls the two halves
-# of this file.
+# next: cd-rollback.yml calls the two halves of this file whenever CI fails on
+# main and whenever a deploy finishes.
 #
-#   rollback.sh decide <ci-run-id> <sha>
-#     Prints go=true or go=false. It is true only when a job that judges the
-#     control plane FAILED and the commit is still the head of main. Cancelled
-#     and skipped are not failures. A newer commit is already being deployed and
-#     judged on its own, so an older red is left to it.
+#   rollback.sh decide <base-url>
+#     Asks about the commit that is LIVE, whichever run woke it. Prints go=true
+#     and red=<sha> when a job that judges the control plane FAILED on it.
+#     Cancelled and skipped are not failures. The orderings:
+#
+#       CI fails, then nothing else is pushed   goes back
+#       CI fails before the deploy finishes     waits, and is asked again when
+#                                               the deploy finishes
+#       a newer commit is being deployed        waits, for the same reason
+#       that newer deploy fails                 goes back, the red one is live
+#       a person deployed the live commit       leaves it, they chose it
 #
 #   rollback.sh run <resource-group> <app> <red-sha> <base-url>
 #     Moves traffic to the revision that served before the red one, checks the
@@ -42,21 +48,46 @@ live_commit() {
 }
 
 decide() {
-  local run="$1" sha="$2" failed head
-  failed="$(gh api --paginate "repos/$REPO/actions/runs/$run/jobs?per_page=100" \
+  local base="$1" live pending last runs failed
+  live="$(live_commit "$base")"
+  if ! [[ "$live" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "::error title=Rollback could not decide::$base/readyz named no commit, so what is live is unknown." >&2
+    return 1
+  fi
+
+  pending="$(gh api "repos/$REPO/actions/workflows/cd.yml/runs?branch=main&per_page=20" \
+    --jq '[.workflow_runs[] | select(.status != "completed")] | length')"
+  if [ "$pending" != 0 ]; then
+    echo "a deploy is on its way, and this is asked again when it finishes" >&2
+    echo "go=false"
+    return 0
+  fi
+
+  last="$(gh api "repos/$REPO/actions/workflows/cd.yml/runs?branch=main&status=success&per_page=1" \
+    --jq '.workflow_runs[0].event')"
+  if [ "$last" = workflow_dispatch ]; then
+    echo "$live was put there by a person running cd by hand, so it stays" >&2
+    echo "go=false"
+    return 0
+  fi
+
+  # The newest finished verdict on that commit. A re-run replaces the old one.
+  runs="$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=$live&status=completed" \
+    --jq '.workflow_runs[0] | select(.conclusion == "failure") | .id')"
+  if [ -z "$runs" ]; then
+    echo "CI has not failed on $live, which is live" >&2
+    echo "go=false"
+    return 0
+  fi
+  failed="$(gh api --paginate "repos/$REPO/actions/runs/$runs/jobs?per_page=100" \
     --jq ".jobs[] | select(.conclusion == \"failure\") | .name | select(. as \$n | $JUDGES | index(\$n))")"
   if [ -z "$failed" ]; then
-    echo "nothing that judges the control plane failed in run $run" >&2
+    echo "nothing that judges the control plane failed on $live" >&2
     echo "go=false"
     return 0
   fi
-  head="$(gh api "repos/$REPO/commits/main" --jq .sha)"
-  if [ "$head" != "$sha" ]; then
-    echo "main has moved on to $head, which is deployed and judged on its own" >&2
-    echo "go=false"
-    return 0
-  fi
-  echo "failed on $sha: $(printf '%s' "$failed" | tr '\n' ' ')" >&2
+  echo "failed on $live, which is live: $(printf '%s' "$failed" | tr '\n' ' ')" >&2
+  echo "red=$live"
   echo "go=true"
 }
 
@@ -134,7 +165,7 @@ run() {
 }
 
 case "${1:-}" in
-  decide) shift; [ "$#" -eq 2 ] || { echo "usage: rollback.sh decide <ci-run-id> <sha>" >&2; exit 2; }; decide "$@" ;;
+  decide) shift; [ "$#" -eq 1 ] || { echo "usage: rollback.sh decide <base-url>" >&2; exit 2; }; decide "$@" ;;
   run) shift; [ "$#" -eq 4 ] || { echo "usage: rollback.sh run <rg> <app> <red-sha> <base-url>" >&2; exit 2; }; run "$@" ;;
   *) echo "usage: rollback.sh decide|run ..." >&2; exit 2 ;;
 esac

@@ -68,6 +68,29 @@ cd "$WORK/shallow" || exit 1
 expect "an earlier commit on main resolves in a shallow checkout" "$code" "$(resolve "$code" behind "${code:0:9}")"
 expect "and is the tree that is checked out" "$code" "$(git rev-parse HEAD)"
 
-[ "$checked" -eq 18 ] || { echo "FAIL ran $checked checks, not 18"; exit 1; }
+# settled.sh, against a fake Azure and the same fake GitHub.
+cat > "$WORK/bin/az" <<'FAKE'
+#!/usr/bin/env bash
+[ -n "$FAKE_NEWEST" ] || exit 1
+printf '%s\n' "$FAKE_NEWEST"
+FAKE
+cat > "$WORK/bin/gh" <<'FAKE'
+#!/usr/bin/env bash
+[ -n "$FAKE_RUNS" ] || exit 1
+while [ "$1" != --jq ]; do shift; done; jq -r "$2" <<<"$FAKE_RUNS"
+FAKE
+chmod +x "$WORK/bin/az" "$WORK/bin/gh"
+settled() { env PATH="$WORK/bin:$PATH" REPO=o/r FAKE_NEWEST="$1" FAKE_RUNS="$2" "$ROOT/deploy/cd/settled.sh" "$code" rg app 9 2>/dev/null; }
+mine="app--c${code:0:8}-101010"
+ended() { printf '{"workflow_runs":[{"id":9,"conclusion":"success"},{"id":8,"conclusion":"%s"},{"id":7,"conclusion":"success"}]}' "$1"; }
+expect "after a clean deploy the live commit stands" "$code" "$(settled "$mine" "$(ended success)")"
+expect "after a rollback a newer revision exists, so it does not" "" "$(settled app--c99999999-111111 "$(ended success)")"
+expect "after a configuration apply that never deployed it does not" "" "$(settled app--0000012 "$(ended success)")"
+expect "after a failed deploy it does not" "" "$(settled "$mine" "$(ended failure)")"
+expect "after a cancelled deploy it does not" "" "$(settled "$mine" "$(ended cancelled)")"
+expect "when Azure does not answer it does not" "" "$(settled "" "$(ended success)")"
+expect "when GitHub does not answer it does not" "" "$(settled "$mine" "")"
+
+[ "$checked" -eq 25 ] || { echo "FAIL ran $checked checks, not 25"; exit 1; }
 [ "$failed" -eq 0 ] || { echo "$failed of $checked failed"; exit 1; }
 echo "changed-since: $checked checks passed"

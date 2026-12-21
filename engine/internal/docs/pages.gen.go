@@ -34898,12 +34898,15 @@ Two slower steps run only when they have work to do, compared with the commit
 that is live. The configuration apply runs when the Terraform stack changed, and
 refuses any change that is not an environment setting. Migrations run when the
 database package changed, before any traffic moves, so a failed one leaves the
-previous revision serving. When the live commit cannot be read, both run.
+previous revision serving. When the live commit cannot be read, or the deploy
+before this one failed or was rolled back, both run.
 
 CI still runs on ` + "`" + `main` + "`" + ` afterwards. If the ` + "`" + `control plane` + "`" + ` or ` + "`" + `enterprise` + "`" + ` job
-fails there and no newer commit has landed, ` + "`" + `.github/workflows/cd-rollback.yml` + "`" + `
-moves traffic back to the previous revision and fails, so somebody looks. It does
-not undo a migration. The next push deploys as usual.
+fails on the commit that is live, ` + "`" + `.github/workflows/cd-rollback.yml` + "`" + ` moves
+traffic back to the previous revision and fails, so somebody looks. When another
+deploy is already on its way it waits for that one to finish and asks again. It
+leaves a commit that a person deployed by hand. It does not undo a migration.
+The next push deploys as usual.
 
 The ` + "`" + `production` + "`" + ` environment must have **no required reviewers rule**. With one,
 every deploy waits for a person to approve it. The rule is removed at the

@@ -1,15 +1,16 @@
 # Production goes back when CI finds main broken after the deploy.
 #
 # cd.yml deploys a push without waiting for CI. This is the other half of that
-# decision: when CI finishes on main and a job that judges the control plane
-# failed, traffic returns to the revision that served before. The reasoning and
-# every refusal are in deploy/cd/rollback.sh, and deploy/cd/rollback_test.sh
-# runs each of them.
+# decision: when a job that judges the control plane failed on the commit that
+# is live, traffic returns to the revision that served before. It runs when CI
+# fails and also when a deploy finishes, because either can be the later of the
+# two. The reasoning and every refusal are in deploy/cd/rollback.sh, and
+# deploy/cd/rollback_test.sh runs each of them.
 name: cd-rollback
 
 on:
   workflow_run:
-    workflows: [CI]
+    workflows: [CI, cd]
     types: [completed]
     branches: [main]
 
@@ -18,7 +19,7 @@ permissions:
 
 env:
   REPO: ${{ github.repository }}
-  RED: ${{ github.event.workflow_run.head_sha }}
+  BASE_URL: https://app.antifailure.dev
 
 jobs:
   # Outside the deploy queue on purpose. GitHub keeps one waiting run per
@@ -30,7 +31,7 @@ jobs:
     timeout-minutes: 5
     if: >-
       github.repository == 'antifailure/antifailure'
-      && github.event.workflow_run.conclusion == 'failure'
+      && (github.event.workflow_run.name == 'cd' || github.event.workflow_run.conclusion == 'failure')
       && github.event.workflow_run.event == 'push'
       && github.event.workflow_run.head_repository.full_name == github.repository
     permissions:
@@ -38,16 +39,16 @@ jobs:
       actions: read
     outputs:
       go: ${{ steps.decide.outputs.go }}
+      red: ${{ steps.decide.outputs.red }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Did a job that judges the control plane fail
         id: decide
         env:
           GH_TOKEN: ${{ github.token }}
-          RUN: ${{ github.event.workflow_run.id }}
         run: |
           set -euo pipefail
-          deploy/cd/rollback.sh decide "$RUN" "$RED" | tee -a "$GITHUB_OUTPUT"
+          deploy/cd/rollback.sh decide "$BASE_URL" | tee -a "$GITHUB_OUTPUT"
 
   rollback:
     name: rollback
@@ -82,4 +83,5 @@ jobs:
       - name: Put the previous revision back
         env:
           GH_TOKEN: ${{ github.token }}
-        run: deploy/cd/rollback.sh run af-cp-prod-centralus afcpprod-app "$RED" https://app.antifailure.dev
+          RED: ${{ needs.decide.outputs.red }}
+        run: deploy/cd/rollback.sh run af-cp-prod-centralus afcpprod-app "$RED" "$BASE_URL"
