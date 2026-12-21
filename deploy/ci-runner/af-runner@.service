@@ -1,0 +1,24 @@
+[Unit]
+Description=Antifailure CI runner %i
+After=docker.service network-online.target
+Requires=docker.service
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+ExecStartPre=-/usr/bin/docker rm -f af-runner-%i
+ExecStart=/usr/bin/docker run --rm --name af-runner-%i --hostname af-ci-%i --privileged \
+  -v /home/runner/r%i:/home/runner/actions \
+  -v af-runner-docker-%i:/var/lib/docker \
+  -v /srv/af-ci/cache:/cache \
+  -e GOCACHE=/cache/go-build -e GOMODCACHE=/cache/go-mod \
+  -e npm_config_cache=/cache/npm -e PLAYWRIGHT_BROWSERS_PATH=/cache/ms-playwright \
+  -e ACTIONS_RUNNER_HOOK_JOB_COMPLETED=/usr/local/bin/af-job-hook.sh \
+  af-ci-runner:current
+ExecStop=/usr/bin/docker stop -t 60 af-runner-%i
+Restart=always
+RestartSec=5
+TimeoutStopSec=90
+
+[Install]
+WantedBy=multi-user.target
