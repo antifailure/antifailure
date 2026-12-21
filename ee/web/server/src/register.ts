@@ -237,7 +237,25 @@ export function registerEnterprise(options: RegisterOptions): Registered {
   registerExtension(scim)
   registerExtension(audit)
   registerExtension(rbac)
-  setSignInPolicy(signInPolicy(options.pool))
+  // THE POLICY ANSWERS TO THE SAME LICENCE THE ROUTES DO, per sign-in.
+  //
+  // `gated` refuses every route under /sso with 402 once the licence stops
+  // permitting single sign-on, the recovery code route included. A policy that
+  // went on turning GitHub away after that would lock an organization that
+  // requires single sign-on out of every way in this feature leaves it: the
+  // provider refused, the recovery codes refused, and GitHub landing every
+  // member in no organization. So while the licence does not permit it, the
+  // requirement is not applied, which is the direction isEnforced already
+  // takes for an organization that loses its entitlement. The enforced flag
+  // stays on the row, so the first sign-in under a licence that permits single
+  // sign-on again is held to the requirement with nothing turned back on.
+  //
+  // The clock is the one the gate reads, so the entitlement's expiry and the
+  // licence's are judged against one clock rather than two.
+  const required = signInPolicy(options.pool, () => options.clock.now())
+  setSignInPolicy(async (attempt) =>
+    statusNow(gate).enabled('sso') ? required(attempt) : { orgId: attempt.orgId },
+  )
   installCustomRoles(options, gate)
 
   return {
