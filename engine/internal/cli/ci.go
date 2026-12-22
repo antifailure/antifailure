@@ -427,7 +427,7 @@ change.`),
 			if env.HasAccessProbes(m) {
 				_ = rec.Run("access-probes", func() error {
 					e.Out.Section("Probing declared access objects")
-					accessProbeConfigured(ctx, o, env.AccessProbeOptions{RunnerPath: runner}, &run)
+					accessProbeConfigured(ctx, o, env.AccessProbeOptions{RunnerPath: runner}, e.Redactor.String, &run)
 					return nil
 				})
 			}
@@ -789,20 +789,46 @@ type accessProber interface {
 // are not judged by the exploration's completeness rules; nothing renders this
 // channel as an exploration section.
 func accessProbeConfigured(
-	ctx context.Context, x accessProber, opts env.AccessProbeOptions, run *report.Run,
+	ctx context.Context, x accessProber, opts env.AccessProbeOptions, clean func(string) string, run *report.Run,
 ) {
-	observed, err := x.AccessProbe(ctx, opts)
-	if err != nil {
+	unfinished := func(reason string) {
 		run.Unfinished = append(run.Unfinished, report.Unfinished{
 			Check:  "The access probe could not run, so nobody checked whether one account can reach what belongs to another",
-			Reason: err.Error(),
+			Reason: clean(reason),
 		})
+	}
+	observed, err := x.AccessProbe(ctx, opts)
+	if err != nil {
+		unfinished(err.Error())
 		return
 	}
-	if observed != nil {
-		run.AccessProbe = &report.Exploration{Results: observed.Explorations}
+	if observed == nil || len(observed.Explorations) == 0 {
+		unfinished("it returned no result")
+		return
+	}
+	run.AccessProbe = &report.Exploration{Results: observed.Explorations}
+	for _, r := range observed.Explorations {
+		skipped := false
+		for _, step := range r.Steps {
+			// One account that could not sign in leaves every object untried as
+			// that account, and the others still return a result that looks whole.
+			if who, ok := strings.CutPrefix(step, accessSkipped); ok {
+				skipped = true
+				run.Unfinished = append(run.Unfinished, report.Unfinished{
+					Check:  "The access probe did not try every account",
+					Reason: clean(who),
+				})
+			}
+		}
+		if r.Outcome.Verdict != report.VerdictPass && !skipped {
+			unfinished(r.Outcome.Detail)
+		}
 	}
 }
+
+// accessSkipped opens the step runner/src/access.ts writes for an account it
+// could not sign in as.
+const accessSkipped = "Skipped "
 
 // shouldRunLoad honors the manifest and permits an explicit upward override.
 // The flag cannot silently disable a check the manifest requires.

@@ -195,6 +195,11 @@ func couldNotLook(f Finding) bool {
 		"chaos.fault.refused", "chaos.fault.unsafe", "chaos.fault.not_undone":
 		return true
 	}
+	// The kinds under ui. are named after the defect. ui.code_not_checked is a
+	// form that accepts a wrong code, which is a finding about the application.
+	if strings.HasPrefix(f.Rule, "ui.") {
+		return f.NotChecked || f.Rule == "ui.unverified"
+	}
 	return f.NotChecked || slices.ContainsFunc(notLookedWords, func(word string) bool {
 		rest, ok := strings.CutSuffix(f.Rule, word)
 		return ok && (rest == "" || strings.HasSuffix(rest, "_") || strings.HasSuffix(rest, "."))
