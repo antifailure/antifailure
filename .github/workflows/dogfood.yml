@@ -25,7 +25,15 @@ on:
   # wait on it. A pull request gets this run through that call and never
   # through a pull_request trigger here, so it is one check of one verdict.
   # The call carries the caller's event name, and the job conditions below read it.
+  #
+  # dogfood-proof.yml calls it too, with a planted bug, to prove this check
+  # still goes red. Everything a planted run would publish is switched off.
   workflow_call:
+    inputs:
+      plant:
+        description: The name of a bug in tools/dogfood/planted to put in first.
+        type: string
+        default: ''
 
 # On main nothing supersedes anything, so every commit gets its own group,
 # the same reasoning ci.yml's group gives. The trailing dogfood keeps this
@@ -33,7 +41,7 @@ on:
 # shares its caller's group deadlocks. On a branch a newer push cancels the
 # older run, as it did before.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || 'branch' }}-dogfood
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || 'branch' }}-dogfood${{ inputs.plant }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 # Read, and only read, for everything that runs untrusted code. The two jobs
@@ -173,6 +181,14 @@ jobs:
           # them.
           fetch-depth: 2
 
+      - name: Plant the bug
+        # A commit of its own on top of the checkout, so everything below sees
+        # it as the change under test and the checkout as the base.
+        if: inputs.plant != ''
+        env:
+          PLANT: ${{ inputs.plant }}
+        run: tools/dogfood/plant.sh "$PLANT"
+
       # THE COMMIT THIS PULL REQUEST IS ACTUALLY MERGED INTO, taken from the
       # checkout itself rather than from the event.
       #
@@ -189,7 +205,7 @@ jobs:
       # a two commit clone, and it is what every step here means by the base.
       - name: The commit this pull request is merged into
         id: merged-into
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || inputs.plant != ''
         env:
           RECORDED_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
@@ -220,6 +236,7 @@ jobs:
       # job is not running.
       - name: Tell the control plane this run is the one checking this commit
         id: claim
+        if: inputs.plant == ''
         env:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
@@ -393,7 +410,7 @@ jobs:
       # will run against the customer's copy. On the schedule there is no base
       # and the tree shapes itself, which is the case where nothing is pending.
       - name: Check out the base of this pull request
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || inputs.plant != ''
         env:
           # The merge commit's first parent, already in the clone, so there is
           # nothing to fetch. See the step that records it.
@@ -404,7 +421,7 @@ jobs:
           echo "base=$RUNNER_TEMP/base" >> "$GITHUB_ENV"
 
       - name: Shape the staging database, at the base
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || inputs.plant != ''
         run: |
           set -euo pipefail
           npm ci --no-audit --no-fund
@@ -417,7 +434,7 @@ jobs:
       # anybody diffing two trees. Zero is a fine answer for a pull request that
       # carries no migration; it is the wrong answer for one that does.
       - name: The migrations the twin runs for the first time
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || inputs.plant != ''
         run: |
           set -euo pipefail
           pending=$(comm -13 <(ls "$base/web/packages/db/migrations") <(ls web/packages/db/migrations) || true)
@@ -426,7 +443,7 @@ jobs:
           [ -z "$pending" ] || printf '%s\n' "$pending" | sed 's/^/  /'
 
       - name: Shape the staging database
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && inputs.plant == ''
         # Migrations and then a deterministic seed, both from one script: the
         # seeder applies the migrations itself, because a seed against a schema
         # it did not create is a seed that fails on the first column somebody
@@ -516,6 +533,8 @@ jobs:
             af-build-${{ runner.os }}-
 
       - name: The whole check, the way a customer runs it
+        id: check
+        continue-on-error: ${{ inputs.plant != '' }}
         # tools/dogfood runs `af ci` and nothing else of substance. What it
         # adds is a budget per step, taken from the environment's own event
         # stream, and a JSON record of the run, which is what a ten green
@@ -529,7 +548,7 @@ jobs:
           # variable and this variable only, and mints its own credential from
           # the same workflow identity the claim above used. Unset, it does not
           # even try, which is right for a laptop and was wrong here.
-          AF_CONTROL_PLANE_URL: ${{ env.AF_CONTROL_PLANE }}
+          AF_CONTROL_PLANE_URL: ${{ inputs.plant == '' && env.AF_CONTROL_PLANE || '' }}
           # The commit the oracle compares against. On a pull request that is
           # the base the change is being merged into; on the schedule and on a
           # manual run there is no base, the job's own commit would be compared
@@ -716,7 +735,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: dogfood-report
+          name: dogfood-report${{ inputs.plant && format('-{0}', inputs.plant) }}
           path: |
             dogfood-report.md
             dogfood-report.json
@@ -774,8 +793,15 @@ jobs:
       # `!cancelled()`, so a run stopped by a newer push is not also called a
       # failure. The control plane hears that from GitHub as `cancelled` and says
       # so itself.
+      - name: The planted bug was caught, and for the right reason
+        if: inputs.plant != ''
+        env:
+          PLANT: ${{ inputs.plant }}
+          OUTCOME: ${{ steps.check.outcome }}
+        run: tools/dogfood/caught.sh "$PLANT" "$OUTCOME"
+
       - name: A run that reported nothing is not a pass
-        if: always() && !cancelled()
+        if: always() && !cancelled() && inputs.plant == ''
         env:
           OUTCOME: ${{ steps.claim.outputs.outcome }}
           REASON: ${{ steps.claim.outputs.reason }}
@@ -825,7 +851,7 @@ jobs:
     name: post the comment
     needs: dogfood
     if: >-
-      always() && github.event_name == 'pull_request' &&
+      always() && inputs.plant == '' && github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -926,7 +952,7 @@ jobs:
 
   nightly:
     name: nightly, the whole corpus
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: inputs.plant == '' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     timeout-minutes: 60
 

@@ -1,0 +1,9 @@
+The migration applies cleanly and lets every organization read every other one's environments.
+
+diff --git a/web/packages/db/migrations/NEXT_opens_tenants.sql b/web/packages/db/migrations/NEXT_opens_tenants.sql
+new file mode 100644
+index 00000000..ac53017c
+--- /dev/null
++++ b/web/packages/db/migrations/NEXT_opens_tenants.sql
+@@ -0,0 +1 @@
++ALTER TABLE environments DISABLE ROW LEVEL SECURITY;
