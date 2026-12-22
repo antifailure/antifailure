@@ -25,30 +25,30 @@ html.dark {
   --af-deep: #cae6dc;
 }
 
-html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) { color: var(--af-ink); }
-html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .cta) { background-color: var(--af-paper); }
+html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .ui-testing, .autoscaling, .built-by, .cta) { color: var(--af-ink); }
+html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .ui-testing, .cta) { background-color: var(--af-paper); }
 html:not(.dark) :is(.autoscaling, .built-by) { background-color: var(--af-off); }
-html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) [class~='bg-black-pure'] { background-color: var(--af-paper); }
-html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) [class~='bg-gray-new-8'] { background-color: #fafafa; }
-html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) [class~='bg-gray-new-10'] { background-color: var(--af-off); }
-html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) [class~='bg-gray-new-15'] { background-color: #efeff0; }
-html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) [class~='bg-gray-new-20'] { background-color: var(--af-line); }
-html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) [class~='bg-[#18191b]'] { background-color: #f4f4f5; }
-html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) [class~='bg-[#242628]'] { background-color: #efeff0; }
-html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) [class~='bg-[#303236]'] { background-color: #efeff0; color: var(--af-ink); }
-html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) [class~='bg-[#111315]'] { background-color: var(--af-off); }
-html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) [class~='text-white'], html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) [class~='text-white/90'] { color: var(--af-ink); }
-html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) [class~='text-white/60'] { color: #61646b; }
-html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) [class~='text-gray-new-10'] { color: #d9dbdf; }
-html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) [class~='text-gray-new-60'], html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) [class~='text-gray-new-70'] { color: #4b4e55; }
-html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) [class~='text-gray-new-80'] { color: #303236; }
-html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) [class~='text-[#c9cbcf]'] { color: #303236; }
-html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) [class~='text-[#ACACAC]'] { color: #61646b; }
-html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) [class~='text-[#cae6dc]'] { color: var(--af-deep); }
-html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) [class~='bg-[#0d221a]'] { background-color: var(--af-mint); }
-html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) [class~='border-gray-new-20'], html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) [class~='border-[#242628]'], html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) [class~='before:border-[#242628]']::before { border-color: var(--af-line); }
-html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) [class~='border-gray-new-30'], html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) [class~='border-[#61646b]'] { border-color: var(--af-line-strong); }
-html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .autoscaling, .built-by, .cta) [class~='bg-gray-new-30'] { background-color: var(--af-line-strong); }
+html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .ui-testing, .autoscaling, .built-by, .cta) [class~='bg-black-pure'] { background-color: var(--af-paper); }
+html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .ui-testing, .autoscaling, .built-by, .cta) [class~='bg-gray-new-8'] { background-color: #fafafa; }
+html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .ui-testing, .autoscaling, .built-by, .cta) [class~='bg-gray-new-10'] { background-color: var(--af-off); }
+html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .ui-testing, .autoscaling, .built-by, .cta) [class~='bg-gray-new-15'] { background-color: #efeff0; }
+html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .ui-testing, .autoscaling, .built-by, .cta) [class~='bg-gray-new-20'] { background-color: var(--af-line); }
+html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .ui-testing, .autoscaling, .built-by, .cta) [class~='bg-[#18191b]'] { background-color: #f4f4f5; }
+html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .ui-testing, .autoscaling, .built-by, .cta) [class~='bg-[#242628]'] { background-color: #efeff0; }
+html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .ui-testing, .autoscaling, .built-by, .cta) [class~='bg-[#303236]'] { background-color: #efeff0; color: var(--af-ink); }
+html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .ui-testing, .autoscaling, .built-by, .cta) [class~='bg-[#111315]'] { background-color: var(--af-off); }
+html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .ui-testing, .autoscaling, .built-by, .cta) [class~='text-white'], html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .ui-testing, .autoscaling, .built-by, .cta) [class~='text-white/90'] { color: var(--af-ink); }
+html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .ui-testing, .autoscaling, .built-by, .cta) [class~='text-white/60'] { color: #61646b; }
+html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .ui-testing, .autoscaling, .built-by, .cta) [class~='text-gray-new-10'] { color: #d9dbdf; }
+html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .ui-testing, .autoscaling, .built-by, .cta) [class~='text-gray-new-60'], html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .ui-testing, .autoscaling, .built-by, .cta) [class~='text-gray-new-70'] { color: #4b4e55; }
+html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .ui-testing, .autoscaling, .built-by, .cta) [class~='text-gray-new-80'] { color: #303236; }
+html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .ui-testing, .autoscaling, .built-by, .cta) [class~='text-[#c9cbcf]'] { color: #303236; }
+html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .ui-testing, .autoscaling, .built-by, .cta) [class~='text-[#ACACAC]'] { color: #61646b; }
+html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .ui-testing, .autoscaling, .built-by, .cta) [class~='text-[#cae6dc]'] { color: var(--af-deep); }
+html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .ui-testing, .autoscaling, .built-by, .cta) [class~='bg-[#0d221a]'] { background-color: var(--af-mint); }
+html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .ui-testing, .autoscaling, .built-by, .cta) [class~='border-gray-new-20'], html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .ui-testing, .autoscaling, .built-by, .cta) [class~='border-[#242628]'], html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .ui-testing, .autoscaling, .built-by, .cta) [class~='before:border-[#242628]']::before { border-color: var(--af-line); }
+html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .ui-testing, .autoscaling, .built-by, .cta) [class~='border-gray-new-30'], html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .ui-testing, .autoscaling, .built-by, .cta) [class~='border-[#61646b]'] { border-color: var(--af-line-strong); }
+html:not(.dark) :is(.hero, .operate-with-agents, .scale-your-app, .ui-testing, .autoscaling, .built-by, .cta) [class~='bg-gray-new-30'] { background-color: var(--af-line-strong); }
 
 /* Dark artwork drawn white on black reads as ink on paper when inverted. */
 html:not(.dark) .af-invert-light,

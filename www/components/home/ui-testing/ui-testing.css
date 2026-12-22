@@ -1,0 +1,116 @@
+/* One drawing. Everything on the board is in the board's own units, so nothing
+   in it depends on the size of the window. */
+.ut-track { height: 265svh; }
+.ut-stage { position: sticky; top: 64px; height: calc(100svh - 64px); padding: 28px 0; }
+@media (max-width: 1279px) { .ut-stage { top: 56px; height: calc(100svh - 56px); padding: 20px 0; } }
+.ut-room { display: grid; place-items: center; width: 100%; height: 100%; }
+.ut { --ink: #0c0d0d; --bad: #b3261e; --mono: var(--font-geist-mono), ui-monospace, monospace; position: relative; overflow: hidden; background: #fff; color: var(--ink); transition: background-color 0.45s; }
+.ut.is-dark { background: #0d221a; }
+.ut-board { position: absolute; left: 0; top: 0; transform-origin: 0 0; background-image: linear-gradient(90deg, #0000000f 3px, transparent 3px); background-size: 126px 100%; }
+.is-dark .ut-board { background-image: linear-gradient(90deg, #ffffff0d 3px, transparent 3px); }
+.ut-board > svg { position: absolute; left: 0; top: 0; overflow: visible; }
+
+/* Cables. A case, a core, and what has been walked so far. */
+.ut-wires path, .ut-plug path { fill: none; }
+.wr-case { stroke: #0c0d0d; stroke-width: 20; }
+.wr-core { stroke: #c4c6c4; stroke-width: 13; transition: stroke 0.4s; }
+.wr-live { stroke: #33bf00; stroke-width: 13; }
+.wr-case.is-thick { stroke-width: 44; }
+.wr-core.is-thick { stroke: #33bf00; stroke-width: 32; }
+.is-dead .wr-core, .is-dead .wr-live { stroke: #3b4a43; }
+.so-arm { stroke: #0c0d0d; stroke-width: 46; }
+.so-box { fill: #0c0d0d; }
+.so-face { fill: #dfe0dd; }
+.so-hole { stroke: #0c0d0d; stroke-width: 20; }
+.pl-body { fill: #0c0d0d !important; stroke: #0c0d0d; stroke-width: 8; stroke-linejoin: round; }
+.pl-pin { stroke: #8b8f94; stroke-width: 18; }
+.pl-grip { stroke: #6a6e73; stroke-width: 7; }
+.is-dark .pl-body { fill: #e8e9e6 !important; stroke: #e8e9e6; }
+.is-dark .pl-pin { stroke: #fff; }
+.ut-drum { position: absolute; width: 860px; }
+.dr { display: block; width: 100%; height: auto; overflow: visible; color: #0c0d0d; --body: #fff; transition: color 0.5s; }
+.is-dark .dr { color: #8fa79d; --body: #0d221a; }
+.dr-body, .dr-top { fill: var(--body); }
+.dr-ring { fill: none; stroke: url(#dr-shade); stroke-width: 3.1; }
+.dr-top { stroke: currentColor; stroke-width: 3; }
+.dr-groove { fill: none; stroke: currentColor; stroke-opacity: 0.35; stroke-width: 2; }
+.dr text { fill: currentColor; stroke: var(--body); stroke-width: 34; paint-order: stroke; stroke-linejoin: round; font-size: 96px; font-weight: 500; letter-spacing: -0.055em; }
+
+/* Windows, in the grey the page already uses for them. */
+.pg-win { position: absolute; width: 800px; height: 534px; border: 2px solid #8d8f8c; background: #fff; transition: box-shadow 0.25s; }
+.pg-title { display: flex; align-items: center; justify-content: space-between; height: 34px; padding: 0 10px; background: linear-gradient(90deg, #cfd0cc, #e4e5e2 55%, #c9cac6); border-bottom: 2px solid #8d8f8c; font: 500 19px/1 var(--mono); letter-spacing: -0.02em; }
+.pg-title i { position: relative; width: 17px; height: 17px; border: 2px solid #55585a; }
+.pg-title i::before, .pg-title i::after { content: ''; position: absolute; left: 5px; top: 0; width: 2px; height: 13px; background: #55585a; transform: rotate(45deg); }
+.pg-title i::after { transform: rotate(-45deg); }
+.pg-face { height: 496px; overflow: hidden; }
+.pg-win.is-reached { box-shadow: 0 0 0 9px #33bf00; }
+.pg-win.is-first { box-shadow: 0 0 0 9px #0c0d0d; }
+.is-dark .pg-win { box-shadow: none; }
+.is-dark .pg-win.is-out { box-shadow: 0 0 0 9px var(--bad); }
+.is-dark .pg-win.is-honest.is-out { box-shadow: 0 0 0 9px #33bf00; }
+.pg-tag { position: absolute; left: -9px; top: calc(100% + 8px); padding: 10px 22px 15px; background: #0c0d0d; color: #fff; font-size: 68px; line-height: 1.1; letter-spacing: -0.05em; white-space: nowrap; }
+.pg-tag:empty { display: none; }
+.is-out .pg-tag { background: var(--bad); }
+.is-honest.is-out .pg-tag { background: #33bf00; color: #000; }
+
+/* The product itself. */
+.fw { display: flex; height: 100%; font-size: 26px; line-height: 1.2; letter-spacing: -0.035em; }
+.fw-nav { display: flex; flex-direction: column; gap: 24px; flex: none; width: 164px; padding: 26px 22px; background: #1c3b30; }
+.fw-nav b { margin-bottom: 14px; color: #fff; font-size: 26px; font-weight: 600; }
+.fw-nav .fw-bar { background: #ffffff40; }
+.fw-main { flex: 1; min-width: 0; padding: 26px 32px; }
+.fw-h { margin-bottom: 20px; font-size: 48px; line-height: 1; letter-spacing: -0.055em; }
+.fw u, .fw s { display: grid; place-items: center; height: 60px; padding: 0 28px; background: #0c0d0d; color: #fff; text-decoration: none; font-weight: 500; }
+.fw s { background: none; color: inherit; box-shadow: inset 0 0 0 2px #9a9da2; }
+.fw-bar { display: block; flex: none; background: #d3d6d9; }
+.fw-bar.is-strong { background: #8d9298; }
+.fw-in { display: flex; align-items: center; height: 60px; padding: 0 18px; border: 2px solid #9a9da2; background: #fff; font-style: normal; color: #5b5f68; }
+.fw-huge { font-size: 76px; line-height: 1; letter-spacing: -0.065em; }
+.fw-chart { display: block; width: 100%; height: 270px; margin-top: 14px; }
+.fw-chart path { stroke: #b9bdc2; stroke-width: 3; }
+.fw-chart rect { fill: #3d7a62; }
+.fw-rows > div { display: flex; align-items: center; gap: 22px; height: 62px; border-top: 2px solid #e3e4e6; }
+.fw-rows > div > :last-child { margin-left: auto; }
+.fw-pic { flex: none; width: 38px; height: 38px; background: #cfe2d8; }
+.fw-pic.is-face { border-radius: 50%; background: radial-gradient(circle at 50% 38%, #3d7a62 7px, transparent 7.8px), radial-gradient(circle at 50% 105%, #3d7a62 15px, transparent 15.8px), #cfe2d8; }
+.fw-pic.is-plant { background: radial-gradient(ellipse 7px 13px at 38% 34%, #3d7a62 97%, transparent), radial-gradient(ellipse 7px 13px at 62% 34%, #2b5f4a 97%, transparent), linear-gradient(#a8643f, #a8643f) 50% 100% / 18px 13px no-repeat, #e4efe9; }
+.fw-pic.is-box { background: linear-gradient(90deg, transparent 15px, #8a6a45 15px 23px, transparent 23px), #c9a478; }
+.fw-end { display: flex; justify-content: flex-end; gap: 14px; margin-top: 28px; }
+.fw-ask { display: flex; gap: 14px; margin-bottom: 22px; }
+.fw-ask .fw-in { flex: 1; }
+.fw-plan { display: flex; justify-content: space-between; align-items: center; margin-bottom: 26px; padding: 24px 28px; background: #dcebe3; }
+.fw-form { margin-bottom: 26px; }
+.fw-form > div { display: flex; align-items: center; justify-content: space-between; height: 76px; border-top: 2px solid #e3e4e6; }
+.fw-switch { width: 72px; height: 40px; border-radius: 20px; background: radial-gradient(circle at 52px 20px, #fff 15px, #2f7a5c 15.8px); }
+.fw-switch.is-off { background: radial-gradient(circle at 20px 20px, #fff 15px, #b4b8bd 15.8px); }
+.fw-form + u { width: fit-content; }
+.fw-big { display: grid; place-items: center; min-height: 120px; padding: 0 24px; background: #dcefe0; color: #1d5a37; font-size: 54px; line-height: 1.05; letter-spacing: -0.055em; text-align: center; }
+.fw-big.is-bad { min-height: 0; padding: 10px 0; justify-items: start; background: none; color: #a1241c; font-size: 38px; }
+.fw-true .fw-big { min-height: 220px; }
+.fw-true u { width: 200px; margin: 0 auto; }
+.fw-raw { padding: 48px; }
+.fw-raw pre { font: 500 50px/1.45 var(--mono); letter-spacing: -0.06em; color: #8a1f18; }
+.fw-door > div { flex: 0 0 56%; padding: 52px 52px 0; }
+.fw-door .fw-in { margin-bottom: 16px; }
+.fw-door u { width: 180px; margin-top: 8px; }
+.fw-side { flex: 1; background: repeating-radial-gradient(circle at 100% 100%, #1c3b30 0 34px, #28503f 34px 68px); }
+.fw-wait { display: block; width: 120px; height: 120px; margin: 40px 0 0 6px; border: 14px solid #dcebe3; border-top-color: #1c3b30; border-radius: 50%; }
+.fw-shop { display: grid; grid-template-columns: 1fr 1fr; }
+.fw-half { padding: 34px 38px 0; }
+.fw-half + .fw-half { padding-top: 104px; border-left: 2px solid #e3e4e6; }
+.fw-cut { width: 236px; margin-bottom: 22px; overflow: hidden; white-space: nowrap; font-size: 28px; }
+.fw-shop .fw-rows > div { height: 72px; }
+.fw-sum { display: flex; justify-content: space-between; align-items: center; height: 84px; border-top: 3px solid #0c0d0d; font-size: 34px; }
+.fw-sum b { font-weight: 600; }
+.fw-shop .fw-in { margin-bottom: 18px; }
+.fw-shop u { height: 74px; font-size: 34px; }
+.fw-pale { margin-top: 26px; color: #c3c6ca; }
+
+/* People. Real pointers, because that is all anybody is to a page. */
+.pe path { fill: #0c0d0d; stroke: #fff; stroke-width: 7; paint-order: stroke; }
+.pe.is-stuck path { fill: var(--bad); }
+.pe p { width: fit-content; padding: 10px 18px 13px; background: var(--bad); color: #fff; font-size: 66px; line-height: 1.1; letter-spacing: -0.05em; white-space: nowrap; }
+
+/* On a phone the board is drawn smaller, so its words are drawn larger. */
+.is-tall .pg-tag { padding: 6px 24px 14px; font-size: 104px; line-height: 1.08; }
+.is-tall .pe p { font-size: 96px; }
