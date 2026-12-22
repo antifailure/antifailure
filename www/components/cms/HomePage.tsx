@@ -7,6 +7,7 @@ import Cta from "@/components/home/cta";
 import Hero from "@/components/home/hero";
 import OperateWithAgents from "@/components/home/operate-with-agents";
 import ScaleYourApp from "@/components/home/scale-your-app";
+import UITesting from "@/components/home/ui-testing";
 import { HomeSections } from "./HomeSections";
 import type { SourceSection } from "./SectionGroup";
 
@@ -21,6 +22,7 @@ const SOURCE_SECTIONS: SourceSection[] = [
   { id: "hero", label: "Hero", group: "page", content: <Hero /> },
   { id: "operate-with-agents", label: "Operate it with agents", group: "page", content: <OperateWithAgents /> },
   { id: "scale-your-app", label: "Check every app and agent", group: "page", content: <ScaleYourApp /> },
+  { id: "ui-testing", label: "Interface checks", group: "page", content: <UITesting /> },
   { id: "architecture", label: "Twin Architecture", group: "page", inToc: true, content: <Architecture /> },
   { id: "autoscaling", label: "Production's Shape", group: "page", inToc: true, content: <Autoscaling /> },
   { id: "built-by", label: "Built in the Open", group: "page", inToc: true, content: <BuiltBy /> },
