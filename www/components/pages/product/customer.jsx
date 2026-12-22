@@ -28,7 +28,7 @@ const Customer = () => (
         className="max-w-[1056px] text-[5rem] leading-none tracking-tighter xl:max-w-[880px] xl:text-[4rem] lg:max-w-[760px] lg:text-[3.25rem] md:text-[2.5rem] sm:text-[2.25rem]"
         id="af-product-customer-title"
       >
-        Checked on twins, <br className="md:hidden" /> before it shipped.
+        Tested on a copy, <br className="md:hidden" /> before it shipped.
       </h2>
       <p className="mt-6 max-w-[792px] text-lg leading-normal tracking-extra-tight text-gray-new-40 md:text-base">
         Small teams and enterprises run the same Antifailure engine on their own infrastructure.

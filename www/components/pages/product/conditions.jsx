@@ -12,40 +12,40 @@ import SectionNavigation from '@/components/pages/product/section-navigation';
 const CAPABILITIES = [
   {
     id: 'production-shape',
-    label: 'Production’s shape',
-    primary: 'A masked copy of production, and the masking is proved.',
+    label: 'Real data',
+    primary: 'Test with your real data, without the personal details.',
     secondary:
-      'A scanner reads the result back with the detectors that would find a leak, and an unverified golden cannot be branched.',
+      'Antifailure replaces names, emails and card numbers, then scans the copy. A copy that fails the scan cannot be used.',
     Visual: StateVisual,
     benefits: [
       {
-        title: 'Production-shaped subset',
-        description: 'Production’s schema and volume, so the rare records your fixtures never had are there too.',
+        title: 'Keep the odd cases',
+        description: 'Your copy has the unusual records that test fixtures leave out.',
       },
       {
-        title: 'A branch per pull request',
-        description: 'Every twin gets its own database branch from the golden, isolated from every other branch.',
+        title: 'One database per pull request',
+        description: 'Two pull requests never share test data.',
       },
       {
         title: 'Data stays in your cloud',
-        description: 'Raw snapshots, secrets, and captured request bodies stay in your infrastructure by default.',
+        description: 'Database copies, secrets and recorded requests stay on your infrastructure by default.',
       },
     ],
   },
   {
     id: 'containment',
-    label: 'Fail-closed network',
-    primary: 'A network the application cannot get around,',
+    label: 'Safe network',
+    primary: 'Outside calls are blocked by default.',
     secondary:
-      'with a mode for every host, so a test run never charges a real card or emails a real customer.',
+      'You choose which APIs to allow or mock, so a test does not charge a card or email a customer.',
     Visual: EgressVisual,
   },
   {
     id: 'agents',
-    label: 'Agents, not scripts',
-    primary: 'A workflow is a sentence, and an agent runs it like a person would,',
+    label: 'User flows',
+    primary: 'Describe a task in one sentence. An agent tries it in a real browser.',
     secondary:
-      'then answers with a verdict. A failure caused by the runner is never counted against your application.',
+      'You get a result, a video and the steps to repeat it.',
     Visual: AgentsVisual,
   },
 ];
@@ -75,8 +75,7 @@ const Conditions = () => (
         className="max-w-310 indent-24 text-[56px] leading-[1.125] font-normal tracking-tighter text-pretty text-[#0c0d0d] xl:max-w-[1120px] xl:text-[48px] lg:indent-16 lg:text-[40px] md:indent-0 md:text-[34px] sm:text-[30px]"
         id="af-product-conditions-heading"
       >
-        Test against the conditions your change will meet: real data, a contained network, and
-        people using the app.
+        Test your change with real data, a safe network, and people using the app.
       </h2>
 
       <div className="mt-16 grid grid-cols-[224px_minmax(0,1024px)] gap-x-24 border-t border-[#dcdde0] pt-25.5 2xl:gap-x-12 xl:block xl:pt-16 lg:mt-24 md:mt-10 md:pt-16">

@@ -23,9 +23,9 @@ const SOURCE_SECTIONS: SourceSection[] = [
   { id: "operate-with-agents", label: "Operate it with agents", group: "page", content: <OperateWithAgents /> },
   { id: "scale-your-app", label: "Check every app and agent", group: "page", content: <ScaleYourApp /> },
   { id: "ui-testing", label: "Interface checks", group: "page", content: <UITesting /> },
-  { id: "architecture", label: "Twin Architecture", group: "page", inToc: true, content: <Architecture /> },
-  { id: "autoscaling", label: "Production's Shape", group: "page", inToc: true, content: <Autoscaling /> },
-  { id: "built-by", label: "Built in the Open", group: "page", inToc: true, content: <BuiltBy /> },
+  { id: "architecture", label: "How a twin works", group: "page", inToc: true, content: <Architecture /> },
+  { id: "autoscaling", label: "Production-sized data", group: "page", inToc: true, content: <Autoscaling /> },
+  { id: "built-by", label: "Open source", group: "page", inToc: true, content: <BuiltBy /> },
   { id: "agent-platform", label: "Pricing", group: "page", content: <AgentPlatform /> },
   { id: "cta", label: "Closing call to action", group: "page", content: <Cta /> },
 ];

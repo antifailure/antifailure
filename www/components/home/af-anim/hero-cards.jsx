@@ -48,7 +48,7 @@ const Database = ({ t }) => {
     <>
       <Check x={30} y={34} size={16} color={found ? C.red : C.green} />
       <Text x={56} y={47} size={20}>
-        {found ? 'Lock limit exceeded' : 'Rehearsing migration'}
+        {found ? 'Lock limit exceeded' : 'Testing migration'}
       </Text>
       <Text x={558} y={47} size={16} color={C.mute} textAnchor="end">
         {`stmt ${Math.min(5, 1 + Math.floor(clamp(t / 4.4) * 5))}/5`}
@@ -219,7 +219,7 @@ const Masking = ({ t }) => {
       ))}
       <Box x={30} y={124} checked={t > 0.8} />
       <Text x={54} y={136} size={15} color={t > 0.8 ? C.ink : C.mute}>
-        Reading the golden...
+        Reading the copy...
       </Text>
       <Box x={30} y={158} checked={t > 3.8} />
       <Text x={54} y={170} size={15} color={t > 0.8 ? C.ink : C.mute}>
@@ -235,7 +235,7 @@ const Masking = ({ t }) => {
         <rect x={30} y={240} width={530} height={36} style={{ fill: C.mint }} />
         <Check x={42} y={251} size={14} />
         <Text x={66} y={263} size={15} color={C.deep}>
-          Scanner: 0 leaks, attestation signed
+          Scanner: 0 leaks found
         </Text>
       </g>
     </>
@@ -244,7 +244,7 @@ const Masking = ({ t }) => {
 
 /* Twins: a branch off main becomes a whole twin, then a verdict */
 const PARTS = [
-  ['postgres', 'masked golden'],
+  ['postgres', 'masked copy'],
   ['api', 'built from the PR'],
   ['worker', 'built from the PR'],
   ['network', 'sealed, no route out'],
@@ -299,14 +299,14 @@ const Twins = ({ t }) => {
         <rect x={300} y={606} width={200} height={40} style={{ fill: C.mint, stroke: C.deep }} />
         <Check x={316} y={619} size={14} />
         <Text x={340} y={631} size={16} color={C.deep}>
-          verdict: pass
+          tests passed
         </Text>
       </g>
     </>
   );
 };
 
-/* Egress: every outbound call meets the sidecar and gets its host's mode */
+/* Egress: every outbound call meets the gateway and gets its host's mode */
 const HOSTS = [
   ['POST api.stripe.com/v1/charges', 'emulate', '200', C.deep, C.mint],
   ['POST api.openai.com/v1/chat', 'mock', '200', C.ink, C.off],
@@ -316,7 +316,7 @@ const Egress = ({ t }) => (
   <>
     <rect x={392} y={14} width={1} height={192} style={{ fill: C.strong }} />
     <Text x={398} y={30} size={11} color={C.mute}>
-      sidecar
+      gateway
     </Text>
     {HOSTS.map(([req, mode, status, color, bg], i) => {
       const at = 0.3 + i * 1.1;

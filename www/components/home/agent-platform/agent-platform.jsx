@@ -24,12 +24,12 @@ const CARDS = [
   {
     icon: efficientDevTestIcon,
     title: 'Usage for twins',
-    description: 'Environment minutes, data volume, and workload execution. Nothing idle.',
+    description: 'Pay for running time, data size and test load.',
   },
   {
     icon: multiTenancyIcon,
     title: 'Your own cloud',
-    description: 'Twins run inside your boundary, with your credentials and model keys.',
+    description: 'Twins run on your infrastructure, with your credentials and model keys.',
   },
 ];
 
@@ -60,9 +60,7 @@ const AgentPlatform = () => (
           Pay only for the twins you run.
         </h2>
         <p className="mt-6 max-w-184 text-lg leading-normal font-normal tracking-extra-tight text-pretty text-gray-new-40 lg:text-base lg:leading-snug md:mt-4.5 md:text-[0.9375rem]">
-          Antifailure is built for a world where developers and agents change more than ever. Start
-          with the free local engine, then pay a flat fee per organization and usage for the twins
-          you actually run.
+          Start for free on your own machine. Teams pay a flat fee per organization, plus usage.
         </p>
         <Button
           className="mt-9 bg-black-pure! font-medium hover:bg-gray-new-20! lg:mt-8 md:mt-7"

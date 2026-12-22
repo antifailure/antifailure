@@ -9,17 +9,17 @@ const BENEFITS = [
   {
     title: 'Instant twins',
     description:
-      "A twin per branch, built from a verified golden. Agents don't wait for staging, tickets, or manual setup.",
+      "Each branch gets its own copy of your app. Your agent never waits for staging.",
   },
   {
-    title: 'Branch everything',
+    title: 'Work in parallel',
     description:
-      'Give every idea its own twin. Agents work in isolated copies of your database, services, and network.',
+      'Try several ideas at once. Each one has its own database, services and network.',
   },
   {
-    title: 'Safe automation',
+    title: 'Safe to automate',
     description:
-      'Fast development requires a verdict. Every change is rehearsed, and no call reaches a real vendor.',
+      'Every change is tested first, and outside calls are blocked unless you allow them.',
   },
 ];
 
@@ -50,7 +50,7 @@ const OperateWithAgents = () => (
           id="operate-with-agents-heading"
         >
           <span className="text-white">Ready for coding agents.</span> Create twins and read
-          their verdicts the way you work with PRs, with full access via MCP, CLI, and SDK.
+          the results from your coding agent, through MCP, the command line or the SDK.
         </h2>
       </header>
 

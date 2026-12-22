@@ -9,9 +9,9 @@ import SectionLabel from '@/components/shared/section-label';
 
 const LINES = [
   ['af init', 'reads your repo, writes antifailure.yaml'],
-  ['af up', 'database branch, built services, sealed network'],
-  ['af test', 'agents run your workflows, verdicts with evidence'],
-  ['af down', 'every resource it created, gone'],
+  ['af up', 'starts a twin'],
+  ['af test', 'tests your change'],
+  ['af down', 'deletes the twin'],
   null,
   ['claude mcp add antifailure -- af mcp', null],
 ];
@@ -20,17 +20,17 @@ const ITEMS = [
   {
     title: 'rehearse_migration_safety',
     description:
-      'Applies the branch’s pending migrations to a throwaway branch of a masked copy of production and reports slow statements, rewritten tables, and locks with their durations.',
+      'Runs your migrations on a masked copy of your data. Reports slow statements, table rewrites and locks.',
   },
   {
     title: 'inspect_egress_firewall',
     description:
-      'What the environment may reach, what it reached, and whether containment held. Read only.',
+      'Shows which outside hosts your app called, and which calls were blocked.',
   },
   {
-    title: 'No way to weaken a run',
+    title: 'Your rules stay in place',
     description:
-      'No argument on any tool can disable sanitization, widen the egress policy, lower a threshold, or skip the rehearsal. Unknown fields are refused.',
+      'Your agent cannot turn off masking, open the network or lower your pass criteria.',
   },
 ];
 
@@ -46,7 +46,7 @@ const Configuration = () => (
         className="mt-5 max-w-256 text-[3.25rem] leading-none tracking-tighter xl:text-[2.75rem] lg:text-4xl md:text-[2rem]"
         id="af-product-mcp-heading"
       >
-        Your coding agent can run it, and cannot weaken it.
+        Let your coding agent test its own changes.
       </h2>
 
       <div className="mt-12 grid grid-cols-[minmax(0,7fr)_minmax(0,6fr)] items-end gap-x-24 border-t border-[#dcdde0] pt-8 xl:gap-x-12 lg:grid-cols-1 lg:gap-y-10 lg:border-t-0 lg:pt-0 md:mt-8">

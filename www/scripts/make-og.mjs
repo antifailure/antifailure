@@ -90,7 +90,7 @@ const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" 
         letter-spacing="-3.2" fill="${INK}">before you deploy.</text>
 
   <text x="104" y="428" font-family="${FONT}" font-size="25" font-weight="400"
-        letter-spacing="-0.5" fill="${DIM}">A disposable copy of your production stack for every pull request.</text>
+        letter-spacing="-0.5" fill="${DIM}">A temporary copy of your app for every pull request.</text>
 
   <!-- The commands, because the audience is developers and this is the part
        they actually want to see.

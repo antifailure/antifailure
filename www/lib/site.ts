@@ -104,7 +104,7 @@ export const SITE_TITLE = "Antifailure: know what happens before you deploy";
  * docs/astro.config.mjs too. `npm run check:identity` fails if they drift.
  */
 export const SITE_DESCRIPTION =
-  "A disposable copy of your production stack for every pull request: masked Postgres, contained third-party APIs, and agents that use your app like people.";
+  "A temporary copy of your app for every pull request. Test changes with masked production data, mocked APIs and simulated users before you merge.";
 
 /**
  * The longer form, for places with room to be specific: the JSON-LD
@@ -121,7 +121,7 @@ export const SITE_DESCRIPTION =
  * JSON-LD and llms.txt, so it is the one place a loose word travels furthest.
  */
 export const SITE_DESCRIPTION_LONG =
-  "Antifailure builds a disposable copy of your production stack for every pull request. It branches a masked, referentially consistent Postgres from a verified golden, builds your services and then runs them inside a sandbox that cannot reach the internet except where you say it can, drives real workflows with agents that use the accessibility tree the way a person does, and rehearses pending migrations for exclusive locks, table rewrites and query plan regressions before any of it reaches production.";
+  "Antifailure builds a temporary copy of your app for every pull request. The copy has your Postgres data with personal details masked. Antifailure builds your services, then runs them in a sandbox that can only reach the hosts you allow. Agents use your app in a real browser, the way a person does. Your migrations run on the copy first, and Antifailure reports the locks, table rewrites and slower query plans it finds. The copy is deleted when the run ends.";
 
 /** The category, stated outright rather than implied, so an engine can place it. */
 export const SITE_CATEGORY = "Pre-production testing and release safety for teams that deploy to Postgres";
@@ -182,5 +182,5 @@ export const OG_IMAGE = {
   url: "/og.png",
   width: 1200,
   height: 630,
-  alt: "Antifailure: a disposable copy of your production stack for every pull request",
+  alt: "Antifailure: a temporary copy of your app for every pull request",
 } as const;

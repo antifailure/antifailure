@@ -25,29 +25,29 @@ export const metadata = pageMetadata("/about");
 const RUN_STEPS = [
   {
     label: "STEP 01",
-    title: "Build a disposable twin",
+    title: "Copy your app",
     description:
-      "The change gets a temporary copy of the application stack instead of sharing a long-lived staging environment.",
+      "Each change gets its own temporary copy of your app. We call it a twin.",
   },
   {
     label: "STEP 02",
-    title: "Prepare verified state",
+    title: "Mask your data",
     description:
-      "Postgres data is masked inside the customer boundary, scanned, and attested before an environment can use it.",
+      "Personal details in your Postgres data are replaced on your infrastructure. The copy is then scanned before anything uses it.",
     link: "/docs/concepts/masking",
   },
   {
     label: "STEP 03",
-    title: "Contain and exercise",
+    title: "Test the change",
     description:
-      "Egress policy controls external effects while deterministic workflows and exploratory agents use the running application.",
+      "Agents use the app like customers do. Outside calls are blocked unless you allow them.",
     link: "/docs/concepts/egress",
   },
   {
     label: "STEP 04",
-    title: "Report and remove",
+    title: "Report and clean up",
     description:
-      "The run returns evidence and a verdict, then cleanup removes the resources it created and records the outcome.",
+      "You see what broke and how to repeat it. Then the twin is deleted.",
   },
 ];
 
@@ -58,24 +58,24 @@ const CAPABILITIES = [
     icon: IconData,
     title: "Masked Postgres",
     description:
-      "Branches a masked, referentially consistent Postgres from a verified golden for every pull request.",
+      "Every pull request gets its own copy of your database, with personal details replaced.",
   },
   {
     icon: IconNetwork,
-    title: "Sealed network",
+    title: "Safe network",
     description:
-      "Runs your services inside a sandbox that cannot reach the internet except where you say it can.",
+      "Your services can only reach the hosts you allow.",
   },
   {
     icon: IconAgents,
-    title: "Real workflows",
-    description: "Agents drive real workflows through the accessibility tree, the way a person does.",
+    title: "Real user flows",
+    description: "Agents sign in and use your app in a real browser.",
   },
   {
     icon: IconMasking,
     title: "Migrations",
     description:
-      "Pending migrations are rehearsed for exclusive locks, table rewrites and query plan regressions.",
+      "Your migrations run on the copy first, so you see locks, table rewrites and slower queries.",
   },
 ];
 
@@ -98,13 +98,13 @@ export default function Page() {
     <SiteLayout overlay={false}>
       <PageJsonLd path="/about" />
       <AboutHero
-        title="Confidence before the change reaches production."
-        lead="Antifailure gives developers a place to test the change they are about to ship, with realistic data, running services, and evidence they can inspect."
+        title="Find out what breaks before you deploy."
+        lead="Antifailure lets developers test a change on a temporary copy of their app, with realistic data, before it reaches customers."
         primary={{ text: "Read the documentation", to: DOCS_URL }}
         secondary={{ text: "View the source", to: REPO_URL }}
       />
       <Timeline
-        heading="Make production conditions part of the review."
+        heading="Test each change the way production will run it."
         headingMuted="A pull request can pass its tests and still behave differently on a large database or across several running services."
         items={RUN_STEPS}
       />
@@ -117,25 +117,24 @@ export default function Page() {
           { icon: statGear, value: COMMITS.value, description: sentence(COMMITS.label) },
           { icon: statDatabase, value: SAME_DAY.value, description: sentence(SAME_DAY.label) },
         ]}
-        rightLabel="Inspectable where trust matters"
+        rightLabel="Open where it matters"
         paragraphs={[
           <>
             The repository is MIT licensed except for the separately licensed <code>ee/</code>{" "}
             directory. The community build excludes that directory{" "}
-            <mark>instead of hiding it behind a runtime switch.</mark>
+            <mark>so the code you download is all MIT.</mark>
           </>,
           <>
-            The customer-side engine, masking, containment, and cleanup paths{" "}
-            <mark>remain inspectable where they handle sensitive state.</mark> Each result names the
-            checks that ran and the coverage that is missing.
+            You can read the code that masks your data, blocks outside calls and cleans up.{" "}
+            <mark>Each report lists what ran and what did not.</mark>
           </>,
           <>
-            See the <a href={`${REPO_URL}/blob/main/ee/LICENSE.md`}>open-core license boundary</a>,
+            See the <a href={`${REPO_URL}/blob/main/ee/LICENSE.md`}>enterprise license</a>,
             the{" "}
             <Link prefetch={false} href="/product/architecture">
-              control-plane architecture
+              architecture of the hosted service
             </Link>{" "}
-            and the <a href={`${REPO_URL}/blob/main/docs/plan/STATUS.md`}>status ledger</a>, or read{" "}
+            and the <a href={`${REPO_URL}/blob/main/docs/plan/STATUS.md`}>status of each feature</a>, or read{" "}
             <Link prefetch={false} href="/case-studies/agentrail">
               how Agentrail used it
             </Link>
@@ -145,7 +144,7 @@ export default function Page() {
       />
       <Developers
         srTitle="What a run does"
-        statement="Antifailure brings production conditions into the review, while there is still time to change the code."
+        statement="Antifailure tests your change on a copy of your app, while there is still time to fix the code."
         items={CAPABILITIES}
       />
       <Connections
@@ -156,7 +155,7 @@ export default function Page() {
         cards={[
           {
             platform: "Source",
-            description: "The current README, source, status ledger, contribution guide, and history.",
+            description: "The source code, the README and the guide for contributors.",
             linkText: "View the repository",
             href: REPO_URL,
             icon: GithubIcon,
@@ -181,7 +180,7 @@ export default function Page() {
       />
       <Cta
         label="Careers"
-        title="Build the proof before the deploy."
+        title="Help us build Antifailure."
         description="Join as a founding engineer or help developers discover Antifailure."
         buttonText="See the two founding roles"
         buttonUrl="/careers"

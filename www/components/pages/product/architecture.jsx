@@ -9,12 +9,12 @@ import { Chip, Frame, Highlight, Node, RULES } from '@/components/pages/product/
  * of a twin, from the repository to the verdict and the teardown proof.
  */
 
-const STAGES = ['inspect', 'provision', 'restore', 'exercise', 'decide', 'destroy'];
+const STAGES = ['read', 'build', 'copy data', 'test', 'report', 'delete'];
 
 const FEATURES = [
   {
     title: 'Twin',
-    description: 'An isolated, temporary copy of the relevant application stack.',
+    description: 'A temporary copy of your app, separate from everything else.',
     icon: (
       <svg viewBox="0 0 16 16" className="size-4" fill="none" aria-hidden="true">
         <rect x="1.5" y="1.5" width="13" height="13" stroke="currentColor" strokeWidth="1.3" />
@@ -23,8 +23,8 @@ const FEATURES = [
     ),
   },
   {
-    title: 'State',
-    description: 'A safe, referentially consistent, production-shaped dataset.',
+    title: 'Data',
+    description: 'Your Postgres data, with personal details masked.',
     icon: (
       <svg viewBox="0 0 16 16" className="size-4" aria-hidden="true">
         <ellipse cx="8" cy="3.5" rx="6" ry="2.3" fill="currentColor" />
@@ -34,8 +34,8 @@ const FEATURES = [
     ),
   },
   {
-    title: 'Containment',
-    description: 'No charging cards, emailing users, or invoking production webhooks.',
+    title: 'Safety',
+    description: 'Outside calls are blocked, so tests do not charge cards or email customers.',
     icon: (
       <svg viewBox="0 0 16 16" className="size-4" fill="none" aria-hidden="true">
         <path d="M8 1.5 13.5 3.7v3.8c0 3.3-2.2 5.8-5.5 7.1-3.3-1.3-5.5-3.8-5.5-7.1V3.7Z" fill="currentColor" />
@@ -51,9 +51,7 @@ const RunDiagram = () => (
     aria-labelledby="af-product-run-caption"
   >
     <figcaption className="sr-only" id="af-product-run-caption">
-      One twin run in six stages: inspect the repository, provision an isolated stack, restore safe
-      state, exercise workflows behind a fail-closed egress boundary, decide, and destroy every
-      journaled resource.
+      One run in six steps: read the repository, build your services, copy masked data, test the change with outside calls blocked, report the result, and delete the twin.
     </figcaption>
 
     <ol className="grid grid-cols-6 border-b border-[#9fb5ab]/70 pb-6 md:grid-cols-3 md:gap-y-4 md:pb-4">
@@ -80,32 +78,32 @@ const RunDiagram = () => (
     <div className="mt-8 grid grid-cols-[minmax(0,1fr)_minmax(0,2.1fr)_minmax(0,1fr)] gap-6 xl:gap-4 lg:grid-cols-1 md:mt-5">
       <div className="flex min-w-0 flex-col gap-3">
         <p className="font-mono text-[12px] text-[#5b5f68]">Inputs</p>
-        <Node title="Repository" sub="change + manifest" />
-        <Node title="Your cloud" sub="the customer boundary" />
+        <Node title="Repository" sub="your change and settings" />
+        <Node title="Your cloud" sub="runs on your infrastructure" />
       </div>
 
-      <Frame label="Isolated run boundary" note="temporary">
+      <Frame label="Twin" note="temporary">
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-1">
-          <Node title="Candidate" sub="the change under test" tone="mint" />
-          <Node title="Safe state" sub="a sanitized branch" tone="mint" />
-          <Node title="Workers" sub="declared jobs" />
-          <Node title="Load" sub="journeys and route mix" />
+          <Node title="Your services" sub="built from the change" tone="mint" />
+          <Node title="Postgres" sub="your data, masked" tone="mint" />
+          <Node title="Workers" sub="background jobs" />
+          <Node title="Traffic" sub="realistic requests" />
         </div>
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-[#9fb5ab]/70 pt-4">
           <div className="flex items-center gap-2.5">
             <svg viewBox="0 0 16 16" className="size-4 shrink-0 text-[#285d49]" fill="none" aria-hidden="true">
               <path d="M8 1.5 13.5 3.7v3.8c0 3.3-2.2 5.8-5.5 7.1-3.3-1.3-5.5-3.8-5.5-7.1V3.7Z" stroke="currentColor" strokeWidth="1.3" />
             </svg>
-            <span className="text-[15px] tracking-extra-tight text-[#0c0d0d]">Side-effect firewall</span>
+            <span className="text-[15px] tracking-extra-tight text-[#0c0d0d]">Outside calls</span>
           </div>
-          <span className="font-mono text-[12px] text-[#5b5f68]">all egress has an explicit mode</span>
+          <span className="font-mono text-[12px] text-[#5b5f68]">blocked unless you allow them</span>
         </div>
       </Frame>
 
       <div className="flex min-w-0 flex-col gap-3">
         <p className="font-mono text-[12px] text-[#5b5f68]">Outputs</p>
-        <Node title="Evidence" sub="trace, rows and video" tone="mint" />
-        <Node title="Pull request gate" sub="pass or fail" tone="red">
+        <Node title="Report" sub="videos and steps" tone="mint" />
+        <Node title="Pull request check" sub="pass or fail" tone="red">
           <div className="mt-2.5 flex gap-1.5">
             <Chip>PASS</Chip>
             <Chip tone="red">FAIL</Chip>
@@ -116,12 +114,12 @@ const RunDiagram = () => (
 
     <div className="mt-6 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-t border-[#9fb5ab]/70 pt-5 md:mt-5">
       <p className="text-[15px] tracking-extra-tight text-[#0c0d0d]">
-        Resource journal
+        Cleanup log
         <span className="ml-3 font-mono text-[12px] text-[#5b5f68] md:mt-1 md:ml-0 md:block">
-          every temporary resource recorded
+          everything the run created
         </span>
       </p>
-      <Chip tone="ink">teardown verified</Chip>
+      <Chip tone="ink">twin deleted</Chip>
     </div>
   </figure>
 );
@@ -137,8 +135,7 @@ const Architecture = () => (
         className="max-w-420 indent-24 text-[3.5rem] leading-dense font-normal tracking-tighter text-[#0c0d0d] xl:max-w-240 xl:indent-16 xl:text-5xl lg:max-w-180 lg:text-[2.25rem] md:max-w-full md:indent-0 md:text-[2rem] sm:text-[1.75rem]"
         id="af-product-architecture-heading"
       >
-        Every pull request gets <Highlight>a full test environment.</Highlight> It is built from the
-        change, exercised, judged, and then destroyed.
+        Every pull request gets <Highlight>a full test environment.</Highlight> Antifailure builds it from your change, tests it, then deletes it.
       </h2>
 
       <div className="mt-24 2xl:mt-20 md:mt-10">
@@ -147,8 +144,7 @@ const Architecture = () => (
 
       <div className="mt-14 grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)] gap-x-48 xl:gap-x-20 lg:grid-cols-1 lg:gap-y-10 md:mt-8 md:gap-y-10">
         <p className="text-[40px] leading-dense tracking-extra-tight text-gray-new-40 xl:text-[32px] lg:max-w-180 lg:text-[1.75rem] md:text-[1.375rem] sm:text-xl/dense">
-          <span className="text-[#0c0d0d]">Bring services, data, and test traffic together</span> in
-          an environment dedicated to your change.
+          <span className="text-[#0c0d0d]">Your services, data and test traffic run together</span> in one place, just for your change.
         </p>
 
         <ul className="flex flex-col gap-8 pt-2.5 lg:grid lg:grid-cols-3 lg:gap-6 lg:pt-0 md:grid-cols-1 md:gap-8">

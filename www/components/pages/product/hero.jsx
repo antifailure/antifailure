@@ -58,27 +58,25 @@ const HeroDiagram = () => (
     className={`relative border border-[#e3e5e4] bg-[#f7f7f5] px-14 py-14 xl:px-8 xl:py-10 md:px-4 md:py-6 ${RULES}`}
   >
     <figcaption className="sr-only">
-      A pull request becomes a twin: a branch of a masked Postgres golden and the services built
-      from the change, run by agents behind a sealed egress gateway, rehearsed, and journaled for
-      teardown.
+      A pull request becomes a twin: a temporary copy of your app with masked Postgres data and the services built from your change. Agents test it, outside calls are blocked, and the twin is deleted.
     </figcaption>
     <div className="grid grid-cols-[minmax(0,18rem)_5rem_minmax(0,1fr)] items-center lg:grid-cols-[minmax(0,15rem)_3.5rem_minmax(0,1fr)] md:grid-cols-1">
       <PullRequest />
       <Connector label="build" />
-      <Frame label="Twin" note="one per pull request, destroyed after the verdict">
+      <Frame label="Twin" note="one per pull request, deleted after the tests">
         <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)_minmax(0,1fr)] gap-4 lg:gap-3 md:grid-cols-2">
           <div className="flex flex-col gap-4 lg:gap-3 md:contents">
-            <Node title="Agents" sub="workflows as sentences" />
-            <Node title="Rehearsal" sub="locks sampled every 250 ms" />
+            <Node title="User flows" sub="tried by agents" />
+            <Node title="Migrations" sub="locks measured" />
           </div>
           <div className="flex flex-col gap-3 border border-[#0c0d0d] bg-white p-4 md:order-first md:col-span-2">
             <p className="text-[16px] leading-none tracking-extra-tight text-[#0c0d0d]">
-              Your stack, on a branch
+              A copy of your app
             </p>
             <Node title="Postgres" tone="mint" className="bg-[#d5ebe0]/50">
               <div className="mt-2.5 flex flex-wrap gap-1.5">
                 <Chip>masked</Chip>
-                <Chip tone="ink">attested</Chip>
+                <Chip tone="ink">checked</Chip>
               </div>
             </Node>
             <Node title="Services" tone="mint" className="bg-[#d5ebe0]/50">
@@ -88,8 +86,8 @@ const HeroDiagram = () => (
             </Node>
           </div>
           <div className="flex flex-col gap-4 lg:gap-3 md:contents">
-            <Node title="Egress gateway" sub="a mode for every host" />
-            <Node title="Journal" sub="teardown, proved" />
+            <Node title="Network" sub="blocked by default" />
+            <Node title="Cleanup" sub="everything deleted" />
           </div>
         </div>
       </Frame>
@@ -118,8 +116,7 @@ const Hero = () => (
       </div>
 
       <p className="mt-6 max-w-200 text-[1.25rem] leading-normal tracking-extra-tight text-pretty text-gray-new-40 lg:text-[1.125rem] md:mt-5">
-        Connect your coding agent through MCP. Give it an isolated copy of your stack to rehearse
-        migrations, test user journeys, and return evidence before you merge.
+        Antifailure makes a temporary copy of your app for each pull request. It runs your migrations, uses your app like a customer would, and tells you what broke before you merge.
       </p>
 
       <div className="mt-12 md:mt-10">

@@ -223,7 +223,7 @@ const Messages = ({ isCompact = false, isThinking, shouldReduceMotion, visibleMe
     {visibleMessages >= 6 ? (
       <Reveal key="agent-three" isCompact={isCompact} shouldReduceMotion={shouldReduceMotion}>
         <AgentMessage isCompact={isCompact} top={565}>
-          <InlineCode>test-social</InlineCode> destroyed. <InlineCode>test-email</InlineCode> pushed
+          <InlineCode>test-social</InlineCode> deleted. <InlineCode>test-email</InlineCode> pushed
           to main.
         </AgentMessage>
       </Reveal>

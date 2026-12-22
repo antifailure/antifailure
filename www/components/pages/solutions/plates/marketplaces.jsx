@@ -73,8 +73,8 @@ export const SequenceDiagram = () => (
         </div>
       </div>
     </Frame>
-    <Note tone="block" kicker="Denied" title="Webhook deny">
-      Production partner hostnames never resolve. The attempt is ledgered.
+    <Note tone="block" kicker="Denied" title="Webhook blocked">
+      The call to the real partner was stopped and logged.
     </Note>
   </div>
 );
@@ -95,7 +95,7 @@ const TICKS = [
 ];
 
 export const QueueWaterfall = () => (
-  <Frame title="Clone-local queue" meta="5 jobs">
+  <Frame title="Queue inside the copy" meta="5 jobs">
     <div className="grid grid-cols-[136px_minmax(0,1fr)] md:grid-cols-1">
       <div className="border-b border-[var(--af-line)] bg-[var(--af-off)] md:hidden" />
       <div className="relative h-8 border-b border-[var(--af-line)] bg-[var(--af-off)] mx-0">
@@ -158,7 +158,7 @@ export const QueueWaterfall = () => (
       ))}
     </div>
     <div className="px-4 py-3 md:px-3">
-      <Note tone="warn" title="Order is the bug" className="border-0 p-0">
+      <Note tone="warn" title="The bug is in the order" className="border-0 p-0">
         Matching that depends on queue order only shows up when workers run.
       </Note>
     </div>
@@ -190,7 +190,7 @@ const Side = ({ id, state, tone }) => (
 
 export const TwoSidedMarket = () => (
   <Frame
-    title="Referential subset"
+    title="Related rows, copied together"
     meta={
       <>
         3 pairs · <span className={TONE_TEXT.warn}>1 miss</span>
@@ -233,7 +233,7 @@ const WRITES = [
 
 export const DualWriteBoard = () => (
   <Frame
-    title="Oracle · dual-write"
+    title="Compared with your last version"
     meta={
       <>
         <span className={TONE_TEXT.pass}>1 ok</span> · <span className={TONE_TEXT.warn}>2 miss</span>

@@ -8,7 +8,7 @@ import { cn } from '@/utils/cn';
 const STATS = [
   {
     title: 'Antifailure',
-    description: 'Open source on GitHub, with no CLA and no paperwork to contribute.',
+    description: 'Open source on GitHub, with no paperwork to contribute.',
     icon: antifailureMark,
     className: 'col-span-1',
     descriptionClassName: 'max-w-69.5',

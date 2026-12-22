@@ -16,8 +16,7 @@ const CTA = () => (
 
         <div className="mt-auto flex items-end justify-between gap-x-14 lg:flex-col lg:items-start lg:gap-y-5 md:mt-5 md:gap-y-6">
           <p className="max-w-[860px] text-[32px] leading-tight tracking-tighter xl:max-w-[480px] xl:text-[24px] lg:max-w-[520px] lg:text-[20px] md:text-[18px]">
-            Trusted by developers, ready for agents. <br className="xs:hidden" /> Rehearse every
-            change on a twin with Antifailure.
+            Trusted by developers, ready for agents. <br className="xs:hidden" /> Test every change on a copy of your app.
           </p>
           <div className="mb-2 flex items-center gap-5 xl:gap-4 lg:mb-0 md:w-full md:flex-col md:items-stretch md:gap-y-3">
             <Button className="md:h-11" theme="white-filled" size="new" to={LINKS.quickstart}>

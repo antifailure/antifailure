@@ -13,19 +13,19 @@ const VERDICTS = [
     tone: 'mint',
     label: 'PASS',
     title: 'Ship',
-    body: 'The configured checks passed. Review their scope and supporting evidence.',
+    body: 'Your checks passed. The report lists what was tested.',
   },
   {
     tone: 'red',
     label: 'FAIL',
     title: 'Do not merge',
-    body: 'A check found a failure. Review the evidence and reproduction steps.',
+    body: 'Something broke. The report shows what, and how to repeat it.',
   },
   {
     tone: 'mute',
     label: 'UNVERIFIED',
     title: 'We could not tell',
-    body: 'The run could not establish an outcome. Review the reason and rerun the affected checks.',
+    body: 'A check could not finish. The report says why, so you can run it again.',
   },
 ];
 
@@ -41,7 +41,7 @@ const Verdicts = () => (
         id="af-product-verdicts-heading"
       >
         Know what passed and what needs attention.{' '}
-        <span className="text-[#5b5f68]">One comment on the pull request, edited in place.</span>
+        <span className="text-[#5b5f68]">You get one comment on the pull request, kept up to date.</span>
       </h2>
 
       <ol className="mt-20 grid grid-cols-3 gap-16 xl:mt-16 xl:gap-12 lg:gap-8 md:mt-12 md:grid-cols-1 md:gap-10">
@@ -67,12 +67,12 @@ const Verdicts = () => (
 
       <div className="mt-20 flex flex-wrap items-center justify-between gap-x-8 gap-y-3 border-y border-[#dcdde0] py-5 xl:mt-16 md:mt-12">
         <p className="text-[18px] leading-snug tracking-extra-tight md:text-[16px]">
-          Then the twin is destroyed.{' '}
+          Then the twin is deleted.{' '}
           <span className="text-[#5b5f68]">
-            Every resource is journaled before it is created, and a leak detector fails the build.
+            Antifailure logs everything it creates, so it can remove all of it.
           </span>
         </p>
-        <Chip tone="ink">teardown verified</Chip>
+        <Chip tone="ink">twin deleted</Chip>
       </div>
     </Container>
   </section>

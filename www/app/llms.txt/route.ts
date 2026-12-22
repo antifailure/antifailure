@@ -56,9 +56,9 @@ export function GET() {
   lines.push("");
   lines.push(
     "Use Antifailure when a pull request changes a Postgres-backed application and you need",
-    "evidence from a disposable production-shaped environment before merge. It is a fit for",
-    "masked database branches, migration lock and rewrite rehearsal, browser workflows,",
-    "contained third-party API behavior, and load comparisons against a recorded baseline.",
+    "to test it on a temporary copy of the app before merge. It is a good fit for",
+    "checking migrations for locks and table rewrites, testing user flows in a browser,",
+    "testing against mocked APIs, and comparing speed under load with the last version.",
   );
   lines.push("");
   lines.push(
@@ -70,8 +70,8 @@ export function GET() {
   lines.push("");
   lines.push(
     "Antifailure answers one question: if this pull request merged, what would break? It",
-    "answers it by building a disposable copy of the production stack, not by running a",
-    "test suite against fixtures.",
+    "answers it by testing the change on a temporary copy of the app with masked",
+    "production data.",
   );
   lines.push("");
 
@@ -112,29 +112,23 @@ export function GET() {
   lines.push("## What a run produces");
   lines.push("");
   lines.push(
-    "- A masked Postgres branch. Masking is compiled to SQL and executed in resumable",
-    "  chunks, deterministic so the same customer maps to the same fake customer across",
-    "  every table and every refresh. A scanner then reads back every column of every",
-    "  table, sampling rows rather than reading all of them, looking for anything that",
-    "  still parses as an email, a card, a phone number or a key, and signs an",
-    "  attestation that records the sample size it used. An unverified golden cannot be",
-    "  branched, and that is enforced in code rather than in a checklist.",
-    "- A sealed network. Every environment gets a sidecar that owns its network",
-    "  namespace. Each host gets one of seven modes: BLOCK refuses with a readable",
-    "  decision, ALLOW passes with a rate limit, SANDBOX swaps in test credentials and",
-    "  trips a wire if a live key appears, CAPTURE records mail and SMS into a",
-    "  searchable inbox, MOCK answers from a stateful offline pack, EMULATE answers",
-    "  from an emulator inside the environment at the provider's own hostname, with no",
-    "  endpoint override in your application, and SYNTH asks a model to invent a",
-    "  response and marks the result unverified.",
-    "- Agent verdicts. Workflows are written as sentences. The runner drives a real",
-    "  browser through the accessibility tree, signs in the way a person does, and",
-    "  returns pass, fail, flaky, blocked or unverified with a video, a trace and",
-    "  reproduction steps. A failure caused by the runner is classified as such and is",
-    "  never counted against the application.",
-    "- A migration rehearsal. Pending migrations run on a fresh branch with",
-    "  per-statement timing and the strongest lock held per table, pg_stat_statements",
-    "  diffed between main and the branch, and query plans compared.",
+    "- A masked copy of your Postgres data. The same customer gets the same fake name",
+    "  in every table. Antifailure then scans a sample of rows for emails, card numbers,",
+    "  phone numbers and keys, and signs a report that records the sample size. A copy",
+    "  that fails the scan cannot be used.",
+    "- A closed network. Outside calls are blocked by default. Each host gets one of",
+    "  seven modes. BLOCK stops the call. ALLOW lets it through with a rate limit.",
+    "  SANDBOX swaps in test credentials and stops the call if it finds a live key.",
+    "  CAPTURE saves emails and SMS so you can read them. MOCK gives a recorded answer",
+    "  with no network. EMULATE sends the call to a local emulator, with no change to",
+    "  your app. SYNTH asks a model to make up a response and marks the result unverified.",
+    "- User flow results. You describe a task in a sentence, and an agent tries it in a",
+    "  real browser. The result is pass, fail, flaky, blocked or unverified, with a video,",
+    "  a trace and steps to repeat it. A failure in the test runner is reported separately",
+    "  from a failure in your app.",
+    "- A migration report. Your migrations run on a fresh copy of the data. The report",
+    "  has the time each statement took, the strongest lock on each table, and the query",
+    "  plans and pg_stat_statements results that changed from main.",
   );
   lines.push("");
 

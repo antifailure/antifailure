@@ -27,42 +27,42 @@ const ITEMS = [
   {
     question: 'Does production data leave my infrastructure?',
     answer:
-      'No. The hosted control plane holds organizations, policy, aggregated reports, and billing. Raw snapshots, secrets, and captured request bodies stay in your cloud by default.',
+      'No, not by default. Database copies, secrets and recorded requests stay in your cloud. Our hosted service stores your organization, settings, report summaries and billing.',
   },
   {
     question: 'How do I know the masking actually worked?',
     answer:
-      'After masking, a scanner samples rows across every table and column for emails, card numbers, phone numbers, and keys. A signed attestation records coverage and findings. Only verified snapshots can be branched.',
+      'Antifailure scans a sample of rows after masking. It looks for emails, card numbers, phone numbers and keys, and saves a signed report of what it checked. A copy that fails the scan cannot be used.',
   },
   {
     question: 'What stops a test run from emailing real customers or charging a real card?',
     answer:
-      'Outbound traffic goes through a gateway with a policy for each host. Use sandboxes, offline mocks, local emulators, or captured messages for integrations. Unlisted destinations are blocked.',
+      'All outside calls go through a gateway, and it blocks every host you have not listed. For the ones you list, you can use a mock, a test account or a local emulator. Emails can be caught so you can read them.',
   },
   {
     question: 'Can a run complete with no network access at all?',
     answer:
-      'Yes. Supported offline mocks include Stripe checkout, subscriptions, renewals, cancellations, and signed webhooks.',
+      'Yes. For example, the offline Stripe mock covers checkout, subscriptions, renewals, cancellations and signed webhooks.',
   },
   {
     question: 'What happens when a check fails because the tooling broke, not my code?',
     answer:
-      'The result distinguishes application failures from blocked, flaky, and unverified checks, with a reason to help you decide what to rerun.',
+      'The report says so. It separates bugs in your app from checks that were flaky or could not finish, and gives the reason.',
   },
   {
     question: 'Which databases and platforms does it support?',
     answer:
-      'Postgres, sourced from Docker, Neon, Supabase, or DBLab thin clones in front of any Postgres including RDS, Cloud SQL, and Azure Database. It runs locally on Docker, in GitHub Actions, or on your own Kubernetes.',
+      'It supports Postgres, including Docker, Neon, Supabase, RDS, Aurora, Cloud SQL and Azure. It runs on your laptop with Docker, in GitHub Actions, or on your own Kubernetes.',
   },
   {
     question: 'Is it open source?',
     answer:
-      'The repository is MIT licensed except for the ee/ directory, which is under the Antifailure Enterprise License. That directory is never compiled into the community binary, images, or Helm chart.',
+      'Yes, under the MIT license. The ee/ directory is the exception. It holds the enterprise features and has its own license.',
   },
   {
     question: 'Is it production ready?',
     answer:
-      'The version 1 contract covers the manifest, CLI, documented JSON fields, provider interfaces, and error codes. The stability guide and component status document describe support and verification for each feature.',
+      'The settings file, commands and error codes are stable in version 1. Some database providers have only been tested on a simulated service. Our docs list which ones.',
   },
 ];
 

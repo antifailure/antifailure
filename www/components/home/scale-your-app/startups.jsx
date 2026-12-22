@@ -15,7 +15,7 @@ const Startups = () => (
             { text: 'WHERE YOUR STACK', width: 672 },
             { text: 'COMES UP', width: 384 },
           ]}
-          description="Databases, queues, and every vendor you call, twinned for each pull request."
+          description="Your databases, queues and services, copied for each pull request."
           descriptionClassName="max-w-[440px] lg:max-w-[400px] md:max-w-[360px] sm:max-w-[290px]"
         />
 

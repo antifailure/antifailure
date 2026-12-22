@@ -66,9 +66,9 @@ export default function RequestDemoPage() {
         lead="Tell us about your stack and the changes you want to test. We will arrange a walkthrough for your team."
         items={[
           {
-            title: "A disposable production twin.",
+            title: "A copy of your app for each change.",
             description:
-              "Every risky change runs against an isolated, production-shaped copy, then the copy is torn down.",
+              "Test each change on a temporary copy of your app. The copy is deleted afterwards.",
             icon: CheckIcon,
           },
           {
@@ -79,7 +79,7 @@ export default function RequestDemoPage() {
           },
           {
             title: "Results you can inspect.",
-            description: "Review findings, traces, and recordings from the checks that ran.",
+            description: "See what broke, with videos and steps to repeat it.",
             icon: CheckIcon,
           },
         ]}
