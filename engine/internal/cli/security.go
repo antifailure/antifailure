@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -157,7 +158,7 @@ func securityFindings(
 
 	base := security.Input{
 		Env:    security.Environment{BaseURL: run.URL},
-		Golden: goldenFromManifest(m),
+		Golden: withOwnerOnly(goldenFromManifest(m), run, m),
 		Policy: resolveSecurityPolicy(gate, reg),
 		Clock:  e.Clock,
 	}
@@ -514,10 +515,105 @@ func explorationEvidence(x *report.Exploration) security.Evidence {
 	}
 	var ev security.Evidence
 	for _, r := range x.Results {
-		ev.DOM = append(ev.DOM, r.Evidence.DOM...)
-		ev.Responses = append(ev.Responses, r.Evidence.Responses...)
+		for i, dom := range r.Evidence.DOM {
+			ev.DOM = append(ev.DOM, dom)
+			ev.DOMBy = append(ev.DOMBy, security.Reader{Persona: r.Persona, Goal: r.Name, Number: i + 1})
+		}
+		for i, body := range r.Evidence.Responses {
+			ev.Responses = append(ev.Responses, body)
+			ev.ResponsesBy = append(ev.ResponsesBy, security.Reader{Persona: r.Persona, Goal: r.Name, Number: i + 1})
+		}
 	}
 	return ev
+}
+
+// withOwnerOnly marks each planted value that this run saw nobody but its owner
+// get. Somebody who never signs in also has to have read the public pages, the
+// sign in page included, because the access probe asks only for the declared
+// objects.
+func withOwnerOnly(g security.GoldenView, run *report.Run, m *schema.Manifest) security.GoldenView {
+	canaries := slices.Clone(g.Canaries())
+	if len(canaries) == 0 || run.AccessProbe == nil || !strangerLooked(run.Exploration, m) {
+		return g
+	}
+	i := 0
+	for _, obj := range m.Security.Access.Objects {
+		// The golden holds one entry for each object that has a value, in the
+		// order of the manifest.
+		if obj.Canary == "" {
+			continue
+		}
+		canaries[i].OwnerOnly = onlyTheOwnerGets(obj, run.AccessProbe, m)
+		i++
+	}
+	return security.NewGoldenView(canaries)
+}
+
+// strangerLooked reports whether an exploration ran as a persona that never
+// signs in, and read a page.
+func strangerLooked(x *report.Exploration, m *schema.Manifest) bool {
+	return x != nil && slices.ContainsFunc(x.Results, func(x explore.Exploration) bool {
+		return x.Outcome.Verdict == report.VerdictPass && len(x.Visited) > 0 && len(x.Evidence.DOM) > 0 &&
+			slices.ContainsFunc(m.Personas, func(p schema.Persona) bool {
+				return p.Name == x.Persona && p.Login == schema.LoginNone
+			})
+	})
+}
+
+// onlyTheOwnerGets reports whether the access probe has a clear answer for one
+// object from everybody: its owner got it, value and all, and every other
+// persona and nobody were refused. Anything else is not an answer to who may
+// read it. A redirect is one of those, because the probe does not say where it
+// led.
+func onlyTheOwnerGets(obj schema.AccessObject, probe *report.Exploration, m *schema.Manifest) bool {
+	// An observation names the object by its route, kind and owner, and not by its
+	// id. Objects that share all three are judged together.
+	same := func(o schema.AccessObject) bool {
+		user := o.Owner.Persona
+		if user == "" {
+			user = o.Owner.User
+		}
+		return o.Route == obj.Route && o.ObjectClass == obj.ObjectClass && user == obj.Owner.Persona
+	}
+	objects := 0
+	for _, o := range m.Security.Access.Objects {
+		if same(o) {
+			objects++
+		}
+	}
+	const nobody = ""
+	want := map[string]int{nobody: 0}
+	for _, p := range m.Personas {
+		want[p.Name] = 0
+	}
+	if _, declared := want[obj.Owner.Persona]; obj.Owner.Persona == "" || !declared {
+		return false
+	}
+	for _, x := range probe.Results {
+		for _, o := range x.Observations {
+			if o.Route != obj.Route || o.ObjectClass != obj.ObjectClass || o.OwnerUser != obj.Owner.Persona {
+				continue
+			}
+			who := o.ActorUser
+			if o.Anonymous {
+				who = nobody
+			}
+			clear := o.Status == http.StatusUnauthorized || o.Status == http.StatusForbidden || o.Status == http.StatusNotFound
+			if who == obj.Owner.Persona {
+				clear = o.Status >= 200 && o.Status < 300 && o.VictimContentPresent
+			}
+			if !clear || o.VictimContentPresent && who != obj.Owner.Persona {
+				return false
+			}
+			want[who]++
+		}
+	}
+	for _, answers := range want {
+		if answers < objects {
+			return false
+		}
+	}
+	return true
 }
 
 // goldenFromManifest builds the golden's canary view from the manifest's access
@@ -558,6 +654,7 @@ func goldenFromManifest(m *schema.Manifest) security.GoldenView {
 			Tenant: ownerTenant(obj.Owner, byName),
 			Kind:   kind,
 			Value:  obj.Canary,
+			Owner:  obj.Owner.Persona, ObjectClass: obj.ObjectClass,
 		})
 	}
 	return security.NewGoldenView(canaries)

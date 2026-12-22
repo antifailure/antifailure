@@ -184,3 +184,54 @@ func TestFamily_KeysAndExits(t *testing.T) {
 	require.Equal(t, report.LevelFail, bykey[canaryleak.KeySecret])
 	require.Equal(t, report.LevelWarn, bykey[canaryleak.KeyPII])
 }
+
+// Who may read a planted value, read by each kind of person.
+func TestProbe_TheOwnerIsExcusedOnlyWhenNobodyElseGetsIt(t *testing.T) {
+	t.Parallel()
+	token := security.Canary{Kind: canaryleak.KindPII, Value: "PLANTED-1", Owner: "owner", ObjectClass: "the engine tokens"}
+	secret, elsewhere := token, token
+	secret.Kind = canaryleak.KindSecret
+	elsewhere.Owner = ""
+	as := func(persona string) []security.Reader {
+		return []security.Reader{{Persona: persona, Goal: "look-around", Number: 7}}
+	}
+	pii, stored := string(canaryleak.KeyPII), string(canaryleak.KeySecret)
+	for name, tc := range map[string]struct {
+		planted security.Canary
+		reader  []security.Reader
+		looked  bool
+		want    string
+		says    string
+	}{
+		"the owner":              {token, as("owner"), true, "", ""},
+		"the owner, not shown":   {token, as("owner"), false, pii, "(#7 of the goal look-around, read as owner)"},
+		"a colleague":            {token, as("viewer"), true, pii, "read as viewer"},
+		"a stranger":             {token, as("visitor"), true, pii, "read as visitor"},
+		"no reader at all":       {token, nil, true, pii, "(#1, reader unknown)"},
+		"another company's":      {elsewhere, as("owner"), true, pii, "read as owner"},
+		"nobody's, by nobody":    {elsewhere, as(""), true, pii, "reader unknown"},
+		"a secret, by its owner": {secret, as("owner"), true, stored, "read as owner"},
+	} {
+		for kind, ev := range map[string]security.Evidence{
+			"page":     {DOM: []string{"<td>PLANTED-1</td>"}, DOMBy: tc.reader},
+			"response": {Responses: []string{`{"name":"PLANTED-1"}`}, ResponsesBy: tc.reader},
+		} {
+			t.Run(name+", in a "+kind, func(t *testing.T) {
+				t.Parallel()
+				tc.planted.OwnerOnly = tc.looked
+				fs := probe(t, ev, tc.planted)
+				if tc.want == "" {
+					require.Empty(t, fs)
+					return
+				}
+				require.Equal(t, []string{tc.want}, rules(fs))
+				require.True(t, fs[0].FromPage)
+				require.Contains(t, fs[0].Where, tc.says)
+				require.NotContains(t, fs[0].Title+fs[0].Detail+fs[0].Where+fs[0].Fix, "PLANTED-1")
+				if tc.want == pii {
+					require.Contains(t, fs[0].Detail, "the engine tokens")
+				}
+			})
+		}
+	}
+}

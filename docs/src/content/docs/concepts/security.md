@@ -24,6 +24,22 @@ the run drove; the finding reports the location and a bounded, neutralized
 description and nothing else. That boundary is the product: these findings come
 from real data, so the one place a value must not travel is out of the run.
 
+## Planted values, and who may read them
+
+An object under `security.access.objects` can hold a planted value, the
+`canary`. A page or a response that carries one is reported.
+
+Personal data read in a goal of its own declared owner is not reported, if the
+same run showed that nobody else gets it. The access check asked for that object
+as every persona and as nobody: the owner got it, and everybody else was refused
+with a 401, 403 or 404. One exploration also ran as a persona with `login: none`.
+With any other answer, or none, the finding stays. A planted secret is always
+reported, whoever reads it.
+
+This check sees a leak only where another account or a stranger looked. A value
+that somebody else gets on a page nobody tried, or only after an unusual step, is
+not reported.
+
 ## Routing, so a check runs where the change is
 
 A docs only or test only change routes no security family, exactly as it routes
