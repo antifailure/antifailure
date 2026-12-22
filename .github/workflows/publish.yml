@@ -943,7 +943,7 @@ jobs:
         # Created as a draft with the tag and the commit named, so the release
         # is complete before anybody can see it. It is a prerelease and never
         # the latest, which is the pointer promotion moves later.
-        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           tag_name: ${{ needs.plan.outputs.tag }}
           target_commitish: ${{ needs.plan.outputs.sha }}
