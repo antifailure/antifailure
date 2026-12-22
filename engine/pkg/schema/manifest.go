@@ -56,21 +56,24 @@ type Manifest struct {
 	// is. Without it a phone surface is nameable and unreachable: the runner
 	// requires the application's identifier and refuses the job without one,
 	// after the environment has been built.
-	Mobile         *MobileApplication `json:"mobile,omitempty" yaml:"mobile,omitempty"`
-	Invariants     []Invariant        `json:"invariants,omitempty" yaml:"invariants,omitempty"`
-	Insights       *Insights          `json:"insights,omitempty" yaml:"insights,omitempty"`
-	Change         *Change            `json:"change,omitempty" yaml:"change,omitempty"`
-	Oracle         *Oracle            `json:"oracle,omitempty" yaml:"oracle,omitempty"`
-	Explore        *Explore           `json:"explore,omitempty" yaml:"explore,omitempty"`
-	Diversity      *Diversity         `json:"diversity,omitempty" yaml:"diversity,omitempty"`
-	Fidelity       *Fidelity          `json:"fidelity,omitempty" yaml:"fidelity,omitempty"`
-	Load           *Load              `json:"load,omitempty" yaml:"load,omitempty"`
-	Policy         *Policy            `json:"policy,omitempty" yaml:"policy,omitempty"`
-	Runtime        *Runtime           `json:"runtime,omitempty" yaml:"runtime,omitempty"`
-	Infrastructure *Infrastructure    `json:"infrastructure,omitempty" yaml:"infrastructure,omitempty"`
-	GitHub         *GitHub            `json:"github,omitempty" yaml:"github,omitempty"`
-	Security       *Security          `json:"security,omitempty" yaml:"security,omitempty"`
-	Chaos          *Chaos             `json:"chaos,omitempty" yaml:"chaos,omitempty"`
+	Mobile     *MobileApplication `json:"mobile,omitempty" yaml:"mobile,omitempty"`
+	Invariants []Invariant        `json:"invariants,omitempty" yaml:"invariants,omitempty"`
+	Insights   *Insights          `json:"insights,omitempty" yaml:"insights,omitempty"`
+	Change     *Change            `json:"change,omitempty" yaml:"change,omitempty"`
+	Oracle     *Oracle            `json:"oracle,omitempty" yaml:"oracle,omitempty"`
+	Explore    *Explore           `json:"explore,omitempty" yaml:"explore,omitempty"`
+	// UI is the inspection of the interface. Absent means it runs with its
+	// defaults, because it needs no configuration to be useful.
+	UI             *UI             `json:"ui,omitempty" yaml:"ui,omitempty"`
+	Diversity      *Diversity      `json:"diversity,omitempty" yaml:"diversity,omitempty"`
+	Fidelity       *Fidelity       `json:"fidelity,omitempty" yaml:"fidelity,omitempty"`
+	Load           *Load           `json:"load,omitempty" yaml:"load,omitempty"`
+	Policy         *Policy         `json:"policy,omitempty" yaml:"policy,omitempty"`
+	Runtime        *Runtime        `json:"runtime,omitempty" yaml:"runtime,omitempty"`
+	Infrastructure *Infrastructure `json:"infrastructure,omitempty" yaml:"infrastructure,omitempty"`
+	GitHub         *GitHub         `json:"github,omitempty" yaml:"github,omitempty"`
+	Security       *Security       `json:"security,omitempty" yaml:"security,omitempty"`
+	Chaos          *Chaos          `json:"chaos,omitempty" yaml:"chaos,omitempty"`
 }
 
 // ServiceKind is what a service is.
@@ -1097,7 +1100,7 @@ func (c Check) EffectiveTimeout() time.Duration {
 // the checks would then sit beside something that has to run first.
 var checkOnlyBlockers = []string{
 	"services", "workflows", "terminal_workflows", "invariants", "datastores",
-	"database", "chaos", "load", "insights", "oracle", "explore", "fidelity",
+	"database", "chaos", "load", "insights", "oracle", "explore", "ui", "fidelity",
 	"security", "change", "diversity", "personas", "auth", "egress",
 }
 
@@ -1368,6 +1371,23 @@ type OracleDatabase struct {
 type Explore struct {
 	Enabled bool   `json:"enabled,omitempty" yaml:"enabled,omitempty"`
 	Goals   []Goal `json:"goals,omitempty" yaml:"goals,omitempty"`
+}
+
+// UI adjusts the inspection of the interface that runs with every test.
+type UI struct {
+	// Enabled is a pointer because absent means on.
+	Enabled *bool `json:"enabled,omitempty" yaml:"enabled,omitempty"`
+	// Duration bounds the whole inspection.
+	Duration string `json:"duration,omitempty" yaml:"duration,omitempty"`
+	// Ignore is what the project has accepted, each with a reason.
+	Ignore []UIIgnore `json:"ignore,omitempty" yaml:"ignore,omitempty"`
+}
+
+// UIIgnore is one finding the project knows about.
+type UIIgnore struct {
+	Kind   string `json:"kind" yaml:"kind"`
+	Path   string `json:"path,omitempty" yaml:"path,omitempty"`
+	Reason string `json:"reason" yaml:"reason"`
 }
 
 // Goal is one thing an exploratory agent tries to achieve.
@@ -1991,6 +2011,9 @@ type Policy struct {
 	// not be read, amcheck is absent. A separate key from ChaosFailure because
 	// "I checked and it is wrong" and "I could not check" are different facts.
 	ChaosUnverified PolicyLevel `json:"chaos_unverified,omitempty" yaml:"chaos_unverified,omitempty"`
+	// UI is a defect in the interface that the change can reach. It defaults to
+	// fail. One the change cannot reach is a warning whatever this says.
+	UI PolicyLevel `json:"ui,omitempty" yaml:"ui,omitempty"`
 	// Security maps each dynamic security check key, "security.<family>.<rule>"
 	// such as security.authz.idor, to what a finding on it does to the check.
 	//

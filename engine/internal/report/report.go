@@ -77,6 +77,9 @@ type Run struct {
 	// Chaos is what the fault injection run broke and what the recovery
 	// afterwards was shown to have done.
 	Chaos *Chaos
+	// InterfaceInspected says the interface was mapped and inspected, which
+	// verifies an application whose manifest declares no workflow.
+	InterfaceInspected bool
 	// Notes say what could not be measured, and why. A report that silently
 	// omits a check reads exactly like a check that found nothing.
 	Notes []string
@@ -578,7 +581,7 @@ func (r Run) checksWith(verdict string) int {
 // them, because a run whose environment died before the workflows ran has
 // nothing to say about the application however many checks passed.
 func (r Run) checksStandIn() bool {
-	return r.Declared == 0 && (r.checksWith(VerdictPass) > 0 || r.checksWith(VerdictFail) > 0)
+	return r.Declared == 0 && (r.InterfaceInspected || r.checksWith(VerdictPass) > 0 || r.checksWith(VerdictFail) > 0)
 }
 
 // NothingVerified reports that no workflow reached a verdict about the
@@ -638,6 +641,9 @@ func (r Run) Headline() string {
 			// Neither a workflow nor an invariant. Something the database or
 			// the network said, and naming it beats reporting a count.
 			if worst, ok := r.Worst(); ok {
+				if worst.FromPage {
+					return AsText(worst.Title)
+				}
 				return worst.Title
 			}
 		}
@@ -1358,6 +1364,17 @@ func flatten(s string) string {
 	return s[:max-1] + "…"
 }
 
+// pageText turns every character that markup or a mention begins with into one
+// that only looks like it.
+var pageText = strings.NewReplacer(
+	"&", "&amp;", "<", "&lt;", ">", "&gt;", "\\", "\\\\", "`", "'", "*", "\\*", "_", "\\_",
+	"[", "\\[", "]", "\\]", "~", "\\~", "|", "\\|", "#", "\\#", "@", "@\u200b",
+)
+
+// AsText writes words the application chose as words, so a page cannot mention
+// somebody, load a picture or open a tag in a pull request.
+func AsText(s string) string { return pageText.Replace(s) }
+
 // oneLine keeps a table cell a table cell.
 func oneLine(s string) string {
 	s = strings.ReplaceAll(strings.TrimSpace(s), "\n", " ")
@@ -1439,20 +1456,23 @@ func (r Run) findingSection() string {
 	var b strings.Builder
 	b.WriteString(findingHeading(shown) + "\n\n")
 	for _, f := range shown {
-		title := f.Title
+		title, detail, fix := f.Title, flatten(f.Detail), flatten(f.Fix)
+		if f.FromPage {
+			title, detail, fix = AsText(title), AsText(detail), AsText(fix)
+		}
 		if f.Level == LevelFail {
 			title = "**" + title + "**"
 		}
 		fmt.Fprintf(&b, "%s `%s`", title, f.Rule)
 		if f.Where != "" {
-			fmt.Fprintf(&b, " on `%s`", f.Where)
+			fmt.Fprintf(&b, " on `%s`", strings.ReplaceAll(f.Where, "`", "'"))
 		}
 		b.WriteString("\n")
 		if f.Detail != "" {
-			fmt.Fprintf(&b, "%s\n", flatten(f.Detail))
+			fmt.Fprintf(&b, "%s\n", detail)
 		}
 		if f.Fix != "" {
-			fmt.Fprintf(&b, "Instead: %s\n", flatten(f.Fix))
+			fmt.Fprintf(&b, "Instead: %s\n", fix)
 		}
 		b.WriteString("\n")
 	}

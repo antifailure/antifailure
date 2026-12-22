@@ -25,6 +25,8 @@ interface Screen {
   readonly links?: Readonly<Record<string, string>>;
   /** how far the clock moves when a control on this screen is pressed. */
   readonly costMs?: number;
+  /** controls or fields that throw this message when acted on. */
+  readonly fails?: Readonly<Record<string, string>>;
 }
 
 class Site implements Surface {
@@ -61,14 +63,23 @@ class Site implements Surface {
   }
 
   async fill(field: string, _value: string): Promise<void> {
+    const failure = this.#screens[this.#at]!.fails?.[`fill:${field}`];
+    if (failure) throw new Error(failure);
     this.#filled.add(`${this.#at}|${field}`);
   }
 
   async click(control: string): Promise<void> {
     const screen = this.#screens[this.#at]!;
+    const failure = screen.fails?.[control];
+    if (failure) throw new Error(failure);
     this.#clock.advance(screen.costMs ?? 10);
     const to = screen.links?.[control];
     if (to) this.#at = to;
+  }
+
+  async sameAddress(control: string): Promise<boolean> {
+    const screen = this.#screens[this.#at]!;
+    return screen.links?.[control] === this.#at;
   }
 }
 
@@ -343,7 +354,8 @@ test('every kind the taxonomy lists is one a finding can carry', () => {
   const listed = allKinds();
   assert.equal(new Set(listed).size, listed.length, 'no kind is listed twice');
   const all: Kind[] = [
-    'no_effect', 'dead_end', 'revisit', 'unnamed_control', 'slow_response', 'goal_unreached',
+    'no_effect', 'dead_end', 'revisit', 'unnamed_control',
+    'slow_response', 'unpressable_control', 'goal_unreached',
   ];
   assert.deepEqual([...listed].sort(), [...all].sort());
 });
@@ -552,6 +564,89 @@ test('a time budget ends the run at whichever of the steps and the time runs out
   const { taken, steps } = await pursue(goal({ maxSteps: 20, maxMs: 2_500 }), site, clock);
   assert.equal(taken, 3, steps.join(' | '));
   assert.ok(steps.includes('The time budget of 2500 ms ran out.'), steps.join(' | '));
+});
+
+test('a control that throws is reported as unpressable and the run keeps going', async () => {
+  const clock = new FakeClock();
+  const message = 'locator.click: Timeout 10000ms exceeded.\n'
+    + 'Call log:\n'
+    + '\u001b[2m  - waiting for getByRole(button)\u001b[22m\n'
+    + '\u001b[2m      - <div id="cover"></div> intercepts pointer events\u001b[22m\n';
+  const site = new Site({
+    '/': {
+      title: 'Home', text: 'Home.',
+      controls: ['Blocked', 'Elsewhere'],
+      links: { Blocked: '/blocked', Elsewhere: '/elsewhere' },
+      fails: { Blocked: message },
+    },
+    '/elsewhere': { title: 'Elsewhere', text: 'Elsewhere.' },
+  }, clock);
+
+  const { explorer, journey, steps } = await pursue(goal({ maxSteps: 10 }), site, clock);
+  const finding = explorer.findings.find((f) => f.kind === 'unpressable_control');
+  assert.ok(finding, `expected unpressable_control, got ${kinds(explorer.findings).join(', ')}`);
+  assert.equal(finding.control, 'Blocked');
+  // The journey opens with the first page, so a step is one further along it.
+  assert.deepEqual(journey[finding.step + 1], { kind: 'click', control: 'Blocked' });
+  assert.equal(finding.confidence, 'high');
+  assert.match(finding.detail, /<div id="cover"><\/div> intercepts pointer events/);
+  assert.doesNotMatch(finding.detail, /Call log|\u001b/);
+  // The blocked control is marked tried, and the run goes on to the other page.
+  assert.ok(!steps.some((s) => s.includes('Blocked') && s.includes('Pressing') && s.includes('again')));
+  assert.ok(journey.some((m) => m.kind === 'click' && m.control === 'Elsewhere'));
+  assert.ok(journey.some((m) => m.kind === 'click' && m.control === 'Blocked'));
+  assert.ok(explorer.visited.includes('/elsewhere'));
+  assert.equal(explorer.findings.filter((f) => f.kind === 'unpressable_control').length, 1);
+});
+
+test('a fill that throws is reported as unpressable and does not end the run', async () => {
+  const clock = new FakeClock();
+  const site = new Site({
+    '/': {
+      title: 'Form', text: 'Form.',
+      fields: [{ name: 'Full name', type: 'text' }],
+      controls: ['Continue'],
+      links: { Continue: '/done' },
+      fails: { 'fill:Full name': 'locator.fill: Element is not editable' },
+    },
+    '/done': { title: 'Done', text: 'Done.' },
+  }, clock);
+
+  const { explorer, journey } = await pursue(goal({ maxSteps: 10 }), site, clock);
+  const finding = explorer.findings.find((f) => f.kind === 'unpressable_control');
+  assert.ok(finding, `expected unpressable_control, got ${kinds(explorer.findings).join(', ')}`);
+  assert.equal(finding.control, 'Full name');
+  assert.ok(journey.some((m) => m.kind === 'click' && m.control === 'Continue'));
+});
+
+test('a lost page or browser still ends the run as a failure', async () => {
+  const clock = new FakeClock();
+  const site = new Site({
+    '/': {
+      title: 'Home', text: 'Home.', controls: ['Click'],
+      fails: { Click: 'Target page, context or browser has been closed' },
+    },
+  }, clock);
+  await assert.rejects(() => pursue(goal({ maxSteps: 3 }), site, clock),
+    /Target page, context or browser has been closed/);
+});
+
+test('a link to the current address reports neither no_effect nor revisit', async () => {
+  const clock = new FakeClock();
+  const site = new Site({
+    '/': {
+      title: 'Home', text: 'Home.',
+      controls: ['Home', 'Save preferences'],
+      links: { Home: '/' },
+    },
+  }, clock);
+
+  const { explorer, journey } = await pursue(goal({ maxSteps: 10 }), site, clock);
+  assert.ok(journey.some((m) => m.kind === 'click' && m.control === 'Home'));
+  assert.ok(!explorer.findings.some((f) => f.control === 'Home'),
+    `the self link produced ${JSON.stringify(explorer.findings.filter((f) => f.control === 'Home'))}`);
+  // A real button that changes nothing is still reported.
+  assert.ok(explorer.findings.some((f) => f.kind === 'no_effect' && f.control === 'Save preferences'));
 });
 
 test('a steered run replays with the same steering', () => {

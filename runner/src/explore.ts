@@ -29,7 +29,8 @@ import { DEFAULT_VIEWPORT, Session, clipReported } from './browser.ts';
 // The surface an exploration reads and drives. A test passes a fake that
 // implements these, so the scrub and the sign in leg are proven on the real
 // exploration code rather than on a copy of it.
-type ExploreSession = Pick<Session, 'page' | 'snapshot' | 'close' | 'reached' | 'markSignedIn'>;
+type ExploreSession = Pick<Session, 'page' | 'snapshot' | 'close' | 'reached' | 'markSignedIn'>
+  & Partial<Pick<Session, 'sameAddressLink'>>;
 import { signIn, credentialsOf, type Persona } from './login.ts';
 import type { InboxSource } from './inbox.ts';
 import { systemClock, type Clock } from './clock.ts';
@@ -81,7 +82,7 @@ export interface Viewport {
 
 /** Kind names one way an application costs somebody effort without failing.
  *
- * Six of them, and every one is decided from something the runner actually
+ * Seven of them, and every one is decided from something the runner actually
  * measured rather than from a judgement about what a user would feel. That
  * constraint is why there is no "confusion" and no "frustration" here: this
  * layer can see a control that did nothing and a page it came back to twice,
@@ -99,6 +100,9 @@ export type Kind =
   | 'unnamed_control'
   /** A step took longer than the goal allows. */
   | 'slow_response'
+  /** A control could not be pressed because something covered it or the page
+   *  would not let it be reached. */
+  | 'unpressable_control'
   /** The whole exploration never found what it was looking for. */
   | 'goal_unreached';
 
@@ -109,8 +113,8 @@ export type Kind =
  * against the published page. */
 export function allKinds(): readonly Kind[] {
   return [
-    'no_effect', 'dead_end', 'revisit',
-    'unnamed_control', 'slow_response', 'goal_unreached',
+    'no_effect', 'dead_end', 'revisit', 'unnamed_control',
+    'slow_response', 'unpressable_control', 'goal_unreached',
   ];
 }
 
@@ -484,6 +488,7 @@ export class Explorer {
    */
   settle(
     move: Move, before: Snapshot, after: Snapshot, elapsedMs: number, step: number,
+    sameAddress = false,
   ): void {
     if (elapsedMs > this.#slowMs) {
       this.#findings.push({
@@ -505,7 +510,7 @@ export class Explorer {
     const beforeSig = signature(before);
     const afterSig = signature(after);
 
-    if (move.kind === 'click' && beforeSig === afterSig) {
+    if (move.kind === 'click' && beforeSig === afterSig && !sameAddress) {
       this.#findings.push({
         kind: 'no_effect',
         url: this.redact(before.url),
@@ -527,7 +532,10 @@ export class Explorer {
     // is this same step is the one the move started from, which is a no_effect
     // and already reported above; counting it here as well would make one
     // problem read as two.
-    if (first !== undefined && first < step && !this.#reportedRevisit.has(afterSig)) {
+    if (
+      first !== undefined && first < step && !this.#reportedRevisit.has(afterSig)
+      && !(move.kind === 'click' && sameAddress && after.url === before.url)
+    ) {
       this.#reportedRevisit.add(afterSig);
       this.#findings.push({
         kind: 'revisit',
@@ -544,6 +552,28 @@ export class Explorer {
         measuredMs: 0,
       });
     }
+  }
+
+  /** unpressable records a control the page would not let the runner press.
+   *
+   * A control that is covered, hidden or otherwise not actionable is a fact
+   * about the application, not a failed run. Recording it here lets the
+   * exploration keep going and keeps every other finding it had already made.
+   */
+  unpressable(move: Move, err: unknown, url: string, step: number): void {
+    const control = move.kind === 'click' ? move.control : move.kind === 'fill' ? move.field : url;
+    this.#findings.push({
+      kind: 'unpressable_control',
+      url: this.redact(url),
+      control,
+      step,
+      confidence: 'high',
+      detail: `${describeMove(move)} could not be done: ${unpressableReason(err)}.`,
+      fix:
+        'Make sure the control is visible and not covered by another element, so a person ' +
+        'can reach it as well as a screen reader or an agent.',
+      measuredMs: 0,
+    });
   }
 
   /** refuse records a control the exploration would not press. */
@@ -689,6 +719,26 @@ export function describeMove(move: Move): string {
   }
 }
 
+function surfaceGone(err: unknown): boolean {
+  const message = err instanceof Error ? err.message : String(err);
+  return /target page, context or browser has been closed|target closed|browser has been closed|page crashed|target crashed|frame was detached|protocol error/i.test(message);
+}
+
+/** unpressableReason turns a thrown action error into a short reason.
+ *
+ * Playwright wraps messages in ANSI codes and appends a long call log. Neither
+ * belongs in a report. When Playwright names the element covering the control,
+ * keep that name; otherwise keep only the first line before the call log. */
+function unpressableReason(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  const clean = raw.replace(/\u001b\[[0-9;]*m/g, '');
+  const cover = clean.match(/\n\s*-\s+(.+?)\s+(?:from\s+.+?\s+subtree\s+)?intercepts pointer events/);
+  if (cover) return `${cover[1]} intercepts pointer events`;
+  const head = clean.split('Call log:')[0]?.trim() ?? '';
+  const first = head.split('\n')[0]?.trim() ?? '';
+  return first.length > 0 ? first : 'the control could not be pressed';
+}
+
 function lowerFirst(s: string): string {
   const trimmed = s.trim().replace(/\.$/, '');
   return trimmed.charAt(0).toLowerCase() + trimmed.slice(1);
@@ -706,6 +756,10 @@ export interface Surface {
   goto(url: string): Promise<void>;
   fill(field: string, value: string): Promise<void>;
   click(control: string): Promise<void>;
+  /** sameAddress reports whether a control is a link to the current address.
+   *  Absent means the surface cannot tell, and the move is treated as any
+   *  other click. */
+  sameAddress?(control: string): Promise<boolean>;
 }
 
 /** Pursuit is what driving one goal produced, before the verdict is decided. */
@@ -768,23 +822,39 @@ export async function pursue(
       break;
     }
 
+    let sameAddress = false;
+    if (move.kind === 'click' && surface.sameAddress) {
+      sameAddress = await surface.sameAddress(move.control).catch(() => false);
+    }
+
     const at = clock.monotonicMs();
-    switch (move.kind) {
-      case 'fill':
-        await surface.fill(move.field, move.value);
-        break;
-      case 'click':
-        await surface.click(move.control);
-        break;
-      case 'goto':
-        await surface.goto(move.url);
-        break;
+    try {
+      switch (move.kind) {
+        case 'fill':
+          await surface.fill(move.field, move.value);
+          break;
+        case 'click':
+          await surface.click(move.control);
+          break;
+        case 'goto':
+          await surface.goto(move.url);
+          break;
+      }
+    } catch (err) {
+      // A lost page or browser is the runner's failure and must still end the
+      // run. A control the page would not let us press is a finding about the
+      // application, so record it and keep exploring.
+      if (move.kind === 'goto' || surfaceGone(err)) throw err;
+      journey.push(move);
+      record(describeMove(move), before.url);
+      explorer.unpressable(move, err, before.url, step);
+      continue;
     }
     journey.push(move);
     record(describeMove(move), before.url);
 
     const after = await surface.snapshot();
-    explorer.settle(move, before, after, clock.monotonicMs() - at, step);
+    explorer.settle(move, before, after, clock.monotonicMs() - at, step, sameAddress);
     lastURL = after.url;
   }
 
@@ -912,6 +982,8 @@ async function exploreOne(job: ExploreJob, goal: Goal): Promise<Exploration> {
         goto: (url) => page.goto(url),
         fill: (field, value) => page.fill(anchor(field), value),
         click: (control) => page.click(anchor(control)),
+        sameAddress: async (control) =>
+          browser.sameAddressLink ? await browser.sameAddressLink(anchor(control)).catch(() => false) : false,
       },
       clock,
       (text, url) => sink.step(desc.id, {

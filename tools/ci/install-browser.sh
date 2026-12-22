@@ -39,6 +39,14 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 "$here/apt-network.sh"
 
+# Several runners on one machine share the folder browsers are kept in, and every
+# checkout sits at the same path in its own container. Playwright takes out any
+# browser the checkout in front of it does not use, so a branch with another
+# version of it removed the one every other branch was in the middle of using,
+# and their tests failed with "Executable doesn't exist". Nothing is taken out
+# here.
+export PLAYWRIGHT_SKIP_BROWSER_GC=1
+
 budget=${AF_INSTALL_BUDGET_SECONDS:-480}
 attempt_cap=${AF_INSTALL_ATTEMPT_SECONDS:-300}
 attempts=${AF_INSTALL_ATTEMPTS:-3}

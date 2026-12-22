@@ -124,6 +124,9 @@ type Policy struct {
 	// have to be able to carry different weight, and collapsing them is how a
 	// project learns to ignore both.
 	ChaosUnverified Level
+	// UI is what a defect in the interface does to the check when the change can
+	// reach it. One it cannot reach was there before, and is a warning.
+	UI Level
 
 	// Security is the resolved level for each security policy key, keyed by the
 	// full "security.<family>.<rule>" name.
@@ -185,6 +188,9 @@ func Configure(in *schema.Policy) Policy {
 		// fact that somebody has to see, and it is not evidence that the change
 		// under rehearsal broke anything.
 		ChaosUnverified: LevelWarn,
+		// Fail by default. The finding was measured on a page this change
+		// reaches, which is the thing a rehearsal is run to learn.
+		UI: LevelFail,
 	}
 	if in == nil {
 		return p
@@ -221,6 +227,7 @@ func Configure(in *schema.Policy) Policy {
 	}
 	set(&p.ChaosFailure, in.ChaosFailure)
 	set(&p.ChaosUnverified, in.ChaosUnverified)
+	set(&p.UI, in.UI)
 
 	// The security overrides. Each is a "security.<family>.<rule>" key mapped to
 	// a level. A value the manifest validator already refused never reaches
@@ -300,10 +307,13 @@ func (p Policy) LockLevel(heldMS float64) Level {
 // six months later is the rule name, which is also the manifest key that
 // decides what it does.
 type Finding struct {
-	Rule   string
-	Level  Level
-	Title  string
-	Detail string
+	// FromPage says the words quote a page of the application, which chooses
+	// them. They are written out as text in a comment, never as markup.
+	FromPage bool `json:"-"`
+	Rule     string
+	Level    Level
+	Title    string
+	Detail   string
 	// Fix is what to write instead, when there is something to write.
 	Fix string
 	// Count is how many things this finding covers: hosts, resources,

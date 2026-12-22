@@ -11,6 +11,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/explore"
 	"github.com/antifailure/antifailure/engine/internal/phasetime"
 	"github.com/antifailure/antifailure/engine/internal/report"
+	"github.com/antifailure/antifailure/engine/internal/uiinspect"
 )
 
 // The two ways an agent drives the application through a browser.
@@ -71,6 +72,9 @@ func newRunWorkflowsTool(p *Project, eng *Engine, drive driveWorkflows) *Tool {
 			"After the workflows, the manifest's invariants are asked of the data the " +
 			"run left behind, so an order that reached a success page and then has no " +
 			"user is a failure rather than a pass. " +
+			"Then the interface is inspected along every flow the change can reach, on a " +
+			"laptop and a phone, with requests failing, and a defect the change can " +
+			"reach is a failure too. Naming workflows leaves that out. " +
 			"Five verdicts, not two: blocked means a browser crashed or a page never " +
 			"loaded, which is a fact about the environment and not evidence about the " +
 			"application, and a run in which nothing reached a verdict is INCONCLUSIVE " +
@@ -210,6 +214,10 @@ func runWorkflows(
 	if f := unevaluatedFinding(run, p.Gate); f != nil {
 		findings = append(findings, *f)
 	}
+	// What the inspection of the interface found, already ranked by the policy.
+	// Without it a run that saw the page break would answer PASS.
+	findings = append(findings, rep.UIFindings...)
+	run.InterfaceInspected = rep.UIInspected()
 	run.Findings = findings
 
 	body := &ResultBody{
@@ -455,7 +463,12 @@ type workflowsDoc struct {
 	// withheld; the detail is what the runner says about a failure and is bounded
 	// and neutralised like every other text the repository wrote.
 	Checks []checkRunDoc `json:"checks,omitempty"`
-	Notes  []string      `json:"notes,omitempty"`
+	// Interface is the inspection of the screens, in one line, with what it did
+	// not look at. What it found is among the findings. Absent when the project
+	// has no pages or the caller named the workflows to run.
+	Interface    string   `json:"interface,omitempty"`
+	NotInspected []string `json:"interface_not_checked,omitempty"`
+	Notes        []string `json:"notes,omitempty"`
 	// Phases is where the time went during the run: the status check, the
 	// personas, the agents, the invariants and the evidence upload.
 	Phases []phasetime.Timing `json:"phases,omitempty"`
@@ -566,6 +579,16 @@ func describeWorkflows(rep *env.TestReport) *workflowsDoc {
 		doc.Results = []workflowDoc{}
 	}
 
+	if rep.UI != nil {
+		doc.Interface = neutralize(uiinspect.Summary(rep.UI, nil), 600)
+		for _, m := range rep.UI.Missing {
+			if len(doc.NotInspected) == 10 {
+				break
+			}
+			doc.NotInspected = append(doc.NotInspected, neutralize(m, 300))
+		}
+	}
+
 	doc.Checks = describeCheckRuns(rep.Checks)
 	if len(rep.Checks) > maxCheckRowsReported {
 		doc.Notes = append(doc.Notes, fmt.Sprintf(
@@ -619,6 +642,10 @@ func workflowMetrics(rep *env.TestReport) []Metric {
 		{
 			Name: "invariants_violated", Value: float64(rep.InvariantsViolated()),
 			Unit: "invariants", Threshold: &zero, Breached: rep.InvariantsViolated() > 0,
+		},
+		{
+			Name: "interface_findings", Value: float64(len(rep.UIFindings)), Unit: "findings",
+			Threshold: &zero, Breached: rep.UIFailed() != nil,
 		},
 		{Name: "workflows_passed", Value: float64(rep.Passed), Unit: "workflows"},
 		{Name: "workflows_flaky", Value: float64(rep.Flaky), Unit: "workflows"},
@@ -691,6 +718,13 @@ func workflowSummary(rep *env.TestReport, nothingVerified bool, hypothesis strin
 	default:
 		fmt.Fprintf(&b, "All %d %s held. ",
 			len(rep.Invariants), plural(len(rep.Invariants), "invariant", "invariants"))
+	}
+
+	if rep.UI != nil {
+		if f := rep.UIFailed(); f != nil {
+			fmt.Fprintf(&b, "The interface has a defect this change can reach: %s. ", neutralize(f.Title, 200))
+		}
+		b.WriteString(neutralize(uiinspect.Summary(rep.UI, nil), 400) + " ")
 	}
 
 	if nothingVerified {

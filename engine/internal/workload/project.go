@@ -324,7 +324,7 @@ func named(name, detail string) string {
 // runWorkflows drives the declared workflows through a browser.
 func runWorkflows(ctx context.Context, opts Options, res *Result) {
 	p := opts.Plan
-	out, err := opts.Runner.Test(ctx, env.TestOptions{Only: p.Select, Attempts: p.Attempts})
+	out, err := opts.Runner.Test(ctx, env.TestOptions{Only: p.Select, Attempts: p.Attempts, InterfaceLater: true})
 	if out == nil {
 		settle(res, opts, orFailure(err), "", "")
 		return

@@ -1,0 +1,396 @@
+// One inspection of an interface, from the change outward.
+//
+// The order is the budget. What the change touches is mapped, measured, broken
+// and hurried first, and the walks through the rest of the application take
+// whatever time is left. No model is asked anything, so the only cost is the
+// browser's time, and a run that is stopped early has spent it on the part most
+// likely to matter and says what it did not get to.
+
+import { availableParallelism } from 'node:os';
+import { chromium, devices, type CDPSession, type Page as PWPage, type Route } from 'playwright';
+import { Session } from '../browser.ts';
+import { signIn, credentialsOf, type Persona } from '../login.ts';
+import type { InboxSource } from '../inbox.ts';
+import type { Viewport } from '../explore.ts';
+import { reduceURL, scrubReported } from '../observe.ts';
+import { runCondition } from './conditions.ts';
+import { goTo, mapFlows, template, type FlowMap, type FlowState } from './map.ts';
+import { population, describeUser, drawUser, type Crowd } from './population.ts';
+import { focusWalk, probe } from './probe.ts';
+import { stress } from './stress.ts';
+import { inBatches, sweep, type Watched } from './sweep.ts';
+import { fontEnv } from './fonts.ts';
+import { sense, signOutHolds } from './sense.ts';
+import { habits } from './habits.ts';
+import { looks, preview } from './looks.ts';
+import { onPhones, use } from './use.ts';
+import { UI_KINDS, type Condition, type OpenOptions, type Reading, type UIFinding, type UIJobDoc, type UIObservation, type UIReport, type UserRate } from './types.ts';
+import { changedStates, knownKey, takeWalks, type WalkReport } from './walks.ts';
+import { duringOutage, outageOver } from './outage.ts';
+import { Watch } from './watch.ts';
+
+export const VIEWPORTS: readonly Viewport[] = [
+  { name: 'phone', width: 390, height: 844, mobile: true },
+  { name: 'laptop', width: 1280, height: 800, mobile: false },
+  { name: 'desktop', width: 1512, height: 982, mobile: false },
+];
+const LAPTOP = VIEWPORTS[1]!;
+const NETWORK = ['api_error', 'api_hang', 'offline'] as const;
+const TEXT = ['text_long', 'text_large'] as const;
+
+export interface UIJob {
+  readonly baseURL: string;
+  readonly artifacts: string;
+  readonly doc: UIJobDoc;
+  readonly personas: readonly Persona[];
+  readonly inbox?: InboxSource;
+  readonly headless?: boolean;
+  /** browserArgs are handed to the browser as they are. */
+  readonly browserArgs?: readonly string[];
+}
+
+export interface Found { readonly o: UIObservation; readonly viewport?: string; readonly condition?: Condition; readonly path: readonly string[]; readonly users?: UserRate; readonly devices?: string }
+
+export async function inspectUI(job: UIJob): Promise<UIReport> {
+  const began = Date.now();
+  const { doc } = job;
+  const end = began + (doc.maxMs ?? 600_000);
+  const found: Found[] = []; const missing: string[] = []; const secrets: string[] = [];
+  const conditions = doc.conditions ?? [...NETWORK, ...TEXT];
+  const viewports = doc.viewports?.length ? doc.viewports : VIEWPORTS;
+  const why = (e: unknown) => (e instanceof Error ? e.message : String(e)).split('\n')[0]!;
+  let tooFast = 0; let stillTooFast = 0;
+  let map: FlowMap = { states: [], transitions: [], flows: [], unreached: [], refused: [], missing: [] };
+  let walks: WalkReport | undefined; let crowd: Crowd | undefined; let signedInAs = ''; let blocked: string | undefined; let skipped: string | undefined;
+
+  const keep = (r: Reading, more: Omit<Found, 'o'>): Found[] => { missing.push(...r.missing); return r.observations.map((o) => ({ o, ...more })); };
+  const add = (r: Reading, more: Omit<Found, 'o'>) => { found.push(...keep(r, more)); };
+  // Most of a check is waiting for a page to settle, so more of them than there
+  // are processors fit at once. The application is usually on the same machine.
+  const atOnce = Math.max(3, Math.min(10, Math.round(availableParallelism() * 1.25)));
+  const fonts = fontEnv();
+  const browser = await chromium.launch({ headless: job.headless ?? true, ...(job.browserArgs ? { args: [...job.browserArgs] } : {}), ...(fonts ? { env: { ...process.env, ...fonts } as Record<string, string> } : {}) });
+  try {
+    let state: Awaited<ReturnType<Session['signedInState']>> | undefined;
+    const persona = doc.persona ? job.personas.find((p) => p.name === doc.persona) : job.personas[0];
+    if (doc.persona && !persona) throw new Error(`The inspection runs as ${doc.persona}, and no persona by that name is declared.`);
+    if (persona) {
+      secrets.push(...credentialsOf(persona));
+      const s = await Session.open({ artifacts: job.artifacts, ...(job.headless === undefined ? {} : { headless: job.headless }) });
+      try {
+        const login = await signIn(s.page(), persona, { baseURL: job.baseURL, ...(doc.startPaths?.[0] ? { signInPath: doc.startPaths[0] } : {}), ...(job.inbox ? { inbox: job.inbox } : {}) });
+        secrets.push(...(login.secrets ?? []));
+        if (!login.ok) throw new Error(login.detail);
+        state = await s.signedInState();
+        signedInAs = persona.name;
+      } finally { await s.close('ui-sign-in').catch(() => undefined); }
+    }
+
+    // Everything here fills forms and presses buttons, and some buttons lead to
+    // somebody else: a payment page, a sign in, a partner. Nothing is ever sent
+    // there. The person is seen to have left, onto an empty page.
+    const ours = sameHouse(job.baseURL);
+    const elsewhere = (route: Route, onward: () => Promise<void>) => {
+      const r = route.request();
+      if (r.isNavigationRequest() && r.frame().parentFrame() === null) return route.fulfill({ contentType: 'text/html', body: ELSEWHERE });
+      return /^(?:GET|HEAD|OPTIONS)$/.test(r.method()) ? onward() : route.abort('blockedbyclient');
+    };
+    // The rule above is asked once for each request, and a redirect is not a new
+    // one. The application's own checkout answering "go to the payment company"
+    // would pass it. The browser itself is asked at every hop.
+    // Many people at once from one address is what a rate limit is there to
+    // refuse, and here they are all this inspection. What only asked to read is
+    // asked again after the wait the application names, so the page is judged
+    // with the files it has for a person. A refusal that lasts is let through,
+    // and the watch says what could not be judged.
+    const slower = async (pw: PWPage, cdp: CDPSession, e: Paused) => {
+      const { requestId } = e; const until = Date.now() + 25_000;
+      let after = e.responseHeaders?.find((h) => h.name.toLowerCase() === 'retry-after')?.value;
+      if (e.responseStatusCode === 429 && e.request.method === 'GET' && ours(new URL(e.request.url))) {
+        tooFast++;
+        for (let turn = 0; ; turn++) {
+          const wait = Math.max(500, (Number(after) || 1) * 1_000) + 250 * turn;
+          if (Date.now() + wait > until) break;
+          await new Promise((r) => setTimeout(r, wait));
+          const { host: _, cookie: __, ...headers } = Object.fromEntries(Object.entries(e.request.headers).map(([k, v]) => [k.toLowerCase(), v]));
+          const got = await pw.context().request.get(e.request.url, { headers, maxRedirects: 0, timeout: 10_000 }).catch(() => undefined);
+          if (!got) break;
+          if (got.status() === 429) { after = got.headers()['retry-after']; continue; }
+          // The body arrives here already unpacked, so what described it packed goes.
+          const responseHeaders = got.headersArray().filter((h) => !/^(?:content-encoding|content-length|transfer-encoding)$/i.test(h.name));
+          await cdp.send('Fetch.fulfillRequest', { requestId, responseCode: got.status(), responseHeaders, body: (await got.body()).toString('base64') });
+          return;
+        }
+        stillTooFast++;
+      }
+      await cdp.send('Fetch.continueRequest', { requestId });
+    };
+    const kept = new WeakMap<PWPage, Promise<void>>();
+    const keepIn = (pw: PWPage): Promise<void> => { const had = kept.get(pw) ?? watchHops(pw); kept.set(pw, had); return had; };
+    const watchHops = async (pw: PWPage) => {
+      const cdp = await pw.context().newCDPSession(pw);
+      cdp.on('Fetch.requestPaused', (e) => {
+        if (e.responseStatusCode !== undefined || e.responseErrorReason !== undefined) { void slower(pw, cdp, e).catch(() => undefined); return; }
+        const [requestId, method] = [e.requestId, e.request.method]; let u: URL | undefined; try { u = new URL(e.request.url); } catch { /* Not an address, so not a place. */ }
+        const stranger = u !== undefined && !ours(u);
+        const done = !stranger || (e.resourceType !== 'Document' && /^(?:GET|HEAD|OPTIONS)$/.test(method)) ? cdp.send('Fetch.continueRequest', { requestId })
+          : e.resourceType === 'Document' ? cdp.send('Fetch.fulfillRequest', { requestId, responseCode: 200, responseHeaders: [{ name: 'content-type', value: 'text/html' }], body: Buffer.from(ELSEWHERE).toString('base64') })
+            : cdp.send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' });
+        // A page that closed in the meantime has nothing left to answer.
+        void done.catch(() => undefined);
+      });
+      await cdp.send('Fetch.enable', { patterns: [
+        ...(['Document', 'XHR', 'Fetch', 'Ping', 'Other'] as const).map((resourceType) => ({ urlPattern: '*', resourceType })),
+        ...(['Document', 'Script', 'Stylesheet', 'XHR', 'Fetch'] as const).map((resourceType) => ({ urlPattern: '*', resourceType, requestStage: 'Response' as const })),
+      ] });
+    };
+    const open = async (o: OpenOptions): Promise<Watched> => {
+      const context = await browser.newContext({
+        viewport: { width: o.viewport.width, height: o.viewport.height }, ignoreHTTPSErrors: true,
+        // One of these answers and asks where nothing here can see it.
+        serviceWorkers: 'block',
+        ...(o.viewport.mobile ? { isMobile: true, hasTouch: true, deviceScaleFactor: 2, userAgent: devices['iPhone 13']!.userAgent } : {}),
+        ...(o.colorScheme ? { colorScheme: o.colorScheme } : {}), ...(o.reducedMotion ? { reducedMotion: o.reducedMotion } : {}), ...(o.timezone ? { timezoneId: o.timezone } : {}),
+        ...(state ? { storageState: state } : {}),
+      });
+      // The browser's own patience is half a minute for anything that is not
+      // there, which is most of a budget spent on one missing field.
+      await context.route((u) => !ours(u), (route) => elsewhere(route, () => route.fallback()));
+      // A window the page opens asks before anything can be attached to it. Its
+      // first request is made here, and a hop that leads to somebody else is not
+      // taken.
+      await context.route((u) => ours(u), async (route) => {
+        const r = route.request();
+        if (!r.isNavigationRequest()) return route.fallback();
+        try { r.frame(); return await route.fallback(); } catch { /* A window that is not there yet. */ }
+        const answer = await route.fetch({ maxRedirects: 0 }).catch(() => undefined);
+        if (!answer) return route.abort();
+        const to = answer.status() >= 300 && answer.status() < 400 ? answer.headers()['location'] : undefined;
+        if (to === undefined) return route.fulfill({ response: answer });
+        const next = new URL(to, r.url());
+        // Asked for afresh, which brings it through here again.
+        return route.fulfill({ contentType: 'text/html', body: ours(next) ? `<!doctype html><script>location.replace(${JSON.stringify(next.href).replaceAll('<', '\\u003c')})</script>` : ELSEWHERE });
+      });
+      await context.routeWebSocket((u) => !ours(u), (ws) => ws.close());
+      context.setDefaultTimeout(5_000); context.setDefaultNavigationTimeout(30_000);
+      // A window the page opens by itself as well, or it is shut.
+      context.on('page', (p) => { void keepIn(p).catch(() => p.close().catch(() => undefined)); });
+      const pw = await context.newPage();
+      await keepIn(pw);
+      return { pw, watch: await Watch.attach(context, pw), close: () => context.close() };
+    };
+    const laptop = () => open({ viewport: LAPTOP });
+    const left = () => end - Date.now();
+    const base = job.baseURL.replace(/\/+$/, '');
+    const starts = (doc.startPaths?.length ? doc.startPaths : ['/']).map((p) => `${base}/${p.replace(/^\/+/, '')}`);
+
+    // An application that answers with data has no interface to inspect, and
+    // judging its JSON as a page would invent defects.
+    const type = await using(laptop(), async (p) => { await p.pw.goto(starts[0]!, { waitUntil: 'domcontentloaded', timeout: 30_000 }); return p.pw.evaluate(() => document.contentType); });
+    if (type !== 'text/html' && type !== 'application/xhtml+xml') { skipped = `${template(starts[0]!)} answers with ${type} rather than a page, so there is no interface to inspect.`; return report(); }
+
+    map = await mapFlows({ open: laptop, starts, seed: doc.seed, ...(doc.routes ? { routes: doc.routes } : {}), maxMs: left() * 0.3, atOnce, heard: (r) => add(r, { viewport: LAPTOP.name, path: [] }) });
+    missing.push(...map.missing);
+    if (map.states.length === 0) throw new Error(map.missing[0] ?? 'No page could be read.');
+
+    const near = nearest(map, doc.changed ?? []);
+    const cap = doc.maxPages ?? 20;
+    const chosen = near.slice(0, cap);
+    if (near.length > cap) missing.push(`${near.length - cap} of ${near.length} states were mapped and not inspected, because the limit is ${cap}: ${near.slice(cap, cap + 5).map((s) => s.place).join(', ')}.`);
+    const steps = (s: FlowState) => [`Open ${template(s.start)}`, ...s.path.map((a) => `${a.kind === 'follow' ? 'Follow' : 'Press'} "${a.name}"${a.kind === 'submit_empty' ? ' with the form empty' : ''}`)];
+    const enter = (s: FlowState) => async (pw: Watched['pw']) => { if (!await goTo(pw, s, doc.seed)) throw new Error(`the way to ${s.place} did not lead there again`); };
+    // What to do first when there is not time for everything: tier 0 is how a page
+    // looks and works for most people, tier 1 what happens when things go wrong,
+    // tier 2 the same again in another size or colour. The pages the change
+    // touches get all of it before the others get any.
+    interface Work { readonly name: string; readonly tier: 0 | 1 | 2; readonly near: boolean; readonly twice?: boolean; readonly run: () => Promise<Found[]> }
+    const work: Work[] = [];
+    const touched = new Set(changedStates(map, doc.changed ?? []).map((s) => s.id));
+    const main = viewports.find((v) => !v.mobile) ?? viewports[0]!; const hand = viewports.find((v) => v.mobile);
+    for (const s of chosen) {
+      const near = touched.has(s.id); const path = steps(s);
+      for (const v of viewports) work.push({ name: `${s.place} on ${v.name}`, tier: v === main || v === hand ? 0 : 2, near, run: () => using(open({ viewport: v }), async (p) => {
+        await enter(s)(p.pw);
+        const more = { viewport: v.name, path };
+        const out = [...keep(await p.watch.take(), more), ...keep(await probe(p.pw, { touch: v.mobile }), more), ...keep(await looks(p.pw, { touch: v.mobile }), more)];
+        if (v === main && !state && s.path.length === 0) out.push(...keep(await preview(p.pw), more));
+        if (v === main) { out.push(...keep(await focusWalk(p.pw), more)); await p.watch.listen(); }
+        // Again at the end, for what went wrong after the page had settled.
+        return [...out, ...keep(await p.watch.take(), more)];
+      }) });
+      // In the other colours, when the page has them.
+      work.push({ name: `${s.place} in the dark`, tier: 0, near, run: () => using(open({ viewport: LAPTOP, colorScheme: 'dark' }), async (p) => {
+        await enter(s)(p.pw);
+        const bg = () => p.pw.evaluate(() => [document.documentElement, document.body].map((e) => { const c = getComputedStyle(e); return c.backgroundColor + c.color; }).join());
+        const dark = await bg(); await p.pw.emulateMedia({ colorScheme: 'light' }); const same = await bg() === dark; await p.pw.emulateMedia({ colorScheme: 'dark' });
+        if (same) return [];
+        const r = await probe(p.pw, { touch: false });
+        return keep({ missing: r.missing, observations: r.observations.filter((x) => x.kind === 'low_contrast') }, { viewport: 'laptop in dark mode', path });
+      }) });
+      work.push({ name: `using ${s.place}`, tier: 0, near, twice: true, run: async () => keep(await use({ open: (x) => open({ viewport: LAPTOP, ...x }), state: s, seed: doc.seed }), { viewport: LAPTOP.name, path }) });
+      work.push({ name: `what ${s.place} says`, tier: 0, near, twice: true, run: async () => keep(await sense({ open: (x) => open({ viewport: LAPTOP, ...x }), state: s, seed: doc.seed, ...(hand ? { phone: hand } : {}) }), { viewport: LAPTOP.name, path }) });
+      work.push({ name: `other ways of using ${s.place}`, tier: 1, near, twice: true, run: async () => keep(await habits({ open: (x) => open({ viewport: LAPTOP, ...x }), state: s, seed: doc.seed, ...(hand ? { phone: hand } : {}) }), { viewport: LAPTOP.name, path }) });
+      if (hand && s.path.every((a) => a.kind === 'follow')) work.push({ name: `${s.place} on a phone against a laptop`, tier: 0, near, twice: true, run: async () => keep(await onPhones({ open: (x) => open({ viewport: LAPTOP, ...x }), state: s, seed: doc.seed, phone: hand }), { viewport: hand.name, path }) });
+      work.push({ name: `every control on ${s.place}`, tier: 0, near, twice: true, run: async () => keep(await sweep({ open: laptop, url: s.url, seed: doc.seed, enter: enter(s) }), { path }) });
+      for (const c of NETWORK.filter((c) => conditions.includes(c))) work.push({ name: `${s.place} under ${c}`, tier: c === 'api_error' ? 0 : 1, near, twice: true, run: async () => keep(await runCondition({ open: laptop, url: s.url, condition: c, seed: doc.seed, ...(s.path.some((a) => a.kind !== 'follow') ? { enter: enter(s) } : {}), readText: (pw) => probe(pw, { touch: false }) }), { condition: c, path }) });
+      for (const c of TEXT.filter((c) => conditions.includes(c))) work.push({ name: `${s.place} under ${c}`, tier: 2, near, run: () => using(open({ viewport: viewports[0]! }), async (p) => { await enter(s)(p.pw); return keep(await stress(p.pw, c), { viewport: viewports[0]!.name, condition: c, path }); }) });
+    }
+    work.sort((a, b) => Number(b.near) - Number(a.near) || a.tier - b.tier);
+    const late: string[] = []; const again: { w: Work; first: Found[] }[] = [];
+    // A fifth of the time is kept for the crowd and the walks, or a wide
+    // application would never have either.
+    const stop = Date.now() + left() * 0.7;
+    await inBatches(work, atOnce, async (w) => {
+      if (Date.now() > stop) { late.push(w.name); return; }
+      // One that could not be made at all is tried once more: a machine that is
+      // out of sockets for a moment has said nothing about the page.
+      const got = await within(stop + 15_000, w.run().catch(async () => { await new Promise((r) => setTimeout(r, 1_000)); return w.run(); }))
+        .catch((e: unknown): Found[] => { missing.push(`Did not finish ${w.name}: ${why(e)}`); return []; });
+      if (w.twice && got.some((f) => f.o.severity === 'defect')) again.push({ w, first: got }); else found.push(...got);
+    });
+    if (late.length > 0) missing.push(`The time ran out before ${late.length} of ${work.length} checks, starting with ${late[0]}. Raise the budget to run them.`);
+    // Whatever was judged by what did or did not happen in time is done once
+    // more in less company. A defect is there the second time. A slow moment on a
+    // busy machine is not, and it is named rather than reported.
+    await inBatches(again, 2, async ({ w, first }) => {
+      if (left() < 15_000) { found.push(...first.map((f) => (f.o.severity === 'defect' ? { ...f, o: { ...f.o, confidence: 'medium' as const } } : f))); return; }
+      const both = seenTwice(first, await within(Math.min(end - 5_000, Date.now() + 60_000), w.run()).catch(() => undefined));
+      found.push(...both.kept);
+      missing.push(...both.once.map((f) => `${f.o.kind.replaceAll('_', ' ')} was seen once on ${template(f.o.url)}${f.o.control ? ` ("${f.o.control}")` : ''} and not when it was tried again, so it is not reported.`));
+    });
+
+    const users = doc.users ?? 12;
+    if (users > 0) {
+      const from = [...new Set(chosen.filter((s) => s.path.every((a) => a.kind === 'follow')).slice(0, 6).map((s) => s.url))];
+      crowd = await population({ open, starts: from.length ? from : starts, seed: doc.seed, users, steps: doc.stepsPerUser ?? 8, until: Date.now() + left() * 0.5, inspect: (pw, touch) => probe(pw, { touch }) });
+      missing.push(...crowd.missing);
+      for (const r of crowd.rates) found.push({ o: r.observation, users: r.users, devices: r.devices, path: [`Follow user ${r.users.first} of seed ${doc.seed}: ${describeUser(drawUser(doc.seed, r.users.first))}`] });
+    }
+    walks = await takeWalks({ open: laptop, map, changed: doc.changed ?? [], seed: doc.seed, atOnce,
+      // What only the crowd met is still to be explained: they had been elsewhere
+      // first. A walk that meets it says what led there.
+      known: new Set(found.filter((f) => !f.users).map((f) => knownKey(f.o))), inspect: (pw) => probe(pw, { touch: false }), maxMs: Math.max(0, left()), ...(doc.maxWalks === undefined ? {} : { maxWalks: doc.maxWalks }) });
+    missing.push(...walks.missing);
+    for (const o of walks.observations) found.push({ o, viewport: LAPTOP.name, path: [String(o.measured['walk'])] });
+    // Last, because an application that does not survive it would fail every
+    // check that came after for a reason that is not theirs.
+    if (doc.outage) add(await duringOutage({ outage: outageOver(doc.outage), open: laptop, states: chosen, seed: doc.seed, readText: (pw) => probe(pw, { touch: false }) }), { condition: 'database_down', path: [] });
+    else missing.push('The real database was not stopped, because this runtime does not offer it. Requests were failed in the browser instead.');
+    // The very last, because it ends the session.
+    for (const exit of [...new Map((map.exits ?? []).map((e) => [template(e.state.url), e])).values()].slice(0, 3)) add(await signOutHolds({ open: laptop, ...exit, seed: doc.seed }), { viewport: LAPTOP.name, path: steps(exit.state) });
+  } catch (e) { blocked = why(e); } finally { await browser.close(); }
+
+  if (tooFast > 0) missing.push(`The application refused ${tooFast} ${tooFast === 1 ? 'request' : 'requests'} for coming too fast (HTTP 429). They were this inspection's, which is many people from one address, so each was asked again after a wait.${stillTooFast > 0 ? ` ${stillTooFast} ${stillTooFast === 1 ? 'was' : 'were'} refused to the end, and what the page does with ${stillTooFast === 1 ? 'it' : 'them'} was not judged.` : ''} A higher limit where changes are tested leaves more time for checks.`);
+  return report();
+
+  function report(): UIReport {
+  const say = (t: string) => hideCut(scrubReported(t, secrets), secrets);
+  const findings = merge(found).map((f): UIFinding => ({
+    ...f, url: reduceURL(f.url, secrets), detail: say(f.detail), fix: say(f.fix),
+    ...(f.control !== undefined ? { control: say(f.control) } : {}),
+    measured: Object.fromEntries(Object.entries(f.measured).map(([k, v]) => [k, typeof v === 'string' ? say(v) : v])),
+    reproduction: f.reproduction.map(say),
+  }));
+  const defects = findings.filter((f) => f.severity === 'defect').length;
+  return {
+    seed: doc.seed, persona: signedInAs,
+    // A defect that was seen is still one when the run stopped later on.
+    verdict: skipped ? 'skipped' : defects > 0 ? 'fail' : blocked ? 'blocked' : 'pass',
+    detail: say(skipped ?? `${blocked ? `The inspection stopped: ${blocked} ` : ''}${defects} ${defects === 1 ? 'defect' : 'defects'} and ${findings.length - defects} smaller things in ${map.states.length} states, ${map.transitions.length} transitions and ${walks?.walks ?? 0} longer walks.`),
+    findings, pages: [...new Set(map.states.map((s) => s.place))].map(say), conditions, users: crowd?.users ?? 0,
+    map: { states: map.states.length, transitions: map.transitions.length, flows: map.flows.map((f) => say(f.name)), unreached: map.unreached, refused: map.refused.map(say) },
+    walks: { taken: walks?.walks ?? 0, longest: walks?.longest ?? 0, unseen: walks?.unseen ?? 1, ended: walks?.ended ?? 'not started' },
+    missing: [...new Set(missing.map(say))], durationMs: Date.now() - began,
+  };
+  }
+}
+
+/** Paused is what is read of an answer the browser is holding. */
+interface Paused {
+  readonly requestId: string; readonly responseStatusCode?: number;
+  readonly responseHeaders?: readonly { readonly name: string; readonly value: string }[];
+  readonly request: { readonly url: string; readonly method: string; readonly headers: Readonly<Record<string, string>> };
+}
+
+/** hideCut takes out the beginning of a secret that was cut short. What a page
+ *  says is clipped where it is read, and a clip that falls inside a password
+ *  leaves a part of it that is no longer the password anybody looks for. */
+export function hideCut(text: string, secrets: readonly string[]): string {
+  let out = text;
+  for (const s of secrets) for (let n = s.length - 1; n >= Math.max(4, Math.ceil(s.length / 3)); n--) out = out.replaceAll(s.slice(0, n), '[redacted]');
+  return out;
+}
+
+const ELSEWHERE = '<!doctype html><title>Another site</title><p>This is somebody else, and was not opened.</p>';
+/** sameHouse is whether an address belongs to the application: its own host on
+ *  any port, a name under that host, or this machine when that is where the
+ *  application is. A neighbour under the same domain is not, because beside a
+ *  preview the neighbour is usually production. */
+export function sameHouse(base: string): (u: URL) => boolean {
+  const own = new URL(base).hostname; const here = (h: string) => /^(?:localhost|127(?:\.\d+){3}|\[::1\])$/.test(h) || h.endsWith('.localhost');
+  return (u) => !/^(?:https?|wss?):$/.test(u.protocol) || u.hostname === own || u.hostname.endsWith(`.${own}`) || (here(own) && here(u.hostname));
+}
+
+/** within gives a check until a moment and no longer. What it left open is closed
+ *  with the browser. */
+async function within<T>(until: number, act: Promise<T>): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error('the time for it ran out')), Math.max(0, until - Date.now())); });
+  try { return await Promise.race([act, late]); } finally { clearTimeout(timer); }
+}
+
+async function using<T>(opening: Promise<Watched>, act: (p: Watched) => Promise<T>): Promise<T> {
+  const p = await opening;
+  try { return await act(p); } finally { await p.close(); }
+}
+
+/** seenTwice parts what happened both times from what happened once. A second try
+ *  that could not be made has shown nothing, so it takes nothing away. */
+export function seenTwice(first: readonly Found[], second: readonly Found[] | undefined): { readonly kept: Found[]; readonly once: Found[] } {
+  const id = (f: Found) => `${f.o.kind}|${f.o.control ?? ''}`;
+  const seen = second && new Set(second.map(id));
+  const holds = (f: Found) => f.o.severity !== 'defect' || !seen || seen.has(id(f));
+  return { kept: first.filter(holds), once: first.filter((f) => !holds(f)) };
+}
+
+/** nearest is every state, the changed ones first and then by how many steps
+ *  they are from one, because that is the order a change breaks things in. */
+export function nearest(map: FlowMap, changed: readonly string[]): FlowState[] {
+  const far = new Map(changedStates(map, changed).map((s) => [s.id, 0]));
+  for (const [id, d] of far) for (const t of map.transitions) if (t.from === id && t.to && !far.has(t.to)) far.set(t.to, d + 1);
+  return map.states.map((s, i) => ({ s, i, d: far.get(s.id) ?? Infinity })).sort((a, b) => (a.d === b.d ? a.i - b.i : a.d - b.d)).map((x) => x.s);
+}
+
+/** merge folds one problem seen many times into one finding. */
+export function merge(found: readonly Found[]): UIFinding[] {
+  const by = new Map<string, Found[]>();
+  for (const f of found) { const k = [f.o.kind, template(f.o.url), f.o.control ?? '', f.condition ?? ''].join('|'); by.set(k, [...(by.get(k) ?? []), f]); }
+  const kinds = Object.keys(UI_KINDS);
+  return gather([...by.values()].map((all): UIFinding => {
+    const worst = all.find((f) => f.o.severity === 'defect') ?? all[0]!;
+    const told = all.find((f) => f.path.length > 0) ?? worst;
+    const users = all.find((f) => f.users);
+    return {
+      ...worst.o, viewports: [...new Set(all.flatMap((f) => (f.viewport ? [f.viewport] : [])))],
+      ...(worst.condition ? { condition: worst.condition } : {}), ...(users?.users ? { users: users.users } : {}),
+      measured: { ...all.find((f) => f.o.measured['walk'])?.o.measured, ...worst.o.measured, ...(users?.devices ? { devices: users.devices } : {}) }, reproduction: told.path,
+    };
+  })).sort((a, b) => (a.severity === b.severity ? kinds.indexOf(a.kind) - kinds.indexOf(b.kind) || (a.url < b.url ? -1 : 1) : a.severity === 'defect' ? -1 : 1));
+}
+
+/** EVERYWHERE are the kinds that come from something every page shares: the
+ *  router, the document's head, the stylesheet. */
+const EVERYWHERE: ReadonlySet<string> = new Set(['new_tab_ignored', 'back_ignored', 'not_sized_for_phones', 'zoom_locked', 'focus_invisible', 'thin_small_text', 'almost_a_token']);
+/** gather says one thing once when three pages or more have it, on the page
+ *  nearest the change, with how many others there are. */
+export function gather(all: readonly UIFinding[]): UIFinding[] {
+  const pages = (k: string) => new Set(all.filter((f) => f.kind === k).map((f) => template(f.url))).size;
+  const said = new Set<string>();
+  return all.flatMap((f) => {
+    const n = EVERYWHERE.has(f.kind) ? pages(f.kind) : 0;
+    if (n < 3) return [f];
+    if (said.has(f.kind)) return [];
+    said.add(f.kind);
+    return [{ ...f, detail: `${f.detail} ${n - 1} other pages have the same.`, measured: { ...f.measured, pages: n } }];
+  });
+}

@@ -13,6 +13,7 @@ import (
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/phasetime"
 	"github.com/antifailure/antifailure/engine/internal/report"
+	"github.com/antifailure/antifailure/engine/internal/uiinspect"
 )
 
 // TestJSON is the machine readable result of a run.
@@ -33,6 +34,8 @@ type TestJSON struct {
 	Usage    *env.Usage        `json:"usage,omitempty"`
 	Coverage *coverage.Report  `json:"coverage,omitempty"`
 	Checks   []env.CheckResult `json:"checks,omitempty"`
+	// UI is the inspection of the interface, absent when there was none.
+	UI *uiinspect.Report `json:"ui,omitempty"`
 }
 
 func newTestCommand(e *Env) *cobra.Command {
@@ -56,6 +59,12 @@ Five verdicts, not two. The one that matters is blocked: a browser that
 crashed, a page that never loaded, or a persona with no password is not
 evidence about the application, and charging it to the application is how
 people learn to ignore the results. Only a real failure exits non zero.
+
+It also maps every flow it can reach from the pages the change touches, and
+inspects the interface along them: each screen is measured, the requests behind
+it are failed, and it keeps walking until its time is spent. There is nothing to
+set up. A defect the change can reach fails the run, and naming workflows with
+--only skips it.
 
 The manifest's checks run after the workflows, each one a plain command judged
 by its exit status. A check that fails fails the run only when policy.check_failed
@@ -131,6 +140,7 @@ them on this machine whatever the organization decided.`),
 					Phases:     phasesOrEmpty(rep.Phases),
 					Usage:      rep.Usage,
 					Coverage:   cov,
+					UI:         rep.UI,
 				}); err != nil {
 					return err
 				}
@@ -170,6 +180,7 @@ them on this machine whatever the organization decided.`),
 			}
 
 			printInvariants(e, rep)
+			printInterface(e, rep)
 
 			// What the run noticed that belongs to no single workflow. A
 			// note nobody prints is a note nobody has.
@@ -417,6 +428,9 @@ const budgetExhausted = "budget-exhausted"
 func failure(report *env.TestReport) error {
 	if report.Failed > 0 {
 		return aferrors.Coded(aferrors.AFAGT002, "workflow", firstFailing(report))
+	}
+	if f := report.UIFailed(); f != nil && report.InvariantsViolated() == 0 {
+		return aferrors.Coded(aferrors.AFAGT026, "check", "the interface", "detail", f.Title+". "+f.Detail)
 	}
 	name := firstViolated(report)
 	detail := "the statement returned rows"

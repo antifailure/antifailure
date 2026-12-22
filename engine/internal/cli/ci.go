@@ -30,6 +30,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/security/sideeffect"
 	"github.com/antifailure/antifailure/engine/internal/security/ssrf"
 	"github.com/antifailure/antifailure/engine/internal/supply"
+	"github.com/antifailure/antifailure/engine/internal/uiinspect"
 	"github.com/antifailure/antifailure/engine/internal/verify"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
@@ -178,6 +179,8 @@ change.`),
 			// everything else has measured an environment nothing broke on
 			// purpose, and are appended in finish in one line like the rest.
 			var chaosResults []report.Finding
+			// What the inspection of the interface found, with its levels.
+			var uiResults []report.Finding
 			var egressResults []report.Finding
 			// The security families' findings, run against the twin while it is
 			// up and appended in finish in one line, exactly as migration is.
@@ -318,6 +321,7 @@ change.`),
 				// other family: from here a lost commit rides Verdict, the
 				// exit code and the pull request comment.
 				run.Findings = append(run.Findings, chaosResults...)
+				run.Findings = append(run.Findings, uiResults...)
 				run.Findings = append(run.Findings, checkFindings(run, gate)...)
 				run.Duration = e.Clock.Since(started).Round(time.Second).String()
 				phases := rec.Timings()
@@ -435,6 +439,7 @@ change.`),
 				offset := rec.Elapsed()
 				test, testErr = o.Test(ctx, env.TestOptions{
 					Attempts: 2, RunnerPath: runner, LoadOverlap: concurrentLoad,
+					InterfaceLater: true,
 				})
 				if test != nil {
 					mergePhases(rec, offset, "agents/", test.Phases)
@@ -513,6 +518,30 @@ change.`),
 				}
 				securityResults = securityFindings(ctx, e, reader, reg, gate, &run, m, decisions, branch,
 					runner, ciRunTTL(timeout, m))
+				return nil
+			})
+
+			// The interface, after everything that measures an environment nothing
+			// broke and before the declared faults. It submits every form and
+			// stops the database, and starts it again.
+			_ = rec.Run("interface", func() error {
+				ui, findings, uErr := o.InspectInterface(ctx, env.TestOptions{RunnerPath: runner})
+				// The words are the page's, so they pass the redactor like the
+				// rest of what reaches a pull request.
+				for i := range findings {
+					findings[i].Title = e.Redactor.String(findings[i].Title)
+					findings[i].Detail = e.Redactor.String(findings[i].Detail)
+					findings[i].Fix = e.Redactor.String(findings[i].Fix)
+				}
+				uiResults = findings
+				if uErr != nil {
+					run.Notes = append(run.Notes, "the interface was not inspected: "+e.Redactor.String(uErr.Error()))
+					return uErr
+				}
+				if ui != nil {
+					run.InterfaceInspected = ui.Verdict == "pass" || ui.Verdict == "fail"
+					run.Notes = append(run.Notes, report.AsText(e.Redactor.String(uiinspect.Summary(ui, m.UI))))
+				}
 				return nil
 			})
 

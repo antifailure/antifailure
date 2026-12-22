@@ -1,0 +1,167 @@
+// What went wrong while somebody was looking at a page that seemed fine.
+//
+// A server rendered page whose script never arrived shows every word it was
+// meant to and does nothing. A handler that throws after printing "Saved" shows
+// "Saved". Neither can be found by reading, so this listens.
+
+import type { BrowserContext, Page as PWPage, Request } from 'playwright';
+import { equip, follow } from './control.ts';
+import type { Reading, UIObservation } from './types.ts';
+
+const HYDRATION = /hydrat(?:ion|ing|ed)[^\n]{0,80}(?:fail|mismatch|error|did ?n[o']t match|text content)|(?:fail|mismatch|error)[^\n]{0,60}hydrat|text content does not match server|Minified React error #(?:418|419|421|422|423|425)\b/i;
+
+export class Watch {
+  readonly #pw: PWPage;
+  #found: UIObservation[] = [];
+  #action = 'opening the page';
+  #injecting = false;
+  readonly #ours = new WeakSet<Request>();
+  #seen = new Set<string>();
+  readonly #asked = new Map<string, number[]>();
+  #stormed = false;
+
+  private constructor(pw: PWPage) { this.#pw = pw; }
+
+  /** While true, failures are the inspection's own and are not reported. A
+   *  request is judged by when it STARTED: one that began while we were
+   *  failing things and ended after is still ours. */
+  get injecting(): boolean { return this.#injecting; }
+  set injecting(on: boolean) { this.#injecting = on; }
+
+  did(action: string): void { this.#action = action; }
+
+  /** owns marks a request whose failure this inspection caused. */
+  owns(request: Request): void { this.#ours.add(request); }
+
+  static async attach(context: BrowserContext, pw: PWPage): Promise<Watch> {
+    const w = new Watch(pw);
+    await equip(context); follow(pw);
+    await context.addInitScript(() => {
+      const s = window as unknown as { __afShift: number; __afShifted: string };
+      s.__afShift = 0; s.__afShifted = '';
+      try {
+        new PerformanceObserver((list) => {
+          for (const e of list.getEntries() as unknown as { value: number; hadRecentInput: boolean; sources?: { node?: Node }[] }[]) {
+            if (e.hadRecentInput) continue;
+            s.__afShift += e.value;
+            const n = e.sources?.[0]?.node;
+            if (!s.__afShifted && n) s.__afShifted = (n.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
+          }
+        }).observe({ type: 'layout-shift', buffered: true });
+      } catch { /* A browser without the entry type measures no shift. */ }
+    });
+    pw.on('request', (r) => {
+      if (w.#injecting) w.#ours.add(r); else w.#count(r);
+    });
+    pw.on('pageerror', (e) => w.#error(e.message, e.stack));
+    pw.on('console', (m) => { if (m.type() === 'error' && HYDRATION.test(m.text())) w.#error(m.text(), undefined); });
+    pw.on('response', (r) => {
+      if (r.status() < 400) return;
+      const q = r.request();
+      // Being asked too fast is said about this inspection, which is many people
+      // from one address. It is counted where the asking is done.
+      if (w.#ours.has(q) || !w.#sameOrigin(q) || r.status() === 429) return;
+      const type = q.resourceType();
+      if (type === 'script' || type === 'stylesheet') w.#asset(q, `answered HTTP ${r.status()}`);
+      else if (r.status() >= 500) {
+        w.#add({
+          kind: 'server_error', severity: 'defect', url: w.#where(q), control: `${q.method()} ${path(q.url())}`, confidence: 'high',
+          detail: `${q.method()} ${path(q.url())} answered HTTP ${r.status()} while ${w.#action}, with nothing made to fail on purpose.`,
+          fix: 'Read af logs for the request and fix the error behind it.', measured: { status: r.status(), action: w.#action, at: Date.now() },
+        });
+      }
+    });
+    pw.on('requestfailed', (q) => {
+      const type = q.resourceType();
+      // An aborted request is a page that moved on, not a file that is missing.
+      if (w.#ours.has(q) || !w.#sameOrigin(q) || /ERR_ABORTED/.test(q.failure()?.errorText ?? '')) return;
+      if (type === 'script' || type === 'stylesheet') w.#asset(q, q.failure()?.errorText ?? 'failed to load');
+    });
+    return w;
+  }
+
+  /** take returns what was seen since the last call. */
+  async take(): Promise<Reading> {
+    const shift = await this.#pw.evaluate(() => {
+      const s = window as unknown as { __afShift?: number; __afShifted?: string };
+      const out = { value: s.__afShift ?? 0, what: s.__afShifted ?? '' };
+      s.__afShift = 0; s.__afShifted = '';
+      return out;
+    }).catch(() => undefined);
+    const out = this.#found;
+    this.#found = [];
+    if (shift && shift.value > 0.1 && !this.#injecting) {
+      out.push({
+        kind: 'layout_shift', severity: shift.value > 0.25 ? 'defect' : 'advice', url: this.#pw.url(), confidence: 'high',
+        ...(shift.what ? { control: shift.what } : {}),
+        detail: `The page moved under the reader by a layout shift of ${shift.value.toFixed(2)}, where 0.1 is the most that goes unnoticed.`,
+        fix: 'Reserve the space for what arrives late.', measured: { shift: Math.round(shift.value * 100) / 100 },
+      });
+    }
+    return { observations: out, missing: shift ? [] : [`Layout shift was not measured on ${this.#pw.url()}: the page was gone.`] };
+  }
+
+  /** listen stays with a page that keeps asking the same thing until it has
+   *  either stopped or been counted. A page that asks once costs no time. */
+  async listen(): Promise<void> {
+    const often = () => { const now = Date.now(); return [...this.#asked.values()].some((all) => all.filter((t) => now - t < 1_500).length >= 3); };
+    for (let i = 0; i < 16 && often() && !this.#stormed; i++) await this.#pw.waitForTimeout(200);
+  }
+
+  /** count notices one question asked over and over. A poll every few seconds is
+   *  a design; fifteen in three seconds is a loop that is still running. */
+  #count(q: Request): void {
+    if (!/^(?:fetch|xhr)$/.test(q.resourceType()) || !this.#sameOrigin(q)) return;
+    const key = `${q.method()} ${path(q.url())}`; const now = Date.now();
+    const recent = (this.#asked.get(key) ?? []).filter((t) => now - t < 3_000); recent.push(now); this.#asked.set(key, recent);
+    if (recent.length < 15) return;
+    this.#stormed = true;
+    this.#add({
+      kind: 'request_storm', severity: 'defect', url: this.#where(q), control: key, confidence: 'high',
+      detail: `The page asked for ${key} ${recent.length} times in three seconds and did not stop, while ${this.#action}.`,
+      fix: 'Look for a request whose answer starts the next one, or a timer set again on every render.', measured: { times: recent.length },
+    });
+  }
+
+  #where(q: Request): string {
+    const at = this.#pw.url();
+    return at.startsWith('http') ? at : q.url();
+  }
+
+  #sameOrigin(q: Request): boolean {
+    try { return new URL(q.url()).origin === new URL(this.#where(q)).origin; } catch { return false; }
+  }
+
+  #asset(q: Request, how: string): void {
+    this.#add({
+      kind: 'script_failed', severity: 'defect', url: this.#where(q), control: path(q.url()), confidence: 'high',
+      detail: `The page asked for its own ${q.resourceType()} ${path(q.url())}, which ${how}. The words are on the page and what that file does is not.`,
+      fix: 'Serve the file, or stop asking for it.', measured: { resource: q.resourceType() },
+    });
+  }
+
+  #error(message: string, stack: string | undefined): void {
+    const first = message.split('\n')[0]!.slice(0, 200);
+    const line = stack?.split('\n').find((l) => /:\d+:\d+/.test(l))?.trim().slice(0, 200);
+    const hydration = HYDRATION.test(message);
+    this.#add({
+      kind: hydration ? 'hydration_mismatch' : 'uncaught_error', severity: 'defect', url: this.#pw.url(), control: first, confidence: 'high',
+      detail: hydration
+        ? `What the server rendered is not what the browser rendered: ${first}`
+        : `The page threw an error nothing caught while ${this.#action}: ${first}${line ? ` (${line})` : ''}`,
+      fix: hydration ? 'Render the same thing in both places, and move what differs into an effect.' : 'Fix the error, or catch it and tell the person what happened.',
+      measured: { action: this.#action },
+    });
+  }
+
+  #add(o: UIObservation): void {
+    const key = `${o.kind}|${o.url}|${o.control}`;
+    if (this.#seen.has(key)) return;
+    this.#seen.add(key);
+    this.#found.push(o);
+  }
+}
+
+function path(url: string): string {
+  try { return new URL(url).pathname; } catch { return url.split('?')[0]!; }
+}

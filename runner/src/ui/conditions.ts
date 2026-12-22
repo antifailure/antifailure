@@ -1,0 +1,299 @@
+// The same page when what it depends on has stopped answering.
+//
+// Every rule compares the page with itself: it is read healthy, then read again
+// while its requests fail, and only the difference is judged. The judging takes
+// plain readings and no browser, because a database the engine really stopped is
+// judged by the same rules as a request this file refused.
+
+import type { Page as PWPage, Request } from 'playwright';
+import { destructive } from '../explore.ts';
+import { freshIdentity, identityValueFor } from '../workflow.ts';
+import { controls, find, waiting } from './control.ts';
+import type { OpenedPage, Reading, UIObservation } from './types.ts';
+import { newLines, saysEmpty, saysFailure, saysLoading, saysRefused, saysSuccess } from './words.ts';
+import { rawErrorIn } from './leak.ts';
+import type { Watch } from './watch.ts';
+
+export interface PageState {
+  readonly url: string;
+  readonly text: string;
+  /** busy is a spinner, a skeleton or aria-busy, which say loading in no words. */
+  readonly busy: boolean;
+  readonly fields: Readonly<Record<string, string>>;
+}
+export interface ActionState {
+  /** name is the control pressed, or undefined for simply opening the page. */
+  readonly name?: string;
+  readonly before: PageState;
+  readonly after: PageState;
+  readonly failed: readonly { readonly method: string; readonly path: string }[];
+  /** hung is true when the requests never answered rather than failing. */
+  readonly hung: boolean;
+}
+
+const MUTATING = /^(?:POST|PUT|PATCH|DELETE)$/;
+
+/** judgeUnderFailure gives one cause one finding: the most specific that holds. */
+export function judgeUnderFailure(healthy: PageState, act: ActionState, what: string): UIObservation[] {
+  if (act.failed.length === 0) return [];
+  const { before, after } = act;
+  const text = after.text.trim();
+  const out: UIObservation[] = [];
+  const first = act.failed.find((f) => MUTATING.test(f.method)) ?? act.failed[0]!;
+  const request = `${first.method} ${first.path}`;
+  const said = act.name ? `Pressing "${act.name}"` : 'Opening the page';
+  const add = (kind: UIObservation['kind'], detail: string, fix: string, confidence: 'high' | 'medium' = 'high') => out.push({
+    kind, severity: kind === 'no_timeout' ? 'advice' : 'defect', url: healthy.url, ...(act.name ? { control: act.name } : {}),
+    confidence, detail, fix, measured: { request, failure: what },
+  });
+  const appeared = newLines(act.name ? before.text : healthy.text, text);
+  // "Loading invoices" is a state when it is only there while something is wrong,
+  // and a title when it is always there.
+  const loading = after.busy || saysLoading(text) || (!act.name && /^(?:loading|fetching|searching)\b/im.test(newLines(healthy.text, text)))
+    // A button that now says what it is doing: "Paying", "Placing the order".
+    || (!!act.name && !text.split('\n').some((l) => l.trim() === act.name) && /^\p{Lu}\p{Ll}+ing\b[\p{L} ]{0,24}(?:\.{3}|\u2026)?$/mu.test(appeared));
+  // A leaked error is the page saying something, badly. It is reported as what
+  // it is by the reading that finds it, and not a second time as silence.
+  const told = saysFailure(act.name ? appeared : text) || rawErrorIn(text) !== undefined;
+
+  if (text.length < 40 && text.length * 5 < healthy.text.trim().length) {
+    add('blank_page', `${said} while ${what} left the page almost empty: ${text.length} characters where there are ${healthy.text.trim().length} when it works.`, 'Catch the failure at the page level and say what happened.');
+  } else if (act.name && !told && first && MUTATING.test(first.method) && saysSuccess(appeared)) {
+    add('false_success', `${said} said "${line(appeared, saysSuccess)}" when ${request} had failed because ${what}. The person leaves believing it worked.`, 'Check the response before saying it worked.');
+  } else if (loading && !told) {
+    if (act.hung) add('no_timeout', `${said} was still loading after 12 seconds because ${what}, with nothing said and no way out.`, 'Give the request a time limit and offer to try again.');
+    else add('stuck_loading', `${request} failed because ${what}, and 5 seconds later the page still says it is loading. It will say so forever.`, 'Handle the failed request: stop the loading state and say what happened.');
+  } else if (!told && !act.hung && saysEmpty(appeared) && !saysEmpty(healthy.text)) {
+    add('false_empty', `${request} failed because ${what}, and the page says "${line(appeared, saysEmpty)}". A failure is being shown as having no data.`, 'Tell the two apart: an empty answer is empty, a failed one is an error.');
+  } else if (act.name && !told && !act.hung && appeared === '' ) {
+    add('silent_failure', `${said} failed (${request}, because ${what}) and nothing on the page changed or said so.`, 'Say that it failed and what to do next.');
+  } else if (!act.name && !told && !act.hung && newLines(text, healthy.text).length > 0) {
+    add('silent_failure', `${request} failed because ${what}. Part of the page is missing and nothing says so: "${newLines(text, healthy.text).split('\n')[0]!.slice(0, 80)}".`, 'Say which part could not be loaded.', 'medium');
+  }
+
+  // Beside whichever of those held, because losing what somebody typed is a
+  // second thing done to them and has its own fix.
+  if (act.name && !act.hung && !saysSuccess(appeared)) {
+    const lost = Object.entries(before.fields).filter(([k, v]) => v !== '' && after.fields[k] === '').map(([k]) => k);
+    if (lost.length > 0) add('lost_input', `${said} failed because ${what}, and what was typed in ${lost.map((l) => `"${l}"`).join(', ')} is gone.`, 'Keep the form as it was until the request succeeds.');
+  }
+  return out;
+}
+
+function line(text: string, is: (t: string) => boolean): string {
+  return (text.split('\n').find(is) ?? text).trim().slice(0, 80);
+}
+
+export async function readState(pw: PWPage): Promise<PageState> {
+  const got = await pw.evaluate(() => {
+    const fields: Record<string, string> = {};
+    for (const e of document.querySelectorAll<HTMLInputElement>('input, textarea, select')) {
+      if (/^(hidden|submit|button|file|image)$/.test(e.type) || !e.checkVisibility()) continue;
+      const name = (e.labels?.[0]?.textContent ?? e.getAttribute('aria-label') ?? e.placeholder ?? e.name ?? '').trim();
+      // A ticked box is an answer like any other, and so is a choice in a list.
+      if (name) fields[name] = /^(?:checkbox|radio)$/.test(e.type) ? (e.checked ? 'chosen' : '') : e.value;
+    }
+    const busy = [...document.querySelectorAll('[aria-busy="true"], [role="progressbar"]:not([aria-valuenow]), [class*="spinner" i], [class*="skeleton" i]')]
+      .some((e) => e.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && e.getBoundingClientRect().width > 0);
+    return { text: document.body.innerText, busy, fields };
+  }).catch(() => ({ text: '', busy: false, fields: {} }));
+  return { url: pw.url(), ...got };
+}
+
+/** settle waits until the text has been still for a while and nothing asked for
+ *  is still on its way, or the limit. A page that says it is taking a payment is
+ *  still, and is not a place anybody stands. */
+export async function settle(pw: PWPage, limitMs = 5_000, stillMs = 400): Promise<void> {
+  const end = Date.now() + limitMs;
+  // Two frames, so that what a press starts has begun before stillness counts.
+  await pw.evaluate(() => Promise.race([new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(null)))), new Promise((r) => setTimeout(r, 500))])).catch(() => undefined);
+  let last: string | undefined; let since = Date.now();
+  while (Date.now() < end) {
+    const now = await pw.evaluate(() => document.body?.innerText ?? '').catch(() => '');
+    if (now !== last) { last = now; since = Date.now(); } else if (Date.now() - since >= stillMs && !waiting(pw)) return;
+    await pw.waitForTimeout(80);
+  }
+}
+
+/** turnedDown is a page refusing what was entered, by what it says or by how it
+ *  marks the field. The marks are for people who cannot see the words, and they
+ *  are the same in every language. */
+export async function turnedDown(pw: PWPage, appeared: string): Promise<boolean> {
+  if (saysRefused(appeared)) return true;
+  return pw.evaluate((appeared) => {
+    const vis = (e: Element) => e.checkVisibility({ visibilityProperty: true });
+    const describes = (e: Element) => (e.getAttribute('aria-describedby') ?? e.getAttribute('aria-errormessage') ?? '').split(/\s+/).map((id) => (id && document.getElementById(id)?.innerText.trim()) || '');
+    return [...document.querySelectorAll('[aria-invalid=true]')].some((e) => vis(e) && (appeared === '' || describes(e).some((d) => d !== '' && appeared.includes(d.split('\n')[0]!))));
+  }, appeared).catch(() => false);
+}
+
+export type NetworkCondition = 'api_error' | 'api_hang' | 'offline';
+const WHAT: Record<NetworkCondition, string> = {
+  api_error: 'the server answered 500', api_hang: 'the server never answered', offline: 'the network was gone',
+};
+type Watched = OpenedPage & { readonly watch: Watch };
+interface Doable { readonly name: string; readonly form: boolean }
+
+const isCall = (r: Request) => /^(?:fetch|xhr)$/.test(r.resourceType());
+
+/** fail puts the condition on a page and records what it broke. */
+async function fail(page: Watched, condition: NetworkCondition): Promise<{ calls: { method: string; path: string }[]; lift: () => Promise<void> }> {
+  const { pw, watch } = page;
+  const calls: { method: string; path: string }[] = [];
+  const note = (r: Request) => { watch.owns(r); calls.push({ method: r.method(), path: new URL(r.url()).pathname }); };
+  watch.injecting = true;
+  if (condition === 'offline') {
+    const seen = (r: Request) => { if (isCall(r)) note(r); };
+    pw.on('requestfailed', seen);
+    await pw.context().setOffline(true);
+    return { calls, lift: async () => { pw.off('requestfailed', seen); await pw.context().setOffline(false); watch.injecting = false; } };
+  }
+  await pw.route('**/*', async (route) => {
+    if (!isCall(route.request())) { await route.fallback(); return; }
+    note(route.request());
+    if (condition === 'api_error') await route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"Internal Server Error"}' }).catch(() => undefined);
+    // A hang is a route nobody answers. Closing the page releases it.
+  });
+  return { calls, lift: async () => { await pw.unrouteAll({ behavior: 'ignoreErrors' }); watch.injecting = false; } };
+}
+
+async function doables(pw: PWPage): Promise<Doable[]> {
+  const out: Doable[] = [];
+  for (const c of await controls(pw)) if (c.role !== 'link' && c.name.length < 60 && !out.some((o) => o.name === c.name)) out.push({ name: c.name, form: c.form });
+  return out;
+}
+
+/** SLOW is how long one field may take. A field that was read as open takes a
+ *  value at once, so this is only ever spent on a machine that is very busy,
+ *  where giving up sooner sends an empty form and calls it a filled one. */
+const SLOW = 5_000;
+
+/** dayFor is a day the field takes: the fifteenth of a month, which moves to the
+ *  fourteenth or the sixteenth and never to another month when a time zone is
+ *  mishandled. A booking is for a day to come, and a birthday is not. */
+export function dayFor(f: { readonly name: string; readonly min: string; readonly max: string }, now = new Date()): string {
+  if (/birth|born|\bdob\b/i.test(f.name)) return '1990-01-15';
+  const day = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 15)); const text = () => day.toISOString().slice(0, 10);
+  if (f.max && text() > f.max) { const last = new Date(`${f.max}T00:00:00Z`); day.setTime(Date.UTC(last.getUTCFullYear(), last.getUTCMonth() - (last.getUTCDate() < 15 ? 1 : 0), 15)); }
+  if (f.min && text() < f.min) { const first = new Date(`${f.min}T00:00:00Z`); day.setTime(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + (first.getUTCDate() > 15 ? 1 : 0), 15)); }
+  return f.max && text() > f.max ? f.min || f.max : text();
+}
+
+/** fillForm types a value into every empty field, so a submit is a real one. */
+export async function fillForm(pw: PWPage, seed: string): Promise<void> {
+  const identity = freshIdentity(seed);
+  const fields = pw.locator('input:visible, textarea:visible, select:visible');
+  for (let i = 0, n = Math.min(await fields.count(), 30); i < n; i++) {
+    const f = fields.nth(i);
+    try {
+      const info = await f.evaluate((e: HTMLInputElement) => ({ type: e.tagName === 'SELECT' ? 'select' : e.type, name: (e.labels?.[0]?.textContent ?? e.getAttribute('aria-label') ?? e.placeholder ?? e.name ?? '').trim(), value: e.value, required: e.required, digits: /^(?:numeric|decimal)$/.test(e.inputMode) && e.autocomplete !== 'one-time-code' && !/code|card|post|zip|phone|account/i.test(`${e.name} ${e.labels?.[0]?.textContent ?? ''}`), off: e.disabled || e.readOnly, min: e.min ?? '', max: e.max ?? '',
+        hint: `${(e.getAttribute('aria-describedby') ?? '').split(/\s+/).map((id) => (id && document.getElementById(id)?.textContent) || '').join(' ')} ${e.placeholder ?? ''}` }));
+      if (info.off) continue;
+      if (info.type === 'checkbox' || info.type === 'radio') { if (info.required) await f.check({ timeout: SLOW }); continue; }
+      if (info.value || /^(?:hidden|submit|button|file|image|reset|range|color)$/.test(info.type)) continue;
+      if (info.type === 'select') { await f.selectOption({ index: 1 }, { timeout: SLOW }); continue; }
+      const typed: Record<string, string> = { number: '3', date: dayFor(info), time: '10:30', 'datetime-local': `${dayFor({ ...info, min: info.min.slice(0, 10), max: info.max.slice(0, 10) })}T10:30`, month: '2026-01', week: '2026-W03', url: 'https://example.test/' };
+      // A page that says which code to use has said what a real one looks like.
+      const given = /(?:for example|for instance|e\.g\.|such as|example:)[,:]? +["\u201c]?([^\n,;"\u201d]{2,40}?)["\u201d]?(?:\.?(?: |$)(?=[A-Z]|$)|[,;\n]|$)/i.exec(info.hint)?.[1]?.replace(/\.$/, '')
+        ?? (/code|coupon|voucher|promo/i.test(info.name) ? /\b(?=[A-Z0-9]*[A-Z])(?=[A-Z0-9]*\d)[A-Z0-9]{5,14}\b/.exec(info.hint)?.[0] : undefined);
+      await f.fill(typed[info.type] ?? given ?? (info.digits ? '3' : undefined) ?? identityValueFor(info.name || info.type, identity) ?? 'Antifailure test', { timeout: SLOW });
+    } catch (e) {
+      // One field that will not take a value does not stop the rest. A mistake of
+      // our own does, or every form is sent empty and nobody is told.
+      if (e instanceof TypeError || e instanceof ReferenceError) throw e;
+    }
+  }
+}
+
+export interface ConditionRun {
+  readonly open: () => Promise<Watched>;
+  readonly url: string;
+  readonly condition: NetworkCondition;
+  readonly seed: string;
+  /** enter walks to the state being judged, when an address alone does not. */
+  readonly enter?: (pw: PWPage) => Promise<void>;
+  /** readText reads the failing page for leaked errors, when given. */
+  readonly readText?: (pw: PWPage) => Promise<Reading>;
+}
+
+/** runCondition reads one page healthy, then failing, then recovered. */
+export async function runCondition(o: ConditionRun): Promise<Reading> {
+  const observations: UIObservation[] = [];
+  const missing: string[] = [];
+  const what = WHAT[o.condition];
+  const hung = o.condition === 'api_hang';
+  const visit = async <T>(act: (p: Watched) => Promise<T>): Promise<T> => {
+    const p = await o.open();
+    try { return await act(p); } finally { await p.close(); }
+  };
+  const go = async (pw: PWPage) => { if (o.enter) { await o.enter(pw); return; } await pw.goto(o.url, { waitUntil: 'load', timeout: 30_000 }); };
+  const leaks = async (pw: PWPage) => {
+    const r = await o.readText?.(pw).catch(() => undefined);
+    for (const f of r?.observations ?? []) if (f.kind === 'raw_error' || f.kind === 'placeholder_text') observations.push({ ...f, detail: `${f.detail} It appears when ${what}.` });
+  };
+
+  const healthy = await visit(async ({ pw }) => { await go(pw); await settle(pw); return { state: await readState(pw), can: await doables(pw) }; });
+
+  const load = visit(async (p) => {
+    // Offline from the start is a browser error page, which is nobody's
+    // interface, so the network goes once the page is there.
+    // A state behind a press is opened by its presses, which are judged below.
+    if (o.condition === 'offline' || o.enter) return;
+    const broke = await fail(p, o.condition);
+    await go(p.pw);
+    // Asked after a wait, because the page has loaded before the requests its
+    // script makes have reached anybody. Asked at once, the answer is always
+    // that there were none, and the page is passed without being tested.
+    await p.pw.waitForTimeout(1_500);
+    if (broke.calls.length === 0) {
+      missing.push(`Opening ${o.url} made no request to fail, so it was not judged while ${what}.`);
+      await broke.lift();
+      return;
+    }
+    if (hung) await p.pw.waitForTimeout(10_500);
+    let after = await readState(p.pw);
+    // Only a page that still looks busy earns the longer wait.
+    if (!hung && (after.busy || saysLoading(after.text) || /^(?:loading|fetching|searching)\b/im.test(after.text))) { await p.pw.waitForTimeout(3_500); after = await readState(p.pw); }
+    observations.push(...judgeUnderFailure(healthy.state, { before: healthy.state, after, failed: broke.calls, hung }, what));
+    if (!hung) await leaks(p.pw);
+    await broke.lift();
+    await go(p.pw); await settle(p.pw);
+    const back = await readState(p.pw);
+    // Text that differs between two healthy visits proves nothing, so what is
+    // asked is whether the failure is still being shown.
+    if ((saysFailure(back.text) && !saysFailure(healthy.state.text)) || (back.busy && !healthy.state.busy)) {
+      observations.push({ kind: 'no_recovery', severity: 'defect', url: o.url, confidence: 'high', detail: `The page still shows the failure after ${what} has ended and it was opened again.`, fix: 'Do not keep a failed answer. Ask again on the next visit.', measured: { failure: what } });
+    }
+  });
+
+  const pressable = healthy.can.filter((c) => {
+    if (!destructive(c.name)) return true;
+    missing.push(`Did not press "${c.name}" on ${o.url} while ${what}: it looks like it destroys state.`);
+    return false;
+  });
+  const chosen = [...pressable.filter((c) => c.form), ...pressable.filter((c) => !c.form)].slice(0, 6);
+  for (const c of pressable.filter((c) => !chosen.includes(c))) missing.push(`Did not press "${c.name}" on ${o.url} while ${what}: only 6 controls are tried per page.`);
+
+  const presses = chosen.map((c) => visit(async (p) => {
+    try {
+      await go(p.pw); await settle(p.pw);
+      if (c.form) await fillForm(p.pw, o.seed);
+      const before = await readState(p.pw);
+      const broke = await fail(p, o.condition);
+      p.watch.did(`pressing "${c.name}"`);
+      await (await find(p.pw, { name: c.name })).click({ timeout: 4_000, noWaitAfter: true });
+      await p.pw.waitForTimeout(700);
+      if (broke.calls.length === 0) { missing.push(`Pressing "${c.name}" on ${o.url} made no request to fail, so it was not judged while ${what}.`); return; }
+      await p.pw.waitForTimeout(hung ? 11_300 : 800);
+      let after = await readState(p.pw);
+      if (!hung && (after.busy || saysLoading(after.text))) { await p.pw.waitForTimeout(3_500); after = await readState(p.pw); }
+      observations.push(...judgeUnderFailure(before, { name: c.name, before, after, failed: broke.calls, hung }, what));
+      if (!hung) await leaks(p.pw);
+    } catch (err) {
+      missing.push(`Could not press "${c.name}" on ${o.url} while ${what}: ${(err instanceof Error ? err.message : String(err)).split('\n')[0]}`);
+    }
+  }));
+  const settled = await Promise.allSettled([load, ...presses]);
+  if (settled[0]!.status === 'rejected') missing.push(`${o.url} could not be opened while ${what}: ${String(settled[0]!.reason).split('\n')[0]}`);
+  return { observations, missing };
+}

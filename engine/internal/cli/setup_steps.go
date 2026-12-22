@@ -208,7 +208,7 @@ func realSetupDeps(e *Env, branch string) setupDeps {
 			if err != nil {
 				return nil, err
 			}
-			return o.Test(ctx, env.TestOptions{Attempts: 1})
+			return o.Test(ctx, env.TestOptions{Attempts: 1, InterfaceLater: true})
 		},
 		down: func(ctx context.Context) error {
 			o, err := orch()

@@ -141,7 +141,7 @@ than as clean.
 
 ## The taxonomy
 
-Six kinds. Every one is decided from something the runner measured, which is
+Seven kinds. Every one is decided from something the runner measured, which is
 why there is no "confusion" and no "frustration" here: the runner can see a
 control that did nothing and a page it came back to twice, and it cannot see a
 person's patience.
@@ -153,6 +153,7 @@ person's patience.
 | `revisit` | The path left a page and came back to it unchanged. The route loops. |
 | `unnamed_control` | The page carries interactive elements with no accessible name, so neither a screen reader nor an agent can say what they do. |
 | `slow_response` | One step took longer than `slow_ms` allows. The reading and the threshold are both on the finding. |
+| `unpressable_control` | A control could not be pressed because another element covered it or the page would not let it be reached. It names the control and, when Playwright says so, what covers it. |
 | `goal_unreached` | The whole run ended without the goal ever being visible on any page. It names the goal's words that appeared nowhere, which is usually how you find out the goal described where somebody started rather than where they end up. |
 
 Each finding carries the page, the control where one element is responsible,

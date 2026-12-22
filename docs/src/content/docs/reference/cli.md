@@ -2778,6 +2778,12 @@ crashed, a page that never loaded, or a persona with no password is not
 evidence about the application, and charging it to the application is how
 people learn to ignore the results. Only a real failure exits non zero.
 
+It also maps every flow it can reach from the pages the change touches, and
+inspects the interface along them: each screen is measured, the requests behind
+it are failed, and it keeps walking until its time is spent. There is nothing to
+set up. A defect the change can reach fails the run, and naming workflows with
+--only skips it.
+
 The manifest's checks run after the workflows, each one a plain command judged
 by its exit status. A check that fails fails the run only when policy.check_failed
 is fail; a check that cannot start is blocked, and a blocked check or an invariant that could not be evaluated fails the run unless policy.unevaluated is warn or ignore. A

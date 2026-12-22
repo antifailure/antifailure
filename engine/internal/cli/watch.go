@@ -61,7 +61,7 @@ The verdict is the same one a plain run produces, printed when it finishes.`),
 				return err
 			}
 			return watchRun(cmd.Context(), e, o, noImages, env.TestOptions{
-				Only: only, Attempts: attempts, Headed: headed, RunnerPath: runner,
+				Only: only, Attempts: attempts, Headed: headed, RunnerPath: runner, InterfaceLater: true,
 			})
 		},
 	}

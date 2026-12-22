@@ -173,7 +173,7 @@ func (o *Orchestrator) BaselineTwin(ctx context.Context, opts BaselineTwinOption
 	if o.opts.Manifest.Explore != nil && o.opts.Manifest.Explore.Enabled {
 		_, _ = baseline.Explore(ctx, ExploreOptions{RunnerPath: opts.RunnerPath})
 	}
-	_, testErr := baseline.Test(ctx, TestOptions{Attempts: 2, RunnerPath: opts.RunnerPath})
+	_, testErr := baseline.Test(ctx, TestOptions{Attempts: 2, RunnerPath: opts.RunnerPath, InterfaceLater: true})
 
 	limit := opts.Limit
 	if limit <= 0 {
