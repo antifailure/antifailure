@@ -36,5 +36,12 @@
     "tailwindcss": "^4.3.5",
     "tailwindcss-safe-area": "^0.8.0",
     "typescript": "^5.9.2"
+  },
+  "overrides": {
+    "css-what": "^8.1.0",
+    "css-select": "^7.0.0",
+    "@tailwindcss/typography": {
+      "postcss-selector-parser": "^6.1.6"
+    }
   }
 }

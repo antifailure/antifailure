@@ -2,6 +2,6 @@
 # example that fails for somebody with no change to the repository. The long
 # term support line rather than the newest, which is what a team running this
 # in production would pick.
-Django==5.2.17
+Django==5.2.20
 psycopg[binary]==3.3.10
 gunicorn==26.2.0
