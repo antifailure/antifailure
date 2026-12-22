@@ -1,0 +1,45 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Notes</title>
+<style>
+  body { font: 15px system-ui; margin: 24px; background: #fff; color: #1b1d1f }
+  button { padding: 8px 12px; margin: 4px 4px 4px 0 } input { padding: 8px; display: block; margin: 4px 0 12px }
+  @media (prefers-color-scheme: dark) { body { background: #16181a; color: #eceff1 } body.broken .hint { color: #1a1c1e } }
+  body.broken { overflow: hidden } body.broken .foot { position: absolute; top: 560px }
+</style>
+<body><main id="app"></main>
+<script>
+const { ipcRenderer } = require('electron');
+const q = new URLSearchParams(location.search); const api = q.get('api'); const bad = q.get('broken') === '1';
+document.body.classList.toggle('broken', bad);
+const app = document.getElementById('app'); let title = ''; let tag = '';
+const el = (h) => { app.innerHTML = h; }; const on = (id, f) => { const e = document.getElementById(id); if (e) e.onclick = f; };
+async function home() {
+  el('<h1>Your notes</h1><p id="s">Loading...</p>');
+  let list = '';
+  try {
+    const r = await fetch(api + '/notes'); if (!r.ok) throw new Error('refused');
+    list = '<ul>' + (await r.json()).map((n) => `<li>${n.title}</li>`).join('') + '</ul>';
+  } catch { list = bad ? '<p>You have no notes yet.</p>' : '<p>Your notes could not be loaded.</p><button id="retry">Try again</button>'; }
+  el(`<h1>Your notes</h1>${list}<p class="hint">Notes are kept for a year.</p>
+    <button id="new">New note</button><button id="about">About</button><button id="star" aria-pressed="false">Show starred</button><button id="copy">Copy link</button><button id="help">Help</button><button id="del">Delete all</button>
+    ${bad ? '<button id="exp">Export</button><button id="boom">Statistics</button><button id="gear"><svg width="16" height="16"><circle cx="8" cy="8" r="6"/></svg></button><button id="old">Archive</button>' : ''}
+    <div class="foot"><button id="sync">Refresh</button><button id="tips">Tips</button></div>`);
+  on('retry', home); on('new', form); on('about', about); on('sync', home); on('help', () => ipcRenderer.invoke('help'));
+  on('star', (e) => e.target.setAttribute('aria-pressed', e.target.getAttribute('aria-pressed') !== 'true'));
+  on('copy', () => navigator.clipboard.writeText('notes')); on('del', () => { document.title = 'DELETED'; el('<h1>Everything was deleted</h1>'); });
+  on('boom', () => { process.crash(); }); on('gear', about); on('old', () => el('<h1>Archive</h1><p>Nothing was archived in March.</p>'));
+  on('tips', () => { const p = document.createElement('p'); p.setAttribute('role', 'status'); p.textContent = 'Press N for a new note'; app.append(p); setTimeout(() => p.remove(), 900); });
+}
+function about() { el('<h1>About</h1><p>Notes, version 4.</p><button id="back">Back</button>'); on('back', home); }
+function form(note = '') {
+  el(`<h1>New note</h1><label>Title<input id="t"></label><label>Label<input id="g"></label><p role="alert" id="m">${note}</p><button id="save">Save</button><button id="back">Back</button>`);
+  const t = document.getElementById('t'); const g = document.getElementById('g'); t.value = title; g.value = tag; t.oninput = () => { title = t.value; }; g.oninput = () => { tag = g.value; };
+  on('back', () => { title = ''; tag = ''; home(); });
+  on('save', async (e) => {
+    if (!title) { form('Enter a title.'); return; }
+    if (!bad) { e.target.disabled = true; document.getElementById('m').textContent = 'Saving...'; }
+    try { const r = await fetch(api + '/notes', { method: 'POST', body: JSON.stringify({ title, tag }) }); if (!r.ok) throw new Error('refused'); title = ''; tag = ''; await home(); }
+    catch { if (bad) { title = ''; tag = ''; form('Saved.'); } else form('Your note was not saved. Try again.'); }
+  });
+}
+home();
+</script>
