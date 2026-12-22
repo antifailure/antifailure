@@ -359,10 +359,12 @@ type ProposedCheck struct {
 func (p ProposedCheck) CommandLine() string { return displayArgv(p.Command, p.Args) }
 
 // mergeChecks decides which proposed checks the draft carries. Checks are
-// drafted only when no web service is: a web service is checked by its
-// workflows, and a draft that also ran the unit tests would present two verdicts
-// for one application. Every check is returned, drafted or not, so that nothing
-// the repository declares is silently dropped.
+// drafted beside a web service too: its workflows see what a person sees, and
+// its own tests see the wrong total that never shows on a page. pytest is the
+// exception there, because nothing on a CI machine installs a Python project's
+// packages, and a check that can never run would leave every run unproven.
+// Every check is returned, drafted or not, so that nothing the repository
+// declares is silently dropped.
 //
 // The order is by evidence file and then name, which is what makes the first
 // MaxDraftedChecks the same on every run.
@@ -394,8 +396,8 @@ func mergeChecks(findings []Finding, services []schema.Service) ([]schema.Check,
 			Reason:     f.Detail,
 		}
 		switch {
-		case hasWeb:
-			p.Note = "not in the draft, because a web service is, and its workflows are the check for it"
+		case hasWeb && p.Command == "pytest":
+			p.Note = "not in the draft, because the machine that runs it needs the project's Python packages. Add it under checks once your CI job installs them"
 		case len(drafted) == MaxDraftedChecks:
 			p.Note = fmt.Sprintf("not in the draft, because a draft takes at most %d checks", MaxDraftedChecks)
 		default:

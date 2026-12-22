@@ -185,6 +185,15 @@ type Runner struct {
 	// engine's environment. Tests set it to control the values.
 	LookupEnv func(string) (string, bool)
 
+	// InstallPackages lets the runner install a Node project's locked packages
+	// when a check needs them and they are missing. The caller sets it in a CI
+	// job, where the checkout is fresh and nobody else will.
+	InstallPackages bool
+
+	// installed holds what installing in each directory came to, so that three
+	// checks of one project install once and give the same reason.
+	installed map[string]string
+
 	// headOnce and headSHA hold the commit Root is checked out at, read once for
 	// the whole Runner so a run of many checks does not start git once per check.
 	headOnce sync.Once
