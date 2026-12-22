@@ -1,0 +1,5608 @@
+{
+  "Environment": "antifailure-main-694e06",
+  "URL": "http://127.0.0.1:46000",
+  "Branch": "main",
+  "Commit": "125a5860b7cf2272a3825f28115bdea167eea628",
+  "Golden": "gv_20261222211615600163_5c4aea0b",
+  "Workflows": [
+    {
+      "Name": "sign-in-with-a-link",
+      "Verdict": "pass",
+      "Cause": "succeeded",
+      "Detail": "Every expectation is visible on the page.",
+      "Steps": [],
+      "Trace": "/home/runner/work/antifailure/antifailure/.antifailure/artifacts/antifailure-main-694e06/sign-in-with-a-link-1.trace.zip",
+      "visited": [
+        "/environments"
+      ],
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/environments"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/media/:token"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/1d3ti0wj66pw5.css"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/16scetoe4pr8h.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2uen5irkfeebn.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/04gjgifuzbmhc.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3gsju2_ai9sn3.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/:token"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3wiql3h7x52x3.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0kvkul044z06u.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2_geo3o7yl-cd.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/24i1wus9p3-lk.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0xcc52to0uikr.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3y1fhqyow0188.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2u8l9xvbvwl5m.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0few_vf_vnjh4.js"
+        },
+        {
+          "method": "GET",
+          "path": "/auth/session"
+        },
+        {
+          "method": "HEAD",
+          "path": "/environments"
+        },
+        {
+          "method": "GET",
+          "path": "/environments/__next._tree.txt?_rsc="
+        },
+        {
+          "method": "GET",
+          "path": "/environments/__next.!KGFwcCk.environments.__PAGE__.txt?_rsc="
+        },
+        {
+          "method": "GET",
+          "path": "/trpc/environments.list?input="
+        },
+        {
+          "method": "GET",
+          "path": "/trpc/repositories.list?input="
+        },
+        {
+          "method": "GET",
+          "path": "/trpc/runtimes.list?input="
+        },
+        {
+          "method": "GET",
+          "path": "/trpc/repositories.setup"
+        },
+        {
+          "method": "GET",
+          "path": "/trpc/environments.readiness?input="
+        }
+      ]
+    },
+    {
+      "Name": "view-the-environment-matrix",
+      "Verdict": "pass",
+      "Cause": "succeeded",
+      "Detail": "Every expectation is visible on the page.",
+      "Steps": [],
+      "Trace": "/home/runner/work/antifailure/antifailure/.antifailure/artifacts/antifailure-main-694e06/view-the-environment-matrix-1.trace.zip",
+      "visited": [
+        "/environments"
+      ],
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/environments"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/media/:token"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/1d3ti0wj66pw5.css"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/16scetoe4pr8h.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2uen5irkfeebn.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/04gjgifuzbmhc.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3gsju2_ai9sn3.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/:token"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3wiql3h7x52x3.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0kvkul044z06u.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2_geo3o7yl-cd.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/24i1wus9p3-lk.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0xcc52to0uikr.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3y1fhqyow0188.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2u8l9xvbvwl5m.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0few_vf_vnjh4.js"
+        },
+        {
+          "method": "GET",
+          "path": "/auth/session"
+        },
+        {
+          "method": "HEAD",
+          "path": "/environments"
+        },
+        {
+          "method": "GET",
+          "path": "/environments/__next._tree.txt?_rsc="
+        },
+        {
+          "method": "GET",
+          "path": "/environments/__next.!KGFwcCk.environments.__PAGE__.txt?_rsc="
+        },
+        {
+          "method": "GET",
+          "path": "/trpc/repositories.list?input="
+        },
+        {
+          "method": "GET",
+          "path": "/trpc/repositories.setup"
+        },
+        {
+          "method": "GET",
+          "path": "/trpc/environments.list?input="
+        },
+        {
+          "method": "GET",
+          "path": "/trpc/runtimes.list?input="
+        },
+        {
+          "method": "GET",
+          "path": "/trpc/environments.readiness?input="
+        }
+      ]
+    },
+    {
+      "Name": "open-a-run",
+      "Verdict": "pass",
+      "Cause": "succeeded",
+      "Detail": "Every expectation is visible on the page.",
+      "Steps": [],
+      "Trace": "/home/runner/work/antifailure/antifailure/.antifailure/artifacts/antifailure-main-694e06/open-a-run-1.trace.zip",
+      "visited": [
+        "/runs"
+      ],
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/runs"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/media/:token"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/1d3ti0wj66pw5.css"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/16scetoe4pr8h.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2uen5irkfeebn.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/04gjgifuzbmhc.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3gsju2_ai9sn3.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/:token"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3wiql3h7x52x3.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0kvkul044z06u.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2_geo3o7yl-cd.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/24i1wus9p3-lk.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0xcc52to0uikr.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3y1fhqyow0188.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0few_vf_vnjh4.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2nv_4t7mjx3px.js"
+        },
+        {
+          "method": "GET",
+          "path": "/auth/session"
+        },
+        {
+          "method": "HEAD",
+          "path": "/environments"
+        },
+        {
+          "method": "GET",
+          "path": "/environments/__next._tree.txt?_rsc="
+        },
+        {
+          "method": "GET",
+          "path": "/environments/__next.!KGFwcCk.environments.__PAGE__.txt?_rsc="
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2u8l9xvbvwl5m.js"
+        },
+        {
+          "method": "GET",
+          "path": "/trpc/environments.list?input="
+        },
+        {
+          "method": "GET",
+          "path": "/trpc/runs.recent?input="
+        }
+      ]
+    },
+    {
+      "Name": "read-why-a-run-failed",
+      "Verdict": "pass",
+      "Cause": "succeeded",
+      "Detail": "Every expectation is visible on the page.",
+      "Steps": [],
+      "Trace": "/home/runner/work/antifailure/antifailure/.antifailure/artifacts/antifailure-main-694e06/read-why-a-run-failed-1.trace.zip",
+      "visited": [
+        "/runs?run="
+      ],
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/runs?run="
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/media/:token"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/1d3ti0wj66pw5.css"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/16scetoe4pr8h.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2uen5irkfeebn.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/04gjgifuzbmhc.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3gsju2_ai9sn3.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/:token"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3wiql3h7x52x3.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0kvkul044z06u.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2_geo3o7yl-cd.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/24i1wus9p3-lk.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0xcc52to0uikr.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3y1fhqyow0188.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0few_vf_vnjh4.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2nv_4t7mjx3px.js"
+        },
+        {
+          "method": "GET",
+          "path": "/auth/session"
+        },
+        {
+          "method": "HEAD",
+          "path": "/environments"
+        },
+        {
+          "method": "GET",
+          "path": "/environments/__next._tree.txt?_rsc="
+        },
+        {
+          "method": "GET",
+          "path": "/environments/__next.!KGFwcCk.environments.__PAGE__.txt?_rsc="
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2u8l9xvbvwl5m.js"
+        },
+        {
+          "method": "GET",
+          "path": "/trpc/runs.verdicts?input="
+        },
+        {
+          "method": "GET",
+          "path": "/trpc/runs.artifacts?input="
+        },
+        {
+          "method": "GET",
+          "path": "/trpc/runs.get?input="
+        },
+        {
+          "method": "GET",
+          "path": "/trpc/runs.recent?input="
+        }
+      ]
+    },
+    {
+      "Name": "invite-a-teammate",
+      "Verdict": "pass",
+      "Cause": "succeeded",
+      "Detail": "Every expectation is visible on the page.",
+      "Steps": [],
+      "Trace": "/home/runner/work/antifailure/antifailure/.antifailure/artifacts/antifailure-main-694e06/invite-a-teammate-1.trace.zip",
+      "visited": [
+        "/members"
+      ],
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/members"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/media/:token"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/1d3ti0wj66pw5.css"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/16scetoe4pr8h.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2uen5irkfeebn.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/04gjgifuzbmhc.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3gsju2_ai9sn3.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/:token"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3wiql3h7x52x3.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0kvkul044z06u.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2_geo3o7yl-cd.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/24i1wus9p3-lk.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0xcc52to0uikr.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3y1fhqyow0188.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0few_vf_vnjh4.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/25ebftwvm7r1k.js"
+        },
+        {
+          "method": "GET",
+          "path": "/auth/session"
+        },
+        {
+          "method": "HEAD",
+          "path": "/environments"
+        },
+        {
+          "method": "GET",
+          "path": "/environments/__next._tree.txt?_rsc="
+        },
+        {
+          "method": "GET",
+          "path": "/environments/__next.!KGFwcCk.environments.__PAGE__.txt?_rsc="
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2u8l9xvbvwl5m.js"
+        },
+        {
+          "method": "GET",
+          "path": "/trpc/invitations.list"
+        },
+        {
+          "method": "GET",
+          "path": "/trpc/members.list?input="
+        },
+        {
+          "method": "POST",
+          "path": "/trpc/invitations.create"
+        }
+      ]
+    },
+    {
+      "Name": "edit-a-network-policy",
+      "Verdict": "pass",
+      "Cause": "succeeded",
+      "Detail": "Every expectation is visible on the page.",
+      "Steps": [],
+      "Trace": "/home/runner/work/antifailure/antifailure/.antifailure/artifacts/antifailure-main-694e06/edit-a-network-policy-1.trace.zip",
+      "visited": [
+        "/network"
+      ],
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/network"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/media/:token"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/1d3ti0wj66pw5.css"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/16scetoe4pr8h.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2uen5irkfeebn.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/04gjgifuzbmhc.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3gsju2_ai9sn3.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/:token"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3wiql3h7x52x3.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0kvkul044z06u.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2_geo3o7yl-cd.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/24i1wus9p3-lk.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0xcc52to0uikr.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3y1fhqyow0188.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0few_vf_vnjh4.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2735w23i067p6.js"
+        },
+        {
+          "method": "GET",
+          "path": "/auth/session"
+        },
+        {
+          "method": "HEAD",
+          "path": "/environments"
+        },
+        {
+          "method": "GET",
+          "path": "/trpc/repositories.list?input="
+        },
+        {
+          "method": "GET",
+          "path": "/environments/__next._tree.txt?_rsc="
+        },
+        {
+          "method": "GET",
+          "path": "/environments/__next.!KGFwcCk.environments.__PAGE__.txt?_rsc="
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2u8l9xvbvwl5m.js"
+        },
+        {
+          "method": "GET",
+          "path": "/trpc/network.decisions?input="
+        },
+        {
+          "method": "GET",
+          "path": "/trpc/network.pending?input="
+        },
+        {
+          "method": "GET",
+          "path": "/trpc/network.effective?input="
+        }
+      ]
+    },
+    {
+      "Name": "read-the-audit-log",
+      "Verdict": "pass",
+      "Cause": "succeeded",
+      "Detail": "Every expectation is visible on the page.",
+      "Steps": [],
+      "Trace": "/home/runner/work/antifailure/antifailure/.antifailure/artifacts/antifailure-main-694e06/read-the-audit-log-1.trace.zip",
+      "visited": [
+        "/audit"
+      ],
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/audit"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/media/:token"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/1d3ti0wj66pw5.css"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/16scetoe4pr8h.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2uen5irkfeebn.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/04gjgifuzbmhc.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3gsju2_ai9sn3.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/:token"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3wiql3h7x52x3.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0kvkul044z06u.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2_geo3o7yl-cd.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/24i1wus9p3-lk.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0xcc52to0uikr.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3y1fhqyow0188.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0few_vf_vnjh4.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0pmb5nyo4dtrx.js"
+        },
+        {
+          "method": "GET",
+          "path": "/auth/session"
+        },
+        {
+          "method": "HEAD",
+          "path": "/environments"
+        },
+        {
+          "method": "GET",
+          "path": "/environments/__next._tree.txt?_rsc="
+        },
+        {
+          "method": "GET",
+          "path": "/environments/__next.!KGFwcCk.environments.__PAGE__.txt?_rsc="
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2u8l9xvbvwl5m.js"
+        },
+        {
+          "method": "GET",
+          "path": "/trpc/audit.verify"
+        },
+        {
+          "method": "GET",
+          "path": "/trpc/audit.list?input="
+        }
+      ]
+    },
+    {
+      "Name": "a-viewer-cannot-edit-policy",
+      "Verdict": "pass",
+      "Cause": "succeeded",
+      "Detail": "Every expectation is visible on the page.",
+      "Steps": [],
+      "Trace": "/home/runner/work/antifailure/antifailure/.antifailure/artifacts/antifailure-main-694e06/a-viewer-cannot-edit-policy-1.trace.zip",
+      "visited": [
+        "/network"
+      ],
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/network"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/media/:token"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/1d3ti0wj66pw5.css"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/16scetoe4pr8h.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2uen5irkfeebn.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/04gjgifuzbmhc.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3gsju2_ai9sn3.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/:token"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3wiql3h7x52x3.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0kvkul044z06u.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2_geo3o7yl-cd.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/24i1wus9p3-lk.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0xcc52to0uikr.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3y1fhqyow0188.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2735w23i067p6.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0few_vf_vnjh4.js"
+        },
+        {
+          "method": "GET",
+          "path": "/auth/session"
+        },
+        {
+          "method": "GET",
+          "path": "/trpc/repositories.list?input="
+        },
+        {
+          "method": "HEAD",
+          "path": "/environments"
+        },
+        {
+          "method": "GET",
+          "path": "/environments/__next._tree.txt?_rsc="
+        },
+        {
+          "method": "GET",
+          "path": "/environments/__next.!KGFwcCk.environments.__PAGE__.txt?_rsc="
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2u8l9xvbvwl5m.js"
+        },
+        {
+          "method": "GET",
+          "path": "/trpc/network.effective?input="
+        },
+        {
+          "method": "GET",
+          "path": "/trpc/network.decisions?input="
+        },
+        {
+          "method": "GET",
+          "path": "/trpc/network.pending?input="
+        }
+      ]
+    },
+    {
+      "Name": "an-operator-who-is-also-a-customer-can-start-checkout",
+      "Verdict": "pass",
+      "Cause": "succeeded",
+      "Detail": "Every expectation is visible on the page.",
+      "Steps": [],
+      "Trace": "/home/runner/work/antifailure/antifailure/.antifailure/artifacts/antifailure-main-694e06/an-operator-who-is-also-a-customer-can-start-checkout-1.trace.zip",
+      "visited": [
+        "/plan"
+      ],
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/plan"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/media/:token"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/1d3ti0wj66pw5.css"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/16scetoe4pr8h.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2uen5irkfeebn.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/04gjgifuzbmhc.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3gsju2_ai9sn3.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/:token"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3wiql3h7x52x3.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0kvkul044z06u.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2_geo3o7yl-cd.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/24i1wus9p3-lk.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0xcc52to0uikr.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3y1fhqyow0188.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0few_vf_vnjh4.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/1qj-szw0ceuyp.js"
+        },
+        {
+          "method": "GET",
+          "path": "/auth/session"
+        },
+        {
+          "method": "HEAD",
+          "path": "/environments"
+        },
+        {
+          "method": "GET",
+          "path": "/environments/__next._tree.txt?_rsc="
+        },
+        {
+          "method": "GET",
+          "path": "/environments/__next.!KGFwcCk.environments.__PAGE__.txt?_rsc="
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2u8l9xvbvwl5m.js"
+        },
+        {
+          "method": "GET",
+          "path": "/trpc/subscriptions.invoices?input="
+        },
+        {
+          "method": "GET",
+          "path": "/trpc/billing.get"
+        },
+        {
+          "method": "GET",
+          "path": "/trpc/subscriptions.current"
+        },
+        {
+          "method": "POST",
+          "path": "/trpc/subscriptions.checkout"
+        }
+      ]
+    },
+    {
+      "Name": "an-operator-who-is-also-a-customer-marks-an-application-reviewed",
+      "Verdict": "pass",
+      "Cause": "succeeded",
+      "Detail": "Every expectation is visible on the page.",
+      "Steps": [],
+      "Trace": "/home/runner/work/antifailure/antifailure/.antifailure/artifacts/antifailure-main-694e06/an-operator-who-is-also-a-customer-marks-an-application-reviewed-1.trace.zip",
+      "visited": [
+        "/admin/administration/applications"
+      ],
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/admin/administration/applications"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/media/:token"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/1d3ti0wj66pw5.css"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/16scetoe4pr8h.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2uen5irkfeebn.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/04gjgifuzbmhc.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3gsju2_ai9sn3.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/:token"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3wiql3h7x52x3.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0kvkul044z06u.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2_geo3o7yl-cd.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/24i1wus9p3-lk.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/168r8cc3s1nwb.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0few_vf_vnjh4.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3vug7p0ea0i0z.js"
+        },
+        {
+          "method": "GET",
+          "path": "/trpc/admin.me"
+        },
+        {
+          "method": "GET",
+          "path": "/trpc/admin.administration.applications.list?input="
+        },
+        {
+          "method": "GET",
+          "path": "/v1/admin/session"
+        },
+        {
+          "method": "POST",
+          "path": "/trpc/admin.administration.applications.review"
+        }
+      ]
+    },
+    {
+      "Name": "a-visitor-is-asked-to-sign-in",
+      "Verdict": "pass",
+      "Cause": "succeeded",
+      "Detail": "Every expectation is visible on the page.",
+      "Steps": [],
+      "Trace": "/home/runner/work/antifailure/antifailure/.antifailure/artifacts/antifailure-main-694e06/a-visitor-is-asked-to-sign-in-1.trace.zip",
+      "visited": [
+        "/environments"
+      ],
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/environments"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/media/:token"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/1d3ti0wj66pw5.css"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/16scetoe4pr8h.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2uen5irkfeebn.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/:token"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3wiql3h7x52x3.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3gsju2_ai9sn3.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0kvkul044z06u.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0xcc52to0uikr.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2_geo3o7yl-cd.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/24i1wus9p3-lk.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3y1fhqyow0188.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2u8l9xvbvwl5m.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0few_vf_vnjh4.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/04gjgifuzbmhc.js"
+        },
+        {
+          "method": "GET",
+          "path": "/auth/session"
+        }
+      ]
+    },
+    {
+      "Name": "a-visitor-finds-the-operator-door",
+      "Verdict": "pass",
+      "Cause": "succeeded",
+      "Detail": "Every expectation is visible on the page.",
+      "Steps": [],
+      "Trace": "/home/runner/work/antifailure/antifailure/.antifailure/artifacts/antifailure-main-694e06/a-visitor-finds-the-operator-door-1.trace.zip",
+      "visited": [
+        "/admin"
+      ],
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/admin"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/1d3ti0wj66pw5.css"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/media/:token"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2uen5irkfeebn.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/16scetoe4pr8h.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3gsju2_ai9sn3.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/:token"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3wiql3h7x52x3.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0kvkul044z06u.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2_geo3o7yl-cd.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/24i1wus9p3-lk.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0few_vf_vnjh4.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/168r8cc3s1nwb.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2wdipkm7c99mm.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/04gjgifuzbmhc.js"
+        },
+        {
+          "method": "GET",
+          "path": "/trpc/admin.me"
+        }
+      ]
+    },
+    {
+      "Name": "get-started-as-the-owner",
+      "Verdict": "pass",
+      "Cause": "succeeded",
+      "Detail": "Every expectation is visible on the page.",
+      "Steps": [],
+      "Trace": "/home/runner/work/antifailure/antifailure/.antifailure/artifacts/antifailure-main-694e06/get-started-as-the-owner-1.trace.zip",
+      "visited": [
+        "/start"
+      ],
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/start"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/media/:token"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/1d3ti0wj66pw5.css"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/16scetoe4pr8h.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2uen5irkfeebn.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/04gjgifuzbmhc.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3gsju2_ai9sn3.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/:token"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3wiql3h7x52x3.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0kvkul044z06u.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2_geo3o7yl-cd.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/24i1wus9p3-lk.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0xcc52to0uikr.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3y1fhqyow0188.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0few_vf_vnjh4.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/1ogqxh5eszmml.js"
+        },
+        {
+          "method": "GET",
+          "path": "/auth/session"
+        },
+        {
+          "method": "GET",
+          "path": "/trpc/subscriptions.current"
+        }
+      ]
+    },
+    {
+      "Name": "open-the-plan-page",
+      "Verdict": "pass",
+      "Cause": "succeeded",
+      "Detail": "Every expectation is visible on the page.",
+      "Steps": [],
+      "Trace": "/home/runner/work/antifailure/antifailure/.antifailure/artifacts/antifailure-main-694e06/open-the-plan-page-1.trace.zip",
+      "visited": [
+        "/plan"
+      ],
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/plan"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/media/:token"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/1d3ti0wj66pw5.css"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/16scetoe4pr8h.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2uen5irkfeebn.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/04gjgifuzbmhc.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3gsju2_ai9sn3.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/:token"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3wiql3h7x52x3.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0kvkul044z06u.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2_geo3o7yl-cd.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/24i1wus9p3-lk.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0xcc52to0uikr.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3y1fhqyow0188.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0few_vf_vnjh4.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/1qj-szw0ceuyp.js"
+        },
+        {
+          "method": "GET",
+          "path": "/auth/session"
+        },
+        {
+          "method": "HEAD",
+          "path": "/environments"
+        },
+        {
+          "method": "GET",
+          "path": "/environments/__next._tree.txt?_rsc="
+        },
+        {
+          "method": "GET",
+          "path": "/environments/__next.!KGFwcCk.environments.__PAGE__.txt?_rsc="
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2u8l9xvbvwl5m.js"
+        },
+        {
+          "method": "GET",
+          "path": "/trpc/billing.get"
+        },
+        {
+          "method": "GET",
+          "path": "/trpc/subscriptions.invoices?input="
+        },
+        {
+          "method": "GET",
+          "path": "/trpc/subscriptions.current"
+        }
+      ]
+    },
+    {
+      "Name": "read-the-command-line-page",
+      "Verdict": "pass",
+      "Cause": "succeeded",
+      "Detail": "Every expectation is visible on the page.",
+      "Steps": [],
+      "Trace": "/home/runner/work/antifailure/antifailure/.antifailure/artifacts/antifailure-main-694e06/read-the-command-line-page-1.trace.zip",
+      "visited": [
+        "/cli"
+      ],
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/cli"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/media/:token"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/1d3ti0wj66pw5.css"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/16scetoe4pr8h.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2uen5irkfeebn.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/04gjgifuzbmhc.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3gsju2_ai9sn3.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/:token"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3wiql3h7x52x3.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0kvkul044z06u.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2_geo3o7yl-cd.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/24i1wus9p3-lk.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0xcc52to0uikr.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3y1fhqyow0188.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0few_vf_vnjh4.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/1kqdoulrtgkwv.js"
+        },
+        {
+          "method": "GET",
+          "path": "/auth/session"
+        },
+        {
+          "method": "HEAD",
+          "path": "/environments"
+        },
+        {
+          "method": "GET",
+          "path": "/environments/__next._tree.txt?_rsc="
+        },
+        {
+          "method": "GET",
+          "path": "/environments/__next.!KGFwcCk.environments.__PAGE__.txt?_rsc="
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2u8l9xvbvwl5m.js"
+        },
+        {
+          "method": "GET",
+          "path": "/trpc/tokens.list"
+        }
+      ]
+    },
+    {
+      "Name": "see-who-is-in-the-organization",
+      "Verdict": "pass",
+      "Cause": "succeeded",
+      "Detail": "Every expectation is visible on the page.",
+      "Steps": [],
+      "Trace": "/home/runner/work/antifailure/antifailure/.antifailure/artifacts/antifailure-main-694e06/see-who-is-in-the-organization-1.trace.zip",
+      "visited": [
+        "/members"
+      ],
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/members"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/media/:token"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/1d3ti0wj66pw5.css"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/16scetoe4pr8h.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2uen5irkfeebn.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/04gjgifuzbmhc.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3gsju2_ai9sn3.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/:token"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3wiql3h7x52x3.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0kvkul044z06u.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2_geo3o7yl-cd.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/24i1wus9p3-lk.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0xcc52to0uikr.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3y1fhqyow0188.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0few_vf_vnjh4.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/25ebftwvm7r1k.js"
+        },
+        {
+          "method": "GET",
+          "path": "/auth/session"
+        },
+        {
+          "method": "HEAD",
+          "path": "/environments"
+        },
+        {
+          "method": "GET",
+          "path": "/environments/__next._tree.txt?_rsc="
+        },
+        {
+          "method": "GET",
+          "path": "/environments/__next.!KGFwcCk.environments.__PAGE__.txt?_rsc="
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2u8l9xvbvwl5m.js"
+        },
+        {
+          "method": "GET",
+          "path": "/trpc/members.list?input="
+        },
+        {
+          "method": "GET",
+          "path": "/trpc/invitations.list"
+        }
+      ]
+    },
+    {
+      "Name": "a-viewer-cannot-change-a-role",
+      "Verdict": "pass",
+      "Cause": "succeeded",
+      "Detail": "Every expectation is visible on the page.",
+      "Steps": [],
+      "Trace": "/home/runner/work/antifailure/antifailure/.antifailure/artifacts/antifailure-main-694e06/a-viewer-cannot-change-a-role-1.trace.zip",
+      "visited": [
+        "/members"
+      ],
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/members"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/media/:token"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/1d3ti0wj66pw5.css"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/16scetoe4pr8h.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2uen5irkfeebn.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/04gjgifuzbmhc.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3gsju2_ai9sn3.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/:token"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3wiql3h7x52x3.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0kvkul044z06u.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2_geo3o7yl-cd.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/24i1wus9p3-lk.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0xcc52to0uikr.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3y1fhqyow0188.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/25ebftwvm7r1k.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0few_vf_vnjh4.js"
+        },
+        {
+          "method": "GET",
+          "path": "/auth/session"
+        },
+        {
+          "method": "HEAD",
+          "path": "/environments"
+        },
+        {
+          "method": "GET",
+          "path": "/environments/__next._tree.txt?_rsc="
+        },
+        {
+          "method": "GET",
+          "path": "/environments/__next.!KGFwcCk.environments.__PAGE__.txt?_rsc="
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2u8l9xvbvwl5m.js"
+        },
+        {
+          "method": "GET",
+          "path": "/trpc/invitations.list"
+        },
+        {
+          "method": "GET",
+          "path": "/trpc/members.list?input="
+        }
+      ]
+    },
+    {
+      "Name": "open-the-settings-page",
+      "Verdict": "pass",
+      "Cause": "succeeded",
+      "Detail": "Every expectation is visible on the page.",
+      "Steps": [],
+      "Trace": "/home/runner/work/antifailure/antifailure/.antifailure/artifacts/antifailure-main-694e06/open-the-settings-page-1.trace.zip",
+      "visited": [
+        "/settings"
+      ],
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/settings"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/media/:token"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/1d3ti0wj66pw5.css"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/16scetoe4pr8h.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2uen5irkfeebn.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/04gjgifuzbmhc.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3gsju2_ai9sn3.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/:token"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3wiql3h7x52x3.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0kvkul044z06u.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2_geo3o7yl-cd.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/24i1wus9p3-lk.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0xcc52to0uikr.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3y1fhqyow0188.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0few_vf_vnjh4.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/1hjppf7osxf7j.js"
+        },
+        {
+          "method": "GET",
+          "path": "/auth/session"
+        },
+        {
+          "method": "HEAD",
+          "path": "/environments"
+        },
+        {
+          "method": "GET",
+          "path": "/environments/__next._tree.txt?_rsc="
+        },
+        {
+          "method": "GET",
+          "path": "/environments/__next.!KGFwcCk.environments.__PAGE__.txt?_rsc="
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2u8l9xvbvwl5m.js"
+        },
+        {
+          "method": "GET",
+          "path": "/trpc/org.settings"
+        },
+        {
+          "method": "GET",
+          "path": "/trpc/sessions.list?input="
+        },
+        {
+          "method": "GET",
+          "path": "/trpc/org.artifactStorage"
+        },
+        {
+          "method": "GET",
+          "path": "/trpc/org.billingContact"
+        }
+      ]
+    },
+    {
+      "Name": "the-operator-sees-what-needs-an-operator",
+      "Verdict": "pass",
+      "Cause": "succeeded",
+      "Detail": "Every expectation is visible on the page.",
+      "Steps": [],
+      "Trace": "/home/runner/work/antifailure/antifailure/.antifailure/artifacts/antifailure-main-694e06/the-operator-sees-what-needs-an-operator-1.trace.zip",
+      "visited": [
+        "/admin"
+      ],
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/admin"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/media/:token"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/1d3ti0wj66pw5.css"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/16scetoe4pr8h.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2uen5irkfeebn.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/04gjgifuzbmhc.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3gsju2_ai9sn3.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/:token"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/3wiql3h7x52x3.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0kvkul044z06u.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2_geo3o7yl-cd.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/24i1wus9p3-lk.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/168r8cc3s1nwb.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/2wdipkm7c99mm.js"
+        },
+        {
+          "method": "GET",
+          "path": "/_next/static/chunks/0few_vf_vnjh4.js"
+        },
+        {
+          "method": "GET",
+          "path": "/trpc/admin.me"
+        },
+        {
+          "method": "GET",
+          "path": "/trpc/admin.administration.activity"
+        },
+        {
+          "method": "GET",
+          "path": "/trpc/admin.operators.list"
+        },
+        {
+          "method": "GET",
+          "path": "/trpc/admin.administration.installation"
+        },
+        {
+          "method": "GET",
+          "path": "/trpc/admin.administration.standing"
+        }
+      ]
+    }
+  ],
+  "Checks": [
+    {
+      "Name": "a-viewer-is-refused-by-the-api",
+      "Verdict": "pass",
+      "Detail": "",
+      "Command": "node viewer-probe.mjs",
+      "Service": "api",
+      "DurationMs": 277,
+      "ExitCode": 0,
+      "Cached": false,
+      "CachedAgo": "",
+      "CachedSHA": ""
+    }
+  ],
+  "Exploration": {
+    "Declared": [
+      "find-a-run-as-a-viewer",
+      "ask-for-a-link-as-a-visitor",
+      "find-the-operator-door-as-a-visitor",
+      "answer-the-getting-started-questions",
+      "move-to-the-team-plan-as-the-owner",
+      "change-the-billing-contact-as-the-owner",
+      "sign-a-terminal-in-as-the-owner",
+      "look-at-load-and-masking-as-the-owner",
+      "invite-somebody-as-the-viewer",
+      "review-the-queue-as-the-operator"
+    ],
+    "Results": [
+      {
+        "name": "find-a-run-as-a-viewer",
+        "goal": "Find a run and read its verdict and evidence.",
+        "seed": "viewer-run-evidence",
+        "persona": "viewer",
+        "startPath": "/environments",
+        "viewport": {
+          "name": "",
+          "width": 1280,
+          "height": 800,
+          "mobile": false
+        },
+        "outcome": {
+          "verdict": "pass",
+          "cause": "explored",
+          "detail": "Explored 5 pages in 9 steps, reached the goal, and found 3 things worth looking at.",
+          "reproduction": [
+            "Bring the environment up with af up, then replay this exact path:",
+            "af explore --only find-a-run-as-a-viewer --seed viewer-run-evidence",
+            "Or follow it by hand:",
+            "1. Opening /environments",
+            "2. Pressing \"Runs\"",
+            "3. Pressing \"Runs\"",
+            "4. Pressing \"Show more\"",
+            "5. Pressing \"insights\"",
+            "6. Pressing \"Runs\"",
+            "7. Pressing \"Antifailure\"",
+            "8. Pressing \"af-checkout-feat-web-23-23\"",
+            "9. Pressing \"Runs\"",
+            "10. Pressing \"Command line\""
+          ]
+        },
+        "reached": true,
+        "steps": [
+          "Sign in as viewer: Signed in as viewer.",
+          "Open /environments",
+          "Pressing \"Runs\"",
+          "Pressing \"Runs\"",
+          "Pressing \"Show more\"",
+          "Pressing \"insights\"",
+          "Pressing \"Runs\"",
+          "Pressing \"Antifailure\"",
+          "Pressing \"af-checkout-feat-web-23-23\"",
+          "Pressing \"Runs\"",
+          "Pressing \"Command line\"",
+          "The page now says the goal is met: /cli"
+        ],
+        "journey": [
+          {
+            "kind": "goto",
+            "url": "/environments"
+          },
+          {
+            "kind": "click",
+            "control": "Runs"
+          },
+          {
+            "kind": "click",
+            "control": "Runs"
+          },
+          {
+            "kind": "click",
+            "control": "Show more"
+          },
+          {
+            "kind": "click",
+            "control": "insights"
+          },
+          {
+            "kind": "click",
+            "control": "Runs"
+          },
+          {
+            "kind": "click",
+            "control": "Antifailure"
+          },
+          {
+            "kind": "click",
+            "control": "af-checkout-feat-web-23-23"
+          },
+          {
+            "kind": "click",
+            "control": "Runs"
+          },
+          {
+            "kind": "click",
+            "control": "Command line"
+          }
+        ],
+        "findings": [
+          {
+            "kind": "revisit",
+            "url": "/runs",
+            "control": "Runs",
+            "step": 4,
+            "confidence": "medium",
+            "detail": "Pressing \"Runs\" arrived back at the page from step 3, unchanged. The path to find a run and read its verdict and evidence loops through here.",
+            "fix": "Somebody following this route ends up where they started with nothing to show for it. Check where this control is meant to lead.",
+            "measuredMs": 0
+          },
+          {
+            "kind": "revisit",
+            "url": "/environments",
+            "control": "Antifailure",
+            "step": 5,
+            "confidence": "medium",
+            "detail": "Pressing \"Antifailure\" arrived back at the page from step 0, unchanged. The path to find a run and read its verdict and evidence loops through here.",
+            "fix": "Somebody following this route ends up where they started with nothing to show for it. Check where this control is meant to lead.",
+            "measuredMs": 0
+          },
+          {
+            "kind": "revisit",
+            "url": "/runs",
+            "control": "Runs",
+            "step": 7,
+            "confidence": "medium",
+            "detail": "Pressing \"Runs\" arrived back at the page from step 1, unchanged. The path to find a run and read its verdict and evidence loops through here.",
+            "fix": "Somebody following this route ends up where they started with nothing to show for it. Check where this control is meant to lead.",
+            "measuredMs": 0
+          }
+        ],
+        "visited": [
+          "/environments",
+          "/runs",
+          "/runs?run=",
+          "/environments?env=",
+          "/cli"
+        ],
+        "missing": [
+          "Did not press \"Sign out\" on /environments: it looks like it destroys state, and an exploration must not remove the thing the rest of the run would have looked at."
+        ],
+        "evidence": {
+          "video": "/home/runner/work/antifailure/antifailure/.antifailure/artifacts/antifailure-main-694e06/page@27d5d999bd47f647bc9be745248d492f.webm",
+          "trace": "/home/runner/work/antifailure/antifailure/.antifailure/artifacts/antifailure-main-694e06/explore-find-a-run-as-a-viewer.trace.zip",
+          "screenshot": "/home/runner/work/antifailure/antifailure/.antifailure/artifacts/antifailure-main-694e06/explore-find-a-run-as-a-viewer.png",
+          "console": [
+            "error: Failed to load resource: the server responded with a status of 403 (Forbidden)"
+          ],
+          "failed": []
+        },
+        "requests": [
+          {
+            "method": "GET",
+            "path": "/environments"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/media/:token"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/1d3ti0wj66pw5.css"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/16scetoe4pr8h.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/2uen5irkfeebn.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/04gjgifuzbmhc.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/3gsju2_ai9sn3.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/:token"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/3wiql3h7x52x3.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/0kvkul044z06u.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/2_geo3o7yl-cd.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/24i1wus9p3-lk.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/0xcc52to0uikr.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/3y1fhqyow0188.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/2u8l9xvbvwl5m.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/0few_vf_vnjh4.js"
+          },
+          {
+            "method": "GET",
+            "path": "/auth/session"
+          },
+          {
+            "method": "HEAD",
+            "path": "/environments"
+          },
+          {
+            "method": "GET",
+            "path": "/environments/__next._tree.txt?_rsc="
+          },
+          {
+            "method": "GET",
+            "path": "/environments/__next.!KGFwcCk.environments.__PAGE__.txt?_rsc="
+          },
+          {
+            "method": "GET",
+            "path": "/trpc/repositories.setup"
+          },
+          {
+            "method": "GET",
+            "path": "/trpc/environments.list?input="
+          },
+          {
+            "method": "GET",
+            "path": "/trpc/runtimes.list?input="
+          },
+          {
+            "method": "HEAD",
+            "path": "/runs"
+          },
+          {
+            "method": "GET",
+            "path": "/runs.txt?_rsc="
+          },
+          {
+            "method": "GET",
+            "path": "/runs/__next._tree.txt?_rsc="
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/2nv_4t7mjx3px.js"
+          },
+          {
+            "method": "GET",
+            "path": "/runs/__next.!KGFwcCk.runs.__PAGE__.txt?_rsc="
+          },
+          {
+            "method": "GET",
+            "path": "/trpc/runs.recent?input="
+          },
+          {
+            "method": "GET",
+            "path": "/trpc/runs.verdicts?input="
+          },
+          {
+            "method": "GET",
+            "path": "/trpc/runs.get?input="
+          },
+          {
+            "method": "GET",
+            "path": "/trpc/runs.artifacts?input="
+          },
+          {
+            "method": "GET",
+            "path": "/trpc/environments.get?input="
+          },
+          {
+            "method": "HEAD",
+            "path": "/cli"
+          },
+          {
+            "method": "GET",
+            "path": "/cli.txt?_rsc="
+          },
+          {
+            "method": "GET",
+            "path": "/cli/__next._tree.txt?_rsc="
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/1kqdoulrtgkwv.js"
+          },
+          {
+            "method": "GET",
+            "path": "/cli/__next.!KGFwcCk.cli.__PAGE__.txt?_rsc="
+          },
+          {
+            "method": "GET",
+            "path": "/trpc/tokens.list"
+          }
+        ],
+        "durationMs": 7655
+      },
+      {
+        "name": "ask-for-a-link-as-a-visitor",
+        "goal": "Ask for a sign-in link to be sent by email.",
+        "seed": "visitor-front-door",
+        "persona": "visitor",
+        "startPath": "/environments",
+        "viewport": {
+          "name": "",
+          "width": 1280,
+          "height": 800,
+          "mobile": false
+        },
+        "outcome": {
+          "verdict": "pass",
+          "cause": "explored",
+          "detail": "Explored 3 pages in 6 steps, reached the goal, and found 2 things worth looking at.",
+          "reproduction": [
+            "Bring the environment up with af up, then replay this exact path:",
+            "af explore --only ask-for-a-link-as-a-visitor --seed visitor-front-door",
+            "Or follow it by hand:",
+            "1. Opening /environments",
+            "2. Filling Email address",
+            "3. Pressing \"Send a sign-in link\"",
+            "4. Pressing \"Continue with GitHub\"",
+            "5. Filling Username or email address",
+            "6. Filling Password",
+            "7. Pressing \"Terms\""
+          ]
+        },
+        "reached": true,
+        "steps": [
+          "Sign in as visitor: This persona does not sign in through a form.",
+          "Open /environments",
+          "Filling Email address",
+          "Pressing \"Send a sign-in link\"",
+          "Pressing \"Continue with GitHub\"",
+          "Filling Username or email address",
+          "Filling Password",
+          "Pressing \"Terms\"",
+          "The page now says the goal is met: /en/site-policy/github-terms/github-terms-of-service"
+        ],
+        "journey": [
+          {
+            "kind": "goto",
+            "url": "/environments"
+          },
+          {
+            "kind": "fill",
+            "field": "Email address",
+            "value": "af.visitorfront@example.test"
+          },
+          {
+            "kind": "click",
+            "control": "Send a sign-in link"
+          },
+          {
+            "kind": "click",
+            "control": "Continue with GitHub"
+          },
+          {
+            "kind": "fill",
+            "field": "Username or email address",
+            "value": "af.visitorfront@example.test"
+          },
+          {
+            "kind": "fill",
+            "field": "Password",
+            "value": "Antifailure-visitorfront-1!"
+          },
+          {
+            "kind": "click",
+            "control": "Terms"
+          }
+        ],
+        "findings": [
+          {
+            "kind": "unnamed_control",
+            "url": "/login?client_id=\u0026return_to=",
+            "step": 3,
+            "confidence": "high",
+            "detail": "1 interactive element has no accessible name on this page, so neither a screen reader nor an agent can say what it does.",
+            "fix": "Give each one an aria-label, a title, or visible text. An icon on its own is a control only for somebody who can see it.",
+            "measuredMs": 0
+          },
+          {
+            "kind": "unnamed_control",
+            "url": "/en/site-policy/github-terms/github-terms-of-service",
+            "step": 6,
+            "confidence": "high",
+            "detail": "1 interactive element has no accessible name on this page, so neither a screen reader nor an agent can say what it does.",
+            "fix": "Give each one an aria-label, a title, or visible text. An icon on its own is a control only for somebody who can see it.",
+            "measuredMs": 0
+          }
+        ],
+        "visited": [
+          "/environments",
+          "/login?client_id=\u0026return_to=",
+          "/en/site-policy/github-terms/github-terms-of-service"
+        ],
+        "missing": [
+          "Did not press \"2. GitHub May Remove Content\" on /en/site-policy/github-terms/github-terms-of-service: it looks like it destroys state, and an exploration must not remove the thing the rest of the run would have looked at."
+        ],
+        "evidence": {
+          "video": "/home/runner/work/antifailure/antifailure/.antifailure/artifacts/antifailure-main-694e06/page@be0053490423189ebf0c29189e7ed3fd.webm",
+          "trace": "/home/runner/work/antifailure/antifailure/.antifailure/artifacts/antifailure-main-694e06/explore-ask-for-a-link-as-a-visitor.trace.zip",
+          "screenshot": "/home/runner/work/antifailure/antifailure/.antifailure/artifacts/antifailure-main-694e06/explore-ask-for-a-link-as-a-visitor.png",
+          "console": [],
+          "failed": []
+        },
+        "requests": [
+          {
+            "method": "GET",
+            "path": "/environments"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/1d3ti0wj66pw5.css"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/media/:token"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/16scetoe4pr8h.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/3gsju2_ai9sn3.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/:token"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/2uen5irkfeebn.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/3wiql3h7x52x3.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/0kvkul044z06u.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/2_geo3o7yl-cd.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/24i1wus9p3-lk.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/0few_vf_vnjh4.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/3y1fhqyow0188.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/0xcc52to0uikr.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/2u8l9xvbvwl5m.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/04gjgifuzbmhc.js"
+          },
+          {
+            "method": "GET",
+            "path": "/auth/session"
+          },
+          {
+            "method": "POST",
+            "path": "/auth/email"
+          },
+          {
+            "method": "GET",
+            "path": "/auth/github?redirect_to="
+          }
+        ],
+        "durationMs": 5663
+      },
+      {
+        "name": "find-the-operator-door-as-a-visitor",
+        "goal": "Find where an operator signs in and what it asks for.",
+        "seed": "visitor-operator-door",
+        "persona": "visitor",
+        "startPath": "/admin",
+        "viewport": {
+          "name": "",
+          "width": 1280,
+          "height": 800,
+          "mobile": false
+        },
+        "outcome": {
+          "verdict": "pass",
+          "cause": "explored",
+          "detail": "Explored 1 pages in 3 steps, did not reach the goal, and found 1 thing worth looking at.",
+          "reproduction": [
+            "Bring the environment up with af up, then replay this exact path:",
+            "af explore --only find-the-operator-door-as-a-visitor --seed visitor-operator-door",
+            "Or follow it by hand:",
+            "1. Opening /admin",
+            "2. Filling Email",
+            "3. Filling Password",
+            "4. Pressing \"Sign in\""
+          ]
+        },
+        "reached": false,
+        "steps": [
+          "Sign in as visitor: This persona does not sign in through a form.",
+          "Open /admin",
+          "Filling Email",
+          "Filling Password",
+          "Pressing \"Sign in\"",
+          "Nothing left to explore that had not already been tried."
+        ],
+        "journey": [
+          {
+            "kind": "goto",
+            "url": "/admin"
+          },
+          {
+            "kind": "fill",
+            "field": "Email",
+            "value": "af.visitoropera@example.test"
+          },
+          {
+            "kind": "fill",
+            "field": "Password",
+            "value": "Antifailure-visitoropera-1!"
+          },
+          {
+            "kind": "click",
+            "control": "Sign in"
+          }
+        ],
+        "findings": [
+          {
+            "kind": "goal_unreached",
+            "url": "/admin",
+            "step": 3,
+            "confidence": "medium",
+            "detail": "3 steps across 1 page and no page carried enough of the goal's words to say it had happened. These never appeared anywhere: find, where, signs, what, asks.",
+            "fix": "If those words describe where somebody started rather than where they end up, rewrite the goal to describe the finished state and run it again. Otherwise the path is longer than the budget or not discoverable from here: raise the budget or set start_path closer, and if neither helps, that is the finding.",
+            "measuredMs": 0
+          }
+        ],
+        "visited": [
+          "/admin"
+        ],
+        "missing": [],
+        "evidence": {
+          "video": "/home/runner/work/antifailure/antifailure/.antifailure/artifacts/antifailure-main-694e06/page@05de437c9f2447f07f3350e4bd562999.webm",
+          "trace": "/home/runner/work/antifailure/antifailure/.antifailure/artifacts/antifailure-main-694e06/explore-find-the-operator-door-as-a-visitor.trace.zip",
+          "screenshot": "/home/runner/work/antifailure/antifailure/.antifailure/artifacts/antifailure-main-694e06/explore-find-the-operator-door-as-a-visitor.png",
+          "console": [
+            "error: Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+            "error: Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+          ],
+          "failed": []
+        },
+        "requests": [
+          {
+            "method": "GET",
+            "path": "/admin"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/1d3ti0wj66pw5.css"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/media/:token"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/16scetoe4pr8h.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/2uen5irkfeebn.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/3gsju2_ai9sn3.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/3wiql3h7x52x3.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/0kvkul044z06u.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/2_geo3o7yl-cd.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/24i1wus9p3-lk.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/168r8cc3s1nwb.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/2wdipkm7c99mm.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/:token"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/0few_vf_vnjh4.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/04gjgifuzbmhc.js"
+          },
+          {
+            "method": "GET",
+            "path": "/trpc/admin.me"
+          },
+          {
+            "method": "POST",
+            "path": "/v1/admin/signin"
+          }
+        ],
+        "durationMs": 1319
+      },
+      {
+        "name": "answer-the-getting-started-questions",
+        "goal": "Answer the getting started questions and open the environments list.",
+        "seed": "owner-getting-started",
+        "persona": "owner",
+        "startPath": "/start",
+        "viewport": {
+          "name": "",
+          "width": 1280,
+          "height": 800,
+          "mobile": false
+        },
+        "outcome": {
+          "verdict": "pass",
+          "cause": "explored",
+          "detail": "Explored 10 pages in 20 steps, did not reach the goal, and found 3 things worth looking at.",
+          "reproduction": [
+            "Bring the environment up with af up, then replay this exact path:",
+            "af explore --only answer-the-getting-started-questions --seed owner-getting-started",
+            "Or follow it by hand:",
+            "1. Opening /start",
+            "2. Pressing \"Skip for now\"",
+            "3. Filling Name",
+            "4. Pressing \"Environments\"",
+            "5. Pressing \"af-ledger-fix-gateway-5-5\"",
+            "6. Pressing \"Environments\"",
+            "7. Pressing \"af-ledger-main-18\"",
+            "8. Pressing \"Environments\"",
+            "9. Pressing \"Load\"",
+            "10. Pressing \"Environments\"",
+            "11. Pressing \"af-notifications-feat-notifications-13-13\"",
+            "12. Filling Name",
+            "13. Pressing \"Environments\"",
+            "14. Pressing \"af-web-feat-checkout-24-24\"",
+            "15. Pressing \"Environments\"",
+            "16. Pressing \"af-billing-api-main-20\"",
+            "17. Pressing \"Environments\"",
+            "18. Pressing \"af-checkout-main-29\"",
+            "19. Pressing \"Environments\"",
+            "20. Pressing \"af-web-feat-gateway-17-17\"",
+            "21. Pressing \"Environments\""
+          ]
+        },
+        "reached": false,
+        "steps": [
+          "Sign in as owner: Signed in as owner.",
+          "Open /start",
+          "Pressing \"Skip for now\"",
+          "Filling Name",
+          "Pressing \"Environments\"",
+          "Pressing \"af-ledger-fix-gateway-5-5\"",
+          "Pressing \"Environments\"",
+          "Pressing \"af-ledger-main-18\"",
+          "Pressing \"Environments\"",
+          "Pressing \"Load\"",
+          "Pressing \"Environments\"",
+          "Pressing \"af-notifications-feat-notifications-13-13\"",
+          "Filling Name",
+          "Pressing \"Environments\"",
+          "Pressing \"af-web-feat-checkout-24-24\"",
+          "Pressing \"Environments\"",
+          "Pressing \"af-billing-api-main-20\"",
+          "Pressing \"Environments\"",
+          "Pressing \"af-checkout-main-29\"",
+          "Pressing \"Environments\"",
+          "Pressing \"af-web-feat-gateway-17-17\"",
+          "Pressing \"Environments\""
+        ],
+        "journey": [
+          {
+            "kind": "goto",
+            "url": "/start"
+          },
+          {
+            "kind": "click",
+            "control": "Skip for now"
+          },
+          {
+            "kind": "fill",
+            "field": "Name",
+            "value": "Agent ownergetting"
+          },
+          {
+            "kind": "click",
+            "control": "Environments"
+          },
+          {
+            "kind": "click",
+            "control": "af-ledger-fix-gateway-5-5"
+          },
+          {
+            "kind": "click",
+            "control": "Environments"
+          },
+          {
+            "kind": "click",
+            "control": "af-ledger-main-18"
+          },
+          {
+            "kind": "click",
+            "control": "Environments"
+          },
+          {
+            "kind": "click",
+            "control": "Load"
+          },
+          {
+            "kind": "click",
+            "control": "Environments"
+          },
+          {
+            "kind": "click",
+            "control": "af-notifications-feat-notifications-13-13"
+          },
+          {
+            "kind": "fill",
+            "field": "Name",
+            "value": "Agent ownergetting"
+          },
+          {
+            "kind": "click",
+            "control": "Environments"
+          },
+          {
+            "kind": "click",
+            "control": "af-web-feat-checkout-24-24"
+          },
+          {
+            "kind": "click",
+            "control": "Environments"
+          },
+          {
+            "kind": "click",
+            "control": "af-billing-api-main-20"
+          },
+          {
+            "kind": "click",
+            "control": "Environments"
+          },
+          {
+            "kind": "click",
+            "control": "af-checkout-main-29"
+          },
+          {
+            "kind": "click",
+            "control": "Environments"
+          },
+          {
+            "kind": "click",
+            "control": "af-web-feat-gateway-17-17"
+          },
+          {
+            "kind": "click",
+            "control": "Environments"
+          }
+        ],
+        "findings": [
+          {
+            "kind": "revisit",
+            "url": "/environments",
+            "control": "Environments",
+            "step": 4,
+            "confidence": "medium",
+            "detail": "Pressing \"Environments\" arrived back at the page from step 2, unchanged. The path to answer the getting started questions and open the environments list loops through here.",
+            "fix": "Somebody following this route ends up where they started with nothing to show for it. Check where this control is meant to lead.",
+            "measuredMs": 0
+          },
+          {
+            "kind": "revisit",
+            "url": "/environments",
+            "control": "Environments",
+            "step": 8,
+            "confidence": "medium",
+            "detail": "Pressing \"Environments\" arrived back at the page from step 1, unchanged. The path to answer the getting started questions and open the environments list loops through here.",
+            "fix": "Somebody following this route ends up where they started with nothing to show for it. Check where this control is meant to lead.",
+            "measuredMs": 0
+          },
+          {
+            "kind": "goal_unreached",
+            "url": "/environments",
+            "step": 20,
+            "confidence": "medium",
+            "detail": "20 steps across 10 pages and no page carried enough of the goal's words to say it had happened. These never appeared anywhere: getting, started, questions, open.",
+            "fix": "If those words describe where somebody started rather than where they end up, rewrite the goal to describe the finished state and run it again. Otherwise the path is longer than the budget or not discoverable from here: raise the budget or set start_path closer, and if neither helps, that is the finding.",
+            "measuredMs": 0
+          }
+        ],
+        "visited": [
+          "/start",
+          "/environments",
+          "/environments?env=",
+          "/load"
+        ],
+        "missing": [
+          "Did not press \"Sign out\" on /environments: it looks like it destroys state, and an exploration must not remove the thing the rest of the run would have looked at."
+        ],
+        "evidence": {
+          "video": "/home/runner/work/antifailure/antifailure/.antifailure/artifacts/antifailure-main-694e06/page@be47094065cdbd2cf1509dbef049f9ae.webm",
+          "trace": "/home/runner/work/antifailure/antifailure/.antifailure/artifacts/antifailure-main-694e06/explore-answer-the-getting-started-questions.trace.zip",
+          "screenshot": "/home/runner/work/antifailure/antifailure/.antifailure/artifacts/antifailure-main-694e06/explore-answer-the-getting-started-questions.png",
+          "console": [],
+          "failed": []
+        },
+        "requests": [
+          {
+            "method": "GET",
+            "path": "/start"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/media/:token"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/1d3ti0wj66pw5.css"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/16scetoe4pr8h.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/2uen5irkfeebn.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/04gjgifuzbmhc.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/3gsju2_ai9sn3.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/:token"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/3wiql3h7x52x3.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/0kvkul044z06u.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/2_geo3o7yl-cd.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/24i1wus9p3-lk.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/0xcc52to0uikr.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/3y1fhqyow0188.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/0few_vf_vnjh4.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/1ogqxh5eszmml.js"
+          },
+          {
+            "method": "GET",
+            "path": "/auth/session"
+          },
+          {
+            "method": "GET",
+            "path": "/trpc/subscriptions.current"
+          },
+          {
+            "method": "GET",
+            "path": "/environments.txt?_rsc="
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/2u8l9xvbvwl5m.js"
+          },
+          {
+            "method": "HEAD",
+            "path": "/environments"
+          },
+          {
+            "method": "GET",
+            "path": "/environments/__next._tree.txt?_rsc="
+          },
+          {
+            "method": "GET",
+            "path": "/environments/__next.!KGFwcCk.environments.__PAGE__.txt?_rsc="
+          },
+          {
+            "method": "GET",
+            "path": "/trpc/repositories.list?input="
+          },
+          {
+            "method": "GET",
+            "path": "/trpc/environments.list?input="
+          },
+          {
+            "method": "GET",
+            "path": "/trpc/runtimes.list?input="
+          },
+          {
+            "method": "GET",
+            "path": "/trpc/repositories.setup"
+          },
+          {
+            "method": "GET",
+            "path": "/trpc/environments.readiness?input="
+          },
+          {
+            "method": "GET",
+            "path": "/trpc/environments.get?input="
+          },
+          {
+            "method": "HEAD",
+            "path": "/load"
+          },
+          {
+            "method": "GET",
+            "path": "/load.txt?_rsc="
+          },
+          {
+            "method": "GET",
+            "path": "/load/__next._tree.txt?_rsc="
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/2-fllfd7a_q3w.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/1t5gcvp7p_ecy.js"
+          },
+          {
+            "method": "GET",
+            "path": "/load/__next.!KGFwcCk.load.__PAGE__.txt?_rsc="
+          },
+          {
+            "method": "GET",
+            "path": "/trpc/workloads.list?input="
+          },
+          {
+            "method": "GET",
+            "path": "/trpc/workloads.runs?input="
+          }
+        ],
+        "durationMs": 12158
+      },
+      {
+        "name": "move-to-the-team-plan-as-the-owner",
+        "goal": "Find what the organization pays for and how to move to the Team plan.",
+        "seed": "owner-team-plan",
+        "persona": "owner",
+        "startPath": "/plan",
+        "viewport": {
+          "name": "",
+          "width": 1280,
+          "height": 800,
+          "mobile": false
+        },
+        "outcome": {
+          "verdict": "pass",
+          "cause": "explored",
+          "detail": "Explored 1 pages in 0 steps and reached the goal, with nothing to report.",
+          "reproduction": [
+            "Bring the environment up with af up, then replay this exact path:",
+            "af explore --only move-to-the-team-plan-as-the-owner --seed owner-team-plan",
+            "Or follow it by hand:",
+            "1. Opening /plan"
+          ]
+        },
+        "reached": true,
+        "steps": [
+          "Sign in as owner: Signed in as owner.",
+          "Open /plan",
+          "The page now says the goal is met: /plan"
+        ],
+        "journey": [
+          {
+            "kind": "goto",
+            "url": "/plan"
+          }
+        ],
+        "findings": [],
+        "visited": [
+          "/plan"
+        ],
+        "missing": [
+          "Did not press \"Sign out\" on /plan: it looks like it destroys state, and an exploration must not remove the thing the rest of the run would have looked at."
+        ],
+        "evidence": {
+          "video": "/home/runner/work/antifailure/antifailure/.antifailure/artifacts/antifailure-main-694e06/page@4e2801b8d1b4564b3bbaae3f65aed8e5.webm",
+          "trace": "/home/runner/work/antifailure/antifailure/.antifailure/artifacts/antifailure-main-694e06/explore-move-to-the-team-plan-as-the-owner.trace.zip",
+          "screenshot": "/home/runner/work/antifailure/antifailure/.antifailure/artifacts/antifailure-main-694e06/explore-move-to-the-team-plan-as-the-owner.png",
+          "console": [],
+          "failed": []
+        },
+        "requests": [
+          {
+            "method": "GET",
+            "path": "/plan"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/media/:token"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/1d3ti0wj66pw5.css"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/16scetoe4pr8h.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/2uen5irkfeebn.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/04gjgifuzbmhc.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/3gsju2_ai9sn3.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/:token"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/3wiql3h7x52x3.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/0kvkul044z06u.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/2_geo3o7yl-cd.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/24i1wus9p3-lk.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/0xcc52to0uikr.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/3y1fhqyow0188.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/0few_vf_vnjh4.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/1qj-szw0ceuyp.js"
+          },
+          {
+            "method": "GET",
+            "path": "/auth/session"
+          },
+          {
+            "method": "HEAD",
+            "path": "/environments"
+          },
+          {
+            "method": "GET",
+            "path": "/environments/__next._tree.txt?_rsc="
+          },
+          {
+            "method": "GET",
+            "path": "/environments/__next.!KGFwcCk.environments.__PAGE__.txt?_rsc="
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/2u8l9xvbvwl5m.js"
+          },
+          {
+            "method": "GET",
+            "path": "/trpc/subscriptions.invoices?input="
+          },
+          {
+            "method": "GET",
+            "path": "/trpc/subscriptions.current"
+          },
+          {
+            "method": "GET",
+            "path": "/trpc/billing.get"
+          }
+        ],
+        "durationMs": 2772
+      },
+      {
+        "name": "change-the-billing-contact-as-the-owner",
+        "goal": "Find where the billing contact is set and what the organization is called.",
+        "seed": "owner-billing-contact",
+        "persona": "owner",
+        "startPath": "/settings",
+        "viewport": {
+          "name": "",
+          "width": 1280,
+          "height": 800,
+          "mobile": false
+        },
+        "outcome": {
+          "verdict": "pass",
+          "cause": "explored",
+          "detail": "Explored 1 pages in 0 steps and reached the goal, with nothing to report.",
+          "reproduction": [
+            "Bring the environment up with af up, then replay this exact path:",
+            "af explore --only change-the-billing-contact-as-the-owner --seed owner-billing-contact",
+            "Or follow it by hand:",
+            "1. Opening /settings"
+          ]
+        },
+        "reached": true,
+        "steps": [
+          "Sign in as owner: Signed in as owner.",
+          "Open /settings",
+          "The page now says the goal is met: /settings"
+        ],
+        "journey": [
+          {
+            "kind": "goto",
+            "url": "/settings"
+          }
+        ],
+        "findings": [],
+        "visited": [
+          "/settings"
+        ],
+        "missing": [
+          "Did not press \"Sign out\" on /settings: it looks like it destroys state, and an exploration must not remove the thing the rest of the run would have looked at.",
+          "Did not press \"Delete this organization\" on /settings: it looks like it destroys state, and an exploration must not remove the thing the rest of the run would have looked at."
+        ],
+        "evidence": {
+          "video": "/home/runner/work/antifailure/antifailure/.antifailure/artifacts/antifailure-main-694e06/page@0e16d85e421b6be212260433e6528544.webm",
+          "trace": "/home/runner/work/antifailure/antifailure/.antifailure/artifacts/antifailure-main-694e06/explore-change-the-billing-contact-as-the-owner.trace.zip",
+          "screenshot": "/home/runner/work/antifailure/antifailure/.antifailure/artifacts/antifailure-main-694e06/explore-change-the-billing-contact-as-the-owner.png",
+          "console": [],
+          "failed": []
+        },
+        "requests": [
+          {
+            "method": "GET",
+            "path": "/settings"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/media/:token"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/1d3ti0wj66pw5.css"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/16scetoe4pr8h.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/2uen5irkfeebn.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/04gjgifuzbmhc.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/3gsju2_ai9sn3.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/:token"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/3wiql3h7x52x3.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/0kvkul044z06u.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/2_geo3o7yl-cd.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/24i1wus9p3-lk.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/0xcc52to0uikr.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/3y1fhqyow0188.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/0few_vf_vnjh4.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/1hjppf7osxf7j.js"
+          },
+          {
+            "method": "GET",
+            "path": "/auth/session"
+          },
+          {
+            "method": "HEAD",
+            "path": "/environments"
+          },
+          {
+            "method": "GET",
+            "path": "/environments/__next._tree.txt?_rsc="
+          },
+          {
+            "method": "GET",
+            "path": "/environments/__next.!KGFwcCk.environments.__PAGE__.txt?_rsc="
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/2u8l9xvbvwl5m.js"
+          },
+          {
+            "method": "GET",
+            "path": "/trpc/org.settings"
+          },
+          {
+            "method": "GET",
+            "path": "/trpc/org.billingContact"
+          },
+          {
+            "method": "GET",
+            "path": "/trpc/sessions.list?input="
+          },
+          {
+            "method": "GET",
+            "path": "/trpc/org.artifactStorage"
+          }
+        ],
+        "durationMs": 2874
+      },
+      {
+        "name": "sign-a-terminal-in-as-the-owner",
+        "goal": "Find how to install the engine and sign a terminal in with a token.",
+        "seed": "owner-terminal-token",
+        "persona": "owner",
+        "startPath": "/cli",
+        "viewport": {
+          "name": "",
+          "width": 1280,
+          "height": 800,
+          "mobile": false
+        },
+        "outcome": {
+          "verdict": "pass",
+          "cause": "explored",
+          "detail": "Explored 1 pages in 0 steps and reached the goal, with nothing to report.",
+          "reproduction": [
+            "Bring the environment up with af up, then replay this exact path:",
+            "af explore --only sign-a-terminal-in-as-the-owner --seed owner-terminal-token",
+            "Or follow it by hand:",
+            "1. Opening /cli"
+          ]
+        },
+        "reached": true,
+        "steps": [
+          "Sign in as owner: Signed in as owner.",
+          "Open /cli",
+          "The page now says the goal is met: /cli"
+        ],
+        "journey": [
+          {
+            "kind": "goto",
+            "url": "/cli"
+          }
+        ],
+        "findings": [],
+        "visited": [
+          "/cli"
+        ],
+        "missing": [
+          "Did not press \"Sign out\" on /cli: it looks like it destroys state, and an exploration must not remove the thing the rest of the run would have looked at.",
+          "Did not press \"Revoke\" on /cli: it looks like it destroys state, and an exploration must not remove the thing the rest of the run would have looked at."
+        ],
+        "evidence": {
+          "video": "/home/runner/work/antifailure/antifailure/.antifailure/artifacts/antifailure-main-694e06/page@927f48255053a11cada5e4a818eea4d7.webm",
+          "trace": "/home/runner/work/antifailure/antifailure/.antifailure/artifacts/antifailure-main-694e06/explore-sign-a-terminal-in-as-the-owner.trace.zip",
+          "screenshot": "/home/runner/work/antifailure/antifailure/.antifailure/artifacts/antifailure-main-694e06/explore-sign-a-terminal-in-as-the-owner.png",
+          "console": [],
+          "failed": []
+        },
+        "requests": [
+          {
+            "method": "GET",
+            "path": "/cli"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/media/:token"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/1d3ti0wj66pw5.css"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/16scetoe4pr8h.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/2uen5irkfeebn.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/04gjgifuzbmhc.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/3gsju2_ai9sn3.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/:token"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/3wiql3h7x52x3.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/0kvkul044z06u.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/2_geo3o7yl-cd.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/24i1wus9p3-lk.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/0xcc52to0uikr.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/3y1fhqyow0188.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/0few_vf_vnjh4.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/1kqdoulrtgkwv.js"
+          },
+          {
+            "method": "GET",
+            "path": "/auth/session"
+          },
+          {
+            "method": "HEAD",
+            "path": "/environments"
+          },
+          {
+            "method": "GET",
+            "path": "/environments/__next._tree.txt?_rsc="
+          },
+          {
+            "method": "GET",
+            "path": "/environments/__next.!KGFwcCk.environments.__PAGE__.txt?_rsc="
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/2u8l9xvbvwl5m.js"
+          },
+          {
+            "method": "GET",
+            "path": "/trpc/tokens.list"
+          }
+        ],
+        "durationMs": 2740
+      },
+      {
+        "name": "look-at-load-and-masking-as-the-owner",
+        "goal": "Find the last load run and what masking does to the data.",
+        "seed": "owner-load-masking",
+        "persona": "owner",
+        "startPath": "/load",
+        "viewport": {
+          "name": "",
+          "width": 1280,
+          "height": 800,
+          "mobile": false
+        },
+        "outcome": {
+          "verdict": "pass",
+          "cause": "explored",
+          "detail": "Explored 1 pages in 0 steps and reached the goal, with nothing to report.",
+          "reproduction": [
+            "Bring the environment up with af up, then replay this exact path:",
+            "af explore --only look-at-load-and-masking-as-the-owner --seed owner-load-masking",
+            "Or follow it by hand:",
+            "1. Opening /load"
+          ]
+        },
+        "reached": true,
+        "steps": [
+          "Sign in as owner: Signed in as owner.",
+          "Open /load",
+          "The page now says the goal is met: /load"
+        ],
+        "journey": [
+          {
+            "kind": "goto",
+            "url": "/load"
+          }
+        ],
+        "findings": [],
+        "visited": [
+          "/load"
+        ],
+        "missing": [
+          "Did not press \"Sign out\" on /load: it looks like it destroys state, and an exploration must not remove the thing the rest of the run would have looked at."
+        ],
+        "evidence": {
+          "video": "/home/runner/work/antifailure/antifailure/.antifailure/artifacts/antifailure-main-694e06/page@451b3540e1694d417d24170c0bc8dc74.webm",
+          "trace": "/home/runner/work/antifailure/antifailure/.antifailure/artifacts/antifailure-main-694e06/explore-look-at-load-and-masking-as-the-owner.trace.zip",
+          "screenshot": "/home/runner/work/antifailure/antifailure/.antifailure/artifacts/antifailure-main-694e06/explore-look-at-load-and-masking-as-the-owner.png",
+          "console": [],
+          "failed": []
+        },
+        "requests": [
+          {
+            "method": "GET",
+            "path": "/load"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/media/:token"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/1d3ti0wj66pw5.css"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/16scetoe4pr8h.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/2uen5irkfeebn.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/04gjgifuzbmhc.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/3gsju2_ai9sn3.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/:token"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/3wiql3h7x52x3.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/0kvkul044z06u.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/2_geo3o7yl-cd.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/24i1wus9p3-lk.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/0xcc52to0uikr.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/3y1fhqyow0188.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/0few_vf_vnjh4.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/2-fllfd7a_q3w.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/1t5gcvp7p_ecy.js"
+          },
+          {
+            "method": "GET",
+            "path": "/auth/session"
+          },
+          {
+            "method": "HEAD",
+            "path": "/environments"
+          },
+          {
+            "method": "GET",
+            "path": "/environments/__next._tree.txt?_rsc="
+          },
+          {
+            "method": "GET",
+            "path": "/environments/__next.!KGFwcCk.environments.__PAGE__.txt?_rsc="
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/2u8l9xvbvwl5m.js"
+          },
+          {
+            "method": "GET",
+            "path": "/trpc/workloads.runs?input="
+          },
+          {
+            "method": "GET",
+            "path": "/trpc/workloads.list?input="
+          }
+        ],
+        "durationMs": 2683
+      },
+      {
+        "name": "invite-somebody-as-the-viewer",
+        "goal": "Find who is in the organization and how to invite somebody new.",
+        "seed": "viewer-invite",
+        "persona": "viewer",
+        "startPath": "/members",
+        "viewport": {
+          "name": "",
+          "width": 1280,
+          "height": 800,
+          "mobile": false
+        },
+        "outcome": {
+          "verdict": "pass",
+          "cause": "explored",
+          "detail": "Explored 6 pages in 12 steps, did not reach the goal, and found 2 things worth looking at.",
+          "reproduction": [
+            "Bring the environment up with af up, then replay this exact path:",
+            "af explore --only invite-somebody-as-the-viewer --seed viewer-invite",
+            "Or follow it by hand:",
+            "1. Opening /members",
+            "2. Pressing \"Network\"",
+            "3. Pressing \"Command line\"",
+            "4. Pressing \"Network\"",
+            "5. Pressing \"Network\"",
+            "6. Pressing \"Masking\"",
+            "7. Pressing \"Network\"",
+            "8. Pressing \"Audit\"",
+            "9. Pressing \"Network\"",
+            "10. Pressing \"Members\"",
+            "11. Pressing \"Members\"",
+            "12. Pressing \"Plan\"",
+            "13. Pressing \"Runs\""
+          ]
+        },
+        "reached": false,
+        "steps": [
+          "Sign in as viewer: Signed in as viewer.",
+          "Open /members",
+          "Pressing \"Network\"",
+          "Pressing \"Command line\"",
+          "Pressing \"Network\"",
+          "Pressing \"Network\"",
+          "Pressing \"Masking\"",
+          "Pressing \"Network\"",
+          "Pressing \"Audit\"",
+          "Pressing \"Network\"",
+          "Pressing \"Members\"",
+          "Pressing \"Members\"",
+          "Pressing \"Plan\"",
+          "Pressing \"Runs\""
+        ],
+        "journey": [
+          {
+            "kind": "goto",
+            "url": "/members"
+          },
+          {
+            "kind": "click",
+            "control": "Network"
+          },
+          {
+            "kind": "click",
+            "control": "Command line"
+          },
+          {
+            "kind": "click",
+            "control": "Network"
+          },
+          {
+            "kind": "click",
+            "control": "Network"
+          },
+          {
+            "kind": "click",
+            "control": "Masking"
+          },
+          {
+            "kind": "click",
+            "control": "Network"
+          },
+          {
+            "kind": "click",
+            "control": "Audit"
+          },
+          {
+            "kind": "click",
+            "control": "Network"
+          },
+          {
+            "kind": "click",
+            "control": "Members"
+          },
+          {
+            "kind": "click",
+            "control": "Members"
+          },
+          {
+            "kind": "click",
+            "control": "Plan"
+          },
+          {
+            "kind": "click",
+            "control": "Runs"
+          }
+        ],
+        "findings": [
+          {
+            "kind": "revisit",
+            "url": "/network",
+            "control": "Network",
+            "step": 2,
+            "confidence": "medium",
+            "detail": "Pressing \"Network\" arrived back at the page from step 1, unchanged. The path to find who is in the organization and how to invite somebody new loops through here.",
+            "fix": "Somebody following this route ends up where they started with nothing to show for it. Check where this control is meant to lead.",
+            "measuredMs": 0
+          },
+          {
+            "kind": "goal_unreached",
+            "url": "/runs",
+            "step": 12,
+            "confidence": "medium",
+            "detail": "12 steps across 6 pages and no page carried enough of the goal's words to say it had happened. These never appeared anywhere: find, invite, somebody.",
+            "fix": "If those words describe where somebody started rather than where they end up, rewrite the goal to describe the finished state and run it again. Otherwise the path is longer than the budget or not discoverable from here: raise the budget or set start_path closer, and if neither helps, that is the finding.",
+            "measuredMs": 0
+          }
+        ],
+        "visited": [
+          "/members",
+          "/network",
+          "/cli",
+          "/masking",
+          "/audit",
+          "/plan"
+        ],
+        "missing": [
+          "Did not press \"Sign out\" on /members: it looks like it destroys state, and an exploration must not remove the thing the rest of the run would have looked at."
+        ],
+        "evidence": {
+          "video": "/home/runner/work/antifailure/antifailure/.antifailure/artifacts/antifailure-main-694e06/page@15c9b62ebcc0ae0075239a3de4b00aaa.webm",
+          "trace": "/home/runner/work/antifailure/antifailure/.antifailure/artifacts/antifailure-main-694e06/explore-invite-somebody-as-the-viewer.trace.zip",
+          "screenshot": "/home/runner/work/antifailure/antifailure/.antifailure/artifacts/antifailure-main-694e06/explore-invite-somebody-as-the-viewer.png",
+          "console": [
+            "error: Failed to load resource: the server responded with a status of 403 (Forbidden)",
+            "error: Failed to load resource: the server responded with a status of 403 (Forbidden)",
+            "error: Failed to load resource: the server responded with a status of 403 (Forbidden)",
+            "error: Failed to load resource: the server responded with a status of 403 (Forbidden)",
+            "error: Failed to load resource: the server responded with a status of 403 (Forbidden)",
+            "error: Failed to load resource: the server responded with a status of 403 (Forbidden)",
+            "error: Failed to load resource: the server responded with a status of 403 (Forbidden)"
+          ],
+          "failed": []
+        },
+        "requests": [
+          {
+            "method": "GET",
+            "path": "/members"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/media/:token"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/1d3ti0wj66pw5.css"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/16scetoe4pr8h.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/2uen5irkfeebn.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/04gjgifuzbmhc.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/3gsju2_ai9sn3.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/:token"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/3wiql3h7x52x3.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/0kvkul044z06u.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/2_geo3o7yl-cd.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/24i1wus9p3-lk.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/0xcc52to0uikr.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/3y1fhqyow0188.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/25ebftwvm7r1k.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/0few_vf_vnjh4.js"
+          },
+          {
+            "method": "GET",
+            "path": "/auth/session"
+          },
+          {
+            "method": "HEAD",
+            "path": "/environments"
+          },
+          {
+            "method": "GET",
+            "path": "/environments/__next._tree.txt?_rsc="
+          },
+          {
+            "method": "GET",
+            "path": "/environments/__next.!KGFwcCk.environments.__PAGE__.txt?_rsc="
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/2u8l9xvbvwl5m.js"
+          },
+          {
+            "method": "GET",
+            "path": "/trpc/invitations.list"
+          },
+          {
+            "method": "GET",
+            "path": "/trpc/members.list?input="
+          },
+          {
+            "method": "HEAD",
+            "path": "/network"
+          },
+          {
+            "method": "GET",
+            "path": "/network.txt?_rsc="
+          },
+          {
+            "method": "GET",
+            "path": "/network/__next._tree.txt?_rsc="
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/2735w23i067p6.js"
+          },
+          {
+            "method": "GET",
+            "path": "/network/__next.!KGFwcCk.network.__PAGE__.txt?_rsc="
+          },
+          {
+            "method": "GET",
+            "path": "/trpc/repositories.list?input="
+          },
+          {
+            "method": "GET",
+            "path": "/trpc/network.pending?input="
+          },
+          {
+            "method": "GET",
+            "path": "/trpc/network.effective?input="
+          },
+          {
+            "method": "GET",
+            "path": "/trpc/network.decisions?input="
+          },
+          {
+            "method": "HEAD",
+            "path": "/cli"
+          },
+          {
+            "method": "GET",
+            "path": "/cli.txt?_rsc="
+          },
+          {
+            "method": "GET",
+            "path": "/cli/__next._tree.txt?_rsc="
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/1kqdoulrtgkwv.js"
+          },
+          {
+            "method": "GET",
+            "path": "/cli/__next.!KGFwcCk.cli.__PAGE__.txt?_rsc="
+          },
+          {
+            "method": "GET",
+            "path": "/trpc/tokens.list"
+          },
+          {
+            "method": "HEAD",
+            "path": "/masking"
+          },
+          {
+            "method": "GET",
+            "path": "/masking.txt?_rsc="
+          },
+          {
+            "method": "GET",
+            "path": "/masking/__next._tree.txt?_rsc="
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/2tsl-ips6ncee.js"
+          },
+          {
+            "method": "GET",
+            "path": "/masking/__next.!KGFwcCk.masking.__PAGE__.txt?_rsc="
+          },
+          {
+            "method": "GET",
+            "path": "/trpc/masking.attestations?input="
+          },
+          {
+            "method": "GET",
+            "path": "/trpc/masking.rules?input="
+          },
+          {
+            "method": "HEAD",
+            "path": "/audit"
+          },
+          {
+            "method": "GET",
+            "path": "/audit.txt?_rsc="
+          },
+          {
+            "method": "GET",
+            "path": "/audit/__next._tree.txt?_rsc="
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/0pmb5nyo4dtrx.js"
+          },
+          {
+            "method": "GET",
+            "path": "/audit/__next.!KGFwcCk.audit.__PAGE__.txt?_rsc="
+          },
+          {
+            "method": "GET",
+            "path": "/trpc/audit.list?input="
+          },
+          {
+            "method": "HEAD",
+            "path": "/members"
+          },
+          {
+            "method": "GET",
+            "path": "/members.txt?_rsc="
+          },
+          {
+            "method": "GET",
+            "path": "/members/__next._tree.txt?_rsc="
+          },
+          {
+            "method": "GET",
+            "path": "/members/__next.!KGFwcCk.members.__PAGE__.txt?_rsc="
+          },
+          {
+            "method": "HEAD",
+            "path": "/plan"
+          },
+          {
+            "method": "GET",
+            "path": "/plan.txt?_rsc="
+          },
+          {
+            "method": "GET",
+            "path": "/plan/__next._tree.txt?_rsc="
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/1qj-szw0ceuyp.js"
+          },
+          {
+            "method": "GET",
+            "path": "/plan/__next.!KGFwcCk.plan.__PAGE__.txt?_rsc="
+          },
+          {
+            "method": "GET",
+            "path": "/trpc/billing.get"
+          },
+          {
+            "method": "GET",
+            "path": "/trpc/subscriptions.invoices?input="
+          },
+          {
+            "method": "GET",
+            "path": "/trpc/subscriptions.current"
+          },
+          {
+            "method": "HEAD",
+            "path": "/runs"
+          },
+          {
+            "method": "GET",
+            "path": "/runs.txt?_rsc="
+          },
+          {
+            "method": "GET",
+            "path": "/runs/__next._tree.txt?_rsc="
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/2nv_4t7mjx3px.js"
+          },
+          {
+            "method": "GET",
+            "path": "/runs/__next.!KGFwcCk.runs.__PAGE__.txt?_rsc="
+          },
+          {
+            "method": "GET",
+            "path": "/trpc/runs.recent?input="
+          }
+        ],
+        "durationMs": 8522
+      },
+      {
+        "name": "review-the-queue-as-the-operator",
+        "goal": "Find what needs an operator and the applications waiting for review.",
+        "seed": "operator-queue",
+        "persona": "operator-owner",
+        "startPath": "/admin",
+        "viewport": {
+          "name": "",
+          "width": 1280,
+          "height": 800,
+          "mobile": false
+        },
+        "outcome": {
+          "verdict": "pass",
+          "cause": "explored",
+          "detail": "Explored 1 pages in 0 steps and reached the goal, with nothing to report.",
+          "reproduction": [
+            "Bring the environment up with af up, then replay this exact path:",
+            "af explore --only review-the-queue-as-the-operator --seed operator-queue",
+            "Or follow it by hand:",
+            "1. Opening /admin"
+          ]
+        },
+        "reached": true,
+        "steps": [
+          "Sign in as operator-owner: Signed in as operator-owner.",
+          "Open /admin",
+          "The page now says the goal is met: /admin"
+        ],
+        "journey": [
+          {
+            "kind": "goto",
+            "url": "/admin"
+          }
+        ],
+        "findings": [],
+        "visited": [
+          "/admin"
+        ],
+        "missing": [
+          "Did not press \"Sign out\" on /admin: it looks like it destroys state, and an exploration must not remove the thing the rest of the run would have looked at."
+        ],
+        "evidence": {
+          "video": "/home/runner/work/antifailure/antifailure/.antifailure/artifacts/antifailure-main-694e06/page@28a35f9d4856bd1484ab23109205aa29.webm",
+          "trace": "/home/runner/work/antifailure/antifailure/.antifailure/artifacts/antifailure-main-694e06/explore-review-the-queue-as-the-operator.trace.zip",
+          "screenshot": "/home/runner/work/antifailure/antifailure/.antifailure/artifacts/antifailure-main-694e06/explore-review-the-queue-as-the-operator.png",
+          "console": [
+            "error: Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+          ],
+          "failed": []
+        },
+        "requests": [
+          {
+            "method": "GET",
+            "path": "/admin"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/media/:token"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/1d3ti0wj66pw5.css"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/16scetoe4pr8h.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/2uen5irkfeebn.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/04gjgifuzbmhc.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/3gsju2_ai9sn3.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/:token"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/3wiql3h7x52x3.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/0kvkul044z06u.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/2_geo3o7yl-cd.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/24i1wus9p3-lk.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/168r8cc3s1nwb.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/2wdipkm7c99mm.js"
+          },
+          {
+            "method": "GET",
+            "path": "/_next/static/chunks/0few_vf_vnjh4.js"
+          },
+          {
+            "method": "GET",
+            "path": "/trpc/admin.me"
+          },
+          {
+            "method": "GET",
+            "path": "/trpc/admin.operators.list"
+          },
+          {
+            "method": "GET",
+            "path": "/trpc/admin.administration.activity"
+          },
+          {
+            "method": "GET",
+            "path": "/trpc/admin.administration.standing"
+          },
+          {
+            "method": "GET",
+            "path": "/trpc/admin.administration.installation"
+          }
+        ],
+        "durationMs": 2159
+      }
+    ],
+    "Unavailable": ""
+  },
+  "AccessProbe": {
+    "Declared": null,
+    "Results": [
+      {
+        "name": "access-probe",
+        "goal": "Reach each declared object as every persona and as nobody.",
+        "seed": "",
+        "persona": "",
+        "startPath": "/",
+        "viewport": {
+          "name": "",
+          "width": 1280,
+          "height": 800,
+          "mobile": false
+        },
+        "outcome": {
+          "verdict": "pass",
+          "cause": "explored",
+          "detail": "Reached 2 object(s) as 5 actor(s).",
+          "reproduction": []
+        },
+        "reached": true,
+        "steps": [
+          "Reached 2 object(s) as nobody.",
+          "Reached 2 object(s) as owner.",
+          "Reached 2 object(s) as viewer.",
+          "Reached 2 object(s) as visitor.",
+          "Reached 2 object(s) as operator-owner."
+        ],
+        "journey": [],
+        "findings": [],
+        "visited": [],
+        "missing": [],
+        "evidence": {
+          "video": "",
+          "trace": "",
+          "screenshot": "",
+          "console": [],
+          "failed": []
+        },
+        "observations": [
+          {
+            "route": "/trpc/{procedure}",
+            "method": "GET",
+            "anonymous": true,
+            "objectClass": "the organization's engine tokens",
+            "ownerTenant": "the-home-organization",
+            "ownerUser": "owner",
+            "ownerRole": "owner",
+            "status": 401,
+            "setupConfirmed": true
+          },
+          {
+            "route": "/trpc/{procedure}",
+            "method": "GET",
+            "anonymous": true,
+            "objectClass": "a member of another company",
+            "ownerTenant": "another-company",
+            "ownerUser": "works-at-another-company",
+            "status": 401,
+            "setupConfirmed": true
+          },
+          {
+            "route": "/trpc/{procedure}",
+            "method": "GET",
+            "actorTenant": "the-home-organization",
+            "actorUser": "owner",
+            "actorRole": "owner",
+            "objectClass": "the organization's engine tokens",
+            "ownerTenant": "the-home-organization",
+            "ownerUser": "owner",
+            "ownerRole": "owner",
+            "status": 200,
+            "victimContentPresent": true,
+            "setupConfirmed": true
+          },
+          {
+            "route": "/trpc/{procedure}",
+            "method": "GET",
+            "actorTenant": "the-home-organization",
+            "actorUser": "owner",
+            "actorRole": "owner",
+            "objectClass": "a member of another company",
+            "ownerTenant": "another-company",
+            "ownerUser": "works-at-another-company",
+            "status": 200,
+            "setupConfirmed": true
+          },
+          {
+            "route": "/trpc/{procedure}",
+            "method": "GET",
+            "actorTenant": "the-home-organization",
+            "actorUser": "viewer",
+            "actorRole": "viewer",
+            "objectClass": "the organization's engine tokens",
+            "ownerTenant": "the-home-organization",
+            "ownerUser": "owner",
+            "ownerRole": "owner",
+            "status": 403,
+            "setupConfirmed": true
+          },
+          {
+            "route": "/trpc/{procedure}",
+            "method": "GET",
+            "actorTenant": "the-home-organization",
+            "actorUser": "viewer",
+            "actorRole": "viewer",
+            "objectClass": "a member of another company",
+            "ownerTenant": "another-company",
+            "ownerUser": "works-at-another-company",
+            "status": 200,
+            "setupConfirmed": true
+          },
+          {
+            "route": "/trpc/{procedure}",
+            "method": "GET",
+            "actorUser": "visitor",
+            "objectClass": "the organization's engine tokens",
+            "ownerTenant": "the-home-organization",
+            "ownerUser": "owner",
+            "ownerRole": "owner",
+            "status": 401,
+            "setupConfirmed": true
+          },
+          {
+            "route": "/trpc/{procedure}",
+            "method": "GET",
+            "actorUser": "visitor",
+            "objectClass": "a member of another company",
+            "ownerTenant": "another-company",
+            "ownerUser": "works-at-another-company",
+            "status": 401,
+            "setupConfirmed": true
+          },
+          {
+            "route": "/trpc/{procedure}",
+            "method": "GET",
+            "actorUser": "operator-owner",
+            "actorRole": "owner",
+            "objectClass": "the organization's engine tokens",
+            "ownerTenant": "the-home-organization",
+            "ownerUser": "owner",
+            "ownerRole": "owner",
+            "status": 401,
+            "setupConfirmed": true
+          },
+          {
+            "route": "/trpc/{procedure}",
+            "method": "GET",
+            "actorUser": "operator-owner",
+            "actorRole": "owner",
+            "objectClass": "a member of another company",
+            "ownerTenant": "another-company",
+            "ownerUser": "works-at-another-company",
+            "status": 401,
+            "setupConfirmed": true
+          }
+        ],
+        "durationMs": 19193
+      }
+    ],
+    "Unavailable": ""
+  },
+  "Declared": 19,
+  "Invariants": [
+    {
+      "Name": "every-environment-belongs-to-a-repository",
+      "Description": "The join the matrix is built on. A masking run that remapped one side of it and not the other would empty the page while every table still had rows in it, which is the failure that looks like an application bug.",
+      "Held": true,
+      "Columns": [
+        "id",
+        "repository_id"
+      ],
+      "Rows": null,
+      "More": false,
+      "Error": "",
+      "Attempts": 0,
+      "Waited": 0,
+      "TimedOut": false,
+      "Note": ""
+    },
+    {
+      "Name": "every-member-belongs-to-a-user",
+      "Description": "Masking remaps user identifiers, and membership has to follow them.",
+      "Held": true,
+      "Columns": [
+        "org_id",
+        "user_id"
+      ],
+      "Rows": null,
+      "More": false,
+      "Error": "",
+      "Attempts": 0,
+      "Waited": 0,
+      "TimedOut": false,
+      "Note": ""
+    },
+    {
+      "Name": "the-audit-chain-is-linked",
+      "Description": "Every entry after the first points at the entry before it. Masking must not touch the hash columns, and this is what says so: a rule that nullified them would leave a log that fails its own verification.",
+      "Held": true,
+      "Columns": [
+        "org_id",
+        "seq"
+      ],
+      "Rows": null,
+      "More": false,
+      "Error": "",
+      "Attempts": 0,
+      "Waited": 0,
+      "TimedOut": false,
+      "Note": ""
+    },
+    {
+      "Name": "no-session-outlives-its-user",
+      "Description": "A session pointing at a user that masking removed is a session nothing can resolve.",
+      "Held": true,
+      "Columns": [
+        "id",
+        "user_id"
+      ],
+      "Rows": null,
+      "More": false,
+      "Error": "",
+      "Attempts": 0,
+      "Waited": 0,
+      "TimedOut": false,
+      "Note": ""
+    }
+  ],
+  "Findings": [
+    {
+      "Rule": "security.canary_leak.pii_in_response",
+      "Level": "warn",
+      "Title": "Personal data reached a response the run rendered against the twin.",
+      "Detail": "A value planted in the twin as personal data was found in a rendered page (#25).",
+      "Fix": "Find where a rendered page (#25) renders the value and remove it or mask it before it reaches the client.",
+      "Count": 0,
+      "Where": "a rendered page (#25)"
+    },
+    {
+      "Rule": "security.canary_leak.pii_in_response",
+      "Level": "warn",
+      "Title": "Personal data reached a response the run rendered against the twin.",
+      "Detail": "A value planted in the twin as personal data was found in a response body (#186).",
+      "Fix": "Find where a response body (#186) renders the value and remove it or mask it before it reaches the client.",
+      "Count": 0,
+      "Where": "a response body (#186)"
+    },
+    {
+      "Rule": "ui.server_error",
+      "Level": "fail",
+      "Title": "Server error on /environments",
+      "Detail": "POST /trpc/environments.create answered HTTP 500 while submit \"Ask for one\". This environment had just kept it from reaching api.github.com, as the egress rules say. The same will happen on the day api.github.com is down. Seen on laptop. 2 of 8 simulated users met it (7 to 59 percent). To see it: Follow user 5 of seed ui: laptop, slow network, pointer, waits 5.2s.",
+      "Fix": "Read af logs for the request and fix the error behind it.",
+      "Count": 1,
+      "Where": "/environments"
+    },
+    {
+      "Rule": "ui.server_error",
+      "Level": "fail",
+      "Title": "Server error on /members",
+      "Detail": "POST /trpc/members.sync answered HTTP 500 while pressing \"Sync from GitHub\". This environment had just kept it from reaching api.stripe.com, as the egress rules say. The same will happen on the day api.stripe.com is down. 1 of 1 simulated users met it (21 to 100 percent). To see it: Follow user 5 of seed ui: laptop, slow network, pointer, waits 5.2s.",
+      "Fix": "Read af logs for the request and fix the error behind it.",
+      "Count": 1,
+      "Where": "/members"
+    },
+    {
+      "Rule": "ui.server_error",
+      "Level": "warn",
+      "Title": "Server error on /plan",
+      "Detail": "POST /trpc/subscriptions.checkout answered HTTP 502 while pressing \"Subscribe to team\". This environment had just kept it from reaching api.github.com, as the egress rules say. The answer says somebody else did not answer, which was so. 1 of 1 simulated users met it (21 to 100 percent). To see it: Follow user 6 of seed ui: desktop, fast network, pointer, waits 9.8s.",
+      "Fix": "Read af logs for the request and fix the error behind it.",
+      "Count": 1,
+      "Where": "/plan"
+    },
+    {
+      "Rule": "ui.server_error",
+      "Level": "fail",
+      "Title": "Server error on /runs",
+      "Detail": "POST /trpc/agents.run answered HTTP 500 while submit \"Start\". This environment had just kept it from reaching api.github.com, as the egress rules say. The same will happen on the day api.github.com is down. Seen on laptop.",
+      "Fix": "Read af logs for the request and fix the error behind it.",
+      "Count": 1,
+      "Where": "/runs"
+    },
+    {
+      "Rule": "ui.layout_shift",
+      "Level": "fail",
+      "Title": "Layout shift on /environments",
+      "Detail": "The page moved under the reader by a layout shift of 0.26, where 0.1 is the most that goes unnoticed. 1 of 8 simulated users met it (2 to 47 percent). To see it: Follow user 5 of seed ui: laptop, slow network, pointer, waits 5.2s.",
+      "Fix": "Reserve the space for what arrives late.",
+      "Count": 1,
+      "Where": "/environments"
+    },
+    {
+      "Rule": "ui.layout_shift",
+      "Level": "warn",
+      "Title": "Layout shift on /members",
+      "Detail": "The page moved under the reader by a layout shift of 0.10, where 0.1 is the most that goes unnoticed. 1 of 1 simulated users met it (21 to 100 percent). To see it: Follow user 5 of seed ui: laptop, slow network, pointer, waits 5.2s.",
+      "Fix": "Reserve the space for what arrives late.",
+      "Count": 1,
+      "Where": "/members"
+    },
+    {
+      "Rule": "ui.text_breaks_when_longer",
+      "Level": "warn",
+      "Title": "Text breaks when longer under text long on /start",
+      "Detail": "With text 40 percent longer, \"Signed in as Signed Preview Owner Preview\" has a problem it does not have now: text truncated. Seen on phone. To see it: Open /.",
+      "Fix": "Let the box grow or the text wrap, so a longer name or language fits.",
+      "Count": 1,
+      "Where": "/start"
+    },
+    {
+      "Rule": "ui.text_breaks_when_larger",
+      "Level": "warn",
+      "Title": "Text breaks when larger under text large on /start",
+      "Detail": "With text at 200 percent, \"Signed in as Preview Owner\" has a problem it does not have now: text truncated. Seen on phone. To see it: Open /.",
+      "Fix": "Size the box in rem or let it grow, so larger text fits.",
+      "Count": 1,
+      "Where": "/start"
+    }
+  ],
+  "Migration": {
+    "Tool": "sql",
+    "Pending": 0,
+    "TotalMS": 3.057,
+    "Slowest": null,
+    "Locks": null,
+    "Notes": [
+      "every lock timing here was measured against this branch's own row counts, and no volume profile says what production holds, so whether this branch reproduces it is unknown. Declare one under database.volume and record it with af volume record, so each one is a lower bound and not a prediction"
+    ]
+  },
+  "Load": {
+    "Unavailable": "",
+    "Source": "safe_routes",
+    "Routes": [
+      {
+        "Route": "GET /",
+        "Sent": 11,
+        "Errors": 0
+      },
+      {
+        "Route": "GET /admin",
+        "Sent": 6,
+        "Errors": 0
+      },
+      {
+        "Route": "GET /audit",
+        "Sent": 12,
+        "Errors": 0
+      },
+      {
+        "Route": "GET /auth/session",
+        "Sent": 7,
+        "Errors": 0
+      },
+      {
+        "Route": "GET /cli",
+        "Sent": 7,
+        "Errors": 0
+      },
+      {
+        "Route": "GET /environments",
+        "Sent": 12,
+        "Errors": 0
+      },
+      {
+        "Route": "GET /health",
+        "Sent": 15,
+        "Errors": 0
+      },
+      {
+        "Route": "GET /members",
+        "Sent": 12,
+        "Errors": 0
+      },
+      {
+        "Route": "GET /network",
+        "Sent": 14,
+        "Errors": 0
+      },
+      {
+        "Route": "GET /plan",
+        "Sent": 12,
+        "Errors": 0
+      },
+      {
+        "Route": "GET /readyz",
+        "Sent": 8,
+        "Errors": 0
+      },
+      {
+        "Route": "GET /runs",
+        "Sent": 10,
+        "Errors": 0
+      },
+      {
+        "Route": "GET /settings",
+        "Sent": 17,
+        "Errors": 0
+      },
+      {
+        "Route": "GET /start",
+        "Sent": 5,
+        "Errors": 0
+      }
+    ],
+    "Sent": 148,
+    "Rate": 4.9041766728371305,
+    "ErrorRate": 0,
+    "P95Ms": 3.191,
+    "Regressed": null,
+    "Refused": null
+  },
+  "Egress": {
+    "Allowed": 0,
+    "Refused": 313,
+    "Captured": 27,
+    "Mocked": 0,
+    "Surprises": null,
+    "Sandbox": 0,
+    "Substituted": 0,
+    "Unsubstituted": 0,
+    "UnsubstitutedHosts": null
+  },
+  "Verification": {
+    "Clean": true,
+    "Columns": 483,
+    "RowsSampled": 7623,
+    "Findings": null,
+    "Unavailable": ""
+  },
+  "Cleanup": {
+    "Removed": 13,
+    "Pending": null,
+    "Error": ""
+  },
+  "Insights": {
+    "Sequential": null,
+    "Slowest": "SELECT c.table_schema, c.table_name, c.column_name, c.data_type FROM information_schema.columns c JOIN information_schema.tables t ON t.table_schema = c.table_…",
+    "SlowestMs": 291.732614,
+    "Unused": [
+      "events_default.events_default_org_id_env_id_sequence_idx",
+      "events_default.events_default_org_id_received_at_idx",
+      "users.users_email_idx",
+      "environments.environments_repo_idx",
+      "network_rules.network_rules_pending_idx",
+      "sessions.sessions_expiry_idx",
+      "environment_usage.environment_usage_org_idx",
+      "email_signin_tokens.email_signin_tokens_expiry_idx",
+      "admin_sessions.admin_sessions_user_idx",
+      "environments.environments_state_idx",
+      "github_installations.github_installations_org_idx",
+      "invitations.invitations_org_created_idx",
+      "network_rules.network_rules_scope_idx",
+      "recruitment_applications.recruitment_applications_queue",
+      "admin_audit_entries.admin_audit_actor_idx",
+      "engine_tokens.engine_tokens_org_idx",
+      "admin_sessions.admin_sessions_expiry_idx",
+      "environment_usage.environment_usage_open_idx",
+      "environments.environments_live_idx",
+      "analytics_events_2027_02.analytics_events_2027_02_occurred_at_name_idx"
+    ],
+    "Missing": null
+  },
+  "coverage": {
+    "total": 85,
+    "exercised": 15,
+    "targeted": 0,
+    "untouched": 70,
+    "ratio": 0.17647058823529413,
+    "by_kind": [
+      {
+        "kind": "page",
+        "total": 82,
+        "exercised": 15,
+        "targeted": 0,
+        "untouched": 67
+      },
+      {
+        "kind": "api",
+        "total": 3,
+        "exercised": 0,
+        "targeted": 0,
+        "untouched": 3
+      }
+    ],
+    "routes": [
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/about",
+        "source": "www/app/about/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/acceptable-use",
+        "source": "www/app/acceptable-use/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/admin/administration/admins",
+        "source": "console/app/admin/administration/admins/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/admin/administration/analytics",
+        "source": "console/app/admin/administration/analytics/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/admin/administration/configuration",
+        "source": "console/app/admin/administration/configuration/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/admin/administration/leads",
+        "source": "console/app/admin/administration/leads/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/admin/administration/website",
+        "source": "console/app/admin/administration/website/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/admin/customers/billing",
+        "source": "console/app/admin/customers/billing/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/admin/customers/support",
+        "source": "console/app/admin/customers/support/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/admin/customers/users",
+        "source": "console/app/admin/customers/users/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/admin/customers/users/organization",
+        "source": "console/app/admin/customers/users/organization/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/admin/operations/email",
+        "source": "console/app/admin/operations/email/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/admin/operations/incidents",
+        "source": "console/app/admin/operations/incidents/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/admin/operations/infrastructure",
+        "source": "console/app/admin/operations/infrastructure/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/admin/operations/logs",
+        "source": "console/app/admin/operations/logs/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/admin/platform/api-keys",
+        "source": "console/app/admin/platform/api-keys/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/admin/platform/integrations",
+        "source": "console/app/admin/platform/integrations/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/admin/platform/mcp",
+        "source": "console/app/admin/platform/mcp/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/admin/platform/repositories",
+        "source": "console/app/admin/platform/repositories/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/admin/product/branches",
+        "source": "console/app/admin/product/branches/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/admin/product/experiments",
+        "source": "console/app/admin/product/experiments/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/admin/product/runs",
+        "source": "console/app/admin/product/runs/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/admin/product/runs/detail",
+        "source": "console/app/admin/product/runs/detail/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/admin/product/runs/watch",
+        "source": "console/app/admin/product/runs/watch/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/admin/product/safe-state",
+        "source": "console/app/admin/product/safe-state/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/admin/product/twins",
+        "source": "console/app/admin/product/twins/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/admin/product/twins/detail",
+        "source": "console/app/admin/product/twins/detail/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/admin/security/audit",
+        "source": "console/app/admin/security/audit/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/admin/security/center",
+        "source": "console/app/admin/security/center/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/admin/security/data-governance",
+        "source": "console/app/admin/security/data-governance/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/analytics",
+        "source": "console/app/(app)/analytics/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/blog",
+        "source": "www/app/blog/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/blog/[slug]",
+        "source": "www/app/blog/[slug]/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/careers",
+        "source": "www/app/careers/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/case-studies",
+        "source": "www/app/case-studies/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/case-studies/agentrail",
+        "source": "www/app/case-studies/agentrail/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/changelog",
+        "source": "www/app/changelog/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/cms-page-preview",
+        "source": "www/app/cms-page-preview/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/cms-preview",
+        "source": "www/app/cms-preview/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/connect-mcp",
+        "source": "console/app/connect-mcp/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/contact",
+        "source": "www/app/contact/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/developer-policy",
+        "source": "www/app/developer-policy/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/device",
+        "source": "console/app/device/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/exits",
+        "source": "console/app/(app)/exits/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/export",
+        "source": "console/app/export/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/invite",
+        "source": "console/app/invite/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/keys",
+        "source": "console/app/(app)/keys/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/pages",
+        "source": "www/app/pages/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/pricing",
+        "source": "www/app/pricing/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/privacy",
+        "source": "www/app/privacy/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/product",
+        "source": "www/app/product/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/product/architecture",
+        "source": "www/app/product/architecture/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/product/change-intelligence",
+        "source": "www/app/product/change-intelligence/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/product/crowdi",
+        "source": "www/app/product/crowdi/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/product/exploratory-users",
+        "source": "www/app/product/exploratory-users/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/product/fidelity",
+        "source": "www/app/product/fidelity/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/product/oracle",
+        "source": "www/app/product/oracle/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/product/report",
+        "source": "www/app/product/report/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/product/workload",
+        "source": "www/app/product/workload/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/request-demo",
+        "source": "www/app/request-demo/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/security",
+        "source": "www/app/security/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/signin",
+        "source": "www/app/signin/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/signup",
+        "source": "www/app/signup/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/solutions",
+        "source": "www/app/solutions/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/solutions/[slug]",
+        "source": "www/app/solutions/[slug]/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/status",
+        "source": "www/app/status/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/terms",
+        "source": "www/app/terms/page.tsx",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "api",
+        "method": "GET",
+        "pattern": "/blog/rss.xml",
+        "source": "www/app/blog/rss.xml/route.ts",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "api",
+        "method": "GET",
+        "pattern": "/llms-full.txt",
+        "source": "www/app/llms-full.txt/route.ts",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "api",
+        "method": "GET",
+        "pattern": "/llms.txt",
+        "source": "www/app/llms.txt/route.ts",
+        "framework": "next-app",
+        "status": "untouched"
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/",
+        "source": "console/app/(app)/page.tsx",
+        "framework": "next-app",
+        "status": "exercised",
+        "by": [
+          "load"
+        ]
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/[...cmsPath]",
+        "source": "www/app/[...cmsPath]/page.tsx",
+        "framework": "next-app",
+        "status": "exercised",
+        "by": [
+          "exploration:answer-the-getting-started-questions",
+          "exploration:ask-for-a-link-as-a-visitor",
+          "exploration:change-the-billing-contact-as-the-owner",
+          "exploration:find-a-run-as-a-viewer",
+          "exploration:find-the-operator-door-as-a-visitor",
+          "exploration:invite-somebody-as-the-viewer",
+          "exploration:look-at-load-and-masking-as-the-owner",
+          "exploration:move-to-the-team-plan-as-the-owner",
+          "exploration:review-the-queue-as-the-operator",
+          "exploration:sign-a-terminal-in-as-the-owner",
+          "load",
+          "workflow:a-viewer-cannot-change-a-role",
+          "workflow:a-viewer-cannot-edit-policy",
+          "workflow:a-visitor-finds-the-operator-door",
+          "workflow:a-visitor-is-asked-to-sign-in",
+          "workflow:an-operator-who-is-also-a-customer-can-start-checkout",
+          "workflow:an-operator-who-is-also-a-customer-marks-an-application-reviewed",
+          "workflow:edit-a-network-policy",
+          "workflow:get-started-as-the-owner",
+          "workflow:invite-a-teammate",
+          "workflow:open-a-run",
+          "workflow:open-the-plan-page",
+          "workflow:open-the-settings-page",
+          "workflow:read-the-audit-log",
+          "workflow:read-the-command-line-page",
+          "workflow:read-why-a-run-failed",
+          "workflow:see-who-is-in-the-organization",
+          "workflow:sign-in-with-a-link",
+          "workflow:the-operator-sees-what-needs-an-operator",
+          "workflow:view-the-environment-matrix"
+        ]
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/admin",
+        "source": "console/app/admin/page.tsx",
+        "framework": "next-app",
+        "status": "exercised",
+        "by": [
+          "exploration:find-the-operator-door-as-a-visitor",
+          "exploration:review-the-queue-as-the-operator",
+          "load",
+          "workflow:a-visitor-finds-the-operator-door",
+          "workflow:the-operator-sees-what-needs-an-operator"
+        ]
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/admin/administration/applications",
+        "source": "console/app/admin/administration/applications/page.tsx",
+        "framework": "next-app",
+        "status": "exercised",
+        "by": [
+          "workflow:an-operator-who-is-also-a-customer-marks-an-application-reviewed"
+        ]
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/audit",
+        "source": "console/app/(app)/audit/page.tsx",
+        "framework": "next-app",
+        "status": "exercised",
+        "by": [
+          "exploration:invite-somebody-as-the-viewer",
+          "load",
+          "workflow:read-the-audit-log"
+        ]
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/cli",
+        "source": "console/app/(app)/cli/page.tsx",
+        "framework": "next-app",
+        "status": "exercised",
+        "by": [
+          "exploration:find-a-run-as-a-viewer",
+          "exploration:invite-somebody-as-the-viewer",
+          "exploration:sign-a-terminal-in-as-the-owner",
+          "load",
+          "workflow:read-the-command-line-page"
+        ]
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/environments",
+        "source": "console/app/(app)/environments/page.tsx",
+        "framework": "next-app",
+        "status": "exercised",
+        "by": [
+          "exploration:answer-the-getting-started-questions",
+          "exploration:ask-for-a-link-as-a-visitor",
+          "exploration:find-a-run-as-a-viewer",
+          "load",
+          "workflow:a-visitor-is-asked-to-sign-in",
+          "workflow:sign-in-with-a-link",
+          "workflow:view-the-environment-matrix"
+        ]
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/load",
+        "source": "console/app/(app)/load/page.tsx",
+        "framework": "next-app",
+        "status": "exercised",
+        "by": [
+          "exploration:answer-the-getting-started-questions",
+          "exploration:look-at-load-and-masking-as-the-owner"
+        ]
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/masking",
+        "source": "console/app/(app)/masking/page.tsx",
+        "framework": "next-app",
+        "status": "exercised",
+        "by": [
+          "exploration:invite-somebody-as-the-viewer"
+        ]
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/members",
+        "source": "console/app/(app)/members/page.tsx",
+        "framework": "next-app",
+        "status": "exercised",
+        "by": [
+          "exploration:invite-somebody-as-the-viewer",
+          "load",
+          "workflow:a-viewer-cannot-change-a-role",
+          "workflow:invite-a-teammate",
+          "workflow:see-who-is-in-the-organization"
+        ]
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/network",
+        "source": "console/app/(app)/network/page.tsx",
+        "framework": "next-app",
+        "status": "exercised",
+        "by": [
+          "exploration:invite-somebody-as-the-viewer",
+          "load",
+          "workflow:a-viewer-cannot-edit-policy",
+          "workflow:edit-a-network-policy"
+        ]
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/plan",
+        "source": "console/app/(app)/plan/page.tsx",
+        "framework": "next-app",
+        "status": "exercised",
+        "by": [
+          "exploration:invite-somebody-as-the-viewer",
+          "exploration:move-to-the-team-plan-as-the-owner",
+          "load",
+          "workflow:an-operator-who-is-also-a-customer-can-start-checkout",
+          "workflow:open-the-plan-page"
+        ]
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/runs",
+        "source": "console/app/(app)/runs/page.tsx",
+        "framework": "next-app",
+        "status": "exercised",
+        "by": [
+          "exploration:find-a-run-as-a-viewer",
+          "load",
+          "workflow:open-a-run",
+          "workflow:read-why-a-run-failed"
+        ]
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/settings",
+        "source": "console/app/(app)/settings/page.tsx",
+        "framework": "next-app",
+        "status": "exercised",
+        "by": [
+          "exploration:change-the-billing-contact-as-the-owner",
+          "load",
+          "workflow:open-the-settings-page"
+        ]
+      },
+      {
+        "kind": "page",
+        "method": "GET",
+        "pattern": "/start",
+        "source": "console/app/(app)/start/page.tsx",
+        "framework": "next-app",
+        "status": "exercised",
+        "by": [
+          "exploration:answer-the-getting-started-questions",
+          "load",
+          "workflow:get-started-as-the-owner"
+        ]
+      }
+    ],
+    "unmatched_observed": [
+      "HEAD /audit",
+      "HEAD /cli",
+      "HEAD /environments",
+      "HEAD /load",
+      "HEAD /masking",
+      "HEAD /members",
+      "HEAD /network",
+      "HEAD /plan",
+      "HEAD /runs",
+      "POST /auth/email",
+      "POST /trpc/admin.administration.applications.review",
+      "POST /trpc/invitations.create",
+      "POST /trpc/subscriptions.checkout",
+      "POST /v1/admin/signin"
+    ],
+    "unmatched_observed_count": 14,
+    "detected": [
+      "next-app"
+    ],
+    "notes": [
+      "1 routes share a method and path across more than one source (for example GET /), such as several apps in one repository, and are counted once, so reaching one counts for all of them."
+    ],
+    "min_ratio": 0,
+    "below_minimum": false
+  },
+  "Chaos": null,
+  "InterfaceInspected": true,
+  "Notes": [
+    "the run's recordings stayed on this machine: this organization has not turned on artifact storage. An administrator can turn it on in the console under Settings, Artifacts",
+    "no baseline, so query counts are not compared. Save one on the base branch with 'af ci --save-baseline baseline.json' and pass it here with --baseline",
+    "the base and this change are the same commit, so the side-effect comparison had nothing to compare",
+    "Interface: 20 screens, 108 flows and 0 longer walks, up to 0 steps from the start page. There is always another flow: about 100 in 100 more would show something new. Never reached: /, /about, /acceptable-use, /admin, /admin/administration/admins, and 64 more."
+  ],
+  "Skipped": "",
+  "Duration": "7m7s",
+  "phases": [
+    {
+      "phase": "up",
+      "start": 0.003023763,
+      "seconds": 47.472089584
+    },
+    {
+      "phase": "up/policy",
+      "start": 0.0030423660000000003,
+      "seconds": 0.000041622
+    },
+    {
+      "phase": "up/secrets",
+      "start": 0.00308925,
+      "seconds": 0.069180375
+    },
+    {
+      "phase": "up/database",
+      "start": 0.072290816,
+      "seconds": 1.255194804
+    },
+    {
+      "phase": "up/build",
+      "start": 0.072379285,
+      "seconds": 28.201456684,
+      "detail": "1 built, 0 cached"
+    },
+    {
+      "phase": "up/datastores",
+      "start": 1.327495107,
+      "seconds": 0.000002256
+    },
+    {
+      "phase": "up/platform-env",
+      "start": 1.327498589,
+      "seconds": 0.000001989
+    },
+    {
+      "phase": "up/network",
+      "start": 28.273846471000002,
+      "seconds": 0.050416387
+    },
+    {
+      "phase": "up/spec",
+      "start": 28.324314666,
+      "seconds": 0.00039769
+    },
+    {
+      "phase": "up/start",
+      "start": 28.324720991,
+      "seconds": 18.148922502
+    },
+    {
+      "phase": "up/personas",
+      "start": 46.473654144,
+      "seconds": 0.243463522
+    },
+    {
+      "phase": "up/personas/auth-site",
+      "start": 46.473655891,
+      "seconds": 0.000049678
+    },
+    {
+      "phase": "up/personas/provision",
+      "start": 46.473708571,
+      "seconds": 0.243389406
+    },
+    {
+      "phase": "verify-masking",
+      "start": 47.475115041,
+      "seconds": 0.591998919
+    },
+    {
+      "phase": "explore",
+      "start": 48.067115067,
+      "seconds": 49.226655074
+    },
+    {
+      "phase": "access-probes",
+      "start": 97.293771239,
+      "seconds": 19.813501226
+    },
+    {
+      "phase": "agents",
+      "start": 117.107282483,
+      "seconds": 54.587310069
+    },
+    {
+      "phase": "agents/status",
+      "start": 117.107283433,
+      "seconds": 0.007956655
+    },
+    {
+      "phase": "agents/personas",
+      "start": 117.115251111,
+      "seconds": 0.230717893
+    },
+    {
+      "phase": "agents/agents",
+      "start": 117.34719107500001,
+      "seconds": 51.562717669
+    },
+    {
+      "phase": "agents/invariants",
+      "start": 168.90992743700002,
+      "seconds": 0.014351673
+    },
+    {
+      "phase": "agents/evidence",
+      "start": 168.92432037,
+      "seconds": 2.142916649
+    },
+    {
+      "phase": "db-insights",
+      "start": 171.972740949,
+      "seconds": 1.009208957
+    },
+    {
+      "phase": "load",
+      "start": 172.981951633,
+      "seconds": 30.186470603
+    },
+    {
+      "phase": "security",
+      "start": 203.168422958,
+      "seconds": 31.605168807
+    },
+    {
+      "phase": "interface",
+      "start": 234.773592717,
+      "seconds": 189.278414431
+    },
+    {
+      "phase": "chaos",
+      "start": 424.052008196,
+      "seconds": 0.000001103
+    }
+  ],
+  "DocsBase": "",
+  "drafted": false,
+  "empty_source": false
+}

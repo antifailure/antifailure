@@ -159,7 +159,7 @@ change.`),
 				// that a run which dies before the workflows still knows how
 				// many it was supposed to run. Reading it later would put it
 				// behind exactly the failures it exists to describe.
-				Declared: len(m.Workflows) + len(m.TerminalWorkflows),
+				Declared: declaredWorkflows(m),
 				Drafted:  drafted != nil,
 			}
 			if drafted != nil {
@@ -763,6 +763,13 @@ func exploreConfigured(
 	if observed != nil {
 		into.Results = observed.Explorations
 	}
+}
+
+// declaredWorkflows is how many workflows a run has to give an answer for. The
+// results hold both kinds, so counting only the ones in a browser let a terminal
+// result stand in for a missing one.
+func declaredWorkflows(m *schema.Manifest) int {
+	return len(m.Workflows) + len(m.TerminalWorkflows)
 }
 
 // accessProber runs the security access-probe pass. An interface for the same
