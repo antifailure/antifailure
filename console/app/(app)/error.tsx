@@ -14,11 +14,11 @@ import { Button } from "@/components/ui";
 export default function PageError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
   return (
     <div className="px-6 py-12 text-center" role="alert">
-      <p className="text-[14px] font-medium text-ink">That page stopped rendering</p>
+      <p className="text-[14px] font-medium text-ink">This page stopped working</p>
       <p className="mx-auto mt-2 max-w-[52ch] text-[13px] leading-6 text-muted">
         {error.digest
-          ? "Something on this page threw before it could draw. Trying again re-renders it; if it stops again, the reference below is what to send us."
-          : "Something on this page threw before it could draw. Trying again re-renders it."}
+          ? "Something on this page failed to load. Try again. If it fails again, send us the reference below."
+          : "Something on this page failed to load. Try again."}
       </p>
       {error.digest ? (
         <p className="mt-2 font-mono text-[12px] text-muted">Reference: {error.digest}</p>

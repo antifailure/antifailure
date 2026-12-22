@@ -57,8 +57,8 @@ function Traffic({ result }: { result: RunResult }) {
           className="border-b border-rule bg-[rgba(138,90,0,0.07)] px-4 py-2.5 text-[12.5px] leading-6 text-warn"
         >
           This run asked for {rate(result.targetRate)} requests per second and achieved{" "}
-          {rate(result.achievedRate)}, {percent(short)} short. The application did not keep up with
-          the rate it was sent, so every latency figure below was measured under a queue.
+          {rate(result.achievedRate)}, {percent(short)} short. Your app did not keep up, so the latencies below include time spent waiting in a
+          queue.
         </p>
       ) : null}
       <dl className="grid grid-cols-2 gap-x-6 gap-y-5 px-4 py-4 sm:grid-cols-4">
@@ -115,9 +115,8 @@ function Workflows({ result }: { result: RunResult }) {
           role="alert"
           className="border-b border-rule bg-[rgba(138,90,0,0.07)] px-4 py-2.5 text-[12.5px] leading-6 text-warn"
         >
-          This run had {count(result.workflows)} workflows to drive and none of them passed, failed
-          or came back flaky. Nothing was checked, which is not the same as nothing being wrong. The
-          blocked and unverified counts beside this say which it was.
+          This run had {count(result.workflows)} workflows and none of them passed, failed or came back flaky, so nothing was checked. The
+          blocked and unverified counts show why.
         </p>
       ) : null}
       <dl className="grid grid-cols-2 gap-x-6 gap-y-5 px-4 py-4 sm:grid-cols-4">
@@ -128,13 +127,13 @@ function Workflows({ result }: { result: RunResult }) {
         <Stat
           label="Blocked"
           value={count(result.workflowsBlocked)}
-          note="never reached the application"
+          note="never reached your app"
           tone={(result.workflowsBlocked ?? 0) > 0 ? "warn" : undefined}
         />
         <Stat
           label="Unverified"
           value={count(result.workflowsUnverified)}
-          note="ran and proved nothing"
+          note="ran, but nothing was checked"
           tone={(result.workflowsUnverified ?? 0) > 0 ? "warn" : undefined}
         />
         <Stat label="Steps" value={count(result.steps)} />
@@ -166,7 +165,7 @@ function Wander({ result }: { result: RunResult }) {
       <Stat
         label="Findings"
         value={count(result.findings)}
-        note="places the application cost somebody effort"
+        note="places that were hard to use"
         tone={(result.findings ?? 0) > 0 ? "warn" : undefined}
       />
       <Stat label="Took" value={duration(result.durationMs)} />
@@ -210,9 +209,8 @@ function SQLWorkload({ result }: { result: RunResult }) {
           role="status"
           className="border-b border-rule bg-[rgba(150,32,32,0.07)] px-4 py-2.5 text-[12.5px] leading-6 text-fail"
         >
-          This run committed no transaction, so it measured neither a throughput nor a latency.
-          Every threshold it carries passed over an empty measurement, which is not the same as
-          passing.
+          This run committed no transactions, so it has no throughput or latency. Any threshold
+          that passed had nothing to measure.
         </p>
       ) : null}
       {flat ? (
@@ -220,9 +218,8 @@ function SQLWorkload({ result }: { result: RunResult }) {
           role="status"
           className="border-b border-rule bg-[rgba(138,90,0,0.07)] px-4 py-2.5 text-[12.5px] leading-6 text-warn"
         >
-          The server never had more than one of this run&apos;s transactions open at a time, so
-          nothing here was measured under contention. The client count says what was asked for;
-          this is what the database saw.
+          The server never had more than one of this run&apos;s transactions open at a time.
+          These numbers do not show how your database behaves when transactions compete.
         </p>
       ) : null}
       <dl className="grid grid-cols-2 gap-x-6 gap-y-5 px-4 py-4 sm:grid-cols-4">
@@ -258,7 +255,7 @@ function SQLWorkload({ result }: { result: RunResult }) {
           value={count(result.peakOpenTransactions)}
           note={
             result.peakOpenTransactions === null
-              ? "nobody sampled pg_stat_activity"
+              ? "pg_stat_activity was not sampled"
               : "transactions the server held at one instant"
           }
           tone={flat ? "warn" : undefined}
@@ -268,7 +265,7 @@ function SQLWorkload({ result }: { result: RunResult }) {
           value={count(result.rowsTouched)}
           note={
             foundNothing
-              ? "the statements matched nothing, so this is the cost of finding nothing"
+              ? "the statements matched no rows"
               : "returned or changed"
           }
           tone={foundNothing ? "warn" : undefined}
@@ -278,9 +275,9 @@ function SQLWorkload({ result }: { result: RunResult }) {
           value={count(result.lockWaits)}
           note={
             result.lockWaits === null
-              ? "nothing read the wait queues"
+              ? "lock waits were not sampled"
               : result.lockWaits === 0
-                ? "no client of this run was seen queueing"
+                ? "no client was seen waiting"
                 : `${duration(result.lockWaitMs)} of waiting, sampled`
           }
           tone={blocked ? "warn" : undefined}
@@ -344,13 +341,11 @@ export function ErrorReasons({ result }: { result: RunResult }) {
   if (result.errorReasons.length === 0) {
     return result.kind === "sql_workload" ? (
       <Empty title="No failed transactions">
-        Every transaction this run attempted committed, and no deadlock or lost
-        race was retried on the way.
+        Every transaction committed, and none had to be retried.
       </Empty>
     ) : (
       <Empty title="No failed requests">
-        Every request this run sent came back without a transport error and
-        without a status at or above 500.
+        No request had a transport error or a status of 500 or above.
       </Empty>
     );
   }
@@ -396,14 +391,14 @@ export function ErrorReasons({ result }: { result: RunResult }) {
                 {REASON_NOTES[e.reason] ?? (
                   <span className="text-dim">
                     {/^\d{3}$/.test(e.reason)
-                      ? "The application answered with this status."
+                      ? "Your app answered with this status."
                       : /^SQLSTATE /.test(e.reason)
                         ? // The engine names the SQLSTATEs a concurrent workload
                           // produces and passes the rest through as the code. A
                           // code is not nothing: it is the one string that finds
                           // the answer, so say where rather than shrugging.
-                          `The server refused the statement with this SQLSTATE, which this console has no note for. Postgres lists every code in Appendix A of its documentation.`
-                        : "A reason this console has no note for. It came from the runner as written."}
+                          `The server refused the statement with this SQLSTATE. Postgres lists every code in Appendix A of its documentation.`
+                        : "Shown as the runner reported it. There is no further detail."}
                   </span>
                 )}
               </Td>
@@ -429,13 +424,12 @@ export function RefusedRoutes({ routes }: { routes: string[] }) {
   return (
     <div className="border-t border-rule px-4 py-4">
       <p className="text-[11px] font-medium uppercase tracking-[0.08em] text-dim">
-        Refused by the safe list
+        Not on the safe list
       </p>
       <p className="mt-1 max-w-[74ch] text-[12.5px] leading-6 text-muted">
-        {routes.length === 1 ? "One route was" : `${routes.length} routes were`} in this workload and
-        were not sent, because no safe pattern in the manifest matched. That is the default and
-        usually the right one: a generator that finds POST /checkout in an access log and runs it
-        four hundred times charges four hundred cards.
+        {routes.length === 1 ? "One route was" : `${routes.length} routes were`} in this workload but not sent, because no safe pattern in antifailure.yaml matched. This
+        is the default. It keeps a test from repeating a request such as POST /checkout and
+        charging cards.
       </p>
       <ul className="mt-3 space-y-1">
         {routes.map((r) => (
@@ -472,10 +466,9 @@ export function RefusedRoutes({ routes }: { routes: string[] }) {
 export function Thresholds({ thresholds }: { thresholds: ThresholdVerdict[] }) {
   if (thresholds.length === 0) {
     return (
-      <Empty title="Nothing was asserted">
-        This run measured what it did and judged none of it. A workload whose
-        manifest declares no assertions produces numbers to read, not a verdict
-        to act on.
+      <Empty title="No pass criteria">
+        antifailure.yaml sets no pass criteria for this workload, so its numbers were not
+        judged.
       </Empty>
     );
   }
@@ -496,7 +489,7 @@ export function Thresholds({ thresholds }: { thresholds: ThresholdVerdict[] }) {
             <Th>Scope</Th>
             {numeric ? <Th numeric>Threshold</Th> : null}
             {numeric ? <Th numeric>Observed</Th> : null}
-            <Th>Verdict</Th>
+            <Th>Result</Th>
             <Th>Detail</Th>
           </tr>
         </thead>
@@ -536,7 +529,7 @@ export function Thresholds({ thresholds }: { thresholds: ThresholdVerdict[] }) {
                   )}
                 </Td>
               ) : null}
-              <Td label="Verdict">
+              <Td label="Result">
                 <ThresholdVerdictBadge verdict={t.verdict} />
               </Td>
               <Td label="Detail" className="max-w-[40ch]">
@@ -640,9 +633,8 @@ function Delta({ r }: { r: RouteMetric }) {
 export function Routes({ routes }: { routes: RouteMetric[] }) {
   if (routes.length === 0) {
     return (
-      <Empty title="No per route measurement">
-        This run stored no route breakdown. That is not the same as a run in
-        which no route was touched.
+      <Empty title="No route numbers">
+        This run stored no numbers for each route.
       </Empty>
     );
   }
@@ -726,8 +718,8 @@ export function Routes({ routes }: { routes: RouteMetric[] }) {
       </TableWrap>
       {compared < sorted.length ? (
         <p className="border-t border-rule px-4 py-2.5 text-[12px] leading-5 text-dim">
-          {sorted.length - compared} of {sorted.length} routes have no production baseline, so they
-          carry no comparison and can never count as a regression. They are listed last.
+          {sorted.length - compared} of {sorted.length} routes have no production baseline, so they are not compared and cannot count as a
+          regression. They are listed last.
         </p>
       ) : null}
     </>
@@ -752,9 +744,7 @@ export function EvidenceList({ evidence }: { evidence: EvidenceItem[] }) {
   if (evidence.length === 0) {
     return (
       <Empty title="No evidence recorded">
-        This run stored nothing. Retention is a policy decision, so an empty
-        list can mean the run produced nothing or that what it produced was
-        never recorded here.
+        This run stored no files. It may have produced none, or they were not recorded here.
       </Empty>
     );
   }
@@ -850,7 +840,7 @@ export function CancelState({
       <p className="mt-2 max-w-[70ch] text-[12.5px] leading-6 text-muted">{meaning}</p>
       {outcome ? (
         <p className="mt-2 max-w-[70ch] text-[12.5px] leading-6 text-ink">
-          The runtime reported: {outcome}
+          The runner reported: {outcome}
         </p>
       ) : null}
       {detail ? (

@@ -24,7 +24,7 @@ import { replaySource, type LiveSource } from "@/lib/live-client";
  * it that relay URL, and the recorded replay is what the page shows by default.
  */
 const BOUNDARY_NOTE =
-  "The video and the frames stream from the runner edge. This portal holds a reference and a hash, never the bytes: no body, no log, no screenshot is served from here.";
+  "The video streams from the machine running the tests. This portal stores only a reference and a hash. It holds no request bodies, logs or screenshots.";
 
 export default function WatchRunPage() {
   return (
@@ -62,8 +62,8 @@ function WatchView() {
       title="Watch"
       lede={
         live
-          ? "A run, live, streaming from the runner edge."
-          : "A recorded run, replayed. Hand this page a signed relay URL to watch a live one."
+          ? "A live run, streaming from the machine running the tests."
+          : "A replay of a recorded run. To watch a live one, open this page with a signed stream URL."
       }
       actions={
         id ? (

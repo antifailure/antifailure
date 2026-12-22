@@ -67,9 +67,9 @@ const KIND_WORDS: Record<string, string> = {
 
 const KIND_HINTS: Record<string, string> = {
   engine:
-    "Belongs to the organization rather than to whoever made it, so it keeps working after that person leaves.",
-  cli: "Minted by af login for one person's machine, and it acts as them.",
-  oidc: "Minted per workflow job by trading a GitHub identity. Short lived, and tied to a binding.",
+    "Belongs to the organization, so it keeps working after the person who made it leaves.",
+  cli: "Created by af login on one person's machine. It acts as that person.",
+  oidc: "Created for one GitHub Actions job. Short lived.",
   mcp: "Approved by a person for a hosted MCP client. Reconnect the client to replace it.",
 };
 
@@ -212,8 +212,8 @@ function Credentials() {
       title="Credentials"
       note={
         mayRevoke
-          ? "Revoking is immediate and cannot be undone. The customer reconnects an MCP client or creates a replacement engine credential with af token create."
-          : "Your role can read this list and not change it."
+          ? "Revoking is immediate and cannot be undone. The customer reconnects an MCP client or creates a new access token with af token create."
+          : "Your role can read this list but not change it."
       }
     >
       <FilterBar
@@ -230,7 +230,7 @@ function Credentials() {
             onChange: setKind,
             options: [
               { value: "", label: "Every kind" },
-              { value: "engine", label: "Engine" },
+              { value: "engine", label: "Access token" },
               { value: "cli", label: "Person" },
               { value: "oidc", label: "Workflow" },
               { value: "mcp", label: "MCP" },
@@ -263,7 +263,7 @@ function Credentials() {
               >
                 {search || kind || live
                   ? "Nothing on this installation matches those filters. Clearing them shows every credential, including revoked and expired ones."
-                  : "Nobody has created an engine token, signed in with af login, or connected a workflow identity yet. The first one appears here as soon as they do."}
+                  : "Access tokens, signed-in terminals and GitHub workflow identities appear here once a customer creates one."}
               </EmptyList>
             }
             footer={
@@ -346,12 +346,10 @@ function RevokeCredential({
     >
       <p>
         <strong className="font-medium text-ink">What this does:</strong> the next request
-        presenting this credential is refused. Anything already running keeps running until it next
-        calls the control plane.
+        presenting this credential is refused. Anything already running keeps running until its next request.
       </p>
       <p>
-        There is no way back. Only a hash of the value is stored, so nobody, including us, can
-        recover it. {credential ? <span className="font-mono">{credential.orgSlug}</span> : null}{" "}
+        You cannot undo this. Only a hash is stored, so nobody can recover the credential. {credential ? <span className="font-mono">{credential.orgSlug}</span> : null}{" "}
         {credential?.kind === "mcp" ? "reconnects their MCP client to approve a replacement." : <>creates a replacement themselves with <span className="font-mono">af token create</span>.</>}
       </p>
       {credential ? (
@@ -359,7 +357,7 @@ function RevokeCredential({
       ) : null}
       <Field
         label="Reason"
-        hint="Recorded in the platform audit chain and in the customer's own audit log, where they will read it. Required."
+        hint="Required. Recorded in the operator log and in the customer's own audit log, where they can read it."
       >
         <input
           className={inputClass}
@@ -400,7 +398,7 @@ function Bindings() {
       setResult(
         done.alreadyRevoked
           ? done.effect
-          : `${done.repository} can no longer trade a workflow identity for a token. ${done.tokensRevoked} live token${done.tokensRevoked === 1 ? "" : "s"} stopped working.`,
+          : `${done.repository} can no longer get tokens for its workflows. ${done.tokensRevoked} live token${done.tokensRevoked === 1 ? "" : "s"} stopped working.`,
       );
       setReason("");
       setRevoking(null);
@@ -441,7 +439,7 @@ function Bindings() {
     },
     {
       key: "lastUsed",
-      header: "Last minted",
+      header: "Last token",
       cell: (r) =>
         r.lastUsedAt === null ? (
           <span className="text-dim">Never</span>
@@ -473,7 +471,7 @@ function Bindings() {
   return (
     <Card
       title="GitHub workflow identities"
-      note="A binding lets workflows in one repository trade their own GitHub identity for a short lived token. Revoking one also revokes every token it has already minted."
+      note="A binding lets GitHub Actions in one repository get short lived tokens. Revoking a binding also revokes every token it created."
     >
       <FilterBar
         search={{
@@ -500,7 +498,7 @@ function Bindings() {
               >
                 {search
                   ? "No repository or organization on this installation matches that. Clear the search to see every binding."
-                  : "No customer has connected a GitHub workflow identity yet. Until one does, their workflows authenticate with a static engine token instead, which is in the list above."}
+                  : "No customer has connected a GitHub workflow identity yet. Their workflows use an access token from the list above."}
               </EmptyList>
             }
             footer={
@@ -532,19 +530,16 @@ function Bindings() {
         onConfirm={() => void run()}
       >
         <p>
-          <strong className="font-medium text-ink">What this does:</strong> no workflow in that
-          repository can trade its identity for a token again, and the{" "}
+          <strong className="font-medium text-ink">What this does:</strong> no workflow in that repository can get a token again, and the{" "}
           {revoking?.liveTokens ?? 0} token
-          {(revoking?.liveTokens ?? 0) === 1 ? "" : "s"} it has already minted stop working on their
-          next request.
+          {(revoking?.liveTokens ?? 0) === 1 ? "" : "s"} it already created stop working on their next request.
         </p>
         <p>
-          A revocation that left the issued tokens alive would not be a revocation, which is why
-          both happen together.
+          The binding and its tokens are revoked together.
         </p>
         <Field
           label="Reason"
-          hint="Recorded in the platform audit chain and in the customer's own audit log. Required."
+          hint="Required. Recorded in the operator log and in the customer's own audit log."
         >
           <input
             className={inputClass}

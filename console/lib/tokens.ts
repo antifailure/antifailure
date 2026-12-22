@@ -52,7 +52,7 @@ export function kindLabel(kind: string): string {
   if (kind === "cli") return "terminal";
   if (kind === "mcp") return "MCP client";
   if (kind === "oidc") return "workflow identity";
-  return "engine token";
+  return "access token";
 }
 
 /**

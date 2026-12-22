@@ -87,12 +87,12 @@ export function verdictTone(v: Verdict): Tone {
 /**
  * What a run found, or that it has not found anything.
  *
- * A run with no verdict does not get a blank cell. "No verdict" is a real
+ * A run with no verdict does not get a blank cell. "No result" is a real
  * answer and it is the correct one for a run still going or one nothing ever
  * reported on, where a blank reads as a value that failed to load.
  */
 export function VerdictBadge({ verdict }: { verdict: Verdict | null }) {
-  if (verdict === null) return <Badge tone="neutral">No verdict</Badge>;
+  if (verdict === null) return <Badge tone="neutral">No result</Badge>;
   return <Badge tone={verdictTone(verdict)}>{VERDICT_FACTS[verdict].label}</Badge>;
 }
 

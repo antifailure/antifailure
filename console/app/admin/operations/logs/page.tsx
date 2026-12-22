@@ -133,7 +133,7 @@ export default function OperationsLogsPage() {
   return (
     <AdminPage
       href="/admin/operations/logs"
-      lede="What is failing across every organization, and what is arriving from the engines. Built from the control plane's own failures, run outcomes and the event stream, which is what this installation records."
+      lede="What is failing across every organization, and which events are arriving. It uses this installation's own errors, run results and events."
       actions={
         <>
           <Button
@@ -201,7 +201,7 @@ export default function OperationsLogsPage() {
                     // lower than every number beside it. The word "failures"
                     // lives in the note, where it has room.
                     {
-                      label: "This control plane",
+                      label: "This server",
                       value: failuresInWindow(failures.data),
                       note: noteForFailures(failures.data),
                     },
@@ -209,7 +209,7 @@ export default function OperationsLogsPage() {
                       label: "Failing runs",
                       value: o.failures.reduce((n, f) => n + f.runs, 0),
                       note: o.truncated.failures
-                        ? `across the top ${o.limit} groups, which is a cut list`
+                        ? `across the top ${o.limit} groups only`
                         : `across ${o.failures.length} ${o.failures.length === 1 ? "group" : "groups"}`,
                     },
                     {
@@ -229,7 +229,7 @@ export default function OperationsLogsPage() {
                           ? null
                           : Math.max(...o.eventTypes.map((t) => t.lagSeconds)),
                       unit: "seconds",
-                      note: "engine stamp to arrival here",
+                      note: "time from sent to received",
                     },
                   ]}
                 />
@@ -268,9 +268,9 @@ function failuresInWindow(view: FailureStoreView | null): number | null {
 /** What the number is over, including the two ways it is short of the truth. */
 function noteForFailures(view: FailureStoreView | null): string {
   if (!view) return "failures it caught in itself";
-  if (!view.status.recording) return "failures: nothing is being recorded on this replica";
+  if (!view.status.recording) return "failures: this server is not recording";
   if (view.truncated) {
-    return `failures, across the ${view.limit} most recent groups, which is a cut list`;
+    return `failures, across the ${view.limit} most recent groups only`;
   }
   const groups = view.failures.length;
   return `failures it caught in itself, across ${groups} ${groups === 1 ? "group" : "groups"}`;
@@ -319,11 +319,11 @@ function Freshness({
   }
   return (
     <p role="status" className={`text-[12.5px] leading-6 ${failed ? "text-warn" : "text-muted"}`}>
-      Updated <When value={at} />, by the control plane&apos;s clock.{" "}
+      Updated <When value={at} />, by the server&apos;s clock.{" "}
       {failed
-        ? `The last refresh did not land, so these are the last good numbers. It keeps trying every ${LIVE_MS / 1000} seconds.`
+        ? `The last refresh failed, so these are older numbers. It tries again every ${LIVE_MS / 1000} seconds.`
         : live
-          ? `Asking again every ${LIVE_MS / 1000} seconds while this tab is in front. The event stream below is paged and refreshes only when you ask it to.`
+          ? `Refreshes every ${LIVE_MS / 1000} seconds while this tab is in front. The event list below refreshes only when you ask.`
           : "Live updates are off, so these numbers stay as they are until you press Refresh."}
     </p>
   );
@@ -400,8 +400,8 @@ const CONTROL_PLANE_COLUMNS: Column<ControlPlaneFailure>[] = [
 function ControlPlaneFailuresCard({ state }: { state: ReturnType<typeof useFailureStore> }) {
   return (
     <Card
-      title="Control plane failures"
-      note="What this control plane caught in itself, grouped. A row is a kind of failure on a route, not a single occurrence, which is what keeps the table's size a function of the code rather than of how badly the day is going."
+      title="Server failures"
+      note="Errors in this server, grouped. Each row is one kind of failure on one route."
     >
       <Loaded state={state} skeleton={<TableSkeleton rows={4} cols={7} />}>
         {(view) => (
@@ -413,17 +413,14 @@ function ControlPlaneFailuresCard({ state }: { state: ReturnType<typeof useFailu
               keyOf={(f) => f.fingerprint}
               empty={
                 view.status.recording ? (
-                  <EmptyList title="This control plane has not failed in this window">
-                    No request reached either error handler in the period selected above. That is
-                    what a working installation looks like. Widen the window if you are looking for
-                    something older, and read the line above for whether anything is being recorded
-                    at all.
+                  <EmptyList title="No server failures in this window">
+                    No request failed in this window. Choose a longer window to look further
+                    back. The line above says whether failures are being recorded.
                   </EmptyList>
                 ) : (
                   <EmptyList title="Nothing is being recorded">
-                    This replica has AF_FAILURE_STORE turned off, so an empty list here means
-                    nothing was written down, not that nothing failed. Unset the variable and
-                    restart to record again.
+                    AF_FAILURE_STORE is turned off on this server, so failures are not recorded.
+                    Unset the variable and restart to record again.
                   </EmptyList>
                 )
               }
@@ -431,8 +428,8 @@ function ControlPlaneFailuresCard({ state }: { state: ReturnType<typeof useFailu
                 <div className="border-t border-rule px-4 py-3">
                   <span className="text-[12.5px] text-muted">
                     {view.truncated
-                      ? `The ${view.failures.length} most recent groups, cut at ${view.limit}. The store holds ${view.status.groups.toLocaleString()} in total.`
-                      : `All ${view.failures.length} ${view.failures.length === 1 ? "group" : "groups"} seen in this window. The store holds ${view.status.groups.toLocaleString()} in total, across every window.`}
+                      ? `The ${view.failures.length} most recent groups, up to ${view.limit}. There are ${view.status.groups.toLocaleString()} in total.`
+                      : `All ${view.failures.length} ${view.failures.length === 1 ? "group" : "groups"} seen in this window. There are ${view.status.groups.toLocaleString()} in total, across every window.`}
                   </span>
                 </div>
               }
@@ -462,19 +459,19 @@ function StoreState({ status }: { status: FailureStoreStatus }) {
   if (!status.recording) {
     problems.push({
       label: "not recording",
-      text: "The replica that answered has AF_FAILURE_STORE turned off, so it is writing nothing. During a rolling deploy one revision can be recording while another is not.",
+      text: "AF_FAILURE_STORE is turned off on the server that answered, so it records nothing. During a rolling deploy, one version can record while another does not.",
     });
   }
   if (status.atCap) {
     problems.push({
       label: "at the cap",
-      text: `The store is holding ${status.groups.toLocaleString()} groups against a cap of ${status.cap.toLocaleString()}, so a NEW kind of failure is being refused a row right now. Groups already here keep counting. The capped outcome on af_control_plane_failures_total counts what is being lost.`,
+      text: `${status.groups.toLocaleString()} groups are stored, and the cap is ${status.cap.toLocaleString()}. New kinds of failure are not recorded now. Existing groups keep counting. The capped outcome on af_control_plane_failures_total counts what is lost.`,
     });
   }
   if (status.retentionDays === null) {
     problems.push({
       label: "no retention",
-      text: "Nothing on this installation sweeps old groups: the retention pass needs AF_MAINTENANCE_DATABASE_URL or AF_MIGRATION_DATABASE_URL, because the application role is deliberately given no DELETE here. A group stays until somebody removes it, so read the dates rather than assuming a row is current.",
+      text: "Old groups are never deleted, so check the dates. To delete them on a schedule, set AF_MAINTENANCE_DATABASE_URL or AF_MIGRATION_DATABASE_URL.",
     });
   }
 
@@ -540,7 +537,7 @@ const FAILURE_COLUMNS: Column<FailureGroup>[] = [
   { key: "runs", header: "Runs", numeric: true, cell: (f) => f.runs.toLocaleString() },
   {
     key: "organizations",
-    header: "Tenants",
+    header: "Orgs",
     numeric: true,
     cell: (f) => f.organizations.toLocaleString(),
   },
@@ -552,7 +549,7 @@ function FailuresCard({ state }: { state: ReturnType<typeof useLogsOverview> }) 
   return (
     <Card
       title="Failures by code"
-      note="Workload runs that ended failed, timed out or abandoned. All three are failures to the person whose test did not run."
+      note="Workload runs that failed, timed out or were abandoned."
     >
       <Loaded state={state} skeleton={<TableSkeleton rows={5} cols={6} />}>
         {(o) => (
@@ -562,8 +559,8 @@ function FailuresCard({ state }: { state: ReturnType<typeof useLogsOverview> }) 
             keyOf={(f) => `${f.failureCode ?? "none"}:${f.kind}:${f.state}`}
             empty={
               <EmptyList title="Nothing failed in this window">
-                No workload run ended failed, timed out or abandoned in the period selected above.
-                Widen the window if you are looking for something older.
+                No workload run failed, timed out or was abandoned in this window. Choose a
+                longer window to look further back.
               </EmptyList>
             }
             footer={<Cut shown={o.failures.length} limit={o.limit} cut={o.truncated.failures} noun={{ one: "group", many: "groups" }} />}
@@ -593,11 +590,11 @@ const WORKFLOW_COLUMNS: Column<WorkflowFailure>[] = [
       </>
     ),
   },
-  { key: "value", header: "Verdict", cell: (w) => <StatusChip value={w.value} /> },
-  { key: "runs", header: "Verdicts", numeric: true, cell: (w) => w.runs.toLocaleString() },
+  { key: "value", header: "Result", cell: (w) => <StatusChip value={w.value} /> },
+  { key: "runs", header: "Results", numeric: true, cell: (w) => w.runs.toLocaleString() },
   {
     key: "organizations",
-    header: "Tenants",
+    header: "Orgs",
     numeric: true,
     cell: (w) => w.organizations.toLocaleString(),
   },
@@ -608,7 +605,7 @@ function WorkflowsCard({ state }: { state: ReturnType<typeof useLogsOverview> })
   return (
     <Card
       title="Workflows failing"
-      note="One workflow failing for several tenants at once is a product fault rather than a customer's."
+      note="A workflow that fails for several organizations at once is probably a fault in Antifailure."
     >
       <Loaded state={state} skeleton={<TableSkeleton rows={4} cols={5} />}>
         {(o) => (
@@ -618,9 +615,8 @@ function WorkflowsCard({ state }: { state: ReturnType<typeof useLogsOverview> })
             keyOf={(w) => `${w.workflow}:${w.value}`}
             empty={
               <EmptyList title="No workflow failed or was blocked">
-                Every verdict recorded in this window passed, was flaky, or went unverified. A
-                blocked workflow would appear here too, since a workflow nothing could run is not a
-                workflow that passed.
+                Every result in this window passed, was flaky or was unverified. Failed and
+                blocked workflows appear here.
               </EmptyList>
             }
             footer={<Cut shown={o.workflows.length} limit={o.limit} cut={o.truncated.workflows} noun={{ one: "workflow", many: "workflows" }} />}
@@ -665,7 +661,7 @@ function EventTypesCard({
     { key: "events", header: "Events", numeric: true, cell: (t) => t.events.toLocaleString() },
     {
       key: "organizations",
-      header: "Tenants",
+      header: "Orgs",
       numeric: true,
       cell: (t) => t.organizations.toLocaleString(),
     },
@@ -688,7 +684,7 @@ function EventTypesCard({
   return (
     <Card
       title="What is arriving"
-      note="Lag is the gap between the engine stamping an event and this control plane receiving it. Either timestamp alone looks fine while the pair is wrong."
+      note="Lag is the time between an event being sent and arriving here."
       actions={
         selected ? (
           <Button onClick={() => onSelect("")}>Clear filter</Button>
@@ -703,10 +699,8 @@ function EventTypesCard({
             keyOf={(t) => t.type}
             empty={
               <EmptyList title="No events arrived in this window">
-                Nothing has been received from any engine in the period selected above. On a live
-                installation that is an ingestion fault rather than a quiet day, and the system
-                health check for ingestion lag on the Infrastructure page is the next place to
-                look.
+                No events have arrived in this window. On a busy installation, this usually
+                means a fault. Check ingestion lag on the Infrastructure page.
               </EmptyList>
             }
             footer={<Cut shown={o.eventTypes.length} limit={o.limit} cut={o.truncated.eventTypes} noun={{ one: "type", many: "types" }} />}
@@ -779,8 +773,8 @@ function StreamCard({
       title="Event stream"
       note={
         type
-          ? `Filtered to ${type}. Field names and payload size only; the values are never returned.`
-          : "Newest first. Field names and payload size only; the values are never returned."
+          ? `Filtered to ${type}. Field names and payload size only; values are never shown.`
+          : "Newest first. Field names and payload size only; values are never shown."
       }
       actions={type ? <Button onClick={onClearType}>Clear filter</Button> : null}
     >
@@ -796,8 +790,8 @@ function StreamCard({
                 action={type ? <Button onClick={onClearType}>Clear the filter</Button> : undefined}
               >
                 {type
-                  ? "That type had traffic when the summary above was computed, or it was chosen from a wider window. Clear the filter or widen the window."
-                  : "Nothing has arrived from any engine in the period selected above."}
+                  ? "No events of that type arrived in this window. Clear the filter or choose a longer window."
+                  : "No events have arrived in this window. Choose a longer one."}
               </EmptyList>
             }
             footer={
@@ -839,37 +833,26 @@ function WhatIsNotRecorded() {
     <Card title="What this page cannot show you">
       <div className="space-y-3 px-4 py-4 text-[13px] leading-6 text-muted">
         <p className="max-w-[70ch]">
-          The control plane&apos;s own failures are grouped and counted, above. The
-          engine&apos;s are not. Nothing records an exception, a stack trace or a log line from a
-          run: those happen in a customer&apos;s environment and would need the engine to report
-          them. What you have for the engine side is arithmetic over run outcomes and the event
-          stream.
+          This page groups and counts this server&apos;s own failures. It does not record
+          exceptions, stack traces or log lines from a run, because those happen in a
+          customer&apos;s environment. For runs, it counts only results and events.
         </p>
         <p className="max-w-[70ch]">
-          The control plane store keeps no message and no stack, and that is a boundary rather than
-          an omission. A query failure from this stack renders as the whole statement with its
-          parameters after it, so an error message here can carry a tenant&apos;s event payload.
-          What is kept is the declared route, the method, the error class and the driver code, which
-          is exactly what the log line beside it already carried.
+          Server failures are stored without the error message or stack trace, because a message
+          can contain customer data. The route, method, error class and driver code are kept.
         </p>
         <p className="max-w-[70ch]">
-          It also carries no organization, so it cannot tell you how many tenants a control plane
-          failure touched. Writing one next to a failure would turn a small operational table into
-          tenant data. &quot;Failures by code&quot; above answers the per tenant question for the
-          engine side, which is where it is normally asked.
+          They are also stored without the organization, so you cannot see how many customers
+          one affected. For runs, &quot;Failures by code&quot; above shows this.
         </p>
         <p className="max-w-[70ch]">
-          Event payloads are deliberately not returned. The payload is the customer&apos;s data:
-          request bodies, database values, whatever the engine observed. The field names and the
-          size are enough to tell whether ingestion is working and what shape is arriving, and they
-          are not a copy of a tenant&apos;s data sitting in an operator&apos;s browser. Every read
-          on this page is recorded against the operator who made it.
+          Event payloads are not shown, because they can contain request bodies and database
+          values from a customer. You see only field names and sizes. Every read of this page is
+          recorded with the operator&apos;s name.
         </p>
         <p className="max-w-[70ch] text-dim">
-          <Badge tone="neutral">what would change this</Badge> Grouped exceptions from a run would
-          need a table with a fingerprint, an occurrence count and a stack trace, plus something on
-          the engine side that reports them. That is a schema change and an engine change, not a
-          page.
+          <Badge tone="neutral">what would change this</Badge> To group exceptions from runs, the af command would have to report them, and a new
+          table would have to store them.
         </p>
       </div>
     </Card>
@@ -900,7 +883,7 @@ function Cut({
     <div className="border-t border-rule px-4 py-3">
       <span className="text-[12.5px] text-muted">
         {cut
-          ? `The busiest ${things}. There are more: this is an aggregate, so it is capped at ${limit} rather than paged. Narrow the window to see further down the list.`
+          ? `The busiest ${things}. There are more, but this list stops at ${limit}. Choose a shorter window to see others.`
           : `All ${things}.`}
       </span>
     </div>

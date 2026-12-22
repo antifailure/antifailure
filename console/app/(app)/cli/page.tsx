@@ -88,20 +88,19 @@ function Install() {
   return (
     <Card
       title="Install the engine"
-      note="Install the command line and prepare its browser runner."
+      note="Install the af command line tool and the browser it tests with."
     >
       <div className="space-y-3 px-4 py-4">
         <CommandBlock command={INSTALL} said="Install command copied to the clipboard" />
         <p className="max-w-[74ch] text-[13px] leading-6 text-muted">
-          Downloads and verifies the release for your machine, then installs
-          <code className="font-mono"> af</code> and its runner under
-          <code className="font-mono"> ~/.antifailure</code>. Run this in a
-          terminal on the machine where you will test your application.
+          Run this on the machine where you will test your app. It downloads and verifies the
+          release, then installs <code className="font-mono">af</code> and its runner under{" "}
+          <code className="font-mono">~/.antifailure</code>.
         </p>
         <CommandBlock command="af runner install" said="Runner setup command copied to the clipboard" />
         <p className="max-w-[74ch] text-[13px] leading-6 text-muted">
-          With Node.js installed, this prepares the browser runner that executes
-          your workflows. Docker runs the isolated environment.
+          This sets up the browser that runs your workflows. It needs Node.js. Environments need
+          Docker.
         </p>
       </div>
     </Card>
@@ -133,14 +132,12 @@ function SignIn({ origin }: { origin: string | null }) {
           <CommandBlock command={command} said="Sign-in command copied to the clipboard" />
         )}
         <p className="max-w-[74ch] text-[13px] leading-6 text-muted">
-          Your terminal opens an approval page. Match its code to the one in
-          your terminal, then approve. The credential is stored securely on
-          your machine, so you do not need to copy a secret.
+          Your terminal opens an approval page. Check that the two codes match, then approve.
+          The credential is stored securely on your machine, so there is no secret to copy.
         </p>
         <p className="max-w-[74ch] text-[13px] leading-6 text-muted">
-          This lets the terminal report environments and results to your
-          organization. Managing members, policy and provider keys requires
-          separate permissions.
+          The terminal can then report environments and results to your organization. Managing
+          members, policy and provider keys needs separate permissions.
         </p>
         <div className="flex flex-wrap gap-2 pt-1">
           <LinkButton href="/device" variant="secondary">
@@ -148,9 +145,8 @@ function SignIn({ origin }: { origin: string | null }) {
           </LinkButton>
         </div>
         <p className="max-w-[74ch] text-[12px] leading-5 text-dim">
-          On a machine with no browser of its own, over ssh for instance, run{" "}
-          <code className="font-mono">af login --no-browser</code> and bring the
-          code here.
+          On a machine with no browser, such as one you reach over ssh, run{" "}
+          <code className="font-mono">af login --no-browser</code> and enter the code here.
         </p>
       </div>
     </Card>
@@ -169,7 +165,7 @@ function FirstRun() {
     <div id="first-run" className="scroll-mt-6">
     <Card
       title="Run your first check"
-      note="Run these in your application checkout. The environment runs on your machine; a signed-in terminal reports its results here."
+      note="Run these in your project folder. The environment runs on your machine, and a signed-in terminal reports its results here."
     >
       <div className="space-y-5 px-4 py-4">
         <div className="space-y-2">
@@ -177,62 +173,53 @@ function FirstRun() {
           <CommandBlock command="af init" said="af init copied to the clipboard" />
           <p className="max-w-[74ch] text-[13px] leading-6 text-muted">
             Reads your repository and writes{" "}
-            <code className="font-mono">antifailure.yaml</code>. Review the
-            services, database setup and network rules it detects, plus the test
-            accounts and workflows it proposes. A workflow describes something
-            a user should be able to do in your app.
+            <code className="font-mono">antifailure.yaml</code>. Review the services, database and network rules it finds, and the test users and
+            workflows it suggests. A workflow describes a task a user can do in your app.
           </p>
         </div>
         <div className="space-y-2">
           <h3 className="text-[14px] font-medium text-ink">2. Check what is ready</h3>
           <CommandBlock command="af start" said="af start copied to the clipboard" />
           <p className="max-w-[74ch] text-[13px] leading-6 text-muted">
-            Checks your machine and configuration, then names the next step.
-            Resolve the prerequisites it reports before continuing. You can
-            run this again whenever you are unsure what to do next.
+            Checks your machine and settings, then tells you the next step. Fix what it reports
+            before you continue. You can run it again at any time.
           </p>
         </div>
         <div className="space-y-2">
-          <h3 className="text-[14px] font-medium text-ink">3. Create an isolated environment</h3>
+          <h3 className="text-[14px] font-medium text-ink">3. Start an environment</h3>
           <CommandBlock command="af up" said="af up copied to the clipboard" />
           <p className="max-w-[74ch] text-[13px] leading-6 text-muted">
-            Builds and starts a copy of your app with its own database and
-            network policy. If the manifest names a production database, set
-            that variable and run{" "}
-            <code className="font-mono">af golden refresh</code> once first:
-            it makes the masked copy every branch is made from, and masking
-            replaces sensitive values before tests use it. The source database
-            is read, not rewritten. With no source, or once a golden exists,
-            this is the next command.
+            Starts a temporary copy of your app with its own database and network rules. If
+            antifailure.yaml names a production database, set that variable and run{" "}
+            <code className="font-mono">af golden refresh</code> once first. It makes a masked
+            copy, with sensitive values replaced. Your source database is only read. With no
+            source database, or once a masked copy exists, this is the next command.
           </p>
           <LinkButton href="https://antifailure.dev/docs/concepts/masking" variant="secondary">
             Understand masking
           </LinkButton>
         </div>
         <div className="space-y-2">
-          <h3 className="text-[14px] font-medium text-ink">4. Execute your workflows</h3>
+          <h3 className="text-[14px] font-medium text-ink">4. Run your workflows</h3>
           <CommandBlock command="af test" said="af test copied to the clipboard" />
           <p className="max-w-[74ch] text-[13px] leading-6 text-muted">
-            A run is one execution of the workflows in your manifest. The runner
-            uses your app in a browser and reports each verdict with evidence.
-            Open Runs to inspect the result. A blocked or unverified workflow
-            needs attention; it is not a successful test.
+            Runs the workflows in antifailure.yaml once. An agent uses your app in a browser and
+            reports each result with evidence. Open Runs to see them. A blocked or unverified
+            workflow did not pass, so look into it.
           </p>
           <LinkButton href="/runs" variant="secondary">View run results</LinkButton>
         </div>
         <div className="space-y-2">
-          <h3 className="text-[14px] font-medium text-ink">5. Remove the environment</h3>
+          <h3 className="text-[14px] font-medium text-ink">5. Delete the environment</h3>
           <CommandBlock command="af down" said="af down copied to the clipboard" />
           <p className="max-w-[74ch] text-[13px] leading-6 text-muted">
-            Stops and removes the resources created for this environment. Use
-            this after inspecting a result, including after a failed startup.
+            Stops and deletes everything created for this environment. Run it after you have
+            seen the results, and after a failed start.
           </p>
         </div>
         <p className="max-w-[74ch] text-[13px] leading-6 text-muted">
-          Once a signed in terminal runs an environment, it appears under
-          Environments and its runs under Runs. Until then those screens are
-          empty because nothing has happened yet, which is a different thing
-          from being broken.
+          Environments and runs from a signed-in terminal appear on the Environments and Runs
+          pages. Both pages stay empty until the first one.
         </p>
       </div>
     </Card>
@@ -261,17 +248,13 @@ function ForCI({ origin }: { origin: string | null }) {
   return (
     <Card
       title="Wire it into CI"
-      note="Only where GitHub cannot vouch for the job. A different credential, and it comes last."
+      note="Only for CI outside GitHub Actions. It uses a separate token."
     >
       <div className="space-y-5 px-4 py-4">
         <p className="max-w-[74ch] text-[13px] leading-6 text-muted">
-          A GitHub Actions job needs none of this. Give the job{" "}
-          <code className="font-mono">permissions: id-token: write</code> and the
-          engine trades the identity GitHub signs for that job for a short lived
-          credential of its own, so nothing is stored in your repository and
-          nothing has to be rotated. What follows is for an engine running
-          somewhere GitHub will not vouch for it: a self hosted runner outside
-          Actions, another CI system, or a machine that is nobody&rsquo;s laptop.
+          GitHub Actions needs no token. Give the job{" "}
+          <code className="font-mono">permissions: id-token: write</code> and each job gets its own short lived credential, so there is no secret to store or
+          rotate. Use the steps below for another CI system or a shared machine.
         </p>
         <div className="space-y-2">
           {plane === "" && origin === null ? (
@@ -287,30 +270,22 @@ function ForCI({ origin }: { origin: string | null }) {
             />
           )}
           <p className="max-w-[74ch] text-[13px] leading-6 text-muted">
-            Minting is a capability, so it is asked for by name and approved on
-            the screen that shows the words. A token from a plain{" "}
-            <code className="font-mono">af login</code> cannot make another one,
-            which is deliberate: a credential that can make credentials is a
-            credential worth stealing twice.
+            Creating a token needs an extra permission, which you approve in the browser. A
+            token from a plain{" "}
+            <code className="font-mono">af login</code> cannot create another one.
           </p>
         </div>
         <div className="space-y-2">
-          <CommandBlock command="af token create ci" said="Mint command copied to the clipboard" />
+          <CommandBlock command="af token create ci" said="Token command copied to the clipboard" />
           <p className="max-w-[74ch] text-[13px] leading-6 text-muted">
-            Prints the token once and stores nothing but its hash, so nothing
-            can show it again. It goes in{" "}
-            <code className="font-mono">AF_CONTROL_PLANE_TOKEN</code> wherever
-            that engine runs. It belongs to the organization rather than to you,
-            so it keeps working after you leave, and it carries no identity: it
-            can send events and read an environment back, and it cannot reach a
-            provider key, a member, or another token.
+            Prints the token once, so save it now. Only its hash is stored. Put it in{" "}
+            <code className="font-mono">AF_CONTROL_PLANE_TOKEN</code> where your CI runs af. It belongs to the organization, so it keeps working after you
+            leave. It can send events and read an environment. It cannot reach provider keys,
+            members or other tokens.
           </p>
         </div>
         <p className="max-w-[74ch] text-[12px] leading-5 text-dim">
-          No screen here can mint one. The route answers a terminal holding a
-          credential and never a browser holding a cookie, so a stolen session
-          cannot become a permanent one. It appears in the list below the moment
-          it exists.
+          Only a signed-in terminal can create a token. The new one appears in the list below.
         </p>
       </div>
     </Card>
@@ -391,10 +366,8 @@ function Tokens({ mayManage, csrf }: { mayManage: boolean; csrf: string }) {
     return (
       <Card title="Terminals and tokens">
         <p className="max-w-[74ch] px-4 py-4 text-[13px] leading-6 text-muted">
-          Seeing which machines can act as this organization, and taking one
-          away, is an owner&rsquo;s or an administrator&rsquo;s. Your role is
-          not one of those, so this list is not shown to you. Signing your own
-          terminal in above still works.
+          Only an owner or an admin can see and revoke these. You can still sign in your own
+          terminal above.
         </p>
       </Card>
     );
@@ -403,7 +376,7 @@ function Tokens({ mayManage, csrf }: { mayManage: boolean; csrf: string }) {
   return (
     <Card
       title="Terminals and tokens"
-      note="Everything that can act as this organization from outside a browser."
+      note="Everything outside a browser that can act for this organization."
     >
       {error ? (
         <p role="alert" className="border-b border-rule px-4 py-3 text-[12.5px] text-fail">
@@ -423,8 +396,7 @@ function Tokens({ mayManage, csrf }: { mayManage: boolean; csrf: string }) {
           if (rows.length === 0) {
             return (
               <Empty title="No terminal is signed in">
-                Nothing outside a browser can act as this organization yet. Run
-                the sign-in command above on a machine and it appears here.
+                Run the sign-in command above on a machine, and it appears here.
               </Empty>
             );
           }
@@ -436,9 +408,8 @@ function Tokens({ mayManage, csrf }: { mayManage: boolean; csrf: string }) {
                 // for the reason the note at the foot of this card gives.
                 <div className="border-b border-rule px-4 py-4">
                   <p className="max-w-[74ch] text-[13px] leading-6 text-muted">
-                    Nothing outside a browser can act as this organization right
-                    now. Everything below has expired or been revoked. Run the
-                    sign-in command above on a machine and it appears here.
+                    Everything below has expired or been revoked. Run the sign-in command above
+                    on a machine, and it appears here.
                   </p>
                 </div>
               ) : (
@@ -507,7 +478,7 @@ function Tokens({ mayManage, csrf }: { mayManage: boolean; csrf: string }) {
                       : `, in ${history.length.toLocaleString()} groups`}
                   </summary>
                   <p className="max-w-[74ch] px-4 pb-3 text-[12px] leading-5 text-dim">
-                    None of these can act as this organization.{" "}
+                    None of these can act for this organization.{" "}
                     {/* Only where there is one to explain. An organization that
                         has never run a GitHub Actions job has no workflow
                         identities in here, and a paragraph about how they are
@@ -515,17 +486,13 @@ function Tokens({ mayManage, csrf }: { mayManage: boolean; csrf: string }) {
                         thing that is not on their screen. */}
                     {shown.some((line) => line.kind === "oidc") ? (
                       <>
-                        A workflow identity is minted for one GitHub Actions run
-                        and expires fifteen minutes later, so they are grouped by
-                        the run that minted them and counted rather than listed
-                        one by one. They are removed a day after they expire; a
-                        revoked credential is kept, because the revocation is the
-                        record of it.
+                        A workflow identity belongs to one GitHub Actions run and expires after
+                        fifteen minutes. They are grouped by run here, and removed a day after
+                        they expire. Revoked credentials are kept as a record.
                       </>
                     ) : (
                       <>
-                        A revoked credential is kept, because the revocation is
-                        the record of it.
+                        Revoked credentials are kept as a record.
                       </>
                     )}
                   </p>
@@ -587,8 +554,7 @@ function Tokens({ mayManage, csrf }: { mayManage: boolean; csrf: string }) {
                   {history.length > shown.length ? (
                     <p className="max-w-[74ch] border-t border-rule px-4 py-3 text-[12px] leading-5 text-dim">
                       The {shown.length.toLocaleString()} most recent are shown, out of{" "}
-                      {history.length.toLocaleString()}. Every credential this control plane has
-                      issued is in the audit log, whether or not its row is still here.
+                      {history.length.toLocaleString()}. The audit log has every credential ever issued.
                     </p>
                   ) : null}
                 </details>
@@ -603,10 +569,8 @@ function Tokens({ mayManage, csrf }: { mayManage: boolean; csrf: string }) {
           had drawn by hand and not finished. */}
       <div className="border-t border-rule px-4 py-3">
         <p className="max-w-[74ch] text-[12px] leading-5 text-dim">
-          Revoking takes effect on the next request that machine makes, because
-          every route reads the row rather than trusting the token. It does not
-          reach the machine itself: whatever is stored there stays stored and
-          stops working.
+          A revoked credential stops working on that machine's next request. The copy stored on
+          the machine is not deleted.
         </p>
       </div>
       <Confirm
@@ -624,7 +588,7 @@ function Tokens({ mayManage, csrf }: { mayManage: boolean; csrf: string }) {
             await mutate("tokens.revoke", { id: t.id }, csrf);
             state.reload();
           } catch (e) {
-            setError(e instanceof Error ? e.message : "The control plane refused it.");
+            setError(e instanceof Error ? e.message : "Antifailure refused the request.");
           } finally {
             setBusy(null);
             setRevoking(null);
@@ -633,12 +597,10 @@ function Tokens({ mayManage, csrf }: { mayManage: boolean; csrf: string }) {
       >
         <p>
           The {revoking ? kindLabel(revoking.kind) : "credential"} whose token starts{" "}
-          <span className="font-mono text-ink">{revoking?.prefix}</span> stops working on its next
-          request. Whatever is stored on that machine stays stored and stops being accepted.
+          <span className="font-mono text-ink">{revoking?.prefix}</span> stops working on its next request. The copy stored on that machine is not deleted.
         </p>
         <p>
-          Nothing signs it back in. Run the sign-in command above on that machine again to give it
-          a new one.
+          To use that machine again, run the sign-in command above on it.
         </p>
       </Confirm>
     </Card>
@@ -654,7 +616,7 @@ export default function CliPage() {
   return (
     <Page
       title="Command line"
-      lede="Install the engine, connect your terminal to this account, then create an isolated environment and run your workflows. The steps below take you through a result and cleanup."
+      lede="Install the af command line tool, connect your terminal, then test your app in an environment: a temporary copy of it."
     >
       <div className="space-y-6">
         <Install />

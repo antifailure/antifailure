@@ -84,7 +84,7 @@ export default function LeadsPage() {
       setFailure(
         error instanceof ApiError
           ? error.message
-          : "The control plane could not be reached, so nothing was changed. Refresh the queue and try again.",
+          : "Antifailure could not be reached, so nothing was changed. Refresh the queue and try again.",
       );
     } finally {
       setBusy(false);
@@ -125,7 +125,7 @@ export default function LeadsPage() {
   return (
     <AdminPage
       href="/admin/administration/leads"
-      lede="Enterprise and demo requests, oldest first, so the person who has waited longest is at the top. This is not customer data: a lead has no account and is joined to no organization, no analytics event and no mailing list."
+      lede="Enterprise and demo requests, oldest first. A lead has no account, and is kept apart from organizations, analytics and mailing lists."
     >
       <Card>
         <FilterBar
@@ -137,8 +137,8 @@ export default function LeadsPage() {
           }
         />
         <p className="border-b border-rule px-4 py-2.5 text-[12px] leading-5 text-dim">
-          Marking a lead handled records that an operator answered it. It sends no email; reply to
-          the address in the panel from wherever you answer mail.
+          Mark a lead handled when you have answered it. No email is sent. Reply to the address
+          in the panel from your own mail.
         </p>
         {state.refreshError ? (
           <p role="alert" className="border-b border-rule px-4 py-2.5 text-[12px] leading-5 text-fail">
@@ -161,8 +161,8 @@ export default function LeadsPage() {
                   title={queue === "handled" ? "Nothing has been handled yet" : "No lead is waiting"}
                 >
                   {queue === "handled"
-                    ? "No lead has been marked handled. Answering one moves it out of the waiting queue and into this one."
-                    : "Nothing has come in through the talk-to-us form since the last one was handled. This is what an empty queue looks like, not a failed load."}
+                    ? "Leads you mark handled move here from the waiting queue."
+                    : "Nothing has come in through the talk-to-us form since the last one was handled."}
                 </EmptyList>
               }
               footer={
@@ -234,7 +234,7 @@ export default function LeadsPage() {
             </div>
             {mayWrite && open.handledAt === null ? (
               <div className="border-t border-rule px-4 py-4">
-                <Field label="Note (optional)" hint="Kept beside the lead, for whoever reads it next. It is not emailed to anybody.">
+                <Field label="Note (optional)" hint="For the next operator who reads this lead. It is not emailed to anybody.">
                   <textarea
                     value={note}
                     onChange={(e) => setNote(e.target.value.slice(0, 2000))}

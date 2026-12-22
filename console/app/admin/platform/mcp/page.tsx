@@ -16,7 +16,7 @@ export default function PlatformMcpPage() {
   const mayRevoke = operatorMay(me, "admin.keys.revoke");
 
   return (
-    <AdminPage href="/admin/platform/mcp" lede="Manage the clients and credentials people have approved for the hosted control plane.">
+    <AdminPage href="/admin/platform/mcp" lede="Manage the MCP clients and credentials people have approved.">
       <Loaded state={state} framed skeleton={<CardSkeleton count={2} />}>
         {(surface) => (
           <div className="space-y-5">
@@ -41,7 +41,7 @@ export default function PlatformMcpPage() {
               </dl>
             </Card>
 
-            <Card title="Approved credentials" note="Active means unexpired and not revoked, not a live network connection. Last authentication includes protocol requests, not just tool calls.">
+            <Card title="Approved credentials" note="Active means not expired and not revoked. It does not show a live connection. Last authentication counts every request, including tool calls.">
               {surface.connections.length === 0 ? (
                 <Empty title="No MCP access has been approved yet">Connect an MCP client to the endpoint above, sign in and approve access. Its credential will appear here.</Empty>
               ) : (
@@ -64,7 +64,7 @@ export default function PlatformMcpPage() {
                 <Link className="inline-flex min-h-11 items-center font-medium text-ink underline underline-offset-4" href="/admin/platform/api-keys">Search all credentials</Link>
               </div>
             </Card>
-            <p className="max-w-[75ch] text-[16px] sm:text-[13px] leading-6 text-muted">Local <code>af mcp</code> runs inside a checkout and is separate from this hosted endpoint. Its migration rehearsals and local runs are not counted here. <a className="font-medium text-ink underline underline-offset-4" href="https://antifailure.dev/docs/reference/mcp">Read the MCP setup guide</a>.</p>
+            <p className="max-w-[75ch] text-[16px] sm:text-[13px] leading-6 text-muted">Local <code>af mcp</code> runs inside a checkout and is separate from this hosted endpoint. Its migration tests and local runs are not counted here. <a className="font-medium text-ink underline underline-offset-4" href="https://antifailure.dev/docs/reference/mcp">Read the MCP setup guide</a>.</p>
           </div>
         )}
       </Loaded>
@@ -86,7 +86,7 @@ function RevokeConnection({ connection, onClose, onDone }: { connection: McpConn
     finally { setBusy(false); }
   }
   return <Confirm open title={`Revoke ${connection.clientName}?`} phrase={connection.prefix} confirmLabel="Revoke access" busy={busy} error={error} onCancel={onClose} onConfirm={() => void revoke()}>
-    <p>The next request using this credential will be refused. Work already dispatched keeps running. {connection.userLogin} must reconnect their MCP client and approve access again.</p>
+    <p>The next request using this credential will be refused. Work already started keeps running. {connection.userLogin} must reconnect their MCP client and approve access again.</p>
     <Field label="Reason" hint="Required. Recorded in the operator and organization audit logs."><input className={inputClass} value={reason} onChange={(event) => setReason(event.target.value)} maxLength={500} required /></Field>
   </Confirm>;
 }

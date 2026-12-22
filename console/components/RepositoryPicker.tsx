@@ -49,11 +49,9 @@ export function WithRepository({
   const repos = state.data ?? [];
   if (repos.length === 0) {
     return (
-      <Empty title="Choose an application first" action={<LinkButton href="/environments" variant="secondary">Set up an environment</LinkButton>}>
-        Masking rules and network policy belong to your application repository.
-        Install the GitHub App on one and it opens a pull request that adds the
-        Antifailure workflow, or run its checkout from your terminal, then
-        return here to review its policy.
+      <Empty title="Connect a repository first" action={<LinkButton href="/environments" variant="secondary">Set up an environment</LinkButton>}>
+        Masking and network rules belong to a repository. Install the GitHub App on one, or
+        start an environment for it from your terminal, then come back here.
       </Empty>
     );
   }

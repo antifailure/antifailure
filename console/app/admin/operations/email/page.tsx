@@ -67,7 +67,7 @@ export default function OperationsEmailPage() {
   return (
     <AdminPage
       href="/admin/operations/email"
-      lede="Whether this installation can send email, and every sign-in link it has issued. There is no delivery record in this product, and the page says where that line falls."
+      lede="Whether this installation can send email, and every sign-in link it has issued. Antifailure does not record whether an email was delivered."
       actions={
         <Button
           onClick={() => {
@@ -89,7 +89,7 @@ export default function OperationsEmailPage() {
                   {
                     label: "Sign-in links issued",
                     value: s.reach.linksIssued,
-                    note: "composed, which is not delivered",
+                    note: "created, but not proof of delivery",
                   },
                   {
                     label: "Used",
@@ -99,7 +99,7 @@ export default function OperationsEmailPage() {
                   {
                     label: "Expired unused",
                     value: s.reach.linksUnused,
-                    note: "the only trace a failure leaves",
+                    note: "the email may not have arrived",
                   },
                   {
                     label: "Still live",
@@ -130,7 +130,7 @@ export default function OperationsEmailPage() {
 
         <Card
           title="Sign-in links"
-          note="A row means a message was composed. Used means somebody clicked the link, which is the only evidence of delivery anywhere in this product."
+          note="Each row is a link that was issued. Used means somebody clicked it, which is the only proof that the email arrived."
         >
           <FilterBar
             search={{
@@ -189,7 +189,7 @@ export default function OperationsEmailPage() {
                   >
                     {search || standing
                       ? "Nothing in the selected window matches. Clear the filters or widen the window."
-                      : "Nobody has asked to sign in with an email link in this window. That is expected on an installation where everybody signs in with GitHub."}
+                      : "Nobody asked for an email link in this window. This is normal if everybody signs in with GitHub."}
                   </EmptyList>
                 }
                 footer={
@@ -241,7 +241,7 @@ function CanSend({ status }: { status: EmailStatus }) {
           {!status.canSend
             ? "This installation cannot send email."
             : status.recordingOnly
-              ? "Messages are being recorded and delivered to nobody."
+              ? "Messages are recorded but not sent."
               : "This installation has a mail provider configured."}
         </p>
         <StatusChip
@@ -251,10 +251,10 @@ function CanSend({ status }: { status: EmailStatus }) {
       </div>
       <p className="mt-1.5 max-w-[70ch] text-[13px] leading-6 text-muted">
         {!status.canSend
-          ? "No mail provider is set on this process. Sign-in links are still issued and still recorded below, and nobody receives one, so an email sign-in cannot be completed. Setting AF_RESEND_API_KEY, AF_MAIL_FROM and a public URL together is what turns it on; setting some but not all of them makes the control plane refuse to start rather than run half configured."
+          ? "No mail provider is set, so nobody receives a sign-in link. Links are still issued and listed below. To send email, set AF_RESEND_API_KEY, AF_MAIL_FROM and a public URL together. If you set only some of them, the server refuses to start."
           : status.recordingOnly
-            ? "The mailer on this process keeps messages in memory instead of sending them. That is the test double, and on a real installation it is a silent outage: every count on this page will look healthy while no message has left the building."
-            : `Messages go out through ${status.provider}. That is the provider accepting them, which is not the same as a recipient receiving them; see the deliverability check below.`}
+            ? "This server uses the test mailer, which keeps messages in memory and sends nothing. The counts on this page can look healthy while no email goes out."
+            : `Messages go out through ${status.provider}. The provider accepts them, but that does not prove they arrive. See the delivery check below.`}
       </p>
     </section>
   );
@@ -322,13 +322,12 @@ const LINK_COLUMNS: Column<SignInLink>[] = [
  */
 function Deliverability() {
   return (
-    <Card title="Whether a receiver will accept what is sent">
+    <Card title="Check that your email is accepted">
       <div className="space-y-3 px-4 py-4 text-[13px] leading-6 text-muted">
         <p className="max-w-[70ch]">
-          A configured provider means messages are accepted for sending. Whether they are then
-          accepted for delivery is decided by three DNS records on the sending domain, and this
-          control plane does not read DNS, so nothing on this page can tell you. Run the check
-          yourself against the domain in your From address.
+          Three DNS records on your sending domain decide whether your email is accepted.
+          Antifailure does not read DNS, so check them yourself for the domain in your From
+          address.
         </p>
         <pre className="scroll-x rounded-md border border-rule bg-paper px-3 py-2.5 font-mono text-[12px] leading-6 text-ink">
 {`dig +short TXT example.com
@@ -337,30 +336,26 @@ dig +short TXT _dmarc.example.com`}
         </pre>
         <ul className="max-w-[70ch] list-disc space-y-1.5 pl-5">
           <li>
-            An SPF record of <code className="font-mono text-[12px]">v=spf1 -all</code> is the
-            correct setting for a domain that sends nothing and a hard fail instruction the moment
-            it sends anything.
+            An SPF record of <code className="font-mono text-[12px]">v=spf1 -all</code> tells receivers to reject all email from the domain. Use it only on a domain that
+            sends nothing.
           </li>
           <li>
-            A DKIM record whose <code className="font-mono text-[12px]">p=</code> tag is empty is a
-            revoked key, not a missing one. Receivers treat every signature against it as
-            permanently invalid.
+            A DKIM record whose <code className="font-mono text-[12px]">p=</code> tag is empty is a revoked key. Receivers treat every signature made with it as
+            invalid.
           </li>
           <li>
             A DMARC policy of <code className="font-mono text-[12px]">p=reject</code> with{" "}
-            <code className="font-mono text-[12px]">adkim=s</code> means the signing domain must
-            equal the From domain exactly. Verifying a subdomain and sending from the apex fails
-            silently and completely.
+            <code className="font-mono text-[12px]">adkim=s</code> means the signing domain must match the From domain exactly. If you verify a
+            subdomain and send from the main domain, every message fails with no error.
           </li>
           <li>
-            No MX record on the domain means the addresses this product publishes for people to
-            write to do not accept mail either, whatever the sending side does.
+            Without an MX record, the domain cannot receive email, so nobody can write to its
+            addresses.
           </li>
         </ul>
         <p className="max-w-[70ch] text-dim">
-          Every one of those combinations is silent. Nothing bounces back into this product,
-          because there is nowhere for a bounce to be recorded, so the only symptom is a column of
-          sign-in links above that were issued and never used.
+          None of these problems shows an error here, because Antifailure does not record
+          bounces. The only sign is sign-in links above that were issued and never used.
         </p>
       </div>
     </Card>
@@ -372,20 +367,17 @@ function WhatIsNotRecorded() {
     <Card title="What this page cannot show you">
       <div className="space-y-3 px-4 py-4 text-[13px] leading-6 text-muted">
         <p className="max-w-[70ch]">
-          This product keeps no send log, no delivery record, no bounce, no complaint, no open and
-          no click. It has no email template table and no notification preference table. Nothing
-          above is a delivery statistic, and none of it has been dressed up as one.
+          Antifailure keeps no record of sends, deliveries, bounces, complaints, opens or
+          clicks. It also has no email templates or notification preferences. Nothing above is a
+          delivery statistic.
         </p>
         <p className="max-w-[70ch]">
-          There are exactly two things that put a message in somebody&apos;s inbox: the sign-in
-          link, and an organization invitation sent by a member. Anything else this product calls a
-          notification is not email.
+          Antifailure sends two emails: the sign-in link, and an invitation from a member to
+          join an organization. No other notification is an email.
         </p>
         <p className="max-w-[70ch] text-dim">
-          <Badge tone="neutral">what would change this</Badge> A delivery record would need a table
-          written when a message is handed to the provider, a webhook endpoint for the
-          provider&apos;s delivery and bounce callbacks, and a signature check on it. That is a
-          schema change and a new inbound route, not a page.
+          <Badge tone="neutral">what would change this</Badge> A delivery record needs a new table, and a signed webhook that receives the
+          provider&apos;s delivery and bounce events.
         </p>
       </div>
     </Card>

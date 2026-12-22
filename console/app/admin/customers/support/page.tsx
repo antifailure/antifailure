@@ -159,7 +159,7 @@ function FindOrganization({
               <EmptyList title={search ? "No organization matches that" : "No organizations yet"}>
                 {search
                   ? "Nothing on this installation has that name or slug. Clear the search to see every organization."
-                  : "There is nobody to support yet. The first organization created here shows up in this table."}
+                  : "The first organization created here appears in this table."}
               </EmptyList>
             }
             footer={
@@ -276,8 +276,8 @@ function OneOrganization({
                 keyOf={(m) => m.userId}
                 empty={
                   <EmptyList title="Nobody is in this organization">
-                    Every member has been removed, or it was created and never joined. There is no
-                    account here to act as.
+                    Every member was removed, or nobody ever joined. There is no account here to
+                    act as.
                   </EmptyList>
                 }
               />
@@ -353,8 +353,8 @@ function Notes({
           rows.length === 0 ? (
             <EmptyList title="Nothing written down yet">
               {mayWrite
-                ? "No operator has recorded anything about this one. The box below is what fills it."
-                : "No operator has recorded anything about this one, and your role cannot add to it."}
+                ? "Add the first note below."
+                : "Notes from operators appear here. Your role cannot add one."}
             </EmptyList>
           ) : (
             <>
@@ -418,7 +418,7 @@ function Notes({
         >
           <Field
             label={`Add a note about ${label}`}
-            hint="Visible to operators only. Recorded in the operator audit chain, which does not carry the text."
+            hint="Only operators can see this. The operator log records that you added a note, without its text."
             error={addError}
           >
             <textarea
@@ -457,9 +457,8 @@ function Notes({
         }
       >
         <p className="text-[13px] leading-6 text-muted">
-          The note stays on the record, struck through, with your reason beside it in the operator
-          audit chain. Nothing is deleted, because a note somebody took back is part of what
-          happened.
+          The note stays here, struck through. Your reason is recorded in the operator log.
+          Nothing is deleted.
         </p>
         <div className="mt-4">
           <Field label="Reason" hint="At least eight characters. Recorded, not shown to the customer.">
@@ -548,17 +547,16 @@ function ActAs({
       <p className="text-[13px] leading-6 text-muted">
         <strong className="font-medium text-ink">What this does:</strong> this browser becomes{" "}
         <span className="font-mono">{member?.githubLogin}</span> in{" "}
-        <span className="font-mono">{org.slug}</span>. The operator portal closes for this session
-        until you end it, and every operator action is refused while it lasts.
+        <span className="font-mono">{org.slug}</span>. The operator portal is closed to this session until you stop acting as them.
       </p>
       <p className="mt-3 text-[13px] leading-6 text-muted">
-        The customer is told. The record goes into their own audit log, attributed to you by
-        address, with the reason you type below, and it is written before the session exists.
+        The customer is told. Their audit log records your address and the reason you type
+        below, before the session starts.
       </p>
       <div className="mt-4 grid gap-4">
         <Field
           label="Reason"
-          hint="At least eight characters. The customer reads this. A ticket reference is the useful thing to put here."
+          hint="At least eight characters. The customer reads this. Include a ticket reference if you have one."
         >
           <input
             className={inputClass}
@@ -588,8 +586,7 @@ function ActAs({
             ))}
           </select>
           <span className="mt-1.5 block text-[12px] leading-5 text-dim">
-            It stops on its own at the end. Ending it yourself is one press and is what you should
-            do the moment you are finished.
+            It stops on its own at the end. End it yourself as soon as you are finished.
           </span>
         </div>
       </div>
@@ -633,7 +630,7 @@ function LiveCard({ state }: { state: ImpersonationState }) {
   return (
     <Card
       title="Inside a customer account right now"
-      note="Every open impersonation on this installation, whoever started it."
+      note="Every operator who is acting as a customer now."
     >
       <Loaded state={state} skeleton={<TableSkeleton rows={2} cols={6} />}>
         {(data) => (
@@ -643,8 +640,8 @@ function LiveCard({ state }: { state: ImpersonationState }) {
             keyOf={(r) => r.sessionId}
             empty={
               <EmptyList title="Nobody is inside a customer account">
-                No operator is acting as a customer at the moment. Open an organization above and
-                pick a person to start one, which requires a reason and lasts minutes.
+                To act as a customer, open an organization above and choose a person. You must
+                give a reason, and it lasts minutes.
               </EmptyList>
             }
           />
@@ -691,8 +688,8 @@ function RecentCard({ state }: { state: ImpersonationState }) {
 
   return (
     <Card
-      title="Every impersonation on the record"
-      note="From the operator audit chain, which is where a finished one still exists. The customer holds a copy of each of these in their own log."
+      title="Every impersonation, past and present"
+      note="From the operator log. Each customer has a copy of theirs in their own audit log."
     >
       <Loaded state={state} skeleton={<TableSkeleton rows={3} cols={7} />}>
         {(data) => (
@@ -702,8 +699,8 @@ function RecentCard({ state }: { state: ImpersonationState }) {
             keyOf={(e) => String(e.seq)}
             empty={
               <EmptyList title="Nobody has ever acted as a customer here">
-                No impersonation has been started on this installation. When one is, it is recorded
-                here and in that customer's own audit log at the same moment.
+                When an operator acts as a customer, it is recorded here and in that customer's
+                audit log.
               </EmptyList>
             }
           />

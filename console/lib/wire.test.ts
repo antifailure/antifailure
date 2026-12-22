@@ -12,7 +12,7 @@ describe("the tRPC response boundary", () => {
 
   for (const [name, body] of Object.entries({ empty: {}, missingData: { result: {} }, null: null, undefined: undefined, array: [], invalidResult: { result: "not data" }, undefinedData: { result: { data: undefined } } })) {
     test(`rejects ${name} envelope as an actionable error`, () => {
-      assert.throws(() => trpcData(body), { name: "ApiError", code: "INVALID_RESPONSE", status: 200, message: "The control plane returned an incomplete response. Try again." });
+      assert.throws(() => trpcData(body), { name: "ApiError", code: "INVALID_RESPONSE", status: 200, message: "Antifailure returned an incomplete response. Try again." });
     });
   }
 

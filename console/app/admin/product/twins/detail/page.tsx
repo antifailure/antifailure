@@ -70,14 +70,13 @@ function TwinDetailView() {
 
   if (!id) {
     return (
-      <AdminPage title="Twin" lede="One environment, and the runs on it.">
+      <AdminPage title="Twin" lede="One temporary copy of a customer's app, and the runs on it.">
         <Card>
           <Empty
             title="No twin named"
             action={<LinkButton href="/admin/product/twins">Open the twin list</LinkButton>}
           >
-            This page needs a twin in its address. Open one from the list rather than typing the
-            address by hand.
+            This page needs a twin in its address. Open one from the list.
           </Empty>
         </Card>
       </AdminPage>
@@ -133,7 +132,7 @@ function TwinBody({ twin }: { twin: TwinDetail }) {
       value: (
         <span className="flex flex-wrap items-center gap-1.5">
           <StatusChip value={twin.state} />
-          {twin.tornDownAt ? <Badge tone="neutral">torn down</Badge> : null}
+          {twin.tornDownAt ? <Badge tone="neutral">deleted</Badge> : null}
         </span>
       ),
     },
@@ -153,7 +152,7 @@ function TwinBody({ twin }: { twin: TwinDetail }) {
       ) : null,
     },
     { label: "Runtime", value: twin.runtime, mono: true },
-    { label: "Engine environment id", value: twin.envId, mono: true },
+    { label: "Environment id", value: twin.envId, mono: true },
     { label: "Created by", value: twin.createdBy, mono: true },
     { label: "Created", value: <When value={twin.createdAt} /> },
     { label: "Last event applied", value: <When value={twin.updatedAt} /> },
@@ -170,9 +169,9 @@ function TwinBody({ twin }: { twin: TwinDetail }) {
         </span>
       ),
     },
-    { label: "Torn down", value: twin.tornDownAt ? <When value={twin.tornDownAt} /> : null },
+    { label: "Deleted", value: twin.tornDownAt ? <When value={twin.tornDownAt} /> : null },
     {
-      label: "Highest event sequence",
+      label: "Last event number",
       // Tabular, because it is a number somebody compares against the one in a
       // log line. Events arrive out of order and this is what the row last
       // believed.
@@ -210,20 +209,17 @@ function TwinBody({ twin }: { twin: TwinDetail }) {
         </Card>
 
         <Card
-          title="Golden data"
-          note="The scanned copy this environment was built from."
+          title="Masked copy"
+          note="The database copy this twin started from."
         >
           {twin.goldenVersion === null ? (
-            <Empty title="This twin names no golden version">
-              The environment row carries no golden version, so nothing here says which scanned copy
-              it was built from. That is the state a twin is in before its first scan lands.
+            <Empty title="This twin names no masked copy">
+              A twin shows this after its first scan is reported.
             </Empty>
           ) : twin.golden === null ? (
             <Empty title="No record of that version">
-              The twin names <span className="font-mono text-[12px]">{twin.goldenVersion}</span> and
-              this control plane holds no golden version row for it. Nothing has failed; a version
-              recorded by an engine that never reported back looks exactly like this. It is not the
-              same as unverified, and this page will not call it that.
+              The twin names <span className="font-mono text-[12px]">{twin.goldenVersion}</span> but no such masked copy was reported here. Nothing has failed, and it may still be
+              verified.
             </Empty>
           ) : (
             <Facts
@@ -237,7 +233,7 @@ function TwinBody({ twin }: { twin: TwinDetail }) {
                     <span className="flex flex-wrap items-center gap-2">
                       <Badge tone="warn">not verified</Badge>
                       <span className="text-[12.5px] text-muted">
-                        The scan produced this copy and nothing attested to it.
+                        This copy has no verified scan report.
                       </span>
                     </span>
                   ),
@@ -253,7 +249,7 @@ function TwinBody({ twin }: { twin: TwinDetail }) {
 
         <Card
           title="Agent runs"
-          note="The twenty most recent. A run that finished is not a run that passed."
+          note="The twenty most recent. A finished run may still have failed."
         >
           <DataTable
             columns={AGENT_COLUMNS}
@@ -262,9 +258,8 @@ function TwinBody({ twin }: { twin: TwinDetail }) {
             href={(r) => `/admin/product/runs/detail?kind=agent&id=${encodeURIComponent(r.id)}`}
             empty={
               <EmptyList title="No agent run on this twin">
-                The environment exists and nothing has been run against it. A run appears here when
-                the engine reports one, which for a pull request twin is usually within a minute of
-                it coming up.
+                Nothing has run on this twin yet. For a pull request, the first run usually
+                appears within a minute.
               </EmptyList>
             }
           />
@@ -278,25 +273,24 @@ function TwinBody({ twin }: { twin: TwinDetail }) {
             href={(r) => `/admin/product/runs/detail?kind=load&id=${encodeURIComponent(r.id)}`}
             empty={
               <EmptyList title="No load run on this twin">
-                Nobody has run a workload against this environment. Load runs are requested per
-                workload rather than created with the twin, so an environment with none is ordinary.
+                Load runs start only when somebody asks for one, and they appear here.
               </EmptyList>
             }
           />
         </Card>
 
         <Card
-          title="Teardown requests"
-          note="Asked for is not dispatched, and dispatched is not confirmed."
+          title="Deletion requests"
+          note="A request is sent first, and confirmed when the twin is gone."
         >
           <DataTable
             columns={TEARDOWN_COLUMNS}
             rows={twin.teardowns}
             keyOf={(t) => t.id}
             empty={
-              <EmptyList title="Nobody has asked for this twin to go away">
-                No teardown has been recorded against this environment. If it is past its expiry,
-                the sweeper has not reached it and nobody has asked by hand.
+              <EmptyList title="Nobody has asked to delete this twin">
+                No deletion was requested. If this twin has expired, automatic cleanup has not
+                reached it yet.
               </EmptyList>
             }
           />
@@ -348,7 +342,7 @@ const AGENT_COLUMNS = [
   },
   {
     key: "verdicts",
-    header: "Verdicts",
+    header: "Results",
     numeric: true,
     cell: (r: TwinRunSummary) =>
       r.verdicts === 0 ? (
@@ -396,7 +390,7 @@ const LOAD_COLUMNS = [
   },
   {
     key: "verdict",
-    header: "Verdict",
+    header: "Result",
     cell: (r: TwinWorkloadSummary) => <StatusChip value={r.verdict} />,
   },
   {

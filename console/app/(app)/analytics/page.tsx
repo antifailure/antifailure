@@ -182,15 +182,13 @@ function Analytics() {
           >
             {operator ? (
               <>
-                The dashboard covers the whole installation, so it needs the
+                This page covers every organization here. It needs the
                 analytics.read permission, which owners and admins have.
               </>
             ) : (
               <>
-                It counts arrivals across the whole installation, so it belongs
-                to whoever operates this control plane rather than to any one
-                tenant on it. Your own runs, environments and usage are on the
-                pages in the menu.
+                It counts visits and activity for everyone here, so only the people who run this
+                installation can see it. Your own runs and environments are in the menu.
               </>
             )}
           </Empty>
@@ -204,8 +202,8 @@ function Analytics() {
       title="Analytics"
       lede={
         <>
-          Where people came from, where they landed, and how far they got. Every number here is a
-          count over a closed set of values: no raw addresses, no page URLs, no repository names.
+          Where visitors came from, where they landed, and how far they got. This page shows
+          counts only: no raw addresses, page URLs or repository names.
         </>
       }
       actions={
@@ -232,13 +230,12 @@ function Analytics() {
 
             <Card
               title="Acquisition"
-              note="Cookieless counts from the marketing site. Unauthenticated, so a floor rather than an audited total."
+              note="Counts from the marketing site, made without cookies. The real total may be higher."
             >
               {data.acquisition.views.every((p) => p.events === 0) ? (
                 <Empty title="No page views in this window">
-                  The site beacon records one event per page a reader lands on. Nothing has arrived
-                  in this window, which is either a quiet period or a site that has not been
-                  deployed with the beacon in it. The catalog below says which.
+                  Page views on the marketing site appear here. If you expect some, the last
+                  table on this page shows whether any have ever arrived.
                 </Empty>
               ) : (
                 <div className="space-y-6 px-4 py-4">
@@ -246,18 +243,18 @@ function Analytics() {
                   <div className="grid gap-x-8 gap-y-6 sm:grid-cols-2">
                     <Group
                       heading="Where they came from"
-                      caption="The channel the visit started on. Derived from the referrer in the browser and never stored."
+                      caption="How the visit started. The referrer itself is never stored."
                       rows={data.acquisition.bySource}
                     />
                     <Group
                       heading="Where they landed"
-                      caption="The shape of the first page, never the path or the slug."
+                      caption="The type of page they opened first, without its path."
                       rows={data.acquisition.byLanding}
                     />
                   </div>
                   <Group
                     heading="Contact requests, by the channel that brought them"
-                    caption="Attributed to where the browsing session started, not to the page holding the form."
+                    caption="Counted by where the visit started."
                     rows={data.acquisition.leadsBySource}
                   />
                 </div>
@@ -266,13 +263,12 @@ function Analytics() {
 
             <Card
               title="Organizations"
-              note="Organizations first seen in this window. Each step requires every step above it, so this is how many got all the way there."
+              note="Organizations first seen in this window. Each step counts those that also finished every step above it."
             >
               {data.organizations.funnel[0]?.organizations === 0 ? (
                 <Empty title="No organizations in this window">
-                  An organization appears here the first time anything it does reaches the control
-                  plane. Widen the window, or check the catalog below for whether the producers have
-                  ever fired.
+                  An organization appears here after its first activity. Try a longer window, or
+                  check the last table for events that have never arrived.
                 </Empty>
               ) : (
                 <TableWrap>
@@ -305,7 +301,7 @@ function Analytics() {
             <div className="grid gap-6 lg:grid-cols-2">
               <Card
                 title="Still active"
-                note="Counted over every organization ever seen, not only this window."
+                note="Counts every organization ever seen, whatever the window."
               >
                 <div className="space-y-4 px-4 py-4">
                   <Meter
@@ -333,8 +329,8 @@ function Analytics() {
               <Card title="Plans" note="As of the last event seen for each organization.">
                 {data.organizations.plans.length === 0 ? (
                   <Empty title="No plan recorded yet">
-                    A plan is written here when a billing delivery moves one, so an installation
-                    that takes no money shows nothing.
+                    A plan appears here when Stripe reports a change. An installation that takes
+                    no payment shows nothing.
                   </Empty>
                 ) : (
                   <div className="space-y-1 px-4 py-4">
@@ -358,12 +354,12 @@ function Analytics() {
             <div className="grid gap-6 lg:grid-cols-2">
               <Card
                 title="Distinct organizations"
-                note={`One point per day, counting every organization active in the preceding ${data.insights.activeWindows.organizations} days. Not the sum of the daily counts: an organization active on two days is one organization.`}
+                note={`One point per day. Each counts the organizations active in the preceding ${data.insights.activeWindows.organizations} days, once each.`}
               >
                 {data.insights.activeOrganizations.every((p) => p.subjects === 0) ? (
                   <Empty title="Nothing active in this window">
-                    An organization counts as active on any day one of its events arrived. This
-                    stays empty until an engine reports.
+                    An organization is active on any day one of its events arrives. This stays
+                    empty until a signed-in terminal or CI job reports.
                   </Empty>
                 ) : (
                   <div className="px-4 py-4">
@@ -380,12 +376,11 @@ function Analytics() {
 
               <Card
                 title="Distinct sessions"
-                note={`One point per day, counting every browsing session seen in the preceding ${data.insights.activeWindows.sessions} days. A session ends after thirty minutes idle and after a day whatever happens.`}
+                note={`One point per day. Each counts the visits in the preceding ${data.insights.activeWindows.sessions} days. A visit ends after thirty minutes idle, or after one day.`}
               >
                 {data.insights.activeSessions.every((p) => p.subjects === 0) ? (
                   <Empty title="No sessions in this window">
-                    The site beacon counts a session when somebody opens a page. This stays empty
-                    until the marketing site is being read.
+                    A session is counted when somebody opens a page on the marketing site.
                   </Empty>
                 ) : (
                   <div className="px-4 py-4">
@@ -405,12 +400,11 @@ function Analytics() {
               <Card
                 key={funnel.id}
                 title={funnel.title}
-                note={`Counted over ${funnel.subject === "session" ? "browsing sessions" : "organizations"} that took the first step between ${funnel.fromWeek} and ${funnel.toWeek}. Every step after the first has to happen in order and within ${funnel.windowDays} ${funnel.windowDays === 1 ? "day" : "days"} of it. ${funnel.windowReason}${provenanceNote(data.provenance.funnelsFinalBefore)}`}
+                note={`Counts ${funnel.subject === "session" ? "browsing sessions" : "organizations"} that took the first step between ${funnel.fromWeek} and ${funnel.toWeek}. Later steps must happen in order and within ${funnel.windowDays} ${funnel.windowDays === 1 ? "day" : "days"} of it. ${funnel.windowReason}${provenanceNote(data.provenance.funnelsFinalBefore)}`}
               >
                 {funnel.empty ? (
                   <Empty title="Nobody entered this funnel">
-                    Nothing took the first step in this window, so there is no conversion to
-                    report. The steps below would fill in from the top.
+                    Nobody took the first step in this window. Try a longer window.
                   </Empty>
                 ) : (
                   <div className="space-y-4 px-4 py-4">
@@ -440,12 +434,11 @@ function Analytics() {
 
             <Card
               title="Organizations that came back"
-              note={`Of the organizations first seen in each week, how many did anything in the weeks after. A row is read across. ${data.provenance.subjectDaysKept === null ? "" : `The grid reaches back ${Math.floor(data.provenance.subjectDaysKept / 7)} weeks, which is how long the rows it is computed from are kept.`}${data.provenance.cohortsCompleteThrough === null ? "" : ` Cohorts after ${data.provenance.cohortsCompleteThrough} are still taking members.`}`}
+              note={`Each row is the organizations first seen in one week. Read across to see how many were active later. ${data.provenance.subjectDaysKept === null ? "" : `The table goes back ${Math.floor(data.provenance.subjectDaysKept / 7)} weeks, which is how long the data is kept.`}${data.provenance.cohortsCompleteThrough === null ? "" : ` Weeks after ${data.provenance.cohortsCompleteThrough} can still gain organizations.`}`}
             >
               {data.insights.cohorts.empty ? (
-                <Empty title="No cohort has any members yet">
-                  A cohort is the week an organization was first seen. This fills in as soon as
-                  one organization has been seen for a week.
+                <Empty title="No organizations to compare yet">
+                  A row appears here once an organization has been seen for a week.
                 </Empty>
               ) : (
                 <TableWrap>
@@ -486,11 +479,11 @@ function Analytics() {
             </Card>
 
             <div className="grid gap-6 lg:grid-cols-2">
-              <Card title="Features used" note="One count per capability, never what was changed.">
+              <Card title="Features used" note="How often each feature was used. What was changed is not recorded.">
                 {data.adoption.length === 0 ? (
                   <Empty title="Nothing used in this window">
-                    A capability is counted the moment somebody changes policy, starts a run, or
-                    exports the audit log.
+                    A feature is counted when somebody changes policy, starts a run or exports
+                    the audit log.
                   </Empty>
                 ) : (
                   <div className="space-y-1 px-4 py-4">
@@ -507,14 +500,12 @@ function Analytics() {
               </Card>
 
               <Card
-                title="Verdicts"
-                note="What proportion of runs reached a verdict that proved something."
+                title="Run results"
+                note="The share of runs that ended with a conclusive result."
               >
                 {data.validation.length === 0 ? (
-                  <Empty title="No verdicts recorded">
-                    Nothing in the engine emits the verdict event this counts yet, so this panel is
-                    empty by construction rather than because runs are not happening. The catalog
-                    below says the same thing about the producer.
+                  <Empty title="No results recorded">
+                    Nothing sends this event yet, so this stays empty even when runs happen.
                   </Empty>
                 ) : (
                   <div className="space-y-1 px-4 py-4">
@@ -534,11 +525,11 @@ function Analytics() {
 
             <Card
               title="How long environments live"
-              note="Bucketed on purpose: a duration to the second identifies one environment."
+              note="Grouped into ranges, so that no single environment can be identified."
             >
               {data.environments.length === 0 ? (
-                <Empty title="No environments torn down in this window">
-                  An environment is counted here when the engine reports it removed.
+                <Empty title="No environments deleted in this window">
+                  An environment is counted here when it is reported as deleted.
                 </Empty>
               ) : (
                 <div className="space-y-1 px-4 py-4">
@@ -560,14 +551,14 @@ function Analytics() {
       <div className="mt-6">
         <Card
           title="What is being counted"
-          note="Every event in the catalog, and whether anything has ever emitted one."
+          note="Every event this page counts, and whether it has ever arrived."
         >
           <Loaded state={catalog} skeleton={<TableSkeleton rows={8} cols={4} />}>
             {(data) => (
               <>
                 <p className="border-b border-rule px-4 py-3 text-[13px] leading-6 text-muted">
-                  An event that has never arrived is a producer that has never fired, which reads
-                  exactly like a quiet week on every chart above. That is what this table is for.
+                  An event that has never arrived looks the same as a quiet week in the charts
+                  above. Check here to tell them apart.
                 </p>
                 <TableWrap>
                   <Table>
@@ -608,7 +599,7 @@ function Analytics() {
                   </Table>
                 </TableWrap>
                 <div className="border-t border-rule px-4 py-3">
-                  <p className="text-[13px] font-medium text-ink">Funnels with no event of their own</p>
+                  <p className="text-[13px] font-medium text-ink">Steps counted from other data</p>
                   <ul className="mt-2 space-y-1.5">
                     {data.funnels
                       .filter((f) => f.derivedFromFacts !== null)
@@ -656,25 +647,24 @@ function Provenance({ p }: { p: Provenance }) {
         {". "}
         {recording === "stopped" ? (
           <span className="text-warn">
-            Recording has stopped on this control plane. It was recording and it is not now, so
-            the numbers below end where they end instead of being current. A rollback to a
-            revision from before AF_ANALYTICS_SURROGATE_SECRET was set does exactly this.{" "}
+            Recording has stopped, so the numbers below are out of date. Check that
+            AF_ANALYTICS_SURROGATE_SECRET is still set. A rollback to an older version can
+            remove it.{" "}
           </span>
         ) : recording === "never-recorded" ? (
           <span className="text-warn">
-            Recording is switched off on this control plane, so nothing new is arriving. Set
+            Recording is off, so no new data arrives. Set
             AF_ANALYTICS_SURROGATE_SECRET to turn it on.{" "}
           </span>
         ) : null}
         {p.lastRolledUpAt === null ? (
           <span className="text-warn">
-            The rollup has never run, so every number here is zero because nothing has been
-            computed, not because nothing happened.
+            These numbers have not been calculated yet, so every count shows zero.
           </span>
         ) : (
           <>
             Computed {p.lastRolledUpAt.slice(0, 16).replace("T", " ")} UTC.
-            {p.settledAfter ? ` Days from ${p.settledAfter} are still absorbing late arrivals.` : ""}
+            {p.settledAfter ? ` Days from ${p.settledAfter} may still change.` : ""}
           </>
         )}
       </p>

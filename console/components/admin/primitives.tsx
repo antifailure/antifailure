@@ -114,11 +114,10 @@ export function Planned({ item }: { item: AdminNavItem }) {
             the heading, and saying the same sentence twice on a page whose
             whole job is to be honest about being empty reads as padding. */}
         <p className="mx-auto mt-2 max-w-[52ch] text-[13px] leading-6 text-muted">
-          Nothing is missing and nothing has failed. The route exists so the navigation has no dead
-          entry in it while the section is written.
+          Nothing has failed. This page will appear here when it is ready.
         </p>
         <p className="mx-auto mt-3 max-w-[52ch] text-[12.5px] leading-5 text-dim">
-          Reading it will need the{" "}
+          You will need the{" "}
           <code className="font-mono text-[12px] text-muted">{item.permission}</code> permission.
         </p>
       </div>
@@ -144,11 +143,10 @@ export function PlannedSection({ href }: { href: string }) {
       <AdminPage title="Unknown section">
         <Card>
           <div className="px-6 py-12 text-center" role="alert">
-            <p className="text-[14px] font-medium text-ink">This route is not in the navigation</p>
+            <p className="text-[14px] font-medium text-ink">This page is not in the navigation</p>
             <p className="mx-auto mt-2 max-w-[52ch] text-[13px] leading-6 text-muted">
               Nothing declares <code className="font-mono text-[12px]">{href}</code> in
-              lib/admin-nav.ts, so the portal cannot say what belongs here. One of the two is
-              misspelled.
+              lib/admin-nav.ts, so this page cannot load. Check the spelling of both.
             </p>
           </div>
         </Card>

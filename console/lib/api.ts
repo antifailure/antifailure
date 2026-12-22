@@ -60,7 +60,7 @@ export interface Session {
 }
 
 async function readError(res: Response): Promise<ApiError> {
-  let message = `The control plane answered ${res.status}.`;
+  let message = `Antifailure answered with status ${res.status}.`;
   let code = "UNKNOWN";
   // The header is set on every response by the same middleware that mints the
   // id, so it is the fallback for a body that carries none or is not JSON.
@@ -203,7 +203,7 @@ export async function rest<T>(
 function asApiError(e: unknown): ApiError {
   return e instanceof ApiError
     ? e
-    : new ApiError("The control plane could not be reached.", 0, "NETWORK");
+    : new ApiError("Antifailure could not be reached.", 0, "NETWORK");
 }
 
 type State<T> =

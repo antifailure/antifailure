@@ -97,7 +97,7 @@ function Organization({
       title="Organization"
       note={
         mayEdit
-          ? "The name is what people see. The identifier is what links and commands use, and it does not change."
+          ? "People see the name. Links and commands use the identifier, which does not change."
           : "Changing the name needs owner or admin."
       }
     >
@@ -117,7 +117,7 @@ function Organization({
               This organization cannot create anything new
             </p>
             <p className="mt-1 text-[12px] leading-5 text-muted">
-              What is already running keeps running and can still be read.
+              Anything already running keeps running, and you can still see it.
             </p>
             {/* The reason on its own line rather than welded to the sentence
                 above it. It is a value somebody typed, or the phrase a deletion
@@ -190,7 +190,7 @@ function StartCard({ orgId }: { orgId: string }) {
   return (
     <Card
       title="Getting started"
-      note="How you said you wanted to start, which decides the next step the console shows. Remembered in this browser, for you."
+      note="How you want to start. It decides the next step you see, and is saved in this browser."
     >
       <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-4">
         <dl>
@@ -226,7 +226,7 @@ function ArtifactStorageCard({ csrf, mayEdit }: { csrf: string; mayEdit: boolean
   return (
     <Card
       title="Artifact storage"
-      note="Whether the runner uploads each workflow's video, trace and screenshot here after a run, so a run's page can show why it failed after the machine that ran it is gone."
+      note="Keep each workflow's video, trace and screenshot here after a run, so you can see why it failed."
     >
       <Loaded state={state} framed skeleton={<CardSkeleton count={1} />}>
         {(loaded) => {
@@ -249,12 +249,9 @@ function ArtifactStorageCard({ csrf, mayEdit }: { csrf: string; mayEdit: boolean
               </dl>
 
               <p className="max-w-[72ch] text-[12.5px] leading-5 text-muted">
-                A recording shows whatever the application showed the runner, test data included.
-                While this is off, recordings stay on the machine that ran them. A runner started
-                with <span className="font-mono text-[11.5px]">AF_ARTIFACTS=local</span> keeps its
-                own whatever this says. Turning it off stops new uploads, and a new retention
-                applies to files stored after it changes: files already kept are dropped when the
-                time they were stored with runs out.
+                A recording shows whatever your app showed, including test data. While this is
+                off, recordings stay on the machine that made them. A run started with <span className="font-mono text-[11.5px]">AF_ARTIFACTS=local</span> never uploads. Turning this off stops new uploads. A new retention time applies
+                only to files stored after the change.
               </p>
 
               {mayEdit ? (
@@ -308,7 +305,7 @@ function ArtifactStorageCard({ csrf, mayEdit }: { csrf: string; mayEdit: boolean
                 </form>
               ) : (
                 <p className="text-[12px] leading-5 text-dim">
-                  An owner or an administrator can change this.
+                  An owner or an admin can change this.
                 </p>
               )}
 
@@ -357,7 +354,7 @@ function BillingContactCard({ csrf }: { csrf: string }) {
                   <p className="mt-1 text-[12px] leading-5 text-muted">
                     Stripe has{" "}
                     <span className="font-mono text-[11.5px]">{loaded.onFileWithStripe}</span> on
-                    file. Save the address again to send it across.
+                    file. Save the address again to update Stripe.
                   </p>
                 </div>
               ) : null}
@@ -453,7 +450,7 @@ export default function SettingsPage() {
   return (
     <Page
       title="Settings"
-      lede="Everything about this organization that is not about one repository: who can reach it, where the bills go, and how to leave."
+      lede="Your organization's name, storage and billing contact, and how to leave."
     >
       <Loaded state={state} framed skeleton={<CardSkeleton count={3} />}>
         {(settings) => (

@@ -85,7 +85,7 @@ export default function ExitsPage() {
   return (
     <Page
       title="Your data and account"
-      lede="Taking a copy of everything, signing a session out, deleting the organization and closing your account. None of these depend on the plan."
+      lede="Download your data, sign sessions out, delete the organization or close your account. All of this works on every plan."
     >
       <Loaded state={state} framed skeleton={<CardSkeleton count={3} />}>
         {(exits) => {
@@ -100,14 +100,11 @@ export default function ExitsPage() {
                 {lapsed ? (
                   <div className="border-b border-rule bg-paper px-4 py-3.5">
                     <p className="text-[13px] font-medium text-ink">
-                      This organization is on the {exits.organization.plan} plan, and this
-                      control plane serves the {exits.hostedRequiredPlan} plan.
+                      This organization is on the {exits.organization.plan} plan. This installation needs the {exits.hostedRequiredPlan} plan.
                     </p>
                     <p className="mt-1 max-w-[62ch] text-[12.5px] leading-6 text-muted">
-                      Environments, runs, masking, egress and the audit log are closed until a
-                      subscription is in place. Everything on this page stays open, because
-                      leaving, taking your data with you and securing your account are not
-                      things a bill decides.
+                      Environments, runs, masking, network rules and the audit log are closed
+                      until you subscribe. Everything on this page stays open.
                     </p>
                   </div>
                 ) : (
@@ -116,9 +113,8 @@ export default function ExitsPage() {
                       Nothing is wrong with this organization.
                     </p>
                     <p className="mt-1 max-w-[62ch] text-[12.5px] leading-6 text-muted">
-                      These four controls are also on Settings, alongside the rest of what an
-                      organization can change. This page is the copy of them that keeps working
-                      when a hosted plan lapses.
+                      These four controls are also in Settings. This page keeps working if a
+                      hosted plan lapses.
                     </p>
                   </div>
                 )}
@@ -197,9 +193,8 @@ function SessionsWithoutPermission() {
       </div>
       <div className="px-4 py-4">
         <p className="max-w-[62ch] text-[13px] leading-6 text-muted">
-          Who is signed in, and from where, needs the sessions.manage permission, which an
-          owner or an admin holds. Closing your own account below ends every session of
-          yours, whatever your role.
+          Only an owner or an admin can see who is signed in (the sessions.manage permission).
+          Closing your own account below ends all of your sessions.
         </p>
       </div>
     </section>

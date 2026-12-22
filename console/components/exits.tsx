@@ -171,7 +171,7 @@ export function Sessions({ csrf }: { csrf: string }) {
   return (
     <Card
       title="Signed in now"
-      note="Every live session in this organization. Signing one out takes effect on its next request."
+      note="Every signed-in session in this organization. Signing one out takes effect on its next request."
     >
       <Loaded state={state} skeleton={<TableSkeleton rows={3} cols={4} />}>
         {(rows) => {
@@ -289,14 +289,13 @@ export function ExportCard({ csrf, slug }: { csrf: string; slug: string }) {
   return (
     <Card
       title="Take a copy"
-      note="Everything this control plane holds about your organization, as one file."
+      note="Everything Antifailure holds about your organization, in one file."
     >
       <div className="space-y-4 px-4 py-4">
         <p className="max-w-[62ch] text-[13px] leading-6 text-muted">
-          People, repositories, masking rules, egress policy, environments, runs, verdicts, billing
-          history and the audit log. Every name in it is the name you already use, so there is not
-          one internal identifier in the file, and the masking and egress files inside it are the
-          real ones: commit them and the engine reads them as they are.
+          People, repositories, masking rules, network rules, environments, runs, results,
+          billing history and the audit log. It uses the names you know, with no internal
+          identifiers. You can commit the masking and network files inside it as they are.
         </p>
         <div className="flex flex-wrap items-center gap-3">
           <Button
@@ -348,8 +347,8 @@ const STEPS: { key: Deletion["step"]; label: string; detail: (d: Deletion) => st
     label: "Stop what is running",
     detail: (d) =>
       d.stoppedWork
-        ? `${count(d.stoppedWork.environments, "environment")} torn down, ${count(d.stoppedWork.runs, "run")} cancelled`
-        : "Environments are torn down and queued runs are cancelled",
+        ? `${count(d.stoppedWork.environments, "environment")} deleted, ${count(d.stoppedWork.runs, "run")} cancelled`
+        : "Environments are deleted and queued runs are cancelled",
   },
   {
     key: "cancel_subscription",
@@ -375,12 +374,12 @@ const STEPS: { key: Deletion["step"]; label: string; detail: (d: Deletion) => st
     detail: (d) =>
       d.revokedCredentials
         ? [
-            count(d.revokedCredentials.engineTokens, "engine token"),
+            count(d.revokedCredentials.engineTokens, "access token"),
             count(d.revokedCredentials.providerKeys, "provider key"),
             count(d.revokedCredentials.sessions, "session"),
             count(d.revokedCredentials.installations, "App installation"),
           ].join(", ")
-        : "Engine tokens, provider keys, sessions and the GitHub App installation",
+        : "Access tokens, provider keys, sessions and the GitHub App installation",
   },
   {
     key: "export",
@@ -391,7 +390,7 @@ const STEPS: { key: Deletion["step"]; label: string; detail: (d: Deletion) => st
   {
     key: "purge",
     label: "Delete everything",
-    detail: (d) => (d.purgedAt ? "Done" : "The organization and every row belonging to it"),
+    detail: (d) => (d.purgedAt ? "Done" : "The organization and all its data"),
   },
 ];
 
@@ -527,7 +526,7 @@ export function Deleting({
                 {deletion.lastError.message}
               </p>
               <p className="mt-1 text-[12px] leading-5 text-dim">
-                Nothing has been deleted. It is retried on its own, and you can push it along.
+                Nothing has been deleted. It retries on its own, or you can continue it now.
               </p>
             </div>
           ) : null}
@@ -538,8 +537,8 @@ export function Deleting({
             <div className="rounded-md border border-rule bg-paper px-3.5 py-3">
               <p className="text-[13px] font-medium text-ink">Keep this link</p>
               <p className="mt-1 max-w-[62ch] text-[12px] leading-5 text-muted">
-                It is the only way to download the export once the organization is gone, it is shown
-                once, and it works for {org.exportRetentionDays} days.
+                This is the only way to download the export after the organization is deleted.
+                It is shown once and works for {org.exportRetentionDays} days.
               </p>
               <p className="mt-2 break-all font-mono text-[11.5px] text-ink">{exportUrl}</p>
             </div>
@@ -547,8 +546,7 @@ export function Deleting({
 
           {deletion.export?.available && deletion.exportedAt ? (
             <p className="text-[12px] leading-5 text-dim">
-              The export is ready. Use the link you were given when you asked for the deletion; it
-              works until <When value={deletion.export.expiresAt} />.
+              The export is ready. Use the link you got when you asked for the deletion. It works until <When value={deletion.export.expiresAt} />.
             </p>
           ) : null}
 
@@ -616,8 +614,8 @@ export function Deleting({
           }}
         >
           <p>
-            The organization stays. Anything that was already torn down stays torn down, and any
-            credential that was already revoked stays revoked: you can issue new ones.
+            The organization stays. Environments already deleted stay deleted. Credentials
+            already revoked stay revoked, and you can create new ones.
           </p>
           <p>
             The subscription is not restarted. If it was cancelled, buy a plan again from the Plan
@@ -633,7 +631,7 @@ export function Deleting({
       title="Delete this organization"
       note={
         mayDelete
-          ? "It happens in order, it takes as long as your paid period has left, and it cannot be undone once it finishes."
+          ? "This happens in steps, and waits for your paid period to end. It cannot be undone once it finishes."
           : "Only an owner can delete an organization."
       }
     >
@@ -642,17 +640,16 @@ export function Deleting({
             facts, and the order is the whole design: the subscription ends
             before the wait, and the wait ends before anything is revoked. */}
         <ol className="max-w-[62ch] list-decimal space-y-1.5 pl-5 text-[13px] leading-6 text-muted marker:text-dim">
-          <li>Everything running is torn down and nothing new can be started.</li>
+          <li>Everything running is deleted, and nothing new can start.</li>
           <li>The subscription is cancelled at Stripe, at the end of the period you paid for.</li>
           <li>Nothing else happens until that period ends. You keep what you bought.</li>
-          <li>Engine tokens, provider keys, sessions and the GitHub App installation are revoked.</li>
+          <li>Access tokens, provider keys, sessions and the GitHub App installation are revoked.</li>
           <li>
-            A complete copy is produced and you are given a link to it, kept for{" "}
+            A complete copy is made and you get a link to it, kept for{" "}
             {org.exportRetentionDays} days.
           </li>
           <li>
-            Then the organization and every row belonging to it are deleted, including the audit
-            log.
+            Then the organization and all its data are deleted, including the audit log.
           </li>
         </ol>
 
@@ -713,19 +710,19 @@ export function Deleting({
           {org.counts ? (
             <>
               This deletes {count(org.counts.repositories, "repository", "repositories")},{" "}
-              {count(org.counts.members, "person", "people")}, every environment, every run and
-              verdict, the masking rules, the egress policy, the billing history and the audit log.
+              {count(org.counts.members, "person", "people")}, every environment, every run and result, the masking rules, the network rules, the
+              billing history and the audit log.
             </>
           ) : (
             <>
-              This deletes every repository, every membership, every environment, every run and
-              verdict, the masking rules, the egress policy, the billing history and the audit log.
+              This deletes every repository, every membership, every environment, every run and result, the masking rules, the network rules, the
+              billing history and the audit log.
             </>
           )}
         </p>
         <p>
-          Your database is not touched, because none of it is here: no snapshot, no masked branch
-          and no captured request body ever reaches this control plane.
+          Your own database is not touched. No snapshot, masked copy or captured request body is
+          ever sent here.
         </p>
         <p>You can call it off at any point before it finishes.</p>
       </Confirm>
@@ -793,9 +790,8 @@ export function CloseAccount({ csrf, label }: { csrf: string; label: string }) {
           organization is removed, and every session you have signed in with stops working.
         </p>
         <p className="max-w-[62ch] text-[13px] leading-6 text-muted">
-          It is called closing rather than deleting because the audit log keeps what you did under
-          the name you had at the time. The log is a hash chain, so an entry cannot be rewritten,
-          and those entries go when the organization does.
+          The audit log keeps what you did, under the name you had at the time, because its
+          entries cannot be rewritten. Those entries are deleted with the organization.
         </p>
         <div className="flex flex-wrap items-center gap-3">
           <Button variant="danger" onClick={() => setAsking(true)}>
@@ -840,8 +836,8 @@ export function CloseAccount({ csrf, label }: { csrf: string; label: string }) {
           affected.
         </p>
         <p>
-          If you are the only owner, this is refused: make somebody else an owner first, or delete
-          the organization.
+          If you are the only owner, this is refused. Make somebody else an owner first, or
+          delete the organization.
         </p>
       </Confirm>
     </Card>

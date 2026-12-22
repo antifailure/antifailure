@@ -99,7 +99,7 @@ function ProviderCard({
       onDone({
         tone: "bad",
         title: "That did not work",
-        body: e instanceof Error ? e.message : "The control plane refused it.",
+        body: e instanceof Error ? e.message : "Antifailure refused the request.",
       });
     } finally {
       setBusy(null);
@@ -116,7 +116,7 @@ function ProviderCard({
             {stored.rotatedAt ? ` · rotated ${ago(stored.rotatedAt)}` : ` · added ${ago(stored.createdAt)}`}
           </>
         ) : (
-          "No key stored. Runs on this provider cannot spend."
+          "No key stored. Runs cannot spend on this provider."
         )
       }
       actions={<Badge tone={stored ? "pass" : "neutral"}>{stored ? "set" : "not set"}</Badge>}
@@ -150,9 +150,8 @@ function ProviderCard({
             </>
           ) : (
             <p className="mt-1.5 max-w-[62ch] text-[13px] leading-6 text-muted">
-              No cap is set, and a missing cap reads as zero rather than as
-              unlimited. Nothing can be spent on this provider until a cap
-              exists.
+              No cap is set, which counts as zero. Set a cap before runs can spend on this
+              provider.
             </p>
           )}
         </div>
@@ -215,8 +214,7 @@ function ProviderCard({
                 ) : null}
               </div>
               <p className="mt-2 max-w-[62ch] text-[12px] leading-5 text-dim">
-                Sent once, sealed with a secret held outside the database, and
-                never returned by any route.
+                Encrypted with a secret kept outside the database, and never shown again.
               </p>
             </form>
 
@@ -267,16 +265,15 @@ function ProviderCard({
                 </Button>
               </div>
               <p className="mt-2 max-w-[62ch] text-[12px] leading-5 text-dim">
-                Checked before the key is decrypted, so an exhausted budget
-                never touches the key.
+                Checked before each use of the key. Once the cap is reached, the key is not
+                used.
               </p>
             </form>
           </>
         ) : (
           <p className="max-w-[62ch] text-[13px] leading-6 text-muted">
             You are {data.role ? `a ${data.role}` : "not a member"} in this
-            organization, so you can see which keys are set and cannot change
-            them.
+            organization, so you can see which keys are set but cannot change them.
           </p>
         )}
 
@@ -323,7 +320,7 @@ function ProviderCard({
               tone: out.revoked ? "ok" : "warn",
               title: out.revoked ? `The ${label} key is removed` : "There was nothing to remove",
               body: out.revoked
-                ? "It cannot be used from here again. Revoke it at the provider too, because this does not reach them."
+                ? "Antifailure can no longer use it. Revoke it at the provider too."
                 : `No ${label} key was stored.`,
             };
           });
@@ -332,13 +329,11 @@ function ProviderCard({
       >
         <p>
           The key ending{" "}
-          <span className="font-mono text-ink">{stored?.last4}</span> is deleted from this
-          control plane and every run on {label} refuses to spend until another one is
-          stored. Runs already in flight finish with the key they were given.
+          <span className="font-mono text-ink">{stored?.last4}</span> is deleted here, and runs on {label} cannot spend until you store another one. Runs already in progress finish with the key
+          they have.
         </p>
         <p>
-          The key itself keeps working at {label}. Revoke it there too if it is meant to be
-          dead everywhere, because this does not reach them.
+          The key itself keeps working at {label}. Revoke it there too if you want it to stop working everywhere.
         </p>
       </Confirm>
     </Card>
@@ -354,7 +349,7 @@ function Keys() {
   return (
     <Page
       title="Provider keys"
-      lede="Your own Anthropic and OpenAI keys, sealed at rest and capped per month. No route in this product returns a stored key, including this page."
+      lede="Your own Anthropic and OpenAI keys, encrypted and capped per month. A stored key is never shown again."
     >
       <NoticeBar notice={notice} />
       <Loaded state={state} framed skeleton={<CardSkeleton count={2} />}>
@@ -366,9 +361,8 @@ function Keys() {
                   This installation cannot store a key
                 </p>
                 <p className="mt-1 max-w-[70ch] text-[12.5px] leading-5 text-muted">
-                  AF_PROVIDER_KEY_SECRET is not set, so there is nothing to seal
-                  a key with. Storing one in the clear is refused rather than
-                  done quietly.
+                  Keys are encrypted with AF_PROVIDER_KEY_SECRET, which is not set. Set it to
+                  store a key here.
                 </p>
               </div>
             ) : null}

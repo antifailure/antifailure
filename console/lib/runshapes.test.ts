@@ -87,18 +87,18 @@ test("a verdict word this console cannot read is not counted as proof", () => {
   assert.equal(nothingWasVerified([null]), true);
   const notice = nothingWasVerifiedNotice(["surprising"]);
   assert.notEqual(notice, null);
-  assert.match(notice!, /does not recognise/);
+  assert.match(notice!, /does not recognize/);
 });
 
 test("the banner counts what happened rather than only that nothing did", () => {
   const notice = nothingWasVerifiedNotice(["blocked", "unverified", "unverified"]);
   assert.notEqual(notice, null);
-  assert.match(notice!, /3 verdicts/);
-  assert.match(notice!, /One never reached the application\./);
-  assert.match(notice!, /2 ran and proved nothing\./);
+  assert.match(notice!, /3 results/);
+  assert.match(notice!, /One never reached your app\./);
+  assert.match(notice!, /2 ran, but nothing was checked\./);
   // The load view's sentence, on purpose, so two screens describing one outcome
   // do not teach a reader two vocabularies.
-  assert.match(notice!, /not the same as nothing being wrong/);
+  assert.match(notice!, /so this is not a pass/);
 });
 
 test("the tally separates proof from absence of proof", () => {
@@ -207,12 +207,12 @@ test("the empty state stops telling a finished run it is probably still going", 
 
   const done = noVerdictsReason("complete");
   assert.doesNotMatch(done, /still going/);
-  assert.match(done, /nothing about your application was checked/i);
-  assert.match(done, /persona could not be created/);
+  assert.match(done, /nothing about your app was checked/i);
+  assert.match(done, /test user could not be created/);
 
   const unknown = noVerdictsReason("something_new");
   assert.doesNotMatch(unknown, /still going/);
-  assert.match(unknown, /not one this console recognises/);
+  assert.match(unknown, /not one this console recognizes/);
 });
 
 /* -------------------------------------------------------------------------

@@ -127,24 +127,20 @@ export function nothingWasVerified(values: readonly unknown[]): boolean {
 export function noVerdictsReason(state: unknown): string {
   if (runIsInFlight(state)) {
     return (
-      "This run is still going and the runner records a verdict per workflow " +
-      "as each one finishes. This screen refreshes on its own, so verdicts " +
-      "will appear here without reloading."
+      "This run is still going. Each workflow's result appears here when it " +
+      "finishes. This page refreshes on its own."
     );
   }
   if (runStateOf(state) === null) {
     return (
-      "The runner records a verdict per workflow when it finishes, and this " +
-      "run has produced none. Its state is not one this console recognises, " +
-      "so nothing here should be read as saying the run was fine."
+      "This run has produced no results, and its state is not one this console " +
+      "recognizes. Do not read this as a pass."
     );
   }
   return (
-    "This run has finished and produced no verdicts at all, so nothing about " +
-    "your application was checked. That is not the same as nothing being " +
-    "wrong. A run that ends this way usually failed before the first workflow " +
-    "started, most often because the environment or a persona could not be " +
-    "created."
+    "This run finished with no results, so nothing about your app was " +
+    "checked. It usually failed before the first workflow started, most often " +
+    "because the environment or a test user could not be created."
   );
 }
 
@@ -166,35 +162,35 @@ export function nothingWasVerifiedNotice(values: readonly unknown[]): string | n
 
   const lead =
     t.total === 1
-      ? "This run recorded one verdict and it did not pass, fail or come back flaky."
-      : `This run recorded ${t.total} verdicts and not one of them passed, failed or came back flaky.`;
+      ? "This run recorded one result, and it did not pass, fail or come back flaky."
+      : `This run recorded ${t.total} results, and not one of them passed, failed or came back flaky.`;
 
   const parts: string[] = [];
   if (t.blocked > 0) {
     parts.push(
       t.blocked === 1
-        ? "One never reached the application."
-        : `${t.blocked} never reached the application.`,
+        ? "One never reached your app."
+        : `${t.blocked} never reached your app.`,
     );
   }
   if (t.unverified > 0) {
     parts.push(
       t.unverified === 1
-        ? "One ran and proved nothing."
-        : `${t.unverified} ran and proved nothing.`,
+        ? "One ran, but nothing was checked."
+        : `${t.unverified} ran, but nothing was checked.`,
     );
   }
   if (t.unknown > 0) {
     parts.push(
       t.unknown === 1
-        ? "One carries a verdict this console does not recognise, so it is not being counted as a pass."
-        : `${t.unknown} carry a verdict this console does not recognise, so they are not being counted as passes.`,
+        ? "One has a result this console does not recognize, so it is not counted as a pass."
+        : `${t.unknown} have a result this console does not recognize, so they are not counted as passes.`,
     );
   }
 
   return [
     lead,
-    "Nothing about your application was checked, which is not the same as nothing being wrong.",
+    "Nothing about your app was checked, so this is not a pass.",
     ...parts,
   ].join(" ");
 }
