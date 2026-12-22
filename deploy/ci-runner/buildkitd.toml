@@ -1,0 +1,6 @@
+# Read by every `docker buildx create` in a job. A builder of its own does not
+# see the Docker daemon's mirrors, so it needs them named again.
+[registry."docker.io"]
+  mirrors = ["172.17.0.1:5000", "mirror.gcr.io"]
+[registry."172.17.0.1:5000"]
+  http = true

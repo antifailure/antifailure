@@ -24,8 +24,9 @@ Everything a job reads and writes is on the machine's local disk, `/mnt`, which
 is many times faster than its permanent one. Azure empties that disk whenever
 the machine is turned off, so `storage.sh` packs the shared caches onto the
 permanent disk first and unpacks them at the next start. Docker images come
-back through a copy of Docker Hub kept on the permanent disk, which also keeps
-sixteen runners from meeting Docker Hub's download limit.
+back through a copy of Docker Hub kept on the permanent disk, which is filled
+from Google's public copy because Docker Hub limits how often one address may
+download.
 
 ## Who may run here
 

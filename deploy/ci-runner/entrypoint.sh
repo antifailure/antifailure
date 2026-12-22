@@ -4,8 +4,23 @@ set -euo pipefail
 
 [ -f /home/runner/actions/.runner ] || { echo "no registered runner is mounted at /home/runner/actions" >&2; exit 1; }
 
+# A control group cannot both hold processes and hand memory and CPU limits to
+# groups below it, so everything here moves down one level first. Without this
+# a container started with a size is refused.
+if [ -f /sys/fs/cgroup/cgroup.controllers ]; then
+  mkdir -p /sys/fs/cgroup/init
+  for _ in 1 2 3 4 5; do
+    xargs -rn1 < /sys/fs/cgroup/cgroup.procs > /sys/fs/cgroup/init/cgroup.procs 2>/dev/null || true
+    sed -e 's/ / +/g' -e 's/^/+/' < /sys/fs/cgroup/cgroup.controllers \
+      > /sys/fs/cgroup/cgroup.subtree_control 2>/dev/null && break
+    sleep 0.2
+  done
+fi
+
 rm -f /var/run/docker.pid /var/run/docker/containerd/containerd.pid
-dockerd --registry-mirror=http://172.17.0.1:5000 > /var/log/dockerd.log 2>&1 &
+# Docker Hub refuses a machine that downloads as often as this one, so images
+# come from the copy kept here, then from Google's public copy of Docker Hub.
+dockerd --registry-mirror=http://172.17.0.1:5000 --registry-mirror=https://mirror.gcr.io > /var/log/dockerd.log 2>&1 &
 dockerd=$!
 for _ in $(seq 1 60); do
   docker info > /dev/null 2>&1 && break
