@@ -1,0 +1,9 @@
+The migration applies cleanly and overwrites every branch name.
+
+diff --git a/web/packages/db/migrations/NEXT_loses_data.sql b/web/packages/db/migrations/NEXT_loses_data.sql
+new file mode 100644
+index 00000000..cd265799
+--- /dev/null
++++ b/web/packages/db/migrations/NEXT_loses_data.sql
+@@ -0,0 +1 @@
++UPDATE environments SET branch = 'main';

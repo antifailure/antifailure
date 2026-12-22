@@ -1,0 +1,14 @@
+The environments list keeps the torn down ones and drops every live one.
+
+diff --git a/web/apps/api/src/routers/index.ts b/web/apps/api/src/routers/index.ts
+index 0fc161fa..5420d64f 100644
+--- a/web/apps/api/src/routers/index.ts
++++ b/web/apps/api/src/routers/index.ts
+@@ -95,6 +95,7 @@ const environmentsRouter = router({
+             AND (${input.state ?? null}::text IS NULL OR e.state::text = ${input.state ?? null})
+             AND (${input.createdBy ?? null}::uuid IS NULL OR e.created_by = ${input.createdBy ?? null}::uuid)
+             AND (${input.cursor ?? null}::text IS NULL OR e.created_at < ${input.cursor ?? null}::timestamptz)
++            AND e.torn_down_at IS NOT NULL
+           ORDER BY e.created_at DESC
+           LIMIT ${input.limit + 1}`)
+ 
