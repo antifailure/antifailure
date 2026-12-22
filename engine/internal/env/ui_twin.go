@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/antifailure/antifailure/engine/internal/build"
@@ -69,10 +71,20 @@ func leftBehind(td *Teardown, err error) []string {
 	return left
 }
 
-// finishTeardown is the command that takes an environment down by hand. The
-// branch is quoted for a shell, because whoever opened a pull request chose it
-// and whoever reads the report pastes this.
-func finishTeardown(branch string) string { return "af down --branch " + shellQuote(branch) }
+// plainBranch is a name no shell and no Markdown reads anything into.
+var plainBranch = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/+-]*$`)
+
+// finishTeardown says how to take this environment down by hand. The command is
+// spelled out only for a plain branch name. Whoever opened a pull request chose
+// the name, the report is rendered as Markdown before anybody copies from it,
+// and quoting that survives a shell does not have to survive that. For any other
+// name the environment is given by the identifier made for it here.
+func (o *Orchestrator) finishTeardown(suffix string) string {
+	if plainBranch.MatchString(strings.TrimSuffix(o.opts.Branch, suffix)) {
+		return "af down --branch '" + o.opts.Branch + "'"
+	}
+	return "af down --branch, with the branch 'af env list' shows for " + o.envID
+}
 
 // interfaceOrchestrator is this orchestrator with a second environment.
 func (o *Orchestrator) interfaceOrchestrator(golden string) (*Orchestrator, error) {
@@ -112,7 +124,7 @@ func (o *Orchestrator) InterfaceTwin(ctx context.Context, opts InterfaceTwinOpti
 		return nil, err
 	}
 	side.MarkEphemeral(opts.TTL)
-	twin = &InterfaceTwin{Finish: finishTeardown(side.opts.Branch)}
+	twin = &InterfaceTwin{Finish: side.finishTeardown(interfaceSuffix)}
 	up, upErr := side.Up(ctx)
 	// Before the error is looked at, because an Up that failed leaves things
 	// behind and those are the ones to remove.

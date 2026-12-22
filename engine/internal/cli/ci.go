@@ -249,11 +249,11 @@ change.`),
 					cl.Removed = td.Removed
 					for _, p := range td.Pending {
 						cl.Pending = append(cl.Pending,
-							fmt.Sprintf("%s %s: %s", p.Kind, p.ID, p.Reason))
+							e.Redactor.String(fmt.Sprintf("%s %s: %s", p.Kind, p.ID, p.Reason)))
 					}
 				}
 				if downErr != nil {
-					cl.Error = downErr.Error()
+					cl.Error = e.Redactor.String(downErr.Error())
 				}
 				run.Cleanup = cl
 				reportTeardown(e, td, downErr)
@@ -289,7 +289,7 @@ change.`),
 				// figures and its verdict are in the run that gets written.
 				pending.join(e, &run)
 				tearDown()
-				addLeftover(&run, inspected.leftover)
+				addLeftover(e, &run, inspected.leftover)
 				attachCoverage(e, m, &run, started, gate)
 				// Assembled in one place and in a deliberate order, because
 				// findings at the same level are shown in the order they were

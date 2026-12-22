@@ -150,7 +150,10 @@ func TestEarlyInterface_SaysWhatItLeftBehindAndWhatItCouldNotRead(t *testing.T) 
 	require.Contains(t, run.Notes[0], "af down --branch 'f (interface)'")
 	require.Contains(t, run.Notes[1], "the interface was not inspected: the runner exited 1")
 
-	addLeftover(&run, got.leftover)
+	e := withRedactor()
+	e.Redactor.Register("hunter2-the-provider-token")
+	addLeftover(e, &run, append(got.leftover, "volume v: 401 for hunter2-the-provider-token"))
+	require.NotContains(t, run.Cleanup.Pending[1], "hunter2")
 	require.NotNil(t, cleanupFinding(run.Cleanup, report.Policy{Cleanup: report.LevelWarn}),
 		"an environment left behind is one, whichever it was")
 }

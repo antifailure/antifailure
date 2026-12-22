@@ -142,7 +142,7 @@ func (o *Orchestrator) BaselineTwin(ctx context.Context, opts BaselineTwinOption
 	baseline.MarkEphemeral(opts.TTL)
 
 	result = &BaselineTwin{Rev: rev, How: how, Branch: baseline.opts.Branch,
-		Finish: finishTeardown(baseline.opts.Branch)}
+		Finish: baseline.finishTeardown(securityBaselineSuffix)}
 	baseEnv, upErr := baseline.Up(ctx)
 	// Deferred rather than a later statement, for the reason af ci and the oracle
 	// both give: a statement after a failing one does not run, and a base
