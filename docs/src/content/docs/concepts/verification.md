@@ -114,7 +114,7 @@ is used from then on.
 
 ## The scan report
 
-The report is stored with the copy and called the attestation. It records the
+The report is stored with the copy. It records the
 version, the masking rules, the detectors that ran, the rows and columns scanned,
 the columns it could not read, the columns copied with no rule, and what it found.
 
