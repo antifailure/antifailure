@@ -4,7 +4,7 @@ import TopbarClient from '@/components/shared/topbar/topbar-client';
 // is the source for the claim: a commit that passes the blocking lane is
 // published and deployed, with no release train in between.
 const TOPBAR = {
-  text: 'Antifailure ships from main now: every change that passes the checks is published and deployed',
+  text: 'Every tested change now ships at once',
   link: { url: '/changelog' },
 };
 

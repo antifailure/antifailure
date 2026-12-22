@@ -20,13 +20,13 @@ const RESOURCES = ['postgres', 'api', 'worker', 'network', 'redis', 'queue', 'st
 const ACTIONS = [
   ['created', 0],
   ['masked', 1],
-  ['branched', 0],
-  ['exercised', 0],
-  ['verdict pass', 1],
-  ['destroyed', 0],
-  ['journaled', 0],
+  ['copied', 0],
+  ['tested', 0],
+  ['passed', 1],
+  ['deleted', 0],
+  ['logged', 0],
 ];
-const STATUS = ['Twin ready', 'Masking verified', 'Verdict: pass', 'Twin destroyed, nothing left'];
+const STATUS = ['Twin ready', 'Masking checked', 'Tests passed', 'Twin deleted'];
 const STEP_MS = 2600;
 // The chip's last step, plus a beat for the journal to slow down under it.
 const PLAY_MS = (STATUS.length - 1) * STEP_MS + 1200;

@@ -19,20 +19,20 @@ const Flow = ({ children }) => (
 );
 
 export const StateVisual = () => (
-  <Canvas label="Production Postgres is masked by rules compiled to SQL, a scanner signs an attestation, and only the verified golden is branched, once for each pull request.">
+  <Canvas label="Antifailure copies production Postgres, masks it, scans the copy, and gives each pull request its own database.">
     <Flow>
-      <Node title="Production Postgres" sub="a connection you may read from" />
+      <Node title="Production Postgres" sub="read only" />
       <Connector />
-      <Node title="Masking" sub="rules compiled to SQL, resumable chunks" tone="mint" />
+      <Node title="Masking" sub="replaces personal data" tone="mint" />
       <Connector />
-      <Node title="Scanner" sub="samples rows, signs an attestation" tone="mint" />
+      <Node title="Scanner" sub="looks for leaks in a sample" tone="mint" />
       <Connector />
-      <Frame label="Golden" note="branchable">
+      <Frame label="Masked copy" note="ready to use">
         <ul className="flex flex-col gap-2">
           {['test-email', 'test-social'].map((name) => (
             <li className="flex items-center justify-between gap-2 border border-[#c4ccc8] bg-white px-3 py-2" key={name}>
               <span className="font-mono text-[12px] text-[#0c0d0d]">{name}</span>
-              <Chip>branch</Chip>
+              <Chip>database</Chip>
             </li>
           ))}
           <li className="font-mono text-[12px] text-[#5b5f68]">one for each pull request</li>
@@ -60,12 +60,11 @@ export const StateVisual = () => (
           One customer, one fake customer.
         </p>
         <p className="text-[15px] leading-normal tracking-extra-tight text-[#4b4e55]">
-          Masking is deterministic, so a customer maps to the same fake customer across every
-          table and every refresh, and the foreign keys still join.
+          The same customer gets the same fake name in every table, so your joins still work.
         </p>
         <div className="flex flex-wrap gap-1.5">
-          <Chip tone="ink">attestation signed</Chip>
-          <Chip tone="line">unverified goldens cannot branch</Chip>
+          <Chip tone="ink">scan passed</Chip>
+          <Chip tone="line">failed copies are blocked</Chip>
         </div>
       </div>
     </div>
@@ -76,24 +75,24 @@ const HOSTS = [
   { host: 'api.stripe.com', mode: 'mock', tone: 'mint' },
   { host: 'your email provider', mode: 'capture', tone: 'mint' },
   { host: 'object storage', mode: 'emulate', tone: 'mint' },
-  { host: 'anything unlisted', mode: 'block', tone: 'red' },
+  { host: 'everything else', mode: 'block', tone: 'red' },
 ];
 
 const MODES = ['block', 'allow', 'sandbox', 'capture', 'mock', 'emulate', 'synth'];
 
 export const EgressVisual = () => (
-  <Canvas label="The twin's services have no route out. A sidecar owns DNS for the namespace and applies one mode per host, and blocks anything unlisted.">
+  <Canvas label="Every outside call goes through a gateway. It follows your rule for each host and blocks the rest.">
     <div className="grid grid-cols-[minmax(0,1fr)_3rem_minmax(0,0.9fr)_3rem_minmax(0,1.4fr)] items-center xl:grid-cols-[minmax(0,1fr)_2rem_minmax(0,0.9fr)_2rem_minmax(0,1.4fr)] md:grid-cols-1">
-      <Frame label="Twin" note="no route out">
+      <Frame label="Twin" note="closed network">
         <div className="flex flex-col gap-2">
           <Node title="web" sub="built from the PR" tone="mint" />
-          <Node title="worker" sub="declared job" tone="mint" />
+          <Node title="worker" sub="background job" tone="mint" />
         </div>
       </Frame>
       <Connector label="DNS" />
       <div className="border border-[#0c0d0d] bg-white px-4 py-4">
-        <p className="text-[16px] tracking-extra-tight text-[#0c0d0d]">Sidecar gateway</p>
-        <p className="mt-1 font-mono text-[12px] text-[#5b5f68]">the only thing on both networks</p>
+        <p className="text-[16px] tracking-extra-tight text-[#0c0d0d]">Gateway</p>
+        <p className="mt-1 font-mono text-[12px] text-[#5b5f68]">checks every outside call</p>
         <div className="mt-3 flex items-center gap-2 border-t border-[#e1e3e2] pt-3">
           <Chip tone="red">live key refused</Chip>
         </div>
@@ -153,8 +152,7 @@ export const AgentsVisual = () => (
           <div>
             <dt className="text-[#5b5f68]">description:</dt>
             <dd className="mt-1 border-l-2 border-[#285d49] bg-[#d5ebe0]/50 px-3 py-2 font-sans text-[15px] leading-snug tracking-extra-tight text-[#0c0d0d]">
-              As the visitor, open the orders page and check that a customer out of the branch is
-              on it, in a table rather than in the empty state.
+              As a visitor, open the orders page and check that Katherine Johnson is in the table.
             </dd>
           </div>
           <div className="flex gap-2">
@@ -170,7 +168,7 @@ export const AgentsVisual = () => (
         <div className="border-b border-[#e1e3e2] px-4 py-3.5">
           <p className="text-[16px] tracking-extra-tight text-[#0c0d0d]">Agent runner</p>
           <p className="mt-1 font-mono text-[12px] text-[#5b5f68]">
-            a real browser, through the accessibility tree
+            uses a real browser
           </p>
         </div>
         <div className="border-b border-[#e1e3e2] px-4 py-3.5">
@@ -194,9 +192,9 @@ export const AgentsVisual = () => (
           </div>
         </div>
         <div className="mt-auto px-4 py-3.5">
-          <p className="font-mono text-[12px] text-[#5b5f68]">with evidence</p>
+          <p className="font-mono text-[12px] text-[#5b5f68]">what you get</p>
           <p className="mt-1.5 text-[15px] tracking-extra-tight text-[#0c0d0d]">
-            A video, a trace, and steps to reproduce.
+            A video and the steps to repeat it.
           </p>
         </div>
       </div>

@@ -3,7 +3,7 @@ import BackendServices from '@/components/home/build-your-backend/services';
 const SERVICE_ITEMS = [
   {
     title: 'Database',
-    description: "Migrations rehearsed at production's row counts, locks sampled.",
+    description: "See which migrations lock your tables, and for how long.",
     videoBase: 'postgres-database',
     aspectRatio: 'aspect-588/580',
     width: 588,
@@ -11,7 +11,7 @@ const SERVICE_ITEMS = [
   },
   {
     title: 'Agents',
-    description: 'Workflows written as sentences, run by agents that sign in like people.',
+    description: 'Describe a task. An agent signs in and tries it in a real browser.',
     videoBase: 'authentication',
     aspectRatio: 'aspect-590/440',
     width: 590,
@@ -19,7 +19,7 @@ const SERVICE_ITEMS = [
   },
   {
     title: 'Masking',
-    description: 'Rules run in resumable chunks, and a scanner proves the result.',
+    description: 'Personal data is replaced, then the copy is scanned for leaks.',
     videoBase: 'compute',
     aspectRatio: 'aspect-590/300',
     width: 590,
@@ -27,15 +27,15 @@ const SERVICE_ITEMS = [
   },
   {
     title: 'Twins',
-    description: 'A disposable copy of production for every pull request you open.',
+    description: 'A temporary copy of your app for every pull request you open.',
     videoBase: 'storage',
     aspectRatio: 'aspect-590/680',
     width: 590,
     height: 680,
   },
   {
-    title: 'Egress',
-    description: 'Model and vendor APIs blocked, mocked or emulated per host.',
+    title: 'Network',
+    description: 'Block, mock or allow each outside API your app calls.',
     videoBase: 'ai-gateway',
     aspectRatio: 'aspect-592/220',
     width: 592,

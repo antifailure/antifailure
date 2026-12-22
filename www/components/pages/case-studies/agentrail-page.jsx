@@ -147,8 +147,7 @@ const AgentrailPage = () => (
 
     <h2 id={SECTIONS[1].id}>{SECTIONS[1].title}</h2>
     <p>
-      Antifailure builds a disposable copy of the stack for a change and rehearses its migrations
-      there.
+      Antifailure builds a temporary copy of the app for each change and runs the migrations there.
     </p>
     <ol>
       {WHY_IT_WORKED.map(({ title, body }) => (

@@ -41,7 +41,7 @@ const LEGEND = [
   },
   {
     icon: resourceLegendIcon,
-    text: 'Seeded fixtures',
+    text: 'Test fixtures',
   },
 ];
 
@@ -70,9 +70,9 @@ const Autoscaling = () => {
             )}
           >
             <strong className="font-normal text-white">
-              Twins take production&apos;s shape.
+              Test with production-sized data.
             </strong>{' '}
-            Real row counts and real distributions, masked before anyone sees them.
+            A migration that is instant on ten rows can lock a table with ten million.
           </h2>
 
           <div
@@ -181,8 +181,7 @@ const Autoscaling = () => {
               ))}
             </ul>
             <p className="max-w-120 shrink-0 text-lg leading-normal tracking-extra-tight md:text-[0.9375rem]/snug">
-              Antifailure restores each twin at production&apos;s volume and samples pg_locks every
-              250 milliseconds, so a lock that waits four seconds on fixtures shows its ninety.
+              Antifailure runs your migration on a masked copy of your data, so you see how long each lock lasts before you deploy.
             </p>
           </div>
         </div>

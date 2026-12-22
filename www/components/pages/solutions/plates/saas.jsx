@@ -12,11 +12,11 @@ const SUBSET = [
 ];
 
 const EVIDENCE = [
-  'Account identifiers replaced inside the customer boundary.',
-  'Referential subset of orgs, seats, subscriptions, invoices.',
+  'Account details replaced on your infrastructure.',
+  'Related organizations, seats, subscriptions and invoices.',
   'Long-tail and malformed historical seats kept when the parent is kept.',
-  'helix dropped. Children follow parent.',
-  'Tokens hashed. Live sessions dropped.',
+  'helix dropped. Its related rows went with it.',
+  'Tokens replaced. Sessions removed.',
 ];
 
 export const SubsetNotebook = () => (
@@ -55,7 +55,7 @@ export const SubsetNotebook = () => (
         ))}
       </ul>
     </Frame>
-    <Frame title="Sanitization evidence" meta="5 checks" bodyClassName="px-4 py-3 md:px-3">
+    <Frame title="Masking results" meta="5 checks" bodyClassName="px-4 py-3 md:px-3">
       <ul className="flex flex-col gap-2">
         {EVIDENCE.map((line) => (
           <li key={line} className="flex gap-2.5 text-[13px] leading-snug tracking-extra-tight text-gray-new-30">
@@ -193,10 +193,10 @@ export const TwinRings = () => (
 
 /* One twin run, step by step, ending in a verdict on the pull request. */
 const RUN = [
-  { task: 'Restore subset', status: 'Completed', tone: 'pass', at: '00:04' },
-  { task: 'Mask identifiers', status: 'Completed', tone: 'pass', at: '00:07' },
-  { task: 'Exercise checkout', status: 'In progress', tone: 'warn', at: '00:11' },
-  { task: 'Decide on the PR', status: 'Block', tone: 'block', at: '00:18' },
+  { task: 'Copy data', status: 'Completed', tone: 'pass', at: '00:04' },
+  { task: 'Mask personal data', status: 'Completed', tone: 'pass', at: '00:07' },
+  { task: 'Test checkout', status: 'In progress', tone: 'warn', at: '00:11' },
+  { task: 'Report on the PR', status: 'Block', tone: 'block', at: '00:18' },
 ];
 
 export const TwinRun = () => (

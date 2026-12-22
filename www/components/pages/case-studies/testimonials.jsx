@@ -22,7 +22,7 @@ const Testimonials = () => (
       <div className="flex flex-col border-l border-gray-new-50 pr-8 pl-8 xl:pr-0 xl:pl-6 lg:pl-[18px] sm:border-l-0 sm:pl-0">
         <SectionLabel className="text-[#303236]">In their words</SectionLabel>
         <h2 className={headingClassName}>
-          Why Agentrail rehearses its migrations{' '}
+          Why Agentrail tests its migrations{' '}
           <span className="text-gray-new-40">before they ship</span>
         </h2>
 

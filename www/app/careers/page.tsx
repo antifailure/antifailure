@@ -52,7 +52,7 @@ const ROLES = [
     icon: IconEngineer,
     title: "Founding engineer",
     equity: "0.5% to 2% equity",
-    work: "Build the path from a developer's repository to a working production rehearsal. Own the engine, the control plane, or the developer experience, and follow your own work all the way to a result somebody can inspect.",
+    work: "Build the product that copies a developer's app and tests a change on it. Own the engine, the hosted service or the developer experience, from the first idea to the customer using it.",
     proof:
       "Show us something you built, a hard failure you diagnosed, or a system you made dependable. A public repository is welcome and not required.",
   },
@@ -72,7 +72,7 @@ export default function Page() {
     <SiteLayout overlay={false}>
       <PageJsonLd path="/careers" />
       <AboutHero
-        title="Build the proof before the deploy."
+        title="Help developers deploy without fear."
         lead="Join as a founding engineer or help developers discover Antifailure. Both roles offer equity and currently have no salary."
         primary={{ text: "Apply to join", to: "#apply" }}
         secondary={{ text: "Read the source first", to: REPO_URL }}

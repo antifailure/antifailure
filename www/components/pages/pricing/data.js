@@ -51,7 +51,7 @@ export const PLANS = [
           'Docker Compose and basic Postgres support',
           'The MCP server, <code>af mcp</code>, for a coding agent',
           'Bring-your-own infrastructure and model keys',
-          'Inspectable agent, sanitization, egress, and cleanup',
+          'Read the code for agents, masking, network rules and cleanup',
           'No account and no key. Your cloud, your credentials',
         ],
       },
@@ -71,8 +71,8 @@ export const PLANS = [
         features: [
           'Flat platform fee per organization, not per person',
           `Up to ${MEMBERS.team} members, counting invitations not yet accepted`,
-          'Included run credits for deployment twins',
-          'Usage for environment minutes, data volume, and workload execution',
+          'Included run credits',
+          'Usage for running time, data size and test load',
           'Run test environments in your own cloud',
           'Pull-request checks and aggregated reports across repositories',
         ],
@@ -107,7 +107,7 @@ export const PLANS = [
           'More repositories, volume, and peak workload',
           `Up to ${MEMBERS.enterprise} members, counting invitations not yet accepted`,
           'Organization-wide release policy',
-          'Residency, so environments run only in the regions you name',
+          'Run environments only in the regions you choose',
           'Single sign-on and SCIM, in the enterprise edition you run',
           'Discuss support and service-level requirements',
         ],
@@ -178,7 +178,7 @@ export const TABLE = {
       rows: '3',
       feature: { title: 'Usage', subtitle: { text: 'What is metered', href: '#usage' } },
       community: 'Your own compute',
-      team: 'Included run credits<span>Then environment minutes, data volume, and workload execution</span>',
+      team: 'Included run credits<span>Then running time, data size and test load</span>',
       enterprise: 'More repositories, volume, and peak workload',
     },
     {
@@ -231,13 +231,13 @@ export const FREE_PLAN = Object.values(FREE_PLAN_FACTS).map(({ label, value, uni
 
 export const VALUE_METRICS = [
   ['Applications protected.', 'The services and databases included in each test environment.'],
-  ['Deployment runs.', 'Safety validations attached to a pull request or release.'],
-  ['Environment execution.', 'Minutes the twin is provisioned, exercised, and destroyed.'],
-  ['Data volume.', 'Sanitized, referential state restored inside your boundary.'],
+  ['Deployment runs.', 'Test runs on a pull request or release.'],
+  ['Environment execution.', 'Minutes a twin is running.'],
+  ['Data volume.', 'Masked data copied on your infrastructure.'],
   ['Peak workload.', 'Traffic volume and concurrency during a test.'],
   [
     'Governance and support.',
-    'Policy scope, the regions environments may run in, and response level.',
+    'Release rules, allowed regions and support response time.',
   ],
 ];
 
@@ -252,17 +252,17 @@ export const FAQ = [
   {
     question: 'Do I need an account to use Antifailure?',
     id: 'account',
-    answer: `<p>No. The <a href="${QUICKSTART}">quickstart</a> goes from an empty machine to a running environment with no account and no sign-up. An account exists only for the hosted control plane, which coordinates environments across a team. Anybody can create one with a GitHub sign-in, and it needs no card and no invitation.</p>`,
+    answer: `<p>No. The <a href="${QUICKSTART}">quickstart</a> goes from an empty machine to a running environment with no account and no sign-up. You only need one for the hosted service, which helps a team share results. Sign in with GitHub. You do not need a card or an invitation.</p>`,
   },
   {
     question: 'Is the engine really open source?',
     id: 'open-source',
-    answer: `<p>Yes, under the <a href="${REPO_URL}/blob/main/LICENSING.md">MIT license</a>. Everything outside the ee directory is MIT, which is the engine, the command line interface, the masking, the egress gateway, the reports and the MCP server. The ee directory is public source under a separate enterprise license and running it needs a license key.</p>`,
+    answer: `<p>Yes, under the <a href="${REPO_URL}/blob/main/LICENSING.md">MIT license</a>. Everything outside the ee directory is MIT, which is the engine, the command line interface, the masking, the network gateway, the reports and the MCP server. The ee directory is public source under a separate enterprise license and running it needs a license key.</p>`,
   },
   {
     question: 'How many people can be in my organization?',
     id: 'members',
-    answer: `<p>${MEMBERS.free} on the free plan, ${MEMBERS.team} on Team, and ${MEMBERS.enterprise} on Enterprise. The count is members plus invitations that have been sent and not yet accepted, because an invitation nobody has accepted is still holding the place.</p><p>There is nothing to buy here and no per person price: the plan decides the number, so an organization is never charged per head for a limit it already has. Reaching it refuses the next invitation, names what you are holding, and removes nobody.</p>`,
+    answer: `<p>${MEMBERS.free} on the free plan, ${MEMBERS.team} on Team, and ${MEMBERS.enterprise} on Enterprise. Pending invitations count too.</p><p>There is no price per person. At the limit you cannot send another invitation, and nobody is removed.</p>`,
   },
   {
     question: 'What happens when a free limit is reached?',
@@ -271,10 +271,10 @@ export const FAQ = [
       '<p>You cannot create another environment until capacity is available or the limit is increased. Existing environments keep running.</p>',
   },
   {
-    question: 'Can I run the control plane myself?',
+    question: 'Can I host it myself?',
     id: 'self-host',
     answer:
-      '<p>Yes. The control plane is in the same repository and the self-hosting documentation covers it. The three numbers above are the defaults it ships with, so an installation you run yourself enforces the same free plan unless its operator moves an organization to another plan or edits the numbers.</p>',
+      '<p>Yes. The hosted service is in the same repository, and the self-hosting docs explain how to run it. It starts with the free plan limits above, and you can change them.</p>',
   },
   {
     question: 'What is an environment-hour?',

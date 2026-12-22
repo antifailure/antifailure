@@ -70,8 +70,8 @@ export const STARTING_POINT = [
 
 export const WHY_IT_WORKED = [
   {
-    title: "Rehearsed on a copy",
-    body: "Migrations ran against a disposable copy of the stack, not against production.",
+    title: "Tested on a copy",
+    body: "Migrations ran on a temporary copy of the app, away from production.",
   },
   {
     title: "Caught before shipping",

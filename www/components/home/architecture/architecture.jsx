@@ -22,9 +22,9 @@ const Architecture = () => (
   >
     <Container className="xl:px-16 md:px-5!" size="1600">
       <h2 className="max-w-320 indent-24 text-[3.5rem] leading-dense font-normal tracking-tighter text-black-pure 2xl:text-[3.25rem] xl:max-w-240 xl:indent-16 xl:text-[2.75rem] lg:max-w-180 lg:text-[2.25rem] md:max-w-full md:indent-0 md:text-[2rem] sm:text-[1.75rem]">
-        The way we build software is changing, but the fundamentals remain the same:{' '}
-        <Highlight>real data,</Highlight> <Highlight>contained networks,</Highlight>{' '}
-        and <Highlight>rehearsed deploys.</Highlight>
+        Each twin gives your change what it needs for an honest test:{' '}
+        <Highlight>real data,</Highlight> <Highlight>a safe network,</Highlight>{' '}
+        and <Highlight>a practice deploy.</Highlight>
       </h2>
 
       <div className="mt-16 border-t border-gray-new-50 pt-26.5 xl:mt-12 xl:pt-16 lg:mt-10 lg:pt-12 md:mt-8 md:pt-1.25">
@@ -37,9 +37,7 @@ const Architecture = () => (
               </div>
             </div>
             <p className="mt-9 max-w-248 text-4xl leading-dense tracking-tighter text-gray-new-40 2xl:max-w-4/5 2xl:text-[2.25rem] xl:text-[2rem] lg:text-[1.75rem] md:mt-8 md:max-w-none md:text-[1.375rem] sm:text-xl">
-              The <Highlight className="text-black-new">twin architecture</Highlight> separates a
-              masked golden, the branch, and the network, so every pull request meets
-              production&apos;s shape safely.
+              A <Highlight className="text-black-new">twin</Highlight> is a temporary copy of your app. It runs your change on masked data, away from your real customers.
             </p>
           </div>
         </div>

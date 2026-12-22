@@ -44,19 +44,19 @@ const LockTrace = () => (
         ))}
       </div>
     </div>
-    <Lane label="migration tx">
+    <Lane label="migration">
       <div className="absolute inset-y-1.5 right-1.5 left-1.5 flex items-center justify-between gap-2 border border-[#d4442f]/50 bg-[rgba(212,68,47,0.12)] px-3">
         <span className="truncate font-mono text-[12px] text-[#a1301b]">ACCESS EXCLUSIVE</span>
         <span className="shrink-0 font-mono text-[12px] text-[#a1301b] tabular-nums">hold 27.4s</span>
       </div>
     </Lane>
-    <Lane label="app session">
+    <Lane label="your app">
       <span className="absolute top-1/2 left-[19%] h-6 w-px -translate-y-1/2 bg-[#d4442f]" aria-hidden="true" />
       <div className="absolute inset-y-1.5 right-1.5 left-[20%] flex items-center border border-dashed border-[#d4442f]/50 px-3">
-        <span className="truncate font-mono text-[12px] text-[#a1301b]">waiting session observed</span>
+        <span className="truncate font-mono text-[12px] text-[#a1301b]">query waiting</span>
       </div>
     </Lane>
-    <Lane label="pg_locks sampler">
+    <Lane label="lock checks">
       <div
         className="absolute inset-x-2 top-1/2 flex -translate-y-1/2 justify-between"
         aria-hidden="true"
@@ -87,17 +87,17 @@ const PlanNode = ({ side, scan, tone }) => (
 const PlanChange = () => (
   <div className="flex flex-col justify-center px-8 py-10 md:px-4 md:py-6">
     <div className="grid grid-cols-[minmax(0,1fr)_4rem_minmax(0,1fr)] items-end md:grid-cols-1 md:gap-4">
-      <PlanNode side="baseline, saved on the base branch" scan="Index Scan" tone="deep" />
+      <PlanNode side="before, on the base branch" scan="Index Scan" tone="deep" />
       <div className="flex h-[66px] items-center justify-center md:hidden" aria-hidden="true">
         <svg viewBox="0 0 40 8" className="w-10">
           <path d="M0 4H36" stroke="#0c0d0d" />
           <path d="M34 0L40 4L34 8Z" fill="#0c0d0d" />
         </svg>
       </div>
-      <PlanNode side="candidate, after the migration" scan="Seq Scan" tone="red" />
+      <PlanNode side="after the migration" scan="Seq Scan" tone="red" />
     </div>
     <p className="mt-6 max-w-[560px] font-mono text-[12px] leading-relaxed text-[#4b4e55]">
-      Query plans and pg_stat_statements are diffed against the baseline.
+      Antifailure compares query plans before and after.
     </p>
   </div>
 );
@@ -105,14 +105,14 @@ const PlanChange = () => (
 const TABS = [
   {
     label: 'Lock held',
-    strip: 'Example report · Access exclusive held 27.4s on subscriptions',
-    legend: ['Lock held by the migration', 'Session left waiting', 'pg_locks sample'],
+    strip: 'Example report · subscriptions table locked for 27.4s',
+    legend: ['Lock held by the migration', 'Query left waiting', 'Lock check'],
     Visual: LockTrace,
   },
   {
     label: 'Plan changed',
-    strip: 'Example report · Index scan to seq scan on events',
-    legend: ['Baseline plan', 'Candidate plan'],
+    strip: 'Example report · events query stopped using its index',
+    legend: ['Before', 'After'],
     Visual: PlanChange,
   },
 ];
@@ -126,19 +126,19 @@ const PLAN_SWATCH = ['bg-[#d5ebe0] border border-[#285d49]', 'border border-[#d4
 
 const FEATURES = [
   {
-    title: 'Every statement timed',
+    title: 'Every statement is timed',
     description:
-      'Pending migrations run on a throwaway branch of the golden, each statement timed on its own.',
+      'You see which line of the migration is slow.',
   },
   {
-    title: 'Locks seen from outside',
+    title: 'Every lock is measured',
     description:
-      'pg_locks is sampled every 250 milliseconds from a second connection, because a lock held by a statement in flight is invisible to the session holding it.',
+      'You see which tables were locked, for how long, and whether other queries had to wait.',
   },
   {
-    title: 'Rewrites answered by Postgres',
+    title: 'Table rewrites are reported',
     description:
-      'Whether a statement rewrites a table is answered by an event trigger rather than by reading the SQL.',
+      'Postgres itself reports when a statement rewrites a whole table.',
   },
 ];
 
@@ -155,17 +155,16 @@ const Rehearsal = () => {
     >
       <Container size="1344">
         <SectionLabel className="mb-[14px] md:mb-[16px]" theme="black">
-          Migration rehearsal
+          Migration tests
         </SectionLabel>
         <h2
           className="max-w-[1024px] text-[56px] leading-dense tracking-tighter xl:text-5xl lg:text-[36px] md:text-[32px] sm:text-[26px]"
           id="af-product-rehearsal-heading"
         >
-          Rehearse migrations at realistic database sizes.
+          Run your migrations on production-sized data.
         </h2>
         <p className="mt-6 max-w-[589px] text-lg leading-normal tracking-extra-tight text-gray-new-40 md:text-base">
-          Inspect lock durations, table rewrites, query plan changes, and compatibility with the
-          previous release.
+          See the locks, table rewrites and slower queries before your users do.
         </p>
 
         <div className="mt-[89px] xl:mt-[64px] lg:mt-[48px] md:mt-[32px]">
@@ -225,8 +224,7 @@ const Rehearsal = () => {
               ))}
             </ul>
             <p className="w-[480px] max-w-full shrink-0 text-[18px] leading-normal tracking-extra-tight xl:w-[40%] md:w-full md:text-[15px]/snug">
-              The rehearsal runs the pending migrations against a branch with production&apos;s
-              shape. Four seconds on an empty database is ninety on a real one.
+              A migration can be fast on an empty database and slow on a full one. Antifailure runs it on a masked copy of your data.
             </p>
           </div>
         </div>

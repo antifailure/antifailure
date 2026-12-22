@@ -46,7 +46,7 @@ const Deploy = () => (
           { text: 'WHERE AGENT', width: 576 },
           { text: 'CODE GETS CHECKED', width: 832 },
         ]}
-        description="The twin behind every pull request an agent opens."
+        description="Every agent PR gets tested."
       />
     </Container>
 

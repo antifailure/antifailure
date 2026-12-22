@@ -20,10 +20,10 @@ const W = 1184;
 const H = 529;
 
 const CALLOUTS = [
-  { key: 'pr', title: 'ONE TWIN PER PR', lines: ['Built from the branch', 'Destroyed after the verdict'], x: 40, y: 130 },
-  { key: 'golden', title: 'MASKED, THEN PROVED', lines: ['Rules compiled to SQL', 'Scanner signs the result'], x: 914, y: 0 },
-  { key: 'net', title: 'NO ROUTE OUT', lines: ['Sidecar owns DNS', 'Live keys refused'], x: 40, y: 318 },
-  { key: 'journal', title: 'JOURNALED TEARDOWN', lines: ['Written before creation', 'Leaks fail the build'], x: 40, y: 412 },
+  { key: 'pr', title: 'ONE TWIN PER PR', lines: ['Built from the branch', 'Deleted after the tests'], x: 40, y: 130 },
+  { key: 'golden', title: 'MASKED, THEN CHECKED', lines: ['Personal data replaced', 'Copy scanned for leaks'], x: 914, y: 0 },
+  { key: 'net', title: 'BLOCKED BY DEFAULT', lines: ['You allow each host', 'Live keys refused'], x: 40, y: 318 },
+  { key: 'journal', title: 'CLEAN DELETE', lines: ['Every resource is logged', 'Then removed'], x: 40, y: 412 },
 ];
 
 // As many packet trips as fit in the one pass through the callouts.
@@ -108,17 +108,17 @@ const ArchitectureScene = () => {
         <Box x={40} y={240} w={174} h={48} title="Your pull request" active={active.key === 'pr'} />
 
         <Frame x={300} y={86} w={340} h={410} label="Twin" />
-        <Box x={324} y={136} w={292} h={110} title="Postgres" sub="branched, masked" tone="mint" active={active.key === 'golden'} />
+        <Box x={324} y={136} w={292} h={110} title="Postgres" sub="your data, masked" tone="mint" active={active.key === 'golden'} />
         <Box x={324} y={262} w={292} h={84} title="Services" sub="built from the PR" tone="mint" active={active.key === 'pr'} />
         <Box x={324} y={360} w={292} h={56} title="Network" sub="" tone="mint" active={active.key === 'net'} />
         <text x={470} y={446} textAnchor="middle" style={{ fill: '#61646b', fontFamily: MONO, fontSize: 13 }}>
-          sealed, egress per host
+          outside calls blocked
         </text>
 
-        <Frame x={760} y={86} w={384} h={300} label="Golden" />
-        <Box x={784} y={136} w={336} h={86} title="Masking" sub="rules compiled to SQL" tone="mint" active={active.key === 'golden'} />
-        <Box x={784} y={262} w={336} h={96} title="Scanner" sub="attestation, signed" tone="mint" active={active.key === 'golden'} />
-        <Box x={760} y={420} w={384} h={76} title="Journal" sub="teardown log" active={active.key === 'journal'} />
+        <Frame x={760} y={86} w={384} h={300} label="Masked copy" />
+        <Box x={784} y={136} w={336} h={86} title="Masking" sub="replaces personal data" tone="mint" active={active.key === 'golden'} />
+        <Box x={784} y={262} w={336} h={96} title="Scanner" sub="looks for leaks" tone="mint" active={active.key === 'golden'} />
+        <Box x={760} y={420} w={384} h={76} title="Cleanup log" sub="what to delete" active={active.key === 'journal'} />
 
         <g transform="translate(700 362)">
           <rect width={44} height={36} style={{ fill: C.paper, stroke: C.red }} />

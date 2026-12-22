@@ -180,13 +180,13 @@ const InitializationProgress = ({ filledBlocks, progress, status }) => {
         <div className="mt-4 flex flex-col gap-2 text-base leading-dense font-medium tracking-[-0.02em] text-[#94979e] md:mt-3 md:text-sm">
           {isPreparing || isComplete ? (
             <>
-              <ProgressRow checked>Golden restored</ProgressRow>
+              <ProgressRow checked>Masked data ready</ProgressRow>
               <ProgressRow checked={isComplete}>
                 {isComplete ? 'Services running' : 'Starting services...'}
               </ProgressRow>
             </>
           ) : (
-            <ProgressRow checked={false}>Restoring golden...</ProgressRow>
+            <ProgressRow checked={false}>Copying masked data...</ProgressRow>
           )}
         </div>
       </div>

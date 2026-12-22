@@ -95,7 +95,7 @@ const Animation = ({ className, state = 0, half = null }) => {
           <rect key={i} x={i * 8} y={60} width={1} height={H - 60} style={{ fill: C.line, opacity: 0.8 }} />
         ))}
         <rect x={HALF} y={0} width={1} height={H} style={{ fill: C.strong }} />
-        <Caption x={0}>Seeded fixtures</Caption>
+        <Caption x={0}>Test fixtures</Caption>
         <Caption x={HALF}>Antifailure twin</Caption>
 
         <g clipPath={`url(#af-draw-${half})`}>
@@ -158,9 +158,9 @@ const Animation = ({ className, state = 0, half = null }) => {
               x={HALF + 22 * step + 14}
               y={46}
               ok
-              title="Rehearsal passed"
+              title="Lock found early"
               rows={[
-                ['Caught on:', 'the twin', C.deep],
+                ['Found:', 'on the twin', C.deep],
                 ['Rows:', "production's", C.ink],
               ]}
               opacity={pop}

@@ -5,7 +5,7 @@ import { Chip, Frame, HeadRow, Mark, Note, TONE_FILL, TONE_TEXT } from '@/compon
 /* Hero: one checkout request, hop by hop, refused at the live processor. */
 const HOPS = [
   { host: 'twin.app.internal', verb: 'POST /checkout', ms: '0.4ms', mode: 'origin', tone: 'plain' },
-  { host: 'af-proxy:8443', verb: 'egress rule', ms: '1.1ms', mode: 'inspect', tone: 'pass' },
+  { host: 'af-proxy:8443', verb: 'network rule', ms: '1.1ms', mode: 'inspect', tone: 'pass' },
   { host: 'stripe.pack.local', verb: 'POST /v1/charges', ms: 'ledger', mode: 'mock', tone: 'pass' },
   { host: 'api.stripe.com', verb: 'live processor', ms: 'refused', mode: 'deny', tone: 'block' },
 ];
@@ -61,8 +61,8 @@ export const PacketPath = () => (
         })}
       </ol>
     </Frame>
-    <Note tone="block" kicker="Fail closed" title="Live hop refused">
-      The charge is written to a clone-local ledger. api.stripe.com never resolves.
+    <Note tone="block" kicker="Fail closed" title="Real payment API blocked">
+      The test charge goes to a local Stripe simulator.
     </Note>
   </div>
 );
@@ -79,7 +79,7 @@ const MATRIX = [
 const MODE_TONE = { block: 'block', allow: 'pass', capture: 'warn', sandbox: 'warn' };
 
 export const HostModeMatrix = () => (
-  <Frame title="antifailure.yaml · egress" meta="default: block">
+  <Frame title="antifailure.yaml · network" meta="default: block">
     <HeadRow className="grid-cols-[minmax(0,1fr)_repeat(4,56px)] md:grid-cols-[minmax(0,1fr)_auto]">
       <span>Host</span>
       {MODES.map((m) => (
@@ -122,7 +122,7 @@ export const HostModeMatrix = () => (
       ))}
     </ul>
     <p className="border-t border-[var(--af-line)] bg-[var(--af-off)] px-4 py-2.5 text-[13px] leading-snug tracking-extra-tight text-gray-new-40 md:px-3">
-      <span className="font-medium text-[var(--af-ink)]">Default refuses.</span> A host with no
+      <span className="font-medium text-[var(--af-ink)]">Blocked by default.</span> A host with no
       rule is blocked on first contact.
     </p>
   </Frame>
@@ -137,11 +137,11 @@ const LEDGER = [
 const PROCESSORS = ['api.stripe.com', 'api.sendgrid.com', 'hooks.slack.com', 'api.prod.internal'];
 
 export const TwinLiveSplit = () => (
-  <Frame title="Twin ledger" meta="crossing: 0 packets">
+  <Frame title="Twin ledger" meta="sent outside: 0">
     <div className="grid grid-cols-[minmax(0,1.25fr)_28px_minmax(0,1fr)] md:grid-cols-1">
       <div className="min-w-0 bg-[var(--af-paper)]">
         <HeadRow className="grid-cols-[minmax(0,1fr)_auto] border-b">
-          <span>In boundary · id · effect</span>
+          <span>Handled inside · id · result</span>
           <span>Amt</span>
         </HeadRow>
         <ul>
@@ -191,8 +191,7 @@ export const TwinLiveSplit = () => (
       </div>
     </div>
     <p className="border-t border-[var(--af-line)] bg-[var(--af-off)] px-4 py-2.5 text-[13px] leading-snug tracking-extra-tight text-gray-new-40 md:px-3">
-      <span className="font-medium text-[#c23a26]">Crossing blocked.</span> Nothing leaves the
-      customer boundary.
+      <span className="font-medium text-[#c23a26]">Real call blocked.</span> Nothing left your test.
     </p>
   </Frame>
 );
@@ -206,7 +205,7 @@ const TAPE = [
 ];
 
 export const ReceiptTape = () => (
-  <Frame title="Attempted-effect ledger" meta="4 lines">
+  <Frame title="Log of outside calls" meta="4 lines">
     <HeadRow className="grid-cols-[28px_minmax(0,1fr)_auto]">
       <span>Ln</span>
       <span>Effect</span>

@@ -45,7 +45,7 @@ export const ROUTES: readonly Route[] = [
     path: "/",
     title: SITE_TITLE,
     description:
-      "A disposable copy of your production stack for every pull request: masked Postgres, contained third-party APIs, and agents that use your app like people.",
+      "A temporary copy of your app for every pull request. Test changes with masked production data, mocked APIs and simulated users before you merge.",
     summary:
       "What Antifailure is, the four things a run produces, and the commands that produce them.",
     section: "root",
@@ -58,8 +58,8 @@ export const ROUTES: readonly Route[] = [
     path: "/product",
     title: pageTitle("Product"),
     description:
-      "The twin, the state inside it, the containment around it, and the judgment it returns on a pull request.",
-    summary: "The four parts of a run: twin, state, containment, judgment. Start here.",
+      "How Antifailure copies your app for a pull request, tests your change safely, and reports what broke.",
+    summary: "How a run works, from the copy of your app to the result on the pull request. Start here.",
     section: "product",
     indexable: true,
     priority: 0.9,
@@ -71,7 +71,7 @@ export const ROUTES: readonly Route[] = [
     path: "/solutions",
     title: pageTitle("Use cases"),
     description:
-      "Pre-production deployment safety for SaaS, fintech, commerce, marketplaces, and developer tools.",
+      "How SaaS, fintech, marketplace and developer tool teams test changes with Antifailure before they deploy.",
     summary: "Index of the vertical and role pages.",
     section: "solutions",
     indexable: true,
@@ -82,7 +82,7 @@ export const ROUTES: readonly Route[] = [
     path: "/solutions/saas",
     title: pageTitle("B2B SaaS"),
     description:
-      "Daily deploys against tenant-shaped data, and the migration anxiety that comes with a shared schema.",
+      "Test migrations, subscriptions and account changes on a masked copy of your customer data.",
     summary: "What a twin looks like for multi-tenant B2B SaaS.",
     section: "solutions",
     indexable: true,
@@ -92,7 +92,7 @@ export const ROUTES: readonly Route[] = [
   {
     path: "/solutions/fintech",
     title: pageTitle("Fintech"),
-    description: "Billing and ledger-safe production twins, with no live money movement.",
+    description: "Test payment and billing changes against a local Stripe simulator. No real money moves.",
     summary: "How ledger and billing flows are exercised without touching a real payment network.",
     section: "solutions",
     indexable: true,
@@ -112,7 +112,7 @@ export const ROUTES: readonly Route[] = [
   {
     path: "/solutions/devtools",
     title: pageTitle("Developer tools"),
-    description: "Schema changes on large tables, rehearsed at production row counts rather than fixture counts.",
+    description: "Run schema changes on tables as large as the ones in production, and see the locks before your users do.",
     summary: "Why a migration that is instant on a fixture is not instant on a real table.",
     section: "solutions",
     indexable: true,
@@ -124,7 +124,7 @@ export const ROUTES: readonly Route[] = [
   {
     path: "/pricing",
     title: pageTitle("Pricing"),
-    description: "Community, team, and enterprise pricing for pre-production deployment safety.",
+    description: "Antifailure pricing. Run the open-source engine for free, or pay for hosted reports and team features.",
     summary: "What each tier includes and what it costs.",
     section: "company",
     indexable: true,

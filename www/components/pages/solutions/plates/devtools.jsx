@@ -38,7 +38,7 @@ const PlanColumn = ({ label, tone, children }) => (
 
 export const QueryPlanTree = () => (
   <div className="flex flex-col gap-3">
-    <Frame title="EXPLAIN ANALYZE · events" meta="baseline vs candidate" bodyClassName="bg-[var(--af-off)] p-4 md:p-3">
+    <Frame title="EXPLAIN ANALYZE · events" meta="before and after" bodyClassName="bg-[var(--af-off)] p-4 md:p-3">
       <div className="grid grid-cols-2 gap-4 md:grid-cols-1">
         <PlanColumn label="Baseline" tone="pass">
           <PlanNode title="Limit" time="12.00ms" cost="0.43..8.43" tone="pass" />
@@ -50,8 +50,8 @@ export const QueryPlanTree = () => (
         </PlanColumn>
       </div>
     </Frame>
-    <Note tone="block" kicker="Block" title="Plan regression">
-      Index Scan 12ms becomes Seq Scan 410ms on production-shaped volume.
+    <Note tone="block" kicker="Block" title="Slower query">
+      Index Scan 12ms becomes Seq Scan 410ms on production-sized data.
     </Note>
   </div>
 );
@@ -66,7 +66,7 @@ const CHAIN = [
 ];
 
 export const LockWaitChain = () => (
-  <Frame title="Lock wait graph" meta={<span className={TONE_TEXT.block}>ACCESS EXCLUSIVE</span>} bodyClassName="bg-[var(--af-off)] p-4 md:p-3">
+  <Frame title="Who waits for the lock" meta={<span className={TONE_TEXT.block}>ACCESS EXCLUSIVE</span>} bodyClassName="bg-[var(--af-off)] p-4 md:p-3">
     <ol className="mx-auto flex max-w-[440px] flex-col">
       {CHAIN.map((node, i) =>
         node.join ? (
@@ -111,7 +111,7 @@ const STAGES = [
 ];
 
 export const ExpandContract = () => (
-  <Frame title="Schema coexistence" meta="expand · backfill · contract">
+  <Frame title="Old and new versions together" meta="expand · backfill · contract">
     <ol className="grid grid-cols-3 md:grid-cols-1">
       {STAGES.map((stage, i) => (
         <li
@@ -142,8 +142,7 @@ export const ExpandContract = () => (
       ))}
     </ol>
     <p className="border-t border-[var(--af-line)] bg-[var(--af-off)] px-4 py-2.5 text-[13px] leading-snug tracking-extra-tight text-gray-new-40 md:px-3">
-      <span className="font-medium text-[var(--af-ink)]">Postgres first.</span> Publish what the
-      twin reproduced. Do not pretend unsupported components are cloned.
+      <span className="font-medium text-[var(--af-ink)]">Postgres first.</span> The report lists which parts of your stack ran.
     </p>
   </Frame>
 );
