@@ -1,0 +1,30 @@
+[Unit]
+Description=Antifailure CI runner %i
+After=docker.service network-online.target af-ci-storage.service
+Requires=docker.service af-ci-storage.service
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+# The machine's Azure identity can turn the machine on and off. No job has a use
+# for it, so the address that hands out its token is closed to every container.
+# The rule is on the machine because a job is root in its own container and
+# could remove one that was in there.
+ExecStartPre=/bin/sh -c 'iptables -C DOCKER-USER -d 169.254.169.254 -j REJECT 2>/dev/null || iptables -I DOCKER-USER -d 169.254.169.254 -j REJECT'
+ExecStartPre=-/usr/bin/docker rm -f af-runner-%i
+ExecStart=/usr/bin/docker run --rm --name af-runner-%i --hostname af-ci-%i --privileged \
+  -v /home/runner/r%i:/home/runner/actions \
+  -v /mnt/af-ci/work/%i:/home/runner/actions/_work \
+  -v /mnt/af-ci/docker/%i:/var/lib/docker \
+  -v /mnt/af-ci/cache:/cache \
+  -e GOCACHE=/cache/go-build -e GOMODCACHE=/cache/go-mod \
+  -e npm_config_cache=/cache/npm -e PLAYWRIGHT_BROWSERS_PATH=/cache/ms-playwright \
+  -e ACTIONS_RUNNER_HOOK_JOB_COMPLETED=/usr/local/bin/af-job-hook.sh \
+  af-ci-runner:current
+ExecStop=/usr/bin/docker stop -t 60 af-runner-%i
+Restart=always
+RestartSec=5
+TimeoutStopSec=90
+
+[Install]
+WantedBy=multi-user.target

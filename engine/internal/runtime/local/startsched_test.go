@@ -328,14 +328,19 @@ func TestRunScheduled_ReportsLowestIndexRealFailure(t *testing.T) {
 	items := []schedItem{{Name: "a"}, {Name: "b"}, {Name: "c"}}
 	errLow := errors.New("low index failed")
 	errHigh := errors.New("high index failed")
+	// c waits for a to be launched. On a busy machine c failed first, and a was
+	// then never launched, so there was one real failure and not two.
+	aLaunched := make(chan struct{})
 
 	_, err := runScheduled(schedCtx(t), items, schedFuncs{
 		Launch: func(ctx context.Context, i int) error {
 			switch items[i].Name {
 			case "a":
+				close(aLaunched)
 				<-ctx.Done()
 				return errLow
 			case "c":
+				<-aLaunched
 				return errHigh
 			}
 			return nil
