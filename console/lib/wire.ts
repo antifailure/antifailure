@@ -97,7 +97,7 @@ export class ApiError extends Error {
 
 function incompleteResponse(status: number, requestId: string | null = null): ApiError {
   return new ApiError(
-    "The control plane returned an incomplete response. Try again.",
+    "Antifailure returned an incomplete response. Try again.",
     status,
     "INVALID_RESPONSE",
     requestId,

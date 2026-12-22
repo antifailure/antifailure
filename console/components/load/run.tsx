@@ -82,14 +82,14 @@ function Timeline({ run }: { run: RunDetail["run"] }) {
       <Fact label="Requested">
         <When value={run.requestedAt} />
       </Fact>
-      <Fact label="Dispatched">
+      <Fact label="Sent to GitHub">
         {run.dispatchedAt ? (
           <When value={run.dispatchedAt} />
         ) : (
           <span className="text-muted">GitHub was never asked</span>
         )}
       </Fact>
-      <Fact label="Claimed by an engine">
+      <Fact label="Picked up">
         {run.acceptedAt ? (
           <When value={run.acceptedAt} />
         ) : (
@@ -136,7 +136,7 @@ function Provenance({ run }: { run: RunDetail["run"] }) {
       <Fact label="Attempt">
         {run.attempt === null ? "--" : run.attempt === 1 ? "The first" : `Number ${run.attempt}`}
       </Fact>
-      <Fact label="Manifest">
+      <Fact label="Config digest">
         {run.manifestDigest ? (
           <code className="break-all font-mono text-[11.5px]">
             {run.manifestDigest.slice(0, 16)}
@@ -185,14 +185,11 @@ function WhyNothingYet({ run }: { run: RunDetail["run"] }) {
 
   const token = (
     <>
-      <code className="font-mono text-[12px]">af</code> does the work with or without a token, and
-      what the token decides is whether any of it is reported. Without{" "}
-      <code className="font-mono text-[12px]">AF_CONTROL_PLANE_TOKEN</code> the engine claims no
-      hosted run and sends no events, so a run started here is dispatched, runs, and ends abandoned
-      at its deadline having done everything asked of it. Make one with{" "}
-      <code className="font-mono text-[12px]">af token create ci</code> and add it to this
-      repository&apos;s secrets under that name; the workflow reads it as{" "}
-      <code className="font-mono text-[12px]">secrets.AF_CONTROL_PLANE_TOKEN</code>.
+      <code className="font-mono text-[12px]">af</code> runs without a token, but reports
+      nothing here, so the run shows as abandoned. Create a token with{" "}
+      <code className="font-mono text-[12px]">af token create ci</code>. Save it in this
+      repository&apos;s secrets as{" "}
+      <code className="font-mono text-[12px]">AF_CONTROL_PLANE_TOKEN</code>.
     </>
   );
 
@@ -200,9 +197,8 @@ function WhyNothingYet({ run }: { run: RunDetail["run"] }) {
     return (
       <div className="border-t border-rule px-4 py-3">
         <p className="max-w-[74ch] text-[12.5px] leading-6 text-muted">
-          Waiting for an engine to claim it. A GitHub Actions job has to start, check the code out
-          and reach this control plane, so a minute or two here is ordinary. Much longer than that
-          and it is usually the token: {token}
+          Waiting for GitHub Actions to start. This usually takes a minute or two. If it takes
+          much longer, check the token. {token}
         </p>
       </div>
     );
@@ -213,13 +209,11 @@ function WhyNothingYet({ run }: { run: RunDetail["run"] }) {
       <p role="status" className="max-w-[74ch] text-[12.5px] leading-6 text-warn">
         {claimed ? (
           <>
-            An engine claimed this run and then stopped reporting. That is a runner that died, or a
-            lease a second engine took over: an engine that loses its lease stops and deliberately
-            says nothing rather than ending a run somebody else is now doing, so those two are not
-            distinguishable from here. The Actions run for this branch is where to look.
+            This run was picked up and then stopped reporting. Its runner may have died, or
+            another runner may have taken over. Check the Actions run for this branch.
           </>
         ) : (
-          <>Nothing ever claimed this run. {token}</>
+          <>Nothing picked up this run. {token}</>
         )}
       </p>
     </div>
@@ -268,8 +262,7 @@ export function RunView({
   if (detail === null || detail === undefined) {
     return (
       <Empty title="That run is not here" action={<Button onClick={onClose}>Back to Load</Button>}>
-        The address names a run that does not exist, or one that belongs to
-        another organization.
+        This run does not exist, or it belongs to another organization.
       </Empty>
     );
   }
@@ -322,10 +315,10 @@ export function RunView({
                     const stopped = await cancelRun({ runId: run.id }, csrf);
                     setNote(
                       stopped.stopped
-                        ? "Nothing had claimed this run, so it is over now rather than waiting for a runtime to confirm."
+                        ? "Nothing had picked up this run, so it is stopped now."
                         : stopped.alreadyRequested
-                          ? "A stop had already been asked for. This changed nothing."
-                          : "Stop requested. A runtime confirms it below when it acts, and the request expires if none ever does.",
+                          ? "This run was already asked to stop. Nothing changed."
+                          : "Stop requested. The runner confirms it below when it stops. The request expires if nothing answers.",
                     );
                     state.reload();
                   } catch (e) {
@@ -350,8 +343,8 @@ export function RunView({
                     const next = await retryRun(run.id, csrf);
                     setNote(
                       next.runId
-                        ? `Started again as ${next.runId}. It runs the same version, which is what makes it an answer to whether this was a fluke.`
-                        : "Started again. It appears in the list once an engine takes it.",
+                        ? `Started again as ${next.runId}. It runs the same version.`
+                        : "Started again. It appears in the list once a runner picks it up.",
                     );
                     state.reload();
                   } catch (e) {
@@ -417,8 +410,7 @@ export function RunView({
           {run.failureCode ? (
             <p className="mt-2 text-[12.5px] leading-6 text-muted">
               Error code{" "}
-              <code className="font-mono text-[12px] text-ink">{run.failureCode}</code>, as the
-              engine reported it.
+              <code className="font-mono text-[12px] text-ink">{run.failureCode}</code>, as the runner reported it.
             </p>
           ) : null}
 
@@ -446,8 +438,7 @@ export function RunView({
                   >
                     {run.supersededBy}
                   </button>
-                  . Retry that one instead: two independent successors to one failure is a history
-                  nobody can read.
+                  . To try again, retry that one.
                 </span>
               ) : null}
             </p>
@@ -458,7 +449,7 @@ export function RunView({
             // reader who wants it sooner has a button; one who does not is not
             // being waved at.
             <p className="mt-3 text-[12px] text-dim">
-              Rechecking every {POLL_MS / 1000} seconds.
+              Checking again every {POLL_MS / 1000} seconds.
             </p>
           ) : null}
 
@@ -480,7 +471,7 @@ export function RunView({
       </Card>
 
       {detail.cancel ? (
-        <Card title="The stop request" note="A stop is a command a runtime has to confirm.">
+        <Card title="The stop request" note="The runner has to confirm a stop.">
           <CancelState
             state={detail.cancel.state}
             outcome={detail.cancel.outcome}
@@ -497,10 +488,10 @@ export function RunView({
         <Card title="Results">
           <Empty title={isRunning(run.state) ? "Nothing reported yet" : "Nothing was reported"}>
             {isRunning(run.state)
-              ? "Nothing is written here until the run reaches an end, so this is empty for every run that is still going rather than partly filled in."
+              ? "The results appear here when the run ends."
               : run.state === "abandoned"
-                ? "No engine ever reported on this run, so there is nothing to read. That is a gap in the reporting and not a measurement of zero."
-                : "This run reached an end and stored no measurement. There is nothing here to read, which is not the same as a run that measured zero."}
+                ? "Nothing reported on this run, so there are no results to show."
+                : "This run ended without storing any measurements."}
           </Empty>
         </Card>
       ) : (
@@ -509,7 +500,7 @@ export function RunView({
             title="What it measured"
             note={
               result.source
-                ? `${KIND_FACTS[result.kind].measures} The mix was compiled from ${result.source}.`
+                ? `${KIND_FACTS[result.kind].measures} The traffic mix came from ${result.source}.`
                 : KIND_FACTS[result.kind].measures
             }
           >
@@ -525,16 +516,15 @@ export function RunView({
               title="Latency"
               note={
                 sql
-                  ? "A committed transaction, end to end, think time excluded. The tail is what a queue notices."
-                  : "The whole run together. The tail is what a user notices."
+                  ? "The time each committed transaction took, without think time."
+                  : "Response times across the whole run."
               }
             >
               {hasLatency(result.latency) ? (
                 <LatencyLadder latency={result.latency} />
               ) : (
-                <Empty title="No distribution recorded">
-                  This run stored no percentiles. An empty ladder is shown rather than one drawn at
-                  zero, because a p99 of nothing and an unmeasured p99 are different facts.
+                <Empty title="No latency recorded">
+                  This run stored no latency percentiles.
                 </Empty>
               )}
             </Card>
@@ -545,8 +535,8 @@ export function RunView({
               title="Errors"
               note={
                 sql
-                  ? "By reason. A thousand deadlocks and a thousand constraint violations are the same number and completely different problems."
-                  : "By reason. A thousand timeouts and a thousand refused connections are the same number and different problems."
+                  ? "Grouped by reason, such as a deadlock or a constraint violation."
+                  : "Grouped by reason, such as a timeout or a refused connection."
               }
             >
               <ErrorReasons result={result} />
@@ -557,8 +547,8 @@ export function RunView({
             title="Thresholds"
             note={
               run.verdict === null
-                ? "Read these against the verdict above. This run reached no verdict."
-                : "What the manifest asserted, and whether it held."
+                ? "This run reached no overall result."
+                : "The limits set in antifailure.yaml, and whether each one held."
             }
           >
             {/* A contradiction between the verdict and the table under it is
@@ -583,15 +573,15 @@ export function RunView({
               title={sql ? "Statements" : "Routes"}
               note={
                 sql
-                  ? "Every statement the mix ran, slowest first, against the mean the statistics recorded for it where there was one."
-                  : "Against production's own p95, worst regression first."
+                  ? "Every statement that ran, slowest first, compared with its recorded mean where there is one."
+                  : "Compared with production's p95, worst regression first."
               }
             >
               <Routes routes={detail.routes} />
             </Card>
           ) : null}
 
-          <Card title="Evidence" note="What the run left behind, and whether it can still be read.">
+          <Card title="Evidence" note="Files from this run, and whether you can still open them.">
             <EvidenceList evidence={detail.evidence} />
           </Card>
 

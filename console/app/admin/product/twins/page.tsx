@@ -73,7 +73,7 @@ function TwinsView() {
       {orgId ? (
         <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-rule bg-card px-4 py-3">
           <p className="text-[12.5px] leading-5 text-ink">
-            Showing one organization only. Everything below belongs to{" "}
+            Showing one organization only:{" "}
             <span className="font-mono text-[12px]">{orgSlug ?? orgId.slice(0, 8)}</span>.
           </p>
           <LinkButton href="/admin/product/twins" variant="secondary">
@@ -152,33 +152,29 @@ function TwinsEmpty({
         title="No twin matches that"
         action={<Button onClick={onClear}>Clear the search</Button>}
       >
-        Nothing on this installation has that environment id, repository or branch. The search runs
-        over the filter above it, so a twin that is torn down will not appear while this is set to
-        running.
+        Nothing matches that environment id, repository or branch. The search uses the filter
+        above, so deleted twins do not appear when it is set to running.
       </EmptyList>
     );
   }
   if (scope === "overdue") {
     return (
       <EmptyList title="Nothing is past its expiry">
-        Every running twin is still inside the lifetime it was created with. This is the answer you
-        want: nothing is being paid for after the branch it belonged to stopped mattering.
+        Every running twin is within its lifetime, so nothing needs cleaning up.
       </EmptyList>
     );
   }
   if (scope === "live") {
     return (
       <EmptyList title="No twin is running">
-        Nothing is up on this installation right now. A twin is created when a pull request opens or
-        when somebody runs the engine against a branch, so this is what a quiet weekend looks like.
-        Switch the filter to every twin to see what has run before.
+        A twin starts when a pull request opens, or when somebody runs af up. Switch the filter
+        to every twin to see earlier ones.
       </EmptyList>
     );
   }
   return (
     <EmptyList title="No twin has ever run here">
-      Nobody has created an environment on this installation. The first pull request the GitHub app
-      sees will make one, and it will appear here.
+      The first pull request on a connected repository creates a twin, and it appears here.
     </EmptyList>
   );
 }
@@ -234,13 +230,13 @@ const COLUMNS = [
             gone; teardown pending says somebody already asked. An operator who
             cannot see the second asks for it again. */}
         {t.overdue ? <Badge tone="warn">overdue</Badge> : null}
-        {t.teardownPending ? <Badge tone="neutral">teardown asked</Badge> : null}
+        {t.teardownPending ? <Badge tone="neutral">deletion asked</Badge> : null}
       </span>
     ),
   },
   {
     key: "golden",
-    header: "Golden data",
+    header: "Masked copy",
     cell: (t: Twin) =>
       t.goldenVersion === null ? (
         <span className="text-dim">None named</span>

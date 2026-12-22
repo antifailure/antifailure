@@ -234,7 +234,7 @@ function Propose({
         </p>
       ) : (
         <p className="mt-2.5 text-[12px] leading-5 text-dim">
-          A proposed rule is inert. It enforces nothing until somebody approves it.
+          A proposed rule has no effect until somebody approves it.
         </p>
       )}
     </form>
@@ -308,8 +308,7 @@ function Queue({
         {(rows) =>
           rows.length === 0 ? (
             <Empty title="Nothing waiting">
-              A proposed rule sits here until somebody approves it. An empty
-              queue means the effective policy above is the whole of it.
+              A proposed rule waits here until somebody approves it.
             </Empty>
           ) : (
             <TableWrap>
@@ -366,7 +365,7 @@ function Explain({ repository }: { repository: string }) {
   const [asked, setAsked] = useState<Asked | null>(null);
 
   return (
-    <Card title="Explain a request" note="What the policy would do, and which rules got it there.">
+    <Card title="Explain a request" note="See what the policy does with one request, and which rules decide it.">
       <form
         className="grid gap-3 px-4 py-4 sm:grid-cols-[2fr_1fr_2fr_auto] sm:items-end"
         onSubmit={(e) => {
@@ -414,12 +413,12 @@ function Network({ repository }: { repository: string }) {
         note={
           effective.status === "ready" && effective.data ? (
             <>
-              In evaluation order. Anything that matches no rule falls to the
-              default, which is{" "}
+              Rules apply in this order. A request that matches no rule gets the default, which
+              is{" "}
               <Badge tone={modeTone(effective.data.default)}>{effective.data.default}</Badge>
             </>
           ) : (
-            "In evaluation order. Anything that matches no rule falls to the default."
+            "Rules apply in this order. A request that matches no rule gets the default."
           )
         }
       >
@@ -427,8 +426,8 @@ function Network({ repository }: { repository: string }) {
           {(policy) =>
             policy.rules.length === 0 ? (
               <Empty title="No rules">
-                Every destination falls to the default. That is a working
-                policy, not a missing one.
+                Every outside call gets the default. Propose a rule to treat one host
+                differently.
               </Empty>
             ) : (
               <TableWrap>
@@ -470,14 +469,13 @@ function Network({ repository }: { repository: string }) {
 
       <Card
         title="Decisions"
-        note="What the proxy actually did, counted from the events it emitted. Across every environment in this organization."
+        note="What happened to each outside call, across every environment in this organization."
       >
         <Loaded state={decisions} skeleton={<TableSkeleton rows={5} cols={3} />}>
           {(rows) =>
             rows.length === 0 ? (
-              <Empty title="Nothing has been decided yet">
-                The proxy records a decision per request. None here means no
-                environment has made an outbound call.
+              <Empty title="No outside calls yet">
+                No environment has made an outside call yet. Each one is counted here.
               </Empty>
             ) : (
               <TableWrap>
@@ -523,7 +521,7 @@ export default function NetworkPage() {
     >
       <Page
         title="Network"
-        lede="The egress policy in the order it evaluates, a way to ask it about one request, and what the proxy has actually decided."
+        lede="Which outside calls your app can make during a test, and what was allowed or blocked."
       >
         <WithRepository>{(repository) => <Network repository={repository} />}</WithRepository>
       </Page>

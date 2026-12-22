@@ -161,7 +161,7 @@ function RepositoryList() {
                 >
                   {search
                     ? "Nothing on this installation has that name, and no organization has that slug. Clear the search to see every repository."
-                    : "No customer has connected a repository yet. A repository appears here the first time the GitHub App delivers an event about it."}
+                    : "No customer has connected a repository yet. A repository appears here when the GitHub App first sends an event about it."}
                 </EmptyList>
               }
               footer={
@@ -237,7 +237,7 @@ function Detail({ repositoryId }: { repositoryId: string }) {
                         // installation being removed, so this really can be
                         // empty on a repository that used to work.
                         <span className="text-warn">
-                          None. No event about this repository can reach the control plane.
+                          None. No event about this repository can arrive.
                         </span>
                       ) : (
                         repo.installations
@@ -253,7 +253,7 @@ function Detail({ repositoryId }: { repositoryId: string }) {
 
             <Card
               title="Pull requests"
-              note="The newest generation for each, which is where a check that never appeared is explained."
+              note="The newest check for each. Look here to see why a check never appeared."
             >
               <FilterBar
                 filters={[
@@ -287,7 +287,7 @@ function Detail({ repositoryId }: { repositoryId: string }) {
                         }
                       >
                         {state === ""
-                          ? "This control plane has never recorded a pull request on this repository. Either none has been opened since the app was installed, or its deliveries are not arriving. The Integrations section shows which."
+                          ? "No pull request has been recorded for this repository. Either none was opened since the app was installed, or its events are not arriving. Check the Integrations page."
                           : "Change the state filter above to see the ones in other states."}
                       </EmptyList>
                     }
@@ -409,8 +409,8 @@ function Generations({
         {(rows) =>
           rows.length === 0 ? (
             <EmptyList title="No check has been created for this pull request">
-              Nothing was ever queued against it. That usually means the delivery that would have
-              started one did not arrive, or the head is from a fork nobody has approved.
+              Usually the event that starts a check did not arrive, or the pull request is from
+              a fork that nobody has approved.
             </EmptyList>
           ) : (
             <ul className="divide-y divide-rule">
@@ -456,8 +456,8 @@ function Generations({
                         label="Check run"
                         value={
                           <span className="text-warn">
-                            None. The installation does not hold checks: write, so only the comment
-                            was posted.
+                            None. The GitHub App does not have the checks: write permission, so only a
+                            comment was posted.
                           </span>
                         }
                       />
@@ -470,7 +470,7 @@ function Generations({
                     {g.supersededBy ? (
                       <GenerationFact
                         label="Superseded"
-                        value="A newer generation replaced this one."
+                        value="A newer check replaced this one."
                       />
                     ) : null}
                   </dl>

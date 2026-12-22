@@ -285,9 +285,9 @@ function Billing() {
             title="Plan and billing"
             note={
               data.billing.configured
-                ? "Stripe holds the card and computes plan changes. This control plane stores only the subscription state and card metadata."
+                ? "Stripe holds your card and works out plan changes. Antifailure stores only the subscription state and card metadata."
                 : data.quota.operatorSetsPlan
-                  ? "This installation takes no payment. A plan change here only changes local quotas."
+                  ? "This installation takes no payment. A plan change here only changes your limits."
                   : "This installation takes no payment, and its plan is set by whoever runs it."
             }
             actions={
@@ -313,7 +313,7 @@ function Billing() {
                 <dd className="tnum mt-1 text-[13px] text-ink">{data.quota.holding.environments}</dd>
               </div>
               <div>
-                <dt className="text-[11px] uppercase tracking-[0.08em] text-dim">Goldens</dt>
+                <dt className="text-[11px] uppercase tracking-[0.08em] text-dim">Masked copies</dt>
                 <dd className="tnum mt-1 text-[13px] text-ink">{data.quota.holding.goldens}</dd>
               </div>
               <div>
@@ -338,8 +338,8 @@ function Billing() {
             <Card
               title="Subscription"
               note={data.billing.hostedRequiredPlan
-                ? `This hosted control plane requires the ${data.billing.hostedRequiredPlan} plan.`
-                : "Choose the first plan here. Use Stripe's portal for later plan and payment changes."}
+                ? `This installation requires the ${data.billing.hostedRequiredPlan} plan.`
+                : "Choose your first plan here. Make later plan and payment changes in Stripe's portal."}
               actions={
                 <Button busy={busy === "reconcile"} onClick={reconcile}>
                   {busy === "reconcile" ? "Refreshing" : "Refresh from Stripe"}
@@ -413,8 +413,8 @@ function Billing() {
                       no quantity to choose. */}
                   <p className="text-[12px] leading-5 text-dim">
                     {holdPurchases
-                      ? "These stay off until the plan you paid for is confirmed, so a second press cannot start a second purchase."
-                      : "A plan is priced per organization, not per person. The limits above are what it allows, including how many members it holds."}
+                      ? "These stay off until the plan you paid for is confirmed, so you cannot buy it twice."
+                      : "A plan is priced per organization, not per person. The limits above show what it allows, including how many members."}
                   </p>
                   <div className="mt-5 flex flex-wrap gap-2">
                     {data.billing.plans.map((plan, index) => (
@@ -436,7 +436,7 @@ function Billing() {
 
           <Card
             title="What each plan allows"
-            note="A plan that is already over its limit refuses the next environment and removes nothing that exists."
+            note="If you are over a limit, the next environment is refused. Nothing that exists is removed."
           >
             <TableWrap>
               <Table>
@@ -444,7 +444,7 @@ function Billing() {
                   <tr>
                     <Th>Plan</Th>
                     <Th numeric>Environments</Th>
-                    <Th numeric>Goldens</Th>
+                    <Th numeric>Masked copies</Th>
                     <Th numeric>Artifacts</Th>
                     <Th>Room</Th>
                     <Th>Choose</Th>
@@ -464,14 +464,14 @@ function Billing() {
                         {p.current ? <span className="ml-2 text-dim">current</span> : null}
                       </Td>
                       <Td label="Environments" numeric>{p.quota.environments}</Td>
-                      <Td label="Goldens" numeric>{p.quota.goldens}</Td>
+                      <Td label="Masked copies" numeric>{p.quota.goldens}</Td>
                       <Td label="Artifacts" numeric>{p.quota.artifactGigabytes} GiB</Td>
                       <Td label="Room">
                         {p.environments.allowed ? (
                           <Badge tone="pass">room for more</Badge>
                         ) : (
                           <Badge tone="warn">
-                            {p.environments.current} of {p.environments.limit} held
+                            {p.environments.current} of {p.environments.limit} in use
                           </Badge>
                         )}
                       </Td>
@@ -502,7 +502,7 @@ function Billing() {
           </Card>
 
           {data.billing.configured ? (
-            <Card title="Invoices" note="Newest first. The rendered invoice stays at Stripe.">
+            <Card title="Invoices" note="Newest first. Stripe hosts each invoice.">
               {data.invoices.length === 0 ? (
                 <Empty title="No invoices yet">
                   An invoice appears here after Stripe creates one for this organization.
@@ -573,8 +573,7 @@ function Billing() {
               , and is not renewed after that. Nothing is refunded and nothing is removed today.
             </p>
             <p>
-              When it ends, this organization drops to the free plan&rsquo;s limits. Anything already
-              over those limits stays where it is, and the next environment is refused until there
+              When it ends, this organization drops to the free plan&rsquo;s limits. Anything over those limits stays, and the next environment is refused until there
               is room.
             </p>
           </Confirm>
@@ -588,7 +587,7 @@ export default function PlanPage() {
   return (
     <Page
       title="Plan"
-      lede="Subscription, invoices, and the quotas this organization may hold at once."
+      lede="Your subscription, invoices and limits."
     >
       <Billing />
     </Page>
@@ -635,9 +634,8 @@ function CheckoutReturn({
           <>Your {plan} plan is active. Nothing more to do here.</>
         ) : slow ? (
           <>
-            Stripe confirmed the payment, and the plan will activate shortly. This is
-            taking longer than usual. Refresh from Stripe asks it directly, and if the
-            plan has not appeared within a few minutes,{" "}
+            Stripe confirmed the payment. Your plan is taking longer than usual to activate.
+            Press Refresh from Stripe. If the plan has not appeared within a few minutes,{" "}
             <a
               href="https://antifailure.dev/contact"
               className="underline decoration-[rgba(16,16,16,0.25)] underline-offset-4 hover:decoration-ink"
@@ -648,8 +646,8 @@ function CheckoutReturn({
           </>
         ) : (
           <>
-            Stripe confirmed the payment. Activating your plan, which usually takes a
-            few seconds; this page updates on its own.
+            Stripe confirmed the payment. Your plan usually activates in a few seconds. This
+            page updates on its own.
           </>
         )}
       </p>
@@ -674,16 +672,16 @@ function Entitlements({ entitlements, plan }: { entitlements: Entitlement[]; pla
       title="Limits and capabilities"
       note={
         granted === 0
-          ? `Everything below is the ${plan} plan's own.`
+          ? `Everything below comes with the ${plan} plan.`
           : granted === 1
-            ? "One of these was set for this organization rather than by the plan."
-            : `${granted} of these were set for this organization rather than by the plan.`
+            ? "One of these was set just for this organization."
+            : `${granted} of these were set just for this organization.`
       }
     >
       {entitlements.length === 0 ? (
         <Empty title="Nothing to show">
-          The control plane did not report any. Reload, and if it stays empty the plan it is
-          reading may be one it does not have limits for.
+          No limits were reported. Reload the page. If it stays empty, this plan may have no
+          limits set.
         </Empty>
       ) : (
         <TableWrap>
@@ -764,7 +762,7 @@ function Entitlements({ entitlements, plan }: { entitlements: Entitlement[]; pla
 function label(key: string): string {
   const names: Record<string, string> = {
     environments: "Live environments",
-    goldens: "Golden snapshots",
+    goldens: "Masked copies",
     artifactGigabytes: "Artifact storage",
     perRunHours: "Longest single run",
     perDayHours: "Environment time per day",

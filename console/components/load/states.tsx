@@ -53,15 +53,15 @@ export function LoadError({
     : missing
       ? "That is not here"
       : disconnected
-        ? "The control plane did not answer"
+        ? "Antifailure did not answer"
         : "That did not load";
 
   const body = denied
-    ? `Reading ${reading} needs a role that holds ${needs}. An owner or an admin can change yours on the Members page.`
+    ? `You need a role with ${needs} to see ${reading}. An owner or an admin can change yours on the Members page.`
     : missing
-      ? "The address names a workload or a run that does not exist, or one that belongs to another organization. A workload that has been archived is not here either."
+      ? "This does not exist, was archived, or belongs to another organization."
       : disconnected
-        ? "The request did not reach the control plane, so nothing is known about the state of your runs. This is a connection problem rather than an answer."
+        ? "The request did not reach Antifailure. Check your connection, then try again."
         : error.message;
 
   return (
@@ -179,8 +179,8 @@ export function PartialNotice({ reason }: { reason: "cancelled" | "timed_out" })
       className="border-b border-rule bg-[rgba(138,90,0,0.07)] px-4 py-2.5 text-[12.5px] leading-6 text-warn"
     >
       {reason === "cancelled"
-        ? "This run was stopped before it finished, so these numbers cover only the part that ran. They are not a measurement of the whole run."
-        : "This run ran out of time, so these numbers cover only what it got through. They are not a measurement of the whole run."}
+        ? "This run was stopped before it finished, so these numbers cover only the part that ran."
+        : "This run ran out of time, so these numbers cover only the part that ran."}
     </p>
   );
 }
@@ -206,9 +206,7 @@ export function Command({ command }: { command: string | null }) {
   if (command === null) {
     return (
       <p className="px-4 py-4 text-[13px] leading-6 text-muted">
-        No engine has reported a command for this run, so there is nothing here
-        that is guaranteed to reproduce it. Rebuilding one from the version
-        above would look authoritative and would not be.
+        No command was reported for this run, so there is none to copy.
       </p>
     );
   }

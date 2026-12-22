@@ -65,7 +65,7 @@ export default function OperationsIncidentsPage() {
   return (
     <AdminPage
       href="/admin/operations/incidents"
-      lede="Three switches stop parts of this installation for everybody on it. Each one says exactly what it refuses, what keeps working, and how to put it back."
+      lede="Three switches stop parts of this installation for everybody. Each one says what it stops, what keeps working, and how to turn it back on."
     >
       <Loaded state={state} skeleton={<CardSkeleton count={3} />} framed>
         {(controls) => (
@@ -122,12 +122,12 @@ function Summary({ controls, mayEngage }: { controls: ControlState[]; mayEngage:
         {paused
           ? `${engaged.length === 1 ? "It is" : "They are"} in force for every organization on this installation. ${
               engaged.length === 1 ? "The card" : "The cards"
-            } below carr${engaged.length === 1 ? "ies" : "y"} the reason each was set and the way to release it.`
-          : "Sign-ups, runs and every request that changes something are all working normally. Nobody has touched a switch on this installation."}
+            } below carr${engaged.length === 1 ? "ies" : "y"} the reason and the way to release it.`
+          : "Sign-ups, runs and changes all work normally. No switch is engaged."}
       </p>
       {!mayEngage ? (
         <p className="mt-2 max-w-[62ch] text-[12.5px] leading-5 text-dim">
-          Your role can see these switches and cannot throw them. Engaging or releasing one needs{" "}
+          Your role can see these switches but cannot change them. Engaging or releasing one needs{" "}
           <code className="font-mono text-[12px] text-muted">admin.emergency.engage</code>, which
           only the owner and super admin roles hold.
         </p>
@@ -173,7 +173,7 @@ function ControlCard({
       // Kept on the dialog rather than closing it. A failed engage that closes
       // the confirmation leaves the reader looking at an unchanged page with no
       // idea whether they pressed the button.
-      setError(e instanceof Error ? e.message : "The control plane refused that.");
+      setError(e instanceof Error ? e.message : "Antifailure refused that.");
     } finally {
       setBusy(false);
     }
@@ -247,7 +247,7 @@ function ControlCard({
             <div className="space-y-3">
               <Field
                 label="Why you are engaging this"
-                hint="Required, and recorded. It is what the next person on call reads before releasing it."
+                hint="Required, and recorded. The next person on call reads it before releasing the switch."
               >
                 <input
                   className={inputClass}
@@ -339,16 +339,15 @@ function ControlCard({
  */
 function NotAnIncidentLog() {
   return (
-    <Card title="There is no incident record in this product">
+    <Card title="Antifailure keeps no incident record">
       <div className="space-y-3 px-4 py-4 text-[13px] leading-6 text-muted">
         <p className="max-w-[70ch]">
-          Nothing in this schema stores an incident, a timeline, a postmortem, a status page entry
-          or an on-call rota. This page is the three installation-wide switches and their current
-          state, which is what genuinely exists.
+          Antifailure does not store incidents, timelines, postmortems, status page entries or
+          on-call rotas. This page shows only the three switches and their current state.
         </p>
         <p className="max-w-[70ch]">
-          Every engage and release writes to the platform audit chain, at critical and high
-          severity, with the reason and the operator who acted. That is the history, and it is on{" "}
+          Every engage and release is recorded with its reason and operator, at critical and
+          high severity. The history is on{" "}
           <Link
             href="/admin/security/audit"
             className="underline decoration-[rgba(16,16,16,0.35)] underline-offset-4"
@@ -358,15 +357,12 @@ function NotAnIncidentLog() {
           .
         </p>
         <p className="max-w-[70ch]">
-          Two narrower controls live elsewhere and are deliberately not duplicated here: suspending
-          one organization is on that tenant&apos;s page, and killing one feature flag is under
-          Feature Flags. Both are per tenant or per feature. These three are the whole
-          installation.
+          To suspend one organization, open its page. To turn off one feature, use Feature
+          Flags. These three switches affect the whole installation.
         </p>
         <p className="max-w-[70ch] text-dim">
-          <Badge tone="neutral">what would change this</Badge> An incident record would need a
-          table of its own, written to when a switch is engaged and when a health check turns red,
-          plus somewhere to attach a narrative. That is a schema change, not a page.
+          <Badge tone="neutral">what would change this</Badge> An incident record needs a new table, written when a switch is engaged or a health
+          check fails, and a place for notes.
         </p>
       </div>
     </Card>

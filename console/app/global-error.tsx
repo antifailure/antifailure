@@ -12,11 +12,11 @@ export default function GlobalError({ error, reset }: { error: Error & { digest?
     <html lang="en">
       <body className="bg-paper text-ink">
         <div className="px-6 py-16 text-center" role="alert">
-          <p className="text-[14px] font-medium">The console stopped rendering</p>
+          <p className="text-[14px] font-medium">The console stopped working</p>
           <p className="mx-auto mt-2 max-w-[52ch] text-[13px] leading-6 text-muted">
             {error.digest
-              ? "Something threw before the page could draw. Trying again reloads it; if it stops again, the reference below is what to send us."
-              : "Something threw before the page could draw. Trying again reloads it."}
+              ? "The page failed to load. Try again. If it fails again, send us the reference below."
+              : "The page failed to load. Try again."}
           </p>
           {error.digest ? <p className="mt-2 font-mono text-[12px] text-muted">Reference: {error.digest}</p> : null}
           <div className="mt-5 flex justify-center">

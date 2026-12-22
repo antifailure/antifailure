@@ -79,7 +79,7 @@ export function useLive<T>(fetcher: () => Promise<T>, deps: unknown[] = []): Liv
         const err =
           e instanceof ApiError
             ? e
-            : new ApiError("The control plane could not be reached.", 0, "NETWORK");
+            : new ApiError("Antifailure could not be reached.", 0, "NETWORK");
         if (first || !loaded.current) {
           setState({ status: "error", data: null, error: err, updatedAt: null });
         } else {
@@ -186,8 +186,7 @@ export function StaleNotice({
           and the timestamp qualifies them rather than being contrasted with
           the present. */}
       <p className="max-w-[74ch] text-[12.5px] leading-6 text-warn">
-        The last refresh did not land. The numbers below are the last good ones,
-        from <When value={updatedAt} />. {message}
+        The last refresh failed. The numbers below are from <When value={updatedAt} />. {message}
       </p>
       <Button onClick={onRetry} busy={retrying}>
         {retrying ? "Refreshing" : "Refresh"}

@@ -162,8 +162,8 @@ function EmailSignIn({ signupsOpen }: { signupsOpen: boolean }) {
         role="status"
         className="mt-6 rounded-lg border border-rule bg-card px-3.5 py-3 text-[13px] leading-6 text-muted"
       >
-        Check your mail. If {email} has an account here, a sign-in link is on
-        its way and it is good for fifteen minutes.
+        Check your mail. If {email} has an account here, a sign-in link is on its way. It works
+        for fifteen minutes.
       </p>
     );
   }
@@ -187,8 +187,8 @@ function EmailSignIn({ signupsOpen }: { signupsOpen: boolean }) {
           // up front instead, before they wait on a link that was never sent.
           hint={
             signupsOpen
-              ? "We send a link that signs you in. No password. New accounts start with GitHub, and the link is for addresses that were already invited into an organization."
-              : "We send a link that signs you in. No password. The link is for addresses that were already invited into an organization."
+              ? "We email you a link that signs you in, with no password. It works for addresses already invited to an organization. New accounts start with GitHub."
+              : "We email you a link that signs you in, with no password. It works for addresses already invited to an organization."
           }
         >
           <input
@@ -226,8 +226,8 @@ function SignIn({ session }: { session: Session }) {
     <Standalone title="Sign in" width={400}>
       <Lede>
         {session.signupsOpen
-          ? "Sign in with GitHub. On your first visit, you will connect the organization and repositories this control plane should serve."
-          : "This control plane is invitation only. Sign in with the GitHub account that was invited."}
+          ? "Sign in with GitHub. On your first visit, you connect your organization and repositories."
+          : "This installation is invitation only. Sign in with the GitHub account that was invited."}
       </Lede>
       <div className="mt-6">
         <LinkButton href={githubSignInHref} full>
@@ -237,8 +237,7 @@ function SignIn({ session }: { session: Session }) {
       </div>
       {methods.includes("email") ? <EmailSignIn signupsOpen={session.signupsOpen === true} /> : null}
       <p className="mt-6 text-[12.5px] leading-6 text-muted">
-          The engine itself needs none of this. It is open source, it runs on
-          your own machine, and the{" "}
+          Antifailure is open source and also runs on your own machine. The{" "}
           <a
             className="text-ink underline decoration-[rgba(16,16,16,0.25)] underline-offset-4 hover:decoration-ink"
             href="https://antifailure.dev/docs/getting-started/quickstart"
@@ -286,16 +285,14 @@ function NoOrganization({ session }: { session: Session }) {
   return (
     <Standalone title="No organization yet" width={440}>
       <Lede>
-        You are signed in as {session.label}. Your account is not a member of
-        an organization on this control plane, so there is nothing to show you
-        yet. Not an empty dashboard. Nothing.
+        You are signed in as {session.label}. Your account is not in an organization here, so there is nothing to show yet.
       </Lede>
       <Lede>
         {shouldHaveOne
-          ? "Signing up here normally creates one for you, so this is not the usual outcome. It happens when the name your account would take is already in use. Installing the GitHub App on an organization gives you that one instead, and an invitation from somebody else works too."
+          ? "Signing up normally creates one for you, but its name is already in use. Install the GitHub App on an organization to join it, or ask somebody to invite you."
           : session.githubAppInstallUrl
-            ? "Membership follows a GitHub App installation or an invitation from somebody already inside. Install it on the organization you want to connect, then ask GitHub to check your membership again."
-            : "Membership follows a GitHub App installation or an invitation from somebody already inside, and this control plane has not been told where to install its App. If you already belong to a connected organization, check again below. If you do not, whoever runs this control plane has to give you the installation address."}
+            ? "Install the GitHub App on the organization you want to connect, then check your membership again below. An invitation from a member also works."
+            : "You join through the GitHub App or an invitation. If your organization is already connected, check again below. If not, ask whoever runs this installation for the address to install its GitHub App."}
       </Lede>
       <div className="mt-6 space-y-3">
         {session.githubAppInstallUrl ? (
@@ -519,7 +516,7 @@ export function Shell({ children }: { children: ReactNode }) {
   if (session.status === "loading" && slow) {
     return (
       <Standalone title="This is taking longer than usual" width={400} alert>
-        <Lede>The control plane has not answered yet. It may still, or you can ask again.</Lede>
+        <Lede>Antifailure has not answered yet. Wait a little longer, or try again.</Lede>
         <div className="mt-6">
           <Button
             onClick={() => {
@@ -549,7 +546,7 @@ export function Shell({ children }: { children: ReactNode }) {
   // sends them through an OAuth round trip to land back here.
   if (session.status === "error") {
     return (
-      <Standalone title="The control plane did not answer" width={400} alert>
+      <Standalone title="Antifailure did not answer" width={400} alert>
         <Lede>{session.error?.message}</Lede>
         <div className="mt-6">
           <Button onClick={session.reload}>Try again</Button>
@@ -594,14 +591,12 @@ export function Shell({ children }: { children: ReactNode }) {
     return (
       <Standalone title="Enterprise access required" width={460}>
         <Lede>
-          This hosted control plane serves organizations on the enterprise
-          plan. Environments, runs, masking, egress and the audit log are
-          closed until a subscription is in place.
+          This installation is for organizations on the enterprise plan. Environments, runs,
+          masking, network rules and the audit log are closed until you subscribe.
         </Lede>
         <Lede>
-          Four things stay open whatever the plan says, because they are how
-          you leave rather than what you bought: take a copy of everything,
-          sign a session out, delete the organization, and close your account.
+          You can still take a copy of everything, sign sessions out, delete the organization
+          and close your account.
         </Lede>
         {session.refreshError ? (
           <div className="mt-5">
@@ -619,7 +614,7 @@ export function Shell({ children }: { children: ReactNode }) {
           </LinkButton>
           {mayBill ? null : (
             <p className="text-[12.5px] leading-6 text-muted">
-              Subscribing is an owner&rsquo;s to do, and your role is{" "}
+              Only an owner can subscribe, and your role is{" "}
               {me.role ?? "unknown"}. Ask an owner to open plan and billing.
             </p>
           )}

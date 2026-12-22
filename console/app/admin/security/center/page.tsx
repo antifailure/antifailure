@@ -58,7 +58,7 @@ const FLAG_COPY: Record<CredentialFlag, string> = {
 
 const KINDS = [
   { value: "", label: "All credentials" },
-  { value: "engine_token", label: "Engine tokens" },
+  { value: "engine_token", label: "Access tokens" },
   { value: "provider_key", label: "Provider keys" },
   { value: "oidc_binding", label: "OIDC bindings" },
 ];
@@ -71,7 +71,7 @@ const STATES = [
 ];
 
 const KIND_LABEL: Record<string, string> = {
-  engine_token: "Engine token",
+  engine_token: "Access token",
   provider_key: "Provider key",
   oidc_binding: "OIDC binding",
 };
@@ -82,7 +82,7 @@ export default function SecurityCenterPage() {
   return (
     <AdminPage
       href="/admin/security/center"
-      lede="Every standing credential on this installation, how each organization signs in, and who holds an operator account. Egress rules are on System Health, which analyses them across every organization."
+      lede="Every credential on this installation, how each organization signs in, and who has an operator account. Network rules are on Infrastructure & Compute."
     >
       {/* framed, because this Loaded's content is cards rather than rows and
           its failure branch replaces the whole page. Without it the refusal a
@@ -97,24 +97,24 @@ export default function SecurityCenterPage() {
                 id="credentials-heading"
                 className="mb-3 text-[13px] font-semibold tracking-extra-tight text-ink"
               >
-                Standing credentials
+                Credentials
               </h2>
               <MetricRow
                 metrics={[
                   {
-                    label: "Engine tokens",
+                    label: "Access tokens",
                     value: data.engineTokens.live,
                     note: `${data.engineTokens.neverExpiring.toLocaleString()} never expire`,
                   },
                   {
                     label: "Provider keys",
                     value: data.providerKeys.live,
-                    note: "Customer keys this installation holds sealed",
+                    note: "Customer keys stored here, encrypted",
                   },
                   {
                     label: "OIDC bindings",
                     value: data.oidcBindings.live,
-                    note: "Repositories trusted without a token",
+                    note: "Repositories that can sign in without a token",
                   },
                   {
                     label: "Worth a look",
@@ -129,10 +129,7 @@ export default function SecurityCenterPage() {
                 ]}
               />
               <p className="mt-2.5 max-w-[72ch] text-[12px] leading-5 text-dim">
-                An expired token is not counted as worth a look. Both authentication paths compare
-                the expiry against the clock and refuse before they compare the hash, so an expired
-                credential is already dead. There are {data.engineTokens.expired.toLocaleString()} of
-                them, and they are tidying rather than exposure.
+                Expired tokens are not counted here, because they are always refused. There are {data.engineTokens.expired.toLocaleString()} of them, and none can be used.
               </p>
             </section>
 
@@ -186,13 +183,11 @@ export default function SecurityCenterPage() {
               <Card
                 className="mt-4"
                 title="Sessions currently acting as a customer"
-                note="An operator inside a customer's account, right now. The count above is not an answer to this; who, as whom, and why is."
+                note="Each operator who is acting as a customer now, and why."
               >
                 {data.impersonations.length === 0 ? (
-                  <EmptyList title="Nobody is impersonating anybody">
-                    No operator session is currently acting as a customer. Starting one is itself an
-                    operator action and is recorded in the log, so this fills the moment somebody
-                    does.
+                  <EmptyList title="Nobody is acting as a customer">
+                    An operator who acts as a customer appears here, and in the operator log.
                   </EmptyList>
                 ) : (
                   <DataTable
@@ -206,7 +201,7 @@ export default function SecurityCenterPage() {
             </section>
 
             <Card
-              title="The last severe entries in the operator log"
+              title="The latest severe entries in the operator log"
               note="High and critical only. Everything else is on Audit Logs."
               actions={
                 <Link
@@ -219,8 +214,7 @@ export default function SecurityCenterPage() {
             >
               {data.severeEvents.length === 0 ? (
                 <EmptyList title="Nothing severe has happened">
-                  No operator action has been recorded at high or critical severity. Suspensions,
-                  revocations and operator role changes land here when they happen.
+                  Suspensions, revocations and operator role changes appear here.
                 </EmptyList>
               ) : (
                 <DataTable
@@ -324,8 +318,8 @@ function Credentials() {
             empty={
               state === "flagged" ? (
                 <EmptyList title="Nothing is worth a look">
-                  Every live credential has been used inside the staleness window, and every
-                  provider key has been rotated. Choose another state to see the full inventory.
+                  Every live credential was used recently, and every provider key has been
+                  rotated. Choose another state to see the rest.
                 </EmptyList>
               ) : (
                 // The copy names BOTH filters. "Nothing is in that state" is a
@@ -337,7 +331,7 @@ function Credentials() {
                 >
                   {kind
                     ? "Nothing of that kind is in that state. Clear the kind filter to see the other two."
-                    : "Nothing on this installation is in that state. Engine tokens are minted from the keys page, provider keys from an organization's settings, and OIDC bindings when a repository is trusted."}
+                    : "Nothing on this installation is in that state. Customers create access tokens and provider keys. An OIDC binding is created when a repository is trusted."}
                 </EmptyList>
               )
             }
@@ -374,19 +368,15 @@ function Credentials() {
  */
 function SsoNotWired() {
   return (
-    <Card title="Single sign-on is not wired">
+    <Card title="Single sign-on is not available yet">
       <div className="px-4 py-4">
         <p className="max-w-[72ch] text-[13px] leading-6 text-muted">
-          Every account on this installation signs in through GitHub or an email link. The tables
-          for single sign-on exist, with connections, break-glass codes and a replay guard for
-          assertions, and nothing in the product reads or writes any of them: no route configures a
-          connection and no sign-in path consults one. So no customer can turn it on, and there is
-          nothing here to show rather than nothing found.
+          Every account here signs in through GitHub or an email link. No customer can turn on
+          single sign-on yet.
         </p>
         <p className="mt-3 max-w-[72ch] text-[13px] leading-6 text-muted">
-          What is missing is the configuration route and the sign-in path, not a screen. This
-          section fills in on its own the moment a connection is written, and shows which
-          organizations enforce it and which have it enabled and bypassable.
+          Once it can be set up, this section will show which organizations require it, and
+          which still allow other ways to sign in.
         </p>
       </div>
     </Card>
@@ -408,7 +398,7 @@ function SsoConfigured({ data }: { data: Posture }) {
           {
             label: "Not enforced",
             value: data.sso.bypassable,
-            note: "Members can still sign in the old way",
+            note: "Members can still sign in another way",
           },
           {
             label: "Break-glass codes",
@@ -478,9 +468,8 @@ function Sso() {
             keyOf={(c) => c.id}
             empty={
               <EmptyList title="No organization has configured single sign-on">
-                Every account on this installation signs in through GitHub or an email link. A
-                customer configures single sign-on from their own settings; there is no operator
-                route that configures one for them.
+                Every account on this installation signs in through GitHub or an email link. A customer sets up single sign-on in their own settings. An operator cannot do
+                it for them.
               </EmptyList>
             }
             footer={
@@ -556,7 +545,7 @@ function PostureSkeleton() {
     <div className="grid gap-6">
       <MetricRow
         metrics={[
-          { label: "Engine tokens", value: null },
+          { label: "Access tokens", value: null },
           { label: "Provider keys", value: null },
           { label: "OIDC bindings", value: null },
           { label: "Worth a look", value: null },

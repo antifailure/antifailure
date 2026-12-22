@@ -103,32 +103,29 @@ function BranchesEmpty({
         title="No branch matches that"
         action={<Button onClick={onClear}>Clear the search</Button>}
       >
-        Nothing has that branch name or repository under the filter above. A branch with no
-        environment has never appeared on this installation at all, because a branch here is a
-        column on an environment rather than a row of its own.
+        No branch or repository matches with the filter above. A branch appears here only after
+        it has had an environment.
       </EmptyList>
     );
   }
   if (scope === "orphaned") {
     return (
       <EmptyList title="Nothing is being held open after its pull request closed">
-        Every branch with a live twin still has an open pull request behind it. This is the answer
-        you want: nothing is running for a change that already landed.
+        Every branch with a live twin still has an open pull request. Nothing needs cleaning up.
       </EmptyList>
     );
   }
   if (scope === "live") {
     return (
       <EmptyList title="No branch is holding a twin">
-        Nothing is running on this installation right now, so no branch has an environment against
-        it. Switch to every branch to see what has run before.
+        No environment is running now. Switch to every branch to see earlier ones.
       </EmptyList>
     );
   }
   return (
     <EmptyList title="No branch has ever had an environment">
-      Nobody has created an environment on this installation, so there is nothing to group. The
-      first pull request the GitHub app sees will make one.
+      The first pull request on a connected repository creates an environment, and its branch
+      appears here.
     </EmptyList>
   );
 }

@@ -80,12 +80,12 @@ function RunDetailView() {
       <AdminPage title="Run" lede="One run, and what it touched.">
         <Card>
           <Empty
-            title={id ? "That is not a run family" : "No run named"}
+            title={id ? "That is not a run type" : "No run named"}
             action={<LinkButton href="/admin/product/runs">Open the run list</LinkButton>}
           >
             {id
-              ? "The address names a family this portal does not serve. The three are agent, load and check."
-              : "This page needs a run in its address. Open one from the list rather than typing the address by hand."}
+              ? "The run type in the address must be agent, load or check."
+              : "This page needs a run in its address. Open one from the list."}
           </Empty>
         </Card>
       </AdminPage>
@@ -184,7 +184,7 @@ function AgentRun({ run }: { run: AgentRunDetail }) {
     { label: "Finished", value: run.finishedAt ? <When value={run.finishedAt} /> : null },
     { label: "Took", value: duration(run.durationMs) },
     {
-      label: "Highest event sequence",
+      label: "Last event number",
       value: <span className="tnum">{run.lastSequence.toLocaleString()}</span>,
     },
   ];
@@ -212,10 +212,9 @@ function AgentRun({ run }: { run: AgentRunDetail }) {
           // either. The verdict table below, when it has rows, says which.
           <div role="status" className="rounded-lg border border-rule bg-[rgba(138,90,0,0.12)] px-4 py-3">
             <p className="text-[12.5px] leading-5 text-ink">
-              This run finished and verified nothing. It is not a pass and it is not a failure:
-              nothing about the change was proved. A run in this state usually means the persona
-              could not be created or the environment was not reachable when the engine got there,
-              so every verdict came back blocked or unverified.
+              This run finished, but nothing was checked. It is not a pass or a failure. Usually
+              the test user could not be created, or the environment could not be reached. Every
+              result was blocked or unverified.
             </p>
           </div>
         ) : null}
@@ -225,7 +224,7 @@ function AgentRun({ run }: { run: AgentRunDetail }) {
         </Card>
 
         <Card
-          title="Verdicts"
+          title="Results"
           note={
             failing.length > 0
               ? `${failing.length} of ${run.verdicts.length} failed or were blocked.`
@@ -237,10 +236,8 @@ function AgentRun({ run }: { run: AgentRunDetail }) {
             rows={run.verdicts}
             keyOf={(v) => v.id}
             empty={
-              <EmptyList title="This run reported no verdict">
-                The run exists and nothing was recorded against it. That is what a run that could
-                not reach the environment looks like, and it is why the outcome above says nothing
-                was checked rather than calling it a pass.
+              <EmptyList title="This run reported no result">
+                Usually this run could not reach the environment, so nothing was checked.
               </EmptyList>
             }
           />
@@ -248,16 +245,16 @@ function AgentRun({ run }: { run: AgentRunDetail }) {
 
         <Card
           title="Artifacts"
-          note="What the run left behind. The bytes are not served from this portal."
+          note="Files from this run. You cannot download them from this portal."
         >
           <DataTable
             columns={ARTIFACT_COLUMNS}
             rows={run.artifacts}
             keyOf={(a) => a.id}
             empty={
-              <EmptyList title="No artifact was recorded">
-                Nothing was uploaded for this run. A run that failed before it started leaves
-                nothing, and so does one whose artifacts were never retained.
+              <EmptyList title="No files were recorded">
+                Nothing was uploaded for this run. It may have failed before it started, or its
+                files were not kept.
               </EmptyList>
             }
           />
@@ -282,7 +279,7 @@ const VERDICT_COLUMNS = [
   },
   {
     key: "value",
-    header: "Verdict",
+    header: "Result",
     cell: (v: AgentVerdict) => <StatusChip value={v.value} />,
   },
   {
@@ -356,7 +353,7 @@ const ARTIFACT_COLUMNS = [
       ) : (
         // The row survives retention on purpose, so a timeline can say the
         // bytes went rather than showing a gap that reads as a bug.
-        <Badge tone="neutral">bytes removed</Badge>
+        <Badge tone="neutral">deleted</Badge>
       ),
   },
   {
@@ -400,7 +397,7 @@ function LoadRun({ run }: { run: LoadRunDetail }) {
       ) : null,
     },
     { label: "Outcome", value: <Standing standing={run.standing} state={run.state} /> },
-    { label: "Verdict", value: run.verdict ? <StatusChip value={run.verdict} /> : null },
+    { label: "Result", value: run.verdict ? <StatusChip value={run.verdict} /> : null },
     {
       label: "Failure code",
       value: run.failureCode ? (
@@ -410,7 +407,7 @@ function LoadRun({ run }: { run: LoadRunDetail }) {
     { label: "Detail", value: run.detail },
     { label: "Attempt", value: run.attempt },
     { label: "Requested", value: <When value={run.requestedAt} /> },
-    { label: "Dispatched", value: run.dispatchedAt ? <When value={run.dispatchedAt} /> : null },
+    { label: "Sent to GitHub", value: run.dispatchedAt ? <When value={run.dispatchedAt} /> : null },
     { label: "Started", value: run.startedAt ? <When value={run.startedAt} /> : null },
     { label: "Finished", value: run.finishedAt ? <When value={run.finishedAt} /> : null },
     { label: "Took", value: duration(run.durationMs) },
@@ -428,8 +425,7 @@ function LoadRun({ run }: { run: LoadRunDetail }) {
           {run.leaseTakeovers.toLocaleString()}
           {run.leaseTakeovers > 0 && run.result === null ? (
             <span className="ml-2 font-sans text-[12px] text-warn">
-              Taken over with no result recorded. That is the shape of an engine that keeps dying,
-              not of a slow test.
+              Taken over with no result recorded. The runner probably keeps crashing.
             </span>
           ) : null}
         </span>
@@ -474,24 +470,21 @@ function LoadRun({ run }: { run: LoadRunDetail }) {
 
         <Card
           title="Reproducing it"
-          note="The command the engine reported, not one this console assembled."
+          note="The exact command that ran, as the runner reported it."
         >
           <div className="px-4 py-4">
             {run.reproduceCommand ? (
               <Machine>{run.reproduceCommand}</Machine>
             ) : (
               <p className="text-[13px] leading-6 text-muted">
-                No command was recorded. The engine reports one when it starts, so a run with none
-                either never started or was reported by a build too old to send it. This page will
-                not assemble one, because a command built from the form drifts from the one that
-                ran and being the same one is the whole point.
+                No command was recorded. The run never started, or it used a version of af too
+                old to report one.
               </p>
             )}
             {run.manifestDigest ? (
               <p className="mt-3 text-[12px] text-dim">
-                Manifest digest{" "}
-                <span className="font-mono text-[12px] text-muted">{run.manifestDigest}</span>. Two
-                runs of the same command against different manifests are different runs.
+                Digest of antifailure.yaml{" "}
+                <span className="font-mono text-[12px] text-muted">{run.manifestDigest}</span>. If this differs between two runs, their settings were different.
               </p>
             ) : null}
           </div>
@@ -500,8 +493,7 @@ function LoadRun({ run }: { run: LoadRunDetail }) {
         <Card title="What it measured">
           {result === null ? (
             <Empty title="No result was recorded">
-              The run exists and no engine reported a result for it. That is what an abandoned run
-              looks like, and it is different from a run that measured zero.
+              Nothing reported a result for this run. It was probably abandoned.
             </Empty>
           ) : (
             <div className="space-y-4 px-4 py-4">
@@ -517,7 +509,7 @@ function LoadRun({ run }: { run: LoadRunDetail }) {
         {errorReasons.length > 0 || refused.length > 0 ? (
           <Card
             title="Why the failures failed"
-            note="A total alone loses the only part that says what to fix."
+            note="Failures grouped by reason."
           >
             <div className="space-y-4 px-4 py-4">
               {errorReasons.length > 0 ? (
@@ -535,7 +527,7 @@ function LoadRun({ run }: { run: LoadRunDetail }) {
               {refused.length > 0 ? (
                 <div>
                   <p className="text-[12px] font-medium uppercase tracking-[0.08em] text-dim">
-                    Routes the safe list refused
+                    Routes not on the safe list
                   </p>
                   <ul className="mt-1.5 space-y-1">
                     {refused.map((route) => (
@@ -550,7 +542,7 @@ function LoadRun({ run }: { run: LoadRunDetail }) {
           </Card>
         ) : null}
 
-        <Card title="Who was holding it" note="A lost lease is not a dead engine.">
+        <Card title="Which runner had this run" note="A runner can lose a run and still be working.">
           <Facts facts={lease} />
         </Card>
       </div>
@@ -601,7 +593,7 @@ function CheckRun({ run }: { run: CheckRunDetail }) {
         // Null is a state to serve, not a crash: the app is installed without
         // `checks: write`, so the comment lands and the check does not.
         <span className="text-muted">
-          none, which means this installation does not hold the checks permission
+          none, because the GitHub App does not have the checks permission
         </span>
       ),
     },
@@ -625,7 +617,7 @@ function CheckRun({ run }: { run: CheckRunDetail }) {
     >
       <div className="space-y-6">
         {run.fromFork ? (
-          <Card title="This head branch lives in another repository">
+          <Card title="This branch is in another repository">
             <Facts
               facts={[
                 { label: "Head repository", value: run.headRepository, mono: true },
@@ -662,14 +654,13 @@ function CheckRun({ run }: { run: CheckRunDetail }) {
 
         <Card
           title="The report as it arrived"
-          note="Already reduced to counts and verdicts by the engine. Never a body, a log or a screenshot."
+          note="Counts and results only. It has no request bodies, logs or screenshots."
         >
           <div className="px-4 py-4">
             {run.verdict === null || run.verdict === undefined ? (
               <p className="text-[13px] leading-6 text-muted">
-                Nothing was reported for this generation. A check that says nothing before its
-                deadline becomes unverified rather than staying queued forever, which is why the
-                outcome above may read unverified with nothing here.
+                Nothing was reported for this check. If nothing arrives before the deadline, the
+                check becomes unverified.
               </p>
             ) : (
               <Machine>{JSON.stringify(run.verdict, null, 2)}</Machine>

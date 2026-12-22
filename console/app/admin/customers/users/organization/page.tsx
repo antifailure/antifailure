@@ -145,8 +145,7 @@ function SuspendControls({
             <strong className="font-medium text-ink">What this does:</strong> {SUSPEND_EFFECT}
           </p>
           <p className="mt-3 text-[13px] leading-6 text-muted">
-            The customer sees this in their own audit log, attributed to the platform rather than
-            to somebody in their organization.
+            The customer sees this in their own audit log, as an action by Antifailure.
           </p>
           <div className="mt-4">
             <Field
@@ -181,11 +180,11 @@ function Detail() {
 
   if (!slug) {
     return (
-      <Page title="Tenant">
+      <Page title="Organization">
         <Card>
           <Empty title="No organization named">
-            This page needs an organization in its address. Open a tenant from the tenant list
-            rather than typing the address by hand.
+            This page needs an organization in its address. Open one from the list of
+            organizations.
           </Empty>
         </Card>
       </Page>
@@ -230,7 +229,7 @@ function Detail() {
                     label="Environments"
                     value={tenant.environments.toLocaleString()}
                     numeric
-                    hint="Not torn down"
+                    hint="Not deleted"
                   />
                   <Fact label="Plan" value={tenant.plan} />
                   <Fact label="Created" value={<When value={tenant.createdAt} />} />
@@ -327,7 +326,7 @@ function Fact({
 
 export default function AdminTenantPage() {
   return (
-    <Suspense fallback={<Page title="Tenant"><TableSkeleton rows={3} cols={2} /></Page>}>
+    <Suspense fallback={<Page title="Organization"><TableSkeleton rows={3} cols={2} /></Page>}>
       <Detail />
     </Suspense>
   );
@@ -375,8 +374,8 @@ function Members({ orgId }: { orgId: string }) {
               keyOf={(m) => m.userId}
               empty={
                 <EmptyList title="Nobody is in this organization">
-                  Every member has been removed, or it was created and never joined. It still holds
-                  its environments and its billing.
+                  Every member was removed, or nobody ever joined. It still has its environments
+                  and its billing.
                 </EmptyList>
               }
             />
@@ -423,8 +422,8 @@ function PlanControls({
   return (
     <div className="mt-4 border-t border-rule pt-4">
       <p className="mb-3 text-[13px] leading-6 text-muted">
-        The plan column is what quotas and hosted access are derived from. Changing it here does
-        not change anything at the payment provider.
+        The plan sets this organization's limits and hosted access. Changing it here does not
+        change anything at the payment provider.
       </p>
       <Button onClick={() => setAsking(true)}>Change the plan</Button>
 
@@ -458,7 +457,7 @@ function PlanControls({
         <div className="mt-4 grid gap-4">
           <Field
             label="New plan"
-            hint="Free text, because the set of plans is a deployment's own and this console is built once for all of them."
+            hint="Type the plan name exactly. Each installation has its own plans."
           >
             <input
               className={inputClass}

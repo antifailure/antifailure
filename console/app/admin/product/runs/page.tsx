@@ -84,12 +84,12 @@ function RunsView() {
           <p className="text-[12.5px] leading-5 text-ink">
             {environmentId ? (
               <>
-                Showing runs on one twin only. Everything below is scoped to environment{" "}
+                Showing runs on one twin only: environment{" "}
                 <span className="font-mono text-[12px]">{environmentId.slice(0, 8)}</span>.
               </>
             ) : (
               <>
-                Showing one organization only. Everything below belongs to{" "}
+                Showing one organization only:{" "}
                 <span className="font-mono text-[12px]">{orgSlug ?? orgId!.slice(0, 8)}</span>.
               </>
             )}
@@ -110,7 +110,7 @@ function RunsView() {
           }}
           filters={[
             {
-              label: "Family",
+              label: "Type",
               value: kind,
               onChange: (next) => setKind(next as RunKind),
               options: [
@@ -208,8 +208,8 @@ function RunsEmpty({
         action={<Button onClick={onShowEverything}>Show everything</Button>}
       >
         {scoped
-          ? "Nothing has failed on this twin. This counts the failures the control plane was told about, so a run that never reported at all is not here: it is in the full list, still running or abandoned."
-          : "Nothing in this family has failed recently. This counts the failures the control plane was told about, so a run that never reported at all is not here: switch to everything and look for one that is still running past its deadline."}
+          ? "Nothing has reported a failure on this twin. A run that never reported is not here. Look for it in the full list."
+          : "Nothing of this type has reported a failure recently. A run that never reported is not here. Show everything to look for one past its deadline."}
       </EmptyList>
     );
   }
@@ -219,18 +219,17 @@ function RunsEmpty({
         title="Nothing matches those filters"
         action={<Button onClick={onShowEverything}>Clear the filters</Button>}
       >
-        The search runs over the family above it, so a run of a different kind will not appear while
-        this is set to {FAMILY[kind]}s.
+        The search covers only the type chosen above, which is {FAMILY[kind]}s.
       </EmptyList>
     );
   }
   return (
     <EmptyList title={`No ${FAMILY[kind]} on this installation`}>
       {kind === "agent"
-        ? "No agent run has ever been reported. Agent runs arrive from the engine as it works, so an installation with twins and no runs means the engine is reaching the environments and not reporting back."
+        ? "No agent run has ever been reported. If there are twins but no runs, the af command is not reporting back."
         : kind === "load"
-          ? "Nobody has run a workload. Load runs are requested per workload rather than created with a twin, so an installation with none is ordinary rather than broken."
-          : "No pull request has been checked. Checks arrive from the GitHub app, so if there are open pull requests on installed repositories this is worth chasing."}
+          ? "Nobody has run a workload yet. Load runs start only when somebody asks for one."
+          : "No pull request has been checked. If connected repositories have open pull requests, look into why."}
     </EmptyList>
   );
 }
@@ -352,7 +351,7 @@ const COLUMNS: Record<RunKind, Column<RunRow>[]> = {
         <span className="block min-w-0">
           <Outcome run={r} />
           <span className="mt-0.5 block text-[12px] text-muted">
-            {r.verdict ?? "no verdict reported"}
+            {r.verdict ?? "no result reported"}
           </span>
         </span>
       ),
@@ -380,7 +379,7 @@ const COLUMNS: Record<RunKind, Column<RunRow>[]> = {
         <span className="block min-w-0">
           <Outcome run={r} />
           <span className="mt-0.5 block text-[12px] text-muted">
-            {r.verdict ? `verdict ${r.verdict}` : "no verdict reported"}
+            {r.verdict ? `result ${r.verdict}` : "no result reported"}
           </span>
         </span>
       ),

@@ -98,7 +98,7 @@ export default function ApplicationsPage() {
       setFailure(
         error instanceof ApiError
           ? error.message
-          : "The control plane could not be reached, so nothing was changed. Refresh the queue and try again.",
+          : "Antifailure could not be reached, so nothing was changed. Refresh the queue and try again.",
       );
     } finally {
       setBusy(false);
@@ -149,7 +149,7 @@ export default function ApplicationsPage() {
   return (
     <AdminPage
       href="/admin/administration/applications"
-      lede="Applications for the founding roles, oldest first, so the person who has waited longest is at the top. This is recruitment data and it is not joined to any customer, any analytics event or any mailing list."
+      lede="Applications for the founding roles, oldest first. This data is kept apart from customers, analytics and mailing lists."
     >
       <Card>
         <FilterBar
@@ -161,8 +161,8 @@ export default function ApplicationsPage() {
           }
         />
         <p className="border-b border-rule px-4 py-2.5 text-[12px] leading-5 text-dim">
-          Marking an application reviewed records that somebody read it. It sends no email.
-          Scheduled maintenance removes every application older than 180 days, reviewed or not.
+          Mark an application reviewed when you have read it. No email is sent. Every
+          application is deleted after 180 days, reviewed or not.
         </p>
         {state.refreshError ? (
           <p role="alert" className="border-b border-rule px-4 py-2.5 text-[12px] leading-5 text-fail">
@@ -189,8 +189,8 @@ export default function ApplicationsPage() {
                   }
                 >
                   {queue === "reviewed"
-                    ? "No application has been marked reviewed. Marking one moves it out of the waiting queue and into this one."
-                    : "Nothing has come in through the careers page since the last one was reviewed or removed. This is what an empty queue looks like, not a failed load."}
+                    ? "Applications you mark reviewed move here from the waiting queue."
+                    : "Nothing has come in through the careers page since the last one was reviewed or removed."}
                 </EmptyList>
               }
               footer={
@@ -312,12 +312,11 @@ export default function ApplicationsPage() {
         }}
       >
         <p>
-          The name, address and answers are removed from the live database. The audit keeps the
-          action and the reference, never what was written.
+          The name, address and answers are deleted from the live database. The operator log
+          keeps the action and the reference only.
         </p>
         <p>
-          Backups expire on their own recovery schedule, so a row is gone from every copy only
-          after that window has passed. There is no undo on this page.
+          Backups keep a copy until they expire. You cannot undo this.
         </p>
       </Confirm>
     </AdminPage>

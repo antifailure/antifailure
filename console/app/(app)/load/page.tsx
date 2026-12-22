@@ -103,7 +103,7 @@ function Workloads({
   return (
     <Card
       title="Workloads"
-      note="What can be run against a twin, and what each one last found."
+      note="Tests you can run against an environment, and what each one last found."
       actions={
         canEdit ? (
           <Button onClick={() => setMaking((m) => !m)}>
@@ -127,15 +127,13 @@ function Workloads({
       ) : state.items.length === 0 ? (
         kind === null ? (
           <Empty title="No workloads yet">
-            A workload is something the engine can run against a twin, selected
-            out of your own manifest by name: a traffic mix, a scenario, a
-            browser workflow, or an exploration. Make one and every run of it
-            appears here, with what each one proved.
+            A workload is a test you run against an environment, such as a traffic mix, a
+            scenario, a browser workflow or an exploration. Create one, and its runs appear
+            here.
           </Empty>
         ) : (
           <Empty title={`No ${KIND_FACTS[kind].noun.toLowerCase()} workloads`}>
-            {KIND_FACTS[kind].what} Nothing of this kind has been defined for
-            your organization yet. The other three may still have something.
+            {KIND_FACTS[kind].what} Create one, or choose another kind above.
           </Empty>
         )
       ) : (
@@ -211,7 +209,7 @@ function RecentRuns({ onOpen }: { onOpen: (runId: string) => void }) {
         <TableSkeleton rows={4} cols={5} />
       ) : state.items.length === 0 ? (
         <Empty title="Nothing has run">
-          A run appears the first time a workload is sent at an environment.
+          Start a workload, and its run appears here.
         </Empty>
       ) : (
         <>
@@ -220,7 +218,7 @@ function RecentRuns({ onOpen }: { onOpen: (runId: string) => void }) {
               <thead>
                 <tr>
                   <Th>Workload</Th>
-                  <Th>Verdict</Th>
+                  <Th>Result</Th>
                   <Th>State</Th>
                   <Th>Environment</Th>
                   <Th>Requested</Th>
@@ -234,7 +232,7 @@ function RecentRuns({ onOpen }: { onOpen: (runId: string) => void }) {
                         {r.workloadSlug ?? r.id}
                       </CellLink>
                     </Td>
-                    <Td label="Verdict">
+                    <Td label="Result">
                       <VerdictBadge verdict={r.verdict} />
                     </Td>
                     <Td label="State">
@@ -279,14 +277,12 @@ function RecentRuns({ onOpen }: { onOpen: (runId: string) => void }) {
  */
 function ExplorationCard({ onPromote }: { onPromote: () => void }) {
   return (
-    <Card title="Exploration" note="An agent choosing its own way through the product, from a seed.">
+    <Card title="Exploration" note="An agent finds its own way through your app.">
       <div className="px-4 py-4">
         <p className="max-w-[74ch] text-[12.5px] leading-6 text-muted">
-          An exploration finds a route nobody wrote down. It does not produce
-          load: <code className="font-mono">af explore</code> drives a real browser, and what it
-          reached can be compiled into a workflow for your manifest, which{" "}
-          <code className="font-mono">af test</code> runs. A discovery is worth nothing until
-          somebody commits it, and that is the step this does.
+          <code className="font-mono">af explore</code> uses your app in a real browser and
+          records the path it takes. It does not produce load. Turn that path into a workflow
+          here, and <code className="font-mono">af test</code> can run it every time.
         </p>
         <div className="mt-3">
           <Button onClick={onPromote}>Promote an exploration</Button>
@@ -338,7 +334,7 @@ function Load() {
     return (
       <Page
         title="Promote an exploration"
-        lede="Compiles what an agent found into a workflow your manifest can run, and says in full what it could not carry across."
+        lede="Turns what an agent found into a workflow, and lists anything it had to leave out."
         actions={<Button onClick={() => router.push("/load")}>Back to Load</Button>}
       >
         <Promote
@@ -365,7 +361,7 @@ function Load() {
   return (
     <Page
       title="Load"
-      lede="Work shaped like production's own, run against a disposable twin. A load test that hammers one endpoint proves the endpoint is fast, which nobody doubted; what breaks under real traffic is the mix."
+      lede="See how your app holds up under traffic shaped like production's, sent to a temporary copy of it."
       actions={<KindFilter value={kind} onChange={setKind} />}
     >
       <div className="space-y-6">

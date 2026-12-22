@@ -108,7 +108,7 @@ export default function AdminOverviewPage() {
       href="/admin"
       lede={
         me
-          ? `Signed in as ${me.email}, with the ${me.role.replace(/_/g, " ")} role. Everything below is what that role can reach.`
+          ? `Signed in as ${me.email}, with the ${me.role.replace(/_/g, " ")} role. This page shows what that role can open.`
           : undefined
       }
     >
@@ -167,13 +167,13 @@ export default function AdminOverviewPage() {
         <Card
           className="mt-5"
           title="Recent operator actions"
-          note="Writes only. Reads are counted and left out."
+          note="Changes only. Reads are not listed."
           actions={
             <NavLink
               href="/admin/security/audit"
               className="inline-flex min-h-11 items-center text-[13px] text-muted underline decoration-transparent underline-offset-4 hover:text-ink hover:decoration-[rgba(16,16,16,0.35)] sm:min-h-0"
             >
-              Full chain
+              Full log
             </NavLink>
           }
         >
@@ -191,8 +191,8 @@ export default function AdminOverviewPage() {
           <div className="px-6 py-12 text-center">
             <p className="text-[14px] font-medium text-ink">Your role opens nothing here yet</p>
             <p className="mx-auto mt-2 max-w-[52ch] text-[13px] leading-6 text-muted">
-              You can sign in to the portal, and no section is granted to your role. An operator
-              who can grant permissions can change that from Admins &amp; Permissions.
+              You can sign in, but your role cannot open any section. An operator who can grant
+              permissions can change that in Admins &amp; Permissions.
             </p>
           </div>
         </Card>
@@ -291,16 +291,16 @@ function Standing({
 
   const found =
     engaged.length > 0
-      ? `While a switch is engaged the product refuses work on purpose. ${engaged
+      ? `While a switch is engaged, Antifailure refuses some work. ${engaged
           .map((c) => c.title)
           .join(", ")}. Release it from Incidents & Kill Switches.`
       : stuckDeletions.length > 0
-        ? "A customer asked to be deleted and the pipeline raised. Nothing about the product looks wrong from the outside while this is true."
+        ? "A customer asked to be deleted, and the deletion failed. The rest of the product can look normal while this is true."
         : suspended.length > 0
           ? "A suspended organization cannot start new work. Environments it already has keep running."
           : unprovisioned.length > 0
-            ? "An account with no password cannot be signed in to, so it is waiting for somebody rather than in use."
-            : `Read across ${count(standing.organizations.total, "organization", "organizations")} and ${count(standing.environments.live, "live environment", "live environments")}.`;
+            ? "Nobody can sign in to an account with no password."
+            : `This covers ${count(standing.organizations.total, "organization", "organizations")} and ${count(standing.environments.live, "live environment", "live environments")}.`;
 
   // The unread clause is appended to EVERY branch, not only to the one where
   // nothing was found. A reader who sees "Partly read" beside a real finding
@@ -467,8 +467,8 @@ function Attention({
       detail: `${unprovisioned
         .slice(0, 3)
         .map((o) => o.email)
-        .join(", ")} cannot sign in until a password is set out of band. There is no default ` +
-        "credential anywhere in this product.",
+        .join(", ")} cannot sign in until somebody sets a password. There is no default ` +
+        "password.",
       href: "/admin/administration/admins",
       action: "Open admins",
       tone: "warn",
@@ -483,7 +483,7 @@ function Attention({
         {checkedControls ? ", and installation switches" : ""}.
         {checkedOperators && checkedControls
           ? ""
-          : " Your role cannot read everything on this page, so the questions not listed were not asked."}
+          : " Your role cannot read everything on this page, so some checks were skipped."}
       </Empty>
     );
   }
@@ -603,8 +603,7 @@ function RecentActions({ activity }: { activity: AdminActivity }) {
   if (activity.recent.length === 0) {
     return (
       <Empty title="No operator has changed anything yet">
-        Every write on this installation is recorded here in a hash chain. Reads are recorded too
-        and are left out of this list.
+        Every change an operator makes appears here. Reads are recorded too, but are not listed.
       </Empty>
     );
   }

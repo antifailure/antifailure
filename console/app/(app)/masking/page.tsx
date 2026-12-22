@@ -50,14 +50,14 @@ function Masking({ repository }: { repository: string }) {
     <div className="space-y-6">
       <Card
         title="Rules"
-        note="What is transformed before a golden leaves the customer boundary. An unconfirmed rule was proposed by the scanner and has not been approved."
+        note="What is replaced when your data is copied. A proposed rule was suggested by a scan and nobody has approved it yet."
       >
         <Loaded state={rules} skeleton={<TableSkeleton rows={5} cols={4} />}>
           {(rows) =>
             rows.length === 0 ? (
               <Empty title="No masking rules">
-                The scanner proposes rules the first time it reads this
-                repository&apos;s schema. None here means it has not run yet.
+                A scan of this repository's database schema suggests the first rules. It has not
+                run yet.
               </Empty>
             ) : (
               <TableWrap>
@@ -96,15 +96,14 @@ function Masking({ repository }: { repository: string }) {
       </Card>
 
       <Card
-        title="Attestations"
-        note="One per golden version. Verified means the scan's own report was checked against the rules that were in force."
+        title="Scan reports"
+        note="One for each masked copy. Verified means the report was checked against the rules in force at the time."
       >
         <Loaded state={goldens} skeleton={<TableSkeleton rows={4} cols={5} />}>
           {(rows) =>
             rows.length === 0 ? (
-              <Empty title="No goldens yet">
-                A golden is built from a masked snapshot. The attestation that
-                proves what was masked arrives with it.
+              <Empty title="No masked copies yet">
+                When you make a masked copy of your database, its scan report appears here. The af golden refresh command makes one.
               </Empty>
             ) : (
               <TableWrap>
@@ -165,7 +164,7 @@ export default function MaskingPage() {
     >
       <Page
         title="Masking"
-        lede="Masking replaces sensitive values in copied data before tests use it. Review the rules here and the verification recorded for each reusable database snapshot, called a golden."
+        lede="Masking replaces sensitive values in copied data before tests use it. Review the rules, and the scan report for each masked copy of your database."
       >
         <WithRepository>{(repository) => <Masking repository={repository} />}</WithRepository>
       </Page>

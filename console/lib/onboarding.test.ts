@@ -338,7 +338,7 @@ test("four benefits, each read from the documentation it describes", () => {
   assert.ok(selfHosting.includes("Append only, enforced by the grants"));
   assert.ok(selfHosting.includes("hash chained"));
   const detail = BENEFITS.map((b) => b.detail).join(" ");
-  for (const claim of ["stays after the CI job", "reviewer", "queue", "buffered", "local journal", "hash chained", "Append only"]) {
+  for (const claim of ["stays up after the CI job", "reviewer", "queue", "saved and sent later", "local log", "linked to the one before", "only lets entries be added"]) {
     assert.ok(detail.includes(claim), `the benefits say ${claim}`);
   }
 });

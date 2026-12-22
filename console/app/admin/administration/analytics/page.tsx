@@ -39,7 +39,7 @@ export default function AdministrationAnalyticsPage() {
       <div className="grid gap-5">
         <Card
           title="Consumption by organization"
-          note="One environment kept for an hour uses one environment-hour. Completed environments remain counted after cleanup."
+          note="One environment kept for an hour uses one environment-hour. Deleted environments still count."
           actions={
             <div className="min-w-0">
               <Field label="Window">
@@ -72,10 +72,10 @@ export default function AdministrationAnalyticsPage() {
 
         <Card title="How usage is counted">
           <p className="max-w-[72ch] px-4 py-4 text-[13px] leading-6 text-muted">
-            Totals include active and completed environments. Cleanup preserves their recorded
-            hours. The daily chart uses saved UTC totals from scheduled maintenance; today's
-            bar is partial. Deleting an organization removes its usage history. Records removed
-            before usage history was introduced cannot be recovered.
+            Totals include active and completed environments, even after cleanup. The daily
+            chart uses saved UTC totals, and today's bar is partial. Deleting an organization
+            deletes its usage history. Records removed before usage history existed cannot be
+            recovered.
           </p>
         </Card>
       </div>
@@ -91,8 +91,7 @@ function UsageTable({ usage }: { usage: AdminUsage }) {
   if (usage.rows.length === 0) {
     return (
       <Empty title={`No environment ran in the ${windowLabel(usage.window)}`}>
-        Nothing held an environment in that time, so there is no consumption to attribute. A
-        longer window may find some.
+        No environment existed in that time. Try a longer window.
       </Empty>
     );
   }
@@ -159,9 +158,7 @@ function UsageTable({ usage }: { usage: AdminUsage }) {
       </TableWrap>
       <p className="border-t border-rule px-4 py-3 text-[12px] leading-5 text-dim">
         The {usage.rows.length === 25 ? "twenty five" : usage.rows.length} organizations that used
-        the most, since <When value={usage.since} />. The daily cap column is the rolling twenty
-        four hour cap this organization&apos;s plan is enforced against, which is why the last 24h
-        column is shown at every window.
+        the most, since <When value={usage.since} />. The daily cap applies to the last 24 hours, whatever window you choose.
       </p>
     </>
   );
@@ -175,8 +172,8 @@ function SpendTable({ spend }: { spend: AdminSpend }) {
   if (spend.rows.length === 0) {
     return (
       <Empty title="No organization has a model budget">
-        A row exists only where somebody set a cap, and an organization without one cannot spend
-        at all. So this is a working state, not missing data.
+        An organization appears here when somebody sets a cap. Without a cap, it cannot spend on
+        models.
       </Empty>
     );
   }
@@ -241,7 +238,7 @@ function UsageTrend({ usage }: { usage: AdminUsage }) {
     <figure className="border-b border-rule px-4 py-4">
       <figcaption className="text-[13px] font-medium text-ink">Recorded environment-hours · UTC</figcaption>
       <p className="mt-1 mb-4 text-[12px] leading-5 text-muted">
-        Calendar days intersecting this window. Partial boundary days differ from the rolling totals below.
+        Calendar days in this window. The first and last days are partial, so they differ from the totals below.
       </p>
       <p className="mb-2 text-[12px] text-muted">Scale: 0 to {maximum.toLocaleString()} hours</p>
       <div className="flex h-36 items-end gap-1" aria-hidden="true">

@@ -126,7 +126,7 @@ function Admins() {
       <div className="grid gap-5">
         <Card
           title="Operator accounts"
-          note="Everybody who can sign in to this portal. An operator account can read every tenant, so this list is the blast radius of the platform's own credentials."
+          note="Everybody who can sign in to this portal. An operator account can read every organization's data."
         >
           <Loaded state={operators} skeleton={<TableSkeleton rows={4} cols={5} />}>
             {(all) => {
@@ -136,8 +136,8 @@ function Admins() {
                 // reading this page, so at least one operator exists. Saying so
                 // is more useful than an empty table that reads like a bug.
                 <EmptyList title="No operator accounts">
-                  This installation has no operator accounts, which cannot be true if you are
-                  reading this page. Check that the portal is pointed at the database you expect.
+                  You are signed in, so there should be at least one. Check that the portal uses
+                  the database you expect.
                 </EmptyList>
               ) : (
                 <>
@@ -156,7 +156,7 @@ function Admins() {
 
         <Card
           title="What each permission grants"
-          note="The catalog the server compiles with. An operator role is one of these four and nothing else: the custom roles a CUSTOMER can define are a tenant feature and reach no operator permission."
+          note="An operator has one of these four roles. Custom roles that a customer creates give no operator permission."
         >
           <Loaded state={catalog} skeleton={<CardSkeleton count={2} />}>
             {(data) => <PermissionCatalog catalog={data} />}
@@ -317,7 +317,7 @@ function OperatorTable({ rows }: { rows: Operator[] }) {
       href={(o) => `/admin/administration/admins?id=${encodeURIComponent(o.id)}`}
       empty={
         <EmptyList title="No operator matches that">
-          The search covers the name, the address and the role.
+          Search by name, address or role.
         </EmptyList>
       }
     />
@@ -364,7 +364,7 @@ function OperatorDrawer({
         kind === "role"
           ? `Role changed to ${role.replace(/_/g, " ")}.`
           : kind === "suspend"
-            ? "Suspended. Their sessions stop resolving on the next request."
+            ? "Suspended. Their sessions stop working on the next request."
             : "Restored. Sessions that had already expired do not come back.",
       );
       onChanged();
@@ -393,7 +393,7 @@ function OperatorDrawer({
                   // a colleague created and wrong for the root operator, who
                   // was provisioned rather than invited and reaches this same
                   // panel with no password on a fresh installation.
-                  ? "No. A password has never been set. Setting one below is what makes this account usable."
+                  ? "No. A password has never been set. Set one below so they can sign in."
                   : "No. A password has never been set, so this account cannot be signed in to.",
             },
             {
@@ -407,7 +407,7 @@ function OperatorDrawer({
             {
               label: "Root",
               value: operator.isRoot
-                ? "Yes. The database refuses to demote, suspend or delete this row."
+                ? "Yes. This account cannot be demoted, suspended or deleted."
                 : "No",
             },
             { label: "Identifier", value: operator.id, mono: true },
@@ -416,9 +416,8 @@ function OperatorDrawer({
 
         {!mayWrite ? (
           <p className="border-t border-rule px-4 py-4 text-[13px] leading-6 text-muted">
-            Your role can read this list and not change it. Only owner and super admin hold
-            admin.operators.write, because granting an operator account is granting cross-tenant
-            read of the entire customer base.
+            Your role can read this list but not change it. Only owner and super admin hold
+            admin.operators.write, because an operator account can read every customer's data.
           </p>
         ) : (
           <>
@@ -427,9 +426,9 @@ function OperatorDrawer({
                 label="Role"
                 hint={
                   isSelf
-                    ? "The server refuses to let an operator change their own role. Ask another owner."
+                    ? "You cannot change your own role. Ask another owner."
                     : operator.isRoot
-                      ? "A database trigger refuses to demote the root operator."
+                      ? "The root operator cannot be demoted."
                       : "Takes effect on their next request."
                 }
               >
@@ -520,8 +519,8 @@ function OperatorDrawer({
         onConfirm={() => run("suspend", () => suspendOperator(operator.id, reason))}
       >
         <p className="text-[13px] leading-6 text-muted">
-          They stop being able to sign in, and their existing operator sessions stop resolving on
-          the next request. This is recorded in the platform audit chain at critical severity.
+          They can no longer sign in, and their operator sessions stop working on the next
+          request. This is recorded in the operator log at critical severity.
         </p>
         <div className="mt-3">
           <Field label="Reason" hint="Recorded with the action. The next person on call reads it.">
@@ -619,9 +618,8 @@ function CreateOperator({
                 {created.effect}
               </p>
               <p className="mt-3 text-[13px] leading-6 text-muted">
-                Set one below to finish the invitation, or leave it and do that later from this
-                operator's own panel. Whichever password is used is made in this browser and the
-                server keeps only a hash of it.
+                Set a password below, or do it later from this operator's panel. The password is
+                made in this browser, and the server keeps only a hash of it.
               </p>
             </div>
           )}
@@ -659,7 +657,7 @@ function CreateOperator({
           }}
         >
           <div className="grid gap-3">
-            <Field label="Email" hint="What the audit chain records, because a name is not unique.">
+            <Field label="Email" hint="The operator log records this address.">
               <input
                 className={inputClass}
                 type="email"
@@ -678,7 +676,7 @@ function CreateOperator({
             </Field>
             <Field
               label="Role"
-              hint="Start at the least this person needs. Changing it later is one action and is recorded."
+              hint="Choose the least access this person needs. You can change it later."
             >
               <select className={selectClass} value={role} onChange={(e) => setRole(e.target.value)}>
                 {(roles.length > 0 ? roles : [role]).map((r) => (
@@ -884,9 +882,8 @@ function SetPassword({
         {isSelf ? null : (
           <>
             <p className="mt-3 text-[13px] leading-6 text-muted">
-              This is the last time this password is on screen. Send it to {target.email} through
-              something you would send a password through, and ask them to change it once they are
-              in.
+              This is the last time this password is on screen. Send it to {target.email} over a channel that is safe for passwords, and ask them to change it after they
+              sign in.
             </p>
             <div className="mt-3 flex flex-wrap items-start justify-between gap-3">
               {/* The same surface CommandBlock uses, and not that component:
@@ -941,8 +938,8 @@ function SetPassword({
               isSelf
                 ? "You will stay signed in here. Every other session you have ends."
                 : target.provisioned
-                  ? "Replaces the one they have. Every session they are in ends on its next request."
-                  : "The account cannot sign in until this is set. Nothing on the platform can read it back afterwards, so keep it until you have passed it on."
+                  ? "Replaces their password. Every session they have ends on its next request."
+                  : "The account cannot sign in until this is set. It cannot be shown again, so keep it until you have passed it on."
             }
           >
             <input
@@ -981,7 +978,7 @@ function SetPassword({
           {isSelf ? (
             <Field
               label="Your current password"
-              hint="Asked for because this is your own account. An operator session lasts twelve hours, and without this a stolen one would be permanent."
+              hint="Needed because this is your own account. It stops somebody with a stolen session from changing your password."
             >
               <input
                 className={inputClass}
@@ -1044,14 +1041,14 @@ function SetPassword({
       >
         <p className="text-[13px] leading-6 text-muted">
           {target.provisioned
-            ? "Their current password stops working, and every operator session they hold stops resolving on its next request. If they are in the middle of something, this ends it."
-            : "This account has never had a password, so nothing is being replaced and nobody is being signed out. It is being given a way in."}
+            ? "Their current password stops working, and every operator session they hold ends on its next request. Anything they are doing now is interrupted."
+            : "This account has never had a password. Setting one lets its owner sign in. Nobody is signed out."}
         </p>
         {target.isRoot ? (
           <p className="mt-3 text-[13px] leading-6 text-muted">
-            This is the root operator, the account the database refuses to delete, demote or
-            suspend. Setting its password is the one way its holder changes. This is recorded in
-            the platform audit chain at critical severity under your address.
+            This is the root operator, which cannot be deleted, demoted or suspended. Whoever
+            has its password controls it. This is recorded in the operator log at critical
+            severity under your address.
           </p>
         ) : null}
       </Confirm>
@@ -1106,9 +1103,7 @@ function PermissionCatalog({ catalog }: { catalog: AdminCatalog }) {
 
       {shown.length === 0 ? (
         <EmptyList title="That role holds nothing">
-          Every built in role holds at least admin.portal.access, so a role with no permissions
-          means the catalog and the role table disagree. That is a bug rather than a
-          configuration.
+          Every role should hold at least admin.portal.access, so this is a bug. Report it.
         </EmptyList>
       ) : (
         <ul>

@@ -108,7 +108,7 @@ export const ADMIN_OVERVIEW: AdminNavItem = {
   href: "/admin",
   Icon: IconOverview,
   permission: "admin.portal.access",
-  summary: "Everything this portal can reach, grouped, and filtered to what your role holds.",
+  summary: "Every section your role can open.",
 };
 
 export const ADMIN_NAV: AdminNavGroup[] = [
@@ -122,7 +122,7 @@ export const ADMIN_NAV: AdminNavGroup[] = [
         Icon: IconTenants,
         permission: "admin.tenants.read",
         summary:
-          "Every organization on the installation, its plan, its people, and whether it is suspended.",
+          "Every organization, its plan, its people, and whether it is suspended.",
       },
       {
         label: "Support & Impersonation",
@@ -130,7 +130,7 @@ export const ADMIN_NAV: AdminNavGroup[] = [
         Icon: IconSupport,
         permission: "admin.users.read",
         summary:
-          "Answer a customer's question from their side of the product, and every impersonation on the record.",
+          "See the product as a customer sees it, and every time an operator has done so.",
       },
       {
         label: "Billing & Stripe",
@@ -138,7 +138,7 @@ export const ADMIN_NAV: AdminNavGroup[] = [
         Icon: IconBilling,
         permission: "admin.billing.read",
         summary:
-          "Subscriptions, invoices, charges and credit, read from Stripe rather than from a copy of it.",
+          "Subscriptions, invoices, charges and credit, read directly from Stripe.",
       },
     ],
   },
@@ -151,14 +151,14 @@ export const ADMIN_NAV: AdminNavGroup[] = [
         href: "/admin/product/twins",
         Icon: IconTwins,
         permission: "admin.product.read",
-        summary: "Every twin running on this installation, who owns it, and what it costs to keep.",
+        summary: "Every twin, a temporary copy of a customer's app, who owns it, and what it costs to keep.",
       },
       {
         label: "Runs & Jobs",
         href: "/admin/product/runs",
         Icon: IconRuns,
         permission: "admin.product.read",
-        summary: "Work in flight and work that failed, across every organization at once.",
+        summary: "Runs in progress and runs that failed, across every organization.",
       },
       {
         label: "Safe State & Databases",
@@ -173,21 +173,21 @@ export const ADMIN_NAV: AdminNavGroup[] = [
         // live database anywhere in the schema. This summary is the page's lede,
         // so a promise made here is a promise made on the page.
         summary:
-          "Golden data versions per repository, the masking rules applied to them, and the columns a scan flagged that nobody confirmed.",
+          "Masked database copies for each repository, their masking rules, and suggested rules that nobody has confirmed.",
       },
       {
         label: "Branches & Environments",
         href: "/admin/product/branches",
         Icon: IconBranches,
         permission: "admin.product.read",
-        summary: "Environments per branch, how long they have stood, and what is holding them open.",
+        summary: "Environments for each branch, how long they have run, and what keeps them open.",
       },
       {
         label: "Experiments & Feature Flags",
         href: "/admin/product/experiments",
         Icon: IconExperiments,
         permission: "admin.flags.read",
-        summary: "What each flag is turned on for, who it is targeted at, and how to kill it fast.",
+        summary: "What each flag controls, who it is on for, and how to turn it off fast.",
       },
     ],
   },
@@ -201,7 +201,7 @@ export const ADMIN_NAV: AdminNavGroup[] = [
         Icon: IconRepositories,
         permission: "admin.repos.read",
         summary:
-          "The repositories this installation is connected to and the pull requests it is answering on.",
+          "Connected repositories, and the pull requests being checked.",
       },
       {
         label: "MCP Management",
@@ -216,7 +216,7 @@ export const ADMIN_NAV: AdminNavGroup[] = [
         // directory, where a sentence promising a fleet is the same invented
         // dashboard the page itself refuses to draw.
         summary:
-          "What this control plane records about MCP, which is nothing, and the tools the engine serves.",
+          "The MCP clients people have approved, and their credentials.",
       },
       {
         label: "API Keys",
@@ -258,7 +258,7 @@ export const ADMIN_NAV: AdminNavGroup[] = [
         Icon: IconLogs,
         permission: "admin.logs.read",
         summary:
-          "What is failing across every tenant, and what is arriving from the engines.",
+          "What is failing across every organization, and which events are arriving.",
       },
       {
         label: "Email & Notifications",
@@ -288,14 +288,14 @@ export const ADMIN_NAV: AdminNavGroup[] = [
         Icon: IconSecurity,
         permission: "admin.security.read",
         summary:
-          "Every standing credential on this installation, how each organization signs in, and who holds an operator account.",
+          "Every credential on this installation, how each organization signs in, and who has an operator account.",
       },
       {
         label: "Audit Logs",
         href: "/admin/security/audit",
         Icon: IconAudit,
         permission: "admin.audit.read",
-        summary: "Every operator action on this installation, in a chain that can be verified.",
+        summary: "Every operator action on this installation, in a log you can check for tampering.",
       },
       {
         label: "Data Governance",
@@ -303,7 +303,7 @@ export const ADMIN_NAV: AdminNavGroup[] = [
         Icon: IconGovernance,
         permission: "admin.governance.read",
         summary:
-          "What is held about a named person, where it lives, and every organization erasure this installation was asked for.",
+          "What is held about a person, where it is stored, and every request to delete an organization.",
       },
     ],
   },
@@ -330,28 +330,28 @@ export const ADMIN_NAV: AdminNavGroup[] = [
         href: "/admin/administration/leads",
         Icon: IconEmail,
         permission: "admin.leads.read",
-        summary: "Enterprise and demo requests, oldest first. Mark one handled so nobody is answered twice or never.",
+        summary: "Enterprise and demo requests, oldest first. Mark each one handled when you answer it.",
       },
       {
         label: "Analytics & Usage",
         href: "/admin/administration/analytics",
         Icon: IconPlan,
         permission: "admin.tenants.read",
-        summary: "What the platform is being used for, measured rather than estimated.",
+        summary: "Which organizations use Antifailure, how much, and what they spend on models.",
       },
       {
         label: "Admins & Permissions",
         href: "/admin/administration/admins",
         Icon: IconOperators,
         permission: "admin.operators.read",
-        summary: "Who can reach this portal, what their role grants, and the catalog behind it.",
+        summary: "Who can sign in to this portal, and what each role can do.",
       },
       {
         label: "System Configuration",
         href: "/admin/administration/configuration",
         Icon: IconSettings,
         permission: "admin.infra.read",
-        summary: "How this installation is configured, and which settings were set rather than defaulted.",
+        summary: "How this installation is configured, and which settings were changed from the default.",
       },
     ],
   },

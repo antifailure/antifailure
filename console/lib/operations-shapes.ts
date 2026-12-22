@@ -374,7 +374,7 @@ export function toneForStanding(standing: TeardownStanding): "pass" | "warn" | "
  *  identifiers and a table full of them reads like a log file. */
 export const STANDING_LABEL: Record<TeardownStanding, string> = {
   "nothing-to-reach": "nothing to reach",
-  "waiting-to-dispatch": "waiting to dispatch",
+  "waiting-to-dispatch": "waiting to be sent",
   "dispatched-unconfirmed": "asked, not confirmed",
   confirmed: "confirmed gone",
   abandoned: "abandoned",

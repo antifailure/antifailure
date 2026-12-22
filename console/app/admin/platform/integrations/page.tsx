@@ -38,7 +38,7 @@ export default function PlatformIntegrationsPage() {
   return (
     <AdminPage
       href="/admin/platform/integrations"
-      lede="The GitHub App installations on this instance, and every delivery that arrived from GitHub or Stripe."
+      lede="The GitHub App installations here, and every webhook that arrived from GitHub or Stripe."
     >
       <div className="space-y-5">
         <Installations />
@@ -103,7 +103,7 @@ function Installations() {
   return (
     <Card
       title="GitHub App installations"
-      note="An organization with no installation receives nothing, whatever else is configured."
+      note="An organization with no installation receives nothing from GitHub."
     >
       <FilterBar
         search={{
@@ -125,7 +125,7 @@ function Installations() {
               >
                 {search
                   ? "No GitHub account or organization on this installation matches that. Clear the search to see every one."
-                  : "No customer has installed the GitHub App yet, so no pull request event can reach this control plane. Installing it is the customer's action, taken from their own console."}
+                  : "No customer has installed the GitHub App yet, so no pull request events arrive. Each customer installs it from their own console."}
               </EmptyList>
             }
             footer={
@@ -206,7 +206,7 @@ function Deliveries() {
   return (
     <Card
       title="Deliveries"
-      note="Inbound only. This product registers no outbound webhooks, so there is no outbound delivery log to show and none is drawn here."
+      note="Webhooks that arrived here. Antifailure sends no webhooks of its own."
     >
       <FilterBar
         search={{
@@ -262,12 +262,12 @@ function Deliveries() {
                 }
               >
                 {unhandled
-                  ? "Nothing in this ledger is waiting. That is an answer rather than an empty screen: every delivery that reached this control plane was decided."
+                  ? "Every delivery that arrived was handled."
                   : search
-                    ? "No delivery in this ledger matches that. Clear the search to see every one."
+                    ? "No delivery matches that. Clear the search to see every one."
                     : source === "github"
-                      ? "No GitHub delivery has reached this control plane. If a customer expects one, check that the app is installed for their account in the card above."
-                      : "No Stripe event has reached this control plane. On an installation with no Stripe configuration that is the correct state."}
+                      ? "No GitHub delivery has arrived. If a customer expects one, check that the app is installed for their account in the card above."
+                      : "No Stripe event has arrived. This is normal if Stripe is not connected."}
               </EmptyList>
             }
             footer={

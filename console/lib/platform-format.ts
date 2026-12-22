@@ -44,21 +44,21 @@ export function approvalWording(pr: {
     return {
       label: "not required",
       tone: "neutral",
-      hint: "The head branch is in this repository, so no approval gate applies.",
+      hint: "The branch is in this repository, so it needs no approval.",
     };
   }
   if (pr.approvedSha === null) {
     return {
       label: "not approved",
       tone: "warn",
-      hint: "From a fork and never approved, so nothing has run against it.",
+      hint: "From a fork and never approved, so nothing has run.",
     };
   }
   if (!pr.approvalCoversHead) {
     return {
       label: "stale approval",
       tone: "warn",
-      hint: "The approved commit is not the one at the head now. A push landed after the approval.",
+      hint: "Somebody pushed after the approval, so the newest commit is not approved.",
     };
   }
   return { label: "approved", tone: "pass", hint: null };
