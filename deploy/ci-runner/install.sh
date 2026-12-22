@@ -27,6 +27,11 @@ systemctl restart af-ci-storage
 
 skipped=""
 units=()
+# Runners past the count are stopped, so a smaller number means fewer.
+for unit in $(systemctl list-units --all --plain --no-legend 'af-runner@*' | awk '{print $1}'); do
+  n="${unit#af-runner@}"; n="${n%.service}"
+  if [ "$n" -gt "$count" ]; then systemctl disable --now "$unit" 2>/dev/null; fi
+done
 for i in $(seq 1 "$count"); do
   if [ ! -f "/home/runner/r$i/.runner" ]; then skipped="$skipped $i"; continue; fi
   chown -R 1001:1001 "/home/runner/r$i"
