@@ -61,10 +61,12 @@ func TestLimiter_ShapesRatherThanRefuses(t *testing.T) {
 	for i := 0; i < 5; i++ {
 		l.wait("slow", "5/s")
 	}
-	started := time.Now()
-	waited := l.wait("slow", "5/s")
-	require.Greater(t, waited, 50*time.Millisecond, "the eleventh request waits")
-	require.Less(t, time.Since(started), 2*time.Second)
+	// The wait it asks for, not the wait that passed. A busy machine took two
+	// and a half seconds to come back from a sleep of a fifth of one.
+	perSecond, burst, ok := parseRate("5/s")
+	require.True(t, ok)
+	require.LessOrEqual(t, l.reserve("slow", perSecond, burst), 200*time.Millisecond)
+	require.Greater(t, l.wait("slow", "5/s"), 50*time.Millisecond, "the eleventh request waits")
 }
 
 func TestLimiter_LimitsArePerRule(t *testing.T) {
