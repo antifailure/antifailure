@@ -155,13 +155,14 @@ func selectChecks(checks []schema.Check, only []string) []check.Spec {
 // When CacheLocation refuses, the runner has no cache and every check runs.
 func (o *Orchestrator) checkRunner() *check.Runner {
 	r := &check.Runner{
-		Root:      o.opts.Root,
-		Clock:     o.opts.Clock,
-		Redact:    o.opts.Redactor.Blob,
-		Service:   serviceExecer{o: o},
-		Refused:   manifest.SecretEnvNames(o.opts.Manifest),
-		NoCache:   o.noCache,
-		ReadCache: cacheReadsEnabled(os.Getenv),
+		Root:            o.opts.Root,
+		Clock:           o.opts.Clock,
+		Redact:          o.opts.Redactor.Blob,
+		Service:         serviceExecer{o: o},
+		Refused:         manifest.SecretEnvNames(o.opts.Manifest),
+		NoCache:         o.noCache,
+		InstallPackages: inCI(os.Getenv),
+		ReadCache:       cacheReadsEnabled(os.Getenv),
 	}
 	if dir, repoID, key, err := check.CacheLocation(o.opts.Root); err == nil {
 		r.CacheDir, r.RepoID, r.CacheKey = dir, repoID, key

@@ -259,10 +259,9 @@ func TestChecks_TheDraftIsBoundedAndSaysWhatWasLeftOut(t *testing.T) {
 	require.Contains(t, left[0].Note, "at most 6 checks")
 }
 
-// A repository with a web service and a test script keeps the draft it had
-// before: the test script is reported as a finding and left out of the draft,
-// because the web service is checked by its workflows.
-func TestChecks_AWebServiceKeepsItsDraftAndTheCheckIsReportedOnly(t *testing.T) {
+// A web project's own tests are drafted beside its workflows. They used to be
+// found and left out, so a wrong total that no page shows went unseen.
+func TestChecks_AWebProjectRunsItsOwnTestsBesideItsWorkflows(t *testing.T) {
 	t.Parallel()
 	const pkg = `{"name":"shop","scripts":{"start":"next start","test":"jest"},"dependencies":{"next":"15.0.0"}}`
 	const pkgWithoutTest = `{"name":"shop","scripts":{"start":"next start"},"dependencies":{"next":"15.0.0"}}`
@@ -270,18 +269,34 @@ func TestChecks_AWebServiceKeepsItsDraftAndTheCheckIsReportedOnly(t *testing.T) 
 	with := run(t, "shop", map[string]string{"package.json": pkg})
 	without := run(t, "shop", map[string]string{"package.json": pkgWithoutTest})
 
-	require.Empty(t, with.Draft.Checks, "a web service is checked by its workflows, not by a command")
-	require.False(t, with.Draft.ChecksOnly())
-	require.Len(t, with.Checks, 1)
-	p := with.Checks[0]
-	require.False(t, p.Drafted)
-	require.Contains(t, p.Note, "web service")
+	c := checkNamed(t, with.Draft, "test")
+	require.Equal(t, "npm", c.Command)
+	require.Equal(t, []string{"test"}, c.Args)
+	require.True(t, proposedNamed(t, with, "test").Drafted)
+	require.False(t, with.Draft.ChecksOnly(), "the web service still needs its environment")
 
+	// The checks are the only thing the test script adds.
+	require.Empty(t, without.Draft.Checks)
+	with.Draft.Checks = nil
 	a, err := yaml.Marshal(with.Draft)
 	require.NoError(t, err)
 	b, err := yaml.Marshal(without.Draft)
 	require.NoError(t, err)
-	require.Equal(t, string(b), string(a), "the test script must not change the draft of a web project")
+	require.Equal(t, string(b), string(a))
+}
+
+// Nothing installs a Python project's packages on a CI machine, so pytest
+// beside a web service is reported with that reason and not drafted.
+func TestChecks_PytestBesideAWebServiceIsReportedOnly(t *testing.T) {
+	t.Parallel()
+	res := run(t, "shop", map[string]string{
+		"package.json": `{"name":"shop","scripts":{"start":"next start"},"dependencies":{"next":"15.0.0"}}`,
+		"pytest.ini":   "[pytest]\n",
+	})
+	require.Empty(t, res.Draft.Checks)
+	p := proposedNamed(t, res, "pytest")
+	require.False(t, p.Drafted)
+	require.Contains(t, p.Note, "Python packages")
 }
 
 // A repository with nothing runnable reports nothing and drafts nothing.
