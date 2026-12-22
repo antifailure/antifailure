@@ -48,6 +48,11 @@ updates:
     ignore:
       - dependency-name: '*'
         update-types: [version-update:semver-major]
+      # 0.7.0 removed createProcessors, which the wrapper that keeps query
+      # strings out of what we send is built on, and fourteen other updates
+      # were in the pull request it failed. Take it by hand, with the wrapper.
+      - dependency-name: agentrail-node
+        versions: ['>=0.5.0']
 
   - package-ecosystem: gomod
     directories:
@@ -58,6 +63,16 @@ updates:
       interval: weekly
       day: monday
     open-pull-requests-limit: 5
+    # Kubernetes 0.38 needs Go 1.27 and this repository is on 1.26, so every
+    # job that ran go stopped at the first command. Remove these three when the
+    # toolchain moves; 0.37 still gets its patches meanwhile.
+    ignore:
+      - dependency-name: k8s.io/api
+        versions: ['>=0.38.0']
+      - dependency-name: k8s.io/apimachinery
+        versions: ['>=0.38.0']
+      - dependency-name: k8s.io/client-go
+        versions: ['>=0.38.0']
     groups:
       go-modules:
         patterns: ['*']
