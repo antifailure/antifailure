@@ -75,8 +75,11 @@ test('the probe application passes, fails and proves nothing, through the runner
     { name: 'order history', description: 'See the order history.', expect: ['Your order history'] },
   ] };
   await mkdir(job.artifacts, { recursive: true });
-  const at = join(dir, 'job.json'); await writeFile(at, JSON.stringify(job));
-  const out = await run(process.execPath, ['--experimental-strip-types', '--no-warnings', join(here, '../src/main.ts'), at], { timeout: 900_000, maxBuffer: 1 << 26 }).catch((e: { stdout?: string; stderr?: string }) => ({ stdout: e.stdout ?? '', stderr: e.stderr ?? '' }));
+  const child = spawn(process.execPath, ['--experimental-strip-types', '--no-warnings', join(here, '../src/main.ts')], { stdio: ['pipe', 'pipe', 'pipe'] });
+  const out = { stdout: '', stderr: '' };
+  child.stdout.on('data', (d: Buffer) => { out.stdout += d; }); child.stderr.on('data', (d: Buffer) => { out.stderr += d; });
+  child.stdin.end(JSON.stringify(job));
+  await new Promise((r) => child.once('close', r));
   let doc: { results: { workflow: string; outcome: { verdict: string; detail: string }; evidence: { video?: string } }[] };
   try { doc = JSON.parse(out.stdout); } catch { assert.fail(`the runner gave no result: ${out.stdout.slice(0, 500)} ${out.stderr.slice(-2_000)}`); }
   for (const r of doc.results) console.log(`${r.workflow}: ${r.outcome.verdict} ${r.outcome.detail}`);
