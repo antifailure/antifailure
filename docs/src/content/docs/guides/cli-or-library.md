@@ -62,9 +62,13 @@ checks:
     inputs: ["src/*.ts", "tsconfig.json", "package.json"]
 ```
 
-A check runs the one program it names, and nothing before it. The packages a
-test needs have to be installed by the time it runs, so either install them in
-the workflow before `af ci` or put the install in a script that the check runs.
+A check runs the one program it names. When that program is `npm`, `pnpm`,
+`yarn` or `bun` and the run is in CI, the packages your lockfile names are
+installed first if they are missing. On your own machine nothing is installed,
+and the report tells you which command to run. For any other language, install
+what the tests need in the workflow before `af ci`. Packages from a private
+registry also have to be installed there, because a check is not given your
+registry's token.
 
 ## What `af ci` does with checks only
 

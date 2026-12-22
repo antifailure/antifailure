@@ -35,6 +35,10 @@ func (r *Runner) runOnHost(ctx context.Context, s Spec) outcome {
 		return outcome{blocked: err.Error()}
 	}
 
+	if why := r.preparePackages(ctx, s, dir); why != "" {
+		return outcome{blocked: why}
+	}
+
 	// The timeout is the check's own, and it is applied here rather than left to
 	// the caller so that a check stopped by its timeout is told apart from one
 	// the caller stopped: the first is a failure of the check, the second is a
@@ -43,7 +47,8 @@ func (r *Runner) runOnHost(ctx context.Context, s Spec) outcome {
 	defer cancel()
 
 	var out Output
-	cmd := exec.CommandContext(cctx, s.Command, s.Args...)
+	argv := throughCorepack(append([]string{s.Command}, s.Args...))
+	cmd := exec.CommandContext(cctx, argv[0], argv[1:]...)
 	cmd.Dir = dir
 	cmd.Env = AllowedEnv(os.Environ(), s.Env, r.Env, r.Refused)
 	// Stdin is left nil, which os/exec connects to the null device. A check that
