@@ -186,6 +186,13 @@ jobs:
 
   plan:
     name: plan
+    # ON MAIN ONLY. A pull request runs the workflow file it carries, so a
+    # credential this job can have is one any branch can take and use for
+    # something else, and this one may change production and read its secrets.
+    # Azure no longer accepts a pull request's identity at all. Reading the plan
+    # before a merge is what that costs; the checks above still run, and nothing
+    # reaches production without tools/configguard reading the plan again.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     needs: static
     permissions:

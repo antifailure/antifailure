@@ -31975,10 +31975,9 @@ echo "checking build $ID"
 ` + "`" + "`" + "`" + `
 
 To check an older build, set ` + "`" + `ID` + "`" + ` yourself to the id from the releases page, with
-the ` + "`" + `build-` + "`" + ` prefix removed. Releases from before builds existed are numbered
-instead, such as ` + "`" + `1.10.0` + "`" + `, published under the tag ` + "`" + `v1.10.0` + "`" + `. Their archives are
-named with that number, and they are checked the same way, with the differences
-noted in the signature section.
+the ` + "`" + `build-` + "`" + ` prefix removed. The newest three builds are listed there. An archive
+kept from a release numbered before builds existed, such as ` + "`" + `1.10.0` + "`" + `, is checked
+the same way.
 
 ## What a build contains
 
@@ -32788,9 +32787,15 @@ guard.
 
 ## Planning in CI, with no secret anywhere
 
-` + "`" + `.github/workflows/infra.yml` + "`" + ` plans on every pull request that touches
-` + "`" + `infra/` + "`" + `, so a change that would **destroy** something is visible in review
-rather than discovered by whoever runs apply.
+` + "`" + `.github/workflows/infra.yml` + "`" + ` plans every merge to ` + "`" + `main` + "`" + ` that touches
+` + "`" + `infra/` + "`" + `, so a change that would **destroy** something is reported rather than
+discovered by whoever runs apply.
+
+It does not plan a pull request. A pull request runs the workflow file it
+carries, so any branch could take a credential offered there and use it for
+something else. Azure trusts ` + "`" + `main` + "`" + ` and the deployment environments, and each of
+those environments has to be limited to ` + "`" + `main` + "`" + ` in the repository's settings.
+Without that limit a branch can name the environment and get the same login.
 
 It authenticates with a federated credential and **no client secret exists at
 all**. The Entra application ` + "`" + `af-infra-ci` + "`" + ` carries no password and no
@@ -32801,9 +32806,9 @@ Revoking it is deleting a federated credential.
 az ad app create --display-name af-infra-ci --sign-in-audience AzureADMyOrg
 az ad sp create --id <appId>
 az ad app federated-credential create --id <objectId> --parameters '{
-  "name": "github-pull-request",
+  "name": "github-main",
   "issuer": "https://token.actions.githubusercontent.com",
-  "subject": "repo:<owner>/<repo>:pull_request",
+  "subject": "repo:<owner>/<repo>:ref:refs/heads/main",
   "audiences": ["api://AzureADTokenExchange"]
 }'
 ` + "`" + "`" + "`" + `
@@ -32813,14 +32818,14 @@ error will not say so.** GitHub has moved to *immutable* OIDC subjects, which
 carry the numeric organisation and repository ids rather than their names:
 
 ` + "`" + "`" + "`" + `
-subject claim - repo:antifailure@321004801/antifailure@1346757509:pull_request
+subject claim - repo:antifailure@321004801/antifailure@1346757509:ref:refs/heads/main
 ` + "`" + "`" + "`" + `
 
 If your repository is on the immutable format, Entra answers:
 
 ` + "`" + "`" + "`" + `
 AADSTS700213: No matching federated identity record found for presented
-assertion subject 'repo:<org>@<orgid>/<repo>@<repoid>:pull_request'
+assertion subject 'repo:<org>@<orgid>/<repo>@<repoid>:ref:refs/heads/main'
 ` + "`" + "`" + "`" + `
 
 **Read the subject out of the failing job's log and create a credential that
@@ -32854,11 +32859,10 @@ Nothing at subscription scope. The plan job also passes two flags, and each
 one is there so the job does not need a write:
 
 - ` + "`" + `-lock=false` + "`" + `. The backend locks with a blob lease and a lease is a write,
-  and a pull request can edit the workflow that uses the credential in the
-  same commit that runs it.
+  and planning needs to change nothing.
 - ` + "`" + `-refresh=false` + "`" + `. Refreshing an ` + "`" + `azurerm_key_vault_secret` + "`" + ` reads the
-  secret's *value*, which would put the live database URLs into a pull
-  request job.
+  secret's *value*, which would put the live database URLs into a job
+  whose output is meant to be read.
 
 **What the deploy job needs on top of that**, the same principal on the hosted
 control plane, as ` + "`" + `stacks/control-plane/ci.tf` + "`" + ` spells out. ` + "`" + `cd.yml` + "`" + ` deploys with
@@ -34827,9 +34831,9 @@ newest build, or set it to a build id to pin:
     version: build-20261212-153045-1a2b3c4
 ` + "`" + "`" + "`" + `
 
-Releases from before builds existed, such as ` + "`" + `v1.10.0` + "`" + `, stay available and still
-install when you name them, for example ` + "`" + `AF_VERSION=v1.10.0` + "`" + `. Any of them is
-older than any build.
+Only the newest three builds stay available, plus any that is pinned, so a pin to
+a build stops working once three newer ones exist. Leave the version empty unless
+something needs one exact build.
 
 ## Rolling back
 
@@ -34868,7 +34872,7 @@ before you roll back across them.
 
 ## Retention and pinning
 
-The workflow keeps the newest 50 builds, plus any build that is pinned. A build
+The workflow keeps the newest three builds, plus any build that is pinned. A build
 is pinned in one of two ways:
 
 - It is the current latest build.
@@ -34882,8 +34886,9 @@ git push origin "keep/<build id>"
 ` + "`" + "`" + "`" + `
 
 Pruning deletes a build's release and its ` + "`" + `build-` + "`" + ` tag once it is outside the
-newest 50 and is not pinned. Tags and releases that do not start with ` + "`" + `build-` + "`" + `,
-including every ` + "`" + `v1.x.y` + "`" + ` release, are history and are never pruned.
+newest three and is not pinned. Tags that do not start with ` + "`" + `build-` + "`" + ` are never
+touched. The releases numbered ` + "`" + `v0.1.0` + "`" + ` to ` + "`" + `v1.10.0` + "`" + `, from before builds existed,
+were removed on 2026-12-22; their git tags remain.
 
 ## Hosted deploys
 

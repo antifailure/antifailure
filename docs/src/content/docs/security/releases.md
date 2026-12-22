@@ -40,10 +40,9 @@ echo "checking build $ID"
 ```
 
 To check an older build, set `ID` yourself to the id from the releases page, with
-the `build-` prefix removed. Releases from before builds existed are numbered
-instead, such as `1.10.0`, published under the tag `v1.10.0`. Their archives are
-named with that number, and they are checked the same way, with the differences
-noted in the signature section.
+the `build-` prefix removed. The newest three builds are listed there. An archive
+kept from a release numbered before builds existed, such as `1.10.0`, is checked
+the same way.
 
 ## What a build contains
 

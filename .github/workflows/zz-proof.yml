@@ -1,0 +1,35 @@
+name: zz proof, removed before merge
+on:
+  pull_request:
+permissions:
+  id-token: write
+jobs:
+  as-a-pull-request:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        id: login
+        continue-on-error: true
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - run: '[ "${{ steps.login.outcome }}" = failure ] && echo "REFUSED as a pull request"'
+  as-the-production-environment:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - run: 'echo "GOT IN to the production environment"; exit 1'
+  with-the-machine-login:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AF_CI_WAKE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - run: |
+          echo "sees: $(az vm list --query '[].name' -o tsv | tr '\n' ' ')"
+          for c in "containerapp list -g af-cp-prod-centralus" "keyvault secret list --vault-name afcpprod-kv-centralus" "vm deallocate -g af-ci-runner -n af-ci --no-wait" "group show -n af-cp-prod-centralus"; do
+            if out=$(az $c -o tsv 2>&1) && [ -n "$out" ]; then echo "ALLOWED: ${c%% -*}"; exit 1; else echo "refused or empty: ${c%% -*}"; fi
+          done

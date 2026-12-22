@@ -13,7 +13,7 @@ import (
 // WHY PRUNE EXISTS. Every commit on main makes a build, so the release list
 // grows without limit. Keeping the newest builds is enough for anyone who is
 // not pinned to an old one, and a pin is an explicit `keep/<id>` tag, so the
-// rule can be stated in one line: keep the newest fifty builds, keep whatever
+// rule can be stated in one line: keep the newest three builds, keep whatever
 // is latest, keep whatever is pinned, delete the rest.
 //
 // WHAT PRUNE NEVER TOUCHES. Only tags that start with build- and whose rest is
@@ -25,7 +25,7 @@ import (
 // WHAT A STALE DRAFT IS. A build is created as a draft before its assets go up.
 // A publish that failed partway leaves the draft behind. Such a draft is
 // deleted once it is six hours old. A younger draft may still be in progress
-// and is left alone, and it does not count against the fifty.
+// and is left alone, and it does not count against the three.
 
 // buildIDPattern is the id format from tools/buildid. It is copied here rather
 // than imported, because the two are separate commands in one module and a

@@ -119,12 +119,12 @@ as decoration, just written in prose.
 
    - No **Storage Blob Data Contributor**, so the plan runs `-lock=false`. The
      azurerm backend locks with a blob lease and a lease is a write. Granting
-     it would let any pull request corrupt the record of everything the project
-     owns, and a pull request can edit the workflow that uses the credential in
-     the same commit that runs it.
+     it would let a plan corrupt the record of everything the project owns. The
+     plan runs on `main` only, because a pull request can edit the workflow that
+     uses the credential in the same commit that runs it.
    - No **Key Vault Secrets User**, so the plan runs `-refresh=false`.
      Refreshing an `azurerm_key_vault_secret` reads the secret's VALUE, which
-     would put the live database URLs into a pull request job.
+     would put the live database URLs into the job.
 
    The workstation identity is still unscoped: applies here are run by a
    subscription Owner. That half is *not built*.

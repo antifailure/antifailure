@@ -121,9 +121,9 @@ newest build, or set it to a build id to pin:
     version: build-20261212-153045-1a2b3c4
 ```
 
-Releases from before builds existed, such as `v1.10.0`, stay available and still
-install when you name them, for example `AF_VERSION=v1.10.0`. Any of them is
-older than any build.
+Only the newest three builds stay available, plus any that is pinned, so a pin to
+a build stops working once three newer ones exist. Leave the version empty unless
+something needs one exact build.
 
 ## Rolling back
 
@@ -162,7 +162,7 @@ before you roll back across them.
 
 ## Retention and pinning
 
-The workflow keeps the newest 50 builds, plus any build that is pinned. A build
+The workflow keeps the newest three builds, plus any build that is pinned. A build
 is pinned in one of two ways:
 
 - It is the current latest build.
@@ -176,8 +176,9 @@ git push origin "keep/<build id>"
 ```
 
 Pruning deletes a build's release and its `build-` tag once it is outside the
-newest 50 and is not pinned. Tags and releases that do not start with `build-`,
-including every `v1.x.y` release, are history and are never pruned.
+newest three and is not pinned. Tags that do not start with `build-` are never
+touched. The releases numbered `v0.1.0` to `v1.10.0`, from before builds existed,
+were removed on 2026-12-22; their git tags remain.
 
 ## Hosted deploys
 
