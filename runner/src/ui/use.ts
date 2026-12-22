@@ -14,7 +14,7 @@ import { goTo, look, place, take, template, type FlowState } from './map.ts';
 import { listControls, type Watched } from './sweep.ts';
 import type { OpenOptions, Reading, UIKind, UIObservation } from './types.ts';
 import { UI_KINDS } from './types.ts';
-import { newLines, saysFailure, saysLoading, saysRefused, saysSuccess } from './words.ts';
+import { newLines, saysFailure, saysLoading, saysRefused, saysSuccess, saysWhatIsMissing } from './words.ts';
 
 export interface UseRun {
   readonly open: (o?: Partial<OpenOptions> & { readonly timezone?: string }) => Promise<Watched>;
@@ -66,7 +66,7 @@ export async function use(o: UseRun): Promise<Reading> {
     const said = newLines(ordinary.before.text, ordinary.after.text);
 
     if (!ordinary.enabled) {
-      if (form.fields > 0 && await at(async ({ pw }) => { await fillForm(pw, o.seed); return form.valid(pw); }).catch(() => false)) {
+      if (form.fields > 0 && await at(async ({ pw }) => { await fillForm(pw, o.seed); return await form.valid(pw) && !saysWhatIsMissing((await readState(pw)).text); }).catch(() => false)) {
         add('never_enabled', form.submit, `Every field in the form is filled in and valid, and "${form.submit}" is still disabled, with nothing saying what is missing.`, 'Enable it when the form can be sent, and say what is missing until then.', { fields: form.fields }, 'medium');
       }
       continue;
@@ -279,7 +279,9 @@ export async function use(o: UseRun): Promise<Reading> {
         if (held) stuck.push(way);
       }
       // About a fifth of a second a word, and nobody reads anything in under one.
-      const quick = r?.brief.find((b) => b.ms < Math.max(1_000, b.text.split(/\s+/).length * 200));
+      // Gone within a few frames is a page drawing itself again, and nobody was
+      // being told anything.
+      const quick = r?.brief.find((b) => b.ms >= 100 && b.ms < Math.max(1_000, b.text.split(/\s+/).length * 200));
       if (quick) add('message_too_brief', c.name, `"${quick.text.slice(0, 80)}" was on the screen for ${quick.ms}ms, which is not long enough to read.`, 'Leave it until it is dismissed, or for long enough to read twice.', { shownMs: quick.ms });
       if (stuck.length > 0) add('scroll_stuck', c.name, `After what "${c.name}" opens is closed with ${stuck.join(' or ')}, the page can no longer be scrolled.`, 'Undo the scroll lock when it closes, whichever way it closes.');
     }));

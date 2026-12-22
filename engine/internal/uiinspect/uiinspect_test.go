@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -179,4 +180,32 @@ func TestAnErrorWhileACallWasKeptInSaysSo(t *testing.T) {
 		require.Equal(t, report.LevelFail, l, name)
 		require.Contains(t, detail, "nothing made to fail", name)
 	}
+}
+
+// Every word a page can put in a report is cleaned, whoever asked for it. The
+// report is compared whole, so a field added later and forgotten is found.
+func TestNoFieldKeepsASecret(t *testing.T) {
+	const secret = "hunter2-hunter2"
+	r, err := uiinspect.Decode([]byte(`{"verdict":"fail","detail":"S","missing":["S"],"pages":["S"],"map":{"flows":["S"],"unreached":["S"],"refused":["S"]},"walks":{"ended":"S"},"findings":[{"kind":"dead_control","severity":"defect","url":"/S","control":"S","condition":"S","detail":"S","fix":"S","measured":{"action":"S"},"reproduction":["S"]}]}`))
+	require.NoError(t, err)
+	fill := func(string) string { return secret }
+	r.Redact(fill)
+	before, err := json.Marshal(r)
+	require.NoError(t, err)
+	require.Equal(t, 14, strings.Count(string(before), secret), "the control: every field was reached")
+	r.Redact(func(s string) string { return strings.ReplaceAll(s, secret, "[redacted]") })
+	after, err := json.Marshal(r)
+	require.NoError(t, err)
+	require.NotContains(t, string(after), secret)
+	(*uiinspect.Report)(nil).Redact(fill)
+
+	// The host is put into a finding's words after the report is read.
+	at := time.UnixMilli(1_766_000_000_000)
+	failed := finding("server_error", "defect", "/plan")
+	failed.Measured = map[string]any{"status": float64(500), "at": float64(at.UnixMilli())}
+	r = &uiinspect.Report{Verdict: "fail", Findings: []uiinspect.Finding{failed}, Refused: []uiinspect.Refusal{{Host: secret + ".example", At: at}}}
+	said := func() string { return uiinspect.Findings(r, nil, report.Configure(nil))[0].Detail }
+	require.Contains(t, said(), secret, "the control: the host is in the words")
+	r.Redact(func(s string) string { return strings.ReplaceAll(s, secret, "[redacted]") })
+	require.NotContains(t, said(), secret)
 }

@@ -155,7 +155,12 @@ func newOverlapFixture(
 	m, err := manifest.Load(filepath.Join(dir, "antifailure.yaml"))
 	require.NoError(t, err)
 
-	st, err := state.Open(ctx, dir)
+	// Where the engine keeps it, which a build never reads. In the root itself it
+	// was part of the build's context, and Windows refused the read whenever
+	// SQLite held the file at that moment.
+	stateDir := filepath.Join(dir, StateDir)
+	require.NoError(t, os.MkdirAll(stateDir, 0o755))
+	st, err := state.Open(ctx, stateDir)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = st.Close() })
 	c := clock.New()
