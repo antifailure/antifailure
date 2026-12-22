@@ -98,6 +98,10 @@ var allClasses = []Class{
 // here rather than left out of a hand written list that could drift.
 var increaseClasses = nonDestructiveClasses()
 
+// ComparedClasses are the classes a change is compared with the base in, so a
+// caller that could not compare them can name each one.
+func ComparedClasses() []Class { return sortedClasses(increaseClasses) }
+
 // nonDestructiveClasses returns every class that is not destructive, so the two
 // lists cannot disagree about whether a class is destructive.
 func nonDestructiveClasses() []Class {

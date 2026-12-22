@@ -4,13 +4,21 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/antifailure/antifailure/engine/internal/change"
 	"github.com/antifailure/antifailure/engine/internal/env"
+	"github.com/antifailure/antifailure/engine/internal/explore"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
 	"github.com/antifailure/antifailure/engine/internal/security"
+	"github.com/antifailure/antifailure/engine/internal/security/sideeffect"
 	"github.com/antifailure/antifailure/engine/pkg/edition"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
@@ -128,7 +136,11 @@ func securityFindings(
 	// no baseline reader, which a reader reads as "not measured" and skips its
 	// comparison rather than diffing against a base of zero. Nil here is absent,
 	// never a misleading empty.
-	messages, _ := o.Messages(ctx, securityLogLimit)
+	messages, messagesErr := o.Messages(ctx, securityLogLimit)
+	compared := baselineArtifact(ctx, o, selections, run, m, runner, baseTTL)
+	if messagesErr != nil && compared.wanted {
+		compared.changeDidLess = append(compared.changeDidLess, "what the change sent could not be read: "+messagesErr.Error())
+	}
 	artifacts := security.RunArtifacts{
 		Decisions: decisions,
 		Messages:  messages,
@@ -136,7 +148,7 @@ func securityFindings(
 			observationsFrom(run.Exploration), observationsFrom(run.AccessProbe)),
 		Evidence: explorationEvidence(run.Exploration),
 		Routes:   observedRoutes(run),
-		Baseline: baselineArtifact(ctx, o, selections, run, runner, baseTTL),
+		Baseline: compared.base,
 		// The dependency diff, read only when the change touched the dependency
 		// surface, so a code-only change does not pay for a second read of the
 		// diff. Nil otherwise, which the supply family reads as "not measured".
@@ -187,7 +199,7 @@ func securityFindings(
 		}
 		out = append(out, findings...)
 	}
-	return out
+	return append(out, compared.gap(base.Policy, out, e.Redactor.String)...)
 }
 
 // baselineArtifact builds the base twin the side_effect family diffs against,
@@ -200,31 +212,34 @@ func securityFindings(
 // note, and the artifact stays nil, which the family reads as "not measured" and
 // skips its comparison rather than diffing against a base of zero.
 //
+// A base that could not be measured is more than a note, because a note does not
+// change the answer: see comparison.gap.
+//
 // The golden is the candidate's own, read off the run, so both sides branch one
 // golden and a difference is the code's rather than two databases'. The ttl and
 // the runner are af ci's, so the base env is reaped on the same terms as the
 // candidate and driven through the same runner.
 func baselineArtifact(
 	ctx context.Context, o changeReader, selections []security.Selection,
-	run *report.Run, runner string, baseTTL time.Duration,
-) *security.Baseline {
+	run *report.Run, m *schema.Manifest, runner string, baseTTL time.Duration,
+) comparison {
 	if !security.SelectionsWantBaseline(selections) {
 		// No family reads a base twin, so a second environment would be built and
 		// torn down for nothing. Silent rather than noted: nothing was expected,
 		// so its absence owes the reader no sentence.
-		return nil
+		return comparison{}
 	}
 
+	out := comparison{wanted: true, changeDidLess: changeMissed(run, m)}
 	twin, err := o.BaselineTwin(ctx, baselineOptions(run, runner, baseTTL))
 	if err != nil {
 		if errors.Is(err, env.ErrBaselineSameCommit) {
 			run.Notes = append(run.Notes,
 				"the base and this change are the same commit, so the side-effect comparison had nothing to compare")
-		} else {
-			run.Notes = append(run.Notes,
-				"the baseline could not be measured, so the side-effect comparison did not run: "+err.Error())
+			return comparison{}
 		}
-		return nil
+		out.baseDidLess = append(out.baseDidLess, "the base could not be measured: "+err.Error())
+		return out
 	}
 	if twin != nil && !twin.TornDown {
 		// The base env came up and was not removed, which is the leak this
@@ -233,7 +248,172 @@ func baselineArtifact(
 		run.Notes = append(run.Notes,
 			"the side-effect base environment is still up; run this where it ran: "+twin.Finish)
 	}
-	return &security.Baseline{Decisions: twin.Decisions, Messages: twin.Messages}
+	base, change := unequalWorkflows(run.Workflows, twin.Workflows)
+	out.baseDidLess = append(out.baseDidLess, base...)
+	out.changeDidLess = append(out.changeDidLess, change...)
+	if len(out.baseDidLess) == 0 {
+		out.base = &security.Baseline{Decisions: twin.Decisions, Messages: twin.Messages}
+	}
+	return out
+}
+
+// comparison is the base to compare a change with, and why the two were not put
+// through the same.
+//
+// The two reasons are opposites. When the base did less, more from the change
+// may be the same steps and nothing new, so nothing is compared. When the change
+// did less and still sent more, that is new, and it is reported. If it shows no
+// more, nothing is proven: a change could hide a new email by making one of its
+// own steps fail.
+type comparison struct {
+	// wanted is that a family asked for the base.
+	wanted        bool
+	base          *security.Baseline
+	baseDidLess   []string
+	changeDidLess []string
+}
+
+// ruleNotCompared is the rule of the finding that says so.
+const ruleNotCompared = "security.side_effect.comparison_unverified"
+
+// gap is the finding that some of the comparison has no answer, or nothing when
+// all of it has one or the project does not ask for it.
+//
+// It has the level the project gave the comparison itself, so a change cannot
+// get past a rule that fails by making it impossible to apply. An increase that
+// was found stays beside it, and says nothing about the other classes.
+func (c comparison) gap(policy report.Policy, found []report.Finding, redact func(string) string) []report.Finding {
+	level := policy.Level(sideeffect.RuleExternalCall)
+	reasons := append(slices.Clone(c.baseDidLess), c.changeDidLess...)
+	if len(reasons) == 0 || level == report.LevelIgnore {
+		return nil
+	}
+	var left []string
+	for _, class := range sideeffect.ComparedClasses() {
+		if !slices.ContainsFunc(found, func(f report.Finding) bool {
+			return f.Rule == string(sideeffect.RuleExternalCall) && f.Where == string(class)
+		}) {
+			left = append(left, strings.ReplaceAll(string(class), "_", " "))
+		}
+	}
+	if len(left) == 0 {
+		return nil
+	}
+	return []report.Finding{{
+		// The reasons quote errors, so they are written as text.
+		FromPage: true, NotChecked: true, Rule: ruleNotCompared, Level: level, Count: 1,
+		Title: "Calls to other services were not fully compared with the base branch",
+		Detail: redact("This change and the base branch were not put through the same steps, because " + strings.Join(reasons, "; ") +
+			". More of these may be sent and not show here: " + strings.Join(left, ", ") + "."),
+		Fix: "Fix the step that did not run, then run the check again.",
+	}}
+}
+
+// changeMissed names the passes that sign people in and did not run on the
+// change.
+func changeMissed(run *report.Run, m *schema.Manifest) []string {
+	var out []string
+	if x := run.Exploration; x != nil && len(x.Declared) > 0 {
+		if err := env.PassRan(x.Results); err != nil {
+			out = append(out, "the exploration did not run on this change: "+err.Error())
+		}
+	}
+	if env.HasAccessProbes(m) {
+		var results []explore.Exploration
+		if run.AccessProbe != nil {
+			results = run.AccessProbe.Results
+		}
+		if err := env.PassRan(results); err != nil {
+			out = append(out, "the access check did not run on this change: "+err.Error())
+		}
+	}
+	return out
+}
+
+// drive is how far one workflow got on one side.
+type drive struct {
+	verdict string
+	// attempts is 0 for a workflow that leaves no trace, and unknownAttempts
+	// when it left one whose name does not say.
+	attempts int
+}
+
+const unknownAttempts = -1
+
+// The runner names a trace after the workflow and the attempt it was made in,
+// and a workflow is not tried again once it has passed.
+var reTraceAttempt = regexp.MustCompile(`-([0-9]{1,4})\.trace\.zip$`)
+
+func driveOf(verdict, trace string) drive {
+	d := drive{verdict: verdict}
+	if trace == "" {
+		return d
+	}
+	d.attempts = unknownAttempts
+	if m := reTraceAttempt.FindStringSubmatch(filepath.Base(trace)); m != nil {
+		d.attempts, _ = strconv.Atoi(m[1])
+	}
+	return d
+}
+
+func (d drive) finished() bool {
+	return d.verdict == report.VerdictPass || d.verdict == report.VerdictFlaky
+}
+
+func (d drive) retried() bool { return d.attempts > 1 || d.attempts == unknownAttempts }
+
+// unequalWorkflows names the workflows that sent less on one side for a reason
+// that is not the change: they did not finish there, or were tried again on the
+// other. Which attempt sent what is not recorded, so a retry cannot be taken
+// out of the count.
+func unequalWorkflows(change []report.Workflow, base []env.WorkflowResult) (baseDidLess, changeDidLess []string) {
+	type pair struct{ change, base []drive }
+	sides := map[string]*pair{}
+	of := func(name string) *pair {
+		if sides[name] == nil {
+			sides[name] = &pair{}
+		}
+		return sides[name]
+	}
+	for _, w := range change {
+		p := of(w.Name)
+		p.change = append(p.change, driveOf(w.Verdict, w.Trace))
+	}
+	for _, w := range base {
+		p := of(w.Workflow)
+		p.base = append(p.base, driveOf(w.Outcome.Verdict, w.Evidence.Trace))
+	}
+	for _, name := range slices.Sorted(maps.Keys(sides)) {
+		p := sides[name]
+		for i := range max(len(p.change), len(p.base)) {
+			// A side with no result has the zero drive, which did not finish.
+			var c, b drive
+			if i < len(p.change) {
+				c = p.change[i]
+			}
+			if i < len(p.base) {
+				b = p.base[i]
+			}
+			// The same outcome that proves nothing, after as many attempts, is
+			// what a workflow gives when a model answered for a service.
+			if c == b && c.verdict == report.VerdictUnverified && c.attempts != unknownAttempts {
+				continue
+			}
+			switch {
+			case !b.finished():
+				baseDidLess = append(baseDidLess, "workflow "+name+" did not finish on the base branch")
+			case c.retried():
+				baseDidLess = append(baseDidLess, "workflow "+name+" was tried again on this change")
+			}
+			switch {
+			case !c.finished():
+				changeDidLess = append(changeDidLess, "workflow "+name+" did not finish on this change")
+			case b.retried():
+				changeDidLess = append(changeDidLess, "workflow "+name+" was tried again on the base branch")
+			}
+		}
+	}
+	return baseDidLess, changeDidLess
 }
 
 // baselineOptions is what a base twin is built from, in one place because it is
