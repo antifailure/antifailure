@@ -1,39 +1,43 @@
 import { SiteLayout } from "@/components/layout/SiteLayout";
-import AgentPlatform from "@/components/home/agent-platform";
-import Architecture from "@/components/home/architecture";
-import Autoscaling from "@/components/home/autoscaling";
-import BuiltBy from "@/components/home/built-by";
-import Cta from "@/components/home/cta";
-import Hero from "@/components/home/hero";
-import OperateWithAgents from "@/components/home/operate-with-agents";
-import ScaleYourApp from "@/components/home/scale-your-app";
-import UITesting from "@/components/home/ui-testing";
+import {
+  Cost,
+  Customers,
+  FirstScreen,
+  NextStep,
+  Overview,
+  PullRequest,
+  TryIt,
+  WorksWith,
+} from "@/components/home/stack/sections";
+import { StackMotion } from "@/components/home/stack/StackMotion";
 import { HomeSections } from "./HomeSections";
 import type { SourceSection } from "./SectionGroup";
 
 /**
  * The home page's sections, named for the website editor.
  *
- * The ids are the sections' own anchors, which the table of contents and the
- * hero's links already scroll to, so an editor move and an in-page link agree
- * on what a section is called. The labels are what the editor lists.
+ * The ids are the sections' own anchors, which the page's links already scroll
+ * to, so an editor move and an in-page link agree on what a section is called.
+ * They are all new: an edit saved for the page before this one is stored under
+ * its section's id and its place in the old markup, and reusing an id would
+ * drop old words into whatever stands there now.
  */
 const SOURCE_SECTIONS: SourceSection[] = [
-  { id: "hero", label: "Hero", group: "page", content: <Hero /> },
-  { id: "operate-with-agents", label: "Operate it with agents", group: "page", content: <OperateWithAgents /> },
-  { id: "scale-your-app", label: "Check every app and agent", group: "page", content: <ScaleYourApp /> },
-  { id: "ui-testing", label: "Interface checks", group: "page", content: <UITesting /> },
-  { id: "architecture", label: "How a twin works", group: "page", inToc: true, content: <Architecture /> },
-  { id: "autoscaling", label: "Production-sized data", group: "page", inToc: true, content: <Autoscaling /> },
-  { id: "built-by", label: "Open source", group: "page", inToc: true, content: <BuiltBy /> },
-  { id: "agent-platform", label: "Pricing", group: "page", content: <AgentPlatform /> },
-  { id: "cta", label: "Closing call to action", group: "page", content: <Cta /> },
+  { id: "top", label: "First screen", group: "page", content: <FirstScreen /> },
+  { id: "quick", label: "What Antifailure does", group: "page", content: <Overview /> },
+  { id: "copy", label: "Every pull request", group: "page", content: <PullRequest /> },
+  { id: "check", label: "Try it on your SQL", group: "page", content: <TryIt /> },
+  { id: "fits", label: "Works with what you have", group: "page", content: <WorksWith /> },
+  { id: "customers", label: "Customers", group: "page", content: <Customers /> },
+  { id: "cost", label: "Plans", group: "page", content: <Cost /> },
+  { id: "next", label: "Closing call to action", group: "page", content: <NextStep /> },
 ];
 
 export function HomePage() {
   return (
-    <SiteLayout overlay>
+    <SiteLayout overlay={false}>
       <HomeSections source={SOURCE_SECTIONS} />
+      <StackMotion />
     </SiteLayout>
   );
 }

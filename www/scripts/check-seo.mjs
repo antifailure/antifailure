@@ -610,28 +610,30 @@ console.log("\nMarkdown twins carry the page's tables and definition lists");
   );
 }
 
-// Interactive examples must also be readable without JavaScript. The page's
-// Markdown twin is generated from initial HTML, so a tab whose alternate
-// content exists only after a click silently disappears from both surfaces.
-// The home page's two lock-wait tabs each carry one Agentrail figure, and the
-// second tab's line used to be rendered only once somebody clicked it. Both
-// are now in the initial HTML, the inactive one hidden. A CMS revision may
-// intentionally replace the home page's copy and owns its own.
+// What the home page draws and plays must also be readable without JavaScript.
+// The page's Markdown twin is generated from initial HTML, so words that exist
+// only after a script ran silently disappear from both surfaces. The home page
+// draws its story on a canvas and shows it as a board on a wide screen and as
+// steps on a phone; the words of both, the recorded figures and Agentrail's
+// have to be in the HTML. A CMS revision may intentionally replace the home
+// page's copy and owns its own.
 //
-// The passages are the case study's approved labels
-// (components/pages/case-studies/agentrail-facts.ts), which is where the page
-// reads them from.
+// Agentrail's sentence is the one the case study uses
+// (components/pages/case-studies/agentrail-facts.ts, STARTING_POINT).
 if (JSON.parse(read("cms-version.json")).revision === 0) {
-  console.log("\nHomepage tab content in static output");
+  console.log("\nHomepage story in static output");
   const htmlText = extract(read("index.html")).join("\n");
   const markdown = read("index.md");
   for (const passage of [
-    "commits Antifailure ran across in four weeks at Agentrail",
-    "problems from the first monorepo run fixed and released the same day",
+    "Your tests ran on 5 orders. Production has 5,999,697.",
+    "The copy locks. Production keeps running.",
+    "It locks orders for at least 9.5 seconds. The limit is 2.",
+    "Antifailure ran on about 7,000 Agentrail commits in four weeks.",
+    "It is read in your browser. Nothing is sent.",
   ]) {
     assert(
       htmlText.includes(passage) && markdown.includes(passage),
-      `interactive outcome is readable in HTML and Markdown: ${passage}`,
+      `the home page's story is readable in HTML and Markdown: ${passage}`,
     );
   }
 }

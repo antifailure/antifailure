@@ -85,8 +85,14 @@
  * input values is enough and there is no text mask here. ApplicationForm.tsx
  * and EnterpriseForm.tsx both use uncontrolled inputs and both render a fixed
  * confirmation sentence, so no name and no address is ever rendered as text for
- * the recorder to read. If that changes, the element that renders it needs the
- * class `ph-no-capture`, and this paragraph needs to stop saying otherwise.
+ * the recorder to read. An element that does render typed text needs the class
+ * `ph-no-capture`.
+ *
+ * ONE THING ON THIS SITE DOES, AND IT IS FENCED OFF. The SQL box on the home
+ * page answers with the reader's own statements as page text, beside the
+ * sentence "Nothing is sent". Its element carries `ph-no-capture`, so a recording
+ * shows an empty rectangle and no click inside it is captured.
+ * test/home-stack.test.ts fails if the class goes.
  *
  * PERSISTENCE, AND WHY IT IS NOT THE LIBRARY DEFAULT.
  *
