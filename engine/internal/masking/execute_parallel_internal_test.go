@@ -1,8 +1,11 @@
 package masking
 
 import (
+	"context"
+	"errors"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 )
 
@@ -159,6 +162,38 @@ func TestChooseWorkers(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			require.Equal(t, c.want, chooseWorkers(c.parallel, c.units, c.cpus, c.maxConns, c.backends))
+		})
+	}
+}
+
+// A worker still connecting when the run is interrupted says nothing about the
+// database, and one the database turned away does.
+func TestAWorkerCutShortWhileConnectingIsNotARefusal(t *testing.T) {
+	t.Parallel()
+	refused := errors.New("the database turned the connection away")
+	for name, interrupted := range map[string]bool{"interrupted": true, "refused": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			run := &parallelRun{cancel: cancel}
+			queue := &unitQueue{order: []int{0}}
+			e := &Executor{connect: func(context.Context) (*pgx.Conn, error) {
+				if interrupted {
+					cancel()
+				}
+				return nil, refused
+			}}
+			e.parallelWorker(ctx, run, queue, nil, nil)
+
+			_, _, err := run.totals()
+			_, waiting := queue.pending()
+			require.True(t, waiting, "the unit it never reached has to be reported as not done")
+			if interrupted {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, "opening a connection for a parallel worker")
 		})
 	}
 }
