@@ -70,7 +70,7 @@ next section reads the way it does.
 
 ```
 $ af workload run --kind observed_load --concurrency 40
-AF-WLD-002: The observed_load kind cannot set concurrency.
+AF-WLD-002: The observed_load workload type cannot set concurrency.
 ```
 
 `af load run` has no `--concurrency` flag. Accepting the knob and running at the

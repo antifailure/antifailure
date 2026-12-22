@@ -40,7 +40,7 @@ detection is wrong and the manifest is where to correct it, by hand, once.
 ## No strategy could be detected
 
 ```
-AF-BLD-010 No build strategy could be detected for worker.
+AF-BLD-010 No way to build worker was found.
 ```
 
 Nothing in the service's directory said what it is: no `package.json`, no
@@ -175,8 +175,8 @@ not help.
 
 ```
 AF-BLD-003 The build context for web is 1.8 GiB, above the 500 MiB limit.
-AF-BLD-004 The build context for web holds more than 20000 files;
-node_modules/.cache/x is where the count was reached.
+AF-BLD-004 The build context for web has more than 20000 files. The limit was
+reached at node_modules/.cache/x.
 ```
 
 Both mean the same thing: the context is carrying output as well as source. Add

@@ -77,9 +77,11 @@ masking rules you have since edited, or taken as a subset when this manifest
 asks for the whole database, is refused rather than branched:
 
 ```
-AF-DB-012 No golden here was made for this project, and 3 were made for
+AF-DB-012 No masked copy here was made for this project. 3 were made for
 something else.
-  Next: Run 'af golden refresh' to make one from the source this manifest names.
+  Next: Run 'af golden refresh' to make one from the source in antifailure.yaml.
+        A masked copy only matches if the project, source database, masking
+        rules, subset and Postgres version are all the same.
 ```
 
 Every run says where its data came from, so the choice can be checked rather
@@ -216,10 +218,10 @@ was made for, and a version made for another project is refused before any of
 it is restored:
 
 ```
-AF-DB-015 The published golden gv_20260901033741_74234e98 in the local store at
-/srv/goldens was made for a different project.
-  Next: Name a version this project published with 'af golden pull <version>',
-  or run 'af golden refresh' on a machine that can reach the source.
+AF-DB-015 The published masked copy gv_20260901033741_74234e98 in the local
+store at /srv/goldens belongs to a different project.
+  Next: Run 'af golden pull <version>' with a version this project published.
+  Or run 'af golden refresh' on a machine that can reach the source database.
 ```
 
 That matters most for `af golden pull` with no version named, which takes the
@@ -257,9 +259,9 @@ what makes a golden small enough to move.
 came from is refused:
 
 ```
-AF-DB-005 The golden version gv_20260826120000_a1b2c3d4 is still referenced by
-2 environments and cannot be collected.
-  Next: Run 'af down' on those environments first, or leave the version in place.
+AF-DB-005 The masked copy gv_20260826120000_a1b2c3d4 cannot be deleted, because
+2 environments still use it.
+  Next: Run 'af down' on those environments first, or keep this version.
 ```
 
 That refusal is the point. Collecting a referenced version would pull the floor
@@ -290,7 +292,7 @@ After `af golden gc --all --yes` the project has no goldens. The next
 ## When a version is gone
 
 ```
-AF-DB-004 The golden version gv_20260101000000_deadbeef no longer exists.
+AF-DB-004 The masked copy gv_20260101000000_deadbeef no longer exists.
 ```
 
 Usually a `--golden` pinned to a version that has since been collected. `af
@@ -301,9 +303,9 @@ because a pin is a version that can never be collected.
 ## When the pool is full
 
 ```
-AF-DB-010 The storage pool has 1.2 GiB free and the operation needs 4.0 GiB.
-  Next: Run 'af golden gc' to see which versions nothing references, then
-        'af golden gc --yes' to reclaim them, or grow the pool.
+AF-DB-010 The storage pool has 1.2 GiB free, but this needs 4.0 GiB.
+  Next: Run 'af golden gc' to list masked copies that nothing uses, then
+        'af golden gc --yes' to delete them. You can also grow the pool.
 ```
 
 With the Docker provider each golden is an image and they accumulate. `retain`

@@ -34,8 +34,9 @@ That repository is placed in Frankfurt. Every command that has to find the
 environment afterwards works it out the same way, from the same file.
 
 ```
-AF-SCH-001 No runtime satisfies the placement requirement region=eu-west-2.
-  Next: Declare a target under runtime.targets carrying that tag, or relax
+AF-SCH-001 No place to run this environment meets the requirement
+region=eu-west-2.
+  Next: Add a target with that tag under runtime.targets, or relax
   runtime.requires. Nothing was created.
 ```
 

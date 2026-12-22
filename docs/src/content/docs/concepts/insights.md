@@ -62,8 +62,8 @@ A migration that fails here is a migration that would have failed in
 production, found before merge instead of during a deploy window.
 
 ```
-AF-DB-030 Migrations failed on the branch: relation "users_email_key" already
-exists
+AF-DB-030 Your migrations failed on the test database: relation
+"users_email_key" already exists
 ```
 
 `af insights` exits non-zero when that happens, and inside `af ci` it is a

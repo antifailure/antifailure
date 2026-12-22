@@ -216,8 +216,8 @@ development instance, a sandbox or a staging environment. Without it,
 provisioning refuses:
 
 ```
-AF-DB-020 Personas cannot be provisioned because clerk creates users only
-through its own API, and no sandbox tenant is configured.
+AF-DB-020 Test users cannot be created, because clerk only creates users
+through its own API and no sandbox tenant is configured.
 ```
 
 That refusal is deliberate and `af init` will never set `sandbox` for you. The

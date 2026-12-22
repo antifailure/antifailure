@@ -159,11 +159,11 @@ a regional endpoint where data residency requires one.
 Every source says why, and the reason is printed beside its name:
 
 ```
-AF-SEC-001 The variables STRIPE_SECRET_KEY are declared in the manifest but
-were not found in any configured source.
+AF-SEC-001 antifailure.yaml needs the variables STRIPE_SECRET_KEY, but no
+configured source has them.
   Next: Add them to one of the searched sources: this shell's environment,
-  .env (not present), the encrypted local store (no passphrase is set),
-  the system keyring, HashiCorp Vault at https://vault.example.com:8200
+  .env (not present), the encrypted local store (no passphrase is set), the
+  system keyring, HashiCorp Vault at https://vault.example.com:8200
   (secret/antifailure) (is sealed).
 ```
 
@@ -179,9 +179,11 @@ process will eventually present a stale one. That gets exactly one renewal, once
 per process. A second rejection is not an expiry:
 
 ```
-AF-SEC-002 The credential for Azure Key Vault at https://af.vault.azure.net
-was rejected after one refresh: Key Vault answered 403 Forbidden.
-  Next: Rotate the credential and store the new value where it reads it.
+AF-SEC-002 Azure Key Vault at https://af.vault.azure.net rejected its
+credential, even after one refresh: Key Vault answered 403 Forbidden.
+  Next: Create a new credential and store it where Azure Key Vault at
+        https://af.vault.azure.net reads it. Retrying will not help, because
+        the current one is revoked or wrong.
 ```
 
 Retrying will not help. One renewal per process rather than one per lookup, so

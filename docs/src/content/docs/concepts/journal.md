@@ -28,9 +28,8 @@ knows about and the provider does not is fine, and a resource the provider has
 and the journal does not is reported.
 
 ```
-AF-RUN-030 The environment could not be torn down completely; 2 resources are
-still recorded.
-  Next: Run 'af down' again once the provider is reachable; the journal
+AF-RUN-030 The environment was not completely removed. Resources left: 2.
+  Next: Run 'af down' again once the provider is reachable. The cleanup log
   remembers what is left.
 ```
 
@@ -52,9 +51,8 @@ teardown order changes to protect paid provider-side resources:
 The pending output shows one clear sentence instead of individual container lines:
 
 ```
-AF-RUN-030 The environment could not be torn down completely; 1 resource is
-still recorded.
-  runtime test-env: the container runtime did not answer (AF-RUN-002: The Docker daemon at unix:///var/run/docker.sock could not be reached.), so this environment's containers, networks and volumes were not removed and are still recorded. Start Docker, then run: af down --branch feature-x
+AF-RUN-030 The environment was not completely removed. Resources left: 1.
+  runtime test-env: the container runtime did not answer (AF-RUN-002: Docker could not be reached at unix:///var/run/docker.sock.), so this environment's containers, networks and volumes were not removed and are still recorded. Start Docker, then run: af down --branch feature-x
 ```
 
 The journal records stay live (not compensated) so the next `af down` after
@@ -90,10 +88,11 @@ took it, so a stale one is recognisable.
 ## When the state database is damaged
 
 ```
-AF-RUN-011 The local state database at ~/.antifailure/state.db is corrupt.
-  Next: A backup was written to ~/.antifailure/state.db.bak. The database was
-  rebuilt, so it now tracks nothing: run 'af env list' to see what is still
-  running and 'af env prune --older-than 0s --yes' to remove all of it.
+AF-RUN-011 Antifailure's local database at ~/.antifailure/state.db was
+corrupt, so it was replaced with an empty one.
+  Next: Run 'af env list' to see what is still running. To remove all of it,
+  run 'af env prune --older-than 0s --yes'. The old database was saved to
+  ~/.antifailure/state.db.bak.
 ```
 
 The old file is kept rather than deleted, and the reconcile is the important

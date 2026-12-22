@@ -289,9 +289,10 @@ cannot disagree with what actually happened.
 ## When something is blocked
 
 ```
-AF-NET-001 The request to api.segment.io was blocked by rule default.
-  Next: Add an egress rule for api.segment.io with the mode you intend, or
-  leave it blocked.
+AF-NET-001 The request to api.segment.io was blocked by the network rule
+default.
+  Next: If your app needs api.segment.io, add a rule for it under egress in
+  antifailure.yaml. Otherwise leave it blocked.
 ```
 
 Leaving it blocked is a real answer, and often the right one. Analytics from a
@@ -326,10 +327,9 @@ See [your own model key](/docs/guides/model-keys).
 ## A live credential on the way out
 
 ```
-AF-NET-004 A request to api.stripe.com carried a live credential in the
-Authorization header and was blocked.
-  Next: Replace the credential with a sandbox key; an environment must never
-  hold a live one.
+AF-NET-004 A request to api.stripe.com was blocked, because its
+Authorization header held a live credential.
+  Next: Use a sandbox key. Never put a live key in an environment.
 ```
 
 The request is refused, not redacted. A live key inside an environment is a
@@ -382,10 +382,10 @@ the internet.
 ## Certificate pinning
 
 ```
-AF-NET-020 api.example.com rejected the environment certificate, which usually
-means the client pins its own.
-  Next: Set the host to ALLOW so that its traffic is not intercepted, or
-  disable pinning in the client for previews.
+AF-NET-020 api.example.com rejected the environment's certificate. The client
+probably accepts only its own certificate (certificate pinning).
+  Next: Set the host to ALLOW so its traffic is not intercepted, or turn off
+  certificate pinning in the client for test environments.
 ```
 
 `sandbox`, `capture`, `mock`, `emulate` and `synth` all terminate TLS, because deciding

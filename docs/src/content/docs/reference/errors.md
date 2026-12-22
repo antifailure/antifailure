@@ -34,7 +34,7 @@ Scripts can branch on these. They are stable.
 
 ### AF-AGT-001
 
-The agent runner could not be started: {detail}
+Antifailure's runner could not be started: {detail}
 
 **What to do.** Run 'af doctor' to check that the runner and its browsers are installed.
 
@@ -46,9 +46,9 @@ The agent runner could not be started: {detail}
 
 ### AF-AGT-002
 
-Workflow {workflow} failed: the application did not do what the workflow expected.
+Workflow {workflow} failed: your app did not do what the workflow expected.
 
-**What to do.** Read that workflow's steps and trace for what the page showed instead. A failure is evidence about the application, so fix the application or the expectation rather than the budget.
+**What to do.** Read the workflow's steps and trace to see what the page showed. Then fix the app, or correct what the workflow expects.
 
 | | |
 | --- | --- |
@@ -58,9 +58,9 @@ Workflow {workflow} failed: the application did not do what the workflow expecte
 
 ### AF-AGT-003
 
-The agent runner produced no readable output: {detail}
+Antifailure's runner returned no output that could be read: {detail}
 
-**What to do.** This is the runner's own failure and not the application's; the output above is what it printed.
+**What to do.** Read the output above to see what went wrong in the runner. Your app did not cause this.
 
 | | |
 | --- | --- |
@@ -70,9 +70,9 @@ The agent runner produced no readable output: {detail}
 
 ### AF-AGT-004
 
-The agent runner could not be found: {detail}
+Antifailure's runner could not be found: {detail}
 
-**What to do.** Install it with 'af runner install' (a binary built from source has no runner beside it: use 'af runner install --from <your antifailure checkout>/runner'), or point at a checkout with --runner.
+**What to do.** Install it with 'af runner install'. If you built af from source, use 'af runner install --from <your antifailure checkout>/runner', or point at a checkout with --runner.
 
 | | |
 | --- | --- |
@@ -106,9 +106,9 @@ The {provider} endpoint could not be reached: {detail}
 
 ### AF-AGT-007
 
-Something that should have been verified was not: {detail}
+Something that should have been checked was not: {detail}
 
-**What to do.** Read the rows above for what stopped each one: a workflow that reached no verdict, or an invariant or check that was blocked or never evaluated. A run that verified nothing is not a passing run. 'policy.workflows_unverified: warn' records the choice if the project has no workflows yet, and 'policy.unevaluated: warn' does the same for invariants and checks that were not evaluated.
+**What to do.** The rows above say what stopped each workflow, invariant or check. Fix those, then run again. To accept this, set 'policy.workflows_unverified: warn' if the project has no workflows yet, or 'policy.unevaluated: warn' for invariants and checks.
 
 | | |
 | --- | --- |
@@ -144,7 +144,7 @@ Invariant {invariant} is not read only.
 
 Invariant {invariant} does not hold: {detail}
 
-**What to do.** The rows the statement returned are the violation. Run it against the branch to see them all.
+**What to do.** Run the statement against the environment's database to see every row that breaks the rule.
 
 | | |
 | --- | --- |
@@ -156,7 +156,7 @@ Invariant {invariant} does not hold: {detail}
 
 There is nothing to explore: {detail}
 
-**What to do.** Add a goal under explore in the manifest, and set explore.enabled to true.
+**What to do.** Add a goal under explore in antifailure.yaml, and set explore.enabled to true.
 
 | | |
 | --- | --- |
@@ -166,9 +166,9 @@ There is nothing to explore: {detail}
 
 ### AF-AGT-021
 
-No goal named {goal} is declared under explore.
+There is no goal called {goal} under explore.
 
-**What to do.** Run 'af explain' to see the goals this manifest declares, then check the spelling.
+**What to do.** Run 'af explain' to see the goals in antifailure.yaml, then check the spelling.
 
 | | |
 | --- | --- |
@@ -178,9 +178,9 @@ No goal named {goal} is declared under explore.
 
 ### AF-AGT-022
 
-The exploration cannot run as {persona}: the manifest declares {personas}.
+There is no test user called {persona}. antifailure.yaml has {personas}.
 
-**What to do.** Pass one of the declared persona names to --persona, or add the persona to the manifest and run 'af up' so it exists.
+**What to do.** Pass one of those names to --persona. Or add the test user under personas and run 'af up' to create it.
 
 | | |
 | --- | --- |
@@ -190,9 +190,9 @@ The exploration cannot run as {persona}: the manifest declares {personas}.
 
 ### AF-AGT-023
 
-The exploration cannot be steered that way: {detail}
+One of the options for this exploration is not valid: {detail}
 
-**What to do.** A start path begins with /, a viewport is phone, tablet, desktop or WIDTHxHEIGHT, and a budget is a step count or a duration such as 5m. 'af explore --help' states the sizes.
+**What to do.** A start path begins with /. A viewport is phone, tablet, desktop or WIDTHxHEIGHT. A budget is a step count or a duration such as 5m. 'af explore --help' lists the sizes.
 
 | | |
 | --- | --- |
@@ -202,9 +202,9 @@ The exploration cannot be steered that way: {detail}
 
 ### AF-AGT-024
 
-Workflow {workflow} was stopped by its budget before it reached a verdict: {detail}
+Workflow {workflow} reached its limit before it finished: {detail}
 
-**What to do.** Raise budget.steps or budget.duration for {workflow} if the flow is genuinely that long, or read its trace to see where it waited or went in circles. A workflow stopped by its budget is blocked, never a pass and never a failure of the change.
+**What to do.** If the flow really is that long, raise budget.steps or budget.duration for {workflow}. Otherwise read its trace to see where it waited or repeated itself. This counts as blocked. It is not a pass, and it does not mean your change failed.
 
 | | |
 | --- | --- |
@@ -214,7 +214,7 @@ Workflow {workflow} was stopped by its budget before it reached a verdict: {deta
 
 ### AF-AGT-025
 
-The agent runner's browser cannot start: {detail}
+The browser for Antifailure's runner cannot start: {detail}
 
 **What to do.** {next_step}
 
@@ -228,7 +228,7 @@ The agent runner's browser cannot start: {detail}
 
 Check {check} failed: {detail}
 
-**What to do.** Run the same command with the same arguments yourself and read its output. A failing check is evidence about the change, so fix the code or the expectation; 'policy.check_failed: warn' records an accepted failure.
+**What to do.** Run the same command yourself and read its output. Then fix the code or what the check expects. To accept the failure, set 'policy.check_failed: warn'.
 
 | | |
 | --- | --- |
@@ -276,9 +276,9 @@ The build context for {service} is {size}, above the {limit} limit.
 
 ### AF-BLD-004
 
-The build context for {service} holds more than {count} files; {path} is where the count was reached.
+The build context for {service} has more than {count} files. The limit was reached at {path}.
 
-**What to do.** Add the generated directories to .dockerignore; a build context should hold source, not output.
+**What to do.** Add generated directories to .dockerignore.
 
 | | |
 | --- | --- |
@@ -288,9 +288,9 @@ The build context for {service} holds more than {count} files; {path} is where t
 
 ### AF-BLD-005
 
-The build for service {service} failed after {duration}, and its Dockerfile is {dockerfile} inside a build context rooted at the repository.
+The build for service {service} failed after {duration}. It used {dockerfile} with the repository root as the build context.
 
-**What to do.** If the Dockerfile expects to be built from its own directory, which is what 'docker build {dir}' does, set build.context to {dir} for this service. Otherwise read the build log above; the first error line names the step that failed.
+**What to do.** If the Dockerfile expects to be built from its own directory, as with 'docker build {dir}', set build.context to {dir} for this service. Otherwise read the build log above. The first error line names the step that failed.
 
 | | |
 | --- | --- |
@@ -300,9 +300,9 @@ The build for service {service} failed after {duration}, and its Dockerfile is {
 
 ### AF-BLD-006
 
-The Docker endpoint refused the build request for service {service} before opening a build log: {detail}
+Docker refused the build request for service {service}: {detail}
 
-**What to do.** Nothing was built and no build log exists. Correct what the message names, then run 'af up' again. If it names a Dockerfile, its path is resolved inside build.context, and .dockerignore can exclude it.
+**What to do.** Fix what the message names, then run 'af up' again. If it names a Dockerfile, check that the path is correct inside build.context and that .dockerignore does not exclude it. Nothing was built, so no build log exists.
 
 | | |
 | --- | --- |
@@ -312,9 +312,9 @@ The Docker endpoint refused the build request for service {service} before openi
 
 ### AF-BLD-007
 
-The build request for service {service} ended before a build log opened: {detail}
+The build request for service {service} ended early: {detail}
 
-**What to do.** Nothing was built and no build log exists. If Docker is unreachable, run 'af doctor'. For a cancellation or temporary Docker failure, run 'af up' again.
+**What to do.** Run 'af up' again if the build was cancelled or Docker had a temporary problem. If Docker is unreachable, run 'af doctor'. Nothing was built, so no build log exists.
 
 | | |
 | --- | --- |
@@ -324,9 +324,9 @@ The build request for service {service} ended before a build log opened: {detail
 
 ### AF-BLD-010
 
-No build strategy could be detected for {service}.
+No way to build {service} was found.
 
-**What to do.** Add a Dockerfile to {path}, or set services.{service}.build to a strategy the reference lists.
+**What to do.** Add a Dockerfile to {path}, or set services.{service}.build to a strategy from the antifailure.yaml reference.
 
 | | |
 | --- | --- |
@@ -336,9 +336,9 @@ No build strategy could be detected for {service}.
 
 ### AF-BLD-011
 
-The Dockerfile {dockerfile} for {service} is excluded from the build context by .dockerignore.
+.dockerignore excludes {dockerfile}, the Dockerfile for {service}, so Docker cannot build it.
 
-**What to do.** Add '!{dockerfile}' to .dockerignore. The file exists, and the build sends a filtered copy of the tree to the daemon, so a path the ignore file excludes is not there to build from.
+**What to do.** Add '!{dockerfile}' to .dockerignore.
 
 | | |
 | --- | --- |
@@ -350,7 +350,7 @@ The Dockerfile {dockerfile} for {service} is excluded from the build context by 
 
 The Dockerfile {dockerfile} for {service} is outside the build context {context}.
 
-**What to do.** Widen build.context, or move the Dockerfile inside it. A build cannot read a file the context does not carry.
+**What to do.** Set build.context to a directory that contains the Dockerfile, or move the Dockerfile inside the current one.
 
 | | |
 | --- | --- |
@@ -360,9 +360,9 @@ The Dockerfile {dockerfile} for {service} is outside the build context {context}
 
 ### AF-BLD-013
 
-The migrate command for service {service} runs {binary}, which {image} does not contain.
+The migrate command for service {service} runs {binary}, but {image} does not contain it.
 
-**What to do.** Add a Dockerfile for {service} that installs {binary}, or point build.image at an image that has it, or remove migrate and let the golden carry the schema; af golden refresh brings in newer migrations.
+**What to do.** Add a Dockerfile for {service} that installs {binary}, or set build.image to an image that has it. You can also remove migrate and take the tables from the masked copy. In that case, run af golden refresh to bring in newer migrations.
 
 | | |
 | --- | --- |
@@ -374,7 +374,7 @@ The migrate command for service {service} runs {binary}, which {image} does not 
 
 The build cache setting {variable} is not usable: {detail}.
 
-**What to do.** Give each cache entry a type, such as type=local,src=DIR or type=registry,ref=IMAGE, separate entries with one semicolon, and set AF_BUILDX_BUILDER to a docker-container builder. Unset the cache variables to build without a cache.
+**What to do.** Give each cache entry a type, such as type=local,src=DIR or type=registry,ref=IMAGE. Separate entries with one semicolon, and set AF_BUILDX_BUILDER to a docker-container builder. To build without a cache, unset the cache variables.
 
 | | |
 | --- | --- |
@@ -386,9 +386,9 @@ The build cache setting {variable} is not usable: {detail}.
 
 ### AF-CHS-001
 
-A fault names the target {target}, which this environment does not have: {detail}
+A fault targets {target}, which this environment does not have: {detail}
 
-**What to do.** Name a target the environment is running. 'af status' lists them, and 'af chaos list' lists the ones a fault may reach.
+**What to do.** Use a target the environment is running. 'af status' lists them, and 'af chaos list' lists the ones a fault can reach.
 
 | | |
 | --- | --- |
@@ -398,9 +398,9 @@ A fault names the target {target}, which this environment does not have: {detail
 
 ### AF-CHS-002
 
-The fault kind {kind} cannot be run as written: {detail}
+The {kind} fault is not set up correctly: {detail}
 
-**What to do.** Correct the fault in the manifest's chaos block. The reference page lists each kind and the parameters it requires.
+**What to do.** Correct the fault in the chaos block of antifailure.yaml. The reference page lists the settings each kind needs.
 
 | | |
 | --- | --- |
@@ -412,7 +412,7 @@ The fault kind {kind} cannot be run as written: {detail}
 
 The fault {fault} could not be injected into {target}: {detail}
 
-**What to do.** Read what the container said. A fault that could not be injected has measured nothing, so the run reports that rather than a recovery.
+**What to do.** Read the container's error above and fix it. Recovery was not tested.
 
 | | |
 | --- | --- |
@@ -422,9 +422,9 @@ The fault {fault} could not be injected into {target}: {detail}
 
 ### AF-CHS-004
 
-The fault {fault} was applied to {target} and changed nothing: {detail}
+The fault {fault} had no effect on {target}: {detail}
 
-**What to do.** A fault that changes nothing makes every recovery check that follows it meaningless, so it is refused rather than reported as survived. Fix the fault, or the environment it is aimed at.
+**What to do.** Fix the fault, or the environment it targets, then run again. Recovery was not tested.
 
 | | |
 | --- | --- |
@@ -434,9 +434,9 @@ The fault {fault} was applied to {target} and changed nothing: {detail}
 
 ### AF-CHS-005
 
-The fault {fault} is refused because its effect would reach past {target}: {detail}
+The fault {fault} was refused, because it would affect more than {target}: {detail}
 
-**What to do.** A fault may only affect the environment that declared it. For disk_fill that means the data directory needs a filesystem of its own, which database.data_filesystem.size_bytes gives it: declare a size that holds the database with room left to fill, and the fill lands inside the environment instead of on the machine's disk. Narrow the fault if the refusal was the cap rather than the layout.
+**What to do.** Limit the fault to this environment. For disk_fill, set database.data_filesystem.size_bytes to a size that holds the database with room left to fill. The fault then fills that space and leaves your machine's disk alone. If the message says the fault is over a limit, make the fault smaller.
 
 | | |
 | --- | --- |
@@ -448,7 +448,7 @@ The fault {fault} is refused because its effect would reach past {target}: {deta
 
 The database did not come back within {timeout} after the fault {fault}: {detail}
 
-**What to do.** Read the database's own log for how far recovery reached. A database that never came back has not passed a recovery check and has not failed one either.
+**What to do.** Read the database's log to see how far recovery got. The recovery checks have no result.
 
 | | |
 | --- | --- |
@@ -458,9 +458,9 @@ The database did not come back within {timeout} after the fault {fault}: {detail
 
 ### AF-CHS-007
 
-Faults are not available on the {provider} runtime.
+Faults cannot be used on the {provider} runtime.
 
-**What to do.** Run the chaos suite against the local runtime, which is the one whose containers this engine can reach.
+**What to do.** Run the chaos tests on the local runtime.
 
 | | |
 | --- | --- |
@@ -470,9 +470,9 @@ Faults are not available on the {provider} runtime.
 
 ### AF-CHS-008
 
-Recovery after {fault} lost data the client was told was committed: {detail}
+The database lost data after {fault}, although it had confirmed the data was saved: {detail}
 
-**What to do.** Open the finding for how many acknowledged commits are missing. This is a durability failure in the database or its configuration, not in the rehearsal.
+**What to do.** Open the finding to see how many commits are missing. The cause is in the database or its configuration.
 
 | | |
 | --- | --- |
@@ -482,9 +482,9 @@ Recovery after {fault} lost data the client was told was committed: {detail}
 
 ### AF-CHS-009
 
-The chaos suite could not establish what it set out to check after {fault}: {detail}
+Recovery after {fault} could not be fully checked: {detail}
 
-**What to do.** An unverified recovery is not a passed one. Read what could not be measured and fix that before trusting the result.
+**What to do.** Read what could not be measured, fix it, then run again. Do not treat this as a pass.
 
 | | |
 | --- | --- |
@@ -498,7 +498,7 @@ The chaos suite could not establish what it set out to check after {fault}: {det
 
 The control plane could not complete this request.
 
-**What to do.** Retry once. If it fails again, quote the requestId the response carries: it is the only thing that ties the answer to a log line.
+**What to do.** Try once more. If it fails again, report it with the requestId from the response.
 
 | | |
 | --- | --- |
@@ -510,7 +510,7 @@ The control plane could not complete this request.
 
 The control plane refused this request as a possible cross-site request.
 
-**What to do.** Reload the page so the console fetches a fresh session token, then try again. If it happens again, quote the requestId the response carries: it is the only thing that ties the answer to a log line.
+**What to do.** Reload the page and try again. If it fails again, report it with the requestId from the response.
 
 | | |
 | --- | --- |
@@ -522,7 +522,7 @@ The control plane refused this request as a possible cross-site request.
 
 ### AF-CPL-001
 
-No control plane token is configured.
+No token for the Antifailure control plane is configured.
 
 **What to do.** Run 'af login' then 'af token create ci', and set AF_CONTROL_PLANE_TOKEN to what it prints. Everything except this command works without one.
 
@@ -534,9 +534,9 @@ No control plane token is configured.
 
 ### AF-CPL-002
 
-The control plane has no environment called {env}.
+The Antifailure control plane has no environment called {env}.
 
-**What to do.** Check the identifier with 'af env list', or confirm the engine that created it was sending events to this control plane.
+**What to do.** Check the name with 'af env list'. If it is right, check that the machine that created it was sending events to this control plane.
 
 | | |
 | --- | --- |
@@ -548,7 +548,7 @@ The control plane has no environment called {env}.
 
 This machine is not signed in to {origin}.
 
-**What to do.** Run '{command}' to sign in from this terminal. Nothing else in the engine needs a sign in; only the commands that read or write your own account do.
+**What to do.** Run '{command}' to sign in. You only need this for commands that use your account.
 
 | | |
 | --- | --- |
@@ -558,9 +558,9 @@ This machine is not signed in to {origin}.
 
 ### AF-CPL-005
 
-The sign in to {origin} on this machine expired.
+Your sign in to {origin} on this machine expired.
 
-**What to do.** Run '{command}' to sign in again. The expired credential stays stored until a new sign in replaces it, so every command that needs one says this until you do.
+**What to do.** Run '{command}' to sign in again.
 
 | | |
 | --- | --- |
@@ -570,9 +570,9 @@ The sign in to {origin} on this machine expired.
 
 ### AF-CPL-006
 
-{origin} no longer accepts the sign in stored on this machine.
+{origin} no longer accepts the sign in saved on this machine.
 
-**What to do.** Run '{command}' to sign in again. The token was revoked, or you were removed from the organization it belonged to; the control plane does not say which.
+**What to do.** Run '{command}' to sign in again. Your token was revoked, or you were removed from its organization.
 
 | | |
 | --- | --- |
@@ -582,9 +582,9 @@ The sign in to {origin} on this machine expired.
 
 ### AF-CPL-007
 
-The sign in to {origin} does not carry the scope this command needs: {detail}
+Your sign in to {origin} does not include the permission this command needs: {detail}
 
-**What to do.** Run '{command}' and approve the scope in the browser. A sign in without it succeeds and then fails here again, which reads as the fix not working.
+**What to do.** Run '{command}' and approve the permission in the browser.
 
 | | |
 | --- | --- |
@@ -608,9 +608,9 @@ The source database at {host} could not be reached.
 
 ### AF-DB-003
 
-The source database is Postgres {found}, and this provider supports {supported}.
+The source database is Postgres {found}, but this provider supports {supported}.
 
-**What to do.** Set database.version to one of {supported} if the source is one of those, or point database.provider at one that handles Postgres {found}. The docker provider builds a golden in the stock postgres image, so it handles every major that image is published for.
+**What to do.** Set database.version to the source's version if {supported} includes it. Otherwise set database.provider to one that supports Postgres {found}. The docker provider supports every major version that has a stock postgres image.
 
 | | |
 | --- | --- |
@@ -620,9 +620,9 @@ The source database is Postgres {found}, and this provider supports {supported}.
 
 ### AF-DB-004
 
-The golden version {version} no longer exists.
+The masked copy {version} no longer exists.
 
-**What to do.** Run 'af golden list' to see what exists, or 'af golden refresh' to make one. 'af up' chooses a version itself.
+**What to do.** Run 'af golden list' to see the masked copies you have, or 'af golden refresh' to make one. 'af up' picks a version for you.
 
 | | |
 | --- | --- |
@@ -632,9 +632,9 @@ The golden version {version} no longer exists.
 
 ### AF-DB-005
 
-The golden version {version} is still referenced by {count} environments and cannot be collected.
+The masked copy {version} cannot be deleted, because {count} environments still use it.
 
-**What to do.** Run 'af down' on those environments first, or leave the version in place.
+**What to do.** Run 'af down' on those environments first, or keep this version.
 
 | | |
 | --- | --- |
@@ -656,9 +656,9 @@ The provider's concurrent branch limit ({limit}) is reached.
 
 ### AF-DB-007
 
-The source database uses the extension {extension}, and the Postgres the golden is built in does not carry it.
+The source database uses the extension {extension}, but the Postgres image for the masked copy does not include it.
 
-**What to do.** Set database.image to an image whose Postgres carries {extension}, such as pgvector/pgvector:pg17 or postgis/postgis:17-3.5, and add {extension} to database.extensions so it is created before the copy runs. An extension loaded at server start rather than created in a database, such as timescaledb, citus or pg_cron, also goes in database.preload_libraries. The stock postgres image the docker provider builds from otherwise carries the contrib modules and nothing else, which is why this is the default answer rather than the only one; a hosted provider whose Postgres already has {extension} is the other.
+**What to do.** Set database.image to an image that includes {extension}, such as pgvector/pgvector:pg17 or postgis/postgis:17-3.5, and add {extension} to database.extensions. If the extension loads when the server starts, such as timescaledb, citus or pg_cron, also add it to database.preload_libraries. You can also use a hosted provider whose Postgres already has {extension}.
 
 | | |
 | --- | --- |
@@ -668,9 +668,9 @@ The source database uses the extension {extension}, and the Postgres the golden 
 
 ### AF-DB-008
 
-The database provider {provider} at {endpoint} rejected the configured credential.
+The database provider {provider} at {endpoint} rejected your credential.
 
-**What to do.** Check the value of the variable named by database.api_key_env; the provider answered 401, so the credential reached it and was refused rather than being missing.
+**What to do.** Check the value of the variable named by database.api_key_env. The provider received it and answered 401.
 
 | | |
 | --- | --- |
@@ -680,9 +680,9 @@ The database provider {provider} at {endpoint} rejected the configured credentia
 
 ### AF-DB-009
 
-The Database Lab Engine at {endpoint} has no snapshot to build a golden from: {detail}
+The Database Lab Engine at {endpoint} has no snapshot to copy from: {detail}
 
-**What to do.** Wait for the engine's own data retrieval to finish, then refresh again; its progress is at GET /instance/retrieval.
+**What to do.** Wait for the engine to finish retrieving its data, then refresh again. GET /instance/retrieval shows its progress.
 
 | | |
 | --- | --- |
@@ -692,9 +692,9 @@ The Database Lab Engine at {endpoint} has no snapshot to build a golden from: {d
 
 ### AF-DB-011
 
-The subset could not be taken: {detail}
+The related rows chosen by your subset settings could not be copied: {detail}
 
-**What to do.** Run 'af explain' to see the effective subset block, and check that the seed table and its predicate name columns this database has.
+**What to do.** Run 'af explain' to see the subset settings in use. Check that the seed table and the columns in its predicate exist in this database.
 
 | | |
 | --- | --- |
@@ -704,9 +704,9 @@ The subset could not be taken: {detail}
 
 ### AF-DB-012
 
-No golden here was made for this project, and {count} were made for something else.
+No masked copy here was made for this project. {count} were made for something else.
 
-**What to do.** Run 'af golden refresh' to make one from the source this manifest names. A golden is chosen by the project it was made for, the database it was copied from, the masking rules, the subset and the Postgres version, so one belonging to another project on this machine is never branched here.
+**What to do.** Run 'af golden refresh' to make one from the source in antifailure.yaml. A masked copy only matches if the project, source database, masking rules, subset and Postgres version are all the same.
 
 | | |
 | --- | --- |
@@ -718,7 +718,7 @@ No golden here was made for this project, and {count} were made for something el
 
 The database seed command failed: {detail}
 
-**What to do.** Run the command yourself against an empty database of the same version. It is: {command}
+**What to do.** Run this command yourself against an empty database of the same version to see the error: {command}
 
 | | |
 | --- | --- |
@@ -728,9 +728,9 @@ The database seed command failed: {detail}
 
 ### AF-DB-014
 
-No database branch exists for {env}.
+The environment {env} has no database yet.
 
-**What to do.** Run 'af up' to create one. This is not a missing golden: nothing has been branched for this environment yet.
+**What to do.** Run 'af up' to create one.
 
 | | |
 | --- | --- |
@@ -740,9 +740,9 @@ No database branch exists for {env}.
 
 ### AF-DB-015
 
-The published golden {version} in {store} was made for a different project.
+The published masked copy {version} in {store} belongs to a different project.
 
-**What to do.** Name a version this project published with 'af golden pull <version>', or run 'af golden refresh' on a machine that can reach the source. A store is shared, so the newest object in it is not necessarily yours.
+**What to do.** Run 'af golden pull <version>' with a version this project published. Or run 'af golden refresh' on a machine that can reach the source database.
 
 | | |
 | --- | --- |
@@ -752,9 +752,9 @@ The published golden {version} in {store} was made for a different project.
 
 ### AF-DB-016
 
-database.source_url_env names {variable}, and no configured source has a value for it.
+database.source_url_env names {variable}, but no configured source has a value for it.
 
-**What to do.** Put the read only connection string of the database to copy in one of the searched sources: export {variable} in this shell, add it to .env, or run 'af secret set {variable}'. To build a golden with no production behind it, remove database.source_url_env and set database.seed instead.
+**What to do.** Set {variable} to a read only connection string for the database to copy. Export it in this shell, add it to .env, or run 'af secret set {variable}'. To work without a production database, remove database.source_url_env and set database.seed.
 
 | | |
 | --- | --- |
@@ -764,9 +764,9 @@ database.source_url_env names {variable}, and no configured source has a value f
 
 ### AF-DB-017
 
-The role in the connection string cannot read all of the source database: {detail}
+The role in the connection string cannot read the whole source database: {detail}
 
-**What to do.** Grant what is listed, in every schema and not only public: 'GRANT USAGE ON SCHEMA <schema> TO <role>', 'GRANT SELECT ON ALL TABLES IN SCHEMA <schema> TO <role>', and the same for ALL SEQUENCES. Anything listed as row level security needs 'ALTER ROLE <role> BYPASSRLS' instead, which no grant provides.
+**What to do.** Grant the access listed above, in every schema and not only public: 'GRANT USAGE ON SCHEMA <schema> TO <role>', 'GRANT SELECT ON ALL TABLES IN SCHEMA <schema> TO <role>', and the same for ALL SEQUENCES. For anything listed as row level security, run 'ALTER ROLE <role> BYPASSRLS', because a grant is not enough.
 
 | | |
 | --- | --- |
@@ -776,9 +776,9 @@ The role in the connection string cannot read all of the source database: {detai
 
 ### AF-DB-018
 
-Row level security stops pg_dump from reading the source as this role: {detail}
+Row level security stops pg_dump from reading the source database with this role: {detail}
 
-**What to do.** Copy as a role that is exempt, with 'ALTER ROLE <role> BYPASSRLS', or as the owner of the tables where row level security is not forced. Postgres refuses rather than filtering because a dump taken under a policy carries only the rows that role can see, and nothing in it would say so.
+**What to do.** Run 'ALTER ROLE <role> BYPASSRLS', or connect as the owner of the tables if row level security is not forced on them.
 
 | | |
 | --- | --- |
@@ -790,7 +790,7 @@ Row level security stops pg_dump from reading the source as this role: {detail}
 
 {program} stopped while copying the source database: {detail}
 
-**What to do.** Run {program} yourself against the same connection string to see the whole transcript, or run this command again with -v. The copy only ever reads the source, so nothing in it was changed.
+**What to do.** Run this command again with -v, or run {program} yourself with the same connection string, to see the full output. Your source database was only read, so nothing in it changed.
 
 | | |
 | --- | --- |
@@ -800,9 +800,9 @@ Row level security stops pg_dump from reading the source as this role: {detail}
 
 ### AF-DB-020
 
-Personas cannot be provisioned because {provider} creates users only through its own API, and no sandbox tenant is configured.
+Test users cannot be created, because {provider} only creates users through its own API and no sandbox tenant is configured.
 
-**What to do.** Point auth.url or auth.domain at a sandbox, development or staging tenant and set auth.sandbox: true, so that personas are never created in production.
+**What to do.** Set auth.url or auth.domain to a sandbox, development or staging tenant, and set auth.sandbox: true. Never use your production tenant.
 
 | | |
 | --- | --- |
@@ -812,9 +812,9 @@ Personas cannot be provisioned because {provider} creates users only through its
 
 ### AF-DB-021
 
-{provider} rejected the admin token used to create personas.
+{provider} rejected the admin token used to create test users.
 
-**What to do.** Check that the variable named by auth.token_env holds a key for the sandbox tenant with permission to create users.
+**What to do.** Check the variable named by auth.token_env. It must hold a key for the sandbox tenant that is allowed to create users.
 
 | | |
 | --- | --- |
@@ -824,9 +824,9 @@ Personas cannot be provisioned because {provider} creates users only through its
 
 ### AF-DB-022
 
-No table that looks like a users table was found, so there is nowhere to create the personas that sign in.
+No users table was found, so the test users that sign in could not be created.
 
-**What to do.** Name the table with auth.table if it is there under a name this did not recognise, use auth.adapter: seed to have the personas seeded instead, or give a persona 'login: none' if it never signs in, in which case no account is needed.
+**What to do.** Set auth.table to the name of your users table. If you create users another way, set auth.adapter: seed to run your own command for each test user. If a test user never signs in, give it 'login: none' under personas.
 
 | | |
 | --- | --- |
@@ -836,9 +836,9 @@ No table that looks like a users table was found, so there is nowhere to create 
 
 ### AF-DB-023
 
-The source database answered and refused the connection: {detail}
+The source database refused the connection: {detail}
 
-**What to do.** Check the value of the variable named by database.source_url_env. The host and port are right, because a server replied, so it is the user, the password or the database name that is not.
+**What to do.** Check the user, password and database name in the variable named by database.source_url_env. The host and port are right, because a server replied.
 
 | | |
 | --- | --- |
@@ -848,9 +848,9 @@ The source database answered and refused the connection: {detail}
 
 ### AF-DB-024
 
-The value of the variable named by database.source_url_env is not a connection string: {detail}
+The variable named by database.source_url_env does not hold a valid connection string: {detail}
 
-**What to do.** Give it the URL form, 'postgres://user:password@host:5432/dbname', with any character outside A to Z, 0 to 9 and '-._~' in the password percent encoded.
+**What to do.** Use the form 'postgres://user:password@host:5432/dbname'. In the password, percent encode any character outside A to Z, 0 to 9 and '-._~'.
 
 | | |
 | --- | --- |
@@ -860,9 +860,9 @@ The value of the variable named by database.source_url_env is not a connection s
 
 ### AF-DB-025
 
-Personas cannot be provisioned in {provider} because the admin token it was given is empty.
+Test users cannot be created in {provider}, because the admin token is empty.
 
-**What to do.** Set the variable auth.token_env names to the tenant's admin token. A hosted persona's password is derived from that token, so an empty one is refused rather than used as a key.
+**What to do.** Set the variable named by auth.token_env to the sandbox tenant's admin token.
 
 | | |
 | --- | --- |
@@ -872,9 +872,9 @@ Personas cannot be provisioned in {provider} because the admin token it was give
 
 ### AF-DB-030
 
-Migrations failed on the branch: {detail}
+Your migrations failed on the test database: {detail}
 
-**What to do.** The rehearsal names the statement that failed and times the ones before it. Fix the migration and push again: a migration that fails on a branch with production's shape is one that would have failed in production.
+**What to do.** The report names the statement that failed. Fix the migration and push again. It could fail the same way in production.
 
 | | |
 | --- | --- |
@@ -884,9 +884,9 @@ Migrations failed on the branch: {detail}
 
 ### AF-DB-031
 
-The migration finding {rule} fails this project's policy: {detail}
+The migration check {rule} fails this project's policy: {detail}
 
-**What to do.** The report above names the table and the statement. Fix the migration, or lower the rule to 'warn' in the manifest's policy block.
+**What to do.** The report above names the table and the statement. Fix the migration, or set the rule to 'warn' in the policy block of antifailure.yaml.
 
 | | |
 | --- | --- |
@@ -896,9 +896,9 @@ The migration finding {rule} fails this project's policy: {detail}
 
 ### AF-DB-032
 
-The previous release does not survive this migration: {detail}
+The previous version of your app breaks after this migration: {detail}
 
-**What to do.** A rolling deploy runs both releases at once, so make the change backward compatible: add the new column and write to both, migrate the readers, and drop the old one in a later deploy.
+**What to do.** Both versions run at once during a rolling deploy, so split the change. Add the new column and write to both, then move the readers over, then drop the old column in a later deploy.
 
 | | |
 | --- | --- |
@@ -908,9 +908,9 @@ The previous release does not survive this migration: {detail}
 
 ### AF-DB-033
 
-The migrations were not rehearsed, so this run says nothing about them: {detail}
+Your migrations were not tested in this run: {detail}
 
-**What to do.** The report above names what was missing. Fix that, or pass --no-rehearsal to say the run is deliberately without it: a check that could not run must not exit like one that passed.
+**What to do.** The report above names what was missing. Fix that and run again, or pass --no-rehearsal to skip the migration test on purpose.
 
 | | |
 | --- | --- |
@@ -922,7 +922,7 @@ The migrations were not rehearsed, so this run says nothing about them: {detail}
 
 The Postgres server named by {variable}, at {host}, could not be reached: {detail}
 
-**What to do.** The pgurl provider keeps goldens and branches on a server you name, which is not your source database. Check that {variable} holds a connection string for a server this machine can reach.
+**What to do.** Check that {variable} holds a connection string for a server this machine can reach. The pgurl provider keeps masked copies and environment databases on this server. It is separate from your source database.
 
 | | |
 | --- | --- |
@@ -932,9 +932,9 @@ The Postgres server named by {variable}, at {host}, could not be reached: {detai
 
 ### AF-DB-035
 
-The role {role} on {host} may not create databases.
+The role {role} on {host} is not allowed to create databases.
 
-**What to do.** The pgurl provider makes one database per golden and one per environment, so the role named by {variable} needs CREATEDB. Run: ALTER ROLE {role} CREATEDB, as a role that may grant it. A managed Postgres that gives you no such role cannot hold the goldens: keep it as database.source_url_env, which needs read access only, and point {variable} at a Postgres you administer.
+**What to do.** Run: ALTER ROLE {role} CREATEDB, as a role that may grant it. The pgurl provider needs this for the role in {variable}, because it creates a database for each masked copy and each environment. If your managed Postgres does not allow it, point {variable} at a Postgres you administer. You can still use the managed one as database.source_url_env, which only needs read access.
 
 | | |
 | --- | --- |
@@ -944,9 +944,9 @@ The role {role} on {host} may not create databases.
 
 ### AF-DB-036
 
-The database {database} on {host} was not created by Antifailure and will not be dropped or written to.
+Antifailure did not create the database {database} on {host}, so it will not write to it or drop it.
 
-**What to do.** Rename or remove that database yourself if it is disposable, or point the provider at a server that does not already hold one by that name. Nothing here is deleted on the strength of its name.
+**What to do.** Rename the database, or remove it yourself if you do not need it. You can also point the provider at a server that has no database with that name.
 
 | | |
 | --- | --- |
@@ -956,9 +956,9 @@ The database {database} on {host} was not created by Antifailure and will not be
 
 ### AF-DB-037
 
-The role {role} on {host} may not create databases, and {vendor} does not let you grant it.
+The role {role} on {host} is not allowed to create databases, and {vendor} does not let you grant it.
 
-**What to do.** On {vendor} the fix AF-DB-035 gives is not available: {reason}. Keep {vendor} as database.source_url_env, which needs read access only, and point {variable} at a Postgres you administer, which is where the goldens and the branches are made. The verdict was read from {citation}.
+**What to do.** Point {variable} at a Postgres you administer, where the masked copies and environment databases can be created. The fix in AF-DB-035 does not work on {vendor}: {reason}. You can still use {vendor} as database.source_url_env, which only needs read access. Source: {citation}.
 
 | | |
 | --- | --- |
@@ -968,9 +968,9 @@ The role {role} on {host} may not create databases, and {vendor} does not let yo
 
 ### AF-DB-038
 
-The image {image} declares {volume} as a volume, and the golden's data directory {datadir} is inside it.
+The image {image} cannot hold a masked copy, because it declares {volume} as a volume and the data directory {datadir} is inside it.
 
-**What to do.** A golden is the container's filesystem committed, and anything written under a declared volume is written to an anonymous volume instead, so this image would publish a golden holding no rows and report success. Use an image that does not declare a volume over that path, or rebuild yours without it.
+**What to do.** Use an image that does not declare a volume over that path, or rebuild yours without it. Data in a declared volume is not saved with the image, so the masked copy would be empty.
 
 | | |
 | --- | --- |
@@ -980,9 +980,9 @@ The image {image} declares {volume} as a volume, and the golden's data directory
 
 ### AF-DB-039
 
-The image {image} runs Postgres {found} and database.version declares {declared}.
+The image {image} runs Postgres {found}, but database.version is {declared}.
 
-**What to do.** Set database.version to {found}, or name an image built on {declared}. The two are checked rather than trusted because every branch of this golden would run a Postgres your application does not, and nothing later in the run would notice.
+**What to do.** Set database.version to {found}, or use an image built on {declared}.
 
 | | |
 | --- | --- |
@@ -992,9 +992,9 @@ The image {image} runs Postgres {found} and database.version declares {declared}
 
 ### AF-DB-040
 
-The extension {extension} named by database.extensions could not be created in the image {image}.
+The extension {extension} from database.extensions could not be created in the image {image}.
 
-**What to do.** Name an image that carries {extension} and set database.image to it, or drop {extension} from database.extensions. An extension is files on the server's disk before it is anything in a database, so no amount of SQL adds one the image does not have: pgvector/pgvector, postgis/postgis and timescale/timescaledb are the published images for the common ones.
+**What to do.** Set database.image to an image that includes {extension}, or remove {extension} from database.extensions. Common images are pgvector/pgvector, postgis/postgis and timescale/timescaledb.
 
 | | |
 | --- | --- |
@@ -1004,9 +1004,9 @@ The extension {extension} named by database.extensions could not be created in t
 
 ### AF-DB-041
 
-Nothing reached the golden: the verification read 0 tables, and {origin} declares where its contents come from.
+The masked copy is empty: the check found 0 tables. Its data should come from {origin}.
 
-**What to do.** Check what {origin} names: a seed command that exits 0 without writing, or a source database that turns out to be empty, both produce this. Then refresh again. The golden is not published and nothing can branch it, which is the point: a golden that holds nothing and reports itself verified is worse than one that fails, because the word verified is what the next environment relies on. To build a golden with no data behind it deliberately, declare neither database.source_url_env nor database.seed; a project that declares neither gets the schema its migrations build and no rows, and that is supported.
+**What to do.** Check {origin}, then refresh again. The seed command may exit 0 without writing anything, or the source database may be empty. This copy was not published, so no environment can use it. If you want a database with no data, remove both database.source_url_env and database.seed. You then get the tables your migrations create and no rows.
 
 | | |
 | --- | --- |
@@ -1016,9 +1016,9 @@ Nothing reached the golden: the verification read 0 tables, and {origin} declare
 
 ### AF-DB-042
 
-database.data_filesystem.size_bytes asks for {declared} bytes and the Docker daemon reports {memory} bytes of memory.
+database.data_filesystem.size_bytes asks for {declared} bytes, but Docker has {memory} bytes of memory.
 
-**What to do.** Lower database.data_filesystem.size_bytes to under half of that, or give the daemon more memory. The filesystem that key asks for is held in memory, which is what stops a disk_fill fault reaching the machine's disk; one larger than the machine would move the same problem from the disk to the memory, and a daemon killed for memory takes every other environment on it too.
+**What to do.** Lower database.data_filesystem.size_bytes to under half of Docker's memory, or give Docker more memory. This filesystem is held in memory, so one that is too large can crash Docker and every environment on it.
 
 | | |
 | --- | --- |
@@ -1028,9 +1028,9 @@ database.data_filesystem.size_bytes asks for {declared} bytes and the Docker dae
 
 ### AF-DB-043
 
-The data directory does not fit in the filesystem database.data_filesystem.size_bytes asks for: {used} bytes of data into {declared} bytes.
+The database does not fit in the size set by database.data_filesystem.size_bytes: it has {used} bytes of data and the limit is {declared} bytes.
 
-**What to do.** Raise database.data_filesystem.size_bytes above the size of the data directory, with room left over for the fault to fill. The copy is refused rather than truncated, because half a data directory is a database that starts and is missing rows.
+**What to do.** Raise database.data_filesystem.size_bytes above the size of the data directory, and leave room for the fault to fill.
 
 | | |
 | --- | --- |
@@ -1040,9 +1040,9 @@ The data directory does not fit in the filesystem database.data_filesystem.size_
 
 ### AF-DB-044
 
-The build {image} could not open the data directory of golden {version}, and the server said: {said}
+The database build {image} could not open the data in the masked copy {version}. The server said: {said}
 
-**What to do.** Read this as a finding about the two builds rather than as an environment that failed to start: one build wrote that data directory and the other would not open it. READ THE SERVER'S OWN WORDS ABOVE FIRST, because they name the cause and this list does not. A catalog version, a block size, a WAL format or a page layout one build does not accept all produce this, and so does a build that cannot take ownership of the directory, which says so as a permission or access error rather than as a format one. For a format disagreement, compare the two builds' pg_controldata output, or build the golden on the build you are comparing against by setting database.image to it. For an access error, the build has to be one whose entrypoint can chown the data directory, which the published images do as root before dropping privileges. Nothing was measured, and nothing can be until both builds read the same rows.
+**What to do.** Read the server's message above first, because it names the cause. If it reports a format problem, compare the pg_controldata output of the two builds, or set database.image to the build you are comparing against and make the masked copy again. If it reports a permission or access error, use a build whose entrypoint can chown the data directory, as the published images do. Nothing was measured.
 
 | | |
 | --- | --- |
@@ -1052,9 +1052,9 @@ The build {image} could not open the data directory of golden {version}, and the
 
 ### AF-DB-045
 
-The environment {env} is already running a database branch on {running} and this run asked for {asked}.
+The environment {env} already runs its database on {running}, but this run asked for {asked}.
 
-**What to do.** Tear the environment down with 'af down' and run the comparison again, or drop the image flag to measure the build it is already on. The branch is not replaced automatically: it is copy on write, so anything written since it was branched would be destroyed to answer a question about measurement, and it is not adopted either, because a run that asked for one build and measured another would report a difference and name the wrong reason for it.
+**What to do.** Run 'af down' and then run the comparison again. This deletes anything written to the environment's database. To keep it, remove the image flag and measure the build it already uses.
 
 | | |
 | --- | --- |
@@ -1064,9 +1064,9 @@ The environment {env} is already running a database branch on {running} and this
 
 ### AF-DB-046
 
-The MySQL at {host} did not complete a verified TLS connection, which a source on another machine requires: {detail}
+The MySQL server at {host} did not complete a verified TLS connection, which is required for a source on another machine: {detail}
 
-**What to do.** Give the server a certificate this machine trusts for {host}, which is the fix. If you accept the risk instead, say so in the address with ?tls=preferred, ?tls=skip-verify or ?tls=false; each lets anyone between here and {host} read the credential in the address and the unmasked rows it returns, which is why none of them is chosen for you.
+**What to do.** Give the server a certificate this machine trusts for {host}. If you accept the risk, add ?tls=preferred, ?tls=skip-verify or ?tls=false to the address. With any of these, someone between this machine and {host} can read the password and your unmasked rows.
 
 | | |
 | --- | --- |
@@ -1076,9 +1076,9 @@ The MySQL at {host} did not complete a verified TLS connection, which a source o
 
 ### AF-DB-047
 
-Supabase answered the request to create branch {name} with the default branch of project {project}, which is production itself, and created no preview branch.
+Supabase did not create the preview branch {name}. It returned the default branch of project {project}, which is your production database.
 
-**What to do.** Run the command again, because a project's first branch request can register production as its default branch instead of creating one; nothing was connected to, written or deleted, and the default branch now carrying the name {name} can be renamed back in the Supabase dashboard under Branches.
+**What to do.** Run the command again. Supabase can do this on a project's first branch request. Antifailure did not connect to, write to or delete anything. If the default branch is now called {name}, rename it back in the Supabase dashboard under Branches.
 
 | | |
 | --- | --- |
@@ -1088,9 +1088,9 @@ Supabase answered the request to create branch {name} with the default branch of
 
 ### AF-DB-048
 
-The Supabase branch {branch} is the default branch of project {project}, which is production itself, so the request to {action} it was refused and nothing was sent.
+The Supabase branch {branch} is the default branch of project {project}, which is your production database. The request to {action} it was refused and nothing was sent.
 
-**What to do.** Check which branch this environment or golden records with 'af env list' and the Branches page of the Supabase dashboard; a default branch that carries an af- name can be renamed back there and is never changed by Antifailure.
+**What to do.** Check which branch this environment or masked copy uses, with 'af env list' and the Branches page of the Supabase dashboard. If your default branch has a name that starts with af-, rename it back there. Antifailure never changes it.
 
 | | |
 | --- | --- |
@@ -1100,9 +1100,9 @@ The Supabase branch {branch} is the default branch of project {project}, which i
 
 ### AF-DB-049
 
-A request to {action} a Supabase branch was refused because no branch id was given, and nothing was sent.
+A request to {action} a Supabase branch had no branch id, so it was not sent.
 
-**What to do.** This is a fault in how the command found this environment's branch, not in your configuration. Run 'af env list' to see whether the environment has a database branch recorded, and report the command you ran.
+**What to do.** This is a bug in Antifailure, and your configuration is fine. Run 'af env list' to see whether the environment has a database branch, then report the command you ran.
 
 | | |
 | --- | --- |
@@ -1112,9 +1112,9 @@ A request to {action} a Supabase branch was refused because no branch id was giv
 
 ### AF-DB-050
 
-The Supabase branch for this environment could not be switched away from the project's mail provider ({reason}), so the environment was removed. Antifailure sent no mail.
+The environment was removed, because its Supabase branch could not be disconnected from your project's mail provider ({reason}). Antifailure sent no mail.
 
-**What to do.** Run 'af up' again. If it fails the same way, check that the Supabase access token may edit auth settings of branch projects, and run 'af env list' to confirm nothing was left behind.
+**What to do.** Run 'af up' again. If it fails the same way, check that your Supabase access token may edit auth settings of branch projects. Run 'af env list' to confirm nothing was left behind.
 
 | | |
 | --- | --- |
@@ -1124,9 +1124,9 @@ The Supabase branch for this environment could not be switched away from the pro
 
 ### AF-DB-051
 
-The environment's database belongs to another running checkout ({checkout}) and cannot be used. Run 'af down' in that checkout, or wait until the lease expires at {expiry}.
+This environment's database is in use by another checkout ({checkout}). Its lease expires at {expiry}.
 
-**What to do.** Run 'af down' in the other checkout, or wait until the lease expires. If the other checkout is on another machine, you must wait for the lease to expire.
+**What to do.** Run 'af down' in the other checkout, or wait until the lease expires. If the other checkout is on another machine, you must wait.
 
 | | |
 | --- | --- |
@@ -1140,7 +1140,7 @@ The environment's database belongs to another running checkout ({checkout}) and 
 
 No application could be detected in {path}.
 
-**What to do.** Declare your services by hand in antifailure.yaml; the manifest reference lists the minimum fields.
+**What to do.** Add your services to antifailure.yaml by hand. The antifailure.yaml reference lists the minimum fields.
 
 | | |
 | --- | --- |
@@ -1150,9 +1150,9 @@ No application could be detected in {path}.
 
 ### AF-DET-004
 
-Detection could not decide {question}, and there is no default to fall back on.
+af init could not work out {question}, and there is no default.
 
-**What to do.** Answer it with --answer {id}=<value>, or run 'af init' from a terminal so it can ask.
+**What to do.** Answer it with --answer {id}=<value>, or run 'af init' in a terminal so it can ask you.
 
 | | |
 | --- | --- |
@@ -1162,9 +1162,9 @@ Detection could not decide {question}, and there is no default to fall back on.
 
 ### AF-DET-005
 
-Detection produced a draft that is not a valid manifest, so nothing was written and {path} does not exist: {detail}
+The antifailure.yaml that af init generated is not valid, so nothing was written to {path}: {detail}
 
-**What to do.** The detail names the field that was refused and why. Correct that value in the file detection read it from, then run af init again. If nothing in the repository is wrong, this is a defect in Antifailure and worth reporting with the detail above.
+**What to do.** The message names the field and the reason. Correct that value in the project file it came from, then run af init again. If your project is correct, report this as a bug in Antifailure and include the message.
 
 | | |
 | --- | --- |
@@ -1174,7 +1174,7 @@ Detection produced a draft that is not a valid manifest, so nothing was written 
 
 ### AF-DET-006
 
---answer {id}=... does not name anything in this repository.
+--answer {id}=... does not match any question about this repository.
 
 **What to do.** Use one of: {known}
 
@@ -1188,7 +1188,7 @@ Detection produced a draft that is not a valid manifest, so nothing was written 
 
 The changed files between {base} and {head} could not be read: {detail}
 
-**What to do.** Fetch the base branch before running 'af change'. A checkout cloned one commit deep shares no history with it, which is what 'fetch-depth: 0' fixes in a GitHub Actions job.
+**What to do.** Fetch the base branch, then run 'af change' again. In a GitHub Actions job, set 'fetch-depth: 0' on the checkout step.
 
 | | |
 | --- | --- |
@@ -1200,7 +1200,7 @@ The changed files between {base} and {head} could not be read: {detail}
 
 The diff at {path} could not be read: {detail}
 
-**What to do.** Produce it with 'git diff --unified=0 base...head'; this reads git's own unified format and nothing else.
+**What to do.** Create the file with 'git diff --unified=0 base...head'. Only git's unified diff format is supported.
 
 | | |
 | --- | --- |
@@ -1212,9 +1212,9 @@ The diff at {path} could not be read: {detail}
 
 ### AF-DSC-001
 
-The security check {rule} proved a vulnerability against the sanitized twin: {detail}
+The security check {rule} found a vulnerability in your app and proved it in the test environment: {detail}
 
-**What to do.** Open the finding for the location it was proved at and its fix, then re-run the rehearsal. The offending value is never shown; it lives in the copy of production.
+**What to do.** Open the finding to see where it is and how to fix it, then run the test again. The exposed value is never shown.
 
 | | |
 | --- | --- |
@@ -1224,9 +1224,9 @@ The security check {rule} proved a vulnerability against the sanitized twin: {de
 
 ### AF-DSC-002
 
-The security check {rule} refused this change on policy grounds: {detail}
+The security check {rule} does not allow this change: {detail}
 
-**What to do.** Open the finding for what to change. If the change is intended, set its key in the manifest's policy block. The offending value is never shown.
+**What to do.** Open the finding to see what to change. If the change is intended, set its key in the policy block of antifailure.yaml. The exposed value is never shown.
 
 | | |
 | --- | --- |
@@ -1238,7 +1238,7 @@ The security check {rule} refused this change on policy grounds: {detail}
 
 ### AF-EE-004
 
-The license covers {seats} seats and they are all in use.
+All {seats} seats on your license are in use.
 
 **What to do.** Remove an inactive member, or ask for more seats at https://antifailure.dev/contact. No existing member was removed.
 
@@ -1250,9 +1250,9 @@ The license covers {seats} seats and they are all in use.
 
 ### AF-EE-010
 
-Organization policy {policy} refuses this environment: {detail}
+Your organization's policy {policy} does not allow this environment: {detail}
 
-**What to do.** Ask an organization administrator to review {policy}, or bring the repository into compliance.
+**What to do.** Change the repository to follow the policy, or ask an organization administrator to review {policy}.
 
 | | |
 | --- | --- |
@@ -1262,9 +1262,9 @@ Organization policy {policy} refuses this environment: {detail}
 
 ### AF-EE-011
 
-This manifest declares {count} placement targets and {feature} is not licensed here.
+antifailure.yaml lists {count} places to run environments, and your license does not include {feature}.
 
-**What to do.** Reduce runtime.targets to one, or install a license carrying {feature}. Nothing was created, and every setting in the manifest is preserved.
+**What to do.** Reduce runtime.targets to one, or install a license that includes {feature}. Nothing was created, and antifailure.yaml was not changed.
 
 | | |
 | --- | --- |
@@ -1274,9 +1274,9 @@ This manifest declares {count} placement targets and {feature} is not licensed h
 
 ### AF-EE-012
 
-The provider {provider} needs the {feature} feature: {reason}
+The provider {provider} needs a license with the {feature} feature: {reason}
 
-**What to do.** Install a licence that includes {feature}, or use a provider built into the engine. Nothing was created, and removing what already exists is never refused for this reason.
+**What to do.** Install a license that includes {feature}, or use a built in provider. Nothing was created. You can still remove what already exists.
 
 | | |
 | --- | --- |
@@ -1288,9 +1288,9 @@ The provider {provider} needs the {feature} feature: {reason}
 
 ### AF-EXT-001
 
-This build cannot honor one of its own extension registrations: {detail}
+This build of af has an extension it cannot use: {detail}
 
-**What to do.** Fix the registration in the binary that made it. Nothing was created.
+**What to do.** Fix the extension's registration in the code that built this binary. Nothing was created.
 
 | | |
 | --- | --- |
@@ -1300,9 +1300,9 @@ This build cannot honor one of its own extension registrations: {detail}
 
 ### AF-EXT-002
 
-The registered {socket} {name} returned nothing and reported no error.
+The {socket} extension {name} returned nothing and reported no error.
 
-**What to do.** Fix the registration to return either something usable or an error saying why it could not. Nothing was created.
+**What to do.** Fix the extension so it returns a usable value or an error. Nothing was created.
 
 | | |
 | --- | --- |
@@ -1314,9 +1314,9 @@ The registered {socket} {name} returned nothing and reported no error.
 
 ### AF-FID-001
 
-The environment does not reproduce {dimension}, which the manifest requires: {detail}
+The environment does not match production on {dimension}, which antifailure.yaml requires: {detail}
 
-**What to do.** Fix what the inventory names, or remove {dimension} from fidelity.require.
+**What to do.** Fix what the message names, or remove {dimension} from fidelity.require.
 
 | | |
 | --- | --- |
@@ -1326,9 +1326,9 @@ The environment does not reproduce {dimension}, which the manifest requires: {de
 
 ### AF-FID-002
 
-{dimension} is required and could not be measured, so it is neither met nor broken: {detail}
+antifailure.yaml requires {dimension} to match production, but it could not be measured: {detail}
 
-**What to do.** Run 'af fidelity' to see what could not be measured, and fix that before trusting the requirement.
+**What to do.** Run 'af fidelity' to see what could not be measured. Fix that, then run again.
 
 | | |
 | --- | --- |
@@ -1352,9 +1352,9 @@ Nothing ran, because of the fork policy on the base branch. {detail}
 
 ### AF-GH-004
 
-The github block could not be added to {path}, so the manifest was left as it was: {detail}
+The github block could not be added to {path}, so the file was not changed: {detail}
 
-**What to do.** Add 'github: {mode: actions, comment: true, fork_policy: label}' to the manifest by hand, then run 'af explain' to check it.
+**What to do.** Add 'github: {mode: actions, comment: true, fork_policy: label}' to antifailure.yaml by hand, then run 'af explain' to check it.
 
 | | |
 | --- | --- |
@@ -1366,9 +1366,9 @@ The github block could not be added to {path}, so the manifest was left as it wa
 
 ### AF-INF-002
 
-The provider rate limited this operation and asked to wait {retry_after}.
+The provider is limiting how often it can be called, and asked to wait {retry_after}.
 
-**What to do.** The engine retries automatically. If this persists, lower the concurrency in the manifest.
+**What to do.** Antifailure retries by itself. If this keeps happening, lower the concurrency in antifailure.yaml.
 
 | | |
 | --- | --- |
@@ -1380,9 +1380,9 @@ The provider rate limited this operation and asked to wait {retry_after}.
 
 ### AF-LOD-010
 
-Load could not be generated: {detail}
+The load test could not run: {detail}
 
-**What to do.** Bring the environment up with 'af up', and check the load section of the manifest.
+**What to do.** Start the environment with 'af up', then check the load section of antifailure.yaml.
 
 | | |
 | --- | --- |
@@ -1392,9 +1392,9 @@ Load could not be generated: {detail}
 
 ### AF-LOD-011
 
-Load exceeded {count} thresholds the manifest sets.
+The load test went over {count} of the limits in antifailure.yaml.
 
-**What to do.** The breaches are listed above, worst first. Raise the threshold or fix the regression.
+**What to do.** They are listed above, worst first. Fix the slowdown, or raise the limit.
 
 | | |
 | --- | --- |
@@ -1406,7 +1406,7 @@ Load exceeded {count} thresholds the manifest sets.
 
 There is no load source called {source}.
 
-**What to do.** Use otel for an OpenTelemetry trace export, access_log for a combined format log, or none. Both file sources read source_config.path.
+**What to do.** Use otel for an OpenTelemetry trace export, access_log for a combined format log, or none. otel and access_log read the file at source_config.path.
 
 | | |
 | --- | --- |
@@ -1418,7 +1418,7 @@ There is no load source called {source}.
 
 The scenario at {path} could not be read: {detail}
 
-**What to do.** Fix the document, then run 'af doctor' to revalidate the manifest.
+**What to do.** Fix the scenario file, then run 'af doctor' to check it again.
 
 | | |
 | --- | --- |
@@ -1428,9 +1428,9 @@ The scenario at {path} could not be read: {detail}
 
 ### AF-LOD-014
 
-{count} scenario assertions did not hold.
+{count} scenario checks failed.
 
-**What to do.** Each one is listed above with what it measured. Fix the regression, or change what the scenario asks for.
+**What to do.** Each one is listed above with its measured value. Fix the regression, or change what the scenario expects.
 
 | | |
 | --- | --- |
@@ -1440,9 +1440,9 @@ The scenario at {path} could not be read: {detail}
 
 ### AF-LOD-015
 
-The scenario {scenario} proved nothing: {detail}
+The scenario {scenario} checked nothing: {detail}
 
-**What to do.** A scenario is blocked when a route it sends is not named in load.safe_routes, and unverified when an assertion names a step that nothing sent. Both are fixed in the manifest or in the scenario document.
+**What to do.** If the scenario was blocked, add the routes it sends to load.safe_routes. If a check could not be measured, correct the step name it uses in the scenario file.
 
 | | |
 | --- | --- |
@@ -1452,9 +1452,9 @@ The scenario {scenario} proved nothing: {detail}
 
 ### AF-LOD-016
 
-The p95_increase threshold proved nothing: {detail}
+The p95_increase limit could not be checked: {detail}
 
-**What to do.** The threshold divides a measured p95 by production's own p95 for that route, and only a trace export carries one. Read the traffic with source: otel, or judge the run on error_rate alone.
+**What to do.** This limit needs production's own p95 for each route, which only a trace export has. Set source: otel, or use error_rate alone.
 
 | | |
 | --- | --- |
@@ -1466,7 +1466,7 @@ The p95_increase threshold proved nothing: {detail}
 
 The SQL workload could not be run: {detail}
 
-**What to do.** Bring the environment up with 'af up', then check the load.sql section of the manifest and the workload document it names.
+**What to do.** Start the environment with 'af up'. Then check the load.sql section of antifailure.yaml and the workload file it names.
 
 | | |
 | --- | --- |
@@ -1476,9 +1476,9 @@ The SQL workload could not be run: {detail}
 
 ### AF-LOD-018
 
-The SQL workload's clients could not all connect: {detail}
+Some clients of the SQL workload could not connect, so it did not run: {detail}
 
-**What to do.** Lower load.sql.clients, or raise max_connections on the database. A run at a concurrency nobody chose measures nothing, so this refuses rather than running with fewer.
+**What to do.** Lower load.sql.clients, or raise max_connections on the database.
 
 | | |
 | --- | --- |
@@ -1488,9 +1488,9 @@ The SQL workload's clients could not all connect: {detail}
 
 ### AF-LOD-019
 
-The statement statistics could not be read: {detail}
+The database's query statistics could not be read: {detail}
 
-**What to do.** A derived mix needs pg_stat_statements. Start the database with -c shared_preload_libraries=pg_stat_statements, or declare the workload with load.sql.source set to declared.
+**What to do.** Start the database with -c shared_preload_libraries=pg_stat_statements. Or list the queries yourself and set load.sql.source to declared.
 
 | | |
 | --- | --- |
@@ -1500,9 +1500,9 @@ The statement statistics could not be read: {detail}
 
 ### AF-LOD-020
 
-No statement could be taken from the statistics: {detail}
+No query to run was found in the database's statistics: {detail}
 
-**What to do.** Send traffic at the environment first so the branch records what it ran, allow writes with load.sql.writes, or declare the workload instead.
+**What to do.** Send some traffic to the environment first, so the database records queries. You can also allow writes with load.sql.writes, or list the queries yourself.
 
 | | |
 | --- | --- |
@@ -1512,9 +1512,9 @@ No statement could be taken from the statistics: {detail}
 
 ### AF-LOD-021
 
-The SQL workload proved nothing: {detail}
+The SQL workload measured nothing: {detail}
 
-**What to do.** A run that committed no transaction has measured neither throughput nor latency. The errors above say why each attempt failed.
+**What to do.** Read the reason above, and any errors listed with it. If no transaction was committed, fix what stopped them, then run again.
 
 | | |
 | --- | --- |
@@ -1524,9 +1524,9 @@ The SQL workload proved nothing: {detail}
 
 ### AF-LOD-022
 
-{count} SQL workload thresholds were breached.
+The SQL workload went over {count} of the limits in antifailure.yaml.
 
-**What to do.** Each one is listed above with what it measured. Fix the regression, or change what the manifest asks for.
+**What to do.** Each one is listed above with its measured value. Fix the regression, or raise the limit.
 
 | | |
 | --- | --- |
@@ -1536,9 +1536,9 @@ The SQL workload proved nothing: {detail}
 
 ### AF-LOD-023
 
-The base branch comparison exceeded thresholds the manifest sets: {detail}
+This build went over your limits when compared with the base branch: {detail}
 
-**What to do.** Read the per route table in the report: it names the base branch p95 and this build's beside each other. Raise the limit under load.comparison.thresholds if the change is deliberate, and remember a difference between two sequential runs on one host is not a controlled experiment.
+**What to do.** The table of routes in the report shows the p95 of both versions. Fix the slowdown, or raise the limit under load.comparison.thresholds if the change is deliberate. The two versions ran one after the other on one machine, so small differences can be noise.
 
 | | |
 | --- | --- |
@@ -1548,9 +1548,9 @@ The base branch comparison exceeded thresholds the manifest sets: {detail}
 
 ### AF-LOD-024
 
-The base branch comparison judged nothing: {detail}
+The comparison with the base branch measured nothing: {detail}
 
-**What to do.** Every declared threshold went unmeasured, which is not a clean comparison. Check that both sides sent the same routes: a route served on one side only has no counterpart to be compared against, and a run that sent nothing has none at all.
+**What to do.** Check that both versions received traffic on the same routes. A route that exists in only one version cannot be compared.
 
 | | |
 | --- | --- |
@@ -1574,9 +1574,9 @@ No antifailure.yaml was found in {path} or any parent directory.
 
 ### AF-MAN-002
 
-The manifest at {path} is not valid: {detail}
+The antifailure.yaml at {path} is not valid: {detail}
 
-**What to do.** Fix the reported line, then run 'af doctor' to revalidate.
+**What to do.** Fix the reported line, then run 'af doctor' to check the file again.
 
 | | |
 | --- | --- |
@@ -1586,9 +1586,9 @@ The manifest at {path} is not valid: {detail}
 
 ### AF-MAN-003
 
-The manifest at {path} declares schema version {found}, which this build does not understand.
+The antifailure.yaml at {path} uses schema version {found}, which this build of af does not understand.
 
-**What to do.** Check the build you are running with 'af version' and install the build that supports version {found}.
+**What to do.** Run 'af version' to see your build, then install one that supports version {found}.
 
 | | |
 | --- | --- |
@@ -1598,9 +1598,9 @@ The manifest at {path} declares schema version {found}, which this build does no
 
 ### AF-MAN-005
 
-The manifest at {path} is larger than the {limit} limit.
+The antifailure.yaml at {path} is larger than the {limit} limit.
 
-**What to do.** Split the configuration or remove generated content; a manifest describes services, it does not contain them.
+**What to do.** Remove generated or copied content from the file. It should only describe your services.
 
 | | |
 | --- | --- |
@@ -1610,9 +1610,9 @@ The manifest at {path} is larger than the {limit} limit.
 
 ### AF-MAN-007
 
-A manifest already exists at {path}, and af init does not merge into one.
+An antifailure.yaml already exists at {path}, and af init does not change an existing file.
 
-**What to do.** Edit the file to change it, or run 'af init --force' to replace it with a fresh detection. --force discards every edit in the file, so read it first.
+**What to do.** Edit the file yourself, or run 'af init --force' to replace it. --force discards every edit in the file, so read it first.
 
 | | |
 | --- | --- |
@@ -1624,9 +1624,9 @@ A manifest already exists at {path}, and af init does not merge into one.
 
 ### AF-MSK-001
 
-The golden {version} has no valid verification attestation and cannot be branched.
+The masked copy {version} has no valid report that it passed the scan for personal data, so no environment can use it.
 
-**What to do.** Run 'af golden verify {version}'; a golden is branchable only once verification has passed.
+**What to do.** Run 'af golden verify {version}' to scan it.
 
 | | |
 | --- | --- |
@@ -1636,9 +1636,9 @@ The golden {version} has no valid verification attestation and cannot be branche
 
 ### AF-MSK-002
 
-Verification found data matching {detector} in {table}.{column}.
+The scan of the masked copy found data matching {detector} in {table}.{column}.
 
-**What to do.** Add a masking rule for {table}.{column} and refresh the golden. The value itself is never printed.
+**What to do.** Add a masking rule for {table}.{column}, then run 'af golden refresh'. The value itself is never printed.
 
 | | |
 | --- | --- |
@@ -1650,7 +1650,7 @@ Verification found data matching {detector} in {table}.{column}.
 
 Masking could not run: {detail}
 
-**What to do.** The detail names what stopped it, column by column wherever masking had a schema to read, and each of those problems carries its own remedy: give the column a rule that preserves it, or change the table so masking can address a row in it. 'af mask plan' prints the same decisions for every column at once, and it reads the schema of a branch, so it has one to read only once 'af up' has made it.
+**What to do.** Fix each problem listed above. Give the column a rule that preserves it, or change the table so masking can address a row in it. Once 'af up' has created an environment, 'af mask plan' shows what happens to every column.
 
 | | |
 | --- | --- |
@@ -1660,9 +1660,9 @@ Masking could not run: {detail}
 
 ### AF-MSK-011
 
-Verification could not read {table}.{column}, so the golden was not verified: {detail}
+The scan could not read {table}.{column}, so the masked copy cannot be used: {detail}
 
-**What to do.** Grant the scanner read access to {table}.{column} and refresh the golden. A column the scan could not read is not a column that passed.
+**What to do.** Give the scanner read access to {table}.{column}, then run 'af golden refresh'.
 
 | | |
 | --- | --- |
@@ -1672,9 +1672,9 @@ Verification could not read {table}.{column}, so the golden was not verified: {d
 
 ### AF-MSK-012
 
-There is already a masking file at {path}, and 'af mask init' would overwrite the rules in it.
+A masking file already exists at {path}, and 'af mask init' would overwrite its rules.
 
-**What to do.** Edit the file, or pass --force to replace it with rules written from the schema.
+**What to do.** Edit the file yourself, or pass --force to replace your rules with new ones based on the schema.
 
 | | |
 | --- | --- |
@@ -1684,9 +1684,9 @@ There is already a masking file at {path}, and 'af mask init' would overwrite th
 
 ### AF-MSK-013
 
-Verification could not read {table}.{column} ({type}), no masking rule covers it, and its name says it holds a secret.
+{table}.{column} ({type}) may hold a secret, judging by its name. The scan could not read it and no masking rule covers it.
 
-**What to do.** Give {table}.{column} a rule in masking.yaml, nullify or hash_hex, and refresh the golden. A column the scan cannot read is masked by the rules or by nothing.
+**What to do.** Add a rule for {table}.{column} to masking.yaml, either nullify or hash_hex. Then run 'af golden refresh'.
 
 | | |
 | --- | --- |
@@ -1696,9 +1696,9 @@ Verification could not read {table}.{column} ({type}), no masking rule covers it
 
 ### AF-MSK-014
 
-The same identifier does not mask to the same value in every store: {detail}
+The same identifier is masked to different values in two databases: {detail}
 
-**What to do.** Give the two columns one rule, or one link, so both sides derive their subkey from the same identity. Until they do, a join across the two stores returns the wrong person and every report built on it is plausible.
+**What to do.** Give both columns the same masking rule or the same link. Until you do, joins between the two databases return the wrong people.
 
 | | |
 | --- | --- |
@@ -1708,9 +1708,9 @@ The same identifier does not mask to the same value in every store: {detail}
 
 ### AF-MSK-015
 
-The cross store check did not compare every store it was given: {detail}
+Some databases were left out of the check that compares masking between them: {detail}
 
-**What to do.** Give each datastore a source_url_env naming the variable that holds its connection string, export those variables, and make every store reachable from here. A store that was not compared is not a store that agreed.
+**What to do.** Set source_url_env on each datastore to the variable that holds its connection string. Export those variables, and check that this machine can reach every database.
 
 | | |
 | --- | --- |
@@ -1722,7 +1722,7 @@ The cross store check did not compare every store it was given: {detail}
 
 Masking was interrupted before it finished: {detail}
 
-**What to do.** Run it again against a fresh copy: 'af golden refresh' starts again from the source, and a branch that was partly masked has to be recreated with 'af down' and then 'af up' first, because masking a value that is already masked changes it.
+**What to do.** Start again from a fresh copy. For a masked copy, run 'af golden refresh'. For an environment, run 'af down' and then 'af up'. Do not mask the same data twice, because that changes values that are already masked.
 
 | | |
 | --- | --- |
@@ -1734,9 +1734,9 @@ Masking was interrupted before it finished: {detail}
 
 ### AF-NET-001
 
-The request to {host} was blocked by rule {rule}.
+The request to {host} was blocked by the network rule {rule}.
 
-**What to do.** Add an egress rule for {host} with the mode you intend, or leave it blocked.
+**What to do.** If your app needs {host}, add a rule for it under egress in antifailure.yaml. Otherwise leave it blocked.
 
 | | |
 | --- | --- |
@@ -1760,7 +1760,7 @@ The request to {host} was blocked by rule {rule}.
 
 No mock matched {method} {path} on {host}.
 
-**What to do.** A fixture skeleton was written to {suggestion}. Fill it in and run again.
+**What to do.** Fill in the example response that was written to {suggestion}, then run again.
 
 | | |
 | --- | --- |
@@ -1784,7 +1784,7 @@ No message matching {match} arrived within {timeout}.
 
 The webhook could not be delivered to {service}: {detail}
 
-**What to do.** Run 'af status' to check the service is up, and check the path against the manifest's webhook_path.
+**What to do.** Run 'af status' to check that the service is up. Then check that webhook_path in antifailure.yaml is the right path.
 
 | | |
 | --- | --- |
@@ -1794,9 +1794,9 @@ The webhook could not be delivered to {service}: {detail}
 
 ### AF-NET-013
 
-The environment tried to reach {hosts}, which nothing in the manifest mentions.
+The environment tried to reach {hosts}, which antifailure.yaml does not mention.
 
-**What to do.** Add an egress rule for it with the mode you intend, or set policy.egress_surprise to 'warn' to let the attempt through the check.
+**What to do.** Add a rule for it under egress. To let the check pass without one, set policy.egress_surprise to 'warn'.
 
 | | |
 | --- | --- |
@@ -1808,9 +1808,9 @@ The environment tried to reach {hosts}, which nothing in the manifest mentions.
 
 ### AF-ORC-001
 
-The manifest declares no oracle block, so there is nothing to compare.
+antifailure.yaml has no oracle block, so there is nothing to compare with the last version.
 
-**What to do.** Add an oracle block with at least one probe; the manifest reference has the shape.
+**What to do.** Add an oracle block with at least one probe. The antifailure.yaml reference shows the format.
 
 | | |
 | --- | --- |
@@ -1820,9 +1820,9 @@ The manifest declares no oracle block, so there is nothing to compare.
 
 ### AF-ORC-002
 
-The oracle is on and declares no requests to send.
+The comparison with the last version has no requests to send.
 
-**What to do.** Add at least one entry under oracle.probes. Both versions have to receive the same requests in the same order, so the plan is written down rather than discovered.
+**What to do.** Add at least one request under oracle.probes. Both versions receive the same requests in the same order.
 
 | | |
 | --- | --- |
@@ -1832,9 +1832,9 @@ The oracle is on and declares no requests to send.
 
 ### AF-ORC-003
 
-The baseline revision could not be resolved: {detail}
+The version to compare against could not be found: {detail}
 
-**What to do.** Set the base_ref of whichever block asked for the comparison, oracle.base_ref or load.comparison.base_ref, to a branch, tag, or commit this checkout can see, and fetch it if it is a remote ref. The flag that overrides either is --baseline.
+**What to do.** Set oracle.base_ref or load.comparison.base_ref to a branch, tag or commit that exists in this checkout. Fetch it first if it is only on the remote. The --baseline flag overrides both settings.
 
 | | |
 | --- | --- |
@@ -1844,9 +1844,9 @@ The baseline revision could not be resolved: {detail}
 
 ### AF-ORC-004
 
-The baseline and the candidate are both {commit}, so there is nothing to compare.
+Both versions are {commit}, so there is nothing to compare.
 
-**What to do.** Commit the change, or point oracle.base_ref at the revision you meant to compare against.
+**What to do.** Commit your change, or set oracle.base_ref to the version you want to compare against.
 
 | | |
 | --- | --- |
@@ -1856,9 +1856,9 @@ The baseline and the candidate are both {commit}, so there is nothing to compare
 
 ### AF-ORC-005
 
-The baseline revision {commit} could not be checked out: {detail}
+The version to compare against, {commit}, could not be checked out: {detail}
 
-**What to do.** Check that the commit is present in this clone; a shallow clone often is not deep enough to reach it.
+**What to do.** Check that this clone contains the commit. If it is a shallow clone, fetch more history.
 
 | | |
 | --- | --- |
@@ -1868,9 +1868,9 @@ The baseline revision {commit} could not be checked out: {detail}
 
 ### AF-ORC-006
 
-There is no web service to send requests to in the {side} environment.
+The {side} environment has no web service to send requests to.
 
-**What to do.** Declare a service of kind web in the manifest; the oracle compares HTTP responses and needs somewhere to send them.
+**What to do.** Add a service with kind web to antifailure.yaml. The comparison sends it HTTP requests.
 
 | | |
 | --- | --- |
@@ -1880,9 +1880,9 @@ There is no web service to send requests to in the {side} environment.
 
 ### AF-ORC-007
 
-The baseline environment did not come up: {detail}
+The environment for the version to compare against did not start: {detail}
 
-**What to do.** Bring the baseline revision up on its own with 'af up' from a checkout of it to see the build or migration failure in full.
+**What to do.** Check out that version and run 'af up' there to see the full build or migration error.
 
 | | |
 | --- | --- |
@@ -1892,9 +1892,9 @@ The baseline environment did not come up: {detail}
 
 ### AF-ORC-008
 
-The {side} branch could not be read for comparison: {detail}
+The {side} database could not be read for the comparison: {detail}
 
-**What to do.** Check the branch is reachable, or turn the contents comparison off with oracle.database.enabled: false to compare responses alone.
+**What to do.** Check that the database is reachable. To compare only responses, set oracle.database.enabled: false.
 
 | | |
 | --- | --- |
@@ -1904,9 +1904,9 @@ The {side} branch could not be read for comparison: {detail}
 
 ### AF-ORC-009
 
-The golden version {version} the comparison pinned is no longer present or no longer verified.
+The masked copy {version} that this comparison needs is gone or no longer verified.
 
-**What to do.** Run the comparison again; both sides branch one golden and the one the candidate used has gone.
+**What to do.** Run the comparison again. Both versions must use the same masked copy.
 
 | | |
 | --- | --- |
@@ -1916,9 +1916,9 @@ The golden version {version} the comparison pinned is no longer present or no lo
 
 ### AF-ORC-010
 
-The candidate behaves differently from the baseline: {detail}
+Your change behaves differently from the last version: {detail}
 
-**What to do.** Read the differences above. Each one is either the change you meant to make or a regression; raise oracle.fail_on if this class of difference is expected.
+**What to do.** Read the differences above and fix any you did not intend. If you expect this kind of difference, raise oracle.fail_on.
 
 | | |
 | --- | --- |
@@ -1930,9 +1930,9 @@ The candidate behaves differently from the baseline: {detail}
 
 ### AF-RPL-001
 
-Your replay evidence could not be prepared: {detail}
+The evidence for this replay could not be prepared: {detail}
 
-**What to do.** Inspect the incident, supply the named prerequisite, and retry. No replay verdict was reached.
+**What to do.** Fix what the message names, then run the replay again. There is no replay result yet.
 
 | | |
 | --- | --- |
@@ -1942,9 +1942,9 @@ Your replay evidence could not be prepared: {detail}
 
 ### AF-RPL-002
 
-Your replay is inconclusive: {detail}
+The replay has no clear result: {detail}
 
-**What to do.** Inspect the replay report and recover any pending environments before retrying.
+**What to do.** Read the replay report and clean up any environments it lists as pending. Then run the replay again.
 
 | | |
 | --- | --- |
@@ -1954,9 +1954,9 @@ Your replay is inconclusive: {detail}
 
 ### AF-RPL-003
 
-Your candidate did not satisfy the saved outcome assertion.
+Your changed agent did not produce the outcome the saved scenario expects.
 
-**What to do.** Inspect the candidate outcome, fix the agent, and run the same scenario again.
+**What to do.** Read the agent's outcome in the report and fix the agent. Then run the same scenario again.
 
 | | |
 | --- | --- |
@@ -1968,9 +1968,9 @@ Your candidate did not satisfy the saved outcome assertion.
 
 ### AF-RUN-001
 
-The command '{command}' is not available in this version.
+The command '{command}' is not available in this version of af.
 
-**What to do.** Run 'af --help' for the commands this binary carries and 'af version' for which build it is. 'af update' replaces it in place with the newest build, which may carry more.
+**What to do.** Run 'af --help' to list the commands, and 'af version' to see your version. 'af update' installs the newest version, which may have more commands.
 
 | | |
 | --- | --- |
@@ -1980,9 +1980,9 @@ The command '{command}' is not available in this version.
 
 ### AF-RUN-002
 
-The Docker daemon at {endpoint} could not be reached.
+Docker could not be reached at {endpoint}.
 
-**What to do.** Start Docker and run 'af doctor' to confirm; on macOS that is Docker Desktop.
+**What to do.** Start Docker, then run 'af doctor' to check it. On macOS, start Docker Desktop.
 
 | | |
 | --- | --- |
@@ -2064,9 +2064,9 @@ Docker has no room left for the environment: {detail}
 
 ### AF-RUN-030
 
-The environment could not be torn down completely; {count} resources are still recorded.
+The environment was not completely removed. Resources left: {count}.
 
-**What to do.** Run 'af down' again once the provider is reachable; the journal remembers what is left.
+**What to do.** Run 'af down' again once the provider is reachable. The cleanup log remembers what is left.
 
 | | |
 | --- | --- |
@@ -2076,9 +2076,9 @@ The environment could not be torn down completely; {count} resources are still r
 
 ### AF-RUN-040
 
-The environment could not be placed: {detail}
+The environment could not be started: {detail}
 
-**What to do.** Run 'af doctor' to check the runtime, then 'af down' to clear anything left behind.
+**What to do.** Run 'af doctor' to check your setup, then 'af down' to remove anything left behind.
 
 | | |
 | --- | --- |
@@ -2100,7 +2100,7 @@ The services depend on each other in a cycle: {cycle}
 
 ### AF-RUN-042
 
-Service {service} depends on {missing}, which the manifest does not declare.
+Service {service} depends on {missing}, but antifailure.yaml has no service with that name.
 
 **What to do.** Add a service called {missing}, or correct the depends_on entry.
 
@@ -2112,9 +2112,9 @@ Service {service} depends on {missing}, which the manifest does not declare.
 
 ### AF-RUN-043
 
-This cluster is not containing the environment: {detail}
+This Kubernetes cluster could not be shown to block the environment's network traffic: {detail}
 
-**What to do.** Use a cluster whose CNI enforces NetworkPolicy rather than only accepting it, then run 'af up' again.
+**What to do.** Use a cluster whose network plugin (CNI) enforces NetworkPolicy, then run 'af up' again. Some plugins accept a policy and do not enforce it.
 
 | | |
 | --- | --- |
@@ -2124,9 +2124,9 @@ This cluster is not containing the environment: {detail}
 
 ### AF-RUN-044
 
-This runtime cannot do that: {detail}
+The runtime this environment uses does not support that: {detail}
 
-**What to do.** Use the runtime that supports it, or run the command against an environment placed by one that does.
+**What to do.** Use a runtime that supports it, or run the command on an environment started by one that does.
 
 | | |
 | --- | --- |
@@ -2136,9 +2136,9 @@ This runtime cannot do that: {detail}
 
 ### AF-RUN-045
 
-{kind} {name} was not created by this runtime, so it was not removed.
+Antifailure did not create the {kind} {name}, so it was left alone.
 
-**What to do.** Remove it yourself if you meant to, or use an environment id this runtime placed. 'af env list' shows the ones it owns.
+**What to do.** Remove it yourself if you do not need it, or use a different environment id. 'af env list' shows the environments Antifailure created.
 
 | | |
 | --- | --- |
@@ -2160,9 +2160,9 @@ AF_PORT_RANGE_START is set to {value}, which is not a port number.
 
 ### AF-RUN-047
 
-This runtime cannot place the sizes the manifest asks for: {detail}
+There is not enough room for the CPU or memory that antifailure.yaml asks for: {detail}
 
-**What to do.** Lower resources.cpu or resources.memory on the services named, run fewer environments on this machine, or place it somewhere with room.
+**What to do.** Lower resources.cpu or resources.memory for the services named, run fewer environments on this machine, or use a larger machine.
 
 | | |
 | --- | --- |
@@ -2172,9 +2172,9 @@ This runtime cannot place the sizes the manifest asks for: {detail}
 
 ### AF-RUN-048
 
-The egress sidecar image could not be obtained: {detail}
+The image for the network proxy could not be downloaded or built: {detail}
 
-**What to do.** Official builds fetch this image in seconds. Set AF_PROXY_IMAGE_TIMEOUT higher if this machine is slow, or name an image you host in AF_PROXY_IMAGE so nothing is compiled here.
+**What to do.** If this machine is slow, set AF_PROXY_IMAGE_TIMEOUT higher. You can also set AF_PROXY_IMAGE to an image you host, so nothing is built here.
 
 | | |
 | --- | --- |
@@ -2184,9 +2184,9 @@ The egress sidecar image could not be obtained: {detail}
 
 ### AF-RUN-049
 
-The {emulator} emulator started but never accepted a connection at {address} within {timeout}, so the environment was torn down: {detail}
+The {emulator} emulator started but did not accept connections at {address} within {timeout}, so the environment was removed: {detail}
 
-**What to do.** Nothing is listening inside that container yet. Run the image by hand and watch how long it takes to bind {address}, then raise AF_EMULATOR_READY_TIMEOUT if it needs longer than the default. A container that exits instead of binding is a wrong command or a missing companion.
+**What to do.** Run the image yourself and time how long it takes to listen on {address}. If it needs longer than the default, raise AF_EMULATOR_READY_TIMEOUT. If the container exits, check its command and whether it needs another container.
 
 | | |
 | --- | --- |
@@ -2196,9 +2196,9 @@ The {emulator} emulator started but never accepted a connection at {address} wit
 
 ### AF-RUN-050
 
-The manifest declares no service called {service}, so there is no output by that name to show. The services it declares are {declared}.
+antifailure.yaml has no service called {service}. Its services are {declared}.
 
-**What to do.** Name one of those, or run 'af logs' with no name to read every service.
+**What to do.** Use one of those names, or run 'af logs' with no name to read every service.
 
 | | |
 | --- | --- |
@@ -2208,9 +2208,9 @@ The manifest declares no service called {service}, so there is no output by that
 
 ### AF-RUN-051
 
-{service} is {what}, not a service, so it writes no output that 'af logs' can show.
+{service} is {what}. 'af logs' only shows the output of services.
 
-**What to do.** What the services saw of it, a refused connection or a failed migration, is in their own output. Run 'af logs' with no name to read every service: {declared}.
+**What to do.** Run 'af logs' with no name to read every service: {declared}. Connection errors and failed migrations appear there.
 
 | | |
 | --- | --- |
@@ -2220,9 +2220,9 @@ The manifest declares no service called {service}, so there is no output by that
 
 ### AF-RUN-052
 
-The environment's network could not be created, because Docker has no address range left to give it: {detail}
+The environment's network could not be created, because Docker has no free address range: {detail}
 
-**What to do.** Run 'af env prune --orphaned' to list the Antifailure environments nothing is attached to, and 'af env prune --orphaned --yes' to remove exactly those. 'af doctor' counts them too. Networks another tool made are never touched: if the daemon is full of those, 'docker network ls' names them, and widening default-address-pools in Docker's daemon settings makes room for more.
+**What to do.** Run 'af env prune --orphaned' to list Antifailure environments that nothing uses, then 'af env prune --orphaned --yes' to remove them. 'af doctor' counts them too. This never touches networks from other tools. If those use up the ranges, list them with 'docker network ls', or widen default-address-pools in Docker's daemon settings.
 
 | | |
 | --- | --- |
@@ -2232,9 +2232,9 @@ The environment's network could not be created, because Docker has no address ra
 
 ### AF-RUN-053
 
-The manifest declares no scheduled route called {service}. The ones it declares are {declared}.
+antifailure.yaml has no scheduled route called {service}. Its scheduled routes are {declared}.
 
-**What to do.** Name one of those. 'af cron list' shows each with its schedule, method and path.
+**What to do.** Use one of those names. 'af cron list' shows the schedule, method and path of each.
 
 | | |
 | --- | --- |
@@ -2244,9 +2244,9 @@ The manifest declares no scheduled route called {service}. The ones it declares 
 
 ### AF-RUN-054
 
-The scheduled route {service} could not be fired: {detail}
+The scheduled route {service} could not be called: {detail}
 
-**What to do.** 'af cron list' says what each scheduled route calls and why one cannot be fired. A route needs a web service to call, named in its depends_on or the only web service, and that service has to be running: 'af up' brings it up.
+**What to do.** Run 'af cron list' to see what each route calls and what is stopping it. A route needs a running web service. Name it in depends_on if you have more than one, and start it with 'af up'.
 
 | | |
 | --- | --- |
@@ -2256,9 +2256,9 @@ The scheduled route {service} could not be fired: {detail}
 
 ### AF-RUN-055
 
-The scheduled route {service} was fired and its answer was not the one asked for: {detail}
+The scheduled route {service} was called, but it did not answer as expected: {detail}
 
-**What to do.** The response is in the output above. Read the route's own log with 'af logs', and fire it again once the route is fixed.
+**What to do.** Read the response above and the service's output in 'af logs'. Fix the route, then call it again.
 
 | | |
 | --- | --- |
@@ -2270,9 +2270,9 @@ The scheduled route {service} was fired and its answer was not the one asked for
 
 ### AF-SCH-001
 
-No runtime satisfies the placement requirement {requirement}.
+No place to run this environment meets the requirement {requirement}.
 
-**What to do.** Declare a target under runtime.targets carrying that tag, or relax runtime.requires. Nothing was created.
+**What to do.** Add a target with that tag under runtime.targets, or relax runtime.requires. Nothing was created.
 
 | | |
 | --- | --- |
@@ -2282,9 +2282,9 @@ No runtime satisfies the placement requirement {requirement}.
 
 ### AF-SCH-003
 
-No placement target could take this environment: {detail}
+None of the places in runtime.targets could run this environment: {detail}
 
-**What to do.** The detail says which targets were tried and why each was refused. Fix the one you expect to work, or add a target that can take it. Nothing was created.
+**What to do.** The message says why each target was refused. Fix the one you expect to work, or add another. Nothing was created.
 
 | | |
 | --- | --- |
@@ -2296,7 +2296,7 @@ No placement target could take this environment: {detail}
 
 ### AF-SEC-001
 
-The variables {names} are declared in the manifest but were not found in any configured source.
+antifailure.yaml needs the variables {names}, but no configured source has them.
 
 **What to do.** Add them to one of the searched sources: {sources}.
 
@@ -2308,9 +2308,9 @@ The variables {names} are declared in the manifest but were not found in any con
 
 ### AF-SEC-002
 
-The credential for {source} was rejected after one refresh: {detail}
+{source} rejected its credential, even after one refresh: {detail}
 
-**What to do.** Rotate the credential and store the new value where {source} reads it. A rejection that survives a refresh is a credential that was revoked or was never right, so retrying will not help.
+**What to do.** Create a new credential and store it where {source} reads it. Retrying will not help, because the current one is revoked or wrong.
 
 | | |
 | --- | --- |
@@ -2320,9 +2320,9 @@ The credential for {source} was rejected after one refresh: {detail}
 
 ### AF-SEC-003
 
-The value supplied for {name} carries a live credential prefix, and {name} is configured for sandbox use.
+The value of {name} looks like a live credential, but {name} is set up for sandbox use.
 
-**What to do.** Point {name} at a sandbox credential; the environment must never hold a live key.
+**What to do.** Set {name} to a sandbox credential. Never put a live key in an environment.
 
 | | |
 | --- | --- |
@@ -2332,9 +2332,9 @@ The value supplied for {name} carries a live credential prefix, and {name} is co
 
 ### AF-SEC-004
 
-The encrypted local store has no passphrase: no system keyring answered and AF_SECRET_PASSPHRASE is not set.
+The encrypted local secret store has no passphrase. No system keyring answered and AF_SECRET_PASSPHRASE is not set.
 
-**What to do.** Set AF_SECRET_PASSPHRASE, or store the passphrase in the system keyring on a platform that has one. There is deliberately no default: a store encrypted with a passphrase everybody knows only looks encrypted.
+**What to do.** Set AF_SECRET_PASSPHRASE, or store the passphrase in your system keyring if your system has one. There is no default passphrase.
 
 | | |
 | --- | --- |
@@ -2346,7 +2346,7 @@ The encrypted local store has no passphrase: no system keyring answered and AF_S
 
 The variable {name} could not be looked up: {detail}
 
-**What to do.** Fix the source named in the message, or export {name} in this shell, which is the first source the chain reads and beats the one that failed.
+**What to do.** Fix the source named in the message, or export {name} in this shell. The shell is checked first.
 
 | | |
 | --- | --- |
@@ -2356,9 +2356,9 @@ The variable {name} could not be looked up: {detail}
 
 ### AF-SEC-006
 
-The credential stored in {location} is not in this tool's format: {detail}
+The credential stored in {location} is not in a format af can read: {detail}
 
-**What to do.** Sign in again with 'af login', which replaces it. Nothing but 'af login' writes there, so if another tool or a hand edit did, move that aside first.
+**What to do.** Run 'af login' to replace it. If another tool or a manual edit wrote that file, move it aside first.
 
 | | |
 | --- | --- |
@@ -2368,9 +2368,9 @@ The credential stored in {location} is not in this tool's format: {detail}
 
 ### AF-SEC-007
 
-The sandbox credential {name} is declared by {services} with a scope or from more than one place, so it would need more than one value, and the egress proxy holds one value per credential for the whole environment.
+The sandbox credential {name} would need more than one value, because {services} declare it with a scope or from different places. An environment can hold only one value per credential.
 
-**What to do.** Give every service that declares {name} the same source and no scope. The proxy substitutes the credential into every request to that provider whichever service sent it, so a value that belongs to one service cannot be kept to that service.
+**What to do.** Give every service that declares {name} the same source and no scope. All services in the environment share this value when they call that provider.
 
 | | |
 | --- | --- |
@@ -2394,9 +2394,9 @@ The environment certificate could not be created: {detail}
 
 ### AF-WLD-001
 
-There is no workload kind called {kind}.
+There is no workload type called {kind}.
 
-**What to do.** Use one of {known}, spelled the way the control plane spells it.
+**What to do.** Use one of {known}, spelled exactly like that.
 
 | | |
 | --- | --- |
@@ -2406,9 +2406,9 @@ There is no workload kind called {kind}.
 
 ### AF-WLD-002
 
-The {kind} kind cannot set {knobs}.
+The {kind} workload type cannot set {knobs}.
 
-**What to do.** Remove it from the workload version. The command that kind runs has no flag for it, so honouring it would be a promise the run cannot keep.
+**What to do.** Remove it from the workload version. The command this workload runs has no flag for it.
 
 | | |
 | --- | --- |
@@ -2418,7 +2418,7 @@ The {kind} kind cannot set {knobs}.
 
 ### AF-WLD-003
 
-The {knob} value {value} is not what this workload's command takes: {detail}
+{value} is not a valid value for {knob}: {detail}
 
 **What to do.** Correct the value in the workload version, then run it again.
 
@@ -2430,9 +2430,9 @@ The {knob} value {value} is not what this workload's command takes: {detail}
 
 ### AF-WLD-004
 
-The {kind} kind must name what it runs: {detail}
+The {kind} workload type must name what it runs: {detail}
 
-**What to do.** List the scenarios or goals the workload selects, by the names the manifest declares.
+**What to do.** List the scenarios or goals to run, using their names from antifailure.yaml.
 
 | | |
 | --- | --- |
@@ -2442,9 +2442,9 @@ The {kind} kind must name what it runs: {detail}
 
 ### AF-WLD-010
 
-The exploration {exploration} cannot be promoted: {detail}
+The exploration {exploration} cannot be turned into a workflow: {detail}
 
-**What to do.** Promote an exploration that reached its goal. One that was blocked has no journey to compile.
+**What to do.** Choose an exploration that reached its goal. A blocked one has no steps to save.
 
 | | |
 | --- | --- |
@@ -2456,7 +2456,7 @@ The exploration {exploration} cannot be promoted: {detail}
 
 These two workload results cannot be compared: {detail}
 
-**What to do.** Compare two runs of the same workload kind. A mix and a browser workflow measure different things and a difference between them would be arithmetic on unlike numbers.
+**What to do.** Compare two runs of the same type of workload.
 
 | | |
 | --- | --- |
@@ -2468,7 +2468,7 @@ These two workload results cannot be compared: {detail}
 
 The workload found a failure: {detail}
 
-**What to do.** The result document above names what failed. Reproduce it with the command it carries.
+**What to do.** The result above names what failed and has a command to reproduce it.
 
 | | |
 | --- | --- |
@@ -2478,9 +2478,9 @@ The workload found a failure: {detail}
 
 ### AF-WLD-013
 
-The workload proved nothing: {detail}
+The workload checked nothing: {detail}
 
-**What to do.** A run that measured nothing is not a run that found nothing. The result says which routes were refused or which selection matched no declared name.
+**What to do.** Read the result above. It says which routes were refused, or which name in your selection does not exist.
 
 | | |
 | --- | --- |
@@ -2492,7 +2492,7 @@ The workload proved nothing: {detail}
 
 The workload did not finish: {detail}
 
-**What to do.** The environment was torn down where the run asked for it. Run it again, or raise the deadline.
+**What to do.** Run it again, or raise the deadline. If you asked for the environment to be removed after the run, it was.
 
 | | |
 | --- | --- |

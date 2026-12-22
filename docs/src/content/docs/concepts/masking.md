@@ -18,10 +18,9 @@ returns a row. A masked database has to still behave like the one it came from.
 On a golden candidate, never on a source.
 
 ```
-AF-MSK-005 Masking is only permitted on a golden candidate, and
-postgres://prod/app is a source database.
-  Next: Run masking against a golden candidate; the engine never rewrites a
-  source.
+AF-MSK-005 Masking was refused, because postgres://prod/app is a source
+database.
+  Next: Run masking on a copy. Antifailure never rewrites a source database.
 ```
 
 The source is read once, with `pg_dump`, and never written to. There is no flag
@@ -272,8 +271,8 @@ the golden is looked at.
 ```
 AF-MSK-008 The columns orders.notes, tickets.body hold free text and have no
 masking rule.
-  Next: Give each column a rule, or allowlist it explicitly if it is known to
-  hold no personal data.
+  Next: Add a masking rule for each column. If a column never holds personal
+  data, allowlist it.
 ```
 
 Unclassified free text defaults to `nullify`, because a column nobody has
@@ -287,9 +286,9 @@ give it `preserve` and a `why`.
 ## A rule that names nothing
 
 ```
-AF-MSK-003 The masking rule for users.emial names a column that does not exist
-in the schema.
-  Next: Remove the rule or correct the name; 'af mask plan' lists the columns
+AF-MSK-003 The masking rule for users.emial names a column that does not
+exist.
+  Next: Correct the name or remove the rule. 'af mask plan' lists the columns
   it found.
 ```
 

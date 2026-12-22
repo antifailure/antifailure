@@ -118,8 +118,8 @@ With no keyring and no passphrase there is nowhere to write a key. The command
 says so rather than writing a file that only looks encrypted:
 
 ```
-AF-SEC-004 The encrypted local store has no passphrase: no system keyring
-answered and AF_SECRET_PASSPHRASE is not set.
+AF-SEC-004 The encrypted local secret store has no passphrase. No system
+keyring answered and AF_SECRET_PASSPHRASE is not set.
 ```
 
 The command always says which of the two it used, because they do not have the

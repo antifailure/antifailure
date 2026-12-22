@@ -125,14 +125,14 @@ func TestTheCodedErrorsMatchTheEngineCatalogsCodes(t *testing.T) {
 	// rather than about the behaviour, so it is checked directly here against
 	// the exact shape engine/internal/errors produces.
 	rendered := map[string]string{
-		codeUnverifiedGolden: "AF-MSK-001: The golden gv_1 has no valid verification " +
-			"attestation and cannot be branched.",
-		codeNoSuchGolden: "AF-DB-004: The golden version gv_1 no longer exists.",
+		codeUnverifiedGolden: "AF-MSK-001: The masked copy gv_1 has no valid report that " +
+			"it passed the scan for personal data, so no environment can use it.",
+		codeNoSuchGolden: "AF-DB-004: The masked copy gv_1 no longer exists.",
 		codeBranchLimit:  "AF-DB-006: The provider's concurrent branch limit (4) is reached.",
 		// With an operation prefix, which engine/internal/errors adds when a
 		// call site records where the error passed through.
-		codeGoldenReferenced: "db.aurora: golden: AF-DB-005: The golden version gv_1 is " +
-			"still referenced by 2 environments and cannot be collected.",
+		codeGoldenReferenced: "db.aurora: golden: AF-DB-005: The masked copy gv_1 cannot " +
+			"be deleted, because 2 environments still use it.",
 	}
 	for code, text := range rendered {
 		require.Equal(t, code, codeOf(text))
@@ -140,7 +140,7 @@ func TestTheCodedErrorsMatchTheEngineCatalogsCodes(t *testing.T) {
 			"the provider's %s no longer matches the engine's rendering of it", code)
 	}
 	require.False(t, coded(codeNoSuchGolden, "").Is(fakeCatalogError(
-		"AF-MSK-001: The golden gv_1 has no valid verification attestation.")))
+		"AF-MSK-001: The masked copy gv_1 has no valid report.")))
 }
 
 // fakeCatalogError stands in for engine/internal/errors.Error, which this

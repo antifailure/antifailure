@@ -290,15 +290,15 @@ what keeps it from reading as a pass is `AF-LOD-015` below and its own count in
 the summary.
 
 ```
-AF-LOD-014 3 scenario assertions did not hold.
-AF-LOD-015 The scenario impatient_upgrade proved nothing: it did not run,
-1 request is not named in safe_routes
+AF-LOD-014 3 scenario checks failed.
+AF-LOD-015 The scenario impatient_upgrade checked nothing: it did not run, 1
+request is not named in safe_routes
 ```
 
 ## Thresholds
 
 ```
-AF-LOD-011 Load exceeded 2 thresholds the manifest sets.
+AF-LOD-011 The load test went over 2 of the limits in antifailure.yaml.
 ```
 
 `p95_increase: 0.25` means a quarter slower than the baseline is a failure. The
@@ -320,7 +320,7 @@ on the other side of it. The run says which routes took their baseline from the
 profile, and says so when none could.
 
 ```
-AF-LOD-016 The p95_increase threshold proved nothing: no baseline for any of
+AF-LOD-016 The p95_increase limit could not be checked: no baseline for any of
 the 4 routes the run sent, so nothing was compared.
 ```
 
@@ -577,8 +577,9 @@ pass. A candidate that stopped serving a route has no p95 to be slower than,
 and reporting that as clean would hide the loudest result the run can produce.
 
 ```
-AF-LOD-024 The base branch comparison judged nothing: every declared base
-branch threshold went unmeasured, so this comparison judged nothing.
+AF-LOD-024 The comparison with the base branch measured nothing: every
+declared base branch threshold went unmeasured, so this comparison judged
+nothing.
 ```
 
 That is the same discipline `AF-LOD-016` applies to the single run threshold. A
@@ -604,7 +605,8 @@ An incomplete concurrent load blocks the verdict: when the load running beside t
 ## Aborting
 
 ```
-AF-LOD-002 The load run was aborted after the error rate exceeded 50% for 30s.
+AF-LOD-002 The load test was stopped, because the error rate stayed above 50%
+for 30s.
 ```
 
 A branch that is failing every request has already answered the question, and
@@ -613,8 +615,8 @@ continuing wastes several minutes to produce a number nobody needs.
 ## Targets
 
 ```
-AF-LOD-001 The load target https://staging.example.com is not an environment
-this engine created.
+AF-LOD-001 Antifailure did not create https://staging.example.com, so it will
+not send load to it.
 ```
 
 Load runs against environments Antifailure made, and refuses anything else.

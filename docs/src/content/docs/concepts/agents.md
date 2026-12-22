@@ -111,10 +111,11 @@ The agent runner ships beside the binary and travels with the release, so the
 source a release was tested with is the source it runs.
 
 ```
-AF-AGT-004 The agent runner could not be found: no runner directory beside the
-binary.
-AF-AGT-001 The agent runner could not be started: node: command not found.
-AF-AGT-003 The agent runner produced no readable output: exited with status 1.
+AF-AGT-004 Antifailure's runner could not be found: no runner directory beside
+the binary.
+AF-AGT-001 Antifailure's runner could not be started: node: command not found.
+AF-AGT-003 Antifailure's runner returned no output that could be read: exited
+with status 1.
 ```
 
 `af runner check` verifies it can start before you need it, and `af doctor`
