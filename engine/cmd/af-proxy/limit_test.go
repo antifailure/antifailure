@@ -57,16 +57,25 @@ func TestLimiter_ShapesRatherThanRefuses(t *testing.T) {
 	t.Parallel()
 	// A refused request looks to the application exactly like the host being
 	// down, and an application that retries a 429 turns a limit into a storm.
-	l := newLimiter()
-	for i := 0; i < 5; i++ {
-		l.wait("slow", "5/s")
-	}
-	// The wait it asks for, not the wait that passed. A busy machine took two
-	// and a half seconds to come back from a sleep of a fifth of one.
 	perSecond, burst, ok := parseRate("5/s")
 	require.True(t, ok)
-	require.LessOrEqual(t, l.reserve("slow", perSecond, burst), 200*time.Millisecond)
-	require.Greater(t, l.wait("slow", "5/s"), 50*time.Millisecond, "the eleventh request waits")
+	// The best of three, because a busy machine came back late from one sleep
+	// and a limiter that holds too long does it every time. A new limiter for
+	// each: a long hold refills the old one, and the next request would not wait.
+	best := time.Hour
+	for try := 0; try < 3 && best >= 2*time.Second; try++ {
+		l := newLimiter()
+		for i := 0; i < 5; i++ {
+			l.wait("slow", "5/s")
+		}
+		// The delay it asks for is exact, whatever else the machine is doing.
+		require.LessOrEqual(t, l.reserve("slow", perSecond, burst), 200*time.Millisecond)
+		started := time.Now()
+		waited := l.wait("slow", "5/s")
+		require.Greater(t, waited, 50*time.Millisecond, "the eleventh request waits")
+		best = min(best, time.Since(started))
+	}
+	require.Less(t, best, 2*time.Second)
 }
 
 func TestLimiter_LimitsArePerRule(t *testing.T) {

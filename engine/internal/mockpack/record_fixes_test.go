@@ -132,17 +132,24 @@ func TestQuadraticKeyValueBodyFinishesQuickly(t *testing.T) {
 	}
 	for name, body := range bodies {
 		require.Len(t, body, 256<<10, name)
-		// Bounded here and not by Sanitize, whose own two seconds came first: a
-		// busy machine passed that, and the five seconds argued for below never applied.
-		const bound = 5 * time.Second * sanitizeSlowdown
-		out, _ := sanitizeBounded("text/plain", []byte(body), bound, time.Now)
+		// The best of three, through Sanitize and its own two second limit. A
+		// machine that was busy for one of them is not a slow scan, and a slow
+		// scan is slow in all three.
+		var out []byte
+		var elapsed time.Duration
+		for try := 0; try < 3 && out == nil; try++ {
+			start := time.Now()
+			out, _ = Sanitize("text/plain", []byte(body))
+			elapsed = time.Since(start)
+		}
+		require.NotNil(t, out, name)
 		// Five seconds, not one. Both bodies together take about 0.15 s on a
 		// developer Mac, and one took 1.02 s on a loaded windows-latest runner
 		// with the rest of the package running beside it, which failed a bound of
 		// one second on a healthy scan. The regression this guards is quadratic:
 		// about 3.4e10 steps for 256 KiB, tens of seconds at any realistic speed,
 		// so five seconds still fails it by an order of magnitude.
-		require.NotNil(t, out, name)
+		require.Less(t, elapsed, 5*time.Second*sanitizeSlowdown, name)
 	}
 }
 
