@@ -1094,7 +1094,9 @@ func TestCollect_CreatesTheStatisticsViewItself(t *testing.T) {
 
 	var id int64
 	_ = db.conn.QueryRow(ctx, "SELECT id AS run_before_collect FROM orders WHERE user_id = $1 LIMIT 1", 7).Scan(&id)
-	r, err := insights.Collect(ctx, db.conn, 20)
+	// Every statement, not the slowest twenty. The view covers the whole server,
+	// and suites running beside this one pushed the query above off the list.
+	r, err := insights.Collect(ctx, db.conn, 5000)
 	require.NoError(t, err)
 	for _, m := range r.Missing {
 		require.NotContains(t, m, "pg_stat_statements",
