@@ -617,9 +617,15 @@ guard.
 
 ## Planning in CI, with no secret anywhere
 
-`.github/workflows/infra.yml` plans on every pull request that touches
-`infra/`, so a change that would **destroy** something is visible in review
-rather than discovered by whoever runs apply.
+`.github/workflows/infra.yml` plans every merge to `main` that touches
+`infra/`, so a change that would **destroy** something is reported rather than
+discovered by whoever runs apply.
+
+It does not plan a pull request. A pull request runs the workflow file it
+carries, so any branch could take a credential offered there and use it for
+something else. Azure trusts `main` and the deployment environments, and each of
+those environments has to be limited to `main` in the repository's settings.
+Without that limit a branch can name the environment and get the same login.
 
 It authenticates with a federated credential and **no client secret exists at
 all**. The Entra application `af-infra-ci` carries no password and no
@@ -630,9 +636,9 @@ Revoking it is deleting a federated credential.
 az ad app create --display-name af-infra-ci --sign-in-audience AzureADMyOrg
 az ad sp create --id <appId>
 az ad app federated-credential create --id <objectId> --parameters '{
-  "name": "github-pull-request",
+  "name": "github-main",
   "issuer": "https://token.actions.githubusercontent.com",
-  "subject": "repo:<owner>/<repo>:pull_request",
+  "subject": "repo:<owner>/<repo>:ref:refs/heads/main",
   "audiences": ["api://AzureADTokenExchange"]
 }'
 ```
@@ -642,14 +648,14 @@ error will not say so.** GitHub has moved to *immutable* OIDC subjects, which
 carry the numeric organisation and repository ids rather than their names:
 
 ```
-subject claim - repo:antifailure@321004801/antifailure@1346757509:pull_request
+subject claim - repo:antifailure@321004801/antifailure@1346757509:ref:refs/heads/main
 ```
 
 If your repository is on the immutable format, Entra answers:
 
 ```
 AADSTS700213: No matching federated identity record found for presented
-assertion subject 'repo:<org>@<orgid>/<repo>@<repoid>:pull_request'
+assertion subject 'repo:<org>@<orgid>/<repo>@<repoid>:ref:refs/heads/main'
 ```
 
 **Read the subject out of the failing job's log and create a credential that
@@ -683,11 +689,10 @@ Nothing at subscription scope. The plan job also passes two flags, and each
 one is there so the job does not need a write:
 
 - `-lock=false`. The backend locks with a blob lease and a lease is a write,
-  and a pull request can edit the workflow that uses the credential in the
-  same commit that runs it.
+  and planning needs to change nothing.
 - `-refresh=false`. Refreshing an `azurerm_key_vault_secret` reads the
-  secret's *value*, which would put the live database URLs into a pull
-  request job.
+  secret's *value*, which would put the live database URLs into a job
+  whose output is meant to be read.
 
 **What the deploy job needs on top of that**, the same principal on the hosted
 control plane, as `stacks/control-plane/ci.tf` spells out. `cd.yml` deploys with

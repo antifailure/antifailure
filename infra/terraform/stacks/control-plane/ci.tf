@@ -1,4 +1,4 @@
-# What the pull request plan job is allowed to see.
+# What the plan job on main is allowed to see. No pull request gets a login.
 #
 # READER, at this resource group and nowhere else. It is enough to refresh every
 # resource in the stack and it is not enough to change one. There is no
@@ -29,15 +29,12 @@ resource "azurerm_role_assignment" "ci_reads_the_group" {
 # production job fails at its first `az containerapp` call, so continuous
 # deployment cannot reach production at all.
 #
-# THIS IS THE SAME PRINCIPAL AS THE READER ABOVE, AND THAT IS THE UNCOMFORTABLE
-# PART, stated here rather than left for somebody to discover from a role
-# listing. One identity both plans pull requests and deploys, so the sentence in
-# the comment above about a credential being worthless to anybody who steals it
-# does not hold on a stack that sets this: a pull request can edit the workflow
-# that uses the credential in the same commit that runs it. Splitting the two
-# identities is the real fix and it breaks continuous deployment until the
-# second one is federated, so it is a decision somebody has to make rather than
-# something to slip into this file.
+# THIS IS THE SAME PRINCIPAL AS THE READER ABOVE, so it must never trust a pull
+# request, which can edit the workflow that uses the credential in the commit
+# that runs it. Until 2026-12-22 it did. Azure now trusts it from main and from
+# the staging and production environments only, and GitHub lets only main use
+# those environments. Both halves are needed: an environment open to every
+# branch would hand a pull request the same login under another name.
 #
 # Contributor supersedes Reader, so setting both variables to the same object id
 # creates two assignments where one would do. Production sets only this one.
