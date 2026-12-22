@@ -217,7 +217,7 @@ repository's environment settings.
 | `publish` | The release could not be created or uploaded | The pointer does not move. Re-run the run |
 | `promote` refuses a diverged commit | The build cannot be placed in the order of `main` | Nothing is promoted. Read the log, then fix the cause on `main` |
 | `promote` skips a behind build | A newer build is already live | Expected. The older build stays as a prerelease |
-| `cd` plan or build | The commit is not on `main`, deploys are on hold, or the image does not build | Nothing deployed. Fix `main` |
+| `cd` before its deploy step | The commit is not on `main`, deploys are on hold, or the image does not build | Nothing deployed. Fix `main` |
 | `cd` production, migration | A migration failed | No traffic moved. The previous revision is still serving. Read the job's log before retrying |
 | `cd` production, health check | The public address failed after traffic moved | The previous revision was restored. The run still fails, which is correct |
 | `cd-rollback` | CI failed on the live commit | Production is back on the previous revision, or the log says why it is not. Fix `main`. If the check was wrong and the commit was fine, run `cd` by hand with its sha |
