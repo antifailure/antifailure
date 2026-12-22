@@ -17,7 +17,7 @@
     "@antifailure/db": "file:../../../web/packages/db",
     "@xmldom/xmldom": "^0.9.8",
     "xml-crypto": "^6.4.0",
-    "xpath": "^0.0.35"
+    "xpath": "^0.1.0"
   },
   "devDependencies": {
     "@types/node": "^24.19.5",

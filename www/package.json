@@ -19,11 +19,11 @@
     "clsx": "^2.1.1",
     "geist": "^1.10.0",
     "motion": "^13.5.1",
-    "next": "^16.5.1",
-    "posthog-js": "^1.458.9",
+    "next": "^16.5.3",
+    "posthog-js": "^1.467.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "tailwind-merge": "^3.5.0"
+    "tailwind-merge": "^3.7.3"
   },
   "devDependencies": {
     "@headlessui/tailwindcss": "^0.2.2",
