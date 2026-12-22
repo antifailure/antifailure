@@ -76,6 +76,12 @@ jobs:
   site:
     name: site
     runs-on: ubuntu-latest
+    # Where the key that publishes this site lives. As a secret of the whole
+    # repository, any branch could read it: a pull request runs the workflow
+    # file it carries. GitHub gives this environment's secrets to main only.
+    environment:
+      name: website
+      url: https://antifailure.dev
     timeout-minutes: 20
     env:
       CMS_PUBLISHED_URL: https://app.antifailure.dev/v1/website/published
@@ -89,7 +95,7 @@ jobs:
     # This skips cleanly and starts working the moment the secret is set:
     #
     #   az staticwebapp secrets list -n af-site -g af-web \
-    #     --query "properties.apiKey" -o tsv | gh secret set AZURE_STATIC_WEB_APPS_API_TOKEN
+    #     --query "properties.apiKey" -o tsv | gh secret set AZURE_STATIC_WEB_APPS_API_TOKEN --env website
     #
     # That command is for a person to run. Nothing here reads the token, and no
     # step prints it.
@@ -577,7 +583,7 @@ jobs:
           echo "Built and checked, but NOT published: AZURE_STATIC_WEB_APPS_API_TOKEN is not set."
           echo "The live site is a manual snapshot until it is. To wire it up:"
           echo "  az staticwebapp secrets list -n af-site -g af-web --query properties.apiKey -o tsv \\"
-          echo "    | gh secret set AZURE_STATIC_WEB_APPS_API_TOKEN"
+          echo "    | gh secret set AZURE_STATIC_WEB_APPS_API_TOKEN --env website"
 
   # ---------------------------------------------------------------------------
   # Every hostname the site is served on is one the control plane will answer.
