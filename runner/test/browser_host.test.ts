@@ -328,6 +328,54 @@ test('an open stopped at each stage of the open rejects, leaves the shared brows
   }
 });
 
+test('a page that opens while the stop is still closing its context is refused, not handed over', { timeout: 120_000 }, async () => {
+  // The close is held back until the page exists, so the page wins every time.
+  // It won by luck on one Windows run, and the caller got a session whose
+  // context was already being closed.
+  const host = new BrowserHost({ headless: true });
+  try {
+    const shared = await host.get();
+    const stop = new AbortController();
+    const makeContext = shared.newContext.bind(shared);
+    let opened = false;
+    shared.newContext = (async (o?: Parameters<typeof makeContext>[0]) => {
+      const context = await makeContext(o);
+      let pageExists: () => void = () => undefined;
+      const page = new Promise<void>((resolve) => { pageExists = resolve; });
+      const close = context.close.bind(context);
+      const newPage = context.newPage.bind(context);
+      const start = context.tracing.start.bind(context.tracing);
+      context.tracing.start = (async (...a: Parameters<typeof start>) => {
+        const done = await start(...a);
+        stop.abort();
+        return done;
+      }) as typeof context.tracing.start;
+      context.newPage = (async () => {
+        const made = await newPage();
+        opened = true;
+        setTimeout(pageExists, 200);
+        return made;
+      }) as typeof context.newPage;
+      context.close = (async (...a: Parameters<typeof close>) => {
+        await page;
+        return close(...a);
+      }) as typeof context.close;
+      return context;
+    }) as typeof shared.newContext;
+    const artifacts = mkdtempSync(join(tmpdir(), 'af-host-stop-page-'));
+    const outcome = await Session.open({ artifacts, host, stop: stop.signal }).then(
+      async (session) => { await session.close('stop-after-page'); return 'a session'; },
+      () => 'refused',
+    );
+    shared.newContext = makeContext as typeof shared.newContext;
+    assert.equal(opened, true, 'the page never opened, so this proved nothing');
+    assert.equal(outcome, 'refused');
+    assert.equal(await contextsDrained(shared), 0, 'the stop left a context open');
+  } finally {
+    await host.close();
+  }
+});
+
 test('a stop that lands inside the context call closes that context and rejects', { timeout: 120_000 }, async () => {
   const app = site();
   const base = await app.url;
