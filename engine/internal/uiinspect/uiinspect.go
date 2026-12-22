@@ -9,6 +9,7 @@ package uiinspect
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -372,6 +373,32 @@ func Title(f Finding) string {
 		name += " under " + strings.ReplaceAll(f.Condition, "_", " ")
 	}
 	return name + " on " + f.URL
+}
+
+// cutShort open the sentences the runner writes when a check it had planned got
+// no answer. The rest of Missing is limits a finished inspection has as well,
+// such as a control it leaves alone because pressing it would delete something.
+var cutShort = []string{"Did not finish ", "The time ran out before "}
+
+const inspectionStopped = "The inspection stopped: "
+
+// Unfinished is what the inspection planned and has no answer for. Summary
+// counts what was seen, so without this an inspection that ended early reads as
+// one that finished.
+func Unfinished(r *Report) []string {
+	if r == nil {
+		return nil
+	}
+	var out []string
+	if strings.HasPrefix(r.Detail, inspectionStopped) {
+		out = append(out, "The inspection of the interface stopped before the end")
+	}
+	for _, m := range r.Missing {
+		if slices.ContainsFunc(cutShort, func(p string) bool { return strings.HasPrefix(m, p) }) {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 // Summary is the inspection in one line, for a report that has room for one.

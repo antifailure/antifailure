@@ -158,8 +158,13 @@ func prose(s string) string { return AsText(flatten(s)) }
 
 // proseWithCode is prose that keeps its code spans. Words inside a closed span
 // are never markup, and words outside one are written as text. With a backtick
-// left over there is no telling which is which, so all of it is text.
+// left over there is no telling which is which, so all of it is text. Two
+// backticks together are the same: they open a span that one backtick does not
+// close, so counting single ones would take markup for code.
 func proseWithCode(s string) string {
+	if strings.Contains(s, "``") {
+		return prose(s)
+	}
 	parts := strings.Split(flatten(s), "`")
 	if len(parts)%2 == 0 {
 		return prose(s)
