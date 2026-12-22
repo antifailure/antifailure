@@ -198,7 +198,14 @@ func orchestratorWithManifest2(env2 *Env, opts lifecycleOptions) (*env.Orchestra
 		branch = currentBranch(root)
 	}
 
-	r := redact.New()
+	// The command's own redactor, not one more. The orchestrator registers every
+	// secret it resolves, and the report, its notes and its errors are written
+	// by the command. With one each, the command redacted by shape alone and a
+	// password a provider quoted back went out as it was.
+	r := env2.Redactor
+	if r == nil {
+		r = redact.New()
+	}
 	// What this run reports to, when somebody has signed this terminal in.
 	//
 	// Read here rather than inside the orchestrator for the reason the field's
