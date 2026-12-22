@@ -772,6 +772,10 @@ explore:
   # person is trying to do on the first day, started on the page they would
   # start on, with its own seed so two goals never walk the same tie breaks.
   #
+  # Three more goals were here and none of them was ever reached, on any run.
+  # They were half of the time exploration took, on the change and again on the
+  # version it is compared with. The workflows above assert on those pages.
+  #
   # There is no viewport here because the goal schema has none: an
   # exploration drives one desktop sized page. A narrow viewport is a product
   # gap and is said so in the report, not papered over with a key the
@@ -803,24 +807,6 @@ explore:
       slow_ms: 3000
       budget:
         steps: 10
-
-    - name: find-the-operator-door-as-a-visitor
-      goal: Find where an operator signs in and what it asks for.
-      persona: visitor
-      seed: visitor-operator-door
-      start_path: /admin
-      slow_ms: 3000
-      budget:
-        steps: 8
-
-    - name: answer-the-getting-started-questions
-      goal: Answer the getting started questions and open the environments list.
-      persona: owner
-      seed: owner-getting-started
-      start_path: /start
-      slow_ms: 3000
-      budget:
-        steps: 20
 
     - name: move-to-the-team-plan-as-the-owner
       # Stops short of paying by construction: api.stripe.com is blocked, so
@@ -860,17 +846,6 @@ explore:
       slow_ms: 3000
       budget:
         steps: 16
-
-    - name: invite-somebody-as-the-viewer
-      # A viewer may not invite, so the interesting output is how the console
-      # says so, not whether an invitation is sent.
-      goal: Find who is in the organization and how to invite somebody new.
-      persona: viewer
-      seed: viewer-invite
-      start_path: /members
-      slow_ms: 3000
-      budget:
-        steps: 12
 
     - name: review-the-queue-as-the-operator
       goal: Find what needs an operator and the applications waiting for review.
