@@ -19,22 +19,22 @@
     "clsx": "^2.1.1",
     "geist": "^1.10.0",
     "motion": "^13.5.1",
-    "next": "^16.5.1",
-    "posthog-js": "^1.458.9",
+    "next": "^16.5.3",
+    "posthog-js": "^1.467.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "tailwind-merge": "^3.5.0"
+    "tailwind-merge": "^3.7.3"
   },
   "devDependencies": {
     "@headlessui/tailwindcss": "^0.2.2",
     "@svgr/webpack": "^8.1.0",
     "@tailwindcss/postcss": "^4.3.5",
-    "@tailwindcss/typography": "^0.5.19",
+    "@tailwindcss/typography": "^0.5.20",
     "@types/node": "^24.19.5",
-    "@types/react": "^19.3.3",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "tailwindcss": "^4.3.5",
-    "tailwindcss-safe-area": "^0.5.1",
+    "tailwindcss-safe-area": "^0.8.0",
     "typescript": "^5.9.2"
   }
 }

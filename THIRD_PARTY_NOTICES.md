@@ -34,7 +34,7 @@ windows/amd64, windows/arm64.
 - `github.com/charmbracelet/bubbletea` v1.3.11, MIT
 - `github.com/charmbracelet/colorprofile` v0.4.1, MIT
 - `github.com/charmbracelet/lipgloss` v1.1.0, MIT
-- `github.com/charmbracelet/x/ansi` v0.12.0, MIT
+- `github.com/charmbracelet/x/ansi` v0.12.1, MIT
 - `github.com/charmbracelet/x/cellbuf` v0.0.15, MIT
 - `github.com/charmbracelet/x/term` v0.2.2, MIT
 - `github.com/clipperhouse/displaywidth` v0.11.0, MIT
@@ -106,7 +106,7 @@ windows/amd64, windows/arm64.
 - `go.opentelemetry.io/otel/trace` v1.48.0, Apache-2.0 AND BSD-3-Clause
 - `go.yaml.in/yaml/v2` v2.4.4, Apache-2.0 AND MIT
 - `go.yaml.in/yaml/v3` v3.0.6, MIT
-- `golang.org/x/crypto` v0.61.0, BSD-3-Clause
+- `golang.org/x/crypto` v0.62.0, BSD-3-Clause
 - `golang.org/x/net` v0.65.0, BSD-3-Clause
 - `golang.org/x/oauth2` v0.37.0, BSD-3-Clause
 - `golang.org/x/sync` v0.25.0, BSD-3-Clause
@@ -726,9 +726,9 @@ says so.
 
 ### npm packages (128)
 
-- `@hono/node-server` 2.1.11, MIT
+- `@hono/node-server` 2.1.13, MIT
 - `@hono/trpc-server` 0.4.2, MIT (declared, no licence file shipped)
-- `@modelcontextprotocol/sdk` 1.32.2, MIT
+- `@modelcontextprotocol/sdk` 1.32.3, MIT
 - `@opentelemetry/api` 1.9.1, Apache-2.0
 - `@opentelemetry/api-logs` 0.221.0, Apache-2.0
 - `@opentelemetry/api-logs` 0.223.0, Apache-2.0
@@ -751,7 +751,7 @@ says so.
 - `@opentelemetry/semantic-conventions` 1.45.0, Apache-2.0
 - `@posthog/core` 1.73.1, Apache-2.0 AND MIT
 - `@posthog/types` 1.428.2, Apache-2.0 AND MIT
-- `@trpc/server` 11.36.13, MIT
+- `@trpc/server` 11.37.2, MIT
 - `accepts` 2.0.0, MIT
 - `agentrail-core` 0.4.1, Apache-2.0
 - `agentrail-node` 0.4.1, Apache-2.0
@@ -797,7 +797,7 @@ says so.
 - `gopd` 1.2.0, MIT
 - `has-symbols` 1.1.0, MIT
 - `hasown` 2.0.4, MIT
-- `hono` 4.13.24, MIT
+- `hono` 4.13.27, MIT
 - `http-errors` 2.0.1, MIT
 - `iconv-lite` 0.7.3, MIT
 - `import-in-the-middle` 3.6.0, Apache-2.0
@@ -858,7 +858,7 @@ says so.
 ### The console export (2)
 
 - `geist` 1.10.0, OFL-1.1
-- `next` 16.5.1, MIT
+- `next` 16.5.3, MIT
 
 ### Notices the packages ship
 
@@ -911,14 +911,13 @@ only engine/cmd/af, the publish workflow builds nothing else, and the
 enterprise image's dockerignore excludes ee/engine, so there are no
 enterprise Go modules to attribute.
 
-### npm packages (9)
+### npm packages (8)
 
-- `@hono/node-server` 2.1.9, MIT
 - `@xmldom/is-dom-node` 1.0.1, MIT
 - `@xmldom/xmldom` 0.8.15, MIT
 - `@xmldom/xmldom` 0.9.12, MIT
-- `hono` 4.13.19, MIT
+- `hono` 5.0.3, MIT
 - `xml-crypto` 6.4.0, MIT
 - `xpath` 0.0.33, MIT
-- `xpath` 0.0.35, MIT
+- `xpath` 0.1.0, MIT
 - `yaml` 2.9.1, ISC

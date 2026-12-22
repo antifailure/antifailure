@@ -11,7 +11,7 @@ RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -o /out/api .
 
-FROM alpine:3.24
+FROM alpine:3.25
 # psql, because the manifest's migrate command uses it and it runs inside this
 # image. Leaving it out made `af up` wait on a migration that could never run,
 # which the walkthrough found and reading the Dockerfile did not.

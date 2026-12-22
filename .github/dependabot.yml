@@ -53,6 +53,10 @@ updates:
       # were in the pull request it failed. Take it by hand, with the wrapper.
       - dependency-name: agentrail-node
         versions: ['>=0.5.0']
+      # The same wrapper hands these types to that library, so they move with it.
+      # By kind of update and not by version, so a security fix still arrives.
+      - dependency-name: '@opentelemetry/*'
+        update-types: [version-update:semver-minor, version-update:semver-patch]
 
   - package-ecosystem: gomod
     directories:
