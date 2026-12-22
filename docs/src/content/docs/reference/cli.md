@@ -167,9 +167,9 @@ run under load. The database insights then include the queries the load run
 made.
 
 A change to code is compared with the commit it is based on, in a second
-environment driven the same way. With eight processors or more the two run side
-by side, and with sixteen the interface is inspected beside them in a third. The
-others are gone before load is measured. With fewer processors they run one after
+environment driven the same way. With eight processors free the two run side by
+side, and with sixteen the interface is inspected beside them in a third. The
+others are gone before load is measured. With fewer free they run one after
 another.
 
 Every phase is timed. The run ends with a table of where the time went, the JSON

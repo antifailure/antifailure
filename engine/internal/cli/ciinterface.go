@@ -134,16 +134,11 @@ func addLeftover(e *Env, run *report.Run, leftover []string) {
 	}
 }
 
-// apply writes the inspection into the run and returns what it found, with the
-// page's own words passed through the redactor.
+// apply writes the inspection into the run and returns what it found. The page's
+// own words were redacted where they were read, by InspectInterface.
 func (r interfaceResult) apply(e *Env, run *report.Run, ui *schema.UI) []report.Finding {
 	for _, n := range r.notes {
 		run.Notes = append(run.Notes, e.Redactor.String(n))
-	}
-	for i := range r.findings {
-		r.findings[i].Title = e.Redactor.String(r.findings[i].Title)
-		r.findings[i].Detail = e.Redactor.String(r.findings[i].Detail)
-		r.findings[i].Fix = e.Redactor.String(r.findings[i].Fix)
 	}
 	if r.err != nil {
 		run.Notes = append(run.Notes, "the interface was not inspected: "+e.Redactor.String(r.err.Error()))

@@ -165,3 +165,11 @@ func TestCanOverlapBaseline(t *testing.T) {
 	require.False(t, canOverlapBaseline(7, false), "a small machine would report its own slowness as the change's")
 	require.False(t, canOverlapBaseline(32, true), "load is being timed beside the agents")
 }
+
+// A machine shared by twelve jobs tells each of them about all its processors.
+func TestFreeCPUs_WhatTheNeighboursUseIsNotFree(t *testing.T) {
+	require.Equal(t, 24, freeCPUs(32, "7.31 6.02 5.00 3/900 1234\n"))
+	require.Equal(t, 0, freeCPUs(32, "71.72 54.49 41.57 58/6029 99\n"), "never below none")
+	require.Equal(t, 32, freeCPUs(32, "0.00 0.00 0.00 1/80 1\n"))
+	require.Equal(t, 32, freeCPUs(32, "not a load"), "a line it cannot read changes nothing")
+}
