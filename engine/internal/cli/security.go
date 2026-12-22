@@ -215,12 +215,7 @@ func baselineArtifact(
 		return nil
 	}
 
-	twin, err := o.BaselineTwin(ctx, env.BaselineTwinOptions{
-		Golden:     run.Golden,
-		RunnerPath: runner,
-		TTL:        baseTTL,
-		Limit:      securityLogLimit,
-	})
+	twin, err := o.BaselineTwin(ctx, baselineOptions(run, runner, baseTTL))
 	if err != nil {
 		if errors.Is(err, env.ErrBaselineSameCommit) {
 			run.Notes = append(run.Notes,
@@ -239,6 +234,14 @@ func baselineArtifact(
 			"the side-effect base environment is still up; run 'af down --branch \""+twin.Branch+"\"' where this ran")
 	}
 	return &security.Baseline{Decisions: twin.Decisions, Messages: twin.Messages}
+}
+
+// baselineOptions is what a base twin is built from, in one place because it is
+// asked for early on a large machine and by baselineArtifact on a small one.
+func baselineOptions(run *report.Run, runner string, ttl time.Duration) env.BaselineTwinOptions {
+	return env.BaselineTwinOptions{
+		Golden: run.Golden, RunnerPath: runner, TTL: ttl, Limit: securityLogLimit,
+	}
 }
 
 // dependencyArtifacts reads the changed dependency files, with their added

@@ -78,6 +78,10 @@ type Finding struct {
 	Steps []string
 	// Evidence is where the screenshot, video and trace of the failure are.
 	Evidence []string
+	// Attempts is what each browser session saw and how long it took. A deploy
+	// went red on "passed on 1 of 2 attempts" with nothing about the one that
+	// failed, on a machine that was gone, so its cause was never established.
+	Attempts []attempt
 }
 
 // decide turns one runner result into a finding.
@@ -90,6 +94,7 @@ type Finding struct {
 func decide(origin string, result workflowResult) Finding {
 	f := Finding{Origin: origin, Workflow: result.Workflow, Steps: result.Steps}
 	f.Evidence = evidenceOf(result)
+	f.Attempts = result.Outcome.Attempts
 	switch result.Outcome.Verdict {
 	case "pass":
 		f.Answer = Allowed
@@ -175,6 +180,10 @@ func summary(findings []Finding) string {
 		// What the agent did, on anything that is not a pass. A failure
 		// somebody cannot follow by hand is a failure somebody reruns.
 		if f.Answer != Allowed {
+			for i, a := range f.Attempts {
+				fmt.Fprintf(&b, "            attempt %d, %.1fs, %s: %s\n",
+					i+1, a.DurationMs/1000, a.Cause, a.Detail)
+			}
 			for i, s := range f.Steps {
 				fmt.Fprintf(&b, "            %2d. %s\n", i+1, s)
 			}

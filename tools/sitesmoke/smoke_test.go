@@ -314,3 +314,22 @@ func TestTheDocumentDecidesAndNotTheExitCode(t *testing.T) {
 		t.Fatalf("a blocked run that exited zero answered %v", got.Answer)
 	}
 }
+
+// "Passed on 1 of 2 attempts" was the whole record of a red deploy, and the
+// attempt that failed said what it saw and was never read. The report has to
+// carry each one, with how long it took: that run lost forty seconds somewhere
+// and nothing said which attempt lost them.
+func TestADisagreementSaysWhatEachAttemptSaw(t *testing.T) {
+	r := fakeRunner(t, `echo '{"results":[{"workflow":"w","outcome":{"verdict":"flaky","cause":"succeeded","detail":"This workflow passed on 1 of 2 attempts.","attempts":[{"cause":"expectation-not-met","detail":"It says: We could not connect.","durationMs":41250},{"cause":"succeeded","detail":"ok","durationMs":2900}]}}]}'`)
+	got := summary([]Finding{
+		r.drive(context.Background(), "https://www.antifailure.dev", theCareersFormReachesTheControlPlane()),
+	})
+	for _, want := range []string{
+		"attempt 1, 41.2s, expectation-not-met: It says: We could not connect.",
+		"attempt 2, 2.9s, succeeded: ok",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the report does not carry %q:\n%s", want, got)
+		}
+	}
+}

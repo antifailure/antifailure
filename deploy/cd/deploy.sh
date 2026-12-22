@@ -188,7 +188,18 @@ azure_failure_is_transient() {
     *TooManyRequests*|*Throttl*|*ServiceUnavailable*|*GatewayTimeout*|\
     *ServerTimeout*|*RetryableError*|*"Operation timed out"*|\
     *"Read timed out"*|*"Connection aborted"*|*"Connection reset"*|\
-    *"temporarily unavailable"*|*"(429)"*|*"(500)"*|*"(502)"*|*"(503)"*|*"(504)")
+    *"temporarily unavailable"*|*"(429)"*|*"(500)"*|*"(502)"*|*"(503)"*|*"(504)"*)
+      return 0
+      ;;
+
+    # Azure was never reached, or was already busy with the write this repeats.
+    # On a drill the network dropped for a moment while az was polling a shift
+    # that had landed. It printed the first of these, this function called that
+    # permanent, and the same answer during a rollback would have left the
+    # unhealthy revision serving after a single try.
+    *"Max retries exceeded"*|*"Failed to establish a new connection"*|\
+    *"Failed to resolve"*|*"Name or service not known"*|*"Network is unreachable"*|\
+    *"No route to host"*|*"Connection refused"*|*OperationInProgress*)
       return 0
       ;;
   esac
@@ -642,7 +653,7 @@ if ! shift_traffic "$NEW"; then
 fi
 
 say "post-deploy health gate on $BASE_URL"
-if "$HERE/health-gate.sh" "$BASE_URL" "$COMMIT" 120 1; then
+if "$HERE/health-gate.sh" "$BASE_URL" "$COMMIT" 120 1 10; then
   say "DEPLOYED: $BASE_URL is serving $COMMIT from $NEW"
   reap_superseded "$NEW" "$PREVIOUS"
 

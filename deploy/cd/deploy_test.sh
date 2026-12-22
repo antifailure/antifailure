@@ -177,6 +177,20 @@ case "$command" in
         fi
         printf '%s\n' "$target" > "$state/serving"
         ;;
+      unreachable-then-ok)
+        # Word for word what az printed on the drill, less the address.
+        if [ "$tries" -eq 1 ]; then
+          printf 'ERROR: The command failed with an unexpected error. Here is the traceback:\n' >&2
+          printf "ERROR: HTTPSConnectionPool(host='management.azure.com', port=443): Max retries exceeded with url: /subscriptions/x (Caused by NewConnectionError(\"Failed to establish a new connection: [Errno 65] No route to host\"))\n" >&2
+          exit 1
+        fi
+        # And what a repeat can meet when the first write did arrive.
+        if [ "$tries" -eq 2 ]; then
+          printf 'ERROR: (ContainerAppOperationInProgress) Cannot modify a container app because there is an ongoing provisioning operation in progress\n' >&2
+          exit 1
+        fi
+        printf '%s\n' "$target" > "$state/serving"
+        ;;
       permanent)
         printf 'ERROR: (403) AuthorizationFailed: the client does not have authorization\n' >&2
         exit 3
@@ -235,6 +249,14 @@ public_is_unhealthy() {
   esac
   return 1
 }
+
+# Traffic takes a while to move, and until it has the public address is answered
+# by the previous build, healthy and with its own commit.
+if [ "${AF_DEPLOY_TEST_PUBLIC:-ok}" = slow-to-move ] && [[ "$url" == https://public.example/* ]] &&
+   [ "$(grep -Fc 'health https://public.example' "$log")" -le 40 ]; then
+  printf '{"ready":true,"commit":"0000000old"}'
+  exit 0
+fi
 
 if { [[ "$url" == https://public.example/* ]] && public_is_unhealthy; } ||
    { [[ "$url" == https://candidate.example/* ]] &&
@@ -343,6 +365,8 @@ expect "a missing candidate address is never promoted" omits \
 
 run_deploy candidate-unhealthy AF_DEPLOY_TEST_CANDIDATE_HEALTH=fail
 expect "an unhealthy candidate refuses the deploy" is_nonzero "$CASE_RC"
+expect "a cold candidate still gets its whole budget" contains \
+  "HEALTH GATE FAILED after 90 of 90 attempts" "$CASE_OUT"
 expect "an unhealthy candidate leaves maintenance alone" omits \
   "job-update maintenance" "$CASE_LOG"
 expect "an unhealthy candidate is never promoted" omits \
@@ -359,6 +383,12 @@ expect "a failed public health gate leaves maintenance alone" omits \
   "job-update maintenance" "$CASE_LOG"
 expect "a failed public health gate restores the old revision" contains \
   "revision-weight old-revision=100" "$CASE_LOG"
+expect "a sick build is not left in front of people for the whole budget" contains \
+  "HEALTH GATE FAILED after 10 of 120 attempts" "$CASE_OUT"
+
+run_deploy public-slow-to-move AF_DEPLOY_TEST_PUBLIC=slow-to-move
+expect "traffic still arriving from the previous build is waited for" is_zero "$CASE_RC"
+expect "and nothing is rolled back meanwhile" omits "revision-weight old-revision=100" "$CASE_LOG"
 
 # The re-sealing job. Named through RESEAL_JOB, created by a hand apply, and
 # moved with the maintenance job by every deploy after that.
@@ -509,6 +539,11 @@ expect "a retried rollback reports that it restored the previous revision" conta
   "ROLLED BACK. https://public.example is healthy again on old-revision" "$CASE_OUT"
 expect "a retried rollback does not report that it could not move traffic" omits \
   "THE ROLLBACK COULD NOT MOVE TRAFFIC" "$CASE_OUT"
+
+run_deploy rollback-unreachable AF_DEPLOY_TEST_PUBLIC=fail-then-recover \
+  AF_DEPLOY_TEST_ROLLBACK_TRAFFIC=unreachable-then-ok
+expect "a rollback that could not reach Azure is tried again" contains \
+  "ROLLED BACK. https://public.example is healthy again on old-revision" "$CASE_OUT"
 
 run_deploy rollback-refused AF_DEPLOY_TEST_PUBLIC=fail \
   AF_DEPLOY_TEST_ROLLBACK_TRAFFIC=missing-app AF_DEPLOY_TEST_APP_PRESENT=no

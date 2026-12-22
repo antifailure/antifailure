@@ -1,0 +1,111 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+	"runtime"
+
+	"github.com/antifailure/antifailure/engine/internal/env"
+	"github.com/antifailure/antifailure/engine/internal/security"
+)
+
+// The base twin, started while the candidate is being driven.
+//
+// THE COST THIS REMOVES. A change to code is compared with the commit it is
+// based on, which means a second environment, brought up and driven through
+// every exploration and workflow. It ran last, after everything else had
+// finished, and it was the longest phase of the whole check: 207 of 482
+// seconds on the run that was measured. Neither environment reads anything of
+// the other's. They have their own containers, network, database branch, inbox
+// and egress log, so the second one was waiting for nothing.
+//
+// Nothing is compared differently. The same twin is built from the same options
+// and read by the same family. Only when it starts has changed.
+
+// overlapCPUs is how many processors both environments need before they run
+// together. One environment and the browsers driving it fill the four that a
+// GitHub hosted runner has, so with fewer than twice that the overlap would
+// make pages slow and report the machine's slowness as the change's.
+const overlapCPUs = 8
+
+// canOverlapBaseline says whether the base twin may run beside the candidate.
+//
+// Never when load runs beside the agents: that load's latency is held to a
+// threshold, and it would be measured against a second environment's work.
+func canOverlapBaseline(cpus int, concurrentLoad bool) bool {
+	return cpus >= overlapCPUs && !concurrentLoad
+}
+
+// availableCPUs honours a container's own limit, which NumCPU does not.
+func availableCPUs() int { return runtime.GOMAXPROCS(0) }
+
+// earlyBaseline is the change reader the security collector is given, with the
+// base twin already on its way. The zero reader and every method on a nil
+// *earlyBaseline are safe, so a run that never starts one needs no branch.
+type earlyBaseline struct {
+	changeReader
+	cancel context.CancelFunc
+	done   chan struct{}
+	twin   *env.BaselineTwin
+	err    error
+}
+
+// startBaseline begins the base twin when a family this change selects reads
+// one, and returns nil when none does. A change that cannot be read returns nil
+// as well: the collector reads it again and says why, in the one place that is
+// said.
+func startBaseline(
+	ctx context.Context, o changeReader, reg *security.Registry, change env.ChangeOptions,
+	opts env.BaselineTwinOptions, record func(func() error) error,
+) *earlyBaseline {
+	if reg == nil || len(reg.Families()) == 0 {
+		return nil
+	}
+	profile, err := o.Change(ctx, change)
+	if err != nil || !security.SelectionsWantBaseline(security.Select(reg, profile)) {
+		return nil
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	b := &earlyBaseline{changeReader: o, cancel: cancel, done: make(chan struct{})}
+	go func() {
+		defer close(b.done)
+		defer func() {
+			// In a goroutine a panic ends the process before either environment
+			// is torn down. As an error it becomes the collector's note that the
+			// base could not be measured.
+			if v := recover(); v != nil {
+				b.twin, b.err = nil, fmt.Errorf("the base twin panicked: %v", v)
+			}
+		}()
+		_ = record(func() error {
+			b.twin, b.err = o.BaselineTwin(ctx, opts)
+			return b.err
+		})
+	}()
+	return b
+}
+
+// BaselineTwin answers the collector with the twin that was started, waiting
+// for it if it is not finished.
+func (b *earlyBaseline) BaselineTwin(
+	context.Context, env.BaselineTwinOptions,
+) (*env.BaselineTwin, error) {
+	b.wait()
+	return b.twin, b.err
+}
+
+// wait returns when the base twin is finished and torn down.
+func (b *earlyBaseline) wait() {
+	if b != nil {
+		<-b.done
+	}
+}
+
+// stop ends a base twin nobody is going to read and returns once it is torn
+// down. After a finished one it does nothing.
+func (b *earlyBaseline) stop() {
+	if b != nil {
+		b.cancel()
+		<-b.done
+	}
+}

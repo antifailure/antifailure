@@ -41,6 +41,16 @@ type outcome struct {
 	Cause        string   `json:"cause"`
 	Detail       string   `json:"detail"`
 	Reproduction []string `json:"reproduction"`
+	// Attempts is each browser session on its own. The detail above is about
+	// all of them together, so on a disagreement it says how many passed and
+	// not one word about what the other saw.
+	Attempts []attempt `json:"attempts"`
+}
+
+type attempt struct {
+	Cause      string  `json:"cause"`
+	Detail     string  `json:"detail"`
+	DurationMs float64 `json:"durationMs"`
 }
 
 type workflowResult struct {
