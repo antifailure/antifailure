@@ -1,0 +1,15 @@
+A run whose environment died before any workflow started is reported as passed, as long as one plain check passed.
+
+diff --git a/engine/internal/report/report.go b/engine/internal/report/report.go
+index f32fe1cc2..5e82f5371 100644
+--- a/engine/internal/report/report.go
++++ b/engine/internal/report/report.go
+@@ -581,7 +581,7 @@ func (r Run) checksWith(verdict string) int {
+ // them, because a run whose environment died before the workflows ran has
+ // nothing to say about the application however many checks passed.
+ func (r Run) checksStandIn() bool {
+-	return r.Declared == 0 && (r.InterfaceInspected || r.checksWith(VerdictPass) > 0 || r.checksWith(VerdictFail) > 0)
++	return len(r.Workflows) == 0 && (r.InterfaceInspected || r.checksWith(VerdictPass) > 0 || r.checksWith(VerdictFail) > 0)
+ }
+ 
+ // NothingVerified reports that no workflow reached a verdict about the

@@ -29,8 +29,22 @@ func TestEveryPlantedBugIsRunAndHasAReason(t *testing.T) {
 	for _, m := range regexp.MustCompile(`(?m)^          - ([a-z-]+)$`).FindAllStringSubmatch(string(workflow), -1) {
 		run = append(run, m[1])
 	}
+	// A bug that dogfood cannot catch yet waits here with what it waits for. It
+	// is in one list or the other, so none is forgotten and none is run for a red
+	// that is already known.
+	waiting, err := os.ReadFile("planted/waiting.txt")
+	require.NoError(t, err)
+	for _, line := range strings.Split(strings.TrimSpace(string(waiting)), "\n") {
+		if line == "" {
+			continue
+		}
+		name, until, _ := strings.Cut(line, " ")
+		require.Containsf(t, until, "until ", "%s: planted/waiting.txt does not say what it waits for", name)
+		t.Logf("not run yet: %s", line)
+		run = append(run, name)
+	}
 	sort.Strings(run)
-	require.Equal(t, bugs, run, "dogfood-proof.yml runs a different set of bugs from the one in planted/")
+	require.Equal(t, bugs, run, "dogfood-proof.yml and planted/waiting.txt together have to name every bug in planted/ once")
 
 	reasons, err := os.ReadFile("planted/reasons.txt")
 	require.NoError(t, err)

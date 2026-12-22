@@ -1,0 +1,15 @@
+A change edited after it was approved goes through on approvals given to the older text.
+
+diff --git a/ee/web/rbac/src/approvals.ts b/ee/web/rbac/src/approvals.ts
+index fc7ebea64..b0c24d998 100644
+--- a/ee/web/rbac/src/approvals.ts
++++ b/ee/web/rbac/src/approvals.ts
+@@ -113,7 +113,7 @@ export function decide(policy: ApprovalPolicy, proposal: Proposal): Decision {
+   }
+ 
+   const counted = new Map<string, Approval>()
+-  for (const approval of current) {
++  for (const approval of proposal.approvals) {
+     // The proposer never counts. An approval process one person can complete
+     // alone is a log entry, not a control.
+     if (approval.approver.userId === proposal.proposedBy) continue

@@ -1,0 +1,41 @@
+The free download carries code that is under the paid license, for everybody who installs it.
+
+diff --git a/engine/go.mod b/engine/go.mod
+index f6ecd890f..57f4625f1 100644
+--- a/engine/go.mod
++++ b/engine/go.mod
+@@ -5,6 +5,7 @@ go 1.26.0
+ toolchain go1.26.12
+ 
+ require (
++	github.com/antifailure/antifailure/ee/engine v0.0.0-00010101000000-000000000000
+ 	github.com/Microsoft/go-winio v0.6.4
+ 	github.com/charmbracelet/bubbletea v1.3.11
+ 	github.com/containerd/errdefs v1.0.0
+@@ -124,3 +125,5 @@ require (
+ 	modernc.org/mathutil v1.7.1 // indirect
+ 	modernc.org/memory v1.12.1 // indirect
+ )
++
++replace github.com/antifailure/antifailure/ee/engine => ../ee/engine
+diff --git a/engine/internal/cli/license.go b/engine/internal/cli/license.go
+index 27b1f2a85..f89d9741d 100644
+--- a/engine/internal/cli/license.go
++++ b/engine/internal/cli/license.go
+@@ -6,6 +6,7 @@ import (
+ 
+ 	"github.com/spf13/cobra"
+ 
++	"github.com/antifailure/antifailure/ee/engine/license"
+ 	"github.com/antifailure/antifailure/engine/pkg/edition"
+ 	"github.com/antifailure/antifailure/engine/pkg/emulator"
+ 	"github.com/antifailure/antifailure/engine/pkg/extension"
+@@ -91,7 +92,7 @@ const communityMessage = "This is the community edition. It has no license and n
+ func declaredEdition(ctx context.Context) (edition.Status, bool) {
+ 	status, declared := edition.From(ctx)
+ 	if !declared || status.Name == "" {
+-		return edition.Status{Name: "community", State: "none", Message: communityMessage}, false
++		return edition.Status{Name: "community", State: string(license.StateNone), Message: communityMessage}, false
+ 	}
+ 	return status, true
+ }

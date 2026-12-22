@@ -1,0 +1,78 @@
+Somebody who takes only the open source code can no longer build its tools, because one needs the paid folder.
+
+diff --git a/tools/go.mod b/tools/go.mod
+index 1714066a4..d34ca2b35 100644
+--- a/tools/go.mod
++++ b/tools/go.mod
+@@ -5,6 +5,7 @@ go 1.26.0
+ toolchain go1.26.12
+ 
+ require (
++	github.com/antifailure/antifailure/ee/engine v0.0.0-00010101000000-000000000000
+ 	github.com/antifailure/antifailure/engine v0.0.0-20260827003151-4d231565e530
+ 	github.com/aws/aws-sdk-go-v2 v1.51.1
+ 	github.com/aws/aws-sdk-go-v2/config v1.34.2
+@@ -64,3 +65,5 @@ tool golang.org/x/vuln/cmd/govulncheck
+ // scanrepo, the gate that keeps live credentials out of the repository, would
+ // be checking a copy of the engine that is not the one being committed.
+ replace github.com/antifailure/antifailure/engine => ../engine
++
++replace github.com/antifailure/antifailure/ee/engine => ../ee/engine
+diff --git a/tools/licensegen/main.go b/tools/licensegen/main.go
+index 08ef818e9..341ba741a 100644
+--- a/tools/licensegen/main.go
++++ b/tools/licensegen/main.go
+@@ -22,6 +22,8 @@ import (
+ 	"os"
+ 	"strings"
+ 	"time"
++
++	"github.com/antifailure/antifailure/ee/engine/license"
+ )
+ 
+ func main() {
+@@ -120,13 +122,7 @@ type request struct {
+ 
+ // knownFeatures is the closed set a license may name.
+ //
+-// A COPY of ee/engine/license's Feature constants, and the copy is deliberate:
+-// this tool is MIT and that package is not, so importing it would put
+-// enterprise-licensed code in the dependency graph of the MIT tools module.
+-// The copy is held to the original by TestKnownFeaturesMatchTheVerifier, which
+-// parses license.go and fails if the two sets differ, so adding a feature there
+-// and forgetting it here stops the build rather than producing a license that
+-// grants nothing.
++// Read from the verifier, so the two cannot drift apart.
+ //
+ // Checked HERE rather than in the verifier, and that is not where you would
+ // first look. The verifier has to tolerate a feature it has never heard of: a
+@@ -137,21 +133,14 @@ type request struct {
+ // existed it was closed nowhere: `"features": ["ssoo"]` signed cleanly, parsed
+ // cleanly, reported the license active, and granted nothing, with no error at
+ // either end and a customer on the community behaviour they did not buy.
+-var knownFeatures = []string{
+-	"air_gapped",
+-	"audit_stream",
+-	"billing",
+-	"cloud_database",
+-	"cloud_runtime",
+-	"compliance_packs",
+-	"enterprise_dashboard",
+-	"enterprise_secrets",
+-	"multi_runtime",
+-	"policy_enforcement",
+-	"rbac",
+-	"scim",
+-	"sso",
+-	"support_access",
++var knownFeatures = featureNames(license.AllFeatures())
++
++func featureNames(features []license.Feature) []string {
++	names := make([]string, 0, len(features))
++	for _, f := range features {
++		names = append(names, string(f))
++	}
++	return names
+ }
+ 
+ // notShipped is the subset of knownFeatures that nothing in the product

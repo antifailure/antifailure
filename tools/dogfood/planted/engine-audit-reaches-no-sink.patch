@@ -1,0 +1,17 @@
+A company that forwards its audit log to a security tool gets nothing there, and no error says so.
+
+diff --git a/engine/internal/env/audit.go b/engine/internal/env/audit.go
+index 101483a08..b294ede50 100644
+--- a/engine/internal/env/audit.go
++++ b/engine/internal/env/audit.go
+@@ -76,7 +76,9 @@ func (o *Orchestrator) audit(ctx context.Context, entry extension.AuditEntry) {
+ 	if entry.OccurredAt.IsZero() {
+ 		entry.OccurredAt = o.opts.Clock.Now()
+ 	}
+-	for _, problem := range registry.Audit(ctx, entry) {
++	for _, problem := range registry.Observe(ctx, extension.LifecycleEvent{
++		Org: entry.Org, EnvID: entry.TargetID, Kind: entry.Action,
++	}) {
+ 		o.progress(fmt.Sprintf("audit sink: %v", problem))
+ 	}
+ }
