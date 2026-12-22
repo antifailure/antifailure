@@ -1,9 +1,9 @@
-ui-branch-column-is-blank .
-ui-invite-button-does-nothing .
-feature-environments-list-is-empty .
-feature-failures-are-hidden .
-access-viewer-reads-tokens .
-access-viewer-changes-roles .
-migration-refuses-real-rows .
-migration-loses-data .
-migration-opens-tenants .
+ui-branch-column-is-blank ^\| `view-the-environment-matrix` \| FAILED
+ui-invite-button-does-nothing ^\| `invite-a-teammate` \| FAILED
+feature-environments-list-is-empty ^\| `view-the-environment-matrix` \| FAILED
+feature-failures-are-hidden ^\| `read-why-a-run-failed` \| FAILED
+access-viewer-reads-tokens `security\.authz\.[a-z_]+` on `.*/trpc/
+access-viewer-changes-roles LET THROUGH +members\.setRole
+migration-refuses-real-rows column "region" of relation "environments" contains
+migration-loses-data row_changed, .*branch.*public\.environments
+migration-opens-tenants `security\.authz\.cross_tenant`

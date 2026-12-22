@@ -14,7 +14,7 @@ index 2a2c62b7..3c34519e 100644
 -                            <span className="ml-1.5 text-dim">#{env.pull_request}</span>
 -                          ) : null}
 -                        </Td>
-+                        <Td label="Branch"></Td>
++                        <Td label="Branch">{null}</Td>
                          <Td label="State">
                            <Badge tone={toneFor(env.state)}>{env.state.replace("_", " ")}</Badge>
                          </Td>

@@ -132,6 +132,18 @@ services:
       # sign anybody in:
       #   postgres://antifailure_admin:<any preview password>@db:5432/antifailure?sslmode=disable
       - name: AF_ADMIN_DATABASE_URL
+      # The login the api itself uses, set the same way and for the same
+      # reason. It is a restricted role, the arrangement production has.
+      #
+      # It was the branch's superuser until somebody planted a bug and nothing
+      # noticed. Postgres exempts a superuser from row level security, and row
+      # level security is what keeps one customer out of another's rows, so
+      # every preview ran with that switched off and no check could have seen
+      # it fail. bootstrap.mjs creates the role on the way up and gives it what
+      # antifailure_app holds, which the golden copy carries from the source.
+      #   postgres://antifailure_preview:<any preview password>@db:5432/antifailure?sslmode=disable
+      - name: AF_DATABASE_URL
+        from: AF_PREVIEW_DATABASE_URL
       # The three Stripe variables, and why one of them is not a literal.
       #
       # They were three typed placeholders, and the webhook secret among them
@@ -199,7 +211,9 @@ services:
 database:
   provider: docker
   version: 17
-  url_env: AF_DATABASE_URL
+  # The branch's superuser. bootstrap.mjs migrates with it, and the api never
+  # reads it: see AF_DATABASE_URL above.
+  url_env: DATABASE_URL
   masking_rules: masking.yaml
   # Where the golden is copied from. Unset on a laptop, where `af golden
   # refresh` is run against a database somebody stood up locally; set in CI to
@@ -258,6 +272,7 @@ personas:
     # is sent to it, captured, and read back; nothing is delivered.
     email: owner@antifailure.test
     role: owner
+    tenant: the-home-organization
     login: magic_link
     # The console's sign-in screen, which every console route shows when
     # signed out. Named so that a workflow starting inside the operator portal
@@ -270,6 +285,7 @@ personas:
   - name: viewer
     email: viewer@antifailure.test
     role: viewer
+    tenant: the-home-organization
     login: magic_link
 
   # Somebody who has never signed in and is not going to. The launch reader
@@ -373,6 +389,12 @@ workflows:
       # them, so "Branch State Created" scores two out of three on the broken
       # page and passes. One word that is absent scores zero.
       - "Created"
+      # The row personas.mjs puts there. Headings are on the page whether or not
+      # the list under them is right: with every live environment filtered out
+      # and with the Branch column drawn empty, the four words above still
+      # passed. Quoted, so a page without them is a failure and not a maybe.
+      - '"preview/storefront"'
+      - '"redesign-the-basket"'
     tags: [smoke]
 
   - name: open-a-run
@@ -392,7 +414,31 @@ workflows:
       # three survived the table being renamed away and the workflow passed
       # over a card reading "That did not load".
       - "Kind Started"
+      - '"preview/storefront"'
+      - '"af-storefront-checkout"'
     tags: [smoke]
+
+  - name: read-why-a-run-failed
+    description: >-
+      As the owner, open the run whose shopper found an empty basket and check
+      that its page names the workflow that failed and says why.
+    persona: owner
+    start_path: /runs?run=00000000-0000-4000-8000-00000000af12
+    expect:
+      - '"buy-a-shirt"'
+      - '"The basket was empty after paying."'
+    tags: [smoke]
+
+  - name: invite-a-teammate
+    description: >-
+      As the owner, open the members page, type an email address into the
+      invitation form, press Send invitation, and confirm the page says the
+      message is on its way.
+    persona: owner
+    start_path: /members
+    expect:
+      - '"The message is on its way. The link below works too, and it is the only copy: it is not stored anywhere."'
+    tags: [team]
 
   - name: edit-a-network-policy
     description: >-
@@ -855,12 +901,17 @@ oracle:
   # comparison reads as bytes rather than structure, so on a pull request that
   # rebuilds the console those probes report one minor "bodies differ" each and
   # nothing more. That is the truth about such a change and it does not fail
-  # anything: `fail_on: critical` is a page that vanished, a request the last
-  # version served and this one refuses, or a row it stopped writing.
+  # anything. A page that vanished, a request the last version served and this
+  # one refuses, and a row it stopped writing are critical.
   enabled: true
   baseline: merge_base
   base_ref: origin/main
-  fail_on: critical
+  #
+  # Major, not critical, so a row this change left different fails too. A
+  # migration that overwrote every branch name was a major difference and
+  # passed. A pull request that means to rewrite existing rows says so by
+  # naming the field under ignore, where a reviewer sees it.
+  fail_on: major
   # Four fields that differ on every build, measured rather than expected.
   #
   # With personas matched by who they are, a fresh af oracle against an
@@ -1040,6 +1091,38 @@ insights:
   migration_rehearsal: true
   query_regression: true
   plan_diff: true
+
+# Who may read what, asked of the running product as every persona and once as
+# nobody. Each object is a row personas.mjs plants with a name nothing else
+# uses, so finding that name in an answer proves the row was handed over.
+security:
+  access:
+    objects:
+      - route: /trpc/{procedure}
+        id: tokens.list
+        object_class: the organization's engine tokens
+        owner: { persona: owner }
+        canary: only-the-owner-may-list-this
+        canary_kind: secret
+      # Two companies share these tables, and only row level security keeps
+      # them apart. This person belongs to the other one.
+      - route: /trpc/{procedure}
+        id: members.list
+        object_class: a member of another company
+        owner: { tenant: another-company, user: works-at-another-company }
+        canary: works-at-another-company
+
+checks:
+  # The pages hide a button from somebody who may not press it, so no workflow
+  # can press it either. This asks the API directly, from inside the container.
+  - name: a-viewer-is-refused-by-the-api
+    description: >-
+      Signed in as the viewer, every call that changes who may do what is
+      refused, and the page the viewer may read is not.
+    service: api
+    command: node
+    args: [viewer-probe.mjs]
+    timeout: 60s
 
 policy:
   # This is an availability smoke with no timing baseline. An observed error

@@ -155,6 +155,9 @@ jobs:
       # provider's environment, and this is a preview password inside a network
       # with no route out. bootstrap.mjs sets it on antifailure_admin.
       AF_ADMIN_DATABASE_URL: postgres://antifailure_admin:preview-operator-portal@db:5432/antifailure?sslmode=disable
+      # What the api signs in as inside the preview: a role that row level
+      # security applies to, as in production.
+      AF_PREVIEW_DATABASE_URL: postgres://antifailure_preview:preview-application@db:5432/antifailure?sslmode=disable
 
     steps:
       # WHICH EVENT STARTED THIS RUN, SAID AS THE FIRST LINE OF THE LOG.
@@ -212,6 +215,11 @@ jobs:
           set -euo pipefail
           sha=$(git rev-parse HEAD^1)
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          # The code reviewer and the security checks ask git for origin/main,
+          # which a two commit checkout does not have. Both said "could not read
+          # the change" in the report of every pull request, and the check was
+          # green.
+          git update-ref "refs/remotes/origin/${GITHUB_BASE_REF:-main}" "$sha"
           echo "merged into $sha; the base GitHub recorded for this pull request is $RECORDED_BASE"
 
       # BEFORE THE WORK, NOT AFTER IT, AND THE ORDER IS THE POINT.
@@ -583,6 +591,16 @@ jobs:
             --scenarios \
             "${oracle[@]}" \
             --record "$GITHUB_WORKSPACE/dogfood-record.json"
+
+      - name: Every check the report promises did run
+        # A check that could not start says so in a note, and a note does not
+        # fail anything. Two of them had said it on every pull request.
+        if: always() && steps.check.outcome != 'skipped'
+        run: |
+          if grep -E 'could not read the change|access probe could not run|authz security family could not' dogfood-report.md; then
+            echo "::error::the run finished without a check it is supposed to make"
+            exit 1
+          fi
 
       - name: Keep the build cache
         # mode=max appends to the cache on every write, so it would grow
@@ -1028,6 +1046,9 @@ jobs:
       # provider's environment, and this is a preview password inside a network
       # with no route out. bootstrap.mjs sets it on antifailure_admin.
       AF_ADMIN_DATABASE_URL: postgres://antifailure_admin:preview-operator-portal@db:5432/antifailure?sslmode=disable
+      # What the api signs in as inside the preview: a role that row level
+      # security applies to, as in production.
+      AF_PREVIEW_DATABASE_URL: postgres://antifailure_preview:preview-application@db:5432/antifailure?sslmode=disable
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

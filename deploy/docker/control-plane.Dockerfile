@@ -133,6 +133,7 @@ RUN chmod 755 /usr/local/bin/af-operator
 # The preview identities. Refuses to run outside an environment the engine
 # created; see the file for why that check is not a formality.
 COPY deploy/docker/personas.mjs ./personas.mjs
+COPY deploy/docker/viewer-probe.mjs ./viewer-probe.mjs
 
 # The console's build. src/console/static.ts looks here by default; the path is
 # overridable with AF_CONSOLE_DIR for a self-hosted operator who serves it some
