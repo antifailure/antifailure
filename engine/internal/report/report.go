@@ -11,7 +11,6 @@ package report
 import (
 	"fmt"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -137,7 +136,7 @@ func (e *Exploration) Incomplete() bool {
 	}
 	seen := map[string]bool{}
 	for _, x := range e.Results {
-		if x.Outcome.Verdict != VerdictPass || len(x.Visited) == 0 || x.Evidence.Trace == "" {
+		if !completeResult(x) {
 			return true
 		}
 		if seen[x.Name] {
@@ -153,44 +152,10 @@ func (e *Exploration) Incomplete() bool {
 	return len(e.Results) != len(e.Declared)
 }
 
-func (e *Exploration) markdown() string {
-	if e == nil {
-		return ""
-	}
-	var b strings.Builder
-	b.WriteString("<details><summary>Exploration observations</summary>\n\n")
-	b.WriteString("These are observations, not workflow assertions.\n\n")
-	if e.Incomplete() {
-		b.WriteString("Configured exploration is incomplete. This is not a clean exploration.\n\n")
-	}
-	if e.Unavailable != "" {
-		fmt.Fprintf(&b, "%s\n\n", flatten(e.Unavailable))
-	}
-	for _, name := range e.Declared {
-		found := false
-		for _, x := range e.Results {
-			if x.Name == name {
-				found = true
-			}
-		}
-		if !found {
-			fmt.Fprintf(&b, "Goal `%s` produced no browser result.\n\n", oneLine(name))
-		}
-	}
-	for _, x := range e.Results {
-		fmt.Fprintf(&b, "Goal `%s`: %s visited, %s, %s. %s\n\n", oneLine(x.Name), plural(len(x.Visited), "page", "pages"), plural(len(x.Journey), "move", "moves"), plural(len(x.Findings), "observation", "observations"), flatten(x.Outcome.Detail))
-		for _, f := range x.Findings {
-			fmt.Fprintf(&b, "- %s at %s, step %d: %s\n", f.Kind.Title(), oneLine(f.URL), f.Step, flatten(f.Detail))
-		}
-		for _, missing := range x.Missing {
-			fmt.Fprintf(&b, "Not explored: %s\n\n", flatten(missing))
-		}
-		if x.Evidence.Trace != "" {
-			fmt.Fprintf(&b, "Trace: `%s`\n\n", oneLine(x.Evidence.Trace))
-		}
-	}
-	b.WriteString("</details>\n\n")
-	return b.String()
+// completeResult reports whether one goal ran, reached a page and kept the trace
+// that proves it.
+func completeResult(x explore.Exploration) bool {
+	return x.Outcome.Verdict == VerdictPass && len(x.Visited) > 0 && x.Evidence.Trace != ""
 }
 
 // Workflow is one agent result.
@@ -836,59 +801,6 @@ func (r Run) invariantsBlockedHeadline(passed int) string {
 		plural(n, "invariant", "invariants"))
 }
 
-// invariantSection is what the data said, for the comment.
-//
-// One line when everything held, because a run where nothing is wrong should
-// cost the reader one line. The violating rows are shown in full when
-// something is wrong, since they are the diagnosis and a reader who has to go
-// and run the query themselves has been told there is a problem and not what
-// it is.
-func (r Run) invariantSection() string {
-	var b strings.Builder
-	violated := r.InvariantsViolated()
-	blocked := 0
-	for _, i := range r.Invariants {
-		if i.Error != "" {
-			blocked++
-		}
-	}
-
-	if violated == 0 && blocked == 0 {
-		fmt.Fprintf(&b, "Invariants: %s held.\n\n",
-			plural(len(r.Invariants), "invariant", "invariants"))
-		b.WriteString(polledHeldSentences(r.Invariants))
-		return b.String()
-	}
-
-	for _, i := range r.Invariants {
-		switch {
-		case i.Error != "":
-			fmt.Fprintf(&b, "Invariant `%s` could not be checked%s: %s policy.unevaluated decides whether that counts against the change.\n\n",
-				i.Name, checksNote(i), oneLine(i.Error))
-		case i.Violated():
-			if i.TimedOut {
-				// Says how long it was asked for and how often, so a reader can
-				// tell a check that was given a fair chance from one that was
-				// read once and found wrong.
-				fmt.Fprintf(&b, "**Invariant `%s` does not hold after %s (%d checks).**",
-					i.Name, FormatWait(i.Waited), i.Attempts)
-			} else {
-				fmt.Fprintf(&b, "**Invariant `%s` does not hold.**", i.Name)
-			}
-			if i.Description != "" {
-				fmt.Fprintf(&b, " %s", i.Description)
-			}
-			b.WriteString("\n\n")
-			if i.Note != "" {
-				fmt.Fprintf(&b, "%s\n\n", oneLine(i.Note))
-			}
-			b.WriteString(evidenceTable(i))
-		}
-	}
-	b.WriteString(polledHeldSentences(r.Invariants))
-	return b.String()
-}
-
 // checksNote names how many checks an invariant that could not be run had
 // made, when it had made more than one. Empty otherwise, so the line for an
 // invariant checked once is unchanged.
@@ -924,7 +836,7 @@ func evidenceTable(i Invariant) string {
 	for _, row := range i.Rows {
 		cells := make([]string, len(row))
 		for j, c := range row {
-			cells[j] = oneLine(c)
+			cells[j] = cell(c)
 		}
 		fmt.Fprintf(&b, "| %s |\n", strings.Join(cells, " | "))
 	}
@@ -962,293 +874,6 @@ func symbol(verdict string) string {
 	default:
 		return "unverified"
 	}
-}
-
-// Markdown renders the comment.
-func (r Run) Markdown() string {
-	docs := r.DocsBase
-	if docs == "" {
-		docs = "https://antifailure.dev/docs"
-	}
-	var b strings.Builder
-
-	fmt.Fprintf(&b, "### Antifailure: %s\n\n", r.Headline())
-
-	// First, and in bold, because everything under it is the report of a run
-	// that did not happen. A reader who takes four lines off this comment has
-	// to take away that nothing was checked.
-	if r.Skipped != "" {
-		fmt.Fprintf(&b, "**This check did not run.** %s\n\n", flatten(r.Skipped))
-	}
-
-	if r.Stopped != "" {
-		// Fenced past any fence of its own, as a check's output is.
-		body := tail(r.Stopped, 3000)
-		fence := strings.Repeat("`", max(3, longestBacktickRun(body)+1))
-		fmt.Fprintf(&b, "**The environment did not start.**\n\n%s\n%s\n%s\n\n", fence, body, fence)
-	}
-
-	// Right after the headline, because every line under it describes a
-	// configuration nobody wrote, and the one command that changes that is
-	// worth more to the reader than the run.
-	if r.Drafted {
-		b.WriteString(DraftedSentence + "\n\n")
-	}
-
-	if r.URL != "" {
-		fmt.Fprintf(&b, "Environment `%s` is at %s\n\n", r.Environment, r.URL)
-	}
-
-	// Before the workflow table. A workflow that passed against no rows has
-	// not passed against production's shape, and a reader who takes the
-	// table first takes away the wrong thing.
-	if r.EmptySource {
-		b.WriteString(EmptySourceSentence + "\n\n")
-	}
-
-	if len(r.Workflows) > 0 {
-		b.WriteString("| Workflow | Result | Detail |\n| --- | --- | --- |\n")
-		sorted := append([]Workflow(nil), r.Workflows...)
-		// Failures first. Somebody scrolling to find the failure is the same
-		// as somebody not seeing it.
-		sort.SliceStable(sorted, func(i, j int) bool {
-			return rank(sorted[i].Verdict) < rank(sorted[j].Verdict)
-		})
-		for _, w := range sorted {
-			detail := w.Detail
-			if w.Verdict == VerdictPass {
-				detail = ""
-			}
-			fmt.Fprintf(&b, "| `%s` | %s | %s |\n", w.Name, symbol(w.Verdict), oneLine(detail))
-		}
-		b.WriteString("\n")
-	}
-
-	// Right after the workflow table and before the notes, because it is a
-	// statement about how much of the application the table covers. A green
-	// table over a run that reached a fifth of the routes is the reading this
-	// section exists to correct.
-	if r.Coverage != nil {
-		b.WriteString(r.Coverage.Markdown(15))
-	}
-
-	// Folded, because the audience did not ask for this comment. Somebody who
-	// wants the steps opens it; everybody else reads four lines and moves on.
-	for _, w := range r.Workflows {
-		if w.Verdict == VerdictPass || len(w.Steps) == 0 {
-			continue
-		}
-		fmt.Fprintf(&b, "<details><summary>How to see <code>%s</code> yourself</summary>\n\n", w.Name)
-		for _, step := range w.Steps {
-			fmt.Fprintf(&b, "%s\n", step)
-		}
-		if w.Trace != "" {
-			fmt.Fprintf(&b, "\nTrace: `%s`\n", w.Trace)
-		}
-		b.WriteString("\n</details>\n\n")
-	}
-
-	// After the workflows and before the findings, so the reader sees what
-	// ran and what it said before the policy's account of what that means.
-	b.WriteString(r.checksSection())
-	b.WriteString(r.findingSection())
-	b.WriteString(r.Exploration.markdown())
-
-	if len(r.Invariants) > 0 {
-		b.WriteString(r.invariantSection())
-	}
-
-	b.WriteString(r.migrationSection())
-	// After the migration and before the masking verification. The chaos run
-	// happens last in a check and this section sits in the middle of the
-	// report, because a reader is looking for what the change did to the
-	// database and a crash recovery is the most database shaped thing here.
-	b.WriteString(r.chaosSection())
-
-	if v := r.Verification; v != nil {
-		switch {
-		case v.Unavailable != "":
-			fmt.Fprintf(&b, "Masking was not checked on this branch: %s\n\n", oneLine(v.Unavailable))
-		case v.Clean:
-			fmt.Fprintf(&b,
-				"Masking verified: %d columns read back, %d rows sampled, nothing that still parses as real.\n\n",
-				v.Columns, v.RowsSampled)
-		default:
-			fmt.Fprintf(&b, "**Masking did not verify.** %s\n\n", strings.Join(v.Findings, " "))
-		}
-	}
-
-	if i := r.Insights; i != nil {
-		switch {
-		case len(i.Missing) > 0 && len(i.Sequential) == 0 && i.Slowest == "":
-			// Said out loud rather than rendered as a clean result. An
-			// insights section that looked at nothing and a section that
-			// looked and found nothing are the same four words on a pull
-			// request, and only one of them is evidence.
-			fmt.Fprintf(&b, "Insights could not look: %s.\n\n", strings.Join(i.Missing, ", "))
-		default:
-			fmt.Fprintf(&b, "Insights: ")
-			parts := []string{}
-			if len(i.Sequential) > 0 {
-				names := make([]string, 0, len(i.Sequential))
-				for _, s := range i.Sequential {
-					names = append(names, fmt.Sprintf("`%s` (%d rows)", s.Table, s.Rows))
-				}
-				parts = append(parts, "read end to end: "+strings.Join(names, ", "))
-			}
-			if i.Slowest != "" {
-				parts = append(parts, fmt.Sprintf("slowest query %.0fms", i.SlowestMs))
-			}
-			if len(i.Unused) > 0 {
-				parts = append(parts, fmt.Sprintf("%d indexes nothing read", len(i.Unused)))
-			}
-			if len(parts) == 0 {
-				parts = append(parts, "no table read end to end and no slow query")
-			}
-			fmt.Fprintf(&b, "%s.\n\n", strings.Join(parts, "; "))
-		}
-	}
-
-	if e := r.Egress; e != nil {
-		fmt.Fprintf(&b, "Outbound: %d allowed, %d refused, %d captured, %d mocked.\n",
-			e.Allowed, e.Refused, e.Captured, e.Mocked)
-		if e.Sandbox > 0 {
-			// Stated either way. "All 4 sandbox calls had the credential
-			// replaced" is worth a line precisely because its absence is the
-			// thing that matters, and a reader who only ever sees the line
-			// when something is wrong learns nothing from its absence.
-			fmt.Fprintf(&b, "Sandbox: %d of %d calls had the credential replaced on the way out.\n",
-				e.Substituted, e.Sandbox)
-		}
-		if e.Unsubstituted > 0 {
-			fmt.Fprintf(&b,
-				"%s left under a sandbox rule WITHOUT the credential being replaced, so the "+
-					"application's own credential reached %s. Set the sandbox credential the "+
-					"rule names.\n",
-				plural(e.Unsubstituted, "1 request", fmt.Sprintf("%d requests", e.Unsubstituted)),
-				strings.Join(e.UnsubstitutedHosts, ", "))
-		}
-		if len(e.Surprises) > 0 {
-			fmt.Fprintf(&b,
-				"Refused hosts nothing in the manifest mentions: %s. If this change means to reach one, add a rule.\n",
-				strings.Join(e.Surprises, ", "))
-		}
-		b.WriteString("\n")
-	}
-
-	if l := r.Load; l != nil {
-		if l.Unavailable != "" {
-			fmt.Fprintf(&b, "Load was inconclusive: %s\n", oneLine(l.Unavailable))
-		}
-		fmt.Fprintf(&b, "Load: %d requests at %.0f a second, p95 %.0fms, %.1f%% failed.\n",
-			l.Sent, l.Rate, l.P95Ms, l.ErrorRate*100)
-		if l.DuringAgents {
-			b.WriteString("Measured while the agents ran.\n")
-		}
-		if l.Source != "" {
-			fmt.Fprintf(&b, "Traffic source: %s.\n", oneLine(l.Source))
-		}
-		for _, route := range l.Routes {
-			fmt.Fprintf(&b, "- %s: %d requests, %d errors.\n", oneLine(route.Route), route.Sent, route.Errors)
-		}
-		if len(l.Regressed) > 0 {
-			fmt.Fprintf(&b, "Slower than production: %s\n", strings.Join(l.Regressed, ", "))
-		}
-		if len(l.Refused) > 0 {
-			// The verb travels with the noun, because the singular case
-			// rendered "1 route were not sent". Only the plural case had a
-			// test, and 500 requests at one route is exactly the run this line
-			// exists to describe, so the ungrammatical half is the half a
-			// reader is most likely to meet.
-			fmt.Fprintf(&b, "%s not sent, because nothing in the manifest named them safe: %s\n",
-				plural(len(l.Refused), "route was", "routes were"), strings.Join(l.Refused, ", "))
-		}
-		b.WriteString("\n")
-	}
-
-	if c := r.Cleanup; c != nil {
-		switch {
-		case c.Error != "":
-			fmt.Fprintf(&b, "**Teardown failed after removing %d resources.** %s\n\n",
-				c.Removed, oneLine(c.Error))
-		case len(c.Pending) > 0:
-			fmt.Fprintf(&b, "**Teardown removed %d resources and left %s behind:**\n",
-				c.Removed, plural(len(c.Pending), "one", "these"))
-			for _, p := range c.Pending {
-				fmt.Fprintf(&b, "- %s\n", oneLine(p))
-			}
-			b.WriteString("\nThe journal remembers them. Run `af down` against this environment to finish the job.\n\n")
-		default:
-			fmt.Fprintf(&b, "Torn down: %d resources removed, nothing left behind.\n\n", c.Removed)
-		}
-	}
-
-	for _, n := range r.Notes {
-		fmt.Fprintf(&b, "Not measured: %s\n\n", oneLine(n))
-	}
-
-	// Not on a run that was refused before it started. "The environment or the
-	// runner could not carry a workflow through" is the wrong sentence for a
-	// decision somebody made on purpose, and it reads as an apology for a bug.
-	if r.Verdict() == VerdictBlocked && r.Skipped == "" {
-		fmt.Fprintf(&b,
-			"Blocked means the environment or the runner could not carry a workflow through. "+
-				"It is not counted against this change. [What blocked means](%s/concepts/verdicts)\n\n",
-			docs)
-	}
-	if r.Verdict() == VerdictWarn {
-		fmt.Fprintf(&b,
-			"A warning is a real finding about this change that does not fail the check. "+
-				"Which findings fail is the manifest's `policy` block. "+
-				"[What the verdicts mean](%s/concepts/verdicts)\n\n",
-			docs)
-	}
-
-	fmt.Fprintf(&b, "<sub>%s", r.Branch)
-	if r.Commit != "" {
-		fmt.Fprintf(&b, " at `%s`", short(r.Commit))
-	}
-	if r.Duration != "" {
-		fmt.Fprintf(&b, " in %s", r.Duration)
-	}
-	if r.Golden != "" {
-		fmt.Fprintf(&b, ", from golden `%s`", r.Golden)
-	}
-	fmt.Fprintf(&b, ". <a href=\"%s\">Docs</a></sub>\n", docs)
-	return b.String()
-}
-
-// checksSection is the table of plain commands the run judged, and below it
-// the output of every check that did not pass. The output is in the comment
-// because a failure a reader has to reproduce from a link is one they will not
-// reproduce. Empty when the manifest declares no checks.
-func (r Run) checksSection() string {
-	if len(r.Checks) == 0 {
-		return ""
-	}
-	var b strings.Builder
-	b.WriteString("| Check | Result | Duration |\n| --- | --- | --- |\n")
-	for _, c := range r.Checks {
-		fmt.Fprintf(&b, "| %s | %s | %s |\n", codeSpan(c.Name), checkSymbol(c), checkTiming(c))
-	}
-	b.WriteString("\n")
-	for _, c := range r.Checks {
-		if c.Verdict == VerdictPass || c.Detail == "" {
-			continue
-		}
-		// The command is shown so the reader can run exactly what ran. It is
-		// quoted as a code span, not as text, so a backtick in it cannot end the
-		// span and put the rest of the line into the comment's Markdown.
-		fmt.Fprintf(&b, "**Check %s %s.** Ran %s.\n\n",
-			codeSpan(c.Name), checkOutcome(c), codeSpan(flatten(c.Command)))
-		// The output is the command's own text, so it is fenced with a run of
-		// backticks longer than any run inside it. A line of output cannot close
-		// the fence early and turn what follows into links, mentions or HTML.
-		body := capDetail(c.Detail)
-		fence := strings.Repeat("`", max(3, longestBacktickRun(body)+1))
-		fmt.Fprintf(&b, "%s\n%s\n%s\n\n", fence, body, fence)
-	}
-	return b.String()
 }
 
 // longestBacktickRun is the length of the longest run of consecutive backticks
@@ -1324,11 +949,7 @@ func checkOutcome(c Check) string {
 // so a runaway test log does not bury the rest of the report.
 func capDetail(s string) string {
 	s = strings.TrimSpace(s)
-	const max = 2000
-	if len(s) <= max {
-		return s
-	}
-	return s[:max-1] + "…"
+	return clip(s, 2000)
 }
 
 func rank(verdict string) int {
@@ -1357,11 +978,7 @@ func rank(verdict string) int {
 // that fills the comment is an error nobody reads past.
 func flatten(s string) string {
 	s = strings.Join(strings.Fields(s), " ")
-	const max = 500
-	if len(s) <= max {
-		return s
-	}
-	return s[:max-1] + "…"
+	return clip(s, proseCap)
 }
 
 // pageText turns every character that markup or a mention begins with into one
@@ -1379,11 +996,25 @@ func AsText(s string) string { return pageText.Replace(s) }
 func oneLine(s string) string {
 	s = strings.ReplaceAll(strings.TrimSpace(s), "\n", " ")
 	s = strings.ReplaceAll(s, "|", "\\|")
-	const max = 120
-	if len(s) <= max {
+	return clip(s, 120)
+}
+
+// proseCap is how much of one paragraph a comment carries.
+const proseCap = 500
+
+// clip cuts s to limit bytes and never through the middle of a character, which
+// would leave a broken one in the comment.
+func clip(s string, limit int) string {
+	if len(s) <= limit {
 		return s
 	}
-	return s[:max-1] + "…"
+	return strings.ToValidUTF8(s[:limit-1], "") + "…"
+}
+
+// cell is a table cell holding words that may quote a page or a row. It is cut
+// before it is escaped, so the cut cannot land inside an escape.
+func cell(s string) string {
+	return AsText(clip(strings.Join(strings.Fields(s), " "), 120))
 }
 
 func short(commit string) string {
@@ -1414,126 +1045,6 @@ const Marker = "<!-- antifailure:report -->"
 
 // Comment returns the comment body, with the marker.
 func (r Run) Comment() string { return Marker + "\n" + r.Markdown() }
-
-// findingSection is what the run noticed that is not a workflow or an
-// invariant, worst first.
-//
-// Nothing at all when there is nothing to say, because a heading over an empty
-// list is a line the reader pays for and learns nothing from. A failing
-// finding is bold and a warning is not, so the two are told apart at a glance
-// rather than by reading the level.
-// findingHeading titles the findings block. The database and network heading is
-// about what the change did to data and to what it reached, which is what the
-// environment's findings are. A run whose findings are all about its checks, or
-// about a workflow that never ran in a checks-only project, is not about the
-// database or the network, and the heading would say something false about it.
-func findingHeading(shown []Finding) string {
-	for _, f := range shown {
-		if f.Rule != "check_failed" && f.Rule != "workflows_unverified" {
-			return "**What this change does to the database and the network**"
-		}
-	}
-	return "**Findings**"
-}
-
-func (r Run) findingSection() string {
-	shown := make([]Finding, 0, len(r.Findings))
-	for _, f := range r.Findings {
-		if f.Level != LevelIgnore {
-			shown = append(shown, f)
-		}
-	}
-	if len(shown) == 0 {
-		return ""
-	}
-	// Stable, so that two findings at the same level keep the order they were
-	// added in, which is the order the checks run in and the order somebody
-	// would work through them.
-	sort.SliceStable(shown, func(i, j int) bool {
-		return findingRank(shown[i].Level) < findingRank(shown[j].Level)
-	})
-
-	var b strings.Builder
-	b.WriteString(findingHeading(shown) + "\n\n")
-	for _, f := range shown {
-		title, detail, fix := f.Title, flatten(f.Detail), flatten(f.Fix)
-		if f.FromPage {
-			title, detail, fix = AsText(title), AsText(detail), AsText(fix)
-		}
-		if f.Level == LevelFail {
-			title = "**" + title + "**"
-		}
-		fmt.Fprintf(&b, "%s `%s`", title, f.Rule)
-		if f.Where != "" {
-			fmt.Fprintf(&b, " on `%s`", strings.ReplaceAll(f.Where, "`", "'"))
-		}
-		b.WriteString("\n")
-		if f.Detail != "" {
-			fmt.Fprintf(&b, "%s\n", detail)
-		}
-		if f.Fix != "" {
-			fmt.Fprintf(&b, "Instead: %s\n", fix)
-		}
-		b.WriteString("\n")
-	}
-	return b.String()
-}
-
-// migrationSection is what the rehearsal did, folded away.
-//
-// Folded because it is the evidence rather than the answer: the answer is in
-// the findings above, and somebody who wants to know what the migration cost
-// on production's row counts opens it. A run with nothing pending still gets a
-// line, because "no migrations in this change" is worth saying once and reads
-// nothing like a rehearsal that did not happen.
-func (r Run) migrationSection() string {
-	m := r.Migration
-	if m == nil {
-		return ""
-	}
-	var b strings.Builder
-	if m.Pending == 0 && len(m.Notes) == 0 {
-		b.WriteString("Migrations: nothing pending on this branch.\n\n")
-		return b.String()
-	}
-	if m.Pending == 0 {
-		for _, n := range m.Notes {
-			fmt.Fprintf(&b, "Migrations: %s\n\n", oneLine(n))
-		}
-		return b.String()
-	}
-
-	fmt.Fprintf(&b, "<details><summary>%s rehearsed against production's row counts, %s in total</summary>\n\n",
-		plural(m.Pending, "migration", "migrations"), duration(m.TotalMS))
-	if m.Tool != "" {
-		fmt.Fprintf(&b, "Tool: `%s`\n\n", m.Tool)
-	}
-	if len(m.Slowest) > 0 {
-		b.WriteString("| Statement | Took | Rewrote |\n| --- | --- | --- |\n")
-		for _, st := range m.Slowest {
-			fmt.Fprintf(&b, "| `%s` | %s | %s |\n",
-				oneLine(st.SQL), duration(st.MS), strings.Join(st.Rewrote, ", "))
-		}
-		b.WriteString("\n")
-	}
-	if len(m.Locks) > 0 {
-		b.WriteString("| Table | Lock | Held for at least | Blocked another session |\n")
-		b.WriteString("| --- | --- | --- | --- |\n")
-		for _, l := range m.Locks {
-			waited := "no"
-			if l.Blocking {
-				waited = "yes"
-			}
-			fmt.Fprintf(&b, "| `%s` | %s | %s | %s |\n", l.Table, l.Mode, duration(l.HeldMS), waited)
-		}
-		b.WriteString("\nSampled every 250ms, so each figure is a lower bound rather than a measurement.\n\n")
-	}
-	for _, n := range m.Notes {
-		fmt.Fprintf(&b, "Not measured: %s\n\n", oneLine(n))
-	}
-	b.WriteString("</details>\n\n")
-	return b.String()
-}
 
 // Chaos is what the fault injection run did, and what it proved about the
 // recovery that followed.

@@ -70,7 +70,7 @@ func TestMarkdown_ABlockedRunSaysItDoesNotCount(t *testing.T) {
 	require.Contains(t, body, "not counted against this change")
 }
 
-func TestMarkdown_StepsAreFoldedAndOnlyForFailures(t *testing.T) {
+func TestMarkdown_AFailuresStepsAreAboveTheFoldAndAPassHasNone(t *testing.T) {
 	t.Parallel()
 	body := run(
 		report.Workflow{Name: "passing", Verdict: "pass", Steps: []string{"1. do a thing"}},
@@ -78,11 +78,12 @@ func TestMarkdown_StepsAreFoldedAndOnlyForFailures(t *testing.T) {
 			Trace: "/tmp/broken.trace.zip"},
 	).Markdown()
 
-	require.Contains(t, body, "<details><summary>How to see <code>broken</code> yourself")
-	require.Contains(t, body, "2. press Buy")
-	require.Contains(t, body, "/tmp/broken.trace.zip")
-	require.NotContains(t, body, "<code>passing</code> yourself",
-		"a passing workflow needs no reproduction steps")
+	above, _, folded := strings.Cut(body, "<details>")
+	require.True(t, folded)
+	require.Contains(t, above, "**Workflow `broken` failed.**")
+	require.Contains(t, above, "1. open /\n2. press Buy\n")
+	require.Contains(t, above, "/tmp/broken.trace.zip")
+	require.NotContains(t, body, "do a thing", "a passing workflow needs no reproduction steps")
 }
 
 func TestMarkdown_ATableCellStaysACell(t *testing.T) {
