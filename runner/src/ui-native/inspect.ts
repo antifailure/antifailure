@@ -117,7 +117,6 @@ export async function inspectNative(job: NativeJob): Promise<NativeReport> {
     await app.heard(); const calls = bench.since();
     const after = said(step); await bench.press(bench.at(before, step), after);
     let moved = false; const lines = new Set<string>(); const until = bench.clock.now() + bench.limits.watchMs;
-    if (await bench.alive(after) === 'away') return { found: [], away: true };
     while (bench.clock.now() < until && !moved) {
       const now = await bench.look(after); moved = all(now).join() !== all(before).join();
       for (const l of words(now).split('\n')) lines.add(l);
@@ -297,7 +296,7 @@ export async function inspectNative(job: NativeJob): Promise<NativeReport> {
           else { backend!.mode(mode); await app.start(); await bench.alive('Open the application'); s = await bench.settle('Open the application'); }
           const worse = leaks(s.screen).filter((x) => !leaks(state.screen).some((y) => y.control === x.control));
           if (worse.length > 0) return worse;
-          const bad = s.seen.some((l) => saysFailure(l) && !words(state.screen).includes(l)) ? undefined : loadedBadly(state.screen, s.screen, s.loading, how);
+          const bad = loadedBadly(state.screen, s.screen, [...s.seen, ...words(s.screen).split('\n')], s.loading, how);
           if (bad) return [bad];
           const retry = controls(s.screen).find((c) => /\b(?:retry|try again|reload)\b/i.test(c.name));
           if (!retry || !saysFailure(words(s.screen))) return [];

@@ -76,13 +76,14 @@ export function trouble(o: { readonly name: string; readonly lines: string; read
 const saysRefusedOnly = (t: string): boolean => t.split('\n').filter(saysFailure).every((l) => saysRefused(l) && /\b(?:invalid|valid|required|must|enter|check|choose|match)\b/i.test(l));
 
 /** underFailure is what a screen makes of a backend that does not answer well. */
-export function loadedBadly(healthy: Screen, now: Screen, loading: boolean, how: string): Seen | undefined {
-  const had = content(healthy); const has = content(now); const text = words(now);
+export function loadedBadly(healthy: Screen, now: Screen, seenLines: readonly string[], loading: boolean, how: string): Seen | undefined {
+  const had = content(healthy); const has = content(now); const always = words(healthy).split('\n');
   const gone = had.filter((l) => !has.includes(l)); const fresh = has.filter((l) => !had.includes(l)).join('\n');
-  if (saysFailure(fresh)) return undefined;
+  // A message that has gone again was still read.
+  if (seenLines.some((l) => saysFailure(l) && !always.includes(l))) return undefined;
   if (loading) return seen('stuck_loading', `When ${how}, the screen goes on loading and never says that it failed.`, 'End the wait when the request fails, say so, and offer to try again.');
   if (gone.length === 0) return undefined;
-  if (saysEmpty(fresh) || (saysEmpty(text) && !saysEmpty(words(healthy)))) return seen('false_empty', `When ${how}, the screen says ${quote(has.find((l) => saysEmpty(l)) ?? fresh)}, as if there were nothing. There is.`, 'Tell a failure apart from an empty answer.');
+  if (saysEmpty(fresh)) return seen('false_empty', `When ${how}, the screen says ${quote(has.find((l) => saysEmpty(l)) ?? fresh)}, as if there were nothing. There is.`, 'Tell a failure apart from an empty answer.');
   if (has.length === 0) return seen('blank_page', `When ${how}, the screen is blank.`, 'Say what happened and offer to try again.');
   if (gone.length >= Math.max(1, had.length / 2)) return seen('silent_failure', `When ${how}, ${gone.length} of ${had.length} texts are missing, ${quote(gone[0]!)} among them, and nothing says why.`, 'Say that it could not be loaded and offer to try again.');
   return undefined;

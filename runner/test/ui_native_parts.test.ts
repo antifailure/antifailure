@@ -87,7 +87,7 @@ test('what an Electron window says is joined with where it is', () => {
     new Map([[2, p(10)], [3, p(50, { secret: true })], [4, p(90, { choice: true })], [5, p(900)]]), { x: 0, y: 0, width: 800, height: 600 });
   const s = { root, title: 'Notes', window: { x: 0, y: 0, width: 800, height: 600 } };
   assert.deepEqual(controls(s).map((c) => c.name), ['Star'], 'a list the system draws is not opened, and what is outside is not pressed');
-  assert.match(controls(s)[0]!.node.value!, /pressed true/); assert.equal(fields(s)[0]!.node.secret, true);
+  assert.match(controls(s)[0]!.node.value!, /pressed true/); assert.deepEqual(fields(s).map((f) => [f.name, f.node.secret]), [['Password', true]]);
 });
 
 test('the stand in passes everything on, counts it, and fails when told to', async (t) => {

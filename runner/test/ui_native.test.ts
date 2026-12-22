@@ -4,6 +4,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { sentBadly } from '../src/ui-native/judge.ts';
 import { button, field, group, inspectFake, spinner, text, title, type Hands, type Make, type Part, type Running } from './ui_native_fake.ts';
 
 /** pages is an application of named screens that keeps where it is. */
@@ -17,7 +18,7 @@ const kinds = async (make: Make, o?: Parameters<typeof inspectFake>[1]) => { con
 const about: Page = (go) => [title('About'), text('Version 4'), button('Back', () => go('back'))];
 
 /** form is one that behaves, and each option is one way that it does not. */
-interface Wrong { readonly twice?: boolean; readonly lies?: boolean; readonly quiet?: boolean; readonly empties?: boolean; readonly spins?: boolean; readonly raw?: boolean; readonly crash?: boolean; readonly noSign?: boolean; readonly key?: boolean; readonly mute?: boolean; readonly secret?: boolean; readonly forgets?: 'dark' | 'turned' | 'left' | 'mistake' }
+interface Wrong { readonly twice?: boolean; readonly lies?: boolean; readonly quiet?: boolean; readonly empties?: boolean; readonly spins?: boolean; readonly raw?: boolean; readonly crash?: boolean; readonly noSign?: boolean; readonly key?: boolean; readonly mute?: boolean; readonly toast?: boolean; readonly secret?: boolean; readonly forgets?: 'dark' | 'turned' | 'left' | 'mistake' }
 const form = (w: Wrong = {}): Make => (h) => {
   let who = ''; let what = ''; let says = ''; let busy = false; let done = false; let n = 0;
   const send = async () => {
@@ -28,6 +29,7 @@ const form = (w: Wrong = {}): Make => (h) => {
       if (w.crash) h.crash();
       if (w.empties) { who = ''; what = ''; } if (w.secret) what = '';
       says = w.lies ? 'Saved.' : w.quiet ? '' : w.spins ? 'Saving...' : w.raw ? 'TypeError: x is not a function' : 'It was not saved. Try again.';
+      if (w.toast) h.world.after(500, () => { says = ''; });
     } finally { busy = false; }
   };
   return {
@@ -45,7 +47,7 @@ const list = (o: { readonly says?: string; readonly spins?: boolean; readonly re
 
 const cases: readonly (readonly [string, Make, readonly string[], Parameters<typeof inspectFake>[1]?])[] = [
   ['a button that does nothing', pages({ home: (go) => [title('Home'), button('About', () => go('about')), button('Export')], about }), ['dead_control Export']],
-  ['a button that shows something for a second', (h) => { let tip = false; return { view: () => [title('Home'), button('Tips', () => { tip = true; h.world.after(1_000, () => { tip = false; }); }), ...(tip ? [text('Press N')] : [])] }; }, []],
+  ['a button that shows something for a moment', (h) => { let tip = false; return { view: () => [title('Home'), button('Tips', () => { tip = true; h.world.after(400, () => { tip = false; }); }), ...(tip ? [text('Press N')] : [])] }; }, []],
   ['a button that only copies', pages({ home: (_, h) => [title('Home'), button('Copy link', () => h.heard('copied', 'text'))] }), []],
   ['a button that only asks the backend', pages({ home: (_, h) => [title('Home'), button('Remind them', () => { void h.world.ask('POST', '/remind'); })] }), []],
   ['a refresh with nothing new', pages({ home: () => [title('Home'), button('Refresh')] }), []],
@@ -79,6 +81,7 @@ const cases: readonly (readonly [string, Make, readonly string[], Parameters<typ
   ['a form that says nothing of a failure', form({ quiet: true }), ['silent_failure Save', 'silent_failure Save']],
   ['a form that spins for ever', form({ spins: true }), ['stuck_loading Save', 'stuck_loading Save']],
   ['a form that is emptied by a failure', form({ empties: true }), ['lost_input Name', 'lost_input Name', 'lost_input Place', 'lost_input Place']],
+  ['a failure told for a moment', form({ toast: true }), []],
   ['a password emptied by a failure', form({ secret: true }), []],
   ['a form that shows its insides', form({ raw: true }), ['raw_error TypeError: x is not a function', 'raw_error TypeError: x is not a function']],
   ['a form that a failure closes', form({ crash: true }), ['crashed Fill in the form and press "Save"']],
@@ -108,6 +111,10 @@ test('names that only sound like it are pressed', async () => {
   let n = 0; await inspectFake(() => ({ view: () => [title('Home'), text(`Seen ${n}`), ...names.map((x) => button(x, () => { hit.add(x); n++; }))] }));
   assert.deepEqual([...hit].sort(), [...names].sort());
 });
+test('one row of a long list is pressed, and every row of a short one', async () => {
+  const pressed = async (n: number) => { const hit = new Set<string>(); let on = 0; await inspectFake(() => ({ view: () => [title('Home'), text(`Seen ${on}`), group('table', 'abcdefghijklm'.slice(0, n).split('').map((x) => group('cell', [button(`Parcel ${x}`, () => { hit.add(x); on++; })])), { scrolls: true })] })); return hit.size; };
+  assert.equal(await pressed(13), 1); assert.equal(await pressed(4), 4);
+});
 test('a run that is stopped is not a pass and not a fail, and names what it did not do', async () => {
   const broken = pages({ home: (go) => [title('Home'), button('Export'), button('About', () => go('about'))], about });
   const r = await inspectFake(broken, { maxMs: 8_000 });
@@ -132,6 +139,10 @@ test('what goes past the limits is named and does not decide', async () => {
   const many: Make = pages({ home: (go) => [title('Home'), ...Array.from({ length: 20 }, (_, i) => button(`Way ${'abcdefghijklmnopqrst'[i]}`, () => go('about')))], about });
   const r = await inspectFake(many);
   assert.equal(r.verdict, 'pass'); assert.match(r.leftOut, /Way o/);
+});
+test('a failure that is told is told, whatever still turns beside it', () => {
+  const o = { name: 'Save', loading: true, after: { root: { role: 'application', name: '' }, title: '', window: { x: 0, y: 0, width: 1, height: 1 } }, how: 'the connection is lost' };
+  assert.equal(sentBadly({ ...o, lines: 'It was not saved.' }), undefined); assert.equal(sentBadly({ ...o, lines: 'Saving...' })?.kind, 'stuck_loading');
 });
 test('no secret leaves in a report', async () => {
   const r = await inspectFake(pages({ home: () => [title('Home'), text('Total: Optional("hunter2-hunter2")'), button('hunter2-hunter2')] }), { secrets: ['hunter2-hunter2'] });
