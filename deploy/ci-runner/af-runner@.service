@@ -19,6 +19,7 @@ ExecStart=/usr/bin/docker run --rm --name af-runner-%i --hostname af-ci-%i --pri
   -v /mnt/af-ci/cache:/cache \
   -e GOCACHE=/cache/go-build -e GOMODCACHE=/cache/go-mod \
   -e npm_config_cache=/cache/npm -e PLAYWRIGHT_BROWSERS_PATH=/cache/ms-playwright \
+  -e PLAYWRIGHT_SKIP_BROWSER_GC=1 \
   -e ACTIONS_RUNNER_HOOK_JOB_COMPLETED=/usr/local/bin/af-job-hook.sh \
   af-ci-runner:current
 ExecStop=/usr/bin/docker stop -t 60 af-runner-%i

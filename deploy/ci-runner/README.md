@@ -15,6 +15,11 @@ other.
 | --- | --- |
 | Go build and module caches, the npm cache, browsers, all in `/mnt/af-ci/cache` | Docker images and containers, ports, `/tmp`, the checkout |
 
+Twelve runners on 32 cores is close to the four cores GitHub gives a job. With
+twenty, two pull requests at once starved each other and tests that watch the
+clock failed. Installing a browser also used to delete the versions it did not
+know, which took one from under a job on another branch, so that is turned off.
+
 After each job `job-hook.sh` removes the containers, volumes and networks it
 left, and empties `/tmp`. Images and build layers stay for a week.
 
@@ -43,10 +48,10 @@ else. Jobs cannot reach the address that hands out its token.
 On the machine, as root:
 
 ```sh
-./install.sh 20
+./install.sh 12
 gh api -X POST repos/antifailure/antifailure/actions/runners/registration-token \
-  --jq .token | ./register.sh 20
-./install.sh 20
+  --jq .token | ./register.sh 12
+./install.sh 12
 ```
 
 The first run builds the image, the second command registers the runners that
