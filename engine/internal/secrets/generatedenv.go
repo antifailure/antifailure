@@ -155,7 +155,7 @@ func checkGeneratedValue(name, value string) error {
 func lockGenerated(path string) (func(), error) {
 	lock := path + ".lock"
 	deadline := time.Now().Add(generatedLockWait)
-	denied := time.Now().Add(lockRemovalWait)
+	var refused time.Time // when an unbroken run of refusals began
 	for {
 		f, err := privatefs.CreateExclusive(lock)
 		if err == nil {
@@ -165,9 +165,16 @@ func lockGenerated(path string) (func(), error) {
 			}
 			return func() { _ = os.Remove(lock) }, nil
 		}
-		if removing(runtime.GOOS, err) && time.Now().Before(denied) {
-			time.Sleep(5 * time.Millisecond)
-			continue
+		if removing(runtime.GOOS, err) {
+			if refused.IsZero() {
+				refused = time.Now()
+			}
+			if time.Since(refused) < lockRemovalWait {
+				time.Sleep(5 * time.Millisecond)
+				continue
+			}
+		} else {
+			refused = time.Time{}
 		}
 		if !errors.Is(err, fs.ErrExist) {
 			return nil, err
@@ -179,7 +186,9 @@ func lockGenerated(path string) (func(), error) {
 	}
 }
 
-// lockRemovalWait is how long a refusal is taken for a removal in progress. A
+// lockRemovalWait is how long refusals in a row are taken for a removal in
+// progress. In a row, because writers taking turns each remove the lock, and a
+// wait counted from the first of twenty turns ran out before the last. A
 // folder this process may not write to is refused the same way, and that one
 // has to be reported rather than waited on.
 const lockRemovalWait = 2 * time.Second
