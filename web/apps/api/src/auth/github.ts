@@ -293,7 +293,151 @@ export interface GitHubConfig {
   }
 }
 
+/**
+ * GitHub said no, or could not be asked. The message is written for the person
+ * who pressed the button and reaches their screen; whatever GitHub or the
+ * network actually produced is the `cause`, which only the log sees.
+ */
 export class GitHubError extends Error {}
+
+/**
+ * GitHub gave no answer, or none that settles anything: a connection that
+ * failed, a response that stopped half way, a 503.
+ *
+ * A subclass, because a caller turning GitHubError into a sentence wants this
+ * sentence too, and a separate one because the opposite things follow from it.
+ * A refusal is about the customer's setup and answers the same way until
+ * somebody changes it. This is about nobody's setup and trying again is the fix.
+ */
+export class GitHubUnavailable extends GitHubError {
+  /** The failure store groups by this, and "Error" would file GitHub being down
+   *  beside everything else that never named itself. */
+  override readonly name = 'GitHubUnavailable'
+  /** What happened, as the first half of a sentence, so that a caller who knows
+   *  what was being attempted can finish it. */
+  readonly happened: string
+  /**
+   * Whether the request may have been carried out all the same.
+   *
+   * A connection that drops after the request was sent loses the ANSWER, and a
+   * workflow run may be sitting in the queue behind it. Saying nothing was
+   * started would send somebody to press again and get two. True unless it is
+   * known otherwise, which is the direction that cannot tell that lie.
+   */
+  readonly mayHaveActed: boolean
+
+  constructor(
+    happened: string,
+    options: { mayHaveActed?: boolean; cause?: unknown; message?: string } = {},
+  ) {
+    super(options.message ?? `${happened}. Try again in a few minutes.`, { cause: options.cause })
+    this.happened = happened
+    this.mayHaveActed = options.mayHaveActed ?? true
+  }
+
+  /** The same failure, told in terms of what the person was trying to do. */
+  saying(message: string): GitHubUnavailable {
+    return new GitHubUnavailable(this.happened, {
+      mayHaveActed: this.mayHaveActed,
+      cause: this.cause,
+      message,
+    })
+  }
+}
+
+/**
+ * Codes that can only come from failing to open a connection, so the request
+ * was never sent. ETIMEDOUT and ECONNRESET are left out on purpose: both also
+ * arrive on a connection that had already carried it.
+ */
+const NEVER_CONNECTED = new Set(['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'UND_ERR_CONNECT_TIMEOUT'])
+
+/** fetch throws a TypeError reading "fetch failed" and hangs the reason off its
+ *  cause, so the chain is walked. Bounded, because a cause can be anything. */
+function neverConnected(err: unknown): boolean {
+  let current = err
+  for (let depth = 0; depth < 5 && typeof current === 'object' && current !== null; depth++) {
+    const at = current as { code?: unknown; syscall?: unknown; cause?: unknown }
+    if (at.syscall === 'connect') return true
+    if (typeof at.code === 'string' && NEVER_CONNECTED.has(at.code)) return true
+    current = at.cause
+  }
+  return false
+}
+
+/**
+ * The request itself, with a connection that failed turned into a GitHubError
+ * that says so.
+ *
+ * The same defect `reach` in billing/stripe.ts exists for. Every refusal GitHub
+ * MADE arrived as a GitHubError and a connection that dropped arrived as
+ * whatever fetch threw, which the routes had no branch for, so the person who
+ * pressed Start was told the control plane had broken.
+ *
+ * `acts` is whether the request changes something a person would care about
+ * having happened. It follows the method, and minting a token is the one POST
+ * that says otherwise.
+ *
+ * An abort is rethrown untouched. The caller asked for that one, and reporting
+ * it as GitHub being down would be a false statement about GitHub.
+ */
+export async function reachGitHub(
+  call: typeof fetch,
+  url: URL,
+  init: RequestInit = {},
+  acts: boolean = (init.method ?? 'GET') !== 'GET',
+): Promise<Response> {
+  try {
+    return await call(url, init)
+  } catch (err) {
+    if (init.signal?.aborted) throw err
+    throw new GitHubUnavailable('GitHub did not answer', {
+      mayHaveActed: acts && !neverConnected(err),
+      cause: err,
+    })
+  }
+}
+
+/**
+ * The body of an answer that was already a success.
+ *
+ * Separate from the request because the connection can also drop between the
+ * status line and the end of the body, and because a proxy in the middle can
+ * answer 200 with a page of HTML. Both used to be a TypeError or a SyntaxError
+ * with no mention of GitHub in it.
+ */
+export async function readGitHub<T>(res: Response, signal?: AbortSignal): Promise<T> {
+  try {
+    return (await res.json()) as T
+  } catch (err) {
+    if (signal?.aborted) throw err
+    throw new GitHubUnavailable('GitHub sent an answer that could not be read', {
+      mayHaveActed: false,
+      cause: err,
+    })
+  }
+}
+
+/** What GitHub actually sent, kept for the log line and off the screen. */
+export function gitHubAnswered(res: Response, body: string): Error {
+  return new Error(`GitHub answered ${res.status}: ${body.slice(0, 200)}`)
+}
+
+/**
+ * Whether this refusal is GitHub being busy rather than the App being wrong.
+ *
+ * GitHub spends 403 on both, and reading a rate limit as a bad private key
+ * would send an operator to replace a key that works.
+ */
+export function gitHubIsBusy(res: Response, body: string): boolean {
+  if (res.status >= 500 || res.status === 429) return true
+  return (
+    res.status === 403 &&
+    (res.headers.has('retry-after') ||
+      res.headers.get('x-ratelimit-remaining') === '0' ||
+      /rate limit/i.test(body))
+  )
+}
 
 function refusal(cause: DispatchCause, s: Subject, said = ''): GitHubError {
   return new GitHubError(blockerFor(cause, s, said).message)
@@ -344,7 +488,7 @@ export class RealGitHubClient implements GitHubClient {
 
   async exchangeCode(code: string): Promise<{ user: GitHubUser; accessToken: string }> {
     const webBase = this.config.webBase ?? 'https://github.com'
-    const tokenRes = await fetch(new URL('/login/oauth/access_token', webBase), {
+    const tokenRes = await reachGitHub(fetch, new URL('/login/oauth/access_token', webBase), {
       method: 'POST',
       headers: { accept: 'application/json', 'content-type': 'application/json' },
       body: JSON.stringify({
@@ -355,7 +499,7 @@ export class RealGitHubClient implements GitHubClient {
       }),
     })
     if (!tokenRes.ok) throw new GitHubError(`GitHub refused the code exchange (${tokenRes.status})`)
-    const payload = (await tokenRes.json()) as { access_token?: string; error?: string }
+    const payload = await readGitHub<{ access_token?: string; error?: string }>(tokenRes)
     // GitHub answers a bad code with 200 and an error field, so the status is
     // not enough to tell success from failure here.
     if (!payload.access_token) {
@@ -497,7 +641,7 @@ export class RealGitHubClient implements GitHubClient {
       // The role each member holds, which /members alone does not carry.
       url.searchParams.set('role', 'all')
 
-      const res = await fetch(url, {
+      const res = await reachGitHub(fetch, url, {
         headers: {
           authorization: `Bearer ${token}`,
           accept: 'application/vnd.github+json',
@@ -506,11 +650,22 @@ export class RealGitHubClient implements GitHubClient {
         },
       })
       if (!res.ok) {
+        const answer = await res.text().catch(() => '')
+        const cause = gitHubAnswered(res, answer)
+        // A rate limit is the likely one here, because this loop asks GitHub
+        // once per member, and it is not a grant anybody has to change.
+        if (gitHubIsBusy(res, answer)) {
+          throw new GitHubUnavailable(
+            `GitHub would not send the member list for ${orgLogin} just now (${res.status})`,
+            { mayHaveActed: false, cause },
+          )
+        }
         throw new GitHubError(
-          `GitHub refused the member list for ${orgLogin}: ${res.status}`,
+          `GitHub refused the member list for ${orgLogin} (${res.status}).`,
+          { cause },
         )
       }
-      const batch = (await res.json()) as { id: number; login: string }[]
+      const batch = await readGitHub<{ id: number; login: string }[]>(res)
       if (!Array.isArray(batch) || batch.length === 0) break
 
       for (const m of batch) {
@@ -602,12 +757,30 @@ export class RealGitHubClient implements GitHubClient {
       `/repos/${encodePath(repository)}` +
       `/actions/workflows/${encodeURIComponent(workflow)}/dispatches`
 
-    const res = await this.authed(installationId, path, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ ref, inputs }),
-      signal,
-    })
+    // Said here rather than in the routes, because only here is it known which
+    // request was lost: the token's, in which case nothing can have started, or
+    // the dispatch's own, in which case it may have.
+    const unanswered = (err: GitHubUnavailable): GitHubUnavailable =>
+      err.saying(
+        err.mayHaveActed
+          ? `${err.happened}, so it is not known whether ${workflow} started in ${repository}. ` +
+              `Look at that repository's Actions tab before trying again, because asking twice ` +
+              `can start two runs.`
+          : `${err.happened}, so ${workflow} was not started in ${repository}. Try again in a ` +
+              `few minutes.`,
+      )
+
+    let res: Response
+    try {
+      res = await this.authed(installationId, path, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ ref, inputs }),
+        signal,
+      })
+    } catch (err) {
+      throw err instanceof GitHubUnavailable ? unanswered(err) : err
+    }
     // 204 and nothing else. GitHub returns no body and no run id, so there is
     // deliberately nothing here to return: the run appears in the customer's
     // Actions tab, and it reaches this control plane the same way every other
@@ -615,7 +788,20 @@ export class RealGitHubClient implements GitHubClient {
     if (res.status === 204) return
 
     const subject: Subject = { repository, workflow, ref }
-    const said = githubSaid(await res.text().catch(() => ''))
+    const answer = await res.text().catch(() => '')
+    const said = githubSaid(answer)
+
+    // A 502 or a 504 is a gateway saying it lost track of the request, not
+    // GitHub deciding against it, so it is the same unknown as a dropped
+    // connection. There is no setting to diagnose and nothing here that can
+    // honestly say the run did not start.
+    if (res.status >= 500) {
+      throw unanswered(
+        new GitHubUnavailable(`GitHub answered with an error of its own (${res.status})`, {
+          cause: new Error(`GitHub answered ${res.status}: ${answer.slice(0, 200)}`),
+        }),
+      )
+    }
 
     // 422 first, and without a lookup. It is the only refusal whose cause is
     // in the response rather than in GitHub's model of the App, and asking
@@ -724,7 +910,7 @@ export class RealGitHubClient implements GitHubClient {
     if (!tokens) throw refusal('no-app-configured', { repository: '', workflow: '' })
     const base = this.config.apiBase ?? 'https://api.github.com'
     const send = async (token: string): Promise<Response> =>
-      fetch(new URL(path, base), {
+      reachGitHub(fetch, new URL(path, base), {
         ...init,
         headers: {
           ...(init.headers as Record<string, string> | undefined),
@@ -771,7 +957,8 @@ export class RealGitHubClient implements GitHubClient {
     orgLogin: string,
     login: string,
   ): Promise<'admin' | 'member' | null> {
-    const res = await fetch(
+    const res = await reachGitHub(
+      fetch,
       new URL(`/orgs/${encodeURIComponent(orgLogin)}/memberships/${encodeURIComponent(login)}`, base),
       {
         headers: {
@@ -785,7 +972,7 @@ export class RealGitHubClient implements GitHubClient {
     // Anything but a clear "admin" is a member. Guessing upward on a failed
     // read would hand somebody administrative rights because of a rate limit.
     if (!res.ok) return null
-    const body = (await res.json()) as { role?: string }
+    const body = await readGitHub<{ role?: string }>(res)
     return body.role === 'admin' ? 'admin' : 'member'
   }
 
@@ -817,7 +1004,7 @@ export class RealGitHubClient implements GitHubClient {
 
   private async get(accessToken: string, path: string): Promise<unknown> {
     const base = this.config.apiBase ?? 'https://api.github.com'
-    const res = await fetch(new URL(path, base), {
+    const res = await reachGitHub(fetch, new URL(path, base), {
       headers: {
         authorization: `Bearer ${accessToken}`,
         accept: 'application/vnd.github+json',
@@ -825,6 +1012,6 @@ export class RealGitHubClient implements GitHubClient {
       },
     })
     if (!res.ok) throw new GitHubError(`GitHub ${path} answered ${res.status}`)
-    return res.json()
+    return readGitHub(res)
   }
 }

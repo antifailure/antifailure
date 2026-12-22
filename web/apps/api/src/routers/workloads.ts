@@ -18,7 +18,8 @@ import { TRPCError } from '@trpc/server'
 import { sql } from 'drizzle-orm'
 import { router, orgProcedure, audit, type OrgContext } from '../trpc.ts'
 import {
-  dispatch, installationFor, refuseWhileSuspended, workflowFile,
+  dispatch, dispatchFailure, installationFor, reachedTheWorkflow, refuseWhileSuspended,
+  workflowFile,
 } from './dispatch.ts'
 import {
   WORKLOAD_KINDS, dispatchInputs, parseBody, BodyRefused, type WorkloadBody, type WorkloadKind,
@@ -660,19 +661,20 @@ export const workloadsRouter = router({
         // requested and never started is exactly the state somebody has to be
         // able to see, and throwing the row away would leave the failure
         // visible only in whatever the console did with this error.
-        const message = error instanceof TRPCError ? error.message : String(error)
         await c.pool.withTenant(c.tenant, async (db) => {
           await db.execute(sql`
             UPDATE workload_runs SET
-              detail = ${`the dispatch was refused: ${message}`.slice(0, 2000)},
+              detail = ${dispatchFailure(error).slice(0, 2000)},
               updated_at = ${c.clock.now().toISOString()}::timestamptz
             WHERE id = ${prepared.started.runId}`)
         })
-        if (plan.needsUpdatedWorkflow && error instanceof TRPCError) {
+        if (
+          plan.needsUpdatedWorkflow && error instanceof TRPCError && reachedTheWorkflow(error)
+        ) {
           throw new TRPCError({
             code: 'PRECONDITION_FAILED',
             message:
-              `${message} A ${prepared.workload.kind} workload needs the workflow inputs added ` +
+              `${error.message} A ${prepared.workload.kind} workload needs the workflow inputs added ` +
               `for Studio: copy the current examples/github-workflow.yml over ` +
               `.github/workflows/${input.workflow} on the default branch. The run is recorded ` +
               `either way and an engine can still claim it.`,

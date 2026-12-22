@@ -66,7 +66,7 @@ import {
   VERDICT_VALUES,
   type IncomingEvent,
 } from './ingest.ts'
-import type { GitHubClient } from './auth/github.ts'
+import { GitHubError, type GitHubClient } from './auth/github.ts'
 import { claimRun, heartbeat, resolveOverdueRuns } from './workloads/store.ts'
 import {
   acknowledgeCommand, claimCommands, expireOverdueCommands,
@@ -3594,17 +3594,26 @@ export function createServer(options: ServerOptions) {
       // could find every tRPC failure of the day and not the one being asked
       // about.
       onError({ error, path, type, ctx }) {
-        if (error.code !== 'INTERNAL_SERVER_ERROR') return
-        console.error(
-          'trpc procedure failed',
-          {
-            requestId: ctx?.requestId ?? 'unassigned',
-            code: error.code,
-            type,
-            path: path ?? 'unknown',
-          },
-          error.cause ?? error,
-        )
+        const broke = error.code === 'INTERNAL_SERVER_ERROR'
+        // GitHub not answering, or refusing this App, is told to the person as
+        // a sentence rather than a 500, and is still something the operator has
+        // to be able to count. A refusal that carries no cause is about the
+        // customer's repository and is nobody's incident. The line itself is
+        // written by githubFailure, so only the store is fed here.
+        const github = error.cause instanceof GitHubError && error.cause.cause !== undefined
+        if (!broke && !github) return
+        if (broke) {
+          console.error(
+            'trpc procedure failed',
+            {
+              requestId: ctx?.requestId ?? 'unassigned',
+              code: error.code,
+              type,
+              path: path ?? 'unknown',
+            },
+            error.cause ?? error,
+          )
+        }
         // Grouped beside the line, as on app.onError.
         //
         // NOT `error.cause ?? error` as the line above passes to console: that
