@@ -1,0 +1,14 @@
+The button on the invitation form can be pressed and nothing happens.
+
+diff --git a/console/app/(app)/members/page.tsx b/console/app/(app)/members/page.tsx
+index b5ac220a..f30e0011 100644
+--- a/console/app/(app)/members/page.tsx
++++ b/console/app/(app)/members/page.tsx
+@@ -142,6 +142,7 @@ function Invite({ csrf, onSent }: { csrf: string; onSent: () => void }) {
+       className="flex flex-wrap items-end gap-3"
+       onSubmit={async (e) => {
+         e.preventDefault();
++        if (email) return;
+         setBusy(true);
+         setError(null);
+         try {

@@ -17,7 +17,7 @@ func TestFamily_Identity(t *testing.T) {
 	t.Parallel()
 	f := authz.New()
 	require.Equal(t, "authz", f.Name())
-	require.ElementsMatch(t, []change.Surface{change.SurfaceAuth, change.SurfaceCode}, f.Surfaces())
+	require.ElementsMatch(t, []change.Surface{change.SurfaceAuth, change.SurfaceCode, change.SurfaceSchema}, f.Surfaces())
 	require.Equal(t, []change.Check{change.CheckAuthz}, f.Checks())
 	require.Equal(t, "", f.Licensed(), "authorization is a check every edition gets")
 }
@@ -68,7 +68,8 @@ func TestFamily_RegistersCleanly(t *testing.T) {
 	require.Equal(t, []string{"authz"}, namesOf(reg.Families()))
 	require.Equal(t, []string{"authz"}, namesOf(reg.ForSurface(change.SurfaceAuth)))
 	require.Equal(t, []string{"authz"}, namesOf(reg.ForSurface(change.SurfaceCode)))
-	require.Empty(t, reg.ForSurface(change.SurfaceSchema), "the family does not consume the schema surface")
+	require.Equal(t, []string{"authz"}, namesOf(reg.ForSurface(change.SurfaceSchema)),
+		"a migration can drop row level security with no code changed")
 }
 
 func namesOf(fs []security.Family) []string {

@@ -1,0 +1,15 @@
+A run's page leaves out the workflows that failed, so a failed run reads as a clean one.
+
+diff --git a/web/apps/api/src/routers/index.ts b/web/apps/api/src/routers/index.ts
+index 0fc161fa..f7480827 100644
+--- a/web/apps/api/src/routers/index.ts
++++ b/web/apps/api/src/routers/index.ts
+@@ -544,7 +544,7 @@ const runsRouter = router({
+       return c.pool.withTenant(c.tenant, async (db) =>
+         db.execute(sql`
+           SELECT workflow, persona, value, summary, steps, duration_ms, reproduction
+-          FROM verdicts WHERE run_id = ${input.runId} ORDER BY workflow`),
++          FROM verdicts WHERE run_id = ${input.runId} AND value <> 'fail' ORDER BY workflow`),
+       )
+     }),
+ 

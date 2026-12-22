@@ -36,13 +36,13 @@ func (f *family) Name() string { return "authz" }
 // a guard, a middleware, a policy map, an entitlement, a session or token seam.
 // Code is included because a route handler that gains or loses a check is
 // ordinary source until something reads it as a route, and a missing check is
-// as often the regression as a wrong one. A database migration that redefines a
-// role is NOT consumed here: that target is exercised by SQL, and this family
-// drives HTTP; the vertical and broadening probes it implies reach the family
-// through the endpoints the role change protects, which come in as code and
-// auth surfaces.
+// as often the regression as a wrong one. Schema is included because a
+// migration can take the boundary down with no line of application code
+// changed: one that disabled row level security on a table two tenants share
+// selected nothing here, and every tenant could read the other's rows in a run
+// that passed. The declared access objects are what catch it.
 func (f *family) Surfaces() []change.Surface {
-	return []change.Surface{change.SurfaceAuth, change.SurfaceCode}
+	return []change.Surface{change.SurfaceAuth, change.SurfaceCode, change.SurfaceSchema}
 }
 
 // Checks is the single change check this family contributes.
