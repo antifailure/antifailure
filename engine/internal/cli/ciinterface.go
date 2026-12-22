@@ -1,0 +1,134 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/antifailure/antifailure/engine/internal/env"
+	"github.com/antifailure/antifailure/engine/internal/report"
+	"github.com/antifailure/antifailure/engine/internal/runtime/local"
+	"github.com/antifailure/antifailure/engine/internal/uiinspect"
+	"github.com/antifailure/antifailure/engine/pkg/schema"
+)
+
+// interfaceCPUs is how many processors a run needs before the interface is
+// inspected beside the rest. That is a third environment, after the candidate
+// and the base twin, and this is the check that can least afford a slow
+// machine: it reports a page that stays blank and a message gone too soon.
+const interfaceCPUs = 16
+
+// interfaceInspector is the orchestrator, as an interface so that the orderings
+// below have tests that need no daemon.
+type interfaceInspector interface {
+	InterfaceTwin(ctx context.Context, opts env.InterfaceTwinOptions) (*env.InterfaceTwin, error)
+	InspectInterface(ctx context.Context, opts env.TestOptions) (*uiinspect.Report, []report.Finding, error)
+}
+
+// earlyInterface is an inspection begun while the candidate is being driven. A
+// nil one is a run that inspects in the candidate's environment at the end.
+type earlyInterface struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+	twin   *env.InterfaceTwin
+	err    error
+}
+
+func startInterface(
+	ctx context.Context, o interfaceInspector, opts env.InterfaceTwinOptions, record func(func() error) error,
+) *earlyInterface {
+	ctx, cancel := context.WithCancel(ctx)
+	i := &earlyInterface{cancel: cancel, done: make(chan struct{})}
+	go func() {
+		defer close(i.done)
+		defer func() {
+			// In a goroutine a panic would end the process with three
+			// environments up.
+			if v := recover(); v != nil {
+				i.err = fmt.Errorf("the inspection panicked: %v", v)
+			}
+		}()
+		_ = record(func() error {
+			i.twin, i.err = o.InterfaceTwin(ctx, opts)
+			return i.err
+		})
+	}()
+	return i
+}
+
+// wait returns when the inspection is over and its environment is gone.
+func (i *earlyInterface) wait() {
+	if i != nil {
+		<-i.done
+	}
+}
+
+// stop ends an inspection nobody will read and returns once its environment is
+// gone. After a finished one it does nothing.
+func (i *earlyInterface) stop() {
+	if i != nil {
+		i.cancel()
+		<-i.done
+	}
+}
+
+// interfaceResult is an inspection, wherever it was made.
+type interfaceResult struct {
+	report    *uiinspect.Report
+	findings  []report.Finding
+	err       error
+	notes     []string
+	decisions []local.Decision
+	// unread is why the second environment's network log is missing.
+	unread error
+}
+
+// result hands over the early inspection. When its environment never came up
+// the interface has not been looked at, so it is looked at here, in the
+// candidate's environment, as it is on a smaller machine.
+func (i *earlyInterface) result(ctx context.Context, o interfaceInspector, runner string) interfaceResult {
+	inPlace := func(notes ...string) interfaceResult {
+		rep, findings, err := o.InspectInterface(ctx, env.TestOptions{RunnerPath: runner})
+		return interfaceResult{report: rep, findings: findings, err: err, notes: notes}
+	}
+	if i == nil {
+		return inPlace()
+	}
+	i.wait()
+	var notes []string
+	if i.twin != nil && !i.twin.TornDown {
+		notes = append(notes, "the environment the interface was inspected in is still up; run 'af down --branch \""+
+			i.twin.Branch+"\"' where this ran")
+	}
+	if i.err != nil {
+		return inPlace(append(notes,
+			"the interface was inspected after the other checks, because it could not have an environment of its own: "+
+				i.err.Error())...)
+	}
+	if i.twin == nil {
+		return interfaceResult{}
+	}
+	return interfaceResult{
+		report: i.twin.Report, findings: i.twin.Findings, err: i.twin.Err, notes: notes,
+		decisions: i.twin.Decisions, unread: i.twin.DecisionsErr,
+	}
+}
+
+// apply writes the inspection into the run and returns what it found, with the
+// page's own words passed through the redactor.
+func (r interfaceResult) apply(e *Env, run *report.Run, ui *schema.UI) []report.Finding {
+	for _, n := range r.notes {
+		run.Notes = append(run.Notes, e.Redactor.String(n))
+	}
+	for i := range r.findings {
+		r.findings[i].Title = e.Redactor.String(r.findings[i].Title)
+		r.findings[i].Detail = e.Redactor.String(r.findings[i].Detail)
+		r.findings[i].Fix = e.Redactor.String(r.findings[i].Fix)
+	}
+	if r.err != nil {
+		run.Notes = append(run.Notes, "the interface was not inspected: "+e.Redactor.String(r.err.Error()))
+	} else if r.report != nil {
+		run.InterfaceInspected = r.report.Verdict == "pass" || r.report.Verdict == "fail"
+		run.Notes = append(run.Notes, report.AsText(e.Redactor.String(uiinspect.Summary(r.report, ui))))
+	}
+	return r.findings
+}

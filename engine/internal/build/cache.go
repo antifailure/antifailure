@@ -16,6 +16,11 @@ const (
 	envBuildCacheTo   = "AF_BUILD_CACHE_TO"
 )
 
+// EnvCacheTo names the variable that says where a build writes its cache, for
+// a caller that has to leave it out: two builds that export to one directory
+// at the same time keep neither.
+const EnvCacheTo = envBuildCacheTo
+
 // cacheNotUsedNotice is what the operator reads when a build runs without the
 // cache it was asked for. A cache is an optimisation, so losing it is never a
 // reason to fail the build, but the operator still needs to know it happened.

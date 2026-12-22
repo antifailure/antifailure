@@ -1,0 +1,42 @@
+package env
+
+import (
+	"context"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/antifailure/antifailure/engine/pkg/schema"
+)
+
+func TestInterfaceOrchestrator_IsTheSameCodeAndRowsInAnotherEnvironment(t *testing.T) {
+	t.Parallel()
+	candidate := candidateForDocument(t, "feature/checkout")
+	candidate.opts.Getenv = func(key string) string { return "set-" + key }
+
+	side, err := candidate.interfaceOrchestrator("gv_1")
+	require.NoError(t, err)
+
+	require.NotEqual(t, candidate.envID, side.envID, "it stops the database, which must not be the candidate's")
+	require.Equal(t, candidate.buildRoot(), side.buildRoot())
+	require.Equal(t, "gv_1", side.opts.PinGolden)
+	require.Equal(t, "set-AF_BUILD_CACHE_FROM", side.opts.Getenv("AF_BUILD_CACHE_FROM"))
+	require.Empty(t, side.opts.Getenv("AF_BUILD_CACHE_TO"),
+		"two builds that export to one directory at once keep neither")
+	require.Equal(t, "set-AF_BUILD_CACHE_TO", candidate.opts.Getenv("AF_BUILD_CACHE_TO"),
+		"the candidate still saves its cache")
+}
+
+func TestInterfaceTwin_BuildsNothingWhenThereIsNothingToInspect(t *testing.T) {
+	t.Parallel()
+	off := false
+	candidate := candidateForDocument(t, "feature/checkout")
+	candidate.opts.Manifest.UI = &schema.UI{Enabled: &off}
+
+	twin, err := candidate.InterfaceTwin(context.Background(), InterfaceTwinOptions{Golden: "gv_1"})
+	require.NoError(t, err)
+	require.Nil(t, twin)
+
+	_, err = candidate.InterfaceTwin(context.Background(), InterfaceTwinOptions{})
+	require.ErrorContains(t, err, "golden")
+}

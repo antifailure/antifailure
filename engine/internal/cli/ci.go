@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -30,7 +31,6 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/security/sideeffect"
 	"github.com/antifailure/antifailure/engine/internal/security/ssrf"
 	"github.com/antifailure/antifailure/engine/internal/supply"
-	"github.com/antifailure/antifailure/engine/internal/uiinspect"
 	"github.com/antifailure/antifailure/engine/internal/verify"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
@@ -76,8 +76,9 @@ made.
 
 A change to code is compared with the commit it is based on, in a second
 environment driven the same way. With eight processors or more the two run side
-by side, and the second is gone before load is measured. With fewer it runs after
-everything else.
+by side, and with sixteen the interface is inspected beside them in a third. The
+others are gone before load is measured. With fewer processors they run one after
+another.
 
 Every phase is timed. The run ends with a table of where the time went, the JSON
 report carries the same list under phases, and each phase is on the event stream
@@ -275,6 +276,9 @@ change.`),
 			// leaves before the security phase reads it.
 			var early *earlyBaseline
 			defer func() { early.stop() }()
+			// The inspection of the interface, once started, on the same terms.
+			var earlyUI *earlyInterface
+			defer func() { earlyUI.stop() }()
 			finish := func() {
 				if finished {
 					return
@@ -382,6 +386,14 @@ change.`),
 					func(fn func() error) error { return rec.Run("base-twin", fn) })
 			}
 
+			// The interface, in an environment of its own, on a machine that can
+			// hold a third one without slowing the pages it is judging.
+			if availableCPUs() >= interfaceCPUs && !concurrentLoad {
+				earlyUI = startInterface(ctx, o, env.InterfaceTwinOptions{
+					Golden: run.Golden, RunnerPath: runner, TTL: ciRunTTL(timeout, m),
+				}, func(fn func() error) error { return rec.Run("interface-twin", fn) })
+			}
+
 			// Before the workflows, not after. The scan is about what came out
 			// of the golden, and an agent that types a plausible email address
 			// into a signup form would otherwise be indistinguishable from a
@@ -467,8 +479,11 @@ change.`),
 			// when they did.
 			pending.join(e, &run)
 
-			// Everything from here on is timed against a threshold, so the base
-			// twin is finished and gone before any of it is measured.
+			// Everything from here on is timed against a threshold, so the other
+			// environments are finished and gone before any of it is measured.
+			if earlyUI != nil {
+				_ = rec.Run("interface-wait", func() error { earlyUI.wait(); return nil })
+			}
 			if early != nil {
 				_ = rec.Run("base-twin-wait", func() error { early.wait(); return nil })
 			}
@@ -521,21 +536,15 @@ change.`),
 				return nil
 			})
 
-			// The interface, after everything that measures an environment nothing
+			// The interface, unless it was inspected in an environment of its own.
+			// Here it comes after everything that measures an environment nothing
 			// broke and before the declared faults. It submits every form and
 			// stops the database, and starts it again.
+			var inspected interfaceResult
 			_ = rec.Run("interface", func() error {
-				ui, findings, uErr := o.InspectInterface(ctx, env.TestOptions{RunnerPath: runner})
-				uiResults = findings
-				if uErr != nil {
-					run.Notes = append(run.Notes, "the interface was not inspected: "+e.Redactor.String(uErr.Error()))
-					return uErr
-				}
-				if ui != nil {
-					run.InterfaceInspected = ui.Verdict == "pass" || ui.Verdict == "fail"
-					run.Notes = append(run.Notes, report.AsText(e.Redactor.String(uiinspect.Summary(ui, m.UI))))
-				}
-				return nil
+				inspected = earlyUI.result(ctx, o, runner)
+				uiResults = inspected.apply(e, &run, m.UI)
+				return inspected.err
 			})
 
 			// The faults run LAST, after everything else has been measured,
@@ -558,7 +567,11 @@ change.`),
 			})
 			// Active security checks and faults may also generate outbound
 			// decisions. The final summary must cover them before teardown.
-			if ds, dErr := o.Decisions(ctx, -1); dErr != nil {
+			// What the interface asked of the network from its own environment is
+			// part of the same account.
+			ds, dErr := o.Decisions(ctx, -1)
+			ds = append(ds, inspected.decisions...)
+			if dErr = errors.Join(dErr, inspected.unread); dErr != nil {
 				if len(egressResults) == 0 {
 					egressResults = append(egressResults, report.Finding{
 						Rule: "egress_evidence_unverified", Level: gate.EgressSurprise,

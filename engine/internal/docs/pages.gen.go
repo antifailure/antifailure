@@ -21464,8 +21464,9 @@ made.
 
 A change to code is compared with the commit it is based on, in a second
 environment driven the same way. With eight processors or more the two run side
-by side, and the second is gone before load is measured. With fewer it runs after
-everything else.
+by side, and with sixteen the interface is inspected beside them in a third. The
+others are gone before load is measured. With fewer processors they run one after
+another.
 
 Every phase is timed. The run ends with a table of where the time went, the JSON
 report carries the same list under phases, and each phase is on the event stream

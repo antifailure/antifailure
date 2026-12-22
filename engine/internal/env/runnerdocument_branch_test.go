@@ -68,6 +68,7 @@ func TestRunnerDocument_ABaselineNamesItselfAndNotTheCandidate(t *testing.T) {
 		"side effect baseline": securityBaselineSuffix,
 		"oracle baseline":      baselineSuffix,
 		"load baseline":        loadBaselineSuffix,
+		"interface":            interfaceSuffix,
 	} {
 		baseline, err := candidate.baselineOrchestrator(t.TempDir(), "gv_1", suffix)
 		require.NoError(t, err, name)
