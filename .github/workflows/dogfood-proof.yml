@@ -47,6 +47,14 @@ jobs:
           - migration-refuses-real-rows
           - migration-loses-data
           - migration-opens-tenants
+          - engine-shared-host-is-reached
+          - engine-dead-run-passes
+          - engine-audit-reaches-no-sink
+          - engine-golden-is-cut-short
+          - enterprise-one-masked-column-is-enough
+          - enterprise-old-approval-still-counts
+          - edition-community-binary-has-paid-code
+          - edition-tools-need-the-paid-folder
     uses: ./.github/workflows/dogfood.yml
     with:
       plant: ${{ matrix.plant }}

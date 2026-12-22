@@ -1,0 +1,15 @@
+A company that requires every email column to be masked gets environments with real addresses in all but one of them.
+
+diff --git a/ee/engine/policyenforce/policyenforce.go b/ee/engine/policyenforce/policyenforce.go
+index 07bfcf275..b29f4df9b 100644
+--- a/ee/engine/policyenforce/policyenforce.go
++++ b/ee/engine/policyenforce/policyenforce.go
+@@ -363,7 +363,7 @@ func (h *Hook) CheckMasking(ctx context.Context, req extension.MaskingRequest) e
+ 			}
+ 		}
+ 		unmasked := notIn(matches, masked)
+-		if len(unmasked) == 0 {
++		if len(unmasked) < len(matches) {
+ 			continue
+ 		}
+ 		return &Refusal{
