@@ -43,10 +43,10 @@ else. Jobs cannot reach the address that hands out its token.
 On the machine, as root:
 
 ```sh
-./install.sh 16
+./install.sh 20
 gh api -X POST repos/antifailure/antifailure/actions/runners/registration-token \
-  --jq .token | ./register.sh 16
-./install.sh 16
+  --jq .token | ./register.sh 20
+./install.sh 20
 ```
 
 The first run builds the image, the second command registers the runners that

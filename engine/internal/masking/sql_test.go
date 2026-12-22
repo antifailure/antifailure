@@ -9,6 +9,7 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -145,9 +146,43 @@ func runInParallel(t testing.TB) {
 			tt.Parallel()
 		}()
 	}
+	// One slot for a whole test, however many databases it opens. A test that
+	// opened two held one slot and waited for another, and four of those at once
+	// waited for each other until the package timed out. A runner with 32 cores
+	// did that on its second run.
+	test, _, _ := strings.Cut(t.Name(), "/")
+	if _, held := dockerTestHolders.LoadOrStore(test, true); held {
+		return
+	}
 	dockerTestSlots <- struct{}{}
-	t.Cleanup(func() { <-dockerTestSlots })
+	t.Cleanup(func() {
+		<-dockerTestSlots
+		dockerTestHolders.Delete(test)
+	})
 }
+
+// dockerTestHolders names the tests that hold one of dockerTestSlots now.
+var dockerTestHolders sync.Map
+
+// A test that opens more databases than there are slots still finishes.
+func TestOneTestTakesOneDockerSlot(t *testing.T) {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range cap(dockerTestSlots) + 1 {
+			runInParallel(slotTB{t})
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(20 * time.Second):
+		t.Fatal("one test waited for a slot it was holding itself")
+	}
+}
+
+// slotTB is a testing.TB that is not a *testing.T, so runInParallel leaves the
+// test above serial.
+type slotTB struct{ testing.TB }
 
 // openDatabase makes a golden, branches it, connects and loads ddl, and
 // releases all of it on every way out.

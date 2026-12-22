@@ -44,6 +44,18 @@ RUN curl -fsSL -o /tmp/runner.tgz https://github.com/actions/runner/releases/dow
  && rm /tmp/runner.tgz && apt-get update && /opt/actions-runner-dist/bin/installdependencies.sh \
  && rm -rf /var/lib/apt/lists/*
 
+# Go and Node where the setup actions look before they download. When a workflow
+# asks for a version that is not here, the action fetches it as it always did.
+ENV RUNNER_TOOL_CACHE=/opt/hostedtoolcache AGENT_TOOLSDIRECTORY=/opt/hostedtoolcache
+RUN set -e; put() { dir="$RUNNER_TOOL_CACHE/$1/$2/x64"; mkdir -p "$dir"; curl -fsSL -o /tmp/tool "$3"; \
+      echo "$4  /tmp/tool" | sha256sum -c -; tar xf /tmp/tool -C "$dir" --strip-components=1; touch "$dir.complete"; rm /tmp/tool; }; \
+    put go 1.26.12 https://dl.google.com/go/go1.26.12.linux-amd64.tar.gz 625e6b3f7170876645a980a9c5813c1bba8b3182ba2d06f002b8dcbb599b9f1f; \
+    put node 22.24.0 https://nodejs.org/dist/v22.24.0/node-v22.24.0-linux-x64.tar.xz d97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2; \
+    put node 24.24.0 https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-x64.tar.xz e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17; \
+    put node 26.15.1 https://nodejs.org/dist/v26.15.1/node-v26.15.1-linux-x64.tar.xz 382e7f8a496c242fcfa2063d23d7904cb5b0629a6cb059e26548f047511e41ae
+RUN apt-get update && PATH="$RUNNER_TOOL_CACHE/node/24.24.0/x64/bin:$PATH" npx --yes playwright@1.64.1 install-deps chromium \
+ && rm -rf /var/lib/apt/lists/* /root/.npm && chown -R runner:runner "$RUNNER_TOOL_CACHE"
+
 COPY entrypoint.sh /usr/local/bin/af-runner-entrypoint
 COPY buildkitd.toml /home/runner/.docker/buildx/buildkitd.default.toml
 COPY job-hook.sh /usr/local/bin/af-job-hook.sh
