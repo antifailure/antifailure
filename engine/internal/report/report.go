@@ -632,11 +632,11 @@ func (r Run) Headline() string {
 		// The count rather than the first title, because a warning headline
 		// naming one of four findings reads as though there were one.
 		if len(r.Workflows) == 0 && !r.checksStandIn() {
-			return fmt.Sprintf("No workflows ran, and %s to look at.",
-				plural(warns, "finding", "findings"))
+			return fmt.Sprintf("No workflows ran, with %s.",
+				plural(warns, "warning", "warnings"))
 		}
-		return fmt.Sprintf("Nothing failed, and %s to look at.",
-			plural(warns, "finding", "findings"))
+		return fmt.Sprintf("Nothing failed, with %s.",
+			plural(warns, "warning", "warnings"))
 	case VerdictBlocked:
 		if r.Exploration.Incomplete() {
 			return "Configured exploration could not be completed. Nothing here counts against the change."

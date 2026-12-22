@@ -159,7 +159,7 @@ change.`),
 				// that a run which dies before the workflows still knows how
 				// many it was supposed to run. Reading it later would put it
 				// behind exactly the failures it exists to describe.
-				Declared: len(m.Workflows),
+				Declared: len(m.Workflows) + len(m.TerminalWorkflows),
 				Drafted:  drafted != nil,
 			}
 			if drafted != nil {
@@ -786,8 +786,10 @@ func accessProbeConfigured(
 ) {
 	observed, err := x.AccessProbe(ctx, opts)
 	if err != nil {
-		run.Notes = append(run.Notes,
-			"the security access probe could not run, so the authenticated authorization differential was not exercised: "+err.Error())
+		run.Unfinished = append(run.Unfinished, report.Unfinished{
+			Check:  "The access probe could not run, so nobody checked whether one account can reach what belongs to another",
+			Reason: err.Error(),
+		})
 		return
 	}
 	if observed != nil {
