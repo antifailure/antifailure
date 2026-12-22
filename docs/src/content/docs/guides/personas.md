@@ -1,12 +1,13 @@
 ---
-title: Personas
-description: The users an agent signs in as, and how they come to exist.
+title: Test users
+description: Set up the users that agents sign in as, and choose how each one is created and signs in.
 sidebar:
   order: 10
 ---
 
-A persona is a user of your application. Agents sign in as one, and different
-roles see different things, which is the point.
+A test user is an account in your app that an agent signs in as. Antifailure creates it
+in the temporary copy of your app, so you never use a real customer's account. List them
+under `personas` in `antifailure.yaml`:
 
 ```yaml
 personas:
@@ -30,236 +31,79 @@ personas:
       onboarded: "false"
 ```
 
-`example.test` is a reserved domain that can never receive mail, so a persona
-address is safe by construction even before capture mode is considered. A
-persona that signs in by SMS gets a number from the `+1 555 0100` block, which
-is reserved for fictional use, for the same reason.
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `name` | none | The name that workflows use. |
+| `email` | `<name>@example.test` | The sign in address. `example.test` can never receive real mail. |
+| `phone` | a number starting `+1 555 01` | For `sms_code`. These numbers are reserved and reach nobody. |
+| `role` | none | Your app's own name for the role. |
+| `login` | `password` | How the user signs in. |
+| `mfa` | `false` | Also set up a one time code secret. |
+| `sign_in_path` | none | Where this user's sign in form is. |
+| `session_storage` | detected | `cookie` or `local_storage`, for `login: session`. |
+| `attributes` | none | Extra values your app reads, such as a plan. |
 
-## Login strategies
+## How a user signs in
 
-| Strategy | How the agent signs in |
+| `login` | What the agent does |
 | --- | --- |
-| `none` | Does not sign in at all, for an application with no sign in or a page that is public. |
+| `none` | Does not sign in. Use it for a public page or an app with no accounts. |
 | `password` | Types the password. |
-| `magic_link` | Waits for the mail, opens the link. |
-| `email_code` | Waits for the mail, reads the code. |
-| `sms_code` | Reads the code from the captured text. |
-| `totp` | Types the password, then generates the code from the enrolled secret. |
-| `session` | Does not use the sign in page: the environment makes the session and the runner installs it (hosted Supabase). |
+| `magic_link` | Waits for the email and opens the link. |
+| `email_code` | Waits for the email and types the code. |
+| `sms_code` | Types the code from the text message. |
+| `totp` | Types the password, then a code from an authenticator secret. |
+| `session` | Skips the sign in page. The environment makes a session. For hosted Supabase. |
 
-Everything except `none` and `password` depends on capture mode: a magic link
-that was really emailed is a link the agent cannot read, and a real address
-receiving it is a person getting mail from a pull request.
+Emails and texts are read from [the inbox](/docs/guides/inbox), so set your mail or SMS
+provider to `capture` in the [network rules](/docs/concepts/egress).
 
-### Sign in by an emailed code on a Supabase branch
+A workflow always names a test user. For a public page, use one with `login: none`. No
+account is created for it.
 
-An environment's Supabase branch is not allowed to send mail through your
-production provider. A branch inherits its parent project's custom SMTP
-settings, production's mail provider and credentials included, so at `af up`
-Antifailure clears the custom SMTP settings on the environment's own branch
-only, then reads them back to prove they are gone. If it cannot prove that,
-`af up` stops, removes the environment and exits with `AF-DB-050`; Antifailure
-sent no mail. What remains is Supabase's built-in mailer. Per Supabase's
-documentation (https://supabase.com/docs/guides/auth/auth-smtp, read
-2026-12-11) it refuses to deliver to addresses that are not part of the
-project's team and is limited to 2 messages per hour. Supabase documents no
-way to turn auth email off entirely, so Antifailure does not try. When the
-application asks for a code (`signInWithOtp`) to a synthetic address, the
-branch refuses it, the application turns that into an error, and its page never
-shows the field the code goes in. The egress capture never sees the mail either,
-because the application did not send it. So on a branch the page's own code
-step cannot be driven, and nothing Antifailure does can change what the
-application does with that error. There are two honest ways through.
+### `sign_in_path`
 
-**`login: session` (what `af init` drafts for a Supabase project).** The
-environment signs the persona in and the page's sign in is not used. The engine
-asks the branch's auth admin API (`generate_link`, with the branch's own service
-role key, never production's) for a code, verifies it against the branch's own
-`/auth/v1/verify` with the branch's publishable key (the call the page's
-`verifyOtp` makes), and the runner installs the resulting session the way the
-application's auth library keeps it: as the `sb-<ref>-auth-token` cookie in the
-`@supabase/ssr` format (chunked past 3180 characters), or as the same key in
-`localStorage` for `supabase-js` alone. The engine reads which from the
-project's `package.json`; `session_storage: cookie` or `local_storage` on the
-persona overrides it. The report says the session was installed and that the
-sign in page was not used, so nobody mistakes it for the page flow.
+The agent looks for a sign in form where the workflow starts, then in the usual places. If
+this user signs in somewhere else, say where:
 
 ```yaml
 personas:
-  - name: owner
-    email: owner@example.test
-    role: admin
-    login: session
-    session_storage: cookie   # optional; detected from package.json when absent
+  - name: operator
+    role: owner
+    login: password
+    sign_in_path: /admin
 ```
 
-**`login: email_code` drives the page.** It works when the branch can deliver
-mail, which means giving the branch a working SMTP server of your own (Supabase
-documents branch secrets and the `[auth.smtp]` block of `config.toml`; the
-Management API takes `smtp_host`, `smtp_port`, `smtp_user`, `smtp_pass` on
-`PATCH /v1/projects/{ref}/config/auth`). Antifailure does not point a branch at
-an SMTP sink of its own: Supabase's auth would have to reach that sink from
-Supabase's network, and the capture runs on the machine that runs the
-environment, a laptop or a runner with no public mail port, so nothing it hosts
-is reachable from there. Whether Supabase accepts SMTP settings on a branch
-project through that endpoint has not been measured.
+### `attributes`
 
-#### The inbox contract
+Use these to reach a state that is slow to click through, such as a user who has not
+finished onboarding. A value goes in the column with its name. If there is none, it goes in
+your users table's JSON column, which is `raw_user_meta_data` on Supabase. If there is no
+place for it, `af up` stops with an error.
 
-* `af inbox list` never makes a code. Reading the inbox must not use up GoTrue's
-  60 second per address allowance, because the application's own request for a
-  code is refused for as long as that allowance is spent.
-* `af inbox wait --persona <name>` (or `--to <address>`) returns the newest code
-  for that persona issued after the wait began, or after `--since <number>`. A
-  code the application's own request or an earlier wait already replaced is
-  never returned. When none has arrived it asks the branch's auth for one, once,
-  and waits out GoTrue's cooldown inside `--timeout`; if the cooldown is longer
-  than the time left it says how many seconds remain. `--no-mint` only waits for
-  what arrives.
-* The runner reads the inbox before it presses the button only to learn where
-  the numbering stood, and asks for the code after the button, so the
-  application's own request always comes first.
-* A code is minted with `redirect_to` set to the environment's own address. A
-  link whose redirect leads anywhere else is withheld and only the code is
-  shown. At `af up` the branch's site URL and redirect allow list are set to the
-  environment's address, on the environment's own branch only; the call is
-  refused for production and for the default branch.
-* Two waits for one persona at the same time share one code.
+## Where the account is created
 
-A persona's `role:` is the application's own word for the role. On Supabase it is
-written to `user_metadata.role`, and the database role in the token
-(`auth.users.role`) is always `authenticated`, because the database API runs every query
-as that role and an application role such as `member` is not a database role.
+Antifailure picks an adapter from your packages and your database, and what it finds in the
+database wins. Set `auth.adapter` to choose one yourself.
 
-Known limits: a code made by the engine is numbered one above everything the
-inbox holds, so a capture that arrives later can share a number with it; and
-all of this was written against fake auth and management servers, so a run on a
-real branch is still to be proven.
-
-`af init` writes `login: session` for the personas when the project has a
-Supabase directory and the source calls `signInWithOtp` with an email and never
-`signInWithPassword`, and `login: email_code` with the sign in page's `sign_in_path` when it
-finds one for the same source without one.
-
-A persona set to `none` has no account, so nothing is created for it and your
-application does not need anywhere to put one. That is the shape an API with no
-sign in has, and until it was actually run, such a manifest was refused with
-"no users table could be found" for an account that was never going to be used.
-A workflow still has to name a persona, because a workflow runs as somebody
-even when that somebody is a visitor who never signed in.
-
-## Where personas come from
-
-They are created before the agents run, by an authentication adapter, and the
-adapter is chosen for you. A repository that depends on `@supabase/supabase-js`
-gets the Supabase adapter written into its manifest by `af init`; at run time
-the engine looks at the branch's actual schema, and what it finds there wins,
-because a table is a fact and a dependency list is an intention.
-
-| Adapter | Where the persona is created | Chosen when |
+| Adapter | Where the user is created | Chosen when |
 | --- | --- | --- |
 | `direct` | Your own users table | You own authentication |
-| `supabase` | Supabase's `auth` schema, in the branch | `@supabase/supabase-js` and friends |
+| `supabase` | Supabase's `auth` schema, in the branch | `@supabase/supabase-js` and similar packages |
 | `supabase_api` | A Supabase project's auth admin API | You set it, and give a project URL |
 | `nextauth` | The NextAuth and Auth.js tables | `next-auth`, `@auth/core` |
-| `clerk` | Clerk, through its backend API | `@clerk/nextjs` and friends |
-| `auth0` | Auth0, through the Management API | `auth0`, `@auth0/nextjs-auth0` |
+| `clerk` | Clerk's API | `@clerk/nextjs` and similar packages |
+| `auth0` | Auth0's Management API | `auth0`, `@auth0/nextjs-auth0` |
 | `workos` | WorkOS User Management | `@workos-inc/node` |
 | `seed` | A command you name | Nothing else fits |
 
-Provisioning is idempotent and reconciles rather than duplicates. That matters
-because a golden is a masked copy of production, so a persona's address may
-already be there as a real user who has since been masked. Two rows with one
-email is a broken fixture that looks exactly like a broken application, and
-takes a day to find. Running twice is safe, which is also what lets a persona
-be created once in the golden and reconciled again on every branch.
+If the address already exists, the account is updated. Passwords and secrets are derived
+from the environment and the user's name, and are never stored. Each environment has
+different ones.
 
-Passwords and TOTP secrets are derived from the environment and the persona
-name, never stored and never transmitted. The adapter that writes the hash and
-the runner that types the password compute the same value independently. Two
-branches of the same repository therefore have different passwords for the same
-persona, and neither is a secret that outlives its branch.
+### Your own users table
 
-## Sessions do not survive
-
-Masking rewrites a customer's name and address. It does not touch the row in
-`auth.sessions` that still authenticates as them, because a session token is
-not personal data by any rule a scanner applies. A branch published with those
-rows intact hands anybody who can reach it a working login belonging to a real
-person.
-
-So provisioning empties the session and token tables of whichever scheme is in
-use, every time. If your application keeps its own alongside the framework's,
-name them:
-
-```yaml
-auth:
-  sessions: [app_sessions, api_tokens]
-```
-
-## Hosted providers
-
-Clerk, Auth0 and WorkOS will not accept a row written into a table, because the
-table is not in your database. Personas are created through their APIs instead,
-and they need somewhere that is not production to create them:
-
-```yaml
-auth:
-  adapter: clerk
-  token_env: CLERK_SECRET_KEY
-  sandbox: true
-```
-
-`token_env` is the name of the variable holding the admin key, never the key
-itself. `sandbox: true` says that the tenant the key belongs to is a
-development instance, a sandbox or a staging environment. Without it,
-provisioning refuses:
-
-```
-AF-DB-020 Personas cannot be provisioned because clerk creates users only
-through its own API, and no sandbox tenant is configured.
-```
-
-That refusal is deliberate and `af init` will never set `sandbox` for you. The
-only tenant left to fall back to is the production one, and a persona created
-there is a real user of your real product with a password Antifailure
-generated. It is the one setting that has to come from a person.
-
-### A hosted persona's credentials
-
-A hosted provider keeps one account per address, so every environment that
-reaches the tenant uses the same account. Its password and second factor are
-derived from the tenant's admin token, the one `token_env` names, so every
-environment arrives at the same values and one environment's `af up` does not
-lock another out. Two rules follow from that.
-
-- Environments that share a tenant share its admin token. Two environments
-  that reach one tenant with different tokens, such as two Auth0 machine to
-  machine clients, derive different passwords and overwrite each other's on
-  every `af up`.
-- Rotating the admin token changes every persona's password. The next `af up`
-  finds each account and sets the new one, so there is nothing to do by hand.
-
-An empty admin token is refused with AF-DB-025 rather than used.
-
-### What `af down` leaves in the tenant
-
-`af down` does not delete a hosted persona, because the account does not belong
-to one environment: another environment reaching the same tenant may be signed
-in with it. So one account per persona address stays in the tenant after the
-last environment is gone. To remove it, delete the user with that address in the
-provider's dashboard or through its admin API, and the next `af up` creates it
-again:
-
-- Clerk: Users in the development instance, or `DELETE /v1/users/{id}`.
-- Auth0: User Management, then Users, or `DELETE /api/v2/users/{id}`.
-- WorkOS: User Management, then Users, or `DELETE /user_management/users/{id}`.
-- Supabase: Authentication, then Users, or `DELETE /auth/v1/admin/users/{id}`.
-
-## An application that owns its users
-
-With no `auth` block the engine looks for a users table and reads its columns.
-Where the names are not ones it would guess, say them:
+Name the columns if Antifailure does not find them:
 
 ```yaml
 auth:
@@ -275,9 +119,8 @@ auth:
     timestamps: [created_at, updated_at]
 ```
 
-Passwords are hashed with bcrypt at cost 10, which is what most frameworks
-write. If your application's rules are stricter than the generator, say so, and
-the generated password is shaped to fit rather than being refused at sign in:
+Passwords are hashed with bcrypt at cost 10. If your app has password rules, state them so
+the generated password fits:
 
 ```yaml
 auth:
@@ -286,10 +129,43 @@ auth:
     forbid: "!"
 ```
 
-## `seed`
+### Clerk, Auth0 and WorkOS
 
-For anything else. The command runs once per persona, against the branch, with
-the persona in its environment:
+These create users through the provider's API, so you need a development or sandbox tenant:
+
+```yaml
+auth:
+  adapter: clerk
+  token_env: CLERK_SECRET_KEY
+  sandbox: true
+```
+
+`token_env` is the name of the variable that holds the admin key. **Set `sandbox: true`
+only if the key belongs to a tenant that is not production.** Without it, Antifailure
+refuses to create users:
+
+```
+AF-DB-020 Personas cannot be provisioned because clerk creates users only
+through its own API, and no sandbox tenant is configured.
+```
+
+`af init` never sets it for you.
+
+- **Use one admin key per tenant.** The password is derived from the key. Two environments
+  with different keys for one tenant overwrite each other's passwords.
+- If you change the key, the next `af up` sets the new passwords. An empty key is refused
+  with `AF-DB-025`.
+- **`af down` leaves these accounts in the tenant**, because another environment may use
+  them. To remove one, delete the user in the provider. The next `af up` creates it again.
+
+| Provider | Where to delete the user | API |
+| --- | --- | --- |
+| Clerk | Users | `DELETE /v1/users/{id}` |
+| Auth0 | User Management, then Users | `DELETE /api/v2/users/{id}` |
+| WorkOS | User Management, then Users | `DELETE /user_management/users/{id}` |
+| Supabase | Authentication, then Users | `DELETE /auth/v1/admin/users/{id}` |
+
+### Your own command
 
 ```yaml
 auth:
@@ -297,59 +173,82 @@ auth:
   seed: npm run seed:persona
 ```
 
+The command runs once for each test user, with these variables:
+
 | Variable | What it holds |
 | --- | --- |
-| `AF_PERSONA_NAME` | The persona's name |
-| `AF_PERSONA_EMAIL` | Its address |
-| `AF_PERSONA_PHONE` | Its number, for `sms_code` |
-| `AF_PERSONA_ROLE` | Its role |
-| `AF_PERSONA_LOGIN` | Its login strategy |
+| `AF_PERSONA_NAME` | The user's name |
+| `AF_PERSONA_EMAIL` | The address |
+| `AF_PERSONA_PHONE` | The number, for `sms_code` |
+| `AF_PERSONA_ROLE` | The role |
+| `AF_PERSONA_LOGIN` | How the user signs in |
 | `AF_PERSONA_PASSWORD` | The password it must end up with |
-| `AF_PERSONA_TOTP_SECRET` | The base32 secret to enrol, when `mfa` is set |
+| `AF_PERSONA_TOTP_SECRET` | The base32 secret to enroll, when `mfa` is set |
 | `AF_PERSONA_MFA` | `1` when a second factor is wanted |
 | `AF_PERSONA_ATTRIBUTES` | The attributes, as a JSON object |
-| `AF_DATABASE_URL` | The branch to write to, also as `DATABASE_URL` |
+| `AF_DATABASE_URL` | The database to write to, also as `DATABASE_URL` |
 
-Two rules. It must be idempotent, because it runs again on every branch. And it
-must exit non zero if it did not create the account, because an exit code of
-zero is read as "the persona exists", and an agent told about an account that
-was never created reports the application refusing a correct password.
+- It must be safe to run twice, because it runs again on every branch.
+- It must exit with an error if it did not create the account.
+- It can print the account's id on its last line.
 
-It can print the account's identifier on its last line, and that is recorded.
-Anything else it prints is ignored unless it fails, in which case its output is
-what explains why.
+## Real sessions are removed
 
-## `sign_in_path`
+Masking does not remove session tokens, and a real one could still sign in as a customer.
+So Antifailure empties the session and token tables of the adapter in use. **If your app
+has its own, list them**, or they stay in the copy:
 
-Where this persona's sign-in form is, when it is not where the workflow starts.
+```yaml
+auth:
+  sessions: [app_sessions, api_tokens]
+```
+
+## Emailed codes on a Supabase branch
+
+Antifailure turns off your production mail provider on each environment's Supabase branch.
+If it cannot confirm that, `af up` stops, removes the environment and exits with
+`AF-DB-050`. The branch then only has Supabase's own mailer. That mailer
+[sends only to your project's team](https://supabase.com/docs/guides/auth/auth-smtp), at
+two messages an hour. So a page that emails a code to a test user does not work.
+
+**Use `login: session`.** `af init` drafts it when your code calls `signInWithOtp` with an
+email and never `signInWithPassword`. The environment gets a code from the branch, verifies
+it, and gives the browser the session. The report says that the sign in page was not used.
 
 ```yaml
 personas:
-  - name: operator
-    role: owner
-    login: password
-    sign_in_path: /admin
+  - name: owner
+    email: owner@example.test
+    role: admin
+    login: session
+    session_storage: cookie   # optional; detected from package.json when absent
 ```
 
-The runner looks for a sign-in form at the workflow's start path first, then at
-the usual paths. That is right for the persona the workflow acts as, and wrong
-for one whose form is somewhere else on the same origin: an operator portal at
-`/admin` beside a console that answers every other route with the console's own
-sign-in screen. Without this the runner finds the console's email field at the
-start path and types an operator's address into the wrong form. A persona's own
-path is tried ahead of the workflow's.
+**To test the sign in page itself, use `login: email_code`** and give the branch an SMTP
+server of your own that Supabase can reach. Supabase accepting SMTP settings on a branch
+project has not been tested.
 
-## `attributes`
+`role` is written to `user_metadata.role`. The database role stays `authenticated`.
 
-Anything your application reads to decide what a user sees: plan, feature
-flags, onboarding state. An attribute with a column of its own goes there; the
-rest go to the scheme's JSON column, which for Supabase is
-`raw_user_meta_data`. An attribute with nowhere to go is an error rather than a
-silent omission, because a persona quietly in the wrong state fails a workflow
-for a reason nobody can see.
+### Read a code yourself
 
-Use them to reach states that are otherwise hard to arrange. A persona that has
-never onboarded is one line here and twenty minutes of clicking otherwise.
+```sh
+af inbox wait --persona owner
+```
+
+This returns the newest code sent after the wait began, or after `--since <number>`. If none
+arrives, it asks the branch for one, once. Supabase allows one code per address every 60
+seconds, so it may have to wait, up to `--timeout`. `--no-mint` only waits. `af inbox list`
+never makes a code.
+
+The link in a code's message must lead to the environment's own address. If it does not, only
+the code is shown.
+
+Known limits:
+
+- A message that arrives late can share a number with a code Antifailure made.
+- Sign in by session was tested against simulated Supabase servers, and still has to be
+  proven on a real branch.
 
 Related: [workflows](/docs/guides/workflows), [the inbox](/docs/guides/inbox),
-[agents](/docs/concepts/agents).
+[user flow tests](/docs/concepts/agents).
