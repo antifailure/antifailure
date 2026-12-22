@@ -13,6 +13,29 @@ if [ ! -f /etc/af-ci-runner-container ]; then
   exit 0
 fi
 
+# What the job started and did not wait for goes first. A cancelled job's tests
+# are still running here, because GitHub's runner ends them only after this
+# script. One went on making databases behind the cleanup below, and the next
+# job on this runner was failed for leaking three it had never seen. The runner
+# marks everything a job starts with RUNNER_TRACKING_ID.
+keep=" $$ "
+pid=$$
+while pid="$(awk '/^PPid:/ {print $2}' "/proc/$pid/status" 2>/dev/null)" && [ "${pid:-0}" -gt 1 ]; do
+  keep="$keep$pid "
+done
+for signal in TERM KILL; do
+  left=""
+  for environ in /proc/[0-9]*/environ; do
+    pid="${environ#/proc/}"; pid="${pid%/environ}"
+    case "$keep" in *" $pid "*) continue ;; esac
+    if tr '\0' '\n' < "$environ" 2>/dev/null | grep -q '^RUNNER_TRACKING_ID=github_'; then left="$left $pid"; fi
+  done
+  [ -n "$left" ] || break
+  # shellcheck disable=SC2086 # one id per word
+  kill "-$signal" $left 2>/dev/null || true
+  sleep 1
+done
+
 containers="$(docker ps -aq 2>/dev/null)"
 if [ -n "$containers" ]; then
   # shellcheck disable=SC2086 # one id per word
