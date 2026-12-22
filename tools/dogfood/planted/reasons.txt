@@ -1,3 +1,9 @@
+plane-member-approves-own-network-rule a member cannot approve and an admin can
+plane-expired-invitations-hold-seats counts a member and an open invitation as seats
+runner-flaky-is-a-pass failing then passing is flaky, not passing
+runner-crash-hides-a-failure a real failure outweighs a later runner problem
+www-marketplaces-page-is-gone links to /solutions/marketplaces
+www-opt-out-is-forgotten remembers an opt out across the tab
 ui-branch-column-is-blank ^\| `view-the-environment-matrix` \| FAILED
 ui-invite-button-does-nothing ^\| `invite-a-teammate` \| FAILED
 feature-environments-list-is-empty ^\| `view-the-environment-matrix` \| FAILED

@@ -38,6 +38,12 @@ jobs:
       fail-fast: false
       matrix:
         plant:
+          - plane-member-approves-own-network-rule
+          - plane-expired-invitations-hold-seats
+          - runner-flaky-is-a-pass
+          - runner-crash-hides-a-failure
+          - www-marketplaces-page-is-gone
+          - www-opt-out-is-forgotten
           - ui-branch-column-is-blank
           - ui-invite-button-does-nothing
           - feature-environments-list-is-empty
