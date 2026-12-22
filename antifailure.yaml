@@ -1103,7 +1103,6 @@ security:
         object_class: the organization's engine tokens
         owner: { persona: owner }
         canary: only-the-owner-may-list-this
-        canary_kind: secret
       # Two companies share these tables, and only row level security keeps
       # them apart. This person belongs to the other one.
       - route: /trpc/{procedure}
@@ -1128,6 +1127,12 @@ policy:
   # This is an availability smoke with no timing baseline. An observed error
   # rate breach must fail dogfood rather than leave a warning beside success.
   load_regression: fail
+  security:
+    # The names planted for the access check above are on pages their own
+    # readers may see: an owner's token list, an operator's list of people.
+    # This rule cannot tell one reader from another, so it would warn on every
+    # pull request about nothing. The access check can, and it fails the run.
+    security.canary_leak.pii_in_response: ignore
 
 load:
   enabled: true
