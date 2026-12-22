@@ -53,6 +53,7 @@ func validate(m *schema.Manifest, doc *yaml.Node, root string) []Problem {
 	v.invariants(m)
 	v.oracle(m)
 	v.explore(m)
+	v.ui(m)
 	v.load(m)
 	v.policy(m)
 	v.insights(m)
@@ -2266,6 +2267,18 @@ func jsonContentType(headers map[string]string) bool {
 		}
 	}
 	return false
+}
+
+// ui checks the one part of the block a shape cannot: a duration that parses
+// and is worth starting a browser for.
+func (v *validator) ui(m *schema.Manifest) {
+	if m.UI == nil {
+		return
+	}
+	if d, err := ParseDuration(m.UI.Duration); err != nil || d <= 0 {
+		v.add("ui.duration", fmt.Sprintf("The interface duration %q is not a duration.", m.UI.Duration),
+			"Write it as 90s or 5m, or set ui.enabled to false to skip the inspection.")
+	}
 }
 
 func (v *validator) explore(m *schema.Manifest) {

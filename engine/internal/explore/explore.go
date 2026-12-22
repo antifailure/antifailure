@@ -22,7 +22,7 @@ import (
 
 // Kind names one way an application costs somebody effort without failing.
 //
-// Six of them, and every one is decided from something the runner measured
+// Seven of them, and every one is decided from something the runner measured
 // rather than from a judgement about what a user would feel. That constraint
 // is why there is no "confusion" and no "frustration" here: the runner can see
 // a control that did nothing and a page it came back to twice, and it cannot
@@ -41,6 +41,9 @@ const (
 	KindUnnamedControl Kind = "unnamed_control"
 	// KindSlowResponse is a step that took longer than the goal allows.
 	KindSlowResponse Kind = "slow_response"
+	// KindUnpressableControl is a control that could not be pressed because
+	// something covered it or the page would not let it be reached.
+	KindUnpressableControl Kind = "unpressable_control"
 	// KindGoalUnreached is an exploration that never found what it sought.
 	KindGoalUnreached Kind = "goal_unreached"
 )
@@ -51,8 +54,8 @@ const (
 // runner/src/explore.ts, and the reference page. A test walks all three.
 func AllKinds() []Kind {
 	return []Kind{
-		KindNoEffect, KindDeadEnd, KindRevisit,
-		KindUnnamedControl, KindSlowResponse, KindGoalUnreached,
+		KindNoEffect, KindDeadEnd, KindRevisit, KindUnnamedControl,
+		KindSlowResponse, KindUnpressableControl, KindGoalUnreached,
 	}
 }
 
@@ -69,6 +72,8 @@ func (k Kind) Title() string {
 		return "unnamed control"
 	case KindSlowResponse:
 		return "slow to answer"
+	case KindUnpressableControl:
+		return "could not be pressed"
 	case KindGoalUnreached:
 		return "goal not reached"
 	default:

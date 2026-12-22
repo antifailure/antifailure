@@ -1,0 +1,275 @@
+// What a hurried person does to every control, done once to each on purpose.
+//
+// The population finds how often something happens. This makes sure it is found
+// at all: each control is pressed twice in a hurry and each search box is typed
+// into faster than the server answers, whatever the dice say.
+
+import type { Page as PWPage, Request } from 'playwright';
+import { destructive } from '../explore.ts';
+import { controls, find, type Control } from './control.ts';
+import { fillForm, settle } from './conditions.ts';
+import type { OpenedPage, Reading, UIObservation } from './types.ts';
+import type { Watch } from './watch.ts';
+
+export type Watched = OpenedPage & { readonly watch: Watch };
+
+/** Posted is one request that asks the server to do something again. PUT and
+ *  DELETE are left out: sending either twice is the same as sending it once. */
+export interface Posted { readonly method: string; readonly path: string; readonly body: string; readonly key: string; readonly began: number; ended?: number }
+export function posted(r: Request): Posted | undefined {
+  if (!/^(?:POST|PATCH)$/.test(r.method())) return undefined;
+  return { method: r.method(), path: new URL(r.url()).pathname, body: r.postData() ?? '', key: r.headers()['idempotency-key'] ?? '', began: Date.now() };
+}
+/** trackPosts notes when each one began and ended, because the same order sent
+ *  after the first was answered is a second order somebody asked for. */
+export function trackPosts(pw: PWPage): { sent: Posted[] } {
+  const box: { sent: Posted[] } = { sent: [] };
+  const by = new WeakMap<Request, Posted>();
+  pw.on('request', (r) => { const p = posted(r); if (p) { by.set(r, p); box.sent.push(p); } });
+  const over = (r: Request) => { const p = by.get(r); if (p) p.ended = Date.now(); };
+  pw.on('requestfinished', over); pw.on('requestfailed', over);
+  return box;
+}
+const KEYED = /"(?:idempotency[_-]?key|request[_-]?id|client[_-]?(?:request|mutation)?[_-]?id|nonce|key)"\s*:\s*"[\w-]{8,}"/i;
+/** meant is a body without what is made up afresh each time it is sent. */
+const meant = (body: string) => body.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, 'id').replace(/\b1[6-9]\d{8}(?:\d{3})?\b/g, 'time');
+/** repeated is the request that was sent again while it was still being
+ *  answered, if one was. A request
+ *  carrying the same idempotency key twice is one the server can fold. */
+export function repeated(all: readonly Posted[]): { readonly request: Posted; readonly times: number } | undefined {
+  for (const request of all) {
+    if (request.key || KEYED.test(request.body)) {
+      // A key that is the same both times is one the server can fold. One made
+      // anew for each press is no key at all.
+      const folded = all.some((o) => o !== request && o.path === request.path && o.key === request.key && o.body === request.body);
+      if (folded || (request.key && !all.some((o) => o !== request && o.key && o.key !== request.key))) continue;
+    }
+    const again = all.filter((o) => o !== request && o.began >= request.began && o.began < (request.ended ?? Infinity) && o.method === request.method && o.path === request.path && meant(o.body) === meant(request.body)).length;
+    if (again > 0) return { request, times: again + 1 };
+  }
+  return undefined;
+}
+export function doubleSubmit(url: string, name: string, hit: { readonly request: Posted; readonly times: number }, how: 'press' | 'enter' = 'press'): UIObservation {
+  const what = `${hit.request.method} ${hit.request.path}`;
+  return {
+    kind: 'double_submit', severity: 'defect', url, control: name, confidence: 'high',
+    detail: `${how === 'enter' ? `Pressing Enter twice in the form with "${name}"` : `Pressing "${name}" twice quickly`} sent ${what} ${hit.times} times with the same contents, while the first was still being answered.`,
+    fix: 'Disable the control while the request is in flight, and give the request an idempotency key so the server can fold a repeat.',
+    measured: { request: what, times: hit.times },
+  };
+}
+
+interface Listed { readonly name: string; readonly role: 'button' | 'link'; readonly as: Control['role']; readonly form: boolean; readonly state: boolean; readonly away: boolean }
+export async function listControls(pw: PWPage): Promise<Listed[]> {
+  const out: Listed[] = [];
+  for (const c of await controls(pw)) {
+    if (c.name.length > 60 || out.some((o) => o.name === c.name)) continue;
+    out.push({ name: c.name, role: c.role === 'link' ? 'link' : 'button', as: c.role, form: c.form, state: c.state, away: c.away });
+  }
+  return out;
+}
+
+/** effectOf presses once and says whether anything at all came of it. */
+async function effectOf(pw: PWPage, press: () => Promise<void>): Promise<boolean> {
+  let happened = false;
+  const yes = () => { happened = true; };
+  const events = ['filechooser', 'request', 'popup', 'download', 'dialog', 'framenavigated'] as const;
+  for (const e of events) (pw.on as (n: string, f: () => void) => void)(e, yes);
+  const dialog = (d: { dismiss: () => Promise<void> }) => { void d.dismiss().catch(() => undefined); };
+  pw.on('dialog', dialog);
+  try {
+    await pw.evaluate(() => {
+      const w = window as unknown as { __afEffect: boolean };
+      w.__afEffect = false;
+      const yes = () => { w.__afEffect = true; };
+      new MutationObserver(yes).observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
+      addEventListener('scroll', yes, { capture: true, once: true });
+      // A form that refuses to send tells the person in the browser's own
+      // bubble, which changes nothing in the document. It is still an answer.
+      addEventListener('invalid', yes, { capture: true, once: true });
+      // Focus landing on the control is the press itself. Focus landing
+      // anywhere else is something the page did.
+      addEventListener('focusin', (e) => { if (!(e.target as Element).matches('a, button, summary, input[type=submit], [role=button]')) yes(); }, { capture: true });
+      // Copying to the clipboard is an effect nobody can see from the outside.
+      if (navigator.clipboard) for (const k of ['writeText', 'write'] as const) { const was = navigator.clipboard[k].bind(navigator.clipboard) as (a: never) => Promise<void>; Object.defineProperty(navigator.clipboard, k, { configurable: true, value: (a: never) => { yes(); return was(a); } }); }
+      document.addEventListener('copy', yes, { once: true });
+      // Nor a print window, a share sheet or a file picker.
+      window.print = yes; if ('share' in navigator) Object.defineProperty(navigator, 'share', { configurable: true, value: async () => { yes(); } });
+    });
+    await press();
+    for (let i = 0; i < 15 && !happened; i++) {
+      await pw.waitForTimeout(100);
+      if (await pw.evaluate(() => (window as unknown as { __afEffect: boolean }).__afEffect).catch(() => true)) return true;
+    }
+    return happened;
+  } finally {
+    for (const e of events) (pw.off as (n: string, f: () => void) => void)(e, yes);
+    pw.off('dialog', dialog);
+  }
+}
+
+/** inBatches runs work a few at a time, because a page each is a lot of pages. */
+export async function inBatches<T, R>(items: readonly T[], size: number, act: (t: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array<R>(items.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(size, items.length) }, async () => {
+    while (next < items.length) { const i = next++; out[i] = await act(items[i]!); }
+  }));
+  return out;
+}
+
+export interface SweepRun { readonly open: () => Promise<Watched>; readonly url: string; readonly seed: string; readonly maxControls?: number; readonly enter?: (pw: PWPage) => Promise<void> }
+
+export async function sweep(o: SweepRun): Promise<Reading> {
+  const observations: UIObservation[] = [];
+  const missing: string[] = [];
+  const visit = async <T>(act: (p: Watched) => Promise<T>): Promise<T> => {
+    const p = await o.open();
+    try { if (o.enter) await o.enter(p.pw); else await p.pw.goto(o.url, { waitUntil: 'load', timeout: 30_000 }); await settle(p.pw); return await act(p); } finally { await p.close(); }
+  };
+  const why = (e: unknown) => (e instanceof Error ? e.message : String(e)).split('\n')[0]!;
+
+  const found = await visit(async ({ pw }) => ({ controls: await listControls(pw), searches: await searchBoxes(pw) }));
+  const safe = found.controls.filter((c) => {
+    if (!destructive(c.name)) return true;
+    missing.push(`Did not press "${c.name}" on ${o.url}: it looks like it destroys state.`);
+    return false;
+  });
+  const cap = o.maxControls ?? 25;
+  const chosen = safe.filter((c) => !c.away).slice(0, cap);
+  if (safe.length > cap) missing.push(`Only the first ${cap} of ${safe.length} controls on ${o.url} were pressed.`);
+
+  await inBatches(chosen, 4, async (c) => {
+    const at = (pw: PWPage) => find(pw, { name: c.name, role: c.as });
+    // Once and once more, for a control that does nothing. The form is left
+    // empty: a form that refuses to send moves the focus, and that is an answer.
+    if (!c.state) {
+      try {
+        const dead = await visit(async ({ pw }) => {
+          // Found before the watching begins, because finding it leaves a mark.
+          const it = await at(pw);
+          for (let i = 0; i < 2; i++) if (await effectOf(pw, () => it.click({ timeout: 3_000, noWaitAfter: true }))) return false;
+          return true;
+        });
+        if (dead) {
+          observations.push({
+            kind: 'dead_control', severity: 'defect', url: o.url, control: c.name, confidence: 'high',
+            detail: `Pressing "${c.name}" twice did nothing at all: no change on the page, no request, no navigation, no message.`,
+            fix: 'Wire it up, or remove it. If it cannot be used yet, disable it and say why.', measured: { presses: 2, waitedMs: 1500 },
+          });
+          return;
+        }
+      } catch (e) { missing.push(`Could not press "${c.name}" on ${o.url}: ${why(e)}`); return; }
+    }
+    if (c.role === 'link') return;
+    try {
+      // By hand, and for a form from the keyboard as well: a button that ignores
+      // a second press says nothing about a second Enter.
+      for (const how of c.form ? ['press', 'enter'] as const : ['press'] as const) if (await visit(async ({ pw }) => {
+        if (c.form) await fillForm(pw, o.seed);
+        const posts = trackPosts(pw);
+        // The answer is held back for the length of an ordinary slow one. On a
+        // local machine it comes back between the two presses and hides this.
+        await pw.route('**/*', async (route) => {
+          if (posted(route.request())) await new Promise((r) => setTimeout(r, 700));
+          await route.fallback().catch(() => undefined);
+        });
+        const it = await at(pw);
+        await it.scrollIntoViewIfNeeded({ timeout: 3_000 });
+        const box = await it.boundingBox();
+        if (!box) return false;
+        const field = how === 'enter' ? it.locator('xpath=ancestor::form[1]').locator('input:not([type=checkbox]):not([type=radio]):not([type=hidden])').filter({ visible: true }).last() : undefined;
+        if (field && await field.count() === 0) return false;
+        for (let i = 0; i < 2; i++) { if (field) await field.press('Enter', { timeout: 2_000 }); else await pw.mouse.click(box.x + box.width / 2, box.y + box.height / 2); if (i === 0) await pw.waitForTimeout(60); }
+        await pw.waitForTimeout(1_200);
+        const hit = repeated(posts.sent);
+        if (hit) observations.push(doubleSubmit(o.url, c.name, hit, how));
+        return !!hit;
+      })) break;
+    } catch (e) { missing.push(`Could not press "${c.name}" twice on ${o.url}: ${why(e)}`); }
+  });
+
+  // Two choices made one after the other, with the first answered last. What is
+  // on the screen has to be about the second.
+  try {
+    const asks = new Map<string, Listed[]>();
+    for (const c of chosen.filter((c) => c.role === 'button' && !c.form).slice(0, 8)) {
+      const path = await visit(async ({ pw }) => { let got: string | undefined; pw.on('request', (r) => { if (r.method() === 'GET' && /^(?:fetch|xhr)$/.test(r.resourceType())) got ??= new URL(r.url()).pathname.replace(/[^/]*\d[^/]*/g, '#'); }); await (await find(pw, { name: c.name, role: c.as })).click({ timeout: 3_000 }); await pw.waitForTimeout(250); return got; }).catch(() => undefined);
+      if (path) asks.set(path, [...(asks.get(path) ?? []), c]);
+    }
+    for (const [path, all] of asks) {
+      if (all.length < 2) continue;
+      const [a, b] = [all[0]!, all[1]!];
+      const ask = (hurried: boolean) => visit(async ({ pw }) => {
+        let n = 0; let second: () => void = () => undefined; const answered = new Promise<void>((ok) => { second = ok; });
+        await pw.route('**/*', async (route) => {
+          if (!hurried || !/^(?:fetch|xhr)$/.test(route.request().resourceType()) || route.request().method() !== 'GET') { await route.fallback(); return; }
+          const mine = n++;
+          if (mine === 0) await Promise.race([answered, new Promise((r) => setTimeout(r, 6_000))]).then(() => new Promise((r) => setTimeout(r, 600)));
+          await route.fallback().catch(() => undefined);
+        });
+        await (await find(pw, { name: a.name, role: a.as })).click({ timeout: 3_000 });
+        if (hurried) await pw.waitForTimeout(120); else await settle(pw, 6_000);
+        const got = pw.waitForResponse((r) => /^(?:fetch|xhr)$/.test(r.request().resourceType()), { timeout: 5_000 }).catch(() => undefined);
+        await (await find(pw, { name: b.name, role: b.as })).click({ timeout: 3_000 });
+        await got; second();
+        await pw.waitForTimeout(900); await settle(pw, 6_000);
+        return pw.evaluate(() => document.body.innerText);
+      });
+      const [quick, calm, again] = await Promise.all([ask(true), ask(false), ask(false)]);
+      if (calm === again && quick !== calm) observations.push({
+        kind: 'stale_response', severity: 'defect', url: o.url, control: b.name, confidence: 'high',
+        detail: `Pressing "${a.name}" and then "${b.name}" before the first has been answered leaves the page showing something other than "${b.name}" does by itself, because the late answer is drawn over the later choice.`,
+        fix: 'Cancel the earlier request, or ignore an answer that is not to the latest choice.', measured: { request: path, first: a.name },
+      });
+    }
+  } catch (e) { missing.push(`Could not try two choices in a hurry on ${o.url}: ${why(e)}`); }
+
+  for (const index of found.searches) {
+    try {
+      // A word from the page whose first letters find something else. Where the two
+      // find the same, an answer that comes too late looks like the right one.
+      const words = await visit(async ({ pw }) => pw.evaluate(() => { const of = (s: string) => [...document.querySelectorAll(s)].filter((e) => e.checkVisibility()).flatMap((e) => (e as HTMLElement).innerText.split(/[^\p{L}]+/u)); const all = [...of('main li h2, main li h3, main li strong, main li a, main td:first-child, main article h2, main article h3'), ...of('main li, main td, main h2, main h3, li, td')]; return [...new Set(all.filter((w) => w.length >= 5 && w.length <= 10).map((w) => w.toLowerCase()))].slice(0, 4); }));
+      const word = await visit(async ({ pw }) => {
+        const box = pw.locator(SEARCH).nth(index); const found = async (w: string) => { await box.fill(w); await pw.waitForTimeout(350); await settle(pw, 4_000, 400); return pw.evaluate(() => document.body.innerText); };
+        for (const w of [...words, 'order']) if (await found(w) !== await found(w.slice(0, 2))) return w;
+        return 'order';
+      });
+      const ask = (type: boolean) => visit(async ({ pw }) => {
+        const box = pw.locator(SEARCH).nth(index);
+        let n = 0; let open = 0;
+        await pw.route('**/*', async (route) => {
+          if (!/^(?:fetch|xhr)$/.test(route.request().resourceType())) { await route.fallback(); return; }
+          open++;
+          // The first question is held the longest, which is the order answers
+          // come back in when a short search matches more rows.
+          await new Promise((r) => setTimeout(r, type ? Math.max(0, 2_600 - n++ * 1_500) : 0));
+          await route.fallback().catch(() => undefined);
+          open--;
+        });
+        // The way people do: the first letters, a look, and the rest. Typed in one
+        // breath, a page that waits for a pause asks only once.
+        if (type) { await box.pressSequentially(word.slice(0, 2), { delay: 60 }); await pw.waitForTimeout(450); await box.pressSequentially(word.slice(2), { delay: 60 }); } else await box.fill(word);
+        await pw.waitForTimeout(400);
+        for (let i = 0; i < 40 && open > 0; i++) await pw.waitForTimeout(100);
+        await settle(pw, 5_000, 900);
+        return pw.evaluate(() => document.body.innerText);
+      });
+      const [typed, once, again] = await Promise.all([ask(true), ask(false), ask(false)]);
+      if (once !== again) missing.push(`The search on ${o.url} answers the same question differently each time, so late answers could not be told apart.`);
+      else if (typed !== once) {
+        observations.push({
+          kind: 'stale_response', severity: 'defect', url: o.url, control: 'search', confidence: 'high',
+          detail: 'Typed quickly, the search ends up showing the answer to an earlier, shorter search. Entered in one go, it shows the right one.',
+          fix: 'Cancel the earlier request, or ignore an answer that is not to the latest question.', measured: { typed: word },
+        });
+      }
+    } catch (e) { missing.push(`Could not try the search on ${o.url}: ${why(e)}`); }
+  }
+  return { observations, missing };
+}
+
+const SEARCH = 'input[type=search], [role=searchbox], input[name*="search" i], input[placeholder*="search" i], input[aria-label*="search" i]';
+async function searchBoxes(pw: PWPage): Promise<number[]> {
+  return pw.locator(SEARCH).evaluateAll((all) => all.map((e, i) => (e.checkVisibility() ? i : -1)).filter((i) => i >= 0).slice(0, 3));
+}

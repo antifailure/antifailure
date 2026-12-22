@@ -1,0 +1,277 @@
+// Every way through the application, as a map rather than a list.
+//
+// "Every possible flow" has no end once two pages link to each other. What does
+// have an end is the set of places somebody can stand and the set of things
+// that move them between places, and every flow is a walk over those. So the
+// map is built from states and transitions, the aim is to take every transition
+// once, and whatever was not taken is named.
+//
+// A state is more than an address. A dialog, a chosen tab and the third step of
+// a wizard are all places at one URL, and a check that goes from page to page
+// never stands in them. A state is also less than an address: order 17 and
+// order 18 are one place with different contents.
+//
+// Forms are really submitted, filled and empty. That is safe here and nowhere
+// else, because what is being driven is a copy made for this run.
+
+import type { Page as PWPage } from 'playwright';
+import { destructive } from '../explore.ts';
+import { controls, find, type Control } from './control.ts';
+import { fnv1a } from '../random.ts';
+import { fillForm, settle } from './conditions.ts';
+import { inBatches, type Watched } from './sweep.ts';
+import type { Reading } from './types.ts';
+
+export interface Action {
+  readonly kind: 'press' | 'follow' | 'submit' | 'submit_empty' | 'back';
+  readonly name: string;
+  /** role is what it was listed as, so that it is found as the same thing. */
+  readonly role?: Control['role'];
+  /** nth tells apart controls that share a name in one state. */
+  readonly nth: number;
+}
+export interface FlowState {
+  readonly id: string;
+  /** place is the route and what is open on it. It survives a control being
+   *  added, so two maps can be compared by it. */
+  readonly place: string;
+  readonly url: string;
+  readonly title: string;
+  /** path is the shortest way here from the start. */
+  readonly path: readonly Action[];
+  readonly start: string;
+}
+export interface Transition {
+  readonly from: string;
+  readonly action: Action;
+  /** to is the state it led to, absent when it could not be taken. */
+  readonly to?: string;
+  readonly result: 'moved' | 'stayed' | 'left' | 'failed';
+  /** reads and writes are the things it asked the server for and changed. Two
+   *  places that share one are connected, whether or not a link joins them. */
+  readonly reads?: readonly string[];
+  readonly writes?: readonly string[];
+  readonly detail?: string;
+}
+export interface Flow { readonly name: string; readonly start: string; readonly steps: readonly Action[]; readonly ends: string }
+export interface FlowMap {
+  readonly states: readonly FlowState[];
+  readonly transitions: readonly Transition[];
+  /** flows is the fewest walks that take every transition found. */
+  readonly flows: readonly Flow[];
+  /** unreached is every route the code declares that no walk stood on. */
+  readonly unreached: readonly string[];
+  readonly refused: readonly string[];
+  /** exits are the controls that sign out. They are pressed after everything
+   *  else, because they end the session everything else is using. */
+  readonly exits?: readonly { readonly name: string; readonly state: FlowState }[];
+  readonly missing: readonly string[];
+}
+
+/** template turns the parts of a path that name one record into a stand-in. */
+export function template(url: string): string {
+  let path = url;
+  try { path = new URL(url).pathname; } catch { /* Already a path. */ }
+  const parts = path.split('/').filter(Boolean).map((p) => {
+    if (/^\d+$/.test(p) || /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(p) || /^[0-9a-f]{12,}$/i.test(p)) return ':id';
+    // A generated key mixes letters and digits; a word with a year in it does not.
+    if (/^[a-z]{1,8}_[\w-]{6,}$/i.test(p) || (p.length >= 16 && /\d/.test(p) && /[a-z]/i.test(p) && !p.includes('-'))) return ':id';
+    return p;
+  });
+  return `/${parts.join('/')}`;
+}
+
+interface Seen { readonly url: string; readonly title: string; readonly open: string; readonly shape: string; readonly actions: readonly (Action & { readonly to: string })[]; readonly away: readonly string[] }
+
+export async function look(pw: PWPage): Promise<Seen> {
+  const raw = await pw.evaluate(() => {
+    const vis = (e: Element) => e.checkVisibility({ visibilityProperty: true, opacityProperty: true });
+    const dialogs = [...document.querySelectorAll('dialog[open], [role=dialog], [role=alertdialog], [role=menu], [role=listbox]')].filter(vis);
+    const top = dialogs.at(-1);
+    const heading = (e: Element) => (e.getAttribute('aria-label') ?? (e.querySelector('h1,h2,h3,[role=heading]') as HTMLElement | null)?.innerText ?? e.getAttribute('role') ?? 'dialog').trim().slice(0, 60);
+    const on = [...document.querySelectorAll<HTMLElement>('[role=tab][aria-selected=true], [aria-expanded=true], details[open] > summary')].filter(vis).map((e) => (e.getAttribute('aria-label') ?? e.innerText).trim().slice(0, 40));
+    const modal = top && (top.matches('dialog[open], [aria-modal=true], [role=alertdialog]')) ? top : document;
+    const fields = [...modal.querySelectorAll<HTMLInputElement>('input:not([type=hidden]), select, textarea')].filter(vis).map((e) => `${e.type}:${e.name || e.labels?.[0]?.textContent?.trim() || ''}`);
+    return { url: location.href, title: ((document.querySelector('h1') as HTMLElement | null)?.innerText ?? document.title).trim().slice(0, 80), open: top ? heading(top) : '', on, fields };
+  });
+  const list = (await controls(pw)).filter((c) => c.name.length <= 80).map((c) => ({ kind: c.role === 'link' ? 'follow' as const : c.form ? 'submit' as const : 'press' as const, name: c.name, role: c.role, nth: c.nth, href: c.href, away: c.away }));
+  const digits = (s: string) => s.replace(/\d+/g, '#');
+  const actions: (Action & { to: string })[] = [];
+  const kinds = new Set<string>();
+  for (const a of list) {
+    if (a.away) continue;
+    // Forty rows that each link to an order are one way to an order. Two links
+    // to different places, or two buttons with different names, are two ways.
+    const to = a.kind === 'follow' ? template(a.href) + new URL(a.href).hash : '';
+    const same = a.kind === 'follow' && to.includes(':id') ? `follow|${to}` : `${a.kind}|${digits(a.name)}|${to}`;
+    if (kinds.has(same)) continue;
+    kinds.add(same);
+    actions.push({ kind: a.kind, name: a.name, role: a.role, nth: a.nth, to });
+    if (a.kind === 'submit' && raw.fields.length > 0) actions.push({ kind: 'submit_empty', name: a.name, role: a.role, nth: a.nth, to });
+  }
+  const open = [raw.open, ...raw.on].filter(Boolean).join(' + ');
+  return { url: raw.url, title: raw.title, open, shape: [...kinds, ...raw.fields.map(digits)].sort().join('\n'), actions, away: list.filter((a) => a.away).map((a) => a.name) };
+}
+
+export const place = (s: Seen) => template(s.url) + (s.open ? ` [${s.open}]` : '');
+const idOf = (s: Seen) => fnv1a(`${place(s)}\n${s.shape}`).toString(16);
+
+/** PATIENT is how long a second try waits for a control. The first is short,
+ *  because most of what cannot be pressed in three seconds never can be, and a
+ *  busy machine is the exception that a second try alone tells apart. */
+export const PATIENT = 15_000;
+
+export async function take(pw: PWPage, a: Action, seed: string, patience = 3_000): Promise<void> {
+  if (a.kind === 'back') { await pw.goBack({ waitUntil: 'load', timeout: 10_000 }); await settle(pw, 6_000, 350); return; }
+  if (a.kind === 'submit') await fillForm(pw, seed);
+  const loc = await find(pw, { name: a.name, role: a.role ?? (a.kind === 'follow' ? 'link' : 'button'), nth: a.nth });
+  await loc.click({ timeout: patience, noWaitAfter: true });
+  await pw.waitForLoadState('load', { timeout: 10_000 }).catch(() => undefined);
+  await settle(pw, 6_000, 350);
+}
+
+/** goTo walks to a state the way the map says to, for anything that wants to
+ *  inspect it. It answers false when the walk ends somewhere else. */
+export async function goTo(pw: PWPage, state: Pick<FlowState, 'start' | 'path' | 'place'>, seed: string, patience = 3_000): Promise<boolean> {
+  await pw.goto(state.start, { waitUntil: 'load', timeout: 30_000 });
+  await settle(pw, 6_000, 350);
+  for (const a of state.path) await take(pw, a, seed, patience);
+  return place(await look(pw)) === state.place;
+}
+
+/** resourcesOf listens for what a page asks the server for, by the thing it is
+ *  about: /api/orders/17/items and /api/orders are both about orders. */
+export function resourcesOf(pw: PWPage): { readonly reads: Set<string>; readonly writes: Set<string> } {
+  const out = { reads: new Set<string>(), writes: new Set<string>() };
+  pw.on('request', (r) => {
+    if (!/^(?:fetch|xhr|document)$/.test(r.resourceType())) return;
+    const thing = template(r.url()).split('/').find((p) => p && p !== ':id' && !/^(?:api|trpc|rest|graphql|v\d+|_next|data)$/.test(p));
+    if (thing) (/^(?:GET|HEAD)$/.test(r.method()) ? out.reads : out.writes).add(thing.toLowerCase());
+  });
+  return out;
+}
+
+export interface MapRun {
+  readonly open: () => Promise<Watched>;
+  readonly starts: readonly string[];
+  readonly seed: string;
+  /** routes is what the code declares, to say what no walk reached. */
+  readonly routes?: readonly string[];
+  readonly maxStates?: number;
+  readonly maxDepth?: number;
+  readonly maxMs?: number;
+  /** atOnce is how many pages are open at the same time. */
+  readonly atOnce?: number;
+  /** heard is given what went wrong while each transition was taken. */
+  readonly heard?: (r: Reading) => void;
+}
+
+export async function mapFlows(o: MapRun): Promise<FlowMap> {
+  const maxStates = o.maxStates ?? 60; const maxDepth = o.maxDepth ?? 8;
+  const end = Date.now() + (o.maxMs ?? 240_000);
+  const states = new Map<string, FlowState>();
+  const transitions: Transition[] = [];
+  const refused = new Set<string>(); const exits: { name: string; state: FlowState }[] = []; const missing: string[] = [];
+  let past = 0; let deep = 0; let untaken = 0;
+  const why = (e: unknown) => (e instanceof Error ? e.message : String(e)).split('\n')[0]!;
+
+  const learn = (s: Seen, path: readonly Action[], start: string): { state?: FlowState; fresh: boolean } => {
+    const id = idOf(s);
+    const had = states.get(id);
+    if (had) return { state: had, fresh: false };
+    if (states.size >= maxStates) { past++; return { fresh: false }; }
+    const state = { id, place: place(s), url: s.url, title: s.title, path, start };
+    states.set(id, state);
+    return { state, fresh: true };
+  };
+
+  let frontier: { state: FlowState; actions: readonly Action[] }[] = [];
+  for (const start of o.starts) {
+    const p = await o.open();
+    try {
+      await p.pw.goto(start, { waitUntil: 'load', timeout: 30_000 }); await settle(p.pw, 6_000, 350);
+      const s = await look(p.pw); const l = learn(s, [], start);
+      if (l.fresh && l.state) frontier.push({ state: l.state, actions: s.actions });
+    } catch (e) { missing.push(`Could not open ${start}: ${why(e)}`); } finally { await p.close(); }
+  }
+
+  while (frontier.length > 0) {
+    const jobs = frontier.flatMap(({ state, actions }) => actions.flatMap((action) => {
+      if (destructive(action.name)) { refused.add(`"${action.name}" on ${state.place}`); if (/^(?:sign|log) ?(?:out|off)\b/i.test(action.name) && action.kind !== 'submit_empty') exits.push({ name: action.name, state }); return []; }
+      return [{ state, action }];
+    }));
+    // Every action starts from a fresh page walked to its state, so what one
+    // action leaves behind in the page cannot change what the next one finds.
+    const attempt = async ({ state, action }: (typeof jobs)[number], patience?: number) => {
+      if (Date.now() > end) return { state, action, late: true as const };
+      const p = await o.open();
+      try {
+        if (!await goTo(p.pw, state, o.seed, patience)) return { state, action, error: 'the way there did not lead there a second time' };
+        p.watch.did(`${action.kind.replace('_', ' ')} "${action.name}"`);
+        const used = resourcesOf(p.pw);
+        await take(p.pw, action, o.seed, patience);
+        if (new URL(p.pw.url()).origin !== new URL(state.start).origin) return { state, action, left: p.pw.url() };
+        const seen = await look(p.pw);
+        o.heard?.(await p.watch.take());
+        return { state, action, seen, used };
+      } catch (e) { return { state, action, error: why(e), covered: /intercepts pointer events/.test(String(e)) }; } finally { await p.close(); }
+    };
+    const done = await inBatches(jobs, o.atOnce ?? 4, (j) => attempt(j));
+    // One slow click would take everything behind it off the map, so what could
+    // not be done in company is tried again alone and with more time. A control
+    // with something on top of it has had its answer.
+    for (const [i, d] of done.entries()) if ('error' in d && !('covered' in d && d.covered) && Date.now() < end) done[i] = await attempt(jobs[i]!, PATIENT);
+    frontier = [];
+    // Folded in the order they were asked, not the order they finished, so one
+    // application gives one map.
+    for (const d of done) {
+      const { kind, name, role, nth } = d.action; const action: Action = { kind, name, ...(role ? { role } : {}), nth };
+      const base = { from: d.state.id, action };
+      if ('late' in d) { untaken++; continue; }
+      if ('left' in d && d.left) { transitions.push({ ...base, result: 'left', detail: new URL(d.left).origin }); continue; }
+      if (!('seen' in d) || !d.seen) { transitions.push({ ...base, result: 'failed', detail: d.error ?? '' }); missing.push(`Could not take "${name}" on ${d.state.place}: ${d.error}`); continue; }
+      const path = [...d.state.path, action];
+      const l = learn(d.seen, path, d.state.start);
+      transitions.push({ ...base, ...(l.state ? { to: l.state.id } : {}), result: l.state?.id === d.state.id ? 'stayed' : 'moved', reads: [...d.used.reads].sort(), writes: [...d.used.writes].sort() });
+      if (!l.fresh || !l.state) continue;
+      if (path.length >= maxDepth) { deep++; continue; }
+      frontier.push({ state: l.state, actions: d.seen.actions });
+    }
+  }
+  if (past > 0) missing.push(`The map stopped at ${maxStates} states, and ${past} ways led to others.`);
+  if (deep > 0) missing.push(`${deep} states are ${maxDepth} steps in, and nothing past them was tried.`);
+  if (untaken > 0) missing.push(`The time ran out with ${untaken} known actions never taken.`);
+
+  const list = [...states.values()];
+  const stood = new Set(list.map((s) => template(s.url)));
+  const unreached = (o.routes ?? []).filter((r) => { const re = new RegExp(`^${r.replace(/[.*+?^${}()|\\]/g, '\\$&').replace(/\[[^\]]+\]|:[A-Za-z_]\w*/g, '[^/]+')}/?$`); return ![...stood].some((s) => re.test(s)); });
+  return { states: list, transitions, flows: flowsOf(list, transitions), unreached, refused: [...refused], exits, missing };
+}
+
+/** flowsOf is the walks that together take every transition. A walk that is the
+ *  beginning of a longer one is left out, since the longer one takes it too. */
+export function flowsOf(states: readonly FlowState[], transitions: readonly Transition[]): Flow[] {
+  const by = new Map(states.map((s) => [s.id, s]));
+  const key = (start: string, steps: readonly Action[]) => JSON.stringify([start, ...steps.map((a) => [a.kind, a.name, a.nth])]);
+  const inside = new Set(states.flatMap((s) => s.path.map((_, i) => key(s.start, s.path.slice(0, i)))));
+  const out: Flow[] = [];
+  for (const t of transitions) {
+    const from = by.get(t.from);
+    if (!from || t.result === 'failed') continue;
+    const steps = [...from.path, t.action];
+    if (inside.has(key(from.start, steps))) continue;
+    const to = t.to ? by.get(t.to)?.place ?? '' : t.detail ?? '';
+    out.push({ name: [template(from.start), ...steps.map((a) => (a.kind === 'submit_empty' ? `${a.name} (left empty)` : a.name))].join(' > '), start: from.start, steps, ends: to });
+  }
+  return out;
+}
+
+/** diffMaps says what somebody could do before and cannot now, and the reverse. */
+export function diffMaps(before: FlowMap, after: FlowMap): { readonly gone: readonly string[]; readonly added: readonly string[] } {
+  const ways = (m: FlowMap) => {
+    const by = new Map(m.states.map((s) => [s.id, s.place]));
+    return new Set(m.transitions.filter((t) => t.result === 'moved' && t.to).map((t) => `${by.get(t.from)} > ${t.action.name.replace(/\d+/g, '#')} > ${by.get(t.to!)}`));
+  };
+  const [a, b] = [ways(before), ways(after)];
+  return { gone: [...a].filter((w) => !b.has(w)), added: [...b].filter((w) => !a.has(w)) };
+}

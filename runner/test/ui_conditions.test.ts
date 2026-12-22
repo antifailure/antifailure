@@ -1,0 +1,112 @@
+import { after, before, describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { chromium, type Browser } from 'playwright';
+import { startDefectApp, DEFECTS, type DefectApp } from './fixtures/uidefects/server.ts';
+import { Watch } from '../src/ui/watch.ts';
+import { find } from '../src/ui/control.ts';
+import { judgeUnderFailure, runCondition, type NetworkCondition, type PageState } from '../src/ui/conditions.ts';
+import { newLines, saysEmpty, saysFailure, saysLoading, saysSuccess } from '../src/ui/words.ts';
+import { probe } from '../src/ui/probe.ts';
+
+let browser: Browser;
+let broken: DefectApp;
+let healthy: DefectApp;
+before(async () => { [browser, broken, healthy] = await Promise.all([chromium.launch(), startDefectApp(), startDefectApp([])]); });
+after(async () => { await Promise.all([browser.close(), broken.close(), healthy.close()]); });
+
+const open = async () => {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const pw = await context.newPage();
+  const watch = await Watch.attach(context, pw);
+  return { pw, watch, close: () => context.close() };
+};
+const under = async (app: DefectApp, page: string, condition: NetworkCondition) => runCondition({ open, url: `${app.url}/${page}`, condition, seed: 's', readText: (pw) => probe(pw, { touch: false }) });
+const kinds = (r: { observations: readonly { kind: string }[] }) => [...new Set(r.observations.map((o) => o.kind))].sort();
+
+describe('a request that fails', { concurrency: 5 }, () => {
+  for (const [page, condition, want] of [
+    ['stuck', 'api_error', ['stuck_loading']], ['false-success', 'api_error', ['false_success']], ['false-success', 'offline', ['false_success']],
+    ['lost-input', 'api_error', ['lost_input']], ['lost-input', 'offline', ['lost_input']], ['stuck', 'api_hang', ['no_timeout']],
+    ['raw-error', 'api_error', ['raw_error']],
+  ] as const) {
+    test(`/${page} under ${condition}`, async () => { assert.deepEqual(kinds(await under(broken, page, condition)), want); });
+  }
+  for (const page of DEFECTS) for (const condition of ['api_error', 'api_hang', 'offline'] as const) {
+    test(`healthy /${page} under ${condition} reports nothing`, async () => { 
+      const r = await under(healthy, page, condition);
+      assert.deepEqual(r.observations, []);
+      // A pass is only worth having where something was made to fail.
+      const calls = /^(?:stuck|raw-error)$/.test(page) ? 'Opening' : /^(?:false-success|lost-input|double-submit)$/.test(page) ? 'Pressing' : undefined;
+      if (calls && !(calls === 'Opening' && condition === 'offline')) assert.ok(!r.missing.some((m) => m.startsWith(calls) && m.includes('made no request')), r.missing.join('\n'));
+    });
+  }
+});
+
+describe('what a page does while nobody reads its console', { concurrency: 5 }, () => {
+  const look = async (app: DefectApp, page: string, act?: (p: Awaited<ReturnType<typeof open>>) => Promise<void>) => {
+    const p = await open();
+    try { await p.pw.goto(`${app.url}/${page}`, { waitUntil: 'load' }); await act?.(p); await p.pw.waitForTimeout(300); return await p.watch.take(); } finally { await p.close(); }
+  };
+  const press = (name: string) => async (p: Awaited<ReturnType<typeof open>>) => { p.watch.did(`pressing "${name}"`); await (await find(p.pw, { name })).click(); };
+  test('an error thrown after it said Saved', async () => {
+    const r = await look(broken, 'crash', press('Save settings'));
+    assert.deepEqual(kinds(r), ['uncaught_error']);
+    assert.match(r.observations[0]!.detail, /while pressing "Save settings"/);
+  });
+  test('a script that never arrived', async () => assert.deepEqual(kinds(await look(broken, 'unhydrated')), ['script_failed']));
+  test('a 500 nobody caused', async () => {
+    const app = await startDefectApp([]);
+    try { app.break(true); assert.deepEqual(kinds(await look(app, 'stuck')), ['server_error']); } finally { await app.close(); }
+  });
+  test('healthy pages', async () => {
+    const [a, b, c] = await Promise.all([look(healthy, 'crash', press('Save settings')), look(healthy, 'unhydrated'), look(healthy, 'stuck')]);
+    assert.deepEqual([...a.observations, ...b.observations, ...c.observations], []);
+  });
+  const inline = async (html: string) => { const p = await open(); try { await p.pw.route('http://app.test/', (r) => r.fulfill({ contentType: 'text/html', body: `<!doctype html><body>${html}` })); await p.pw.goto('http://app.test/'); await p.pw.waitForTimeout(700); return await p.watch.take(); } finally { await p.close(); } };
+  test('a hydration failure is named as one', async () => assert.deepEqual(kinds(await inline('<script>setTimeout(()=>{throw new Error("Minified React error #418; visit react.dev")})</script>')), ['hydration_mismatch']));
+  test('a page that jumps', async () => assert.deepEqual(kinds(await inline('<div id="a"></div><div style="height:500px;background:#ccc">Read me</div><script>setTimeout(()=>{a.style.height="400px"},200)</script>')), ['layout_shift']));
+});
+
+test('the judge, on plain readings', () => {
+  const at = (text: string, more: Partial<PageState> = {}): PageState => ({ url: 'http://x/', text, busy: false, fields: {}, ...more });
+  const get = [{ method: 'GET', path: '/api' }]; const post = [{ method: 'POST', path: '/api' }];
+  const healthyPage = at('Orders\nOrder 1 is on its way to you\nOrder 2 arrived yesterday');
+  const judge = (after: PageState, o: { name?: string; before?: PageState; failed?: typeof get; hung?: boolean } = {}) =>
+    judgeUnderFailure(healthyPage, { ...(o.name ? { name: o.name } : {}), before: o.before ?? healthyPage, after, failed: o.failed ?? get, hung: o.hung ?? false }, 'x').map((f) => f.kind);
+  assert.deepEqual(judge(at('')), ['blank_page']);
+  assert.deepEqual(judge(at('Orders\nYou have no orders yet. Start by adding one to the list.')), ['false_empty']);
+  assert.deepEqual(judge(at('Orders\nThis is the rest of the page, unchanged and calm')), ['silent_failure']);
+  assert.deepEqual(judge(at('Orders\nWe could not load your orders. Try again.')), []);
+  assert.deepEqual(judge(healthyPage), [], 'a background call that changes nothing people see is not a finding');
+  assert.deepEqual(judge(healthyPage, { name: 'Save', failed: post }), ['silent_failure']);
+  assert.deepEqual(judge(at(`${healthyPage.text}\nCould not save. Try again.`), { name: 'Save', failed: post }), []);
+  assert.deepEqual(judge(healthyPage, { failed: [] }), [], 'nothing failed, so nothing is judged');
+  assert.deepEqual(judge(at(healthyPage.text, { busy: true })), ['stuck_loading']);
+});
+
+test('words, on both sides', () => {
+  const yes = (f: (t: string) => boolean, ...t: string[]) => t.forEach((s) => assert.ok(f(s), s));
+  const no = (f: (t: string) => boolean, ...t: string[]) => t.forEach((s) => assert.ok(!f(s), s));
+  yes(saysFailure, 'We couldn\u2019t load that', 'Something went wrong', 'Try again', 'Error 500', 'You are offline', 'Not saved');
+  no(saysFailure, 'No errors', '0 errors found', 'Failed payments', 'Profile saved.', 'Orders');
+  yes(saysSuccess, 'Profile saved.', 'Thank you!', 'Order placed', 'Successfully updated');
+  no(saysSuccess, 'Unsaved changes', 'Not saved', 'Could not be saved. Try again', 'Not yet sent', 'Save');
+  yes(saysLoading, 'Loading...', 'Orders\nLoading orders...\nHome', 'Please wait', 'Saving\u2026');
+  no(saysLoading, 'Loading dock hours', 'Loading and unloading is on the left', 'Downloading is easy');
+  yes(saysEmpty, 'No orders yet', '0 results', 'Nothing here', 'You have no projects', 'Your cart is empty');
+  no(saysEmpty, '3 results', 'No problem', 'There is no charge');
+  assert.equal(newLines('a\nb', 'a\nb\nc'), 'c');
+});
+
+// Every kind of field, because one that throws used to leave all of them empty.
+test('a form is filled in, whatever its fields are', async () => {
+  const p = await open(); const { fillForm } = await import('../src/ui/conditions.ts');
+  try {
+    await p.pw.setContent(`<form>${['text', 'email', 'tel', 'url', 'number', 'password', 'search', 'date', 'time', 'datetime-local', 'month', 'week'].map((t) => `<label>${t} <input type="${t}" name="${t}"></label>`).join('')}<label>Note <textarea name="note"></textarea></label><label>Plan <select name="plan"><option value="">Choose</option><option>Team</option></select></label><label>Postcode <input name="postcode" aria-describedby="h"></label><p id="h">For example LS6 2AB</p><label>People <input name="people" inputmode="numeric"></label></form>`);
+    await fillForm(p.pw, 's');
+    const got = await p.pw.evaluate(() => Object.fromEntries(new FormData(document.forms[0]!)) as Record<string, string>);
+    assert.deepEqual(Object.entries(got).filter(([, v]) => v === '').map(([k]) => k), []);
+    assert.equal(got['postcode'], 'LS6 2AB');
+    assert.match(got['people']!, /^\d+$/);
+  } finally { await p.close(); }
+});

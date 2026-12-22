@@ -9,6 +9,7 @@ import type { Workflow } from './workflow.ts';
 import type { Persona } from './login.ts';
 import type { ResolvedDiversity } from './personality.ts';
 import type { Goal } from './explore.ts';
+import type { UIJobDoc } from './ui/types.ts';
 import type { AccessObjectDoc } from './access.ts';
 import type { Surface } from './drivers/driver.ts';
 import type { TerminalWorkflow } from './drivers/terminal.ts';
@@ -38,6 +39,9 @@ export interface JobDocument {
    *  the sign in and the evidence capture are the same in both and a second
    *  main is a second place for them to drift. */
   readonly goals?: readonly Goal[];
+  /** ui asks for an inspection of the interface. Present for `af ui` and for a
+   *  check whose manifest turns it on. */
+  readonly ui?: UIJobDoc | null;
   /** accessProbes are the declared ownership-scoped objects the access-probe
    *  pass reaches as each persona for the authenticated authorization
    *  differential. Optional and tolerant like the lists above: a nil Go slice

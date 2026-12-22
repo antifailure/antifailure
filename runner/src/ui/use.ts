@@ -1,0 +1,416 @@
+// Using a page, as the people who are not its author.
+//
+// The other checks look at a page or break what is behind it. These take a
+// healthy page and do ordinary things to it that its author did not: enter the
+// wrong code, press Enter, paste, have an apostrophe in a name, live west of
+// Greenwich, come back by reloading, open it on a phone. Each compares the page
+// with itself, so nothing here has to know what the page is for.
+
+import type { Page as PWPage, Response } from 'playwright';
+import { destructive } from '../explore.ts';
+import { find } from './control.ts';
+import { fillForm, readState, settle, turnedDown } from './conditions.ts';
+import { goTo, look, place, take, template, type FlowState } from './map.ts';
+import { listControls, type Watched } from './sweep.ts';
+import type { OpenOptions, Reading, UIKind, UIObservation } from './types.ts';
+import { UI_KINDS } from './types.ts';
+import { newLines, saysFailure, saysLoading, saysRefused, saysSuccess } from './words.ts';
+
+export interface UseRun {
+  readonly open: (o?: Partial<OpenOptions> & { readonly timezone?: string }) => Promise<Watched>;
+  readonly state: FlowState;
+  readonly seed: string;
+}
+
+interface Shown { readonly url: string; readonly title: string; readonly place: string }
+const TEXT = 'input:not([type]), input[type=text], input[type=email], input[type=tel], input[type=search], input[type=url], input[type=password], input[type=number], textarea';
+
+export async function use(o: UseRun): Promise<Reading> {
+  const observations: UIObservation[] = []; const missing: string[] = [];
+  const url = o.state.url;
+  const add = (kind: UIKind, control: string | undefined, detail: string, fix: string, measured: UIObservation['measured'] = {}, confidence: 'high' | 'medium' = 'high', on = url) =>
+    observations.push({ kind, severity: UI_KINDS[kind], url: on, ...(control ? { control } : {}), confidence, detail, fix, measured });
+  const at = async <T>(act: (p: Watched) => Promise<T>, open: Parameters<UseRun['open']>[0] = {}, first?: (p: Watched) => Promise<unknown>): Promise<T | undefined> => {
+    const p = await o.open(open); await first?.(p);
+    // The forms are marked again on every page, so a check acts on the very form
+    // whose button was cleared as safe and never on another one beside it.
+    try { if (!await goTo(p.pw, o.state, o.seed)) return undefined; await formsOf(p.pw); return await act(p); } finally { await p.close(); }
+  };
+  const attempt = async (what: string, act: () => Promise<unknown>) => { try { await act(); } catch (e) { missing.push(`Could not check ${what} on ${o.state.place}: ${(e instanceof Error ? e.message : String(e)).split('\n')[0]}`); } };
+
+  const about = await at(async ({ pw }) => ({ forms: await formsOf(pw), controls: await listControls(pw), scrolls: await canScroll(pw) }));
+  if (!about) return { observations, missing: [`${o.state.place} could not be reached again, so it was not used.`] };
+  const forms = about.forms.filter((f) => !destructive(f.submit));
+
+  const jobs: Promise<void>[] = [];
+  for (const form of forms.slice(0, 3)) {
+    const submit = async (pw: PWPage) => { await form.press(pw); await settle(pw, 4_000, 350); };
+
+    // What an ordinary, filled in form does. Everything after compares with it.
+    const ordinary = await at(async ({ pw }) => {
+      const refused: { method: string; path: string; status: number }[] = [];
+      pw.on('response', (r: Response) => { if (r.status() >= 400 && r.status() < 500 && /^(?:fetch|xhr)$/.test(r.request().resourceType())) refused.push({ method: r.request().method(), path: new URL(r.url()).pathname, status: r.status() }); });
+      await fillForm(pw, o.seed); await pw.keyboard.press('Tab');
+      await pw.waitForTimeout(150);
+      const before = await readState(pw);
+      const enabled = await form.enabled(pw);
+      if (!enabled) return { enabled, before, after: before, refused, marked: false, moved: false };
+      const from = place(await look(pw));
+      await submit(pw);
+      const after = await readState(pw);
+      // A page already showing what is wrong says it again by leaving it there.
+      const marked = await turnedDown(pw, '') || (after.text === before.text && o.state.path.length > 0 && saysRefused(before.text));
+      return { enabled, before, after, refused, marked, moved: place(await look(pw)) !== from };
+    }).catch(() => undefined);
+    if (!ordinary) { missing.push(`The form with "${form.submit}" on ${o.state.place} could not be sent, so it was not tried in other ways.`); continue; }
+    const said = newLines(ordinary.before.text, ordinary.after.text);
+
+    if (!ordinary.enabled) {
+      if (form.fields > 0 && await at(async ({ pw }) => { await fillForm(pw, o.seed); return form.valid(pw); }).catch(() => false)) {
+        add('never_enabled', form.submit, `Every field in the form is filled in and valid, and "${form.submit}" is still disabled, with nothing saying what is missing.`, 'Enable it when the form can be sent, and say what is missing until then.', { fields: form.fields }, 'medium');
+      }
+      continue;
+    }
+    const turned = ordinary.refused[0];
+    if (turned && !ordinary.moved && said === '' && !ordinary.marked) {
+      add('silent_failure', form.submit, `The server refused ${turned.method} ${turned.path} with ${turned.status}, and pressing "${form.submit}" showed nothing at all. The person cannot tell that it did not work.`, 'Say that it was refused and what to do about it.', { request: `${turned.method} ${turned.path}`, status: turned.status });
+    }
+    if (!ordinary.moved && saysRefused(said)) {
+      const lost = Object.entries(ordinary.before.fields).filter(([k, v]) => v !== '' && ordinary.after.fields[k] === '').map(([k]) => k);
+      if (lost.length > 0) add('lost_input', form.submit, `The page asked for one thing to be corrected and emptied ${lost.map((l) => `"${l}"`).join(', ')}, so everything has to be typed again.`, 'Keep what was entered and mark the field that needs changing.', { fields: lost.length });
+    }
+
+    // One answer is made wrong at a time until the page refuses, with every
+    // optional box ticked, and then the rest of the form should still be there.
+    if (form.fields > 1 && !form.code) jobs.push(attempt('one wrong answer among right ones', async () => {
+      const many = Math.min(await at(async ({ pw }) => form.scope(pw).locator(TEXT).filter({ visible: true }).count()) ?? 0, 4);
+      for (let i = 0; i < many; i++) for (const wrong of ['!', 'taken@example']) {
+        const r = await at(async ({ pw }) => {
+          await fillForm(pw, o.seed);
+          for (const box of await form.scope(pw).locator('input[type=checkbox]').filter({ visible: true }).all()) await box.check({ timeout: 1_500 }).catch(() => undefined);
+          const field = form.scope(pw).locator(TEXT).filter({ visible: true }).nth(i);
+          if (/^(?:number|password)$/.test(await field.getAttribute('type') ?? '')) return undefined;
+          await field.fill(wrong, { timeout: 2_000 });
+          if (!await field.evaluate((e: HTMLInputElement) => e.validity.valid || !!e.form?.noValidate)) return undefined;
+          const mine = await field.evaluate((e: HTMLInputElement) => (e.labels?.[0]?.textContent ?? e.getAttribute('aria-label') ?? e.placeholder ?? e.name ?? '').trim());
+          const before = await readState(pw); await submit(pw); const after = await readState(pw);
+          if (!await turnedDown(pw, newLines(before.text, after.text))) return undefined;
+          return { mine, kept: Object.keys(after.fields).length, lost: Object.entries(before.fields).filter(([k, v]) => k !== mine && v !== '' && after.fields[k] === '' && !/password/i.test(k)).map(([k]) => k) };
+        });
+        if (!r || r.kept === 0) continue;
+        if (r.lost.length > 0) add('lost_input', form.submit, `One wrong answer in "${r.mine.slice(0, 40)}" brings the form back without ${r.lost.map((l) => `"${l.slice(0, 60)}"`).join(', ')}, and nothing points that out. The person corrects one thing and sends the others as they never chose them.`, 'Send the form back exactly as it was, with every box and choice, and mark the field that needs changing.', { fields: r.lost.length });
+        return;
+      }
+    }));
+
+    jobs.push(attempt('pressing Enter', async () => {
+      if (form.code || form.fields === 0 || (said === '' && !ordinary.moved)) return;
+      const nothing = await at(async ({ pw }) => {
+        await fillForm(pw, o.seed);
+        const box = form.scope(pw).locator(TEXT).filter({ visible: true }).last();
+        if (await box.count() === 0 || await box.evaluate((e) => e.tagName === 'TEXTAREA')) return false;
+        const before = await pw.evaluate(() => document.body.innerText); const was = pw.url();
+        let sent = false; pw.on('request', () => { sent = true; });
+        await box.press('Enter'); await settle(pw, 3_000, 400);
+        return !sent && pw.url() === was && await pw.evaluate(() => document.body.innerText) === before;
+      });
+      if (nothing) add('enter_does_nothing', form.submit, `Pressing Enter in the last field does nothing. Only pressing "${form.submit}" sends it.`, 'Use a form element with a submit button, and the browser does this by itself.');
+    }));
+
+    jobs.push(attempt('pasting', async () => {
+      const blocked = await at(async ({ pw }) => {
+        const boxes = form.scope(pw).locator(TEXT).filter({ visible: true });
+        for (let i = 0, n = Math.min(await boxes.count(), 6); i < n; i++) {
+          const b = boxes.nth(i);
+          const stopped = await b.evaluate((e: HTMLInputElement) => {
+            if (e.disabled || e.readOnly) return undefined;
+            const data = new DataTransfer(); data.setData('text/plain', 'x');
+            const ev = new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true });
+            const was = e.value; const went = e.dispatchEvent(ev);
+            // Cancelling is fine for a field that puts the text in by itself.
+            return !went && e.value === was ? (e.labels?.[0]?.textContent ?? e.name).trim() || 'a field' : undefined;
+          });
+          if (stopped) return stopped;
+        }
+        return undefined;
+      });
+      const cut = !blocked && form.length > 0 && form.code ? await at(async ({ pw }) => {
+        const box = form.scope(pw).locator(form.code!).first(); await box.focus({ timeout: 2_000 });
+        // The way messages print them, in two groups.
+        const digits = '48291375'.slice(0, form.length); const half = Math.ceil(digits.length / 2);
+        await pw.keyboard.insertText(`${digits.slice(0, half)} ${digits.slice(half)}`);
+        const held = (await box.inputValue({ timeout: 2_000 })).replace(/\D/g, '');
+        return held !== '' && held !== digits ? { digits, held } : undefined;
+      }) : undefined;
+      if (cut) add('paste_blocked', form.submit, `A code pasted the way messages print it, in two groups with a space, loses its end: ${cut.digits.length} digits go in and ${cut.held.length} are kept, so the right code is refused.`, 'Take the spaces out before cutting it to length, or leave room for them.', { kept: cut.held.length });
+      if (blocked) add('paste_blocked', blocked, `"${blocked}" refuses to be pasted into, which stops password managers and anyone copying a long value.`, 'Allow pasting.');
+    }));
+
+    if (form.code) {
+      jobs.push(attempt('the code', async () => {
+        // The proof is the page's own: a value is the answer when it is let in
+        // and another is not. Nothing is called a code for looking like one.
+        const tryCode = async (code: string) => at(async ({ pw }) => {
+          const from = place(await look(pw));
+          await form.scope(pw).locator(form.code!).first().fill(code, { timeout: 2_000 });
+          const before = await pw.evaluate(() => document.body.innerText);
+          if (await form.enabled(pw)) await submit(pw);
+          const text = newLines(before, await pw.evaluate(() => document.body.innerText));
+          const now = await look(pw);
+          // Asked of the page as it is now: one that draws its form again after a
+          // refusal has not let anybody in.
+          const asking = (await formsOf(pw)).some((f) => f.code);
+          return !await turnedDown(pw, text) && (place(now) !== from || !asking || saysSuccess(text));
+        }).catch(() => false);
+        const wrong = await Promise.all(['000000', '731905'].map((c) => tryCode(c.slice(0, form.length))));
+        if (wrong.every(Boolean)) { add('code_not_checked', form.submit, 'Any code is accepted. Two that nobody was sent both let the person through, so this step protects nothing.', 'Check the code on the server, and refuse what does not match.'); return; }
+        if (wrong.some(Boolean)) return;
+        const offered = await at(async ({ pw }) => {
+          const heard: string[] = [];
+          pw.on('response', (r) => { if (new URL(r.url()).origin === new URL(url).origin && /json|text\/plain/.test(r.headers()['content-type'] ?? '')) void r.text().then((t) => heard.push(t.slice(0, 20_000)), () => undefined); });
+          pw.on('console', (m) => heard.push(m.text()));
+          await pw.reload({ waitUntil: 'load' }); await settle(pw); if (o.state.path.length > 0) await goTo(pw, o.state, o.seed);
+          const shown = await pw.evaluate(() => [document.body.innerText, ...[...document.querySelectorAll('input')].map((i) => `${i.placeholder} ${i.value} ${i.title}`), ...[...document.querySelectorAll('[data-code], [data-otp], [hidden]')].map((e) => e.outerHTML.slice(0, 500)), location.pathname + location.search].join('\n'));
+          const codes = (t: string) => [...t.matchAll(/(?<![\d.])\d(?:[ -]?\d){3,7}(?![\d.])/g)].map((m) => m[0].replace(/\D/g, '')).filter((c) => c.length === form.length || !form.fixed);
+          return { shown: codes(shown), heard: codes(heard.join('\n')) };
+        });
+        for (const [from, list] of [['on the page itself', offered?.shown ?? []], ['in what the server sends the page', offered?.heard ?? []]] as const) {
+          for (const code of [...new Set(list)].slice(0, 5)) {
+            if (!await tryCode(code)) continue;
+            add('code_disclosed', form.submit, `The code this step asks for is ${from}. It was typed in from there and accepted, and a wrong one was refused, so anybody who gets this far gets in.`, 'Send the code somewhere only the right person can read, and never to the page that asks for it.', { found: from });
+            return;
+          }
+        }
+      }));
+      continue;
+    }
+
+    if (!saysRefused(said) && (said !== '' || ordinary.moved) && !turned) {
+      jobs.push(attempt('real names and addresses', async () => {
+        const PEOPLE: readonly { is: RegExp; not?: RegExp; values: readonly string[] }[] = [
+          { is: /e-?mail/i, values: ['first.last+tag@mail.example.test'] },
+          { is: /name|city|town|street|company/i, not: /user ?name|workspace|domain|file|nick|handle|slug/i, values: ["Anne-Marie O'Neill", 'Jos\u00e9 N\u00fa\u00f1ez', '\u674e\u5c0f\u9f99'] },
+        ];
+        for (const { is, not, values } of PEOPLE) for (const value of values) {
+          const no = await at(async ({ pw }) => {
+            await fillForm(pw, o.seed);
+            const boxes = form.scope(pw).locator(TEXT).filter({ visible: true });
+            for (let i = 0, n = await boxes.count(); i < n; i++) {
+              const name = await boxes.nth(i).evaluate((e: HTMLInputElement) => `${e.labels?.[0]?.textContent ?? ''} ${e.name} ${e.type} ${e.inputMode} ${e.placeholder}`);
+              if (!is.test(name) || not?.test(name)) continue;
+              await boxes.nth(i).fill(value); const before = await pw.evaluate(() => document.body.innerText);
+              await submit(pw);
+              const got = newLines(before, await pw.evaluate(() => document.body.innerText));
+              return await turnedDown(pw, got) || !await boxes.nth(i).evaluate((e: HTMLInputElement) => e.validity.valid, undefined, { timeout: 500 }).catch(() => true) ? got || 'the browser refused it' : undefined;
+            }
+            return undefined;
+          });
+          if (no) { add('rejects_real_people', form.submit, `"${value}" is refused with "${no.split('\n')[0]!.slice(0, 80)}", and a plainer value is accepted. There are people it belongs to.`, 'Accept any letters, marks, spaces, apostrophes and hyphens in a name, and leave an address to be proved by a message.', { value }); return; }
+        }
+      }));
+
+      jobs.push(attempt('dates in other places', async () => {
+        if (!form.date) return;
+        const seen = await Promise.all(['America/Los_Angeles', 'Pacific/Auckland'].map(async (timezone) => at(async ({ pw }) => {
+          await fillForm(pw, o.seed); const entered = await form.scope(pw).locator('input[type=date]').first().inputValue({ timeout: 2_000 });
+          const before = await pw.evaluate(() => document.body.innerText); await submit(pw);
+          return { timezone, entered, text: newLines(before, await pw.evaluate(() => document.body.innerText)) };
+        }, { timezone })));
+        for (const got of seen) {
+          if (!got) continue;
+          const [y, m, d] = got.entered.split('-').map(Number) as [number, number, number];
+          const months = ['Jan(?:uary)?', 'Feb(?:ruary)?', 'Mar(?:ch)?', 'Apr(?:il)?', 'May', 'June?', 'July?', 'Aug(?:ust)?', 'Sep(?:t(?:ember)?)?', 'Oct(?:ober)?', 'Nov(?:ember)?', 'Dec(?:ember)?'][m - 1]!;
+          const yy = `(?:20)?${String(y).slice(2)}`; const mm = `0?${m}`;
+          const day = (n: number) => new RegExp(`\\b(?:${months}\\.? 0?${n}\\b|0?${n}(?:th)? ${months}\\b|${mm}/0?${n}/${yy}\\b|0?${n}[/.]${mm}[/.]${yy}\\b|${y}-${String(m).padStart(2, '0')}-${n}\\b)`, 'i');
+          if (day(d).test(got.text) || !(day(d - 1).test(got.text) || day(d + 1).test(got.text))) continue;
+          add('date_shifts', form.submit, `${got.entered} was entered and the page answers "${got.text.split('\n').find((l) => day(d - 1).test(l) || day(d + 1).test(l))!.slice(0, 80)}" for somebody in ${got.timezone.split('/')[1]!.replace('_', ' ')}.`, 'Keep a day as a day. Turning it into a moment in one time zone and back in another moves it.', { timezone: got.timezone }); return;
+        }
+      }));
+    }
+
+    jobs.push(attempt('a second try', async () => {
+      const both = await at(async ({ pw }) => {
+        const start = await pw.evaluate(() => document.body.innerText);
+        await submit(pw); const refused = newLines(start, await pw.evaluate(() => document.body.innerText));
+        if (!saysRefused(refused)) return undefined;
+        await fillForm(pw, o.seed); await submit(pw);
+        const now = newLines(start, await pw.evaluate(() => document.body.innerText));
+        const [still, done] = [now.split('\n').find((l) => refused.includes(l) && saysRefused(l)), now.split('\n').find((l) => saysSuccess(l))];
+        return still && done ? { still, done } : undefined;
+      });
+      if (both) add('mixed_messages', form.submit, `After a mistake was corrected the page says "${both.done.slice(0, 60)}" and still says "${both.still.slice(0, 60)}".`, 'Clear the old message when the form is sent again.');
+    }));
+  }
+
+  // Everything that can be pressed, for what it says and how long it says it.
+  for (const c of about.controls.filter((c) => c.role === 'button' && !c.form && !destructive(c.name)).slice(0, 8)) {
+    jobs.push(attempt(`"${c.name}"`, async () => {
+      const r = await at(async ({ pw }) => {
+        const before = await pw.evaluate(() => document.body.innerText); const was = pw.url(); const wasOpen = (await look(pw)).open;
+        await pw.evaluate((start) => {
+          const w = window as unknown as { __afSaid: { text: string; at: number; gone?: number }[] }; w.__afSaid = [];
+          const had = new Set(start.split('\n').map((l) => l.trim()));
+          new MutationObserver(() => {
+            const lines = document.body.innerText.split('\n').map((l) => l.trim()).filter((l) => l && !had.has(l));
+            for (const l of lines) if (!w.__afSaid.some((s) => s.text === l && s.gone === undefined)) w.__afSaid.push({ text: l, at: performance.now() });
+            for (const s of w.__afSaid) if (s.gone === undefined && !lines.includes(s.text)) s.gone = performance.now();
+          }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
+        }, before);
+        await (await find(pw, { name: c.name, role: c.as })).click({ timeout: 3_000 });
+        await pw.waitForTimeout(2_600);
+        const brief = pw.url() !== was ? [] : (await pw.evaluate(() => (window as unknown as { __afSaid?: { text: string; at: number; gone?: number }[] }).__afSaid ?? []).catch(() => []))
+          .filter((s) => s.gone !== undefined && s.text.split(/\s+/).length >= 4 && !saysLoading(s.text)).map((s) => ({ text: s.text, ms: Math.round(s.gone! - s.at) }));
+        // A page that could be scrolled, a dialog opened and closed, and a page
+        // that cannot.
+        const opened = await look(pw);
+        return { brief, opens: opened.open !== '' && opened.open !== wasOpen, wasOpen };
+      });
+      // Every way out of it, because each is its own piece of code.
+      const stuck: string[] = [];
+      if (about.scrolls && r?.opens) for (const way of ['its own button', 'Escape', 'a press beside it'] as const) {
+        const held = await at(async ({ pw }) => {
+          await (await find(pw, { name: c.name, role: c.as })).click({ timeout: 3_000 }); await settle(pw, 2_000, 250);
+          if (way === 'Escape') await pw.keyboard.press('Escape');
+          else if (way === 'a press beside it') await pw.mouse.click(4, 4);
+          else { const close = pw.getByRole('button', { name: /^(?:close|cancel|done|dismiss|not now|\u00d7|x)$/i }).filter({ visible: true }).first(); if (await close.count() === 0) return false; await close.click({ timeout: 2_000 }); }
+          await settle(pw, 2_000, 250);
+          return (await look(pw)).open === r.wasOpen && pw.url() === url && !await canScroll(pw);
+        });
+        if (held) stuck.push(way);
+      }
+      // About a fifth of a second a word, and nobody reads anything in under one.
+      const quick = r?.brief.find((b) => b.ms < Math.max(1_000, b.text.split(/\s+/).length * 200));
+      if (quick) add('message_too_brief', c.name, `"${quick.text.slice(0, 80)}" was on the screen for ${quick.ms}ms, which is not long enough to read.`, 'Leave it until it is dismissed, or for long enough to read twice.', { shownMs: quick.ms });
+      if (stuck.length > 0) add('scroll_stuck', c.name, `After what "${c.name}" opens is closed with ${stuck.join(' or ')}, the page can no longer be scrolled.`, 'Undo the scroll lock when it closes, whichever way it closes.');
+    }));
+  }
+
+  // An address is a promise: what it shows now is what it shows when it is sent
+  // to somebody or opened again.
+  if (o.state.path.length > 0 && !o.state.path.some((a) => a.kind.startsWith('submit'))) jobs.push(attempt('reloading', async () => {
+    // Walked one step at a time, because the page to report is the one the
+    // control is on and not the address it leads to.
+    const p = await o.open();
+    let r: { from: string; before: Shown; after: Shown; status: number; drawn: boolean };
+    try {
+      const read = async (): Promise<Shown> => { const seen = await look(p.pw); return { url: seen.url, title: seen.title, place: place(seen) }; };
+      await p.pw.goto(o.state.start, { waitUntil: 'load', timeout: 30_000 }); await settle(p.pw);
+      for (const a of o.state.path.slice(0, -1)) await take(p.pw, a, o.seed);
+      const from = p.pw.url(); await p.pw.evaluate(() => { (window as unknown as { __afSame: boolean }).__afSame = true; });
+      await take(p.pw, o.state.path.at(-1)!, o.seed);
+      const drawn = await p.pw.evaluate(() => (window as unknown as { __afSame?: boolean }).__afSame === true);
+      const before = await read();
+      if (before.place !== o.state.place) return;
+      const status = (await p.pw.reload({ waitUntil: 'load' }))?.status() ?? 0; await settle(p.pw);
+      r = { from, before, after: await read(), status, drawn };
+    } finally { await p.close(); }
+    const [here, from] = [new URL(r.before.url), new URL(r.from)]; const name = o.state.path.at(-1)!.name;
+    if (r.status >= 400 && !r.drawn) add('dead_link', name, `"${name}" leads to ${here.pathname}, which answers ${r.status}.`, 'Point it at a page that exists, or take it away.', { status: r.status }, 'high', r.from);
+    else if (r.status >= 400) add('lost_on_reload', name, `"${name}" leads to ${here.pathname}, and opening that address again answers ${r.status}. A bookmark, a shared link and a refresh all break.`, 'Serve the application for every address it puts in the bar.', { status: r.status }, 'high', r.from);
+    // Only an address the page chose to change can be held to what it shows. A
+    // dialog that leaves the address alone may close on a reload.
+    else if (here.pathname + here.search !== from.pathname + from.search && r.before.title !== r.after.title) add('lost_on_reload', name, `"${name}" changes the address to ${here.pathname}${here.search ? ' with a query' : ''} and shows "${r.before.title}". Opening that address again shows "${r.after.title}".`, 'Read the address when the page starts, and show what it names.', {}, 'high', r.from);
+  }));
+  await Promise.all(jobs);
+  return { observations, missing };
+}
+
+/** onPhones compares what can be reached from a page on a laptop with a phone,
+ *  where everything that opens has been opened. */
+export async function onPhones(o: UseRun & { readonly phone: OpenOptions['viewport'] }): Promise<Reading> {
+  const reach = async (phone: boolean) => {
+    const p = await o.open(phone ? { viewport: o.phone } : {});
+    try {
+      if (!await goTo(p.pw, o.state, o.seed)) return undefined;
+      const all = new Set<string>(); const keep = async () => { for (const a of (await look(p.pw)).actions) if (a.kind === 'follow') all.add(a.to); else if (a.kind !== 'submit_empty') all.add(`"${a.name.replace(/\d+/g, '#')}"`); };
+      await keep();
+      if (phone) {
+        // Only what opens something. A button that sends a form is not one.
+        const openers = p.pw.locator('summary, [aria-expanded=false], [aria-haspopup], button:not(form button), form button[type=button]').filter({ visible: true });
+        for (let i = 0, n = Math.min(await openers.count(), 12); i < n; i++) {
+          const b = openers.nth(i); // Every way a control can be named is read, and one that has no name, or
+          // whose name says it destroys something, is left alone.
+          const names = await b.evaluate((e: HTMLElement) => [e.getAttribute('aria-label'), ...(e.getAttribute('aria-labelledby') ?? '').split(/\s+/).map((id) => document.getElementById(id)?.textContent), e.innerText, e.getAttribute('title'), ...[...e.querySelectorAll('img[alt], svg title')].map((i) => i.getAttribute('alt') ?? i.textContent)].map((n) => (n ?? '').trim()).filter(Boolean)).catch(() => [] as string[]);
+          if (names.length === 0 || names.some(destructive)) continue;
+          const was = p.pw.url(); await b.click({ timeout: 1_500 }).catch(() => undefined); await p.pw.waitForTimeout(250);
+          if (p.pw.url() !== was) { await goTo(p.pw, o.state, o.seed); continue; }
+          await keep(); await p.pw.keyboard.press('Escape').catch(() => undefined);
+        }
+      }
+      return all;
+    } finally { await p.close(); }
+  };
+  const [desk, hand] = await Promise.all([reach(false), reach(true)]);
+  if (!desk || !hand) return { observations: [], missing: [`${o.state.place} could not be compared between a laptop and a phone.`] };
+  const here = template(o.state.url);
+  const gone = [...desk].filter((d) => !hand.has(d) && d !== here);
+  if (gone.length === 0) return { observations: [], missing: [] };
+  return { missing: [], observations: [{
+    kind: 'gone_on_phone', severity: 'defect', url: o.state.url, confidence: 'high', control: gone[0]!.replaceAll('"', ''),
+    detail: `${gone.length} ${gone.length === 1 ? 'thing' : 'things'} on this page on a laptop cannot be reached from it on a phone, even with everything opened: ${gone.slice(0, 5).join(', ')}.`,
+    fix: 'Give the phone layout another way to them, such as a menu.', measured: { missing: gone.length },
+  }] };
+}
+
+async function canScroll(pw: PWPage): Promise<boolean> {
+  if (!await pw.evaluate(() => document.documentElement.scrollHeight > innerHeight + 40)) return false;
+  await pw.mouse.move(5, 200); await pw.mouse.wheel(0, 160); await pw.waitForTimeout(200);
+  const moved = await pw.evaluate(() => { const y = scrollY; scrollTo(0, 0); return y > 0; });
+  return moved;
+}
+
+interface Form {
+  readonly submit: string; readonly fields: number; readonly date: boolean;
+  /** code is where a one time code goes, and length how many digits it takes. */
+  readonly code?: string; readonly length: number; readonly fixed: boolean;
+  scope(pw: PWPage): ReturnType<PWPage['locator']>;
+  press(pw: PWPage): Promise<void>;
+  enabled(pw: PWPage): Promise<boolean>;
+  valid(pw: PWPage): Promise<boolean>;
+}
+
+/** formsOf is every group of fields with the button that sends it, whether or
+ *  not anybody used a form element, because the ones who did not are the ones
+ *  worth looking at. */
+async function formsOf(pw: PWPage): Promise<Form[]> {
+  const found = await pw.evaluate(() => {
+    const vis = (e: Element) => e.checkVisibility({ visibilityProperty: true });
+    const FIELD = 'input:not([type=hidden]):not([type=submit]):not([type=button]), select, textarea';
+    const out: { n: number; submit: string; fields: number; date: boolean; code: string; length: number; fixed: boolean }[] = [];
+    const done = new Set<Element>();
+    for (const field of document.querySelectorAll<HTMLInputElement>(FIELD)) {
+      if (!vis(field)) continue;
+      let group: Element | null = field.form;
+      for (let c = field.parentElement; !group && c && c !== document.body; c = c.parentElement) if ([...c.querySelectorAll('button')].some(vis)) group = c;
+      if (!group || done.has(group)) continue;
+      done.add(group);
+      const buttons = [...group.querySelectorAll<HTMLButtonElement>('button, input[type=submit]')].filter(vis);
+      const send = buttons.find((b) => b.type === 'submit' && b.form) ?? buttons.at(-1);
+      const name = (send?.getAttribute('aria-label') ?? (send?.innerText || send?.value || '')).trim();
+      if (!send || !name) continue;
+      const fields = [...group.querySelectorAll<HTMLInputElement>(FIELD)].filter(vis);
+      const says = (f: HTMLInputElement) => `${f.name} ${f.id} ${f.placeholder} ${f.labels?.[0]?.textContent ?? ''} ${f.getAttribute('aria-label') ?? ''}`;
+      const code = fields.length <= 2 ? fields.find((f) => f.autocomplete === 'one-time-code' || (/\b(?:otp|2fa|mfa|totp|pin)\b|(?:one.?time|verification|security|digit|confirm\w*|login|sign.?in|auth\w*) ?(?:code|pin)|code (?:we|from)/i.test(says(f)) && !/promo|coupon|discount|post|zip|country|area/i.test(says(f)))) : undefined;
+      group.setAttribute('data-af-form', String(out.length));
+      const max = code && code.maxLength > 0 ? code.maxLength : 0;
+      // How many digits: what the page says, or what the field holds. Codes come
+      // in four, five, six and eight, and one more place than that is for a space.
+      const told = /\b(\d|four|five|six|seven|eight)[ -]?(?:digit|figure|character)/i.exec(`${code ? says(code) : ''} ${(group.closest('main') ?? document.body).textContent ?? ''}`)?.[1]?.toLowerCase();
+      const digits = told ? (Number(told) || { four: 4, five: 5, six: 6, seven: 7, eight: 8 }[told]) : undefined;
+      const room = { 4: 4, 5: 4, 6: 6, 7: 6, 8: 8, 9: 8 }[max] ?? 6;
+      out.push({ n: out.length, submit: name, fields: fields.length, date: fields.some((f) => f.type === 'date'), code: code ? (code.id ? `#${CSS.escape(code.id)}` : code.name ? `[name="${CSS.escape(code.name)}"]` : FIELD) : '', length: digits ?? room, fixed: max > 0 || !!digits });
+    }
+    return out;
+  });
+  return found.map((f): Form => {
+    const inside = (pw: PWPage) => pw.locator(`[data-af-form="${f.n}"]`);
+    const button = (pw: PWPage) => inside(pw).getByRole('button', { name: f.submit, exact: true }).filter({ visible: true }).first();
+    return {
+      submit: f.submit, fields: f.fields, date: f.date, ...(f.code ? { code: f.code } : {}), length: f.length, fixed: f.fixed,
+      scope: inside,
+      press: async (pw) => { await button(pw).click({ timeout: 3_000, noWaitAfter: true }); await pw.waitForLoadState('load', { timeout: 8_000 }).catch(() => undefined); },
+      enabled: (pw) => button(pw).isEnabled({ timeout: 2_000 }).catch(() => false),
+      valid: (pw) => inside(pw).evaluate((g) => [...g.querySelectorAll<HTMLInputElement>('input, select, textarea')].filter((e) => e.checkVisibility() && !/^(?:checkbox|radio)$/.test(e.type)).every((e) => e.validity.valid && e.value !== '')),
+    };
+  });
+}

@@ -507,11 +507,15 @@ func (in *Injection) Undo(ctx context.Context) error {
 	if in == nil || in.undone {
 		return nil
 	}
-	in.undone = true
-	if in.undo == nil {
-		return nil
+	if in.undo != nil {
+		// Marked only once it worked. Marked before, a second try after a failure
+		// answered nil without trying, and a stopped database was reported as back.
+		if err := in.undo(ctx); err != nil {
+			return err
+		}
 	}
-	return in.undo(ctx)
+	in.undone = true
+	return nil
 }
 
 // Undone reports whether Undo has run.

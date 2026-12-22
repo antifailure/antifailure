@@ -56,13 +56,28 @@ function unanchored(field: RegExp): RegExp {
  * hundred milliseconds, and counting would fall through to the loose pattern
  * every time on exactly the applications where precision matters most.
  */
-async function locate(pw: PWPage, field: RegExp, timeoutMs: number) {
+export async function locate(pw: PWPage, field: RegExp, timeoutMs: number) {
   const exact = pw.getByLabel(field).first();
-  try {
-    await exact.waitFor({ state: 'visible', timeout: timeoutMs });
-    return exact;
-  } catch {
-    return pw.getByLabel(unanchored(field)).first();
+  const loose = pw.getByLabel(unanchored(field)).first();
+  const deadline = Date.now() + timeoutMs;
+  // How long a visible loose match gives the exact one to appear before it is
+  // chosen. Long enough for a page that renders both a moment apart, short
+  // enough that a field that only loosely matches is not billed as slow.
+  const graceMs = 250;
+  let looseSeenAt: number | undefined;
+  for (;;) {
+    if (await exact.isVisible().catch(() => false)) return exact;
+    if (await loose.isVisible().catch(() => false)) {
+      if (looseSeenAt === undefined) looseSeenAt = Date.now();
+      if (Date.now() - looseSeenAt >= graceMs) return loose;
+    } else {
+      looseSeenAt = undefined;
+    }
+    if (Date.now() >= deadline) {
+      if (await exact.isVisible().catch(() => false)) return exact;
+      return loose;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 25));
   }
 }
 
@@ -617,7 +632,10 @@ export class Session {
         if (session.#baseOrigin === undefined) session.#baseOrigin = originOf(r.url());
       }
     });
-    page.on('response', (r) => { void session.#record(r); });
+    page.on('response', (r) => {
+      session.#noteNavigation(r);
+      void session.#record(r);
+    });
     page.on('requestfinished', (r) => {
       session.#inFlight--;
       if (r === session.#navigating) session.#navigating = undefined;
@@ -666,6 +684,21 @@ export class Session {
       return { w: this.#viewport.width, h: this.#viewport.height, b64: buffer.toString('base64') };
     } catch {
       return undefined;
+    }
+  }
+
+  /** noteNavigation keeps Snapshot.status current after a click or form post
+   *  lands on a new document. Only a main frame navigation response changes
+   *  it; a client side route change produces no such response and keeps the
+   *  last status. */
+  #noteNavigation(resp: PWResponse): void {
+    try {
+      const req = resp.request();
+      if (!req.isNavigationRequest()) return;
+      if (req.frame() !== this.#page.mainFrame()) return;
+      this.#lastStatus = resp.status();
+    } catch {
+      // A response that raced teardown says nothing about the document.
     }
   }
 
@@ -773,6 +806,12 @@ export class Session {
       // as content the persona was allowed to see.
       return { status: 0, body: '' };
     }
+  }
+
+  /** signedInState is the cookies and storage this session holds, for opening
+   *  other pages as the same person. It stays in memory. */
+  signedInState(): ReturnType<BrowserContext['storageState']> {
+    return this.#context.storageState();
   }
 
   /** page returns the adapter the login and workflow code drives. */
@@ -888,6 +927,22 @@ export class Session {
         await applySessionBundle(self.#context, bundle, baseURL);
       },
     };
+  }
+
+  /** sameAddressLink reports whether a link with this accessible name points
+   *  at the page's current address. A click on it changes nothing, so the
+   *  exploration should not call it a dead control. */
+  async sameAddressLink(control: RegExp): Promise<boolean> {
+    const pw = this.#page;
+    try {
+      const link = pw.getByRole('link', { name: control }).first();
+      if (await link.count() === 0) return false;
+      const href = await link.getAttribute('href');
+      if (href === null || href === undefined) return false;
+      return new URL(href, pw.url()).href === pw.url();
+    } catch {
+      return false;
+    }
   }
 
   /** snapshot describes the page in the terms a decision is made in. */

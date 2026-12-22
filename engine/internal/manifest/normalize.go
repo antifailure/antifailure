@@ -140,6 +140,7 @@ func normalize(m *schema.Manifest, root string) {
 	normalizeInsights(m)
 	normalizeOracle(m)
 	normalizeExplore(m)
+	normalizeUI(m)
 	normalizeFidelity(m)
 	normalizeLoad(m)
 	normalizePolicy(m)
@@ -690,6 +691,22 @@ func normalizeExplore(m *schema.Manifest) {
 		if g.Budget.Duration == "" {
 			g.Budget.Duration = DefaultWorkflowTime
 		}
+	}
+}
+
+// DefaultUIDuration is how long the interface is inspected for. Short enough to
+// sit in front of a merge, and spent on what the change touches first.
+const DefaultUIDuration = "3m"
+
+// normalizeUI fills the block in, because a manifest that says nothing about
+// the interface still has it inspected.
+func normalizeUI(m *schema.Manifest) {
+	if m.UI == nil {
+		m.UI = &schema.UI{}
+	}
+	setTrue(&m.UI.Enabled)
+	if m.UI.Duration == "" {
+		m.UI.Duration = DefaultUIDuration
 	}
 }
 

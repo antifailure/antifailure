@@ -12,6 +12,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/env"
 	"github.com/antifailure/antifailure/engine/internal/explore"
 	"github.com/antifailure/antifailure/engine/internal/report"
+	"github.com/antifailure/antifailure/engine/internal/uiinspect"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -547,4 +548,35 @@ func TestDescribeWorkflows_TheFirstRequestNotMadeIsNeutralised(t *testing.T) {
 
 	require.NotContains(t, doc.Results[0].FirstNotMade, "\n")
 	require.LessOrEqual(t, len(doc.Results[0].FirstNotMade), 320)
+}
+
+// The inspection of the interface runs behind this tool. It used to run and be
+// dropped, so an agent that broke a page was told PASS after minutes of looking
+// at it breaking.
+func TestRunWorkflows_ADefectInTheInterfaceIsNotAPass(t *testing.T) {
+	t.Parallel()
+	h := newToolHarness(t)
+	h.project.Manifest = &schema.Manifest{Workflows: []schema.Workflow{{Name: "checkout"}}}
+	run := func(level report.Level) (string, *ResultBody) {
+		rep := &env.TestReport{
+			Results: []env.WorkflowResult{workflowResult("checkout", report.VerdictPass, "")}, Passed: 1,
+			UI:         &uiinspect.Report{Verdict: "fail", Missing: []string{"The time ran out before 3 checks."}},
+			UIFindings: []report.Finding{{Rule: "ui", Level: level, Count: 1, Title: "Dead control on /cart", Detail: "Nothing happens.", Fix: "Wire it up."}},
+		}
+		native, body, fault := runWorkflows(context.Background(), h.project, h.engine, fakeDrive(rep), h.newRun(t, "run_browser_workflows"), nil, 2, "", false)
+		require.Nil(t, fault)
+		return native, body
+	}
+	native, body := run(report.LevelFail)
+	require.Equal(t, report.VerdictFail, native)
+	require.Contains(t, body.Summary, "Dead control on /cart")
+	require.Len(t, body.Findings.Items, 1)
+	doc, ok := body.Detail.(*workflowsDoc)
+	require.True(t, ok)
+	require.NotEmpty(t, doc.Interface)
+	require.Equal(t, []string{"The time ran out before 3 checks."}, doc.NotInspected)
+
+	native, body = run(report.LevelWarn)
+	require.Equal(t, report.VerdictWarn, native, "a page the change cannot reach is a warning")
+	require.Len(t, body.Findings.Items, 1, "and it is still said")
 }

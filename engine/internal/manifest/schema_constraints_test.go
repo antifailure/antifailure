@@ -1691,7 +1691,10 @@ func TestSchemaConstraintReport(t *testing.T) {
 // 974 is 973 plus the record flag on an egress rule. It is a boolean, so it adds
 // one type constraint. The seed and emulate bases prune it, because their modes
 // refuse record.
-const wantConstraints = 976
+//
+// 998 is 976 plus 22: 20 in the ui block and its accepted findings, and the
+// policy.ui key, a string with an enum. Every one comes back ENFORCED.
+const wantConstraints = 998
 
 // wantExceptions is how many constraints schemabounds.go deliberately does not
 // enforce. Every one is a published row that is wrong rather than a gap, and

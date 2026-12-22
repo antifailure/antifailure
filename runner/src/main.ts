@@ -16,6 +16,8 @@ import { run, type Job, type WorkflowResult } from './execute.ts';
 import { addUsage, type Usage } from './usage.ts';
 import { explore, type Exploration } from './explore.ts';
 import { accessProbe } from './access.ts';
+import { inspectUI } from './ui/inspect.ts';
+import type { UIReport } from './ui/types.ts';
 import { engineInbox } from './inbox.ts';
 import { exitCodeFor } from './verdict.ts';
 import { callModel, fromEnvironment, type ModelConfig } from './model.ts';
@@ -124,6 +126,10 @@ async function mobilePlatformFor(
 interface ResultDocument {
   readonly results: readonly WorkflowResult[];
   readonly explorations: readonly Exploration[];
+  /** ui is the inspection of the interface, absent when none was asked for. Its
+   *  verdict is never in the counts or the exit code: the engine's policy says
+   *  what a finding does to a merge. */
+  readonly ui?: UIReport;
   readonly passed: number;
   readonly failed: number;
   readonly flaky: number;
@@ -229,6 +235,7 @@ async function main(): Promise<number> {
   const surface: Surface = doc.surface ?? 'web';
   let results: WorkflowResult[] = [];
   let explorations: Exploration[] = [];
+  let ui: UIReport | undefined;
   // Whether anything in this file actually DRIVES this surface.
   //
   // Tracked rather than assumed, and this variable is the whole reason the
@@ -334,6 +341,9 @@ async function main(): Promise<number> {
           ...(doc.headless === undefined ? {} : { headless: doc.headless }),
         })
       : [];
+    if (doc.ui) {
+      ui = await inspectUI({ baseURL: doc.base_url, artifacts: doc.artifacts, doc: doc.ui, personas, ...(job.inbox ? { inbox: job.inbox } : {}), ...(doc.headless === undefined ? {} : { headless: doc.headless }) });
+    }
     // The access-probe pass runs when the engine declared access fixtures,
     // independent of goals: it reaches each declared object as every persona so
     // the authenticated authorization differential has observations to assess.
@@ -403,7 +413,7 @@ async function main(): Promise<number> {
   live.done(counted);
   await live.close();
 
-  const out: ResultDocument = { results, explorations, ...counted, ...(totalUsage ? { usage: totalUsage } : {}) };
+  const out: ResultDocument = { results, explorations, ...(ui ? { ui } : {}), ...counted, ...(totalUsage ? { usage: totalUsage } : {}) };
   // Awaited, not fired and forgotten: the document must reach the operating
   // system before this function returns, because its caller exits the process
   // the moment it does, and process.exit truncates a document still draining.

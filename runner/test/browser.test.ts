@@ -8,7 +8,7 @@ import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { chromium } from 'playwright';
-import { Session, artifactPath } from '../src/browser.ts';
+import { Session, artifactPath, locate } from '../src/browser.ts';
 import { run, type WorkflowResult } from '../src/execute.ts';
 import { explore, type Goal } from '../src/explore.ts';
 import { exitCodeFor } from '../src/verdict.ts';
@@ -1608,6 +1608,83 @@ test('the session bounds captured bodies by declared length and by truncation', 
     app.close();
   }
 });
+
+test('locate watches exact and loose labels at once and prefers the exact one', { timeout: 60_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage();
+    await page.setContent(`<label>Email address We send a link that signs you in. <input id="loose"></label>
+      <script>setTimeout(() => {
+        const label = document.createElement('label');
+        label.htmlFor = 'exact'; label.textContent = 'Email address';
+        const input = document.createElement('input'); input.id = 'exact';
+        document.body.append(label, input);
+      }, 120);</script>`);
+    const exact = await locate(page, /^Email address$/i, 3_000);
+    assert.equal(await exact.getAttribute('id'), 'exact',
+      'the exact label appeared slightly after the loose one and must still win');
+
+    await page.setContent('<label>Email address We send a link that signs you in. <input id="only"></label>');
+    const started = Date.now();
+    const loose = await locate(page, /^Email address$/i, 3_000);
+    const elapsed = Date.now() - started;
+    assert.equal(await loose.getAttribute('id'), 'only');
+    assert.ok(elapsed < 1_500, `a loose-only field took ${elapsed} ms to locate`);
+
+    await page.setContent(`<p>Loading</p><script>setTimeout(() => {
+      document.body.innerHTML = '<label for="late">Email address</label><input id="late">';
+    }, 300);</script>`);
+    const late = await locate(page, /^Email address$/i, 3_000);
+    assert.equal(await late.getAttribute('id'), 'late', 'a form rendered after a fetch is still found');
+  } finally {
+    await browser.close();
+  }
+});
+
+test('snapshot status follows a navigation made by a click and stays on a client change',
+  { timeout: 120_000 }, async () => {
+    const app = createServer((req, res) => {
+      const url = new URL(req.url ?? '/', 'http://localhost');
+      if (url.pathname === '/boom') {
+        res.writeHead(500, { 'content-type': 'text/html' });
+        res.end(`<html><body><h1>Broken</h1>
+          <button id="soft" onclick="history.pushState({}, '', '/soft'); document.body.append(' changed')">Soft</button>
+          </body></html>`);
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'text/html' });
+      res.end(`<html><body><h1>Home</h1>
+        <a href="/boom">Break</a>
+        <button id="client" onclick="history.pushState({}, '', '/soft'); document.body.append(' client')">Client change</button>
+        </body></html>`);
+    });
+    const baseURL = await listen(app);
+    const session = await Session.open({ artifacts: mkdtempSync(join(tmpdir(), 'af-status-')) });
+    try {
+      const page = session.page();
+      await page.goto(`${baseURL}/`);
+      assert.equal((await session.snapshot()).status, 200);
+
+      await page.click(/^Client change$/);
+      const soft = await session.snapshot();
+      assert.equal(new URL(soft.url).pathname, '/soft');
+      assert.equal(soft.status, 200, 'a client side route change keeps the last status');
+
+      await page.goto(`${baseURL}/`);
+      await page.click(/^Break$/);
+      const boom = await session.snapshot();
+      assert.equal(new URL(boom.url).pathname, '/boom');
+      assert.equal(boom.status, 500, 'a click that lands on a 500 document reports 500');
+
+      await page.click(/^Soft$/);
+      const afterSoft = await session.snapshot();
+      assert.equal(new URL(afterSoft.url).pathname, '/soft');
+      assert.equal(afterSoft.status, 500, 'a client side change keeps the last status it saw');
+    } finally {
+      await session.close('status').catch(() => undefined);
+      app.close();
+    }
+  });
 
 // The evidence paths a run hands back are printed to the person who ran it. On
 // Windows they were the native artifacts directory with a forward slash glued

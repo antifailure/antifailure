@@ -11,6 +11,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/insights"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/security"
+	"github.com/antifailure/antifailure/engine/internal/uiinspect"
 )
 
 // The release gate: everything a run measured, turned into findings a policy
@@ -399,6 +400,9 @@ func gateError(f report.Finding) error {
 		// claim is a policy denial: nothing was proved either way, and a check
 		// that reported that as a verification failure would be claiming to
 		// have found something it never looked at.
+		if strings.HasPrefix(f.Rule, uiinspect.RulePrefix) {
+			return aferrors.Coded(aferrors.AFAGT026, "check", "the interface", "detail", f.Title+". "+f.Detail)
+		}
 		if strings.HasPrefix(f.Rule, chaosPrefix) {
 			code := aferrors.AFCHS008
 			if gate.ChaosUnverified(f.Rule) {

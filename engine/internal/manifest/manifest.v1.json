@@ -102,6 +102,9 @@
     "explore": {
       "$ref": "#/$defs/explore"
     },
+    "ui": {
+      "$ref": "#/$defs/ui"
+    },
     "diversity": {
       "$ref": "#/$defs/diversity"
     },
@@ -211,7 +214,10 @@
         },
         "method": {
           "type": "string",
-          "enum": ["GET", "POST"],
+          "enum": [
+            "GET",
+            "POST"
+          ],
           "default": "GET",
           "description": "For a cron service that calls an HTTP path: the method the platform sends. Vercel crons send GET; a Vercel schedule with a path sends POST unless it says otherwise."
         },
@@ -1645,6 +1651,63 @@
         }
       }
     },
+    "ui": {
+      "title": "Interface",
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The inspection of the interface that runs with every test. It needs no configuration: it maps every flow it can reach starting from what the change touches, measures each screen, fails the requests behind it, and keeps walking until its time is spent. This block exists to give it more time, to accept a finding, or to turn it off.",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether the interface is inspected. On unless this says otherwise."
+        },
+        "duration": {
+          "type": "string",
+          "pattern": "^[0-9]+(s|m)$",
+          "default": "3m",
+          "description": "How long the inspection may take. What the change touches is checked first, and longer walks through the rest of the application use what is left."
+        },
+        "ignore": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "$ref": "#/$defs/ui_ignore"
+          },
+          "description": "Findings the project has accepted. Each is still counted in the report."
+        }
+      }
+    },
+    "ui_ignore": {
+      "title": "Accepted finding",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "reason"
+      ],
+      "description": "One finding the project knows about and has decided to live with.",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z][a-z_]*$",
+          "description": "The kind of finding, as the report names it, such as low_contrast."
+        },
+        "path": {
+          "type": "string",
+          "maxLength": 512,
+          "description": "The page it is accepted on. Absent accepts it on every page."
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "description": "Why it is accepted, for whoever reads this next."
+        }
+      }
+    },
     "diversity": {
       "title": "Diversity",
       "description": "Behavioral variance for the agents that drive the workflows. A personality is HOW an agent behaves while pursuing a workflow's goal, a separate axis from the persona it signs in as, and it changes only which listed control the agent prefers, never what the agent can do. Off by default, reproducible from a seed, and never a reason a workflow fails: it widens the paths a change is exercised over, so a behavioral regression that one scripted path misses is surfaced by another personality taking a different one.",
@@ -2274,6 +2337,16 @@
           ],
           "default": "warn",
           "description": "A fault run that could not establish what it set out to: it was declared as a crash and nothing crashed, the write ahead log carries no replay, the control file could not be read, or the amcheck extension is not installed so a damaged index would not have been seen. It is a separate key from chaos_failure because a check that found a problem and a check that could not look are different facts, and reporting the second as the first is how a project learns to ignore both."
+        },
+        "ui": {
+          "type": "string",
+          "enum": [
+            "ignore",
+            "warn",
+            "fail"
+          ],
+          "default": "fail",
+          "description": "A defect in the interface that the change can reach. A defect on a page the change does not reach is a warning at most, and so is anything smaller than a defect."
         },
         "security": {
           "type": "object",

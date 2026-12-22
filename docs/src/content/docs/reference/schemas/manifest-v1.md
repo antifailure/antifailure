@@ -38,6 +38,7 @@ This page is generated from `schemas/manifest.v1.json`. Edit the schema, then ru
 | `security` | [Security](#security) | no | Fixtures the dynamic security suite needs and the engine cannot infer from a diff. |
 | `services` | list of [Service](#service) | no | Every process the environment runs: web servers, API servers, background workers, and scheduled jobs. Max items 50. |
 | `terminal_workflows` | list of [Terminal workflow](#terminal-workflow) | no | What the agents do at a command line. Written the same way a browser workflow is, as a goal and what proves it happened, and run in the same `af test` against the same environment, so a terminal result is counted and reported exactly like a browser one. Max items 200. |
+| `ui` | [Interface](#interface) | no | The inspection of the interface that runs with every test. |
 | `version` | `1` | no | The manifest schema version. Increment only for a breaking change; the engine refuses a version it does not understand rather than guessing. |
 | `workflows` | list of [Workflow](#workflow) | no | What the agents do, written as sentences. A workflow is a goal, not a script: the runner decides the actions and verifies the outcome. Max items 200. |
 
@@ -587,6 +588,7 @@ What each class of finding does to the pull request check. A finding at 'fail' f
 | `query_regression` | `ignore`, `warn`, `fail` | no | A statement that runs more often, or slower, than the saved baseline did. Needs a baseline to compare against. Defaults to `warn`. |
 | `review` | `ignore`, `warn`, `fail` | no | A finding from the static code reviewer, the model-backed lane that reads the change's added lines and reports the correctness defects a diff introduces: an off-by-one, a nil dereference, an unhandled error, a boundary the new code does not hold, a new code path with no caller. It defaults to warn rather than fail because the reviewer is an LLM reading a diff and its findings are probabilistic, so it advises without blocking a merge on a model's say-so. Raise it to fail once the project trusts it, or set it to ignore to drop the findings. The reviewer runs only when the change touched code and only when a model key is configured; with no key it is skipped and the run says so. Defaults to `warn`. |
 | `security` | object | no | What each dynamic security check finding does to the pull request check, keyed by the finding's rule such as security.authz.idor or security.headers.cookie_not_secure. A finding at fail stops the merge, one at warn is reported and the check still passes, and one at ignore is dropped. The keys are open on purpose: the legal ones are the keys the security check families declare, which the engine knows and this document does not, so a key set here that no family reads is carried until the family that reads it lands. Only the level is constrained, the same three values every other policy key takes. |
+| `ui` | `ignore`, `warn`, `fail` | no | A defect in the interface that the change can reach. A defect on a page the change does not reach is a warning at most, and so is anything smaller than a defect. Defaults to `fail`. |
 | `unevaluated` | `ignore`, `warn`, `fail` | no | An invariant that could not be evaluated, or a check that could not run, counts against the change at this level, which defaults to fail; warn records it and exits zero, and ignore drops it. Defaults to `fail`. |
 | `workflows_unverified` | `ignore`, `warn`, `fail` | no | A run in which no workflow reached a verdict about the application, because every one was blocked or unverified or because none was declared. Distinct from a single blocked workflow, which is never counted against the application: one gap in the tooling is not evidence, and a run where every workflow was a gap has tested nothing at all, so reporting it as a pass says the application was checked when it was not. Set it to warn if the project has no workflows yet and you would rather record that choice than be told about it. Defaults to `fail`. |
 
@@ -734,6 +736,26 @@ The committed record of what production actually serves, which is the denominato
 | --- | --- | --- | --- |
 | `max_age` | string | no | How old the profile may be before it is refused. A stale profile is not a smaller number, it is an unknown one, so it is refused the way a stale golden is rather than quoted. Fourteen days by default rather than the volume profile's thirty, because an endpoint mix moves at the rate a team ships rather than at the rate a business grows. Defaults to `336h`. Max length 32, matches `^[0-9]+(ms\|s\|m\|h\|d)$`. |
 | `profile` | string | **yes** | The profile file, relative to the repository root. Written by af traffic record from an OpenTelemetry trace export or a combined format access log, and committed, because the machine that reads it on a pull request cannot reach production. It carries the endpoint mix, the arrival rate, the peak concurrency and the per route p95, and no request body, header, query string or identifier. Max length 512. |
+
+## Interface
+
+The inspection of the interface that runs with every test. It needs no configuration: it maps every flow it can reach starting from what the change touches, measures each screen, fails the requests behind it, and keeps walking until its time is spent. This block exists to give it more time, to accept a finding, or to turn it off.
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `duration` | string | no | How long the inspection may take. What the change touches is checked first, and longer walks through the rest of the application use what is left. Defaults to `3m`. Matches `^[0-9]+(s\|m)$`. |
+| `enabled` | boolean | no | Whether the interface is inspected. On unless this says otherwise. Defaults to `true`. |
+| `ignore` | list of [Accepted finding](#accepted-finding) | no | Findings the project has accepted. Each is still counted in the report. Max items 200. |
+
+## Accepted finding
+
+One finding the project knows about and has decided to live with.
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `kind` | string | **yes** | The kind of finding, as the report names it, such as low_contrast. Min length 1, max length 64, matches `^[a-z][a-z_]*$`. |
+| `path` | string | no | The page it is accepted on. Absent accepts it on every page. Max length 512. |
+| `reason` | string | **yes** | Why it is accepted, for whoever reads this next. Min length 1, max length 500. |
 
 ## Volume
 

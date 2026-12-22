@@ -1,0 +1,58 @@
+import { after, before, describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { chromium, type Browser } from 'playwright';
+import { startDefectApp, DEFECTS, type DefectApp } from './fixtures/uidefects/server.ts';
+import { Watch } from '../src/ui/watch.ts';
+import { repeated, sweep } from '../src/ui/sweep.ts';
+import { rate, wilson } from '../src/ui/stats.ts';
+
+let browser: Browser; let broken: DefectApp; let healthy: DefectApp;
+before(async () => { [browser, broken, healthy] = await Promise.all([chromium.launch(), startDefectApp(), startDefectApp([])]); });
+after(async () => { await Promise.all([browser.close(), broken.close(), healthy.close()]); });
+const open = async () => { const c = await browser.newContext(); const pw = await c.newPage(); return { pw, watch: await Watch.attach(c, pw), close: () => c.close() }; };
+const kinds = (r: { observations: readonly { kind: string }[] }) => r.observations.map((o) => o.kind);
+
+describe('pressing everything in a hurry', { concurrency: 3 }, () => {
+  for (const [page, kind] of [['double-submit', 'double_submit'], ['race', 'stale_response'], ['unhydrated', 'dead_control']] as const) {
+    test(`/${page} is ${kind}`, async () => assert.deepEqual(kinds(await sweep({ open, url: `${broken.url}/${page}`, seed: 's' })), [kind]));
+  }
+  for (const page of DEFECTS) test(`healthy /${page} reports nothing`, async () => assert.deepEqual((await sweep({ open, url: `${healthy.url}/${page}`, seed: 's' })).observations, []));
+  test('a form that refuses to send has answered, and a button beside it has not', async () => {
+    const one = async (html: string) => sweep({ seed: 's', url: 'http://app.test/', open: async () => { const p = await open(); await p.pw.route('http://app.test/', (r) => r.fulfill({ contentType: 'text/html', body: `<!doctype html><body>${html}` })); return p; } });
+    const js = '<script>document.forms[0].onsubmit=(e)=>e.preventDefault()</script>';
+    const [required, jumps, dead] = await Promise.all([
+      one(`<form><label>Email <input type="email" required></label><button>Invite</button></form>${js}`),
+      one('<input id="i"><button onclick="i.focus()">Edit</button>'),
+      one('<input id="i"><button>Edit</button>'),
+    ]);
+    assert.deepEqual(kinds(required), []); assert.deepEqual(kinds(jumps), []); assert.deepEqual(kinds(dead), ['dead_control']);
+  });
+  test('the server agrees about how many orders there were', async () => {
+    for (const [planted, want] of [[['double-submit'], 2], [[], 1]] as const) {
+      const app = await startDefectApp(planted); const p = await open();
+      try {
+        await p.pw.goto(`${app.url}/double-submit`);
+        const b = (await p.pw.getByRole('button').boundingBox())!;
+        await p.pw.mouse.dblclick(b.x + 20, b.y + 20); await p.pw.waitForTimeout(600);
+        assert.equal(app.ledger.orders, want);
+      } finally { await p.close(); await app.close(); }
+    }
+  });
+});
+
+test('what counts as sending it twice', () => {
+  const p = { method: 'POST', path: '/a', body: '1', key: '', began: 10, ended: 100 };
+  const later = { ...p, began: 70, ended: 160 };
+  assert.equal(repeated([p, later])?.times, 2);
+  assert.equal(repeated([p, { ...later, began: 101 }]), undefined, 'the first had been answered, so this is a second order');
+  assert.equal(repeated([p, { ...later, body: '2' }]), undefined);
+  assert.equal(repeated([{ ...p, key: 'k' }, { ...later, key: 'k' }]), undefined);
+});
+test('rates carry their doubt', () => {
+  const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 0.001, `${a} is not ${b}`);
+  near(wilson(0, 10).low, 0); near(wilson(0, 10).high, 0.2775);
+  near(wilson(10, 10).low, 0.7225); near(wilson(10, 10).high, 1);
+  near(wilson(3, 40).low, 0.0258); near(wilson(3, 40).high, 0.1986);
+  assert.deepEqual(wilson(0, 0), { low: 0, high: 1 });
+  assert.equal(rate([7, 2, 9], 40).first, 2);
+});

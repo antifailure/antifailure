@@ -429,6 +429,9 @@ jobs:
           BASE_SHA: ${{ steps.merged-into.outputs.sha }}
         run: |
           set -euo pipefail
+          # The machine is kept between runs and the folder is not, so git still
+          # holds the last run's as a worktree that is missing and refuses the name.
+          git worktree prune
           git worktree add --detach "$RUNNER_TEMP/base" "$BASE_SHA"
           echo "base=$RUNNER_TEMP/base" >> "$GITHUB_ENV"
 

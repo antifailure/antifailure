@@ -16,8 +16,10 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/personality"
 	"github.com/antifailure/antifailure/engine/internal/personas"
 	"github.com/antifailure/antifailure/engine/internal/phasetime"
+	reportpkg "github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/runnerpath"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
+	"github.com/antifailure/antifailure/engine/internal/uiinspect"
 	"github.com/antifailure/antifailure/engine/internal/urlshape"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
@@ -49,6 +51,12 @@ type TestOptions struct {
 	// events to while the run is going, for a watcher. Empty runs with no live
 	// channel, exactly as before.
 	LiveSocket string
+	// InterfaceLater leaves the inspection of the interface to the caller. af ci
+	// does it once nothing is left to measure. A caller that drives workflows
+	// for another reason, such as a baseline to compare with or a window to
+	// watch, leaves it out, because it would spend minutes on an answer nobody
+	// reads.
+	InterfaceLater bool
 	// LoadOverlap says the load phase is sending traffic while this run goes,
 	// which af ci sets when load runs during the agents. The report then says
 	// that an invented response may have been caused by the load rather than by
@@ -77,6 +85,11 @@ type TestReport struct {
 	// that ran them with RunChecks rather than by Test, which is also what lets a
 	// checks-only project skip Test entirely. See ChecksFailed.
 	Checks []CheckResult `json:"checks,omitempty"`
+	// UI is what the inspection of the interface found, and UIFindings is the
+	// same with the level the manifest's policy gives each. Nil when the
+	// application has no interface, or the run was narrowed to one workflow.
+	UI         *uiinspect.Report   `json:"ui,omitempty"`
+	UIFindings []reportpkg.Finding `json:"-"`
 	// Notes say what the run noticed that belongs to no single workflow.
 	// Filled by the engine, which is the only half that sees the environment.
 	Notes []string `json:"notes,omitempty"`
@@ -221,7 +234,22 @@ type ObservedRequest struct {
 // on the screen; if that order now has no user, the run is a failure and the
 // screen was never going to say so.
 func (r TestReport) AnyFailed() bool {
-	return r.Failed > 0 || r.InvariantsViolated() > 0
+	return r.Failed > 0 || r.InvariantsViolated() > 0 || r.UIFailed() != nil
+}
+
+// UIFailed is the first finding about the interface that fails the run.
+func (r TestReport) UIFailed() *reportpkg.Finding {
+	for i := range r.UIFindings {
+		if r.UIFindings[i].Level == reportpkg.LevelFail {
+			return &r.UIFindings[i]
+		}
+	}
+	return nil
+}
+
+// UIInspected reports that the interface was looked at and an answer reached.
+func (r TestReport) UIInspected() bool {
+	return r.UI != nil && (r.UI.Verdict == "pass" || r.UI.Verdict == "fail")
 }
 
 // NothingVerified reports that no workflow reached a verdict about the
@@ -239,6 +267,11 @@ func (r TestReport) AnyFailed() bool {
 // no workflows at all, has tested nothing.
 func (r TestReport) NothingVerified() bool {
 	if r.Passed+r.Failed+r.Flaky != 0 {
+		return false
+	}
+	// Nobody has to write a workflow for the interface to be inspected, so a
+	// manifest without one is verified by the inspection.
+	if len(r.Results) == 0 && r.UIInspected() {
 		return false
 	}
 	// A manifest with no workflows is verified by its checks, when one of them
@@ -305,7 +338,9 @@ type jobDocument struct {
 	// compared with an application nobody had signed in to. A run given
 	// --branch for a branch that is not the one checked out read the wrong
 	// inbox in the same way. See runnerDocument for where it is set.
-	Branch   string `json:"branch,omitempty"`
+	Branch string `json:"branch,omitempty"`
+	// UI asks for an inspection of the interface. See inspectUI.
+	UI       *uiDoc `json:"ui,omitempty"`
 	Attempts int    `json:"attempts,omitempty"`
 	// Concurrency is how many independent workflows the runner may run at once.
 	// Omitted when zero, so the runner's own default applies and the document
@@ -445,7 +480,8 @@ type personaDoc struct {
 func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport, error) {
 	// A manifest with checks or invariants and nothing to drive has no use for
 	// the environment, the runner or a browser: return before they are asked for.
-	if len(o.workflowDocs(opts.Only))+len(o.terminalDocs(opts.Only)) == 0 && o.declaresChecksOrInvariants() {
+	inspect, _ := o.inspects(opts)
+	if len(o.workflowDocs(opts.Only))+len(o.terminalDocs(opts.Only)) == 0 && !inspect && o.declaresChecksOrInvariants() {
 		return &TestReport{Invariants: o.invariantResults(ctx)}, nil
 	}
 
@@ -472,7 +508,7 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 
 	workflows := o.workflowDocs(opts.Only)
 	terminals := o.terminalDocs(opts.Only)
-	if len(workflows)+len(terminals) == 0 {
+	if len(workflows)+len(terminals) == 0 && !inspect {
 		return nil, aferrors.Coded(aferrors.AFAGT001,
 			"detail", "the manifest declares no workflows to run")
 	}
@@ -538,6 +574,10 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 
 	var report *TestReport
 	err = rec.Run("agents", func() error {
+		if len(workflows)+len(terminals) == 0 {
+			report = &TestReport{}
+			return nil
+		}
 		r, err := o.driveRunner(ctx, runnerJob{
 			Runner: runner, BaseURL: status.URL, Artifacts: artifacts,
 			Workflows: workflows, Personas: o.personaDocs(provisioned),
@@ -596,6 +636,20 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 		}
 		return nil
 	})
+	// After the invariants, because the inspection submits every form and fails
+	// requests on purpose, and what that leaves in the data is not what the
+	// workflows left. It cannot take their results with it: an inspection that
+	// did not come back is a finding that says so.
+	if inspect && !opts.InterfaceLater {
+		_ = rec.Run("interface", func() error {
+			ui, findings, uErr := o.InspectInterface(ctx, opts)
+			if uErr != nil {
+				report.Notes = append(report.Notes, "the interface was not inspected: "+o.opts.Redactor.String(uErr.Error()))
+			}
+			report.UI, report.UIFindings = ui, findings
+			return uErr
+		})
+	}
 	// Only publish the answer the caller receives. The runner's pass can
 	// become unverified after the proxy log is read, and a completed run must
 	// not be announced while its database checks are still running.

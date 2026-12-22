@@ -1364,7 +1364,7 @@ than as clean.
 
 ## The taxonomy
 
-Six kinds. Every one is decided from something the runner measured, which is
+Seven kinds. Every one is decided from something the runner measured, which is
 why there is no "confusion" and no "frustration" here: the runner can see a
 control that did nothing and a page it came back to twice, and it cannot see a
 person's patience.
@@ -1376,6 +1376,7 @@ person's patience.
 | ` + "`" + `revisit` + "`" + ` | The path left a page and came back to it unchanged. The route loops. |
 | ` + "`" + `unnamed_control` + "`" + ` | The page carries interactive elements with no accessible name, so neither a screen reader nor an agent can say what they do. |
 | ` + "`" + `slow_response` + "`" + ` | One step took longer than ` + "`" + `slow_ms` + "`" + ` allows. The reading and the threshold are both on the finding. |
+| ` + "`" + `unpressable_control` + "`" + ` | A control could not be pressed because another element covered it or the page would not let it be reached. It names the control and, when Playwright says so, what covers it. |
 | ` + "`" + `goal_unreached` + "`" + ` | The whole run ended without the goal ever being visible on any page. It names the goal's words that appeared nowhere, which is usually how you find out the goal described where somebody started rather than where they end up. |
 
 Each finding carries the page, the control where one element is responsible,
@@ -2308,6 +2309,125 @@ not available here
 Related: [verdicts](/docs/concepts/verdicts),
 [goldens](/docs/concepts/goldens), [load](/docs/concepts/load),
 [invariants](/docs/guides/invariants).
+`,
+	"concepts/interface.md": `---
+title: Interface
+description: Every flow from what your change touches, on real screens, with the backend failing, and nothing to write or turn on.
+sidebar:
+  order: 21
+---
+
+Run ` + "`" + `af test` + "`" + `. That is all there is to do.
+
+Along with your workflows it maps the application, starting from the pages your
+change reaches, and inspects the interface as people meet it. A page passes
+because it was measured, and never because the right words were on it. No model
+is asked anything, so there is no key to set and no cost beyond a browser's
+time.
+
+` + "`" + `af ci` + "`" + ` does the same on every pull request, and the findings are in the
+comment.
+
+## What it does
+
+**It starts at your change.** The files in the diff are followed through their
+imports to the pages that use them, so a change to a button reaches every page
+that shows it.
+
+**It maps every flow.** A state is a place somebody can stand: a page, an open
+dialog, a chosen tab, the third step of a form. Every control in every state is
+used once, and forms are really submitted, both filled in and empty. Orders 17
+and 18 count as one place.
+
+**Then it keeps going.** Something can work where you changed it and break
+something else, so it walks on from the change in every order: invite somebody,
+go back, open orders. There is no last flow, and it does not pretend there is.
+Every flow somebody could name has its turn, the ones that reach a page reading
+what your change writes come sooner, and the run stops when its time is spent.
+The report says how likely the next flow was to show something new.
+
+**It breaks what the page depends on.** Requests are answered with errors, left
+hanging and cut off. On the local runtime the real database is stopped while
+pages are open and forms are half filled, then started again.
+
+**It sends a crowd.** Simulated people with different devices, networks and
+patience use the pages. A finding they met carries how many met it and the 95
+percent interval on that rate. They are drawn from a fixed table and are not a
+claim about your own visitors.
+
+## What it finds
+
+| Where | Findings |
+| --- | --- |
+| On the screen | Text cut off, text printed over text, a page that scrolls sideways, a control something is covering, contrast too low to read, a broken image, ` + "`" + `undefined` + "`" + ` where a value goes, a layout that breaks with longer or larger text |
+| In use | A control that does nothing, a link to a page that is not there, a form sent twice by a double press, a search showing the answer to an earlier question, keyboard focus that is trapped or cannot be seen |
+| Signing in | A second factor that shows its own code or accepts any code, a password anybody behind you can read, a refused sign in that says nothing |
+| On a phone | Something a laptop can reach and a phone cannot, a button that waits for a mouse to hover, a page never sized for phones, zooming turned off, a dialog taller than the screen with its buttons past the edge |
+| For other people | A name with an apostrophe or an accent refused, an address with a plus sign refused, a day that moves by one in another time zone, dark mode that cannot be read, a label that leads to the wrong field, pasting blocked |
+| Over time | A message gone before it can be read, an old error left beside a new success, fields emptied by one mistake, a button that never becomes available, a page that will not scroll after a dialog closes, an address that shows something else when it is opened again, a request asked over and over |
+| Keeping its word | A total that is not the sum of its lines, a column sorted as words, "Copied" with the wrong thing on the clipboard, "Saved" for something that is back as before tomorrow, a count that stays after everything is read, signing out that leaves the account open |
+| Choices | An answer that is changed and still shown as it was, a price that follows the choice on one part of the page and not another, a filter that looks past the last page, a list where Enter picks a different option |
+| Other ways of working | Links that will not open in a new tab, a Back button that changes only the address, something only a mouse can press, single letter shortcuts that eat what is typed, Enter taken away from people who write in Japanese, a list that closes under a slow press, content that needs an animation to appear, a choice that disappears in a high contrast theme, a countdown that stops while the laptop sleeps |
+| Underneath | An error nothing caught, a script that never arrived, a server page the browser rendered differently, a request that answered 500 |
+| When things fail | "Saved" when it was not, loading forever, a failure shown as having no data, typed text that is lost, an internal error shown to a person, a page that does not come back |
+| After something else | Any of these on a page that is fine by itself |
+
+## What fails the check
+
+A defect the change can reach fails it. A defect on a page the change does not
+reach was there before, so it is a warning, and so is anything smaller than a
+defect. When nothing says what changed, every page counts as reached.
+
+An inspection that could not run is reported as one, and never as a clean pass.
+
+## What it did not look at
+
+Every report says. It names the routes in your code that no flow reached, the
+controls it would not press because they delete something or sign out, the text
+whose contrast could not be measured over a picture, and what the time did not
+allow.
+
+It finds kinds of mistakes, and it can only find a kind it knows. Something that
+is wrong in a way nobody has described to it, or wrong only to somebody who
+knows your business, goes past. Write a workflow for what matters most to you,
+and it runs beside this.
+
+It also says small things a careful designer would send back: a short button
+label on two lines, thin small text, a row a few pixels out of line, a colour a
+hair away from one of your own, a full height screen that opens under a phone
+browser's bar, an animation that lays the page out on every frame, a shared link
+with no picture. Those are advice and never fail anything.
+
+Many simulated people arrive from one address, so an application with a rate
+limit may answer 429. Each of those requests is made again after the wait the
+application asks for, and the report says how many there were.
+
+An application that answers 502, 503 or 504 just after its environment kept it
+from reaching a blocked host is a warning that names the host. A 500 at that
+moment still fails, because the same will happen on the day that host is down.
+
+## If you want to change something
+
+Most projects never write this block.
+
+` + "`" + "`" + "`" + `yaml
+ui:
+  duration: 10m
+  ignore:
+    - kind: text_clipped
+      path: /
+      reason: The ticker is meant to run off the edge.
+` + "`" + "`" + "`" + `
+
+` + "`" + `duration` + "`" + ` is three minutes unless you say otherwise, and it goes on the change
+first. An ignored finding still appears in the count. ` + "`" + `enabled: false` + "`" + ` turns the
+inspection off, and ` + "`" + `policy.ui: warn` + "`" + ` reports without failing. Naming workflows
+with the ` + "`" + `--only` + "`" + ` flag runs just those and skips it.
+
+## See also
+
+- [Agents](/docs/concepts/agents), for workflows you write yourself
+- [Fault injection](/docs/guides/chaos), for proving the database recovers
 `,
 	"concepts/inventory.md": `---
 title: Inventory
@@ -23949,6 +24069,12 @@ crashed, a page that never loaded, or a persona with no password is not
 evidence about the application, and charging it to the application is how
 people learn to ignore the results. Only a real failure exits non zero.
 
+It also maps every flow it can reach from the pages the change touches, and
+inspects the interface along them: each screen is measured, the requests behind
+it are failed, and it keeps walking until its time is spent. There is nothing to
+set up. A defect the change can reach fails the run, and naming workflows with
+--only skips it.
+
 The manifest's checks run after the workflows, each one a plain command judged
 by its exit status. A check that fails fails the run only when policy.check_failed
 is fail; a check that cannot start is blocked, and a blocked check or an invariant that could not be evaluated fails the run unless policy.unevaluated is warn or ignore. A
@@ -28062,6 +28188,7 @@ what it deliberately does not cover.
 | ` + "`" + `infrastructure` + "`" + ` | block | Where your infrastructure as code lives, one stack at a time. The one section that describes production rather than the copy. |
 | ` + "`" + `github` + "`" + ` | block | The pull request integration. |
 | ` + "`" + `chaos` + "`" + ` | block | Faults a rehearsal may inject into its own environment, and the recovery it proves. |
+| ` + "`" + `ui` + "`" + ` | block | Adjusts the [inspection of the interface](/docs/concepts/interface), which runs without it. |
 
 ## ` + "`" + `services` + "`" + `
 
@@ -28698,6 +28825,7 @@ refused at the line rather than treated as the weakest one.
 | ` + "`" + `review` + "`" + ` | ` + "`" + `warn` + "`" + ` | The static code reviewer flagged a correctness defect in the change's added lines. Advisory by default because the reviewer is model backed; runs only when a model key is configured. |
 | ` + "`" + `chaos_failure` + "`" + ` | ` + "`" + `fail` + "`" + ` | A fault's recovery was wrong: a commit the client was told was committed is gone, a row is present that no client wrote, a replay stopped short, a heap and an index disagree, or one of this project's own ` + "`" + `invariants` + "`" + ` held before the fault and does not hold after the recovery. |
 | ` + "`" + `chaos_unverified` + "`" + ` | ` + "`" + `warn` + "`" + ` | A fault run could not establish what it set out to: nothing crashed, no replay is recorded, the control file would not parse, ` + "`" + `amcheck` + "`" + ` is absent, an invariant could not be asked, or an invariant was already violated before the fault so nothing after it is attributable to the fault. A separate key because a check that found a problem and a check that could not look are different facts. |
+| ` + "`" + `ui` + "`" + ` | ` + "`" + `fail` + "`" + ` | A defect in the interface on a page the change reaches. One on a page it does not reach is a warning at most, and so is anything smaller than a defect. |
 
 See [verdicts](/docs/concepts/verdicts) for what each level does to the run
 and to the exit code.
@@ -30254,6 +30382,7 @@ This page is generated from ` + "`" + `schemas/manifest.v1.json` + "`" + `. Edit
 | ` + "`" + `security` + "`" + ` | [Security](#security) | no | Fixtures the dynamic security suite needs and the engine cannot infer from a diff. |
 | ` + "`" + `services` + "`" + ` | list of [Service](#service) | no | Every process the environment runs: web servers, API servers, background workers, and scheduled jobs. Max items 50. |
 | ` + "`" + `terminal_workflows` + "`" + ` | list of [Terminal workflow](#terminal-workflow) | no | What the agents do at a command line. Written the same way a browser workflow is, as a goal and what proves it happened, and run in the same ` + "`" + `af test` + "`" + ` against the same environment, so a terminal result is counted and reported exactly like a browser one. Max items 200. |
+| ` + "`" + `ui` + "`" + ` | [Interface](#interface) | no | The inspection of the interface that runs with every test. |
 | ` + "`" + `version` + "`" + ` | ` + "`" + `1` + "`" + ` | no | The manifest schema version. Increment only for a breaking change; the engine refuses a version it does not understand rather than guessing. |
 | ` + "`" + `workflows` + "`" + ` | list of [Workflow](#workflow) | no | What the agents do, written as sentences. A workflow is a goal, not a script: the runner decides the actions and verifies the outcome. Max items 200. |
 
@@ -30803,6 +30932,7 @@ What each class of finding does to the pull request check. A finding at 'fail' f
 | ` + "`" + `query_regression` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A statement that runs more often, or slower, than the saved baseline did. Needs a baseline to compare against. Defaults to ` + "`" + `warn` + "`" + `. |
 | ` + "`" + `review` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A finding from the static code reviewer, the model-backed lane that reads the change's added lines and reports the correctness defects a diff introduces: an off-by-one, a nil dereference, an unhandled error, a boundary the new code does not hold, a new code path with no caller. It defaults to warn rather than fail because the reviewer is an LLM reading a diff and its findings are probabilistic, so it advises without blocking a merge on a model's say-so. Raise it to fail once the project trusts it, or set it to ignore to drop the findings. The reviewer runs only when the change touched code and only when a model key is configured; with no key it is skipped and the run says so. Defaults to ` + "`" + `warn` + "`" + `. |
 | ` + "`" + `security` + "`" + ` | object | no | What each dynamic security check finding does to the pull request check, keyed by the finding's rule such as security.authz.idor or security.headers.cookie_not_secure. A finding at fail stops the merge, one at warn is reported and the check still passes, and one at ignore is dropped. The keys are open on purpose: the legal ones are the keys the security check families declare, which the engine knows and this document does not, so a key set here that no family reads is carried until the family that reads it lands. Only the level is constrained, the same three values every other policy key takes. |
+| ` + "`" + `ui` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A defect in the interface that the change can reach. A defect on a page the change does not reach is a warning at most, and so is anything smaller than a defect. Defaults to ` + "`" + `fail` + "`" + `. |
 | ` + "`" + `unevaluated` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | An invariant that could not be evaluated, or a check that could not run, counts against the change at this level, which defaults to fail; warn records it and exits zero, and ignore drops it. Defaults to ` + "`" + `fail` + "`" + `. |
 | ` + "`" + `workflows_unverified` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A run in which no workflow reached a verdict about the application, because every one was blocked or unverified or because none was declared. Distinct from a single blocked workflow, which is never counted against the application: one gap in the tooling is not evidence, and a run where every workflow was a gap has tested nothing at all, so reporting it as a pass says the application was checked when it was not. Set it to warn if the project has no workflows yet and you would rather record that choice than be told about it. Defaults to ` + "`" + `fail` + "`" + `. |
 
@@ -30950,6 +31080,26 @@ The committed record of what production actually serves, which is the denominato
 | --- | --- | --- | --- |
 | ` + "`" + `max_age` + "`" + ` | string | no | How old the profile may be before it is refused. A stale profile is not a smaller number, it is an unknown one, so it is refused the way a stale golden is rather than quoted. Fourteen days by default rather than the volume profile's thirty, because an endpoint mix moves at the rate a team ships rather than at the rate a business grows. Defaults to ` + "`" + `336h` + "`" + `. Max length 32, matches ` + "`" + `^[0-9]+(ms\|s\|m\|h\|d)$` + "`" + `. |
 | ` + "`" + `profile` + "`" + ` | string | **yes** | The profile file, relative to the repository root. Written by af traffic record from an OpenTelemetry trace export or a combined format access log, and committed, because the machine that reads it on a pull request cannot reach production. It carries the endpoint mix, the arrival rate, the peak concurrency and the per route p95, and no request body, header, query string or identifier. Max length 512. |
+
+## Interface
+
+The inspection of the interface that runs with every test. It needs no configuration: it maps every flow it can reach starting from what the change touches, measures each screen, fails the requests behind it, and keeps walking until its time is spent. This block exists to give it more time, to accept a finding, or to turn it off.
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| ` + "`" + `duration` + "`" + ` | string | no | How long the inspection may take. What the change touches is checked first, and longer walks through the rest of the application use what is left. Defaults to ` + "`" + `3m` + "`" + `. Matches ` + "`" + `^[0-9]+(s\|m)$` + "`" + `. |
+| ` + "`" + `enabled` + "`" + ` | boolean | no | Whether the interface is inspected. On unless this says otherwise. Defaults to ` + "`" + `true` + "`" + `. |
+| ` + "`" + `ignore` + "`" + ` | list of [Accepted finding](#accepted-finding) | no | Findings the project has accepted. Each is still counted in the report. Max items 200. |
+
+## Accepted finding
+
+One finding the project knows about and has decided to live with.
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| ` + "`" + `kind` + "`" + ` | string | **yes** | The kind of finding, as the report names it, such as low_contrast. Min length 1, max length 64, matches ` + "`" + `^[a-z][a-z_]*$` + "`" + `. |
+| ` + "`" + `path` + "`" + ` | string | no | The page it is accepted on. Absent accepts it on every page. Max length 512. |
+| ` + "`" + `reason` + "`" + ` | string | **yes** | Why it is accepted, for whoever reads this next. Min length 1, max length 500. |
 
 ## Volume
 
