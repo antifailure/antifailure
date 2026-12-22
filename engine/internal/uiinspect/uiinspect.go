@@ -145,6 +145,40 @@ func wordsOf(list []string) []string {
 	return out
 }
 
+// Redact passes everything a page was able to say through clean. A nil report
+// is an inspection that never came back, and has nothing to clean.
+func (r *Report) Redact(clean func(string) string) {
+	if r == nil {
+		return
+	}
+	all := func(list []string) {
+		for i := range list {
+			list[i] = clean(list[i])
+		}
+	}
+	r.Detail, r.Walks.Ended = clean(r.Detail), clean(r.Walks.Ended)
+	all(r.Missing)
+	all(r.Pages)
+	all(r.Map.Flows)
+	all(r.Map.Unreached)
+	all(r.Map.Refused)
+	// A finding names the host that was refused, and an application chooses it.
+	for i := range r.Refused {
+		r.Refused[i].Host = clean(r.Refused[i].Host)
+	}
+	for i := range r.Findings {
+		f := &r.Findings[i]
+		f.URL, f.Control, f.Condition = clean(f.URL), clean(f.Control), clean(f.Condition)
+		f.Detail, f.Fix = clean(f.Detail), clean(f.Fix)
+		all(f.Reproduction)
+		for k, v := range f.Measured {
+			if said, ok := v.(string); ok {
+				f.Measured[k] = clean(said)
+			}
+		}
+	}
+}
+
 // scrubbed is a finding with every address in its text reduced.
 func scrubbed(f Finding) Finding {
 	f.URL = urlshape.Reduce(f.URL)

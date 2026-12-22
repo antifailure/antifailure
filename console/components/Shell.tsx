@@ -479,6 +479,18 @@ function SessionRefreshNotice({ page = false }: { page?: boolean }) {
 
 export function Shell({ children }: { children: ReactNode }) {
   const session = useSessionContext();
+  // Ten seconds, counted again each time somebody asks again.
+  const [slow, setSlow] = useState(false);
+  const [asked, setAsked] = useState(0);
+  const waiting = session.status === "loading";
+  useEffect(() => {
+    if (!waiting) {
+      setSlow(false);
+      return undefined;
+    }
+    const timer = setTimeout(() => setSlow(true), 10_000);
+    return () => clearTimeout(timer);
+  }, [waiting, asked]);
   const pathname = usePathname();
   const [menu, setMenu] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
@@ -501,6 +513,27 @@ export function Shell({ children }: { children: ReactNode }) {
       opener.current?.focus();
     };
   }, [menu]);
+
+  // A server that accepts the connection and never answers leaves the request
+  // open for minutes, and the mark on its own says nothing about that.
+  if (session.status === "loading" && slow) {
+    return (
+      <Standalone title="This is taking longer than usual" width={400} alert>
+        <Lede>The control plane has not answered yet. It may still, or you can ask again.</Lede>
+        <div className="mt-6">
+          <Button
+            onClick={() => {
+              setSlow(false);
+              setAsked((n) => n + 1);
+              session.reload();
+            }}
+          >
+            Try again
+          </Button>
+        </div>
+      </Standalone>
+    );
+  }
 
   if (session.status === "loading") {
     return (

@@ -43,3 +43,22 @@ test('a code pasted with its space', async () => {
   const [six, seven, open, eight] = await Promise.all([box('maxlength="6"'), box('maxlength="7"'), box(''), box('maxlength="8"', 'Eight digit code')]);
   assert.deepEqual([six.kinds, seven.kinds, open.kinds, eight.kinds], [['paste_blocked'], [], [], ['paste_blocked']]);
 });
+
+// The box is drawn by its label and is itself a point wide, as most are.
+const CHOICES = (more: string) => `<style>.h{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}label{display:block;padding:14px;border:1px solid #555}</style>
+  <h1>Where will you use it?</h1><form onsubmit="event.preventDefault();did('sent');b.disabled=true;o.textContent='Saved.'"><label><input class="h" type="checkbox" name="u"> In CI</label><label><input class="h" type="checkbox" name="u"> On my machine</label><button id="b" disabled>Continue</button></form>${more}<p id="o"></p>`;
+test('a form waiting for a choice is given one', async () => {
+  const r = await on(CHOICES('<script>document.querySelectorAll("input").forEach((e)=>e.onchange=()=>{b.disabled=!document.querySelector("input:checked")})</script>'));
+  assert.ok(!r.kinds.includes('never_enabled'), r.kinds.join()); assert.deepEqual(r.touched, ['sent']);
+});
+test('a button nothing enables is found, unless the page says what it waits for', async () => {
+  const [silent, says] = await Promise.all([on(CHOICES('')), on(CHOICES('<p>Tick at least three to continue.</p>'))]);
+  assert.ok(silent.kinds.includes('never_enabled'), silent.kinds.join()); assert.ok(!says.kinds.includes('never_enabled'), says.kinds.join());
+});
+
+test('a message that goes too soon, and a page that only drew itself again', async () => {
+  const shown = (ms: number) => on(`<h1>Workloads</h1><button onclick="o.textContent='Your workload was saved and will run tonight.';setTimeout(()=>{o.textContent=''},${ms})">Save workload</button><p id="o"></p>`);
+  const [soon, redrawn, fair] = await Promise.all([shown(400), shown(15), shown(9_000)]);
+  assert.ok(soon.kinds.includes('message_too_brief'), soon.kinds.join());
+  assert.ok(!redrawn.kinds.includes('message_too_brief'), redrawn.kinds.join()); assert.ok(!fair.kinds.includes('message_too_brief'), fair.kinds.join());
+});

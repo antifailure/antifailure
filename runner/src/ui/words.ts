@@ -40,3 +40,7 @@ export function newLines(before: string, after: string): string {
   for (const l of split(before)) had.set(l, (had.get(l) ?? 0) + 1);
   return split(after).filter((l) => { const n = had.get(l) ?? 0; if (n > 0) { had.set(l, n - 1); return false; } return true; }).join('\n');
 }
+
+/** saysWhatIsMissing is a page telling somebody what to do before they go on. */
+export const saysWhatIsMissing = (text: string): boolean =>
+  /\b(?:tick|check|choose|select|pick|enter|add|fill(?: in)?|accept|agree)\b[^.\n]{0,60}\b(?:to (?:continue|go on|proceed|carry on|save|send|finish)|first|before you)\b|\b(?:to continue|to go on)\b[^.\n]{0,40}\b(?:tick|choose|select|pick|enter|add|fill)\b/i.test(text);

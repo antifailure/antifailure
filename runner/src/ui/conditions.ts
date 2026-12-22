@@ -36,6 +36,9 @@ const MUTATING = /^(?:POST|PUT|PATCH|DELETE)$/;
 /** judgeUnderFailure gives one cause one finding: the most specific that holds. */
 export function judgeUnderFailure(healthy: PageState, act: ActionState, what: string): UIObservation[] {
   if (act.failed.length === 0) return [];
+  // The browser's own page about having no connection. Any link on any site
+  // leads there, and nothing on it was the application's to say.
+  if (/^chrome-error:/.test(act.after.url)) return [];
   const { before, after } = act;
   const text = after.text.trim();
   const out: UIObservation[] = [];
@@ -56,7 +59,9 @@ export function judgeUnderFailure(healthy: PageState, act: ActionState, what: st
   // it is by the reading that finds it, and not a second time as silence.
   const told = saysFailure(act.name ? appeared : text) || rawErrorIn(text) !== undefined;
 
-  if (text.length < 40 && text.length * 5 < healthy.text.trim().length) {
+  // One word and a mark while the answer is still awaited is a page that is
+  // loading. How long it may go on is judged below.
+  if (text.length < 40 && text.length * 5 < healthy.text.trim().length && !(act.hung && loading)) {
     add('blank_page', `${said} while ${what} left the page almost empty: ${text.length} characters where there are ${healthy.text.trim().length} when it works.`, 'Catch the failure at the page level and say what happened.');
   } else if (act.name && !told && first && MUTATING.test(first.method) && saysSuccess(appeared)) {
     add('false_success', `${said} said "${line(appeared, saysSuccess)}" when ${request} had failed because ${what}. The person leaves believing it worked.`, 'Check the response before saying it worked.');
@@ -180,6 +185,18 @@ export function dayFor(f: { readonly name: string; readonly min: string; readonl
 }
 
 /** fillForm types a value into every empty field, so a submit is a real one. */
+/** tickOne answers a form that is waiting for a choice: the first box or option
+ *  that has not been chosen. It is pressed as itself, since many are drawn by
+ *  their label and are a point wide. */
+async function tickOne(pw: PWPage): Promise<boolean> {
+  return pw.evaluate(() => {
+    const free = [...document.querySelectorAll<HTMLInputElement>('input[type="checkbox"], input[type="radio"]')].filter((e) => !e.disabled && !e.checked && e.checkVisibility());
+    const first = free.find((e) => e.type === 'checkbox' || !document.querySelector(`input[type="radio"][name="${CSS.escape(e.name)}"]:checked`));
+    first?.click();
+    return first !== undefined;
+  });
+}
+
 export async function fillForm(pw: PWPage, seed: string): Promise<void> {
   const identity = freshIdentity(seed);
   const fields = pw.locator('input:visible, textarea:visible, select:visible');
@@ -203,6 +220,8 @@ export async function fillForm(pw: PWPage, seed: string): Promise<void> {
       if (e instanceof TypeError || e instanceof ReferenceError) throw e;
     }
   }
+  // Still waiting with every field filled in, so it is waiting for a choice.
+  if (await pw.locator('button:disabled:visible, input[type="submit"]:disabled:visible').count() > 0) await tickOne(pw);
 }
 
 export interface ConditionRun {

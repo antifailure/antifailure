@@ -154,6 +154,9 @@ func (o *Orchestrator) InspectInterface(ctx context.Context, opts TestOptions) (
 	}
 	o.progress("mapping every flow from the change outward")
 	rep, err := o.runInspection(ctx, opts, routes)
+	// Once, here, so that a terminal, a pull request and an agent asking over
+	// MCP are all handed the same clean words.
+	rep.Redact(o.opts.Redactor.String)
 	return rep, uiinspect.Findings(rep, o.opts.Manifest.UI, report.Configure(o.opts.Manifest.Policy)), err
 }
 

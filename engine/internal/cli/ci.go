@@ -526,13 +526,6 @@ change.`),
 			// stops the database, and starts it again.
 			_ = rec.Run("interface", func() error {
 				ui, findings, uErr := o.InspectInterface(ctx, env.TestOptions{RunnerPath: runner})
-				// The words are the page's, so they pass the redactor like the
-				// rest of what reaches a pull request.
-				for i := range findings {
-					findings[i].Title = e.Redactor.String(findings[i].Title)
-					findings[i].Detail = e.Redactor.String(findings[i].Detail)
-					findings[i].Fix = e.Redactor.String(findings[i].Fix)
-				}
 				uiResults = findings
 				if uErr != nil {
 					run.Notes = append(run.Notes, "the interface was not inspected: "+e.Redactor.String(uErr.Error()))

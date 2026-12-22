@@ -110,3 +110,14 @@ test('a form is filled in, whatever its fields are', async () => {
     assert.match(got['people']!, /^\d+$/);
   } finally { await p.close(); }
 });
+
+test('almost nothing on the page, and whose doing that is', () => {
+  const page = (text: string, more: Partial<PageState> = {}): PageState => ({ url: 'http://app.test/', text, busy: false, fields: {}, ...more });
+  const healthy = page('Invoices '.repeat(60)); const failed = [{ method: 'GET', path: '/api/me' }];
+  const said = (after: PageState, hung: boolean) => judgeUnderFailure(healthy, { name: 'Next', before: healthy, after, failed, hung }, 'it failed').map((o) => o.kind);
+  assert.deepEqual(said(page(''), false), ['blank_page']);
+  assert.deepEqual(said(page('', { url: 'chrome-error://chromewebdata/' }), false), [], 'the browser says there is no connection');
+  assert.deepEqual(said(page('Loading'), true), ['no_timeout'], 'still waiting, with a word and a mark');
+  assert.deepEqual(said(page(''), true), ['blank_page'], 'still waiting, with nothing at all');
+  assert.deepEqual(said(page('Loading'), false), ['blank_page'], 'the answer came, and it still says so');
+});
