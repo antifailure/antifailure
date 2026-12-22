@@ -22,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -154,6 +155,7 @@ func checkGeneratedValue(name, value string) error {
 func lockGenerated(path string) (func(), error) {
 	lock := path + ".lock"
 	deadline := time.Now().Add(generatedLockWait)
+	denied := time.Now().Add(lockRemovalWait)
 	for {
 		f, err := privatefs.CreateExclusive(lock)
 		if err == nil {
@@ -163,6 +165,10 @@ func lockGenerated(path string) (func(), error) {
 			}
 			return func() { _ = os.Remove(lock) }, nil
 		}
+		if removing(runtime.GOOS, err) && time.Now().Before(denied) {
+			time.Sleep(5 * time.Millisecond)
+			continue
+		}
 		if !errors.Is(err, fs.ErrExist) {
 			return nil, err
 		}
@@ -171,6 +177,19 @@ func lockGenerated(path string) (func(), error) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
+}
+
+// lockRemovalWait is how long a refusal is taken for a removal in progress. A
+// folder this process may not write to is refused the same way, and that one
+// has to be reported rather than waited on.
+const lockRemovalWait = 2 * time.Second
+
+// removing reports whether err is how Windows answers for a file somebody is
+// deleting at that moment. The name is still taken until the last handle
+// closes, and asking for it says access is denied rather than that it exists.
+// A second af process releasing the lock was enough to fail this one's write.
+func removing(goos string, err error) bool {
+	return goos == "windows" && errors.Is(err, fs.ErrPermission)
 }
 
 // readGeneratedFile returns the bytes, or nil when the file does not exist.
