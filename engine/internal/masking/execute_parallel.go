@@ -345,6 +345,14 @@ func (e *Executor) parallelWorker(
 ) {
 	conn, err := e.connect(ctx)
 	if err != nil {
+		// A connection the run's own end cut short was not refused by anybody.
+		// Recorded, it was the first error and so the one reported: a control C
+		// while a worker was still connecting read as a database that would not
+		// answer. What did end the run is recorded by whoever saw it, or by the
+		// units still waiting.
+		if ctx.Err() != nil {
+			return
+		}
 		run.fail(fmt.Errorf("masking: opening a connection for a parallel worker (%s)", sqlState(err)))
 		return
 	}

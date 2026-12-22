@@ -592,6 +592,10 @@ export class Session {
       await step(context.tracing.start({ screenshots: true, snapshots: true, sources: false }));
 
       page = await step(context.newPage());
+      // The page can win against a stop whose close is still under way. That
+      // open was stopped all the same, and its context is about to be gone, so
+      // it waits for the close and is refused with the others.
+      if (stopFired) await refused;
     } catch (err) {
       // An owned browser goes down with the open, and takes its context with
       // it. A shared one does not, so the context this open made is closed here.
