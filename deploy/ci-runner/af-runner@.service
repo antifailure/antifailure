@@ -14,7 +14,7 @@ ExecStartPre=/bin/sh -c 'iptables -C DOCKER-USER -d 169.254.169.254 -j REJECT 2>
 ExecStartPre=-/usr/bin/docker rm -f af-runner-%i
 ExecStart=/usr/bin/docker run --rm --name af-runner-%i --hostname af-ci-%i --privileged \
   -v /home/runner/r%i:/home/runner/actions \
-  -v /mnt/af-ci/work/%i:/home/runner/actions/_work \
+  -v /mnt/af-ci/work/%i:/home/runner/work \
   -v /mnt/af-ci/docker/%i:/var/lib/docker \
   -v /mnt/af-ci/cache:/cache \
   -e GOCACHE=/cache/go-build -e GOMODCACHE=/cache/go-mod \

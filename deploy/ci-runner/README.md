@@ -20,6 +20,10 @@ twenty, two pull requests at once starved each other and tests that watch the
 clock failed. Installing a browser also used to delete the versions it did not
 know, which took one from under a job on another branch, so that is turned off.
 
+Jobs work in `/home/runner/work`, the folder GitHub's machines use. GitHub files
+a cache under the path it was saved from, so in any other folder a pull request
+cannot find the caches `main` saved.
+
 After each job `job-hook.sh` removes the containers, volumes and networks it
 left, and empties `/tmp`. Images and build layers stay for a week.
 

@@ -30,7 +30,15 @@ done
 docker info > /dev/null 2>&1 || { echo "dockerd never answered:" >&2; tail -40 /var/log/dockerd.log >&2; exit 1; }
 
 for dir in go-build go-mod npm ms-playwright; do install -d -o runner -g runner "/cache/$dir"; done
-install -d -o runner -g runner /home/runner/.cache /home/runner/.config /home/runner/actions/_work
+install -d -o runner -g runner /home/runner/.cache /home/runner/.config /home/runner/work
+
+# Where GitHub's own machines work. A cache is filed under the path it was saved
+# from, so with any other folder here a pull request never found what main had
+# saved and built its images from nothing. Set at every start, because a runner
+# registered earlier still names the old folder.
+sed -i 's#"workFolder": *"[^"]*"#"workFolder": "/home/runner/work"#' /home/runner/actions/.runner
+grep -q '"workFolder": "/home/runner/work"' /home/runner/actions/.runner \
+  || { echo "the runner's work folder could not be set" >&2; exit 1; }
 
 # A job killed with the last container could not clean up after itself.
 sudo -u runner /usr/local/bin/af-job-hook.sh
