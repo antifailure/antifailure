@@ -10,3 +10,5 @@
   and do not change the answer.
 - Error text in the report is written as text, so it cannot add markup or
   mention somebody.
+- The comment from the Antifailure app has one heading, the report's answer. It
+  used to say that every check passed above a report that could not tell.
