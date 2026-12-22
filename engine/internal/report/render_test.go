@@ -134,7 +134,7 @@ func fullReport() report.Run {
 				Detail: "POST /trpc/agents.run answered HTTP 500. To see it: Follow user 5, then press Start.", Fix: "Read af logs."},
 			{Rule: "masking", Level: report.LevelFail, Title: "A column holds real data.", Detail: "customers.email"},
 		},
-		Migration:    &report.Migration{Pending: 1, TotalMS: 3, Notes: []string{"no volume profile"}},
+		Migration:    &report.Migration{Pending: 1, TotalMS: 3, Notes: []string{"every lock timing here was measured against this branch's own row counts, and no volume profile"}},
 		Load:         &report.Load{Sent: 11, Source: "safe_routes", Routes: []report.LoadRoute{{Route: "GET /", Sent: 11}}},
 		Egress:       &report.Egress{Refused: 3},
 		Verification: &report.Verification{Clean: true, Columns: 4, RowsSampled: 9},
@@ -142,7 +142,7 @@ func fullReport() report.Run {
 		Insights:     &report.Insights{},
 		Coverage:     &rep,
 		Exploration:  &report.Exploration{Declared: []string{"g"}, Results: []explore.Exploration{goal("g")}},
-		Notes:        []string{strings.Repeat("a long reason ", 20) + "and its last word"},
+		Notes:        []string{"no baseline, so query counts are not compared. " + strings.Repeat("a long reason ", 20) + "and its last word"},
 	}
 }
 
@@ -169,8 +169,8 @@ func TestTheProblemsAreAboveOneFoldAndEverythingElseIsUnderIt(t *testing.T) {
 	require.Less(t, strings.Count(above, "\n"), 30, "one screen")
 
 	order = []string{"**Warnings**", "Layout shift on /members", "- See it again: Open /members.", "`policy` block",
-		"| `open-a-run` | passed |", "| `unit` | passed |", "Invariants: 1 invariant held.", "and its last word",
-		"1 migration rehearsed", "no volume profile", "env-1", "Masking verified", "Insights:", "Outbound: 0 allowed, 3 refused",
+		"| `open-a-run` | passed |", "| `unit` | passed |", "Invariants: 1 invariant held.", "**Normal limits of this run**", "and its last word",
+		"no volume profile", "1 migration rehearsed", "env-1", "Masking verified", "Insights:", "Outbound: 0 allowed, 3 refused",
 		"Torn down: 13", "Load: 11 requests", "\n\n- GET /: 11 requests, 0 errors.\n\n", "Goal `g`", "## Route coverage", "GET /about"}
 	at = -1
 	for _, want := range order {
@@ -186,7 +186,7 @@ func TestTheCountsSayInWordsWhatWasNotChecked(t *testing.T) {
 	t.Parallel()
 	body := fullReport().Markdown()
 	require.Contains(t, body, "**Checked:** 1 workflow passed, 1 check passed, 1 invariant held, 2 problems found, 1 warning. "+
-		"**Not checked:** 1 of 2 routes, which nothing opened; 2 other things, each named below.\n")
+		"**Not checked:** 1 of 2 routes, which nothing opened; 2 limits that are normal, each named below.\n")
 
 	gaps := report.Run{
 		Declared:     4,
@@ -199,15 +199,15 @@ func TestTheCountsSayInWordsWhatWasNotChecked(t *testing.T) {
 		Chaos:        &report.Chaos{Skipped: "no docker"},
 	}.Markdown()
 	require.Contains(t, gaps, "**Checked:** 1 workflow passed. **Not checked:** "+
-		"2 workflows that did not reach an answer; 1 workflow that never ran; 1 check that could not be run; "+
+		"1 workflow that never ran; 2 workflows that did not reach an answer; 1 check that could not be run; "+
 		"1 invariant that could not be asked; behaviour under load; all of the exploration; "+
 		"whether the data is masked; recovery from a fault.\n")
 
 	require.Contains(t, run(pass("a")).Markdown(), "**Not checked:** nothing this run set out to do was left out.")
-	require.Contains(t, report.Run{}.Markdown(), "**Checked:** nothing.\n")
+	require.Contains(t, report.Run{}.Markdown(), "**Checked:** nothing. **Not checked:** the application, because no workflow ran.\n")
 	require.NotContains(t, report.Run{}.Markdown(), "was left out")
-	require.Contains(t, report.Run{}.Markdown(), "- No workflow ran, because the manifest declares none.\n")
-	require.Contains(t, report.Run{Declared: 3}.Markdown(), "- 3 workflows never ran.\n")
+	require.Contains(t, report.Run{}.Markdown(), "- No workflow ran, because antifailure.yaml has none.\n")
+	require.Contains(t, report.Run{Declared: 3}.Markdown(), "- 3 workflows in antifailure.yaml never ran.\n")
 }
 
 // A reader has to be able to tell what failed from what never ran, so the second
@@ -223,7 +223,7 @@ func TestWhatFailedAndWhatNeverRanAreToldApart(t *testing.T) {
 	)
 	r.Findings = []report.Finding{fails("unevaluated")}
 	above, under, _ := strings.Cut(r.Markdown(), "<details>")
-	failed, never, found := strings.Cut(above, "**Could not be checked.** These did not fail. They never reached an answer.\n\n")
+	failed, never, found := strings.Cut(above, "**Could not be checked.** These checks have no answer. They are separate from the problems above.\n\n")
 	require.True(t, found, above)
 	require.Contains(t, failed, "1 workflow failed.\n")
 	require.Contains(t, failed, "**Workflow `buy` failed.** the page shows an error")

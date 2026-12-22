@@ -32,7 +32,7 @@ func (r Run) Markdown() string {
 	fmt.Fprintf(&b, "### Antifailure: %s\n\n%s\n\n", answer, r.because(answer))
 
 	if r.Skipped != "" {
-		fmt.Fprintf(&b, "**This check did not run.** %s\n\n", flatten(r.Skipped))
+		fmt.Fprintf(&b, "**This check did not run.** %s\n\n", proseWithCode(r.Skipped))
 	}
 	// Before the problems, because every line under them is about a
 	// configuration nobody wrote, or about a database with no rows in it.
@@ -69,7 +69,7 @@ func (r Run) problemSection() string {
 	for _, w := range r.workflowsWith(VerdictFail) {
 		fmt.Fprintf(&b, "**Workflow %s failed.**", codeSpan(w.Name))
 		if w.Detail != "" {
-			b.WriteString(" " + AsText(flatten(w.Detail)))
+			b.WriteString(" " + prose(w.Detail))
 		}
 		b.WriteString("\n\n")
 		if len(w.Steps) > 0 {
@@ -121,25 +121,45 @@ func (r Run) gapSection(answer readiness) string {
 		fence := strings.Repeat("`", max(3, longestBacktickRun(body)+1))
 		fmt.Fprintf(&b, "**The environment did not start.**\n\n%s\n%s\n%s\n\n", fence, body, fence)
 	}
-	gaps, findings := r.gaps(), r.findingsAt(LevelFail, true)
-	if len(gaps)+len(findings) == 0 || r.Skipped != "" {
+	var lines, findings strings.Builder
+	for _, g := range r.gaps() {
+		if g.expected() {
+			continue
+		}
+		if g.finding != nil {
+			findings.WriteString(findingBlock(*g.finding, ""))
+		} else if g.line != "" {
+			lines.WriteString("- " + g.line + "\n")
+		}
+	}
+	if lines.Len()+findings.Len() == 0 {
 		return b.String()
 	}
 	if answer == notReady {
-		b.WriteString("**Could not be checked.** These did not fail. They never reached an answer.\n\n")
+		b.WriteString("**Could not be checked.** These checks have no answer. They are separate from the problems above.\n\n")
 	} else {
 		b.WriteString("**Could not be checked**\n\n")
 	}
-	for _, g := range gaps {
-		b.WriteString("- " + g + "\n")
+	if lines.Len() > 0 {
+		b.WriteString(lines.String() + "\n")
 	}
-	if len(gaps) > 0 {
-		b.WriteString("\n")
-	}
-	for _, f := range findings {
-		b.WriteString(findingBlock(f, ""))
-	}
+	b.WriteString(findings.String())
 	return b.String()
+}
+
+// expectedSection is what a healthy run does not check. It is under the fold,
+// because it is no reason to stop, and it is still said.
+func (r Run) expectedSection() string {
+	var b strings.Builder
+	for _, g := range r.gaps() {
+		if g.expected() && g.finding == nil && g.line != "" {
+			b.WriteString("- " + g.line + "\n")
+		}
+	}
+	if b.Len() == 0 {
+		return ""
+	}
+	return "**Normal limits of this run**\n\nEach line is true of a healthy run.\n\n" + b.String() + "\n"
 }
 
 // restSection is the one folded section. It holds everything that is not a
@@ -151,13 +171,7 @@ func (r Run) restSection(docs string) string {
 	b.WriteString(r.checksSection())
 	b.WriteString(r.invariantSection())
 
-	if len(r.Notes) > 0 {
-		b.WriteString("**Not measured**\n\n")
-		for _, n := range r.Notes {
-			fmt.Fprintf(&b, "- %s\n", flatten(n))
-		}
-		b.WriteString("\n")
-	}
+	b.WriteString(r.expectedSection())
 
 	b.WriteString(r.migrationSection())
 	b.WriteString(r.chaosSection())
@@ -183,7 +197,7 @@ func (r Run) restSection(docs string) string {
 		return ""
 	}
 	summary := "Everything else this run recorded"
-	if _, n := r.Counts(); n > 0 {
+	if n := len(r.warnings()); n > 0 {
 		summary = plural(n, "warning", "warnings") + ", and everything else this run recorded"
 	}
 	return "<details><summary>" + summary + "</summary>\n\n" + b.String() + "</details>\n\n"
@@ -194,18 +208,15 @@ func (r Run) warningSection(docs string) string {
 	for _, w := range r.workflowsWith(VerdictFlaky) {
 		fmt.Fprintf(&b, "Workflow %s passed only sometimes.", codeSpan(w.Name))
 		if w.Detail != "" {
-			b.WriteString(" " + AsText(flatten(w.Detail)))
+			b.WriteString(" " + prose(w.Detail))
 		}
 		b.WriteString("\n\n")
 	}
-	warned := false
-	for _, f := range r.Findings {
-		if f.Level == LevelWarn {
-			warned = true
-			b.WriteString(findingBlock(f, ""))
-		}
+	warned := r.warnings()
+	for _, f := range warned {
+		b.WriteString(findingBlock(f, ""))
 	}
-	if warned {
+	if len(warned) > 0 {
 		fmt.Fprintf(&b,
 			"A warning is a real finding about this change that does not fail the check. "+
 				"Which findings fail is the manifest's `policy` block. "+
@@ -216,6 +227,18 @@ func (r Run) warningSection(docs string) string {
 		return ""
 	}
 	return "**Warnings**\n\n" + b.String()
+}
+
+// warnings is every finding at warn that is not already above the fold: the ones
+// that found something, and the ones that could not look and are expected.
+func (r Run) warnings() []Finding {
+	out := r.findingsAt(LevelWarn, false)
+	for _, g := range r.gaps() {
+		if g.expected() && g.finding != nil && g.finding.Level == LevelWarn {
+			out = append(out, *g.finding)
+		}
+	}
+	return out
 }
 
 // toSeeIt is what the interface inspection writes in front of its steps.
@@ -347,7 +370,7 @@ func violated(i Invariant) string {
 	}
 	b.WriteString("\n\n")
 	if i.Note != "" {
-		fmt.Fprintf(&b, "%s\n\n", flatten(i.Note))
+		fmt.Fprintf(&b, "%s\n\n", prose(i.Note))
 	}
 	b.WriteString(evidenceTable(i))
 	return b.String()
@@ -427,11 +450,10 @@ func (r Run) migrationSection() string {
 	}
 	var b strings.Builder
 	if m.Pending == 0 {
+		// With notes, the notes say what happened, and it may be that nobody
+		// could look for one.
 		if len(m.Notes) == 0 {
 			b.WriteString("Migrations: nothing pending on this branch.\n\n")
-		}
-		for _, n := range m.Notes {
-			fmt.Fprintf(&b, "Migrations: %s\n\n", flatten(n))
 		}
 		return b.String()
 	}
@@ -461,9 +483,6 @@ func (r Run) migrationSection() string {
 		}
 		b.WriteString("\nSampled every 250ms, so each figure is a lower bound rather than a measurement.\n\n")
 	}
-	for _, n := range m.Notes {
-		fmt.Fprintf(&b, "Not measured: %s\n\n", flatten(n))
-	}
 	return b.String()
 }
 
@@ -478,7 +497,7 @@ func (r Run) environmentSection() string {
 	if v := r.Verification; v != nil {
 		switch {
 		case v.Unavailable != "":
-			fmt.Fprintf(&b, "Masking was not checked on this branch: %s\n\n", flatten(v.Unavailable))
+			// Said above the fold, with the rest that could not be checked.
 		case v.Clean:
 			fmt.Fprintf(&b,
 				"Masking verified: %d columns read back, %d rows sampled, nothing that still parses as real.\n\n",
@@ -493,12 +512,12 @@ func (r Run) environmentSection() string {
 		switch {
 		case c.Error != "":
 			fmt.Fprintf(&b, "**Teardown failed after removing %d resources.** %s\n\n",
-				c.Removed, flatten(c.Error))
+				c.Removed, prose(c.Error))
 		case len(c.Pending) > 0:
 			fmt.Fprintf(&b, "**Teardown removed %d resources and left %s behind:**\n\n",
 				c.Removed, plural(len(c.Pending), "resource", "resources"))
 			for _, p := range c.Pending {
-				fmt.Fprintf(&b, "- %s\n", flatten(p))
+				fmt.Fprintf(&b, "- %s\n", prose(p))
 			}
 			b.WriteString("\nThe journal remembers them. Run `af down` against this environment to finish the job.\n\n")
 		default:
@@ -516,7 +535,7 @@ func (i *Insights) markdown() string {
 		// Said out loud rather than rendered as a clean result. A section that
 		// looked at nothing and one that looked and found nothing are the same
 		// four words on a pull request, and only one of them is evidence.
-		return fmt.Sprintf("Insights could not look: %s.\n\n", strings.Join(i.Missing, ", "))
+		return fmt.Sprintf("Insights could not look: %s.\n\n", prose(strings.Join(i.Missing, ", ")))
 	}
 	parts := []string{}
 	if len(i.Sequential) > 0 {
@@ -559,12 +578,12 @@ func (e *Egress) markdown() string {
 				"application's own credential reached %s. Set the sandbox credential the "+
 				"rule names.\n",
 			plural(e.Unsubstituted, "request", "requests"),
-			strings.Join(e.UnsubstitutedHosts, ", "))
+			AsText(strings.Join(e.UnsubstitutedHosts, ", ")))
 	}
 	if len(e.Surprises) > 0 {
 		fmt.Fprintf(&b,
 			"Refused hosts nothing in the manifest mentions: %s. If this change means to reach one, add a rule.\n",
-			strings.Join(e.Surprises, ", "))
+			AsText(strings.Join(e.Surprises, ", ")))
 	}
 	return b.String() + "\n"
 }
@@ -584,17 +603,17 @@ func (r Run) loadSection() string {
 		fmt.Fprintf(&b, "Traffic source: %s.\n", oneLine(l.Source))
 	}
 	if len(l.Regressed) > 0 {
-		fmt.Fprintf(&b, "Slower than production: %s\n", strings.Join(l.Regressed, ", "))
+		fmt.Fprintf(&b, "Slower than production: %s\n", AsText(strings.Join(l.Regressed, ", ")))
 	}
 	if len(l.Refused) > 0 {
 		// The verb travels with the noun, because the singular case rendered
 		// "1 route were not sent".
 		fmt.Fprintf(&b, "%s not sent, because nothing in the manifest named them safe: %s\n",
-			plural(len(l.Refused), "route was", "routes were"), strings.Join(l.Refused, ", "))
+			plural(len(l.Refused), "route was", "routes were"), AsText(strings.Join(l.Refused, ", ")))
 	}
 	b.WriteString("\n")
 	for _, route := range l.Routes {
-		fmt.Fprintf(&b, "- %s: %d requests, %d errors.\n", oneLine(route.Route), route.Sent, route.Errors)
+		fmt.Fprintf(&b, "- %s: %d requests, %d errors.\n", cell(route.Route), route.Sent, route.Errors)
 	}
 	if len(l.Routes) > 0 {
 		b.WriteString("\n")
@@ -615,7 +634,7 @@ func (e *Exploration) markdown() string {
 		b.WriteString("Configured exploration is incomplete. This is not a clean exploration.\n\n")
 	}
 	if e.Unavailable != "" {
-		fmt.Fprintf(&b, "%s\n\n", AsText(flatten(e.Unavailable)))
+		fmt.Fprintf(&b, "%s\n\n", prose(e.Unavailable))
 	}
 	for _, name := range e.Declared {
 		found := false
@@ -631,12 +650,12 @@ func (e *Exploration) markdown() string {
 	for _, x := range e.Results {
 		fmt.Fprintf(&b, "Goal `%s`: %s visited, %s, %s. %s\n\n", oneLine(x.Name),
 			plural(len(x.Visited), "page", "pages"), plural(len(x.Journey), "move", "moves"),
-			plural(len(x.Findings), "observation", "observations"), AsText(flatten(x.Outcome.Detail)))
+			plural(len(x.Findings), "observation", "observations"), prose(x.Outcome.Detail))
 		for _, f := range x.Findings {
-			fmt.Fprintf(&b, "- %s at %s, step %d: %s\n", f.Kind.Title(), cell(f.URL), f.Step, AsText(flatten(f.Detail)))
+			fmt.Fprintf(&b, "- %s at %s, step %d: %s\n", f.Kind.Title(), cell(f.URL), f.Step, prose(f.Detail))
 		}
 		for _, missing := range x.Missing {
-			fmt.Fprintf(&b, "- Not explored: %s\n", AsText(flatten(missing)))
+			fmt.Fprintf(&b, "- Not explored: %s\n", prose(missing))
 		}
 		b.WriteString(traceLine(x.Evidence.Trace) + "\n")
 	}

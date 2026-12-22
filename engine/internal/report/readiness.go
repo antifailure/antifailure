@@ -1,7 +1,6 @@
 package report
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 
@@ -22,23 +21,6 @@ const (
 	couldNotTell readiness = "Could not tell if this is ready to merge"
 )
 
-// couldNotLook reports whether a rule means nobody looked, rather than somebody
-// looked and it was wrong. The chaos rules are the ones gate.ChaosUnverified
-// names. This package cannot import gate, which imports it, so a test holds the
-// two lists to one answer.
-func couldNotLook(rule string) bool {
-	switch rule {
-	case "workflows_unverified", "unevaluated", "ui.unverified",
-		"chaos.recovery.no_crash", "chaos.recovery.no_replay",
-		"chaos.recovery.control_unreadable", "chaos.integrity.amcheck_unavailable",
-		"chaos.integrity.checksums_off", "chaos.durability.inconsistent_ledger",
-		"chaos.invariant.already_violated", "chaos.invariant.unevaluated",
-		"chaos.fault.refused", "chaos.fault.unsafe", "chaos.fault.not_undone":
-		return true
-	}
-	return false
-}
-
 // readiness never says ready while something the run set out to check has no
 // answer, whatever the policy let through. A project that sets
 // workflows_unverified to warn has accepted the gap, and has not closed it.
@@ -48,7 +30,7 @@ func (r Run) readiness() readiness {
 		return couldNotTell
 	case r.blockers() > 0:
 		return notReady
-	case r.Stopped != "", len(r.gaps()) > 0, len(r.findingsAt(LevelFail, true)) > 0:
+	case slices.ContainsFunc(r.gaps(), func(g gap) bool { return !g.expected() }):
 		return couldNotTell
 	}
 	return ready
@@ -91,96 +73,7 @@ func (r Run) because(answer readiness) string {
 	}
 	// A warning or a flaky workflow outranks a gap in Verdict, so its headline
 	// says nothing about the gap.
-	return "Nothing failed, and part of it could not be checked." + notAPass
-}
-
-// gaps is one line for each thing the run set out to check and has no answer for.
-func (r Run) gaps() []string {
-	var out []string
-	if len(r.Workflows) == 0 && r.Stopped == "" && r.Skipped == "" && !r.checksStandIn() {
-		if r.Declared > 0 {
-			out = append(out, plural(r.Declared, "workflow", "workflows")+" never ran.")
-		} else if len(r.Checks) == 0 {
-			out = append(out, "No workflow ran, because the manifest declares none.")
-		}
-	}
-	out = append(out, r.unfinishedWorkflows()...)
-	if len(r.workflowsWith(VerdictFlaky)) > 0 && len(r.workflowsWith(VerdictPass)) == 0 {
-		out = append(out, "No workflow passed every time it was tried.")
-	}
-	// A check has two answers. Any other word is no answer.
-	for _, c := range r.Checks {
-		if v := read(c.Verdict); v != VerdictPass && v != VerdictFail {
-			line := fmt.Sprintf("Check %s could not be run.", codeSpan(c.Name))
-			if c.Detail != "" {
-				line += " " + AsText(flatten(c.Detail))
-			}
-			out = append(out, line)
-		}
-	}
-	for _, i := range r.Invariants {
-		if i.Error != "" {
-			out = append(out, fmt.Sprintf(
-				"Invariant `%s` could not be checked%s: %s policy.unevaluated decides whether that counts against the change.",
-				i.Name, checksNote(i), flatten(i.Error)))
-		}
-	}
-	if l := r.Load; l != nil {
-		if l.Unavailable != "" {
-			out = append(out, "Load was inconclusive: "+flatten(l.Unavailable))
-		} else if l.Sent == 0 {
-			out = append(out, "Load sent no requests, so it measured nothing.")
-		}
-	}
-	if r.Exploration.Incomplete() {
-		out = append(out, r.Exploration.unfinished())
-	}
-	return out
-}
-
-// unfinishedWorkflows names the workflows with no answer, one line for each
-// reason. A sign in page that did not load stops every workflow behind it for
-// the same reason, and nineteen copies of one sentence hide the other one.
-func (r Run) unfinishedWorkflows() []string {
-	type reason struct{ said, detail string }
-	names := map[reason][]string{}
-	var order []reason
-	for _, w := range r.Workflows {
-		var said string
-		switch read(w.Verdict) {
-		case VerdictBlocked:
-			said = "did not finish"
-		case VerdictUnverified:
-			said = "ran and proved nothing either way"
-		default:
-			continue
-		}
-		k := reason{said, w.Detail}
-		if _, seen := names[k]; !seen {
-			order = append(order, k)
-		}
-		names[k] = append(names[k], codeSpan(w.Name))
-	}
-	out := make([]string, 0, len(order))
-	for _, k := range order {
-		var line string
-		switch n := len(names[k]); {
-		case n == 1:
-			line = "Workflow " + names[k][0]
-		case n <= 3:
-			line = "Workflows " + andList(names[k])
-		default:
-			line = fmt.Sprintf("%d workflows, named in the table below,", n)
-		}
-		line += " " + k.said
-		if k.detail != "" {
-			line += ": " + AsText(flatten(k.detail))
-		} else {
-			line += "."
-		}
-		out = append(out, line)
-	}
-	return out
+	return "Nothing failed, but some checks have no answer." + notAPass
 }
 
 func (r Run) workflowsWith(verdict string) []Workflow {
@@ -198,7 +91,7 @@ func (r Run) workflowsWith(verdict string) []Workflow {
 func (r Run) findingsAt(level Level, unlooked bool) []Finding {
 	var out []Finding
 	for _, f := range r.Findings {
-		if f.Level == level && couldNotLook(f.Rule) == unlooked {
+		if f.Level == level && couldNotLook(f) == unlooked {
 			out = append(out, f)
 		}
 	}
@@ -224,37 +117,28 @@ func (r Run) tally() string {
 	count(&did, r.invariantsHeld(), "invariant held", "invariants held")
 	count(&did, r.InvariantsViolated(), "invariant did not hold", "invariants did not hold")
 	count(&did, len(r.findingsAt(LevelFail, false)), "problem found", "problems found")
-	_, warns := r.Counts()
-	count(&did, warns, "warning", "warnings")
+	count(&did, len(r.findingsAt(LevelWarn, false)), "warning", "warnings")
 
-	unfinished := len(r.workflowsWith(VerdictBlocked)) + len(r.workflowsWith(VerdictUnverified))
-	count(&not, unfinished, "workflow that did not reach an answer", "workflows that did not reach an answer")
-	count(&not, r.Declared-len(r.Workflows), "workflow that never ran", "workflows that never ran")
-	count(&not, r.checksWith(VerdictBlocked), "check that could not be run", "checks that could not be run")
-	count(&not, r.invariantsErrored(), "invariant that could not be asked", "invariants that could not be asked")
-	if r.Load != nil && (r.Load.Unavailable != "" || r.Load.Sent == 0) {
-		not = append(not, "behaviour under load")
+	// One phrase for each sort of gap, in the order the gaps come.
+	total := map[string]int{}
+	many := map[string]string{}
+	var order []string
+	for _, g := range r.gaps() {
+		if g.one == "" {
+			continue
+		}
+		if _, seen := many[g.one]; !seen {
+			order = append(order, g.one)
+			many[g.one] = g.many
+		}
+		total[g.one] += g.n
 	}
-	if r.Exploration.Incomplete() {
-		not = append(not, "all of the exploration")
-	}
-	if r.Verification != nil && r.Verification.Unavailable != "" {
-		not = append(not, "whether the data is masked")
-	}
-	if r.Chaos != nil && r.Chaos.Skipped != "" {
-		not = append(not, "recovery from a fault")
-	}
-	if c := r.Coverage; c != nil && c.Total > c.Exercised {
-		not = append(not, fmt.Sprintf("%d of %d routes, which nothing opened", c.Total-c.Exercised, c.Total))
-	}
-	limits := len(r.Notes)
-	if r.Migration != nil {
-		limits += len(r.Migration.Notes)
-	}
-	if len(not) > 0 {
-		count(&not, limits, "other thing, named below", "other things, each named below")
-	} else {
-		count(&not, limits, "thing, named below", "things, each named below")
+	for _, one := range order {
+		if many[one] == "" {
+			not = append(not, one)
+			continue
+		}
+		count(&not, total[one], one, many[one])
 	}
 
 	line := "**Checked:** nothing."

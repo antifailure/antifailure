@@ -82,6 +82,9 @@ type Run struct {
 	// Notes say what could not be measured, and why. A report that silently
 	// omits a check reads exactly like a check that found nothing.
 	Notes []string
+	// Unfinished are checks that were meant to run and have no answer, from any
+	// part of the run with no field of its own to say so.
+	Unfinished []Unfinished `json:"unfinished,omitempty"`
 	// Stopped is what kept the environment from coming up, when something did.
 	//
 	// The comment used to say "No workflows ran" and send the reader to "the
@@ -1319,7 +1322,7 @@ func (r Run) chaosSection() string {
 	var b strings.Builder
 	b.WriteString("**What happened when this environment was broken on purpose**\n\n")
 	if c.Skipped != "" {
-		fmt.Fprintf(&b, "No fault was injected: %s\n\n", oneLine(c.Skipped))
+		fmt.Fprintf(&b, "No fault was injected: %s\n\n", prose(c.Skipped))
 		return b.String()
 	}
 	for _, f := range c.Faults {
@@ -1336,19 +1339,19 @@ func (r Run) chaosSection() string {
 			// here, and the sentence below used to send the reader to look at
 			// a fault that had landed.
 			fmt.Fprintf(&b, "Fault `%s` went into %s and the run around it did not finish: %s\n\n",
-				f.Name, oneLine(target), oneLine(f.Error))
+				f.Name, oneLine(target), prose(f.Error))
 			b.WriteString(chaosInvariantTable(f))
 			continue
 		case f.Error != "":
 			fmt.Fprintf(&b, "Fault `%s` could not be injected into %s: %s Nothing after it was measured.\n\n",
-				f.Name, oneLine(target), oneLine(f.Error))
+				f.Name, oneLine(target), prose(f.Error))
 			continue
 		case !f.Injected:
 			fmt.Fprintf(&b, "Fault `%s` did not run.\n\n", f.Name)
 			continue
 		}
 		fmt.Fprintf(&b, "Fault `%s` (%s) on %s: %s. It was %s.\n\n",
-			f.Name, oneLine(f.Kind), oneLine(target), strings.TrimSuffix(oneLine(f.Evidence), "."), f.InPlaceSays())
+			f.Name, oneLine(f.Kind), oneLine(target), strings.TrimSuffix(prose(f.Evidence), "."), f.InPlaceSays())
 		rec := f.Recovery
 		if rec == nil {
 			b.WriteString(chaosInvariantTable(f))
