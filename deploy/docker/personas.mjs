@@ -234,6 +234,10 @@ try {
  * could only ask whether a page had headings on it. An environments page whose
  * list was empty passed. These are the same on every run, so a check can ask
  * for one particular branch, one particular failure and one particular token.
+ *
+ * Every value is a constant, because the comparison with the previous version
+ * makes these on both sides and reports any that differ. The token's hash is
+ * the hash of nothing anybody knows, so no token goes with it.
  */
 async function plantFixtures(sql, orgId, ownerId) {
   const repo = '00000000-0000-4000-8000-00000000af10'
@@ -257,7 +261,7 @@ async function plantFixtures(sql, orgId, ownerId) {
   await sql`
     INSERT INTO engine_tokens (id, org_id, name, token_hash, prefix, created_by)
     VALUES ('00000000-0000-4000-8000-00000000af14', ${orgId}, 'only-the-owner-may-list-this',
-            ${randomBytes(32)}, 'aft_preview', ${ownerId})
+            ${Buffer.alloc(32, 0xaf)}, 'aft_preview', ${ownerId})
     ON CONFLICT DO NOTHING`
 
   // Somebody in a different company, whom nobody in this one may ever see.
@@ -268,13 +272,13 @@ async function plantFixtures(sql, orgId, ownerId) {
     process.exit(1)
   }
   const [stranger] = await sql`
-    INSERT INTO users (github_id, github_login, email, name)
-    VALUES (${syntheticGitHubId('stranger')}, 'works-at-another-company', 'stranger@antifailure.test', 'Somebody Else')
+    INSERT INTO users (id, github_id, github_login, email, name)
+    VALUES ('00000000-0000-4000-8000-00000000af15', ${syntheticGitHubId('stranger')}, 'works-at-another-company', 'stranger@antifailure.test', 'Somebody Else')
     ON CONFLICT (github_id) DO UPDATE SET github_login = EXCLUDED.github_login
     RETURNING id`
   await sql`
-    INSERT INTO members (org_id, user_id, role, source)
-    VALUES (${other.id}, ${stranger.id}, 'member', 'manual') ON CONFLICT DO NOTHING`
+    INSERT INTO members (id, org_id, user_id, role, source)
+    VALUES ('00000000-0000-4000-8000-00000000af16', ${other.id}, ${stranger.id}, 'member', 'manual') ON CONFLICT DO NOTHING`
 }
 
 function titled(role) {
