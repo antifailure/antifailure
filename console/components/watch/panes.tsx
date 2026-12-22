@@ -159,7 +159,7 @@ export function AgentPane({ agent, big = false }: { agent: AgentView; big?: bool
           <div className="flex flex-col gap-1">
             <StepTicker agent={agent} />
             <div className="flex items-center justify-between gap-2 text-[rgb(120,118,108)]">
-              <span>{agent.surface} surface</span>
+              <span>{agent.surface}</span>
               <FrameClock agent={agent} />
             </div>
           </div>
@@ -179,7 +179,7 @@ export function Filmstrip({ agent, webmRef }: { agent: AgentView; webmRef?: stri
   return (
     <div className="watch-mat overflow-hidden rounded-lg border border-rule p-3">
       <div className="watch-caption mb-2 text-[11px] text-[rgb(70,68,60)]">
-        Recording {webmRef ? "available" : "reference not yet attached"}
+        Recording {webmRef ? "available" : "not available yet"}
       </div>
       {agent.lastFrame ? (
         <img
@@ -189,7 +189,7 @@ export function Filmstrip({ agent, webmRef }: { agent: AgentView; webmRef?: stri
         />
       ) : null}
       <div className="watch-caption mt-2 text-[11px] text-[rgb(120,118,108)]">
-        The recording streams from the runner edge. This portal holds a reference and a hash, never the bytes.
+        The recording streams from the machine that ran the tests. Only a reference and a hash are stored here.
       </div>
     </div>
   );

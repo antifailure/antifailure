@@ -81,7 +81,7 @@ function Accept() {
         setLookupError(
           err instanceof ApiError
             ? err.message
-            : "The control plane could not be reached. Try the link again in a moment.",
+            : "Antifailure could not be reached. Try the link again in a moment.",
         );
       })
       .finally(() => {
@@ -106,7 +106,7 @@ function Accept() {
       <Standalone title="That invitation is not valid" alert>
         <Lede>
           {lookupError ??
-            "This link is not valid. Ask whoever invited you to send a new one; the old link stops working as soon as they do."}
+            "This link is not valid. Ask whoever invited you to send a new one."}
         </Lede>
         <div className="mt-7">
           <LinkButton href="/">Go to the console</LinkButton>
@@ -199,7 +199,7 @@ function Accept() {
                   setError(
                     err instanceof ApiError
                       ? err.message
-                      : "The control plane could not be reached. Try again in a moment.",
+                      : "Antifailure could not be reached. Try again in a moment.",
                   );
                 } finally {
                   setBusy(false);
@@ -210,8 +210,7 @@ function Accept() {
             </Button>
           </div>
           <p className="mt-3 text-[12.5px] leading-5 text-dim">
-            Signed in as {session.data?.label}. Accepting adds this account, not the address the
-            invitation was sent to.
+            Signed in as {session.data?.label}. Accepting adds this account, even if the invitation went to another address.
           </p>
           {error ? (
             <p role="alert" className="mt-3 text-[12.5px] leading-5 text-fail">

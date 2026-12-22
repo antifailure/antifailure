@@ -75,8 +75,8 @@ function Approve() {
     return (
       <Standalone title="Sign in to approve" width={400}>
         <Lede>
-          A terminal is asking for access to your organization. Sign in first
-          and you will come straight back here with the code intact.
+          A terminal is asking for access to your organization. Sign in, and you come straight
+          back here with the code.
         </Lede>
         <div className="mt-6">
           <LinkButton href={`/auth/github?redirect_to=${encodeURIComponent(back)}`} full>
@@ -92,8 +92,8 @@ function Approve() {
       <Standalone title={outcome === "approved" ? "The terminal is signed in" : "Refused"}>
         <Lede>
           {outcome === "approved"
-            ? "You can close this page. The terminal has its token and will not ask again."
-            : "Nothing was granted. The terminal will report that the request was refused."}
+            ? "You can close this page and go back to your terminal."
+            : "The terminal got no access. It will say that the request was refused."}
         </Lede>
       </Standalone>
     );
@@ -135,7 +135,7 @@ function Approve() {
 
       {shown ? (
         <div className="mt-6">
-          <Card title="This is what it is asking for">
+          <Card title="What it is asking for">
             <dl className="space-y-3 px-4 py-4">
               <div>
                 <dt className="text-[11px] uppercase tracking-[0.08em] text-dim">Code</dt>

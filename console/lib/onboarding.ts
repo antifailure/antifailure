@@ -87,7 +87,7 @@ export const TIERS: readonly Tier[] = [
     name: "free",
     label: "Free",
     tag: "No card",
-    detail: "What every organization starts on. No card, and the limits are enforced from the first environment.",
+    detail: "Every organization starts here. No card, and the limits apply from the first environment.",
     limits: { environments: 3, goldens: 2, artifactGigabytes: 1, seats: 5, retentionDays: 30, perRunHours: 24 },
   },
   {
@@ -121,7 +121,7 @@ export function tierFor(name: TierName): Tier {
  *  page's limits table, so the two screens describe one thing one way. */
 export const LIMIT_LABELS: readonly { key: keyof Tier["limits"]; label: string; unit: string }[] = [
   { key: "environments", label: "Live environments", unit: "" },
-  { key: "goldens", label: "Golden snapshots", unit: "" },
+  { key: "goldens", label: "Masked copies", unit: "" },
   { key: "artifactGigabytes", label: "Artifact storage", unit: "GB" },
   { key: "seats", label: "Seats", unit: "" },
   { key: "retentionDays", label: "History kept", unit: "days" },
@@ -209,7 +209,7 @@ export function tierAvailability(
   if (!mayBill) {
     return {
       selectable: false,
-      note: `Subscribing is an owner's to do, and your role is ${role ?? "unknown"}. Ask an owner to open the Plan page.`,
+      note: `Only an owner can subscribe, and your role is ${role ?? "unknown"}. Ask an owner to open the Plan page.`,
       ends: "environments",
     };
   }
@@ -217,11 +217,11 @@ export function tierAvailability(
   switch (billing.status) {
     case "not-asked":
     case "loading":
-      return { selectable: false, note: "Checking whether this control plane takes payment.", ends: "environments" };
+      return { selectable: false, note: "Checking whether this installation takes payment.", ends: "environments" };
     case "error":
       return {
         selectable: false,
-        note: "Could not read whether this control plane takes payment. You can continue on the free plan and choose again from the Plan page.",
+        note: "Could not check whether this installation takes payment. You can continue on the free plan and choose again from the Plan page.",
         ends: "environments",
       };
     case "ready": {
@@ -229,7 +229,7 @@ export function tierAvailability(
       if (!facts.configured) {
         return {
           selectable: false,
-          note: "This control plane takes no payment, so it runs on the free plan and whoever operates it sets plans by hand.",
+          note: "This installation takes no payment, so it uses the free plan. Whoever runs it sets plans by hand.",
           ends: "environments",
         };
       }
@@ -247,7 +247,7 @@ export function tierAvailability(
           ends: "contact",
         };
       }
-      return { selectable: false, note: "Not offered on this control plane.", ends: "environments" };
+      return { selectable: false, note: "Not offered on this installation.", ends: "environments" };
     }
   }
 }
@@ -331,27 +331,27 @@ export interface Benefit {
 export const BENEFITS: readonly Benefit[] = [
   {
     key: "outlives",
-    title: "Environments that outlive the job",
+    title: "Environments that stay up",
     detail:
-      "An environment the engine reports stays after the CI job that built it has ended, and a reviewer can open it.",
+      "An environment stays up after the CI job that built it ends, so a reviewer can open it.",
   },
   {
     key: "history",
-    title: "History, a queue and quotas",
+    title: "History, a queue and limits",
     detail:
-      "Every environment and run the engine reports is listed here, scheduled across a queue and counted against the plan.",
+      "Every environment and run is listed here, queued, and counted against your plan.",
   },
   {
     key: "degrades",
     title: "Nothing breaks without it",
     detail:
-      "If it cannot be reached, environments keep running, events are buffered until it returns, and teardown reads the local journal.",
+      "If this site cannot be reached, environments keep running, and cleanup uses a local log. Events are saved and sent later.",
   },
   {
     key: "audit",
     title: "An audit log nobody can edit",
     detail:
-      "Append only, enforced by database grants rather than by code, and hash chained so a removed entry leaves a break anybody can detect.",
+      "The database only lets entries be added. Each one is linked to the one before, so anybody can detect a removed entry.",
   },
 ];
 
@@ -366,7 +366,7 @@ export const STEP_TITLES: Record<Step, string> = {
   uses: "Where will you use Antifailure?",
   tier: "Start on",
   setup: "Setting up Antifailure for you",
-  benefits: "What the control plane gives you",
+  benefits: "What you get with your account",
 };
 
 /** One word per step, under the progress bars, so the four bars say where
@@ -396,19 +396,19 @@ export interface CoverCopy {
 export const COVER: Record<Step, CoverCopy> = {
   uses: {
     headline: "Know what happens before you deploy.",
-    line: "Start with where the checks will run. Everything after this is shaped by that answer.",
+    line: "Choose where the checks will run. The next steps depend on your answer.",
   },
   tier: {
-    headline: "Read the limits before you meet them.",
-    line: "Every number on this step is the one the control plane enforces. Free is already yours.",
+    headline: "See the limits before you start.",
+    line: "These are the limits Antifailure enforces. You already have the Free plan.",
   },
   setup: {
     headline: "Connected in the time it takes to read this.",
-    line: "One card for each place you named, with the exact command and what it may do.",
+    line: "One card for each place you chose, with the exact command and what it can do.",
   },
   benefits: {
-    headline: "The engine runs without it. This is what changes when it reports here.",
-    line: "Environments that outlive the job, a history, and an audit log nobody can edit.",
+    headline: "Antifailure runs without an account. Reporting here adds more.",
+    line: "Environments that stay up, a history, and an audit log nobody can edit.",
   },
 };
 

@@ -115,7 +115,7 @@ export default function AdminAuditPage() {
   return (
     <AdminPage
       href="/admin/security/audit"
-      lede="Every action taken from this portal, newest first. Where an action concerned one organization, that customer has the same entry in their own audit log."
+      lede="Every action taken from this portal, newest first. If an action concerned one organization, that customer has the same entry in their own audit log."
     >
       {mayExport ? <ChainTools severity={severity} /> : null}
 
@@ -140,7 +140,7 @@ export default function AdminAuditPage() {
                 <EmptyList title={severity ? "Nothing at that severity" : "Nothing recorded yet"}>
                   {severity
                     ? "No operator action has been recorded at that severity. Choose all severities to see the whole log."
-                    : "No operator has done anything on this installation yet. Signing in is itself recorded, so this fills as soon as anybody uses the portal."}
+                    : "Every operator action appears here, including signing in."}
                 </EmptyList>
               }
               footer={
@@ -185,7 +185,7 @@ function ChainTools({ severity }: { severity: string }) {
   const [error, setError] = useState<string | null>(null);
 
   function fail(err: unknown) {
-    setError(err instanceof ApiError ? err.message : "The control plane could not be reached.");
+    setError(err instanceof ApiError ? err.message : "Antifailure could not be reached.");
   }
 
   async function verify() {
@@ -217,7 +217,7 @@ function ChainTools({ severity }: { severity: string }) {
       saveDocument(file);
       setSaved(
         file.truncated
-          ? `Saved ${file.filename}. It stopped at ${file.entryCount.toLocaleString()} entries, which is the ceiling, so it is not the whole chain.`
+          ? `Saved ${file.filename}. It stopped at ${file.entryCount.toLocaleString()} entries, which is the limit, so it is not the whole log.`
           : `Saved ${file.filename}, ${file.entryCount.toLocaleString()} entries, verified intact.`,
       );
       if (!file.verification.ok) {
@@ -240,8 +240,8 @@ function ChainTools({ severity }: { severity: string }) {
   return (
     <Card
       className="mb-6"
-      title="The chain itself"
-      note="Every entry is hashed with the one before it. Verifying recomputes them; the export carries the hashes so somebody outside this company can do the same."
+      title="Check for tampering"
+      note="Each entry is hashed with the one before it. Verify recalculates every hash. The export includes the hashes, so an outsider can check it too."
       actions={
         <>
           <Button onClick={() => void verify()} busy={verifying}>
@@ -265,14 +265,14 @@ function ChainTools({ severity }: { severity: string }) {
           <p className="max-w-[72ch] text-[13px] leading-6 text-muted">
             {saved ??
               (severity
-                ? `The export covers the ${severity} entries only, and says so inside the file. Verification always covers the whole range those entries span.`
-                : "Nothing has been checked yet. Verifying walks every entry and reports every break rather than the first, because an investigation wants the extent of the tampering.")}
+                ? `The export has the ${severity} entries only, and the file says so. Verify always covers the whole range of those entries.`
+                : "Nothing has been checked yet. Verify checks every entry and lists every problem.")}
           </p>
         ) : report.ok ? (
           <p role="status" className="flex flex-wrap items-center gap-2 text-[13px] text-muted">
             <Badge tone="pass">Intact</Badge>
             <span>
-              {report.entries.toLocaleString()} entries hash to what they say they do, from{" "}
+              {report.entries.toLocaleString()} entries match their hashes, from{" "}
               {(report.firstSeq ?? 0).toLocaleString()} to {(report.lastSeq ?? 0).toLocaleString()}.
             </span>
           </p>
@@ -282,8 +282,7 @@ function ChainTools({ severity }: { severity: string }) {
               <Badge tone="fail">Broken</Badge>
               <span>
                 {report.problems.length.toLocaleString()} of {report.entries.toLocaleString()}{" "}
-                entries do not check out. Every break is listed rather than the first, because the
-                first one only says where it started.
+                entries do not match their hashes. All of them are listed.
               </span>
             </p>
             <ul className="mt-2 grid gap-1.5">
@@ -314,7 +313,7 @@ function EntryDetail({ entry }: { entry: AdminAuditEntry }) {
     <>
       <Facts
         facts={[
-          { label: "Chain position", value: entry.seq.toLocaleString(), mono: true },
+          { label: "Entry number", value: entry.seq.toLocaleString(), mono: true },
           { label: "Operator", value: entry.actor },
           {
             label: "Organization",
@@ -333,7 +332,7 @@ function EntryDetail({ entry }: { entry: AdminAuditEntry }) {
         <h3 className="text-[12px] font-medium text-dim">What changed</h3>
         {entry.detail === null || entry.detail === undefined ? (
           <p className="mt-2 text-[13px] leading-6 text-muted">
-            This entry carries no detail. That is the record as written, not a failure to load it.
+            This entry was recorded without any detail.
           </p>
         ) : (
           // Shown as it was recorded, rather than pulled apart into fields.

@@ -45,7 +45,7 @@ function Download() {
     if (!token) {
       setLooking(false);
       setError(
-        "This link is missing its token. Use the link you were given when you asked for the deletion; it is the only copy.",
+        "This link is missing its token. Use the link you got when you asked for the deletion. It is the only copy.",
       );
       return;
     }
@@ -62,7 +62,7 @@ function Download() {
         setError(
           err instanceof ApiError
             ? err.message
-            : "The control plane could not be reached. Try the link again in a moment.",
+            : "Antifailure could not be reached. Try the link again in a moment.",
         );
       })
       .finally(() => {
@@ -87,7 +87,7 @@ function Download() {
       <Standalone title="Your export is not ready yet">
         <Lede>{error}</Lede>
         <p className="mt-4 text-[12.5px] leading-5 text-dim">
-          Keep this link. It is the one that works when the export is done, and there is no other.
+          Keep this link. It is the only one, and it works when the export is done.
         </p>
       </Standalone>
     );
@@ -98,7 +98,7 @@ function Download() {
       <Standalone title="That download link is not valid" alert>
         <Lede>
           {error ??
-            "This link is not valid any more. An export is kept for a limited time after a deletion, and there is no way to produce another copy once the organization is gone."}
+            "This link no longer works. An export is kept for a limited time, and no new copy can be made after the organization is deleted."}
         </Lede>
       </Standalone>
     );
@@ -108,7 +108,7 @@ function Download() {
     <Standalone title={`Export of ${held.organization}`} width={460}>
       <Lede>
         A complete copy, taken before anything was deleted. One JSON file, {bytes(held.sizeBytes)}:
-        people, repositories, masking rules, egress policy, environments, runs, verdicts, billing
+        people, repositories, masking rules, network rules, environments, runs, results, billing
         history and the audit log.
       </Lede>
 
@@ -140,8 +140,7 @@ function Download() {
       </dl>
 
       <p className="mt-3 text-[12.5px] leading-5 text-dim">
-        Keep the file somewhere safe. There is no way to produce another copy once the organization
-        is gone.
+        Keep the file somewhere safe. No new copy can be made after the organization is deleted.
       </p>
 
       <div className="mt-8 border-t border-rule pt-5">
@@ -149,9 +148,8 @@ function Download() {
           What you can put back
         </h2>
         <p className="mt-2 text-[12.5px] leading-5 text-muted">
-          Inside the file, <span className="font-mono text-[11.5px]">files</span> holds text keyed
-          by path. The masking file goes at the root of the repository it names and the engine reads
-          it as it is; the egress block goes into{" "}
+          Inside the file, <span className="font-mono text-[11.5px]">files</span> maps each path to its text. Put the masking file at the root of the repository it
+          names. Put the egress block into{" "}
           <span className="font-mono text-[11.5px]">antifailure.yaml</span>.
         </p>
       </div>

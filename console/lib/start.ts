@@ -94,17 +94,17 @@ export const OPTIONS: readonly Option[] = [
   {
     path: "ci",
     title: "Checks on pull requests",
-    detail: "Every pull request gets its own environment and a check, reported on the pull request itself.",
+    detail: "Every pull request gets its own environment, and a check with the results.",
   },
   {
     path: "terminal",
     title: "From my terminal",
-    detail: "An environment on this machine in a few minutes, reported back here.",
+    detail: "Start an environment on your machine in a few minutes, and see it here.",
   },
   {
     path: "hosted",
     title: "Hosted access for an agent",
-    detail: "Connect Claude Code, Cursor or another MCP client to this control plane.",
+    detail: "Connect Claude Code, Cursor or another MCP client to Antifailure.",
   },
 ];
 
@@ -177,15 +177,15 @@ export function guideFor(path: Path, origin: string, installUrl: string | null |
     case "ci":
       return {
         path,
-        heading: "The check on the pull request, then.",
+        heading: "Check every pull request.",
         ack:
-          "You care about what a reviewer sees, so the repository is the thing to connect and the check is the thing to watch. Nothing runs in it until a pull request you merge says so.",
+          "Connect a repository first. Nothing runs in it until you merge the setup pull request.",
         step: installUrl
           ? {
               href: installUrl,
               label: "Install the GitHub App",
               note:
-                'Installing it on a repository opens a pull request titled "Check every pull request with Antifailure". It adds one file, .github/workflows/antifailure.yml, on a branch of its own, with this control plane\'s address written in as where the run reports. Merge it and the next pull request gets a check; there is no variable to set.',
+                'Installing it on a repository opens a pull request titled "Check every pull request with Antifailure". It adds one file, .github/workflows/antifailure.yml, on its own branch, with this site\'s address written in as where the run reports. Merge it, and the next pull request gets a check. There is no variable to set.',
             }
           : null,
         copy: installUrl
@@ -195,18 +195,18 @@ export function guideFor(path: Path, origin: string, installUrl: string | null |
                 value: "af init",
                 said: "af init copied to the clipboard",
                 note:
-                  "This control plane has not been told where its GitHub App installs, so the workflow comes from your checkout instead. Run this where the repository has a github.com remote and it writes .github/workflows/antifailure.yml beside the manifest. Commit both and the next pull request gets a check." +
+                  "This installation has no link for its GitHub App, so add the workflow yourself. Run this in a repository with a github.com remote. It writes antifailure.yaml and .github/workflows/antifailure.yml. Commit both, and the next pull request gets a check." +
                   (origin === HOSTED
                     ? ""
-                    : ` The file reports to the hosted control plane unless told otherwise, so set the repository variable AF_CONTROL_PLANE to ${origin} before that pull request opens.`),
+                    : ` The file reports to app.antifailure.dev by default. Set the repository variable AF_CONTROL_PLANE to ${origin} before that pull request opens.`),
               },
             ],
         permissions:
-          "The App needs Contents: write on the installation to open that pull request. The workflow itself declares contents: read, pull-requests: write and id-token: write, and the last is how a job proves who it is without a stored secret.",
+          "The App needs Contents: write to open that pull request. The workflow asks for contents: read, pull-requests: write and id-token: write. The last one lets a job prove who it is without a stored secret.",
         next: {
           href: "/environments",
           label: "Open environments",
-          note: "Each repository is listed there while its pull request is open, and drops off the list once the workflow is merged.",
+          note: "Each repository is listed there until its setup pull request is merged.",
         },
         docs: {
           href: "https://antifailure.dev/docs/getting-started/pull-requests",
@@ -216,33 +216,33 @@ export function guideFor(path: Path, origin: string, installUrl: string | null |
     case "terminal":
       return {
         path,
-        heading: "Running in a few minutes, then.",
+        heading: "Running in a few minutes.",
         ack:
-          "You want to be running before you read anything else, so this is the shortest correct path. Three commands, in a terminal on the machine your application lives on, in this order.",
+          "Run these three commands in order, in a terminal on the machine where your app lives.",
         step: null,
         copy: [
           {
             value: INSTALL,
             said: "Install command copied to the clipboard",
-            note: "Downloads and verifies the release for your machine and puts af under ~/.antifailure.",
+            note: "Downloads and verifies the release for your machine, and puts af under ~/.antifailure.",
           },
           {
             value: loginCommand(origin),
             said: "Sign-in command copied to the clipboard",
-            note: "Prints a short code and opens a browser. Approve it here, signed in as you are now, and the credential goes straight into your machine's credential store. No secret to copy.",
+            note: "Prints a short code and opens a browser. Approve it here while you are signed in. The credential goes into your machine's credential store, so there is no secret to copy.",
           },
           {
             value: "af up",
             said: "af up copied to the clipboard",
-            note: "In your application checkout. If it has no antifailure.yaml yet, af up says so and names af init, which writes one from what it finds in the repository.",
+            note: "Run this in your project folder. If it has no antifailure.yaml yet, run af init first, which writes one from what it finds in the repository.",
           },
         ],
         permissions:
-          "The credential af login stores can read environments and runs and write events, and nothing else unless you ask for more with --scope. It is good for ninety days and af logout revokes it everywhere.",
+          "The credential from af login can read environments and runs and write events. Ask for more with --scope. It lasts ninety days, and af logout revokes it everywhere.",
         next: {
           href: "/cli#first-run",
           label: "Open the command line page",
-          note: "The whole first run is there: the environment, the workflows, the run results and the teardown, plus every credential this organization has handed out.",
+          note: "It covers your whole first run, from starting an environment to deleting it. It also lists every credential in this organization.",
         },
         docs: {
           href: "https://antifailure.dev/docs/getting-started/quickstart",
@@ -252,24 +252,24 @@ export function guideFor(path: Path, origin: string, installUrl: string | null |
     case "hosted":
       return {
         path,
-        heading: "The endpoint, and what it may do.",
+        heading: "The address, and what it can do.",
         ack:
-          "You want an agent to reach this control plane, so what you need is the address and a straight account of what a credential on it can and cannot do.",
+          "Give your agent this address to connect it to Antifailure.",
         step: null,
         copy: [
           {
             value: mcpEndpoint(origin),
             label: "Copy address",
             said: "Endpoint address copied to the clipboard",
-            note: "Add it in a client that supports Streamable HTTP and OAuth with PKCE. The client opens a browser, you sign in here, check the client name and the permissions it asks for, and approve. Declining creates no credential, and there is no API key to paste anywhere.",
+            note: "Add it in a client that supports Streamable HTTP and OAuth with PKCE. When it opens a browser, sign in, check the client name and permissions, and approve. There is no API key to paste.",
           },
         ],
         permissions:
-          "Two permissions exist. mcp:read reads projects, environments, runs and reported network activity. mcp:write starts environments and test workflows and requests cleanup. Neither grants more than your role here already does, and the credential expires after ninety days.",
+          "mcp:read reads projects, environments, runs and reported network activity. mcp:write starts environments and test workflows, and requests cleanup. Neither gives more access than your role has. The credential expires after ninety days.",
         next: {
           href: "/environments",
           label: "Open environments",
-          note: "What the agent lists and requests is what this console shows. A new environment it asks for is dispatched through the repository's own workflow, so a repository has to be connected first.",
+          note: "Your agent sees what this console shows. New environments start through the repository's own workflow, so connect a repository first.",
         },
         docs: {
           href: "https://antifailure.dev/docs/reference/mcp#connecting-to-the-control-plane",

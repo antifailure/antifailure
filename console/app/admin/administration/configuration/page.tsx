@@ -49,7 +49,7 @@ export default function AdministrationConfigurationPage() {
   return (
     <AdminPage
       href="/admin/administration/configuration"
-      lede="Read from the running control plane rather than from its environment, so it says what resolved rather than what was intended."
+      lede="The settings the running server is using now."
     >
       <Loaded state={state} skeleton={<CardSkeleton count={3} />} framed>
         {(data) => (
@@ -80,7 +80,7 @@ export default function AdministrationConfigurationPage() {
                       // Reported as absent rather than as version zero, which
                       // would read as a fresh installation that is fine.
                       <span className="text-fail">
-                        No schema_migrations rows. Migrations have never run against this database.
+                        Migrations have never run against this database.
                       </span>
                     ),
                   },
@@ -97,14 +97,14 @@ export default function AdministrationConfigurationPage() {
 
             <Card
               title="Capabilities"
-              note="What this installation can do, and the variable behind each. Names only: no value of any credential appears on this page."
+              note="What this installation can do, and the variable that controls each. Credential values are never shown here."
             >
               <Capabilities capabilities={data.capabilities} />
             </Card>
 
             <Card
               title="Installation switches"
-              note="State only. The switches themselves are on Incidents & Kill Switches, which is the section that holds the permission to throw them."
+              note="Change these on Incidents & Kill Switches."
               actions={
                 <Link
                   href="/admin/operations/incidents"
@@ -176,8 +176,8 @@ function Controls({ controls }: { controls: AdminInstallation["controls"] }) {
       {engaged.length > 0 ? (
         <p role="status" className="border-b border-rule px-4 py-3 text-[13px] leading-6 text-fail">
           {engaged.length === 1
-            ? `${engaged[0]!.title} is engaged, so the product is refusing work on purpose.`
-            : `${engaged.length} switches are engaged, so the product is refusing work on purpose.`}
+            ? `${engaged[0]!.title} is engaged, so Antifailure is refusing some work.`
+            : `${engaged.length} switches are engaged, so Antifailure is refusing some work.`}
         </p>
       ) : null}
       <TableWrap>
@@ -244,14 +244,11 @@ function NotConfigurable() {
     <Card title="What cannot be changed from here">
       <div className="px-4 py-4">
         <p className="max-w-[74ch] text-[13px] leading-6 text-muted">
-          Everything above except the three switches is an environment variable read once when the
-          control plane starts. There is no settings table, no environment-variable store, and no
-          provider configuration table in this schema, so there is nothing here for a form to
-          write. Changing any of it means changing the deployment and restarting the process.
+          Everything above except the three switches is an environment variable, read once when
+          the server starts. To change one, update the deployment and restart the server.
         </p>
         <p className="mt-3 max-w-[74ch] text-[13px] leading-6 text-muted">
-          This page exists to say what the running process resolved, which is the question that
-          actually gets asked: not what the deployment intended, but what it got.
+          This page shows the values the running server has now.
         </p>
       </div>
     </Card>

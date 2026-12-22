@@ -152,8 +152,8 @@ test("every kind has a name a person can read", () => {
   assert.equal(kindLabel("cli"), "terminal");
   assert.equal(kindLabel("mcp"), "MCP client");
   assert.equal(kindLabel("oidc"), "workflow identity");
-  assert.equal(kindLabel("engine"), "engine token");
-  // Anything the control plane adds later reads as an engine token rather than
+  assert.equal(kindLabel("engine"), "access token");
+  // Anything the control plane adds later reads as an access token rather than
   // as the raw value, which is the safe direction for a label on this page.
-  assert.equal(kindLabel("something-new"), "engine token");
+  assert.equal(kindLabel("something-new"), "access token");
 });

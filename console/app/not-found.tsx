@@ -9,8 +9,7 @@ export default function NotFound() {
   return (
     <Standalone title="That page is not here">
       <Lede>
-        The address does not match anything in the console. It may have been a
-        link from an older build.
+        Nothing in the console has this address. The link may be out of date.
       </Lede>
       <div className="mt-6">
         <Link

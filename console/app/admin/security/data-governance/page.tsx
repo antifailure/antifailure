@@ -81,7 +81,7 @@ export default function DataGovernancePage() {
   return (
     <AdminPage
       href="/admin/security/data-governance"
-      lede="What this installation holds about a person, where it lives, and every organization erasure it has been asked for."
+      lede="What this installation holds about a person, where it is stored, and every request to delete an organization."
     >
       <div className="grid gap-6">
         <SubjectLookup />
@@ -114,7 +114,7 @@ function SubjectLookup() {
       setAnswer(await lookupSubject(input));
     } catch (err) {
       setError(
-        err instanceof ApiError ? err.message : "The control plane could not be reached.",
+        err instanceof ApiError ? err.message : "Antifailure could not be reached.",
       );
     } finally {
       setBusy(false);
@@ -124,7 +124,7 @@ function SubjectLookup() {
   return (
     <Card
       title="What is held about one person"
-      note="An email address or a GitHub login. Every table that references an account is discovered from the database at the moment you ask, so a table added last week is in the answer."
+      note="An email address or a GitHub login. The search covers every table that refers to an account."
     >
       <form
         role="search"
@@ -161,9 +161,8 @@ function SubjectLookup() {
       {answer === null ? (
         <div className="px-4 py-6">
           <p className="max-w-[68ch] text-[13px] leading-6 text-muted">
-            Nothing has been looked up yet. Looking somebody up is itself recorded in the operator
-            log, at notice severity and with their name on it, because the person asking what you
-            hold about them is also entitled to know who read it.
+            Nobody has been looked up yet. Each lookup is recorded in the operator log at notice
+            severity, with the person's name.
           </p>
         </div>
       ) : answer.subject === null ? (
@@ -185,17 +184,16 @@ function Candidates({
   if (answer.candidates.length === 0) {
     return (
       <EmptyList title="No account matches that">
-        No account on this installation has that email address or GitHub login. An account that was
-        never created holds nothing, which is a real answer to a data protection request and is
-        different from one whose data was erased.
+        No account here has that email address or GitHub login, so no account data is held. This
+        does not mean that data was erased.
       </EmptyList>
     );
   }
   return (
     <div className="px-4 py-4">
       <p className="text-[13px] leading-6 text-muted">
-        That matched more than one account, so nothing has been read yet and nothing was recorded.
-        Choose the person you mean.
+        That matched more than one account. Nothing has been read or recorded yet. Choose the
+        person you mean.
       </p>
       <ul className="mt-3 grid gap-1.5">
         {answer.candidates.map((c) => (
@@ -303,9 +301,8 @@ function SubjectDetail({ answer, mayExport }: { answer: SubjectAnswer; mayExport
           Where it is
         </h3>
         <p className="max-w-[72ch] px-4 pt-1 text-[12px] leading-5 text-dim">
-          {held.length.toLocaleString()} of {map.length.toLocaleString()} places that can hold data
-          about an account hold data about this one. The rest are listed with zero, because &quot;we
-          hold nothing there&quot; and &quot;we did not look&quot; must not render the same.
+          {held.length.toLocaleString()} of {map.length.toLocaleString()} places that can hold data about an account hold data about this one. The rest were
+          checked and show zero.
         </p>
         <DataTable
           columns={columns}
@@ -313,8 +310,8 @@ function SubjectDetail({ answer, mayExport }: { answer: SubjectAnswer; mayExport
           keyOf={(m) => `${m.table}.${m.column}`}
           empty={
             <EmptyList title="No table references accounts">
-              Nothing in this database has a foreign key to the accounts table, which would mean the
-              schema is not what this page expects. That is a bug rather than an answer.
+              This page expected tables that refer to accounts and found none. This is a bug, so
+              do not use it as an answer.
             </EmptyList>
           }
         />
@@ -358,7 +355,7 @@ function ExportSubject({ userId, login }: { userId: string; login: string }) {
       saveDocument(file);
       setDone(true);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "The control plane could not be reached.");
+      setError(err instanceof ApiError ? err.message : "Antifailure could not be reached.");
     } finally {
       setBusy(false);
     }
@@ -370,9 +367,8 @@ function ExportSubject({ userId, login }: { userId: string; login: string }) {
         Produce this as a file
       </h3>
       <p className="mt-1 max-w-[72ch] text-[12px] leading-5 text-dim">
-        A map of where the data is, not a copy of the data. This product builds one data export and
-        it is scoped to an organization rather than a person. The file records who produced it, why,
-        and the same answer this page shows.
+        The file lists where the data is. It does not contain a copy of the data. It records who
+        made it, why, and the same answer this page shows.
       </p>
       {/* Stacked rather than a row. The field carries a hint under it, so a
           row aligned on its bottom edge left the button level with the hint
@@ -380,7 +376,7 @@ function ExportSubject({ userId, login }: { userId: string; login: string }) {
       <div className="mt-3 max-w-[34rem]">
         <Field
           label="Why"
-          hint="Kept on the audit entry, at high severity, because a document naming somebody is leaving."
+          hint="Recorded in the operator log at high severity, because the file names a person."
           error={short ? "At least eight characters, so the entry says something." : null}
         >
           <input
@@ -494,7 +490,7 @@ function Deletions() {
   return (
     <Card
       title="Erasure requests"
-      note="Every organization this installation has been asked to delete. The step is derived the same way the customer's own page derives it, so the two cannot disagree."
+      note="Every organization this installation has been asked to delete. The customer sees the same step on their own page."
     >
       <FilterBar
         filters={[
@@ -515,15 +511,13 @@ function Deletions() {
             empty={
               state === "stuck" ? (
                 <EmptyList title="No erasure is stuck">
-                  Every deletion in progress has completed its last step without error. A deletion
-                  that fails records the step and the message, and the resumer retries it on the
-                  same interval as the session sweep.
+                  Every deletion in progress finished its last step without an error. A failed
+                  deletion appears here with its error, and is retried on its own.
                 </EmptyList>
               ) : (
                 <EmptyList title="No organization has asked to be erased">
-                  A customer requests deletion from their own settings. There is no operator route
-                  that starts one, deliberately: erasing an account is the customer&apos;s decision
-                  to make.
+                  A customer asks for deletion in their own settings. An operator cannot start
+                  one.
                 </EmptyList>
               )
             }
@@ -569,7 +563,7 @@ function Orphans() {
   return (
     <Card
       title="Accounts belonging to no organization"
-      note="Erasing an organization deletes everything scoped to it and leaves the people in it. An account whose last organization was erased keeps its email address and name, and no route in this product deletes it."
+      note="Deleting an organization does not delete its members' accounts. An account left with no organization keeps its email address and name, and nothing here deletes it."
     >
       <Loaded state={rows} skeleton={<TableSkeleton rows={4} cols={4} />}>
         {(data) => (
@@ -579,8 +573,7 @@ function Orphans() {
             keyOf={(a) => a.id}
             empty={
               <EmptyList title="Every account belongs to an organization">
-                Nothing has been left behind by an erasure, and nobody has signed in without joining
-                one. This list fills when an organization is purged.
+                Accounts left behind when an organization is deleted appear here.
               </EmptyList>
             }
             footer={
@@ -654,8 +647,8 @@ function Masking() {
 
   return (
     <Card
-      title="Personal data customers have declared in their own databases"
-      note="A masking rule names a column that must be transformed before it is cloned into a twin. It is the only register of where personal data lives in the data this product handles, and it is written by the customer rather than by us: a column nobody wrote a rule for is a column nobody masked."
+      title="Columns customers mask in their own databases"
+      note="A masking rule names a column to mask before its data is copied into a twin. A column with no rule is not masked."
     >
       <FilterBar
         filters={[
@@ -669,10 +662,9 @@ function Masking() {
             rows={data}
             keyOf={(m) => m.id}
             empty={
-              <EmptyList title="No masking rule has been declared">
-                No customer has declared a column that needs transforming before it is cloned. Rules
-                are written from a repository&apos;s masking page, or proposed by a scan of the
-                schema; there is no operator route that writes one on a customer&apos;s behalf.
+              <EmptyList title="No masking rules yet">
+                Rules appear here when a customer writes one, or a scan of their schema suggests
+                one. An operator cannot write one for them.
               </EmptyList>
             }
             footer={
@@ -708,8 +700,8 @@ function NotWired() {
   const state = useErasure();
   return (
     <Card
-      title="What is not wired, and what it would take"
-      note="Read from the control plane rather than written here, so this page and the exported document say the same thing."
+      title="What is not available, and what it would take"
+      note="The exported file says the same thing."
     >
       <Loaded
         state={state}
@@ -726,7 +718,7 @@ function NotWired() {
             <Statement
               term="Erasing one person"
               tone="neutral"
-              state="Not offered by architecture"
+              state="Not available"
               body={data.erasure.perSubject}
             />
             <Statement
@@ -738,7 +730,7 @@ function NotWired() {
             <Statement
               term="What erasure leaves"
               tone="warn"
-              state="Known residue"
+              state="Some data stays"
               body={data.erasure.residue}
             />
             <Statement

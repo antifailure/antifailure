@@ -86,7 +86,7 @@ export default function ProductExperimentsPage() {
 
         <Card
           title="Feature flags"
-          note="Killed beats off, a deny beats an allow, and a rollout is consulted last."
+          note="A kill overrides everything. A deny overrides an allow. The rollout applies last."
         >
           <Loaded state={state} skeleton={<TableSkeleton rows={5} cols={6} />}>
             {(answer) => (
@@ -126,22 +126,15 @@ function NoExperiments() {
     <Card title="There are no experiments here">
       <div className="space-y-3 px-4 py-4 text-[13px] leading-6 text-muted">
         <p>
-          This section is named for two things and one of them is not built. Feature flags below are
-          complete: state, rollout, targets and a kill switch, all backed by real tables and all
-          consulted by the request path. Experiment assignment and results are not wired at all, and
-          no filter on this page will reveal them.
+          Experiments are not built yet. The feature flags below work fully, with a state, a
+          rollout, targets and a kill switch.
         </p>
         <p>
-          A rollout percent is not an experiment. It turns a feature on for a stable share of
-          subjects, hashed per flag, and nothing records which subject fell on which side. So there
-          is no exposure to count, no arm to compare against, and no result to read.
+          A rollout percent is not an experiment. It turns a feature on for a fixed share of organizations or users, and does not record who got it. There are no results to compare.
         </p>
         <p>
-          Four things would have to exist for the other half of this title to be true: an experiment
-          with its hypothesis and its arms, a variant assignment written the first time a subject is
-          bucketed, an exposure log that is separate from assignment because being bucketed is not
-          being shown, and a metric definition to read a result against. Three of the four are
-          tables; the fourth is a decision about what this product measures.
+          Experiments need four more things: a definition with its variants, a record of who got
+          which variant, a record of who saw it, and a metric to measure.
         </p>
       </div>
     </Card>
@@ -203,7 +196,7 @@ function FlagTable({
             </span>
             <span className="mt-1 block text-[12px] text-muted">
               {targets === 0
-                ? "nobody targeted"
+                ? "no targets"
                 : `${targets} ${targets === 1 ? "target" : "targets"}`}
             </span>
           </span>
@@ -249,7 +242,7 @@ function FlagTable({
           <span className="block min-w-[16ch] max-w-[26ch]">
             <Badge tone="warn">nothing reads it</Badge>
             <span className="mt-1 block text-[12px] leading-5 text-muted">
-              flipping this changes nothing
+              changing this does nothing
             </span>
           </span>
         ),
@@ -296,10 +289,8 @@ function FlagTable({
             title="No feature flag exists"
             action={mayWrite ? undefined : undefined}
           >
-            Nothing on this installation is behind a flag. A flag is created here rather than by a
-            deploy, so the list stays empty until somebody adds one. Two are expected by the source
-            and will appear as soon as they are created: the checkout switch and the switch that
-            stops the administrative surface moving money.
+            Add a flag, and it appears here. The code looks for two that do not exist yet: one
+            controls checkout, and one stops operators from moving money.
           </EmptyList>
         }
       />
@@ -341,8 +332,8 @@ function FlagDrawer({
       label: "Rollout",
       value:
         flag.state === "on"
-          ? "Not consulted while the flag is on for everybody"
-          : `${flag.rollout_percent}% of subjects, hashed per flag`,
+          ? "Not used while the flag is on for everybody"
+          : `${flag.rollout_percent}% of organizations or users, the same ones each time`,
     },
     {
       label: "Internal only",
@@ -356,7 +347,7 @@ function FlagDrawer({
         <span className="font-mono text-[12px]">{flag.checkedAt}</span>
       ) : (
         <span className="text-warn">
-          Nothing in this build reads this flag, so changing it changes nothing.
+          Nothing in this version reads this flag, so changing it has no effect.
         </span>
       ),
     },
@@ -392,14 +383,14 @@ function FlagDrawer({
             Who it is targeted at
           </h3>
           <p className="mt-1.5 text-[12.5px] leading-5 text-muted">
-            A deny beats an allow and both beat the rollout, so one deny is how a single customer
-            comes out of a rollout that is working for everybody else. A target cannot be deleted
-            from this portal; setting the same subject the other way is the recorded change.
+            A deny overrides an allow, and both override the rollout. Use a deny to take one
+            customer out of a rollout. You cannot delete a target here. To reverse one, set the
+            same target the other way.
           </p>
         </div>
         {targets.length === 0 ? (
           <Empty title="Nobody is targeted">
-            This flag applies by its state and its rollout alone. Add a target to turn it on or off
+            This flag uses only its state and rollout. Add a target to turn it on or off
             for one organization, user, repository, plan or deployment.
           </Empty>
         ) : (
@@ -508,7 +499,7 @@ function FlagForm({
   const descriptionError =
     description === "" || description.trim().length >= 8
       ? null
-      : "At least eight characters. This is what somebody reads at three in the morning.";
+      : "At least eight characters. Somebody will read this during an incident.";
   const rolloutNumber = Number(rollout);
   const rolloutError =
     Number.isInteger(rolloutNumber) && rolloutNumber >= 0 && rolloutNumber <= 100
@@ -562,8 +553,8 @@ function FlagForm({
           label="Key"
           hint={
             flag
-              ? "Fixed. Changing a key would create a second flag and leave this one live."
-              : "How the source asks for it. Lower case, dot separated by convention."
+              ? "You cannot change the key."
+              : "The name the code uses. Use lower case, with dots between words."
           }
           error={keyError}
         >
@@ -579,7 +570,7 @@ function FlagForm({
 
         <Field
           label="What it does"
-          hint="One or two sentences, in the words somebody reads during an incident."
+          hint="One or two sentences. Somebody will read this during an incident."
           error={descriptionError}
         >
           <textarea
@@ -607,7 +598,7 @@ function FlagForm({
 
         <Field
           label="Rollout percent"
-          hint="Consulted only when the state is targeted. A stable share, hashed per flag and per subject, so the same subject keeps the same answer."
+          hint="Used only when the state is targeted. Each organization or user keeps the same answer."
           error={rolloutError}
         >
           <input
@@ -639,9 +630,8 @@ function FlagForm({
 
         {flagState === "off" && flag ? (
           <p className="rounded-md border border-rule bg-[rgba(138,90,0,0.12)] px-3 py-2.5 text-[12.5px] leading-5 text-ink">
-            Turning it off here is recorded as a configuration change, not as a kill. If this is an
-            incident, close this and use Kill it instead: the kill demands a reason and is the line
-            somebody will be looking for when they reconstruct the timeline.
+            This is recorded as a normal change. During an incident, close this and use Kill it,
+            which asks for a reason and is easier to find later.
           </p>
         ) : null}
 
@@ -675,7 +665,7 @@ function TargetForm({
   const reasonError =
     reason === "" || reason.trim().length >= 8
       ? null
-      : "At least eight characters. A target with no reason is one nobody can undo confidently.";
+      : "At least eight characters. The reason helps the next person decide whether to undo it.";
   const ready = value.trim() !== "" && reason.trim().length >= 8 && !busy;
 
   async function save() {
@@ -716,12 +706,11 @@ function TargetForm({
     >
       <div className="space-y-4 px-4 py-4">
         <p className="text-[12.5px] leading-5 text-muted">
-          A deny is consulted before the state and before the rollout, so it takes one subject out
-          of a rollout that is fine for everybody else. That is the usual incident action, and it is
-          recorded at a higher severity than an allow for exactly that reason.
+          A deny overrides the state and the rollout, so it turns the feature off for one
+          customer only. It is recorded at a higher severity than an allow.
         </p>
 
-        <Field label="Kind" hint="What the subject is.">
+        <Field label="Kind" hint="What you are targeting.">
           <select
             className={`${selectClass} mt-1.5 w-full`}
             value={kind}
@@ -741,7 +730,7 @@ function TargetForm({
           hint={
             kind === "repository"
               ? "owner/name, and owner/* matches a whole owner."
-              : "The identifier this kind is matched on."
+              : "The identifier for this kind."
           }
         >
           <input
@@ -755,7 +744,7 @@ function TargetForm({
 
         <Field
           label="Organization this concerns"
-          hint="Optional. Its own field because it decides whose audit trail this lands in, which is not always the subject: a repository target concerns the organization that owns it."
+          hint="Optional. The change is recorded in this organization's audit log. For a repository, use the organization that owns it."
         >
           <input
             className={inputClass}
@@ -767,7 +756,7 @@ function TargetForm({
           />
         </Field>
 
-        <Field label="Reason" hint="Written into the audit chain beside your name." error={reasonError}>
+        <Field label="Reason" hint="Recorded in the operator log with your name." error={reasonError}>
           <textarea
             className={`${inputClass} h-auto min-h-20 py-2`}
             value={reason}
@@ -790,8 +779,7 @@ function TargetForm({
               <span className="text-[13px] leading-5 text-ink">
                 Allow
                 <span className="mt-0.5 block text-[12px] leading-5 text-dim">
-                  On for this subject even when the flag is targeted and the rollout would not have
-                  reached them.
+                  On for this target, even if the rollout does not include it.
                 </span>
               </span>
             </label>
@@ -806,7 +794,7 @@ function TargetForm({
               <span className="text-[13px] leading-5 text-ink">
                 Deny
                 <span className="mt-0.5 block text-[12px] leading-5 text-dim">
-                  Off for this subject even when the flag is on for everybody.
+                  Off for this target, even when the flag is on for everybody.
                 </span>
               </span>
             </label>
@@ -876,17 +864,17 @@ function KillConfirm({
       onCancel={onCancel}
     >
       <p>
-        This turns the flag off for everybody immediately and stamps who did it, when, and why. The
-        kill is consulted before the state, before every target and before the rollout, so nothing
-        can put it back except turning the flag on again.
+        This turns the flag off for everybody immediately, and records who did it, when and why.
+        It overrides every target and the rollout. It stays off until somebody turns the flag on
+        again.
       </p>
       {!flag.known ? (
         <p className="text-warn">
-          Nothing in this build reads this flag. Killing it will be recorded and will change no
-          behaviour, so if you are in an incident the lever you want is somewhere else.
+          Nothing in this version reads this flag, so killing it has no effect. During an
+          incident, look for another switch.
         </p>
       ) : null}
-      <Field label="Reason" hint="Written into the audit chain at high severity beside your name.">
+      <Field label="Reason" hint="Recorded in the operator log at high severity with your name.">
         <textarea
           className={`${inputClass} h-auto min-h-20 py-2`}
           value={reason}
@@ -899,7 +887,7 @@ function KillConfirm({
 }
 
 /* -------------------------------------------------------------------------
- * Entitlement overrides
+ * Limits for one organization
  * ---------------------------------------------------------------------- */
 
 /**
@@ -922,8 +910,8 @@ function Overrides({ mayWrite }: { mayWrite: boolean }) {
   if (!picked) {
     return (
       <Card
-        title="Entitlement overrides"
-        note="A limit granted to one organization rather than set by its plan."
+        title="Limits for one organization"
+        note="Limits and features changed for one organization, whatever its plan."
       >
         <form
           role="search"
@@ -951,10 +939,10 @@ function Overrides({ mayWrite }: { mayWrite: boolean }) {
         <Loaded state={tenants} skeleton={<TableSkeleton rows={3} cols={2} />}>
           {(rows) =>
             rows.length === 0 ? (
-              <Empty title={search ? "No tenant matches that" : "No organizations yet"}>
+              <Empty title={search ? "No organization matches that" : "No organizations yet"}>
                 {search
                   ? "Nothing on this installation has that name or slug."
-                  : "Overrides are held per organization, so this needs one to look at."}
+                  : "The first organization created here appears in this list."}
               </Empty>
             ) : (
               <ul className="divide-y divide-rule">
@@ -988,21 +976,21 @@ function Overrides({ mayWrite }: { mayWrite: boolean }) {
   return (
     <>
       <Card
-        title={`Entitlements for ${picked.slug}`}
-        note="The plan's own value beside the grant that moved it."
+        title={`Limits for ${picked.slug}`}
+        note="What the plan allows, and any change made to it."
         actions={<Button onClick={() => setPicked(null)}>Choose another organization</Button>}
       >
         <Loaded state={state} skeleton={<TableSkeleton rows={5} cols={5} />}>
           {(answer) =>
             answer === null ? (
-              <Empty title="Nothing to show">Pick an organization to see what it is entitled to.</Empty>
+              <Empty title="Nothing to show">Choose an organization to see its limits.</Empty>
             ) : (
               <DataTable
                 columns={entitlementColumns(mayWrite, setRevoking)}
                 rows={answer.entitlements}
                 keyOf={(e) => e.key}
                 empty={
-                  <EmptyList title="This build defines no entitlement">
+                  <EmptyList title="This version defines no limits">
                     Nothing is limited per organization, so there is nothing to override.
                   </EmptyList>
                 }
@@ -1033,7 +1021,7 @@ function entitlementColumns(
   return [
     {
       key: "key",
-      header: "Entitlement",
+      header: "Limit",
       cell: (e) => (
         <span className="block min-w-0">
           <span className="block truncate font-mono text-[12px] font-medium text-ink">{e.key}</span>
@@ -1084,7 +1072,7 @@ function entitlementColumns(
         ) : e.override.expiresAt === null ? (
           // Forever is a real answer and the one worth seeing. A grant with no
           // end is a plan change nobody wrote down.
-          <span className="text-warn">no expiry, it never lapses</span>
+          <span className="text-warn">never expires</span>
         ) : (
           <When value={e.override.expiresAt} />
         ),
@@ -1188,10 +1176,9 @@ function RevokeConfirm({
     >
       <p>
         The limit goes back to what the plan says, which is{" "}
-        {formatEntitlement(entitlement.planValue, entitlement.unit)}. Capacity is money by another
-        name, so this is recorded at the same severity as a refund.
+        {formatEntitlement(entitlement.planValue, entitlement.unit)}. This is recorded at the same severity as a refund.
       </p>
-      <Field label="Reason" hint="Written into the audit chain beside your name.">
+      <Field label="Reason" hint="Recorded in the operator log with your name.">
         <textarea
           className={`${inputClass} h-auto min-h-20 py-2`}
           value={reason}

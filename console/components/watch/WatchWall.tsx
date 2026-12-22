@@ -99,8 +99,8 @@ export function WatchWall({ source, boundaryNote }: { source: LiveSource; bounda
       {agents.length === 0 ? (
         <div className="rounded-lg border border-rule bg-card px-4 py-10 text-center text-[13px] text-dim">
           {connection === "lost"
-            ? "The live stream could not be reached. Frames come from the runner edge, not this portal."
-            : "Waiting for the run to announce its agents."}
+            ? "The live stream could not be reached. It comes straight from the machine running the tests."
+            : "Waiting for this run's agents to start."}
         </div>
       ) : focused ? (
         <div className="mx-auto w-full max-w-[900px]">

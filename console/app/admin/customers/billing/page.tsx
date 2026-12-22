@@ -267,9 +267,9 @@ function Account({
                 : `of ${seats.limit}${seats.atLimit ? ", at the limit" : ""}`,
           },
           {
-            label: "Hand written grants",
+            label: "Manual grants",
             value: data.summary.overrides.length,
-            note: "Live entitlement overrides on this organization",
+            note: "Limits changed for this organization",
           },
         ]}
       />
@@ -278,23 +278,21 @@ function Account({
         <Card title="This installation has no Stripe configuration">
           <div className="px-4 py-4 text-[13px] leading-6 text-muted">
             <p>
-              The subscription, invoice and charge tables below are empty because there is nowhere
-              to read them from, not because this customer has none. Setting{" "}
-              <span className="font-mono text-[12px]">AF_STRIPE_SECRET_KEY</span> and the price
-              variables is what fills them.
+              The subscription, invoice and charge tables below are empty because Stripe is not
+              connected. Set{" "}
+              <span className="font-mono text-[12px]">AF_STRIPE_SECRET_KEY</span> and the price variables to fill them.
             </p>
             <p className="mt-3">
-              The seat and entitlement figures above are this deployment&apos;s own and are real
-              either way.
+              The seat and limit figures above are still correct.
             </p>
           </div>
         </Card>
       ) : data.customer === null ? (
         <Card title="This organization has never started a checkout">
           <div className="px-4 py-4 text-[13px] leading-6 text-muted">
-            There is no Stripe customer for it, so there is nothing to refund, credit or cancel.
-            The seat and entitlement figures above are still the real ones, and a hand written
-            grant is how an organization gets more than its plan without paying.
+            It has no Stripe customer, so there is nothing to refund, credit or cancel. The seat
+            and limit figures above are still correct. A manual grant can give it more than its
+            plan allows, without payment.
           </div>
         </Card>
       ) : null}
@@ -364,13 +362,13 @@ function Subscriptions({
                       kind: "select",
                       options: ["yes", "no"],
                       initial: "yes",
-                      hint: "Whether the provider charges or credits the difference now. Required by the route: there is no default, because the two answers are different amounts of money.",
+                      hint: "Whether the provider charges or credits the difference now. You must choose, because the amounts differ.",
                     },
                   ]}
                   onDone={reload}
                 >
-                  Moves them onto a different price at the provider. The plan column on the
-                  organization is what quotas are derived from and is changed separately.
+                  Moves them to a different price at the provider. This does not change their
+                  limits. Change the organization's plan separately for that.
                 </MoneyButton>
                 <MoneyButton
                   label="Extend trial"
@@ -383,7 +381,7 @@ function Subscriptions({
                   ]}
                   onDone={reload}
                 >
-                  Pushes the end of the trial out. They are not charged until it passes.
+                  Moves the end of the trial. They are not charged until it passes.
                 </MoneyButton>
                 <MoneyButton
                   label="Discount"
@@ -397,7 +395,7 @@ function Subscriptions({
                       label: "Coupon",
                       kind: "text",
                       initial: "",
-                      hint: "The coupon id as it exists at the provider. This screen cannot create one.",
+                      hint: "The coupon id from the provider. You cannot create one here.",
                     },
                   ]}
                   onDone={reload}
@@ -427,8 +425,8 @@ function Subscriptions({
                     danger
                     onDone={reload}
                   >
-                    Ends the subscription at the provider. What that does to their access depends
-                    on the plan column on the organization, which this does not change.
+                    Ends the subscription at the provider. Their access depends on the
+                    organization's plan, which this does not change.
                   </MoneyButton>
                 )}
               </span>
@@ -439,7 +437,7 @@ function Subscriptions({
   ];
 
   return (
-    <Card title="Subscriptions" note="Read from Stripe, not from the local mirror.">
+    <Card title="Subscriptions" note="Read directly from Stripe.">
       <DataTable
         columns={columns}
         rows={data.subscriptions}
@@ -447,8 +445,8 @@ function Subscriptions({
         empty={
           <EmptyList title="No subscription">
             {data.takesPayment
-              ? "This customer has no subscription at the provider. They are on whatever the organization's plan column says, which is what quotas are derived from."
-              : "There is no Stripe configuration on this installation, so there is nowhere to read a subscription from."}
+              ? "This customer has no subscription at the provider. Their limits come from the organization's plan."
+              : "Stripe is not connected on this installation."}
           </EmptyList>
         }
       />
@@ -504,8 +502,8 @@ function Invoices({
                   fields={[]}
                   onDone={reload}
                 >
-                  Asks the provider to charge the card on file again. It fails the same way it
-                  failed last time if nothing about the card has changed.
+                  Asks the provider to charge the card on file again. It fails again if nothing
+                  about the card has changed.
                 </MoneyButton>
                 <MoneyButton
                   label="Resend"
@@ -533,8 +531,8 @@ function Invoices({
         keyOf={(i) => i.id}
         empty={
           <EmptyList title="No invoices">
-            Nothing has been billed to this customer yet. An invoice appears here the first time
-            the provider raises one.
+            Nothing has been billed to this customer yet. The first invoice appears here when
+            the provider creates it.
           </EmptyList>
         }
       />
@@ -610,13 +608,12 @@ function Charges({
                       kind: "select",
                       options: ["requested_by_customer", "duplicate", "fraudulent"],
                       initial: "requested_by_customer",
-                      hint: "The provider's own reason codes. Marking something fraudulent has consequences at the provider beyond this refund.",
+                      hint: "The provider's own reason codes. Marking a charge fraudulent has effects at the provider beyond this refund.",
                     },
                   ]}
                   onDone={reload}
                 >
-                  Money leaves the account and does not come back. The refund is recorded in the
-                  operator ledger below with your reason and cannot be undone from this screen.
+                  Money leaves the account and does not come back. The refund is recorded below with your reason. You cannot undo it here.
                 </MoneyButton>
               ),
           },
@@ -669,8 +666,8 @@ function Grants({ data }: { data: AdminBilling }) {
 
   return (
     <Card
-      title="Hand written grants"
-      note="Entitlement overrides live right now. Revoked and expired ones are not shown, because the route leaves them out rather than this screen filtering them."
+      title="Manual grants"
+      note="Limits changed for this organization now. Revoked and expired grants are not shown."
     >
       <DataTable
         columns={columns}
@@ -678,8 +675,8 @@ function Grants({ data }: { data: AdminBilling }) {
         keyOf={(g) => `${g.scope}:${g.feature}`}
         empty={
           <EmptyList title="No grants">
-            This organization gets exactly what its plan says. A grant here is how it gets more
-            without the plan changing, and it is issued from the entitlements surface.
+            This organization gets exactly what its plan allows. A grant can give it more
+            without a plan change.
           </EmptyList>
         }
       />
@@ -717,7 +714,7 @@ function Ledger({ data }: { data: AdminBilling }) {
   return (
     <Card
       title="What operators have done here"
-      note="This deployment's own ledger, which the provider has never heard of. The fifty most recent."
+      note="The fifty most recent billing actions taken from this portal. The provider does not have this list."
     >
       <DataTable
         columns={columns}
@@ -725,8 +722,8 @@ function Ledger({ data }: { data: AdminBilling }) {
         keyOf={(o) => o.idempotency_key}
         empty={
           <EmptyList title="Nobody has moved money on this account">
-            No refund, credit, plan change or cancellation has been made from this portal. Anything
-            done here lands in this table with the reason its operator typed.
+            Refunds, credits, plan changes and cancellations made here appear in this table,
+            each with its reason.
           </EmptyList>
         }
       />
@@ -740,7 +737,7 @@ function CreditCard({ data, reload }: { data: AdminBilling; reload: () => void }
     <Card title="Add credit">
       <div className="px-4 py-4">
         <p className="mb-3 max-w-[62ch] text-[13px] leading-6 text-muted">
-          Credit is spent against future invoices at the provider. It is not a refund: nothing goes
+          Credit pays for future invoices at the provider. It is not a refund, and nothing goes
           back to a card. Current credit is{" "}
           <span className="tnum font-medium text-ink">
             {money(data.customer?.creditMinor ?? 0, currency)}
@@ -839,7 +836,7 @@ function MoneyButton({
 
   async function send() {
     if (reason.trim().length < 8) {
-      setError("Say why, in at least eight characters. It is recorded against the money.");
+      setError("Say why, in at least eight characters. It is recorded with the action.");
       return;
     }
     setBusy(true);
@@ -862,8 +859,8 @@ function MoneyButton({
       // operator trusting the double press guard and pressing again.
       setDone(
         result.replayed
-          ? "Already done. That key had run before, so nothing happened a second time."
-          : "Done. It is in the ledger below with your reason.",
+          ? "Already done. Nothing happened a second time."
+          : "Done. It is listed below with your reason.",
       );
       onDone();
     } catch (err) {
@@ -950,7 +947,7 @@ function MoneyButton({
           ))}
           <Field
             label="Reason"
-            hint="At least eight characters. Written into this deployment's own ledger beside the amount, and read by whoever asks about this later."
+            hint="At least eight characters. Recorded beside the amount, for anybody who asks later."
           >
             <input
               className={inputClass}

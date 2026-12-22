@@ -119,7 +119,7 @@ export function useWindow<T>(
         const err =
           e instanceof ApiError
             ? e
-            : new ApiError("The control plane could not be reached.", 0, "NETWORK");
+            : new ApiError("Antifailure could not be reached.", 0, "NETWORK");
         if (blank || !loaded.current) {
           setState({ status: "error", items: [], error: err, more: false, limit });
         } else {
@@ -204,7 +204,7 @@ export function WindowFooter({
       ? // The weaker claim, said in weaker words. At the cap there is no extra
         // row to ask for, so a full window means there may be more rather than
         // that there are.
-        `This is the newest ${label}, which is as many as the control plane answers with. There may be older ones behind it.`
+        `This is the newest ${label}, the most this page can show. There may be older ones.`
       : more
         ? `Showing the newest ${label}. There are more.`
         : `All ${label}.`;

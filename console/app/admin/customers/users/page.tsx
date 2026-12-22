@@ -62,7 +62,7 @@ export default function CustomersUsersPage() {
   return (
     <AdminPage
       href="/admin/customers/users"
-      lede="Every organization and every account on this installation. Counts are live rather than billed figures."
+      lede="Every organization and every account on this installation. The counts are live, and are not billed amounts."
     >
       {view === "organizations" ? (
         <Organizations search={orgSearch} setSearch={setOrgSearch} view={view} setView={setView} />
@@ -169,7 +169,7 @@ function Organizations({
               >
                 {search
                   ? "Nothing on this installation has that name or slug. Clear the search to see every organization."
-                  : "Nobody has created an organization here. The first sign-in that creates one shows up in this table."}
+                  : "The first organization created here appears in this table."}
               </EmptyList>
             }
             footer={
@@ -278,7 +278,7 @@ function People({
                 <EmptyList title={search ? "No account matches that" : "Nobody has signed in yet"}>
                   {search
                     ? "No account on this installation has that login or email address. Clear the search to see every account."
-                    : "No account exists here yet. The first sign-in creates one and it shows up in this table."}
+                    : "The first person to sign in appears in this table."}
                 </EmptyList>
               }
               footer={
@@ -423,8 +423,7 @@ function PersonDrawer({
             {(rows) =>
               rows.length === 0 ? (
                 <EmptyList title="No sessions">
-                  This account has not signed in, or every session it held has been swept. Sessions
-                  are removed once they have expired.
+                  This account has not signed in, or its sessions have expired and were removed.
                 </EmptyList>
               ) : (
                 <ul className="divide-y divide-rule">
@@ -490,13 +489,12 @@ function PersonDrawer({
             <p className="text-[13px] leading-6 text-muted">
               <strong className="font-medium text-ink">What this does:</strong> every session this
               account holds stops working on its next request, and it cannot sign in again until
-              restored. This is not the same as suspending an organization, which only stops new
-              work.
+              restored. Suspending an organization is different: it only stops new work.
             </p>
             <div className="mt-4">
               <Field
                 label="Reason"
-                hint="Recorded in the operator audit chain. Required."
+                hint="Recorded in the operator log. Required."
               >
                 <input
                   className={inputClass}

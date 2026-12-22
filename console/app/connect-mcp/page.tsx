@@ -170,7 +170,7 @@ function Connection() {
         </div>
       </dl>
       {writeError ? <p role="alert" className="mt-4 text-[13px] leading-6 text-fail">{writeError}</p> : null}
-      {!csrf ? <p role="alert" className="mt-4 text-[13px] leading-6 text-fail">Your session could not authorize this request. Reload the page to check your session again.</p> : null}
+      {!csrf ? <p role="alert" className="mt-4 text-[13px] leading-6 text-fail">You cannot approve this request yet. Reload the page to check your session again.</p> : null}
       <div className="mt-6 grid grid-cols-2 gap-3">
         <Button variant="primary" onClick={() => void approve()} busy={busy} disabled={!csrf} full>{busy ? "Approving" : "Approve"}</Button>
         <Button onClick={() => setDeclined(true)} disabled={busy} full>Decline</Button>

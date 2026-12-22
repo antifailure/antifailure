@@ -23,7 +23,7 @@ export const metadata: Metadata = {
     default: "Antifailure",
     template: "%s · Antifailure",
   },
-  description: "The Antifailure control plane.",
+  description: "Your Antifailure environments, runs and settings.",
   // A console has nothing a search engine should hold. Every page behind it is
   // a tenant's data and every page in front of it is a sign-in form.
   robots: { index: false, follow: false },

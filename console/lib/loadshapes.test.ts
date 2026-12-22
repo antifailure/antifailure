@@ -884,7 +884,7 @@ describe('reading a pasted exploration document', () => {
     assert.equal(read.explorations.length, 0)
     assert.ok(read.refusal)
     assert.match(read.refusal, /3 of its goals were blocked/)
-    assert.match(read.refusal, /rather than a finding about the application/)
+    assert.match(read.refusal, /The runner or the environment failed to start/)
   })
 
   test('an empty list with nothing blocked says something different', () => {
@@ -897,7 +897,7 @@ describe('reading a pasted exploration document', () => {
   test('a document that is neither names what it looked for', () => {
     const read = readExplorations({ workflows: [] })
     assert.ok(read.refusal)
-    assert.match(read.refusal, /explorations array/)
+    assert.match(read.refusal, /explorations list/)
     for (const junk of [null, 42, 'a string', [1, 2]]) {
       const r = readExplorations(junk)
       assert.equal(r.explorations.length, 0)
@@ -950,7 +950,7 @@ describe('what decided a verdict', () => {
   test('a failure with rows that all held says which absence it is', () => {
     const said = whatDecidedIt('fail', [t('pass', 'a'), t('pass', 'b')])
     assert.ok(said)
-    assert.match(said, /Nothing in the thresholds below broke/)
+    assert.match(said, /No threshold below broke/)
   })
 
   test('a failure with no rows at all says something different', () => {

@@ -72,7 +72,7 @@ function MaskingRules() {
   return (
     <Card
       title="Masking rules"
-      note="A rule nobody confirmed is a column that is not being transformed."
+      note="Until a rule is confirmed, its column is copied without masking."
     >
       <FilterBar
         search={{
@@ -106,25 +106,22 @@ function MaskingRules() {
                   title="No rule matches that"
                   action={<Button onClick={() => setSearch("")}>Clear the search</Button>}
                 >
-                  Nothing has that repository, table, column or transform under the filter above.
+                  Nothing matches that search with the filter above.
                 </EmptyList>
               ) : scope === "unconfirmed" ? (
                 <EmptyList title="Every suggested rule has been confirmed">
-                  No column on this installation is waiting for a human to agree with the scanner.
-                  This is the answer you want: nothing a scan flagged is going into a twin
-                  untransformed because nobody looked at it.
+                  No suggested rule is waiting for approval, so every column a scan flagged has
+                  been reviewed.
                 </EmptyList>
               ) : scope === "confirmed" ? (
                 <EmptyList title="No rule is in effect">
-                  Nothing on this installation has a confirmed masking rule. If there are golden
-                  versions below, they were produced without one, which means no column is being
-                  transformed on any copy.
+                  No masking rule is confirmed. Any masked copies listed below were made without
+                  one, so no column in them is masked.
                 </EmptyList>
               ) : (
                 <EmptyList title="No masking rule exists">
-                  Nothing has been scanned yet, or every scan found nothing to mask. A rule appears
-                  here when the classifier proposes one, which happens on the first scan of a
-                  repository.
+                  Rules appear here when the first scan of a repository suggests them. Nothing
+                  has been scanned yet, or no scan found anything to mask.
                 </EmptyList>
               )
             }
@@ -194,7 +191,7 @@ const MASKING_COLUMNS: Column<MaskingRule>[] = [
       ) : (
         <span className="flex flex-wrap items-center gap-1.5">
           <Badge tone="warn">not confirmed</Badge>
-          <span className="text-[12px] text-muted">the column is not transformed</span>
+          <span className="text-[12px] text-muted">the column is not masked</span>
         </span>
       ),
   },
@@ -228,14 +225,14 @@ function GoldenVersions() {
 
   return (
     <Card
-      title="Golden data versions"
-      note="The scanned copies a twin can be built from, and whether anything attested to them."
+      title="Masked copies"
+      note="The database copies a twin can start from, and whether each has a verified scan report."
     >
       <FilterBar
         search={{
           value: search,
           onChange: setSearch,
-          label: "Search golden versions by repository or version",
+          label: "Search masked copies by repository or version",
           placeholder: "Repository or version",
         }}
         filters={[
@@ -263,23 +260,20 @@ function GoldenVersions() {
                   title="No version matches that"
                   action={<Button onClick={() => setSearch("")}>Clear the search</Button>}
                 >
-                  Nothing has that repository or version under the filter above.
+                  Nothing matches that search with the filter above.
                 </EmptyList>
               ) : scope === "unverified" ? (
-                <EmptyList title="Every golden version was verified">
-                  Every scanned copy on this installation carries an attestation. Nothing is being
-                  cloned into a twin from data nobody signed off.
+                <EmptyList title="Every masked copy was verified">
+                  Every masked copy has a verified scan report.
                 </EmptyList>
               ) : scope === "verified" ? (
                 <EmptyList title="No version has been verified">
-                  Nothing on this installation carries an attestation. Every twin built from these
-                  copies was built from data nobody proved the shape of.
+                  No masked copy has a verified scan report. Twins made from these copies use
+                  data that was not verified.
                 </EmptyList>
               ) : (
                 <EmptyList title="Nothing has been scanned">
-                  No repository on this installation has produced a golden version. The first scan
-                  the engine runs will make one, and every twin after it names the version it was
-                  built from.
+                  The first masked copy a repository makes appears here.
                 </EmptyList>
               )
             }
@@ -327,7 +321,7 @@ const GOLDEN_COLUMNS: Column<GoldenVersion>[] = [
   },
   {
     key: "verified",
-    header: "Attestation",
+    header: "Scan report",
     cell: (g) => (g.verified ? <Badge tone="pass">verified</Badge> : <Badge tone="warn">none</Badge>),
   },
   {
@@ -381,34 +375,26 @@ function NotWired() {
     <Card title="What this page cannot tell you">
       <div className="space-y-3 px-4 py-4 text-[13px] leading-6 text-muted">
         <p>
-          Everything above is read from two tables: the golden versions a scan produced, and the
-          masking rules it proposed. Nothing else about a customer's data exists in this control
-          plane, so three questions have no answer here and will not get one from a filter.
+          This page knows only the masked copies and the masking rules. Nothing else about a
+          customer's data is stored here, so three questions have no answer.
         </p>
         <ul className="space-y-2">
           <li>
-            <span className="font-medium text-ink">Which database was cloned.</span> There is no
-            record of a customer&apos;s live database connection anywhere in the schema. The engine
-            reads it from the customer&apos;s own manifest and this control plane never sees it,
-            which is deliberate: a credential it does not hold is a credential it cannot leak.
+            <span className="font-medium text-ink">Which database was cloned.</span> The customer&apos;s database connection is never sent here. The af command reads it where the customer runs it.
           </li>
           <li>
             <span className="font-medium text-ink">When a twin was restored, and to what.</span>{" "}
-            There is no snapshot ledger and no restore history. A twin names the golden version it
-            was built from and nothing records the act of building it, so the closest answer is the
-            twin&apos;s own creation time.
+            Restores are not recorded. A twin shows which masked copy it was made from, and the
+            closest time is when the twin was created.
           </li>
           <li>
-            <span className="font-medium text-ink">How old the copy is.</span> A golden version
-            carries the moment the row was written, not the moment the source data was read. On a
-            scan that took an hour those are an hour apart, and this page will not present one as
-            the other.
+            <span className="font-medium text-ink">How old the copy is.</span> The time shown is when the copy was recorded. The source data was read earlier, by
+            as long as the scan took.
           </li>
         </ul>
         <p>
-          What would enable all three is one table recording each scan and each restore as an event
-          with its source, its duration and its outcome, written by the engine on the same path that
-          writes the golden version today.
+          To answer all three, the af command would have to report each scan and restore, with
+          its source, duration and result.
         </p>
       </div>
     </Card>

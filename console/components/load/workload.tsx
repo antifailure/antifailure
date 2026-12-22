@@ -99,7 +99,7 @@ function Start({
   return (
     <Card
       title="Start a run"
-      note="Dispatches your own workflow in your own repository, against an environment that is already up."
+      note="Starts the GitHub workflow in your repository, against an environment that is already up."
     >
       {environments.status === "error" && environments.error ? (
         <LoadError
@@ -132,8 +132,8 @@ function Start({
                 }
               >
                 {otherRepos > 0
-                  ? `This workload names routes and workflows out of ${detail.workload.repository ?? "its own repository"}'s manifest, so it can only run against an environment of that repository. The ones that are up belong to others.`
-                  : "This needs a twin to run against. Ask for an environment, and this fills once the engine reports it is up."}
+                  ? `This workload belongs to ${detail.workload.repository ?? "its own repository"} and needs an environment from that repository. The ones that are up belong to others.`
+                  : "This needs an environment to run against. Ask for one, and it appears here when it is up."}
               </Empty>
             );
           }
@@ -160,7 +160,7 @@ function Start({
                     started.dispatched
                       ? `Asked GitHub to run it${started.runId ? `, as ${started.runId}` : ""}. ${started.note ?? ""}`.trim()
                       : (started.note ??
-                        "That request had already been made, so this is the run it produced rather than a second one."),
+                        "You already made this request, so this is the run it started."),
                   );
                   onStarted();
                 } catch (err) {
@@ -186,7 +186,7 @@ function Start({
                 </Field>
                 <Field
                   label="Version"
-                  hint="Latest means whichever is newest when the run starts, which is what a Run button means. Naming one pins it."
+                  hint="Latest uses the newest version when the run starts. Choose one to keep it fixed."
                 >
                   <select
                     className={inputClass}
@@ -228,12 +228,12 @@ function Start({
                   undeclared input with a 422 that looks exactly like the file
                   being missing. */}
               <p className="mt-4 max-w-[74ch] border-t border-rule pt-3 text-[12px] leading-6 text-dim">
-                This does not run anything here. It asks GitHub to run{" "}
+                This asks GitHub to run{" "}
                 <code className="font-mono">.github/workflows/antifailure.yml</code> on the
-                environment's own branch, which is what keeps your database and your credentials
-                inside your own cloud. A scenario or an exploration needs the inputs the current{" "}
-                <code className="font-mono">examples/github-workflow.yml</code> declares; against an
-                older copy GitHub refuses the dispatch and the run is recorded here saying so.
+                environment's branch, so your database and credentials stay in your own cloud. A
+                scenario or an exploration needs the inputs in the current{" "}
+                <code className="font-mono">examples/github-workflow.yml</code>. With an older
+                copy, GitHub refuses and the run says so.
               </p>
             </form>
           );
@@ -300,8 +300,8 @@ function NewVersion({
             );
             setNote(
               saved.created
-                ? `Saved as v${saved.version}. The next run uses it unless somebody pins an older one.`
-                : (saved.note ?? "Nothing changed, so nothing was added."),
+                ? `Saved as v${saved.version}. The next run uses it unless you choose an older one.`
+                : (saved.note ?? "Nothing changed, so no version was added."),
             );
             setNotes("");
             onSaved();
@@ -327,9 +327,8 @@ function NewVersion({
 
         {promoted ? (
           <p className="mt-3 max-w-[74ch] text-[12px] leading-6 text-dim">
-            This workload was promoted from an exploration, so its version carries the manifest
-            block a person has to paste into the repository. A version saved here keeps that block
-            rather than dropping it.
+            This workload came from an exploration, so it has a block to paste into your
+            repository. A version saved here keeps that block.
           </p>
         ) : null}
 
@@ -344,7 +343,7 @@ function NewVersion({
           </Button>
           {draft.unchanged && draft.body !== null ? (
             <p className="text-[12.5px] leading-6 text-dim">
-              This is exactly what v{head?.version} says, so there is nothing to add.
+              This is the same as v{head?.version}, so there is nothing to save.
             </p>
           ) : null}
           {error ? (
@@ -373,8 +372,7 @@ function Versions({ versions }: { versions: Version[] }) {
   if (versions.length === 0) {
     return (
       <Empty title="No versions">
-        A workload cannot be created without one, so an empty history here means
-        the record is incomplete rather than that nothing has been written.
+        Every workload has at least one version, so this record is incomplete.
       </Empty>
     );
   }
@@ -434,8 +432,7 @@ function Versions({ versions }: { versions: Version[] }) {
                     <code className="break-all font-mono text-[11.5px]">
                       {v.bodyDigest.slice(0, 16)}
                     </code>
-                    . Two versions with the same digest say the same thing, which is why saving an
-                    unchanged form adds nothing.
+                    . Two versions with the same digest are the same.
                   </p>
                 ) : null}
               </div>
@@ -470,8 +467,7 @@ function RunsCard({
         <TableSkeleton rows={4} cols={5} />
       ) : state.items.length === 0 ? (
         <Empty title="Never run">
-          This workload is defined and has never been sent anywhere. Start it
-          above and the result lands here.
+          Start this workload above, and its result appears here.
         </Empty>
       ) : (
         <>
@@ -484,7 +480,7 @@ function RunsCard({
                       looking for, and a truncated one leading the row reads as
                       a word that got cut off. */}
                   <Th>Requested</Th>
-                  <Th>Verdict</Th>
+                  <Th>Result</Th>
                   <Th>State</Th>
                   <Th>Version</Th>
                   <Th>Environment</Th>
@@ -499,7 +495,7 @@ function RunsCard({
                         <When value={r.requestedAt} />
                       </CellLink>
                     </Td>
-                    <Td label="Verdict">
+                    <Td label="Result">
                       <VerdictBadge verdict={r.verdict} />
                     </Td>
                     <Td label="State">
@@ -559,7 +555,7 @@ function Archive({ slug, onArchived }: { slug: string; onArchived: () => void })
         </p>
       ) : (
         <p className="text-[12.5px] leading-6 text-muted">
-          Archived, not deleted: every run of it stays readable.
+          This hides the workload. You can still read every run of it.
         </p>
       )}
       <Button
@@ -622,8 +618,7 @@ export function WorkloadDetailView({
         title="That workload is not here"
         action={<Button onClick={onClose}>Back to Load</Button>}
       >
-        The address names a workload that does not exist, that has been
-        archived, or that belongs to another organization.
+        This workload does not exist, was archived, or belongs to another organization.
       </Empty>
     );
   }
@@ -659,7 +654,7 @@ export function WorkloadDetailView({
           </p>
         ) : null}
         <Facts columns={3}>
-          <Fact label="Name in the manifest">
+          <Fact label="Short name">
             <code className="break-all font-mono text-[12.5px]">{detail.workload.slug}</code>
           </Fact>
           <Fact label="Runs">{count(detail.workload.runs)}</Fact>
@@ -674,9 +669,8 @@ export function WorkloadDetailView({
           <BodyView body={head?.body ?? null} />
           {head?.body?.kind === "browser_workflow" && head.body.manifestBlock === null ? (
             <p className="px-4 pb-4 text-[12.5px] leading-6 text-dim">
-              The {knobs.selects}s named above have to already be in{" "}
-              <code className="font-mono">antifailure.yaml</code>. This version was written here
-              rather than promoted, so it carries no block to paste.
+              The {knobs.selects}s named above must already be in{" "}
+              <code className="font-mono">antifailure.yaml</code>. This version was written here, so it has no block to paste.
             </p>
           ) : null}
         </div>
@@ -692,7 +686,7 @@ export function WorkloadDetailView({
 
       <Card
         title="Versions"
-        note="Immutable, and a run records which one it used. Changing what this runs writes a new one beside them."
+        note="A version never changes. Each change adds a new one, and a run records the one it used."
         actions={
           canEdit ? (
             <Button onClick={() => setEditing((e) => !e)}>
@@ -709,7 +703,7 @@ export function WorkloadDetailView({
             product lacks the feature or their role lacks the permission. */}
         {canEdit ? null : (
           <p className="border-b border-rule px-4 py-2.5 text-[12.5px] leading-6 text-muted">
-            Your role can read these and cannot add one. An owner or an admin can change it on the
+            Your role can read these but cannot add one. An owner or an admin can change it on the
             Members page.
           </p>
         )}
@@ -719,14 +713,12 @@ export function WorkloadDetailView({
       {detail.workload.kind === "exploration" ? (
         <Card
           title="Turn what it found into a workflow"
-          note="An exploration finds a route. A workflow runs it every time."
+          note="A workflow repeats the path an exploration found."
         >
           <div className="px-4 py-4">
             <p className="max-w-[74ch] text-[12.5px] leading-6 text-muted">
-              Promotion compiles the document{" "}
-              <code className="font-mono">af explore --json</code> prints into a browser workflow,
-              and says in full what it could not carry across. It is on the Load page rather than
-              here because it takes that document, which lives with whoever ran the command.
+              On the Load page, paste what <code className="font-mono">af explore --json</code>{" "}
+              printed. It becomes a browser workflow, with a list of anything left out.
             </p>
             <div className="mt-3">
               <Button onClick={() => onPromote(detail.workload.slug)}>Promote an exploration</Button>
@@ -736,7 +728,7 @@ export function WorkloadDetailView({
       ) : null}
 
       {head?.body?.kind === "browser_workflow" && head.body.manifestBlock ? (
-        <Card title="The manifest block" note="Until this is committed, nothing can run this version.">
+        <Card title="The block to paste" note="Commit this before you run this version.">
           <ManifestBlock block={head.body.manifestBlock} heading="Paste into antifailure.yaml" />
           {head.body.dropped.length > 0 ? <Dropped dropped={head.body.dropped} /> : null}
         </Card>
@@ -806,8 +798,7 @@ export function NewWorkload({ onCreated }: { onCreated: (slug: string) => void }
         <TableSkeleton rows={2} cols={3} />
       ) : repositories.data.length === 0 ? (
         <Empty title="No repository connected">
-          A workload selects out of a repository's manifest, so there is nothing
-          for one to name until the GitHub App is installed on at least one.
+          A workload belongs to a repository. Install the GitHub App on at least one first.
         </Empty>
       ) : (
         (() => {
@@ -858,7 +849,7 @@ export function NewWorkload({ onCreated }: { onCreated: (slug: string) => void }
                 </Field>
                 <Field
                   label="Kind"
-                  hint="Chosen once. A workload cannot change kind afterwards, because the versions already written are in the old kind's shape."
+                  hint="You cannot change this later."
                 >
                   <select
                     className={inputClass}
@@ -874,7 +865,7 @@ export function NewWorkload({ onCreated }: { onCreated: (slug: string) => void }
                 </Field>
                 <Field
                   label="Name"
-                  hint="What this is, for a person reading a list of them."
+                  hint="What people see in the list."
                 >
                   <input
                     className={inputClass}
@@ -885,7 +876,7 @@ export function NewWorkload({ onCreated }: { onCreated: (slug: string) => void }
                 </Field>
                 <Field
                   label="Short name"
-                  hint="How it is addressed. It appears in the address bar and cannot be changed."
+                  hint="It appears in the address bar, and you cannot change it later."
                   error={slugTouched ? slugError : null}
                 >
                   <input

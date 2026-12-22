@@ -49,7 +49,7 @@ function Selection({ names, noun }: { names: string[]; noun: string }) {
   if (names.length === 0) {
     return (
       <span className="text-muted">
-        Nothing named, so every {noun} the manifest declares
+        None named, so it runs every {noun} in antifailure.yaml
       </span>
     );
   }
@@ -86,8 +86,7 @@ export function BodyView({ body, manifest = false }: { body: Body | null; manife
   if (body === null) {
     return (
       <Empty title="This version cannot be read">
-        The stored definition is not in the shape this kind of workload uses.
-        That is a gap in the record rather than a workload that does nothing.
+        The saved settings do not match this kind of workload, so they cannot be shown.
       </Empty>
     );
   }
@@ -98,7 +97,7 @@ export function BodyView({ body, manifest = false }: { body: Body | null; manife
       <Facts>
         <Fact label="Duration">
           {body.durationSeconds === null ? (
-            <span className="text-muted">Not set, so af load run sends for its own default</span>
+            <span className="text-muted">Not set, so af load run uses its default</span>
           ) : (
             seconds(body.durationSeconds)
           )}
@@ -146,7 +145,7 @@ export function BodyView({ body, manifest = false }: { body: Body | null; manife
         </Fact>
         <Fact label="Duration">
           {body.durationSeconds === null ? (
-            <span className="text-muted">Not set, so af load sql runs for its own default</span>
+            <span className="text-muted">Not set, so af load sql uses its default</span>
           ) : (
             seconds(body.durationSeconds)
           )}
@@ -177,7 +176,7 @@ export function BodyView({ body, manifest = false }: { body: Body | null; manife
         </Fact>
         <Fact label="Seed">
           {body.seed === null ? (
-            <span className="text-muted">Not set, so the manifest's own seed</span>
+            <span className="text-muted">Not set, so the seed in antifailure.yaml</span>
           ) : (
             <code className="break-all font-mono text-[12.5px]">{body.seed}</code>
           )}
@@ -222,15 +221,13 @@ export function ManifestBlock({ block, heading }: { block: string; heading?: str
         <CopyButton
           value={block}
           label="Copy the block"
-          said="Manifest block copied to the clipboard"
+          said="Workflow block copied to the clipboard"
         />
       </div>
       <p className="mt-1 max-w-[74ch] text-[12.5px] leading-6 text-muted">
-        This block has to be in the repository before anything can run this
-        version. The control plane cannot put a file in your repository, and{" "}
-        <code className="font-mono">af test --only</code> selects out of the
-        manifest, so until this is committed the selection above names a
-        workflow that does not exist.
+        Commit this block to your repository before you run this version.{" "}
+        <code className="font-mono">af test --only</code> reads workflows from antifailure.yaml,
+        so it cannot find this one until then.
       </p>
       {/* overflow-x-auto by hand rather than the shared .scroll-x helper, which
           turns itself off below 640px because the tables it was written for
@@ -254,7 +251,7 @@ export function Dropped({ dropped }: { dropped: string[] }) {
   return (
     <div className="border-t border-rule px-4 py-4">
       <p className="text-[11px] font-medium uppercase tracking-[0.08em] text-dim">
-        What the compilation did not carry
+        What was left out
       </p>
       <ul className="mt-2 space-y-2">
         {dropped.map((d) => (
@@ -281,7 +278,7 @@ export function KnobNotes({ kind }: { kind: Kind }) {
   return (
     <div className="mt-4 border-t border-rule pt-3">
       <p className="text-[11px] font-medium uppercase tracking-[0.08em] text-dim">
-        Not settable on this kind
+        Not available for this kind
       </p>
       <ul className="mt-2 space-y-1.5">
         {knobs.refused.map((r) => (
@@ -518,7 +515,7 @@ export function BodyFields({ kind, draft }: { kind: Kind; draft: BodyDraft }): R
           label={`${knobs.selects.charAt(0).toUpperCase()}${knobs.selects.slice(1)}s`}
           hint={
             knobs.select === "required"
-              ? `Comma separated names out of the manifest. Required: running everything it declares would change what this workload does the day somebody adds one.`
+              ? `Names from antifailure.yaml, separated by commas. Required, so that a name added later does not change this workload.`
               : (knobs.emptyMeans ?? undefined)
           }
           error={shown("select")}
@@ -563,7 +560,7 @@ export function BodyFields({ kind, draft }: { kind: Kind; draft: BodyDraft }): R
       {knobs.concurrency ? (
         <Field
           label="Concurrency"
-          hint="Ceiling on requests in flight."
+          hint="The most requests in flight at once."
           error={shown("concurrency")}
         >
           <input
@@ -581,8 +578,8 @@ export function BodyFields({ kind, draft }: { kind: Kind; draft: BodyDraft }): R
           label="Seed"
           hint={
             knobs.seed === "number"
-              ? "A whole number. The same seed plans the same schedule."
-              : "Any string. The same seed walks the same way."
+              ? "A whole number. The same seed gives the same schedule."
+              : "Any text. The same seed takes the same path."
           }
           error={shown("seed")}
         >

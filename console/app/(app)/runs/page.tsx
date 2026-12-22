@@ -219,11 +219,11 @@ function Detail({ runId, onClose }: { runId: string; onClose: () => void }) {
         </Loaded>
       </Card>
 
-      <Card title="Verdicts" note="One per workflow the runner exercised.">
+      <Card title="Verdicts" note="One result for each workflow in this run.">
         <Loaded state={verdicts} skeleton={<TableSkeleton rows={3} cols={4} />}>
           {(rows) =>
             rows.length === 0 ? (
-              <Empty title="No verdicts">{noVerdictsReason(run.data?.state)}</Empty>
+              <Empty title="No results">{noVerdictsReason(run.data?.state)}</Empty>
             ) : (
               <>
               <NothingVerified values={rows.map((v) => v.value)} />
@@ -232,8 +232,8 @@ function Detail({ runId, onClose }: { runId: string; onClose: () => void }) {
                   <thead>
                     <tr>
                       <Th>Workflow</Th>
-                      <Th>Persona</Th>
-                      <Th>Verdict</Th>
+                      <Th>Test user</Th>
+                      <Th>Result</Th>
                       <Th>Summary</Th>
                       <Th numeric>Steps</Th>
                       <Th numeric>Duration</Th>
@@ -244,8 +244,8 @@ function Detail({ runId, onClose }: { runId: string; onClose: () => void }) {
                       <Fragment key={`${v.workflow}-${i}`}>
                         <Row>
                           <Td mono>{v.workflow}</Td>
-                          <Td label="Persona">{v.persona ?? "--"}</Td>
-                          <Td label="Verdict">
+                          <Td label="Test user">{v.persona ?? "--"}</Td>
+                          <Td label="Result">
                             <Badge tone={toneFor(v.value)}>{v.value}</Badge>
                           </Td>
                           <Td label="Summary">{v.summary ?? "--"}</Td>
@@ -276,14 +276,14 @@ function Detail({ runId, onClose }: { runId: string; onClose: () => void }) {
 
       <Card
         title="Artifacts"
-        note="The recordings the runner uploaded for each workflow. Retention is a policy decision, so an artifact that was dropped says so rather than vanishing."
+        note="The recordings uploaded for each workflow. One that was not kept is marked."
       >
         <Loaded state={artifacts} skeleton={<TableSkeleton rows={3} cols={5} />}>
           {(rows) =>
             rows.length === 0 ? (
               <Empty title="No artifacts">
                 Nothing was stored for this run. Recordings stay on the machine that ran it
-                unless an administrator turns on artifact storage in Settings.
+                unless an admin turns on artifact storage in Settings.
               </Empty>
             ) : (
               <TableWrap>
@@ -403,8 +403,8 @@ function PullRequestReport({ pr, commit }: { pr: number; commit: string | null }
         r === null ? (
           <Card title="Report">
             <Empty title="No report yet">
-              No check on this control plane is waiting on pull request #{pr}. It appears here the
-              moment a run reports one.
+              No run has reported on pull request #{pr} yet. The report appears here when one
+              does.
             </Empty>
           </Card>
         ) : (
@@ -439,15 +439,15 @@ function PullRequestReport({ pr, commit }: { pr: number; commit: string | null }
               </div>
             </Card>
             {r.markdown ? (
-              <Card title="Everything the run gathered" note="The engine's report in full, as it wrote it.">
+              <Card title="Full report" note="Everything this run reported.">
                 <ReportMarkdown source={r.markdown} />
               </Card>
             ) : (
-              <Card title="Everything the run gathered">
+              <Card title="Full report">
                 <Empty title="Nothing to show yet">
                   {pending
-                    ? "The run is still going. The report fills in the moment it reports."
-                    : "This run reported counts but no report body."}
+                    ? "The run is still going. The report appears here when it arrives."
+                    : "This run sent counts but no report."}
                 </Empty>
               </Card>
             )}
@@ -492,7 +492,7 @@ function Start({ onStarted }: { onStarted: () => void }) {
   return (
     <Card
       title="Start a run"
-      note="Dispatches your workflow in your repository, on the branch the environment is on."
+      note="Starts the GitHub workflow in your repository, on the environment's branch."
     >
       <Loaded state={environments} skeleton={<TableSkeleton rows={1} cols={3} />}>
         {(data) => {
@@ -500,9 +500,8 @@ function Start({ onStarted }: { onStarted: () => void }) {
           if (live.length === 0) {
             return (
               <Empty title="Create an environment first" action={<LinkButton href="/environments" variant="secondary">Set up an environment</LinkButton>}>
-                A run executes workflows against an isolated copy of your app.
-                Create that environment first, then return here to start a run
-                from its configured GitHub workflow.
+                A run tests your workflows in an environment, a temporary copy of your app.
+                Create one, then come back here to start a run.
               </Empty>
             );
           }
@@ -641,8 +640,8 @@ function Start({ onStarted }: { onStarted: () => void }) {
                 <p role={asked ? "status" : undefined} className="mt-2.5 text-[12px] leading-5 text-dim">
                   {asked ??
                     (kind === "agents"
-                      ? "Workflows are comma separated; empty runs all of them. A seed makes two runs decide the same way, so they can be compared."
-                      : "Every field is optional. Empty seconds leaves the default minute; scale multiplies production's rate, concurrency caps requests in flight, and a seed makes two runs send the same sequence.")}
+                      ? "Separate workflows with commas, or leave empty to run all. Use the same seed to compare two runs."
+                      : "Every field is optional. A run lasts one minute by default. Scale multiplies production's rate, and concurrency caps requests in flight. The same seed sends the same sequence.")}
                 </p>
               )}
             </form>
@@ -696,7 +695,7 @@ function Runs() {
 
   if (selected) {
     return (
-      <Page title="Run" lede="Verdicts and artifacts, as the runner reported them.">
+      <Page title="Run" lede="The results and files from this run.">
         <Detail runId={selected} onClose={() => router.push("/runs")} />
       </Page>
     );
@@ -704,7 +703,7 @@ function Runs() {
 
   if (prNumber !== null) {
     return (
-      <Page title="Run" lede={`Pull request #${prNumber}, as the control plane received it.`}>
+      <Page title="Run" lede={`The results for pull request #${prNumber}.`}>
         <div className="space-y-6">
           <PullRequestReport pr={prNumber} commit={commit} />
           {forPullRequest ? (
@@ -731,8 +730,7 @@ function Runs() {
           {(data) =>
             data.length === 0 ? (
               <Empty title="No runs yet" action={<LinkButton href="/cli#first-run" variant="secondary">Run your first workflow</LinkButton>}>
-                Creating an environment does not test it. Execute the workflows
-                in your manifest to get verdicts and evidence here.
+                Run the workflows in antifailure.yaml, and the results appear here.
               </Empty>
             ) : (
               <>

@@ -95,7 +95,7 @@ export function Promote({
       parseError = read.refusal;
     } catch {
       parseError =
-        "That is not JSON. It should be exactly what af explore --json printed, braces and all.";
+        "That is not JSON. Paste everything af explore --json printed, including the braces.";
     }
   }
   const picked = found.find((e) => e.name === chosen) ?? found[0] ?? null;
@@ -107,11 +107,10 @@ export function Promote({
     <Card>
       <div className="border-b border-rule px-4 py-3">
         <p className="max-w-[74ch] text-[12.5px] leading-6 text-muted">
-          This does not produce load. <code className="font-mono">af explore</code> drives a real
-          browser and this compiles what it reached into a workflow for your manifest, which{" "}
-          <code className="font-mono">af test</code> runs. Paste the document{" "}
-          <code className="font-mono">af explore --json</code> printed: it lives on the machine that
-          ran the command, and nothing sends it here on its own.
+          <code className="font-mono">af explore</code> uses your app in a real browser. This
+          page turns what it found into a workflow that <code className="font-mono">af
+          test</code> can run. Paste what <code className="font-mono">af explore --json</code>{" "}
+          printed on the machine that ran it.
         </p>
       </div>
 
@@ -126,8 +125,7 @@ export function Promote({
         <TableSkeleton rows={2} cols={2} />
       ) : repositories.data.length === 0 ? (
         <Empty title="No repository connected">
-          A workflow belongs to a repository's manifest, so there is nowhere to
-          put one until the GitHub App is installed on at least one.
+          A workflow belongs to a repository. Install the GitHub App on at least one first.
         </Empty>
       ) : (
         (() => {
@@ -179,7 +177,7 @@ export function Promote({
                 </Field>
                 <Field
                   label="Workload"
-                  hint="Optional. Left empty, this makes one named after the exploration; naming an existing browser workflow adds a version to it instead."
+                  hint="Optional. Leave empty to create one named after the exploration, or name a browser workflow to add a version to it."
                 >
                   <input
                     className={inputClass}
@@ -190,7 +188,7 @@ export function Promote({
                 </Field>
                 <Field
                   label="From which run"
-                  hint="Optional. The exploration run this document came from, so the version is attributed to it rather than to a paste."
+                  hint="Optional. The exploration run this came from, so the version records it."
                 >
                   <input
                     className={inputClass}
@@ -199,7 +197,7 @@ export function Promote({
                     placeholder="the run id"
                   />
                 </Field>
-                <Field label="Persona" hint="Optional. Who the workflow should sign in as.">
+                <Field label="Test user" hint="Optional. Who the workflow should sign in as.">
                   <input
                     className={inputClass}
                     value={persona}
@@ -249,7 +247,7 @@ export function Promote({
                   busy={busy}
                   disabled={picked === null || parseError !== null}
                 >
-                  {busy ? "Compiling" : "Compile a workflow"}
+                  {busy ? "Creating" : "Create the workflow"}
                 </Button>
                 {error ? (
                   <p role="alert" className="max-w-[74ch] text-[12.5px] leading-6 text-fail">
@@ -301,8 +299,8 @@ function Chooser({
         label={found.length === 1 ? "The exploration" : "Which exploration"}
         hint={
           found.length === 1
-            ? "One goal was explored, so this is the one that gets compiled."
-            : `${found.length} goals were explored. One workflow is compiled at a time.`
+            ? "One goal was explored, so this one is used."
+            : `${found.length} goals were explored. Choose one to turn into a workflow.`
         }
       >
         <select
@@ -321,7 +319,7 @@ function Chooser({
       </Field>
       {picked?.goal ? (
         <p className="mt-2 max-w-[74ch] text-[12.5px] leading-6 text-muted">
-          The goal, which becomes the workflow&apos;s expectation:{" "}
+          The goal, which becomes what the workflow checks:{" "}
           <span className="text-ink">{picked.goal}</span>
         </p>
       ) : null}
@@ -331,8 +329,8 @@ function Chooser({
           className="mt-2 max-w-[74ch] rounded-md bg-[rgba(138,90,0,0.07)] px-3 py-2 text-[12.5px] leading-6 text-warn"
         >
           {blocked
-            ? "This exploration was blocked, so nothing was explored and there is no path to compile. af explore --emit-workflow skips a blocked one outright; a workflow made from it would be made from a walk that never happened."
-            : "This exploration never reached its goal, so the workflow will assert something nobody has seen happen. It compiles, and it comes back unverified until the path exists."}
+            ? "This exploration was blocked, so there is no path to turn into a workflow. af explore --emit-workflow skips blocked ones too."
+            : "This exploration never reached its goal, so nobody has seen this workflow succeed. You can still create it, but it reports unverified until the path exists."}
         </p>
       ) : null}
     </div>
@@ -352,13 +350,13 @@ function Result({ result }: { result: Promotion }) {
     <div className="border-t border-rule">
       <div className="bg-[rgba(30,122,58,0.06)] px-4 py-3">
         <p role="status" className="max-w-[74ch] text-[12.5px] leading-6 text-ink">
-          Compiled into{" "}
+          Saved as{" "}
           <code className="break-all font-mono text-[12.5px]">{result.slug ?? "a workflow"}</code>
           {result.version === null ? "" : ` as v${result.version}`}
           {result.created
-            ? ", a workload that did not exist until now."
-            : ", added beside what that workload already said."}{" "}
-          It cannot run yet. The block below has to be in your repository first.
+            ? ", a new workload."
+            : ", a new version of that workload."}{" "}
+          It cannot run until the block below is in your repository.
         </p>
       </div>
 
@@ -375,11 +373,8 @@ function Result({ result }: { result: Promotion }) {
         <Dropped dropped={result.dropped} />
       ) : (
         <p role="alert" className="border-t border-rule px-4 py-4 text-[12.5px] leading-6 text-warn">
-          The control plane returned no notes about what the compilation did not carry. A
-          compilation always drops at least the expectation, because an exploration knows what it
-          was looking for and not what a passing page should say. An empty list here means
-          something lost them rather than that nothing was dropped, so read the compiled workflow
-          before trusting it.
+          The list of what was left out is missing. Something is always left out, such as the
+          text a passing page should show. Read the workflow before you trust it.
         </p>
       )}
 
@@ -387,9 +382,7 @@ function Result({ result }: { result: Promotion }) {
         <ManifestBlock block={result.manifestBlock} heading="Paste into antifailure.yaml" />
       ) : (
         <p className="px-4 py-4 text-[12.5px] leading-6 text-warn" role="alert">
-          The control plane did not return a manifest block for this promotion. Without one there is
-          nothing to paste, and <code className="font-mono">af test --only</code> will not find the
-          workflow this version selects.
+          The block to paste is missing. Without it, <code className="font-mono">af test --only</code> cannot find this workflow.
         </p>
       )}
     </div>

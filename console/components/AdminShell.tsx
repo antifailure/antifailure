@@ -59,8 +59,8 @@ function SignIn({ onSignedIn }: { onSignedIn: () => void }) {
   return (
     <Standalone title="Operator sign-in" width={400}>
       <Lede>
-        This is the platform&rsquo;s own portal. It is a separate account from your Antifailure
-        organization, and signing in here does not sign you in there.
+        This portal is for the people who run Antifailure. It uses a separate account from your
+        Antifailure organization.
       </Lede>
       <form onSubmit={submit} className="mt-7 grid gap-4" noValidate>
         <Field label="Email">
@@ -139,9 +139,8 @@ function Impersonating() {
   return (
     <Standalone title="This session is impersonating a customer" width={460} alert>
       <Lede>
-        This browser is currently signed in as a customer, and the operator portal is closed to it
-        until that ends. That is deliberate: starting an impersonation is itself an operator
-        action, so a session already inside one cannot take another.
+        This browser is signed in as a customer, so the operator portal is closed to it. End the
+        impersonation to come back.
       </Lede>
       <div className="mt-7 flex flex-wrap gap-2">
         {/* THE PRIMARY WAY OUT ENDS THE IMPERSONATION AND NOTHING ELSE.
@@ -415,7 +414,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
   // impersonating, and it refuses first, before the permission check. So the
   // moment an impersonation exists, admin.me answers 403 and this component
   // takes the branch below: an operator inside a customer's account was shown
-  // "The control plane did not answer" and a Try again button that could only
+  // "Antifailure did not answer" and a Try again button that could only
   // ever fail, with no way out on the screen at all.
   //
   // Nothing could produce that state until the routes that start one existed,
@@ -434,7 +433,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
   // that will not work.
   if (status === "error" && error && error.status !== 401) {
     return (
-      <Standalone title="The control plane did not answer" width={440} alert>
+      <Standalone title="Antifailure did not answer" width={440} alert>
         <Lede>{error.message}</Lede>
         <Reference id={error.requestId} />
         <div className="mt-7">

@@ -155,42 +155,42 @@ export const KIND_FACTS: Record<
   observed_load: {
     noun: "Observed load",
     command: "af load run",
-    what: "A weighted mix read from what production actually served, compiled from an OTLP export or an access log. The mix is the point: what breaks under real traffic is the page nobody thinks about that is nine percent of requests.",
+    what: "A traffic mix shaped like production's, built from an OTLP export or an access log.",
     reproducible:
-      "As a shape. The mix and the rate replay, and the generator is seeded so two runs send the same sequence. The individual production requests it was derived from do not replay.",
-    measures: "Requests, the rate it managed against the rate it aimed for, and latency per route.",
+      "In shape. Two runs send the same sequence at the same rate. The original production requests are not replayed.",
+    measures: "Requests, the rate reached against the rate asked for, and latency per route.",
   },
   http_scenario: {
     noun: "Scenario",
     command: "af load scenario",
-    what: "Journeys somebody wrote into the manifest and this version selects by name: steps in an order, with think time between them, and assertions that say what holding up means.",
+    what: "User journeys from antifailure.yaml. Each has steps in order, pauses between them, and pass criteria.",
     reproducible:
-      "Exactly. The same scenarios at the same seed plan the same requests in the same order.",
+      "Exactly. The same scenarios and seed give the same requests in the same order.",
     measures: "Requests and sessions, latency per route, and one row per assertion.",
   },
   browser_workflow: {
     noun: "Workflow",
     command: "af test",
-    what: "Workflows out of the manifest, driven in a real browser by an agent. This asks whether a journey still works, which is a different question from how fast it is under load.",
+    what: "Workflows from antifailure.yaml, which an agent runs in a real browser. This checks that a task still works. It does not measure speed under load.",
     reproducible:
-      "As an outcome rather than as a sequence. An agent reads the page it is on, so two runs can reach the same result by different routes.",
+      "By result. An agent reads each page, so two runs can take different steps to the same result.",
     measures: "One count per outcome across the workflows it selected, and the steps it took.",
   },
   exploration: {
     noun: "Exploration",
     command: "af explore",
-    what: "An agent choosing its own way through the application from a goal and a seed, which is the other way a route nobody wrote down gets found.",
-    reproducible: "At the same seed, the same wander.",
+    what: "An agent finds its own way through your app from a goal and a seed. It can find paths nobody wrote down.",
+    reproducible: "The same seed takes the same path.",
     measures: "Which goals were reached, and what the agent found on the way.",
   },
   sql_workload: {
     noun: "SQL workload",
     command: "af load sql",
-    what: "Clients on their own connections running whole transactions against the database directly. Everything else here goes through the application, so its number is the application's latency with the database somewhere inside it. This is the one that answers what a change to an index, a lock or a query did.",
+    what: "Clients that run whole transactions directly against the database. Use it to see what a change to an index, a lock or a query did.",
     reproducible:
-      "Exactly, as a sequence. The same mix at the same seed picks the same transactions in the same order on every client. What it does not reproduce is the values a derived mix binds: the statistics normalise them away, so it generates values of the types the server reported.",
+      "Exactly, in sequence. The same mix and seed pick the same transactions in the same order on every client. A derived mix does not keep the real values, so it generates new ones of the same types.",
     measures:
-      "Transactions per second and transaction latency, the cost of each statement, deadlocks and retries, how many of its own backends the server had inside a transaction at once, and the lock waits it was seen to suffer.",
+      "Transactions per second, latency, the cost of each statement, deadlocks, retries, transactions open at once, and lock waits.",
   },
 };
 
@@ -244,36 +244,36 @@ export const VERDICT_FACTS: Record<
   pass: {
     label: "Pass",
     conclusive: true,
-    meaning: "Everything that was evaluated held.",
+    meaning: "Everything that was checked held.",
   },
   fail: {
     label: "Fail",
     conclusive: true,
-    meaning: "At least one thing was evaluated and did not hold.",
+    meaning: "At least one check did not hold.",
   },
   flaky: {
     label: "Flaky",
     conclusive: true,
     meaning:
-      "The same check answered differently on repeat. That is a finding rather than a fluke: a result nobody can rely on is not a result. Flaky is not a pass.",
+      "The same check gave different answers when repeated. Flaky is not a pass.",
   },
   warn: {
     label: "Warn",
     conclusive: true,
     meaning:
-      "A real finding about the change that does not stop the merge. Something was looked at and something was found, which is why this is not a pass, and it was not judged bad enough to block, which is why it is not a failure.",
+      "A problem was found in this change, but it does not stop the merge. Warn is not a pass.",
   },
   blocked: {
     label: "Blocked",
     conclusive: false,
     meaning:
-      "The work never reached the application, so nothing here is a judgement about it. Blocked is not a pass.",
+      "The run never reached your app, so this says nothing about it. Blocked is not a pass.",
   },
   unverified: {
     label: "Unverified",
     conclusive: false,
     meaning:
-      "It finished and nothing could be evaluated, so it proved nothing either way. Unverified is not a pass.",
+      "It finished, but nothing could be checked. Unverified is not a pass.",
   },
 };
 
@@ -321,35 +321,35 @@ export const STATE_FACTS: Record<RunState, { label: string; meaning: string }> =
   requested: {
     label: "Requested",
     meaning:
-      "Recorded here and asked of GitHub Actions. No engine has picked it up yet, so nothing is running.",
+      "GitHub Actions was asked to start this. Nothing is running yet.",
   },
   accepted: {
     label: "Accepted",
-    meaning: "An engine has claimed this run and is bringing the environment up.",
+    meaning: "A runner picked this up and is starting the environment.",
   },
-  running: { label: "Running", meaning: "The engine is doing the work now." },
+  running: { label: "Running", meaning: "The run is in progress." },
   succeeded: {
     label: "Succeeded",
     meaning:
-      "The engine did the work and reported. What it FOUND is the verdict beside this, which is a separate answer: a run can succeed and fail every threshold in it.",
+      "The run finished and reported. Its result is shown separately, so a run can succeed and still fail every threshold.",
   },
   failed: {
     label: "Failed",
-    meaning: "The engine reported that the work itself failed.",
+    meaning: "The runner reported that the run itself failed.",
   },
   cancelled: {
     label: "Cancelled",
     meaning:
-      "Stopped before it finished, so anything measured covers only the part that ran and is not a measurement of the whole.",
+      "Stopped before it finished, so any numbers cover only the part that ran.",
   },
   timed_out: {
     label: "Timed out",
-    meaning: "The engine reported that it ran out of time before finishing.",
+    meaning: "The run ran out of time before it finished.",
   },
   abandoned: {
     label: "Abandoned",
     meaning:
-      "The deadline passed with no engine reporting. That is not a failure, because a failure is something an engine told us. It may well have run: what is missing is the report, not necessarily the work.",
+      "The deadline passed with no report. The run may still have happened. Abandoned is not a failure.",
   },
 };
 
@@ -554,17 +554,17 @@ export const KNOBS: Record<Kind, Knobs> = {
       {
         knob: "A selection",
         because:
-          "The shape comes from whatever the manifest points at, an OTLP export or an access log, so there is nothing here to name. af load run has no --only flag.",
+          "The traffic comes from an OTLP export or an access log, so there is nothing to name. af load run has no --only flag.",
       },
       {
         knob: "Concurrency",
         because:
-          "af load run has no --concurrency flag. Accepting one and running at the generator's own default would produce a run that did not do what its author asked, with nothing in the result saying so.",
+          "af load run has no --concurrency flag, so a value set here would be ignored.",
       },
       {
         knob: "Seed",
         because:
-          "af load run does take --seed, and a dispatch cannot carry one here: the workflow this product shipped before Studio declares four inputs, command, workflows, duration and scale, and sending a fifth is a 422 from GitHub. Observed load stays inside those four so it keeps working against every repository that has not copied the newer workflow.",
+          "af load run takes --seed, but a run started here cannot send one. Older copies of the GitHub workflow accept only command, workflows, duration and scale.",
       },
     ],
   },
@@ -580,7 +580,7 @@ export const KNOBS: Record<Kind, Knobs> = {
       {
         knob: "Duration and scale",
         because:
-          "af load scenario has neither flag. A journey runs its steps in order for as long as they take; it does not send at a rate.",
+          "af load scenario has neither flag. A journey takes as long as its steps take.",
       },
     ],
   },
@@ -592,12 +592,12 @@ export const KNOBS: Record<Kind, Knobs> = {
     select: "optional",
     selects: "workflow",
     emptyMeans:
-      "Empty means every workflow the manifest declares, which is what af test with no --only does.",
+      "Empty runs every workflow in antifailure.yaml, like af test with no --only.",
     refused: [
       {
         knob: "Duration, scale, seed and concurrency",
         because:
-          "af test declares none of them. It drives a browser through named workflows rather than sending traffic at a rate.",
+          "af test has none of these. It runs named workflows in a browser.",
       },
     ],
   },
@@ -613,7 +613,7 @@ export const KNOBS: Record<Kind, Knobs> = {
       {
         knob: "Duration, scale and concurrency",
         because:
-          "af explore declares none of them. It walks one goal at a time from a seed rather than sending traffic.",
+          "af explore has none of these. It follows one goal at a time from a seed.",
       },
     ],
   },
@@ -625,12 +625,12 @@ export const KNOBS: Record<Kind, Knobs> = {
     select: "optional",
     selects: "transaction",
     emptyMeans:
-      "Empty means every transaction in the mix, which is what af load sql with no --only does. The transactions of one mix are weighted against each other inside one run rather than being separate runs, so running all of them is the ordinary request.",
+      "Empty runs every transaction in the mix, like af load sql with no --only.",
     refused: [
       {
         knob: "Scale",
         because:
-          "af load sql has no --scale flag. Scale multiplies production's arrival rate, and a SQL workload has no arrival rate to multiply: how much work it does is its client count and its length.",
+          "af load sql has no --scale flag. The client count and the duration decide how much work it does.",
       },
     ],
   },
@@ -806,31 +806,31 @@ export function hasLatency(l: Latency): boolean {
  * about the run.
  */
 export const REASON_NOTES: Record<string, string> = {
-  timeout: "The application did not answer inside the request deadline.",
+  timeout: "Your app did not answer before the request deadline.",
   "connection refused": "Nothing was listening. Usually the service is not up yet.",
   "connection reset": "The connection was closed mid request, often a crash or a restart.",
   "name not resolved":
-    "DNS did not answer for the host, which under a deny all egress policy is what a blocked host looks like.",
+    "DNS did not answer for the host. A host blocked by your network rules looks like this.",
   "malformed request":
-    "The request could not be built. This is the scenario or the mix, not the application.",
-  "request failed": "A transport error the runner could not classify further.",
+    "The request could not be built. Check the scenario or the mix.",
+  "request failed": "A transport error with no further detail.",
 
   // A SQL workload's reasons, which are the SERVER'S answers rather than the
   // transport's. Without these the console told a reader it had no note for a
   // deadlock, which is the one outcome a concurrent workload exists to produce.
   deadlock:
-    "Two transactions each held a row the other wanted, and Postgres broke the tie. It is retried, and a run with many of them is telling you about lock ordering rather than about a bug.",
+    "Two transactions each held a row the other wanted, so Postgres stopped one. It is retried. Many of these point to a lock ordering problem.",
   "serialization failure":
-    "A transaction lost a race under a stricter isolation level than read committed. It is retried, and it is the expected cost of that isolation rather than a fault.",
+    "A transaction lost a race under a stricter isolation level than read committed. It is retried. Some of these are expected at that level.",
   "unique violation":
-    "A row the workload inserted was already there. Under concurrency that is usually two clients writing the same key rather than a broken statement.",
+    "A row the workload inserted was already there. Usually two clients wrote the same key.",
   "cancelled by the server":
     "The server ended the statement: a statement timeout, an administrator, or a shutdown.",
   "too many connections":
-    "The server would give no more backends. Lower the client count, or raise max_connections on the branch.",
+    "The server would accept no more connections. Lower the client count, or raise max_connections on the branch.",
   "connection lost":
-    "The backend went away mid transaction. The client that held it stops, and the run says how many stopped.",
-  "query failed": "A statement error the runner could not classify further.",
+    "The connection dropped mid transaction. That client stops, and the run says how many stopped.",
+  "query failed": "A statement error with no further detail.",
 };
 
 /**
@@ -1180,12 +1180,12 @@ export const AVAILABILITY_FACTS: Record<
     label: "On the runner",
     fetchable: false,
     meaning:
-      "It was written to a path on the CI runner and never uploaded. The machine is gone, so the path is a record of where it was rather than somewhere to fetch it from.",
+      "It was saved on the CI runner and never uploaded, so you cannot download it.",
   },
   not_retained: {
     label: "Dropped",
     fetchable: false,
-    meaning: "It existed and retention did not keep it.",
+    meaning: "It existed but was not kept.",
   },
 };
 
@@ -1250,23 +1250,23 @@ const COMMAND_STATES = new Set<string>([
 export const COMMAND_FACTS: Record<CommandState, { label: string; meaning: string }> = {
   pending: {
     label: "Waiting",
-    meaning: "The stop is recorded. No runtime has picked it up yet.",
+    meaning: "The stop is recorded. No runner has picked it up yet.",
   },
-  claimed: { label: "Claimed", meaning: "A runtime has taken the stop and is acting on it." },
+  claimed: { label: "Claimed", meaning: "A runner is acting on the stop." },
   acknowledged: {
     label: "Acknowledged",
-    meaning: "A runtime confirmed it acted. What it did is beside this.",
+    meaning: "The runner confirmed it acted. What it did is shown beside this.",
   },
   failed: {
     label: "Failed",
-    meaning: "A runtime tried to stop the run and reported that it could not.",
+    meaning: "The runner tried to stop the run and could not.",
   },
   expired: {
     label: "Never confirmed",
     meaning:
-      "The command's deadline passed with nothing acknowledging it. The run may still be going out there.",
+      "The deadline passed with no confirmation. The run may still be going.",
   },
-  superseded: { label: "Superseded", meaning: "A later command replaced this one." },
+  superseded: { label: "Superseded", meaning: "A later request replaced this one." },
 };
 
 export interface CancelCommand {
@@ -1376,14 +1376,14 @@ export function verdictContradiction(
     }
     const tail =
       broke > 0
-        ? "A run cannot pass over a threshold that broke, so one of the two records is wrong."
+        ? "A run cannot pass with a broken threshold, so one of the two records is wrong."
         : unstable > 0
-          ? "A threshold that answers differently on repeat has not held, so this pass covers less than it appears to."
-          : "A threshold nothing measured has not held, so this pass covers less than it appears to.";
+          ? "A flaky threshold has not held, so this pass covers less than it appears to."
+          : "A threshold that was not measured has not held, so this pass covers less than it appears to.";
     return `This run is recorded as a pass, but ${joinWords(parts)}. ${tail}`;
   }
   if (verdict === "fail" && broke === 0) {
-    return "This run is recorded as a failure, and no threshold below broke. Whatever failed it is not in this table.";
+    return "This run is recorded as a failure, but no threshold below broke. The cause is not in this table.";
   }
   return null;
 }
@@ -1421,8 +1421,8 @@ export function whatDecidedIt(
     // never going to explain itself here. Pointing at "the thresholds below"
     // when there are none sends somebody to an empty card.
     return thresholds.length === 0
-      ? "No thresholds were recorded for this run, so what failed it is not on this page. The engine's own output for this branch is where to look."
-      : "Nothing in the thresholds below broke, so whatever failed this run was not recorded as one.";
+      ? "No thresholds were recorded for this run, so the cause is not on this page. Check the GitHub Actions output for this branch."
+      : "No threshold below broke, so the cause was not recorded here.";
   }
   const label = (t: ThresholdVerdict) =>
     t.scope === null ? t.name : `${t.name} on ${t.scope}`;
@@ -1484,7 +1484,7 @@ export function readExplorations(raw: unknown): Pasted {
   const o = obj(raw);
   if (!o) {
     return none(
-      "That is a JSON value rather than a document. Paste the object af explore --json printed, braces and all.",
+      "Paste the whole object af explore --json printed, including the braces.",
     );
   }
 
@@ -1509,15 +1509,15 @@ export function readExplorations(raw: unknown): Pasted {
     const blocked = num(o.blocked) ?? 0;
     return none(
       blocked > 0
-        ? `That run explored nothing: ${blocked} of its goals were blocked, so there is no path to compile into a workflow. Blocked is the runner or the environment failing to start rather than a finding about the application.`
-        : "That document carries an explorations list with nothing usable in it. An exploration needs a name before anything can be compiled from it.",
+        ? `That run explored nothing: ${blocked} of its goals were blocked, so there is no path to turn into a workflow. The runner or the environment failed to start.`
+        : "That document has an explorations list with nothing usable in it. An exploration needs a name to become a workflow.",
     );
   }
 
   const single = one(o);
   if (single) return { explorations: [single], refusal: null };
   return none(
-    "That document carries no explorations list and no name of its own, so there is no exploration in it. What af explore --json prints is an object with an explorations array, and a single exploration out of that array works too.",
+    "There is no exploration in that document. Paste what af explore --json prints, or one exploration from its explorations list.",
   );
 }
 

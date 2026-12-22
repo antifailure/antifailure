@@ -68,7 +68,7 @@ export default function OperationsInfrastructurePage() {
   return (
     <AdminPage
       href="/admin/operations/infrastructure"
-      lede="Whether this control plane is working, what is running on it, what refused to stop, and what can reach the internet from inside a preview."
+      lede="Whether this installation is working, what is running on it, what did not stop, and what can reach the internet from an environment."
     >
       <div className="space-y-6">
         <HealthSection />
@@ -155,16 +155,14 @@ function HealthSection() {
               keyOf={(c) => c.id}
               empty={
                 <EmptyList title="No checks ran">
-                  The health module returned nothing at all, which is not the same as everything
-                  being fine. Retry, and if it stays empty the operator database connection is the
-                  thing to look at.
+                  No health checks came back, so this does not mean everything is fine. Try
+                  again. If it stays empty, check the operator database connection.
                 </EmptyList>
               }
               footer={
                 <div className="border-t border-rule px-4 py-3 text-[12.5px] text-muted">
-                  Computed from tables this control plane already writes. Read{" "}
-                  <When value={report.at} />. Every verdict is derived from the number beside it,
-                  so the state and the count cannot disagree.
+                  Calculated from this installation's own data. Read{" "}
+                  <When value={report.at} />. Each state comes from the number beside it.
                 </div>
               }
             />
@@ -194,7 +192,7 @@ const TWIN_COLUMNS: Column<Twin>[] = [
   // tables on this page and the two on Logs already use for this column, and
   // twenty two sections calling one thing two names is how a portal stops
   // reading as one product.
-  { key: "org", header: "Tenant", cell: (t) => t.orgSlug, mono: true },
+  { key: "org", header: "Organization", cell: (t) => t.orgSlug, mono: true },
   {
     key: "branch",
     header: "Branch",
@@ -217,7 +215,7 @@ const TWIN_COLUMNS: Column<Twin>[] = [
             the state column alone says "running", which is true and not the
             point. */}
         {t.overdue ? <Badge tone="fail">overdue</Badge> : null}
-        {t.teardownPending ? <Badge tone="warn">teardown asked</Badge> : null}
+        {t.teardownPending ? <Badge tone="warn">deletion asked</Badge> : null}
       </div>
     ),
   },
@@ -234,7 +232,7 @@ function FleetSection() {
   return (
     <Card
       title="Environments"
-      note="Every production twin on this installation, across every organization."
+      note="Every environment on this installation, across every organization."
     >
       <FilterBar
         filters={[
@@ -245,7 +243,7 @@ function FleetSection() {
             options: [
               { value: "live", label: "Running now" },
               { value: "overdue", label: "Past their expiry" },
-              { value: "all", label: "Everything, including torn down" },
+              { value: "all", label: "Everything, including deleted" },
             ],
           },
         ]}
@@ -267,10 +265,10 @@ function FleetSection() {
                 }
               >
                 {scope === "overdue"
-                  ? "Every environment that is up is still inside the lifetime it was given. This is the state you want."
+                  ? "Every running environment is within its lifetime. This is good."
                   : scope === "live"
-                    ? "No organization has an environment up right now. Widen the filter to see the ones that have been torn down."
-                    : "No customer has opened a pull request against a connected repository yet, so nothing has ever been built."}
+                    ? "No environment is running now. Change the filter to see deleted ones."
+                    : "The first environment appears when a customer opens a pull request on a connected repository."}
               </EmptyList>
             }
             footer={<Capped shown={rows.length} noun={{ one: "environment", many: "environments" }} />}
@@ -322,8 +320,8 @@ function FleetTeardown({ onDone }: { onDone: () => void }) {
     } catch (e) {
       setError(
         e instanceof Error
-          ? `The blast radius did not load, so there is nothing to confirm against. ${e.message}`
-          : "The blast radius did not load.",
+          ? `The list of what this affects did not load, so you cannot confirm yet. ${e.message}`
+          : "The list of what this affects did not load.",
       );
     }
   }
@@ -340,7 +338,7 @@ function FleetTeardown({ onDone }: { onDone: () => void }) {
       setReason("");
       onDone();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "The control plane refused that.");
+      setError(e instanceof Error ? e.message : "Antifailure refused that.");
     } finally {
       setBusy(false);
     }
@@ -349,8 +347,8 @@ function FleetTeardown({ onDone }: { onDone: () => void }) {
   return (
     <div className="space-y-3 border-t border-rule px-4 py-4">
       <Field
-        label="Why the fleet would be torn down"
-        hint="Required before this can be confirmed, and recorded against every request it creates."
+        label="Why delete every environment"
+        hint="Required. It is recorded with every request this creates."
       >
         <input
           className={inputClass}
@@ -363,7 +361,7 @@ function FleetTeardown({ onDone }: { onDone: () => void }) {
       </Field>
       <div className="flex flex-wrap items-center gap-3">
         <Button variant="danger" disabled={trimmed === ""} onClick={begin}>
-          Tear down every environment shown
+          Delete every environment shown
         </Button>
         {done ? (
           <span role="status" className="max-w-[46ch] text-[12.5px] leading-5 text-muted">
@@ -374,11 +372,11 @@ function FleetTeardown({ onDone }: { onDone: () => void }) {
 
       <Confirm
         open={open}
-        title="Tear down every running environment?"
+        title="Delete every running environment?"
         // The count, not a word. It is the server's own answer to what this
         // touches, and it cannot be typed without being read.
         phrase={radius ? String(radius.environments) : undefined}
-        confirmLabel="Request the teardown"
+        confirmLabel="Request the deletion"
         busy={busy}
         error={error}
         onConfirm={run}
@@ -390,27 +388,24 @@ function FleetTeardown({ onDone }: { onDone: () => void }) {
         }}
       >
         {radius === null ? (
-          <p>Working out what this would touch.</p>
+          <p>Checking what this affects.</p>
         ) : (
           <>
             <p className="text-ink">
               This asks for {radius.environments.toLocaleString()}{" "}
               {radius.environments === 1 ? "environment" : "environments"} across{" "}
               {radius.organizations.toLocaleString()}{" "}
-              {radius.organizations === 1 ? "organization" : "organizations"} to be torn down,
-              carrying {radius.runs.toLocaleString()} {radius.runs === 1 ? "run" : "runs"} with
-              them.
+              {radius.organizations === 1 ? "organization" : "organizations"} to be deleted, along with {radius.runs.toLocaleString()} {radius.runs === 1 ? "run" : "runs"}.
             </p>
             {radius.alreadyRequested > 0 ? (
               <p>
-                {radius.alreadyRequested.toLocaleString()} of them already have a teardown request
-                open and will not get a second one.
+                {radius.alreadyRequested.toLocaleString()} of them already have an open deletion request and will not get a second one.
               </p>
             ) : null}
             <p>
-              It writes requests and sends nothing. Each environment disappears from the list above
-              only when its runtime confirms it is gone, and the ledger below is where a request
-              that cannot reach anything shows up.
+              This only records requests. An environment leaves the list above when its runtime
+              confirms it is gone. A request that cannot reach anything shows in the table
+              below.
             </p>
           </>
         )}
@@ -479,8 +474,8 @@ function TeardownSection() {
   const state = useTeardowns(openOnly);
   return (
     <Card
-      title="Teardown ledger"
-      note="What was asked to stop, and whether anything can actually be sent to stop it."
+      title="Deletion requests"
+      note="What was asked to stop, and whether the request can reach it."
     >
       <FilterBar
         filters={[
@@ -502,10 +497,10 @@ function TeardownSection() {
             rows={rows}
             keyOf={(t) => t.id}
             empty={
-              <EmptyList title={openOnly ? "Nothing is waiting to be torn down" : "Nothing has ever been torn down"}>
+              <EmptyList title={openOnly ? "Nothing is waiting to be deleted" : "Nothing has ever been deleted"}>
                 {openOnly
-                  ? "Every teardown that was asked for has been confirmed by the runtime that held the environment. Widen the filter to see the history."
-                  : "No environment on this installation has been asked to stop. Environments also expire on their own, and the health check above counts the ones that have outlived their lifetime."}
+                  ? "Every deletion that was asked for is confirmed. Change the filter to see the history."
+                  : "Requests to delete an environment appear here. Environments also expire on their own, and a health check above counts the overdue ones."}
               </EmptyList>
             }
             footer={<Capped shown={rows.length} noun={{ one: "request", many: "requests" }} />}
@@ -577,37 +572,33 @@ function FirewallSection() {
         <div className="space-y-4">
           <MetricRow
             metrics={[
-              { label: "Egress rules", value: summary.rules, note: "across every organization" },
+              { label: "Network rules", value: summary.rules, note: "across every organization" },
               { label: "Organizations", value: summary.organizations, note: "with any rule at all" },
               {
                 label: "Forwarding live credentials",
                 value: summary.forwardingLiveCredentials,
                 note: "never acceptable",
               },
-              { label: "Never approved", value: summary.neverApproved, note: "inert, so ignored" },
+              { label: "Never approved", value: summary.neverApproved, note: "ignored until approved" },
               { label: "Allowed", value: summary.allowed, note: "reach the real host" },
             ]}
           />
           <Card
-            title="Egress findings"
-            note="Ordered by what the rule actually does, worst first, rather than by organization."
+            title="Network rule findings"
+            note="The riskiest rules first."
           >
             <DataTable
               columns={FINDING_COLUMNS}
               rows={findings}
               keyOf={(f) => `${f.kind}:${f.rule.id}`}
               empty={
-                <EmptyList title="No rule is doing anything surprising">
-                  Every egress rule on this installation is approved, in a mode that substitutes
-                  what it promises to substitute, and none of them forwards a live credential. A
-                  rule that has never been approved would appear here too, so an empty list also
-                  means nothing is sitting inert.
+                <EmptyList title="No rule needs attention">
+                  Every network rule is approved, and none of them forwards a live credential.
                 </EmptyList>
               }
               footer={
                 <div className="border-t border-rule px-4 py-3 text-[12.5px] text-muted">
-                  All {findings.length} {findings.length === 1 ? "finding" : "findings"}. A rule can
-                  appear twice: fixing a missing sandbox credential does not approve it.
+                  All {findings.length} {findings.length === 1 ? "finding" : "findings"}. A rule can appear twice, once for each problem.
                 </div>
               }
             />
@@ -638,7 +629,7 @@ function Capped({ shown, noun }: { shown: number; noun: { one: string; many: str
     <div className="border-t border-rule px-4 py-3">
       <span className="text-[12.5px] text-muted">
         {capped
-          ? `Showing the first ${things}. This route returns at most ${FLEET_LIMIT} and offers no next page, so there are almost certainly more. Narrow the filter above.`
+          ? `Showing the first ${things}. This page shows at most ${FLEET_LIMIT}, so there are probably more. Narrow the filter above.`
           : `All ${things}.`}
       </span>
     </div>
