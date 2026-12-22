@@ -998,7 +998,12 @@ test('a workflow slower than its declared time budget is blocked, names the budg
   // Before this, budget.duration reached nothing and a page that never
   // answered held a workflow for the browser's own thirty second timeout on
   // every attempt, then judged whatever was on the screen.
-  const { server, url } = slowWelcome(8_000);
+  //
+  // The page answers after twenty seconds, so a run that waited for it takes
+  // longer than that. It was eight, and starting and closing a browser on a slow
+  // hosted Windows machine used up the difference: the budget had stopped the
+  // workflow, for the right reason, and the stopwatch read 8368 ms.
+  const { server, url } = slowWelcome(20_000);
   const baseURL = await url;
   try {
     const started = Date.now();
@@ -1012,7 +1017,7 @@ test('a workflow slower than its declared time budget is blocked, names the budg
     assert.equal(result!.outcome.cause, 'budget-exhausted');
     assert.match(result!.outcome.detail, /time budget of 2s/);
     assert.equal(result!.outcome.attempts.length, 1, 'a second attempt started after the budget was spent');
-    assert.ok(elapsed < 8_000, `the budget did not cap the workflow: it ran for ${elapsed} ms`);
+    assert.ok(elapsed < 20_000, `the budget did not cap the workflow: it ran for ${elapsed} ms`);
   } finally {
     server.closeAllConnections();
     server.close();
