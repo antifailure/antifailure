@@ -326,11 +326,28 @@ func TestTheReadersOfThisReportStillFindWhatTheyRead(t *testing.T) {
 	planted, err := os.ReadFile(filepath.Join(root, "tools", "dogfood", "planted", "reasons.txt"))
 	require.NoError(t, err)
 	oracle := map[string]bool{"access-viewer-changes-roles": true, "migration-loses-data": true}
-	var compared int
+	// These are caught by a line a test suite prints, once dogfood runs the
+	// suites. Each pattern is turned into a line it matches, which has to come
+	// through the report as it was printed.
+	suites, err := os.ReadFile(filepath.Join(root, "tools", "dogfood", "planted", "waiting.txt"))
+	require.NoError(t, err)
+	printed := strings.NewReplacer(`\.`, ".", "[0-9]+", "7", ".*", " x ")
+	var compared, fromSuites int
 	for _, line := range strings.Split(strings.TrimSpace(string(planted)), "\n") {
 		bug, reason, _ := strings.Cut(line, " ")
 		if oracle[bug] {
 			continue // These two are in the oracle's report, which is not this one.
+		}
+		if regexp.MustCompile("(?m)^" + regexp.QuoteMeta(bug) + " ").Match(suites) {
+			fromSuites++
+			reason = strings.TrimSpace(reason)
+			line := printed.Replace(reason)
+			require.Regexp(t, reason, line, "the line made from the pattern has to match it")
+			suite := run(pass("a"))
+			suite.Checks = []report.Check{{Name: "suite", Verdict: report.VerdictFail, Detail: "1 test failed\n" + line + "\nexpected 1"}}
+			suite.Findings = []report.Finding{{Rule: "check_failed", Level: report.LevelFail, Title: "1 check failed.", Where: "suite"}}
+			require.Regexp(t, "(?m)"+reason, suite.Comment(), bug)
+			continue
 		}
 		compared++
 		caught := report.Run{
@@ -343,6 +360,7 @@ func TestTheReadersOfThisReportStillFindWhatTheyRead(t *testing.T) {
 		require.Regexp(t, "(?m)"+strings.TrimSpace(reason), caught, bug)
 	}
 	require.Equal(t, 7, compared)
+	require.Equal(t, strings.Count(strings.TrimSpace(string(suites)), "\n")+1, fromSuites)
 
 	noted := run(pass("a"))
 	noted.Notes = []string{strings.Repeat("words ", 30) + "the access probe could not run"}

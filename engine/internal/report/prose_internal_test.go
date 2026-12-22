@@ -12,6 +12,9 @@ func TestProseWithCodeNeverTakesMarkupForCode(t *testing.T) {
 		"`` a ` <b>x</b> ` b `c", // two backticks open what one does not close
 		"``<b>x</b>`",
 		"one ` <b>x</b>",
+		// No run of backticks here has a partner, so all of it is markup, and an
+		// even count of single ones says otherwise.
+		"`a`` <b>x</b> ```",
 	} {
 		require.NotContains(t, proseWithCode(s), "<b>", s)
 	}
