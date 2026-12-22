@@ -73,6 +73,11 @@ time as the agents, so latency is measured under agent traffic and the agents
 run under load. The database insights then include the queries the load run
 made.
 
+A change to code is compared with the commit it is based on, in a second
+environment driven the same way. With eight processors or more the two run side
+by side, and the second is gone before load is measured. With fewer it runs after
+everything else.
+
 Every phase is timed. The run ends with a table of where the time went, the JSON
 report carries the same list under phases, and each phase is on the event stream
 as phase.started and phase.finished.
@@ -263,6 +268,10 @@ change.`),
 			// nothing. Registered after tearDown's defer, so it runs first.
 			var pending pendingLoad
 			defer pending.join(e, &run)
+			// The base twin, once started. Stopped and torn down on any path that
+			// leaves before the security phase reads it.
+			var early *earlyBaseline
+			defer func() { early.stop() }()
 			finish := func() {
 				if finished {
 					return
@@ -357,6 +366,18 @@ change.`),
 				return upErr
 			}
 
+			// Decided once, here, so the paths below cannot disagree about
+			// whether load runs and where it runs.
+			concurrentLoad := shouldRunLoad(m, withLoad) && loadDuringAgents(m, withLoadDuringAgents)
+
+			// The environment the security phase compares this one with, brought
+			// up and driven while this one is.
+			if canOverlapBaseline(availableCPUs(), concurrentLoad) {
+				early = startBaseline(ctx, o, reg, env.ChangeOptions{Head: branch, Getenv: e.Getenv},
+					baselineOptions(&run, runner, ciRunTTL(timeout, m)),
+					func(fn func() error) error { return rec.Run("base-twin", fn) })
+			}
+
 			// Before the workflows, not after. The scan is about what came out
 			// of the golden, and an agent that types a plausible email address
 			// into a signup form would otherwise be indistinguishable from a
@@ -389,10 +410,6 @@ change.`),
 					return nil
 				})
 			}
-
-			// Decided once, here, so the two paths below cannot disagree about
-			// whether load runs and where it runs.
-			concurrentLoad := shouldRunLoad(m, withLoad) && loadDuringAgents(m, withLoadDuringAgents)
 
 			e.Out.Section("Running workflows")
 			// The concurrent load starts before the agents and is joined after
@@ -445,6 +462,12 @@ change.`),
 			// when they did.
 			pending.join(e, &run)
 
+			// Everything from here on is timed against a threshold, so the base
+			// twin is finished and gone before any of it is measured.
+			if early != nil {
+				_ = rec.Run("base-twin-wait", func() error { early.wait(); return nil })
+			}
+
 			// After the workflows, because the query regression and the plan
 			// statements come from what this environment actually ran.
 			_ = rec.Run("db-insights", func() error {
@@ -484,7 +507,11 @@ change.`),
 				// still up: the active families drive it and the readers read what
 				// the run captured above. Their findings are folded into the verdict
 				// by the one append line in finish. Empty registry, empty result.
-				securityResults = securityFindings(ctx, e, o, reg, gate, &run, m, decisions, branch,
+				var reader changeReader = o
+				if early != nil {
+					reader = early
+				}
+				securityResults = securityFindings(ctx, e, reader, reg, gate, &run, m, decisions, branch,
 					runner, ciRunTTL(timeout, m))
 				return nil
 			})

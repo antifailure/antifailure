@@ -575,6 +575,16 @@ jobs:
             -origin https://www.antifailure.dev \
             -artifacts "${RUNNER_TEMP}/sitesmoke"
 
+      - name: Keep what the browser saw when the form did not work
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sitesmoke-evidence-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/sitesmoke
+          retention-days: 14
+          # An earlier step can fail before the form is ever opened.
+          if-no-files-found: ignore
+
       - name: Say so when it was not published
         if: ${{ env.TOKEN == '' }}
         env:
