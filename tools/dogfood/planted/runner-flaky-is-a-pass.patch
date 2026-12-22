@@ -1,0 +1,15 @@
+A workflow that failed first and passed on the retry is reported as passed, and nobody hears that it is unreliable.
+
+diff --git a/runner/src/verdict.ts b/runner/src/verdict.ts
+index f500dddf3..b0a43d0f7 100644
+--- a/runner/src/verdict.ts
++++ b/runner/src/verdict.ts
+@@ -126,7 +126,7 @@ export function classify(attempts: readonly Attempt[]): Outcome {
+ 
+   const last = attempts[attempts.length - 1]!;
+   const anyPassed = attempts.some((a) => a.cause === 'succeeded');
+-  const anyFailed = attempts.some(
++  const anyFailed = last.cause !== 'succeeded' && attempts.some(
+     (a) => a.cause === 'expectation-not-met' || a.cause === 'application-error',
+   );
+ 

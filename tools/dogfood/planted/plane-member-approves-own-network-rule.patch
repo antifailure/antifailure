@@ -1,0 +1,15 @@
+A member can approve the network rule they proposed themselves, so nobody else has to look at it.
+
+diff --git a/web/apps/api/src/routers/index.ts b/web/apps/api/src/routers/index.ts
+index 2d0572cf7..cddf5d643 100644
+--- a/web/apps/api/src/routers/index.ts
++++ b/web/apps/api/src/routers/index.ts
+@@ -781,7 +781,7 @@ const networkRouter = router({
+    * mode for that reason: "approved a rule" is not reviewable, "approved
+    * api.example.com allow" is.
+    */
+-  approve: orgProcedure('network.approve')
++  approve: orgProcedure('network.edit')
+     .input(z.object({ ruleId: z.string().uuid() }))
+     .mutation(async ({ ctx, input }) => {
+       const c = ctx as OrgContext

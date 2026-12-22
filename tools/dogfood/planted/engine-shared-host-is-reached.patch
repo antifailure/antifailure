@@ -1,0 +1,15 @@
+With egress set to allow by default, a test environment can reach the database host that production sits behind.
+
+diff --git a/engine/internal/policy/policy.go b/engine/internal/policy/policy.go
+index 861350b65..177e0da38 100644
+--- a/engine/internal/policy/policy.go
++++ b/engine/internal/policy/policy.go
+@@ -1191,7 +1191,7 @@ func (e *Engine) Evaluate(req Request) Decision {
+ 		// No rule is needed for the environment's own project, and a manifest
+ 		// with no egress section at all still reaches it.
+ 		return Decision{Mode: schema.ModeAllow, host: host, scoped: scopeOwn, scope: scope}
+-	case scopeForeign, scopeShared:
++	case scopeForeign:
+ 		// The default does not open another tenant's project either. A
+ 		// default of allow is the widest wildcard there is.
+ 		return Decision{

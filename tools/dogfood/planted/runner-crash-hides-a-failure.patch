@@ -1,0 +1,15 @@
+A workflow that really failed counts as blocked when the browser crashes on the retry, and blocked does not fail the build.
+
+diff --git a/runner/src/verdict.ts b/runner/src/verdict.ts
+index f500dddf3..9ea192b4b 100644
+--- a/runner/src/verdict.ts
++++ b/runner/src/verdict.ts
+@@ -170,7 +170,7 @@ export function classify(attempts: readonly Attempt[]): Outcome {
+   // A real failure outranks a later runner problem. Without this, a browser
+   // that crashed on the retry would turn a genuine failure into a blocked
+   // result, which is the one direction this model must never get wrong.
+-  const failure = attempts.find(
++  const failure = blocking ? undefined : attempts.find(
+     (a) => a.cause === 'expectation-not-met' || a.cause === 'application-error',
+   );
+   if (failure) {

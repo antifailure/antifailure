@@ -1,0 +1,16 @@
+An invitation that ran out still counts as a seat, so an organization is told it is full when it is not.
+
+diff --git a/web/apps/api/src/billing-summary.ts b/web/apps/api/src/billing-summary.ts
+index 3e22bba2e..182aedafc 100644
+--- a/web/apps/api/src/billing-summary.ts
++++ b/web/apps/api/src/billing-summary.ts
+@@ -117,8 +117,7 @@ export async function getOrgBillingSummary(
+   const held = await db.execute<{ members: string; open_invitations: string }>(sql`
+     SELECT (SELECT count(*) FROM members WHERE org_id = ${orgId}) AS members,
+            (SELECT count(*) FROM invitations
+-             WHERE org_id = ${orgId} AND accepted_at IS NULL AND revoked_at IS NULL
+-               AND expires_at > ${now.toISOString()}) AS open_invitations`)
++             WHERE org_id = ${orgId} AND accepted_at IS NULL AND revoked_at IS NULL) AS open_invitations`)
+   const members = Number(held[0]?.members ?? 0)
+   const openInvitations = Number(held[0]?.open_invitations ?? 0)
+ 

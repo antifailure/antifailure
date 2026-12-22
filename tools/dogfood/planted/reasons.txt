@@ -1,3 +1,9 @@
+plane-member-approves-own-network-rule a member cannot approve and an admin can
+plane-expired-invitations-hold-seats counts a member and an open invitation as seats
+runner-flaky-is-a-pass failing then passing is flaky, not passing
+runner-crash-hides-a-failure a real failure outweighs a later runner problem
+www-marketplaces-page-is-gone links to /solutions/marketplaces
+www-opt-out-is-forgotten remembers an opt out across the tab
 ui-branch-column-is-blank ^\| `view-the-environment-matrix` \| FAILED
 ui-invite-button-does-nothing ^\| `invite-a-teammate` \| FAILED
 feature-environments-list-is-empty ^\| `view-the-environment-matrix` \| FAILED
@@ -7,3 +13,11 @@ access-viewer-changes-roles LET THROUGH +members\.setRole
 migration-refuses-real-rows column "region" of relation "environments" contains
 migration-loses-data row_changed, .*branch.*public\.environments
 migration-opens-tenants `security\.authz\.cross_tenant`
+engine-shared-host-is-reached TestAScope_RefusesAHostEveryProjectShares
+engine-dead-run-passes TestChecks_DeclaredIsTheGate
+engine-audit-reaches-no-sink AuditSink is registered by AddAuditSink and nothing in the engine calls Audit
+engine-golden-is-cut-short store_local\.go:[0-9]+:[0-9]+: ineffectual assignment to err
+enterprise-one-masked-column-is-enough TestAWildcardRequirementIsNotSatisfiedByMaskingOneOfTheColumnsItNames
+enterprise-old-approval-still-counts ✖ keeps approvals given after an amendment
+edition-community-binary-has-paid-code the community binary contains enterprise package paths
+edition-tools-need-the-paid-folder tools/licensegen/main\.go:[0-9]+:.*antifailure/ee/

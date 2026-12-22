@@ -1,0 +1,28 @@
+The page for marketplaces moved to another address, and every link to it now leads to a page that does not exist.
+
+diff --git a/www/components/pages/solutions/data.js b/www/components/pages/solutions/data.js
+index b03b58f03..56ca1c987 100644
+--- a/www/components/pages/solutions/data.js
++++ b/www/components/pages/solutions/data.js
+@@ -206,7 +206,7 @@ export const VERTICALS = [
+     ],
+   },
+   {
+-    slug: 'marketplaces',
++    slug: 'marketplace',
+     name: 'Marketplaces',
+     icon: 'marketplaces',
+     card: 'Test matching, notifications, and settlement with services and workers running together.',
+diff --git a/www/lib/routes.ts b/www/lib/routes.ts
+index 9893ac1db..69543bebb 100644
+--- a/www/lib/routes.ts
++++ b/www/lib/routes.ts
+@@ -100,7 +100,7 @@ export const ROUTES: readonly Route[] = [
+     parent: "/solutions",
+   },
+   {
+-    path: "/solutions/marketplaces",
++    path: "/solutions/marketplace",
+     title: pageTitle("Marketplaces"),
+     description: "Queues, workers and dual-writes, exercised where the ordering actually varies.",
+     summary: "Testing the orderings a marketplace hits: queues, workers, dual-writes.",
