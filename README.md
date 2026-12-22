@@ -155,5 +155,6 @@ Aurora, Cloud SQL, RDS and Azure need the enterprise edition. See
 
 [CONTRIBUTING.md](CONTRIBUTING.md) explains how to build and test Antifailure.
 
-Antifailure is MIT licensed, except for the `ee` directory. See
+Antifailure is MIT licensed, except for the `ee` directory. That directory holds
+the enterprise features and uses the Antifailure Enterprise License. See
 [LICENSING.md](LICENSING.md).
