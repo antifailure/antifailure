@@ -1,40 +1,12 @@
 // Command prmerge squash merges a pull request and then proves the commit it
-// created carries a Developer Certificate of Origin sign-off.
+// created is on the base branch.
 //
-// WHY THIS EXISTS. Six pull requests were merged on 2026-09-05 with
-// `gh pr merge --squash --body ""`. A squash commit made that way carries no
-// `Signed-off-by` trailer, and the trailer is a required context: the
-// `commits are attributed to their author` job failed on main in run
-// 33934603009 with "1 commits have no Developer Certificate of Origin
-// sign-off". cd.yml then did what it is built to do. Its gate job waits for CI
-// on the same commit, polled 42 times, read the failure and refused with "CI
-// concluded 'failure' on e836979577732c8d879cd96ce57ac1a447e12b91. Nothing is
-// deployed", so its build, staging and production jobs were all skipped.
-//
-// Six merged pull requests did not reach staging because a merge commit was
-// missing one line. That is the whole failure, and it is worth stating in that
-// order: the missing trailer was not a cosmetic lapse, it was a deployment
-// outage with a one line cause.
-//
-// WHY NOTHING CAUGHT IT. `.githooks/prepare-commit-msg` writes the trailer
-// onto LOCAL commits, and a squash merge is made on GitHub's side, so no hook
-// ran. `just authorship` skips merge commits and in any case cannot read a
-// commit that does not exist until somebody presses the button. The CI gate
-// does catch it, and only after the commit is on main, at which point the
-// remedies are rewriting main or pushing another commit. So the convention
-// lived in one person's memory and in the bodies of the two merges before
-// those six, `cb3f30f1` and `b23e796b`, which both carry the trailer. A
-// convention nothing can execute is a convention that holds until the day
-// somebody is in a hurry.
-//
-// WHY IT SIGNS IN THE MERGER'S OWN NAME. This is clause (c) of the Developer
-// Certificate of Origin: somebody relaying a contribution certifies that it
-// came to them from a person who certified it, and signs as themselves. So the
-// trailer is built from the merging clone's own `git config user.name` and
-// `user.email` and from nothing else. A trailer naming anybody else would be a
-// certification made in another person's name, which is worse than no trailer
-// at all, so a body arriving here with somebody else's sign-off in it is
-// refused rather than merged alongside one.
+// WHY THIS EXISTS. `gh pr merge` run by hand merges whatever GitHub will let
+// through, and says nothing afterwards about what landed. Merges here have gone
+// out with a required context that had never reported, with a body nobody
+// chose, and with a branch deletion that closed the pull request because the
+// merge itself had been refused. This is the one command that checks first and
+// reads back after.
 //
 // WHAT IT REFUSES, each because it has happened here rather than as a
 // precaution:
@@ -46,8 +18,9 @@
 //     only answers whether the branch conflicts;
 //   - an empty check list, which usually means the pull request conflicts and
 //     not that the queue is busy;
-//   - an identity that cannot produce a trailer, because a merge whose body
-//     would carry no sign-off is the defect this command exists for;
+//   - a subject or body carrying an attribution trailer (Co-Authored-By,
+//     Generated with, or a session link), because this repository puts no such
+//     trailer in a commit;
 //   - a subject or body carrying an em dash, an en dash or a double hyphen,
 //     which this repository bans in commit messages and which prosecheck
 //     cannot see, because a commit message is not a tracked file.
@@ -57,21 +30,11 @@
 // pull request, so one refused merge silently discards the work. It prints the
 // deletion command instead, for a human to run once the merge is confirmed.
 //
-// WHAT IT DELIBERATELY DOES NOT DO. It does not sign anybody else's commits.
-// Relaying a contribution from a fork is the other operation in this area and
-// it is a different act: the contributor stays the author of their commits,
-// the maintainer adds their OWN trailer across the range, and the safe way to
-// do that is a message filter rather than a rebase, because a filter cannot
-// change content and a rebase re-applies patches and can resolve one wrongly.
-// It is proved by the tree hash being identical before and after. That is a
-// hand operation with a person's judgement in it, and automating it is not
-// what this command is for. What this command owns is the squash commit that
-// lands on main, and the only name it will ever write into a trailer is the
-// name of the person running it.
-//
-// AND IT CHECKS ITS OWN WORK. After merging it reads the commit that landed and
-// requires the trailer to be there. A tool that intends to write a trailer and
-// cannot prove it did is the same class of defect as the one it fixes.
+// AND IT CHECKS ITS OWN WORK. After merging it polls until GitHub reports the
+// pull request as merged with a merge commit, reads that commit's message, and
+// prints the commit. A merge the command cannot confirm is not a success: it
+// distinguishes "closed and not merged" from "could not confirm", and the
+// latter is not a statement that the merge failed.
 package main
 
 import (
@@ -205,7 +168,7 @@ var attributionRules = []struct {
 	{
 		"a co-author trailer",
 		regexp.MustCompile(`(?im)^[ \t]*Co-authored-by[ \t]*:`),
-		"a commit here is authored by the person who wrote it and signed off by the person relaying it, and nothing else names a second author",
+		"a commit here is authored by the person who wrote it and nothing else names a second author",
 	},
 	{
 		"a generator trailer",
@@ -266,10 +229,6 @@ func attributionIn(what, text string) []string {
 	}
 	return problems
 }
-
-// signOffLine finds any sign-off trailer in a body, so one naming somebody
-// else can be refused rather than merged alongside the merger's own.
-var signOffLine = regexp.MustCompile(`(?im)^Signed-off-by:.*$`)
 
 // runner runs one external command and returns its standard output.
 //
@@ -495,83 +454,18 @@ func (h hub) commitMessage(sha string) (string, error) {
 	return body.Commit.Message, nil
 }
 
-// willCarry reports whether the command about to be issued really puts the
-// trailer in the squash body.
-//
-// It reads the ARGUMENTS rather than the variable they were built from,
-// because the arguments are what GitHub sees and the variable is only what
-// this file believes. The defect that produced this command was
-// `gh pr merge --squash --body ""`, which is an argument list, and this is the
-// one line that looks at the argument list before it goes out. A command with
-// no --body at all fails it too: an absent body is not a body that carries a
-// sign-off, and gh would fill it in with something nobody chose.
-func willCarry(args []string, own string) bool {
-	for i, a := range args {
-		if a == "--body" && i+1 < len(args) {
-			return carries(args[i+1], own)
-		}
-	}
-	return false
-}
-
 // mergeArgs is the whole command, built in one place so a test can read it.
 //
 // There is no `--delete-branch` here and there must never be one. It deletes
 // the branch even when the merge is REFUSED, and deleting the branch closes the
 // pull request, so a single refusal discards the work.
+//
+// `--body` is always present, even when the body is empty. gh invents a body
+// for a squash commit that has none, and a merge whose body nobody chose is
+// exactly the defect this command exists to prevent.
 func mergeArgs(repo string, number int, subject, body string) []string {
 	return []string{"pr", "merge", fmt.Sprint(number), "--repo", repo, "--squash",
 		"--subject", subject, "--body", body}
-}
-
-// identity is the merging clone's own commit identity.
-func identity(r runner) (string, string, error) {
-	name, err := configValue(r, "user.name")
-	if err != nil {
-		return "", "", err
-	}
-	email, err := configValue(r, "user.email")
-	if err != nil {
-		return "", "", err
-	}
-	return name, email, nil
-}
-
-func configValue(r runner, key string) (string, error) {
-	out, err := r.run("git", "config", "--get", key)
-	if err != nil {
-		return "", fmt.Errorf("reading %s from git config: %v\n"+
-			"  The sign-off is built from it, so a merge made without one would carry no "+
-			"trailer, which is the failure this command exists to prevent.\n"+
-			"  Set it: git config %s \"...\"", key, err, key)
-	}
-	return strings.TrimSpace(string(out)), nil
-}
-
-// trailer builds the sign-off, and refuses to build a broken one.
-//
-// Every refusal here is the same refusal in different clothes: a merge whose
-// body would carry no usable trailer must not happen. An empty name or address
-// is the case that produced this command. A newline is the case that would
-// produce a body with a trailer in it that is not a trailer, because git reads
-// trailers by line.
-func trailer(name, email string) (string, error) {
-	name, email = strings.TrimSpace(name), strings.TrimSpace(email)
-	switch {
-	case name == "":
-		return "", fmt.Errorf("git config user.name is empty, so there is no name to sign off in.\n" +
-			"  Set it: git config user.name \"Your Name\"")
-	case email == "":
-		return "", fmt.Errorf("git config user.email is empty, so there is no address to sign off with.\n" +
-			"  Set it: git config user.email you@example.com")
-	case !strings.Contains(email, "@"):
-		return "", fmt.Errorf("git config user.email is %q, which is not an address. A sign-off "+
-			"has to name somebody who can be reached", email)
-	case strings.ContainsAny(name, "\r\n") || strings.ContainsAny(email, "\r\n"):
-		return "", fmt.Errorf("the commit identity contains a line break. git reads trailers by " +
-			"line, so this would put something in the body that only looks like a sign-off")
-	}
-	return fmt.Sprintf("Signed-off-by: %s <%s>", name, email), nil
 }
 
 // subjectFor is the squash subject: the pull request's title with its number,
@@ -585,33 +479,19 @@ func subjectFor(title string, number int) string {
 	return title + " " + suffix
 }
 
-// bodyFor puts the trailer at the end of the body, and refuses a body it must
-// not sign.
+// bodyFor returns the body as given, with line endings normalised, and refuses
+// a body that carries an attribution trailer.
 //
-// The trailer goes last and after a blank line, because git only reads a
-// trailer out of the final paragraph. A sign-off in the middle of prose is not
-// a trailer, it is a sentence that looks like one, and `git interpret-trailers`
-// and the CI gate disagree about it.
-func bodyFor(given, own string) (string, error) {
+// Nothing is added to it: whatever the caller passes is what
+// reaches GitHub, which is the point. A body that already carries anybody's
+// `Signed-off-by` trailer is passed through unchanged, because an existing
+// trailer is simply allowed.
+func bodyFor(given string) (string, error) {
 	given = strings.TrimRight(strings.ReplaceAll(given, "\r\n", "\n"), "\n \t")
 	if problems := attributionIn("body", given); len(problems) > 0 {
 		return "", errors.New(strings.Join(problems, "\n  "))
 	}
-	for _, line := range signOffLine.FindAllString(given, -1) {
-		if strings.TrimSpace(line) != own {
-			return "", fmt.Errorf("the body already carries %q, and this command signs off as "+
-				"%q.\n  Relaying somebody else's contribution is signed in your own name, "+
-				"which is clause (c) of the Developer Certificate of Origin. A trailer naming "+
-				"another person is a certification made in their name", strings.TrimSpace(line), own)
-		}
-	}
-	if given == "" {
-		return own, nil
-	}
-	if carries(given, own) {
-		return given, nil
-	}
-	return given + "\n\n" + own, nil
+	return given, nil
 }
 
 // prose refuses the characters this repository bans in a commit message.
@@ -761,49 +641,25 @@ func unrequired(all []check) []string {
 	return noted
 }
 
-// carries reports whether a commit message ends a line with exactly this
-// trailer.
-//
-// Line exact rather than a substring search: a message that mentions a
-// sign-off in a sentence is not a commit that carries one, and the CI gate
-// greps for `^Signed-off-by: `, so anything looser here would pass a commit the
-// gate then fails, which is this command lying about the one thing it is for.
-func carries(message, own string) bool {
-	for _, line := range strings.Split(strings.ReplaceAll(message, "\r\n", "\n"), "\n") {
-		if strings.TrimRight(line, " \t") == own {
-			return true
-		}
-	}
-	return false
-}
-
 // confirm reads back what the merge actually produced.
 //
 // It polls because the merge commit is not always on the pull request the
 // instant the merge returns, and an unconfirmed merge must not be reported as
 // either done or broken. Running out of attempts is its own refusal, worded so
 // that nobody reads "could not confirm" as "did not happen".
-func confirm(h hub, number int, own string, attempts int, interval time.Duration, out io.Writer) error {
+func confirm(h hub, number int, attempts int, interval time.Duration, out io.Writer) error {
 	var last error
 	for attempt := 1; attempt <= attempts; attempt++ {
 		p, err := h.pull(number)
 		if err != nil {
 			last = err
 		} else if p.merged() && p.MergeCommit.Oid != "" {
-			message, err := h.commitMessage(p.MergeCommit.Oid)
-			if err != nil {
+			// Read off the remote rather than trusted from the pull request, so
+			// that "merged" is a claim about a commit somebody can fetch.
+			if _, err := h.commitMessage(p.MergeCommit.Oid); err != nil {
 				return err
 			}
-			if !carries(message, own) {
-				return fmt.Errorf("the merge LANDED as %s and the commit does not carry %q.\n"+
-					"  main's `commits are attributed to their author` context will fail on it, "+
-					"and cd.yml's gate refuses to deploy a commit whose CI failed, so staging "+
-					"will not move.\n"+
-					"  Do not rewrite main to fix this: it would break every existing clone and "+
-					"the merge base of every open pull request. Push a signed commit on top "+
-					"instead", p.MergeCommit.Oid, own)
-			}
-			_, _ = fmt.Fprintf(out, "ok  %-40s %s\n", "the commit carries the sign-off", p.MergeCommit.Oid)
+			_, _ = fmt.Fprintf(out, "ok  %-40s %s\n", "the merge landed", p.MergeCommit.Oid)
 			return nil
 		} else if !p.merged() && p.Closed {
 			return fmt.Errorf("pull request %d is closed and not merged. Nothing landed", number)
@@ -818,7 +674,7 @@ func confirm(h hub, number int, own string, attempts int, interval time.Duration
 	return fmt.Errorf("the merge was accepted and could not be confirmed within the budget. "+
 		"The last thing GitHub said was: %v.\n"+
 		"  That is not a statement that the merge failed, it is a statement that nobody knows "+
-		"whether the commit on main carries a sign-off. Read it: "+
+		"what is on main. Read it: "+
 		"git fetch origin && git log -1 --format='%%B' origin/main", last)
 }
 
@@ -940,13 +796,13 @@ func missing(keys map[string]bool, want []string) []string {
 // or not anything is merged. A rule that holds only where this command happens
 // to be looking is a rule somebody satisfies by not running this command.
 //
-// So this runs in CI, on the range the pull request adds, beside the sign-off
+// So this runs in CI, on the range the pull request adds, beside the author
 // check that already computes that range and already knows how to compute it
 // correctly: HEAD^1..HEAD^2 on the merge commit a pull request checkout is,
 // which is the commits the branch ADDS rather than everything since its base
 // moved.
 //
-// MERGE COMMITS ARE SKIPPED for the same reason the sign-off step skips them.
+// MERGE COMMITS ARE SKIPPED because their message is GitHub's or git's, not a contribution.
 // A merge is not a contribution and its message is written by git.
 //
 // It reports every offending commit rather than stopping at the first, because
@@ -1158,12 +1014,12 @@ func sortedKeys(m map[string]bool) []string {
 func main() {
 	repo := flag.String("repo", "", "owner/name, defaulting to the repository gh resolves here")
 	number := flag.Int("pr", 0, "the pull request to merge")
-	bodyText := flag.String("body", "", "the squash body, which this command appends the sign-off to")
+	bodyText := flag.String("body", "", "the squash body, passed on exactly as given")
 	bodyFile := flag.String("body-file", "", "read the squash body from a file")
 	dry := flag.Bool("dry-run", false, "check everything and print the merge command without running it")
 	fields := flag.Bool("check-fields", false, "ask the real API whether this command's field names exist, and merge nothing")
 	attrib := flag.String("check-attribution", "", "a git range whose commit messages must carry no attribution trailer, and merge nothing")
-	only := flag.Bool("confirm-only", false, "read an already merged pull request and prove its commit carries the sign-off")
+	only := flag.Bool("confirm-only", false, "read an already merged pull request and prove the commit it created is there")
 	attempts := flag.Int("confirm-attempts", 10, "how many times to ask whether the merge landed")
 	interval := flag.Duration("confirm-interval", 3*time.Second, "how long to wait between asks")
 	flag.Parse()
@@ -1225,11 +1081,9 @@ func main() {
 	//
 	// -check-fields exists because this command once asked gh for a field that
 	// does not exist and every test passed anyway. -confirm-only exists
-	// because the readback that proves a merge carried its sign-off used to
-	// run only after a merge, which meant it only ever ran under a fixture. It
-	// runs against any merged pull request now, so the code path that decides
-	// whether a commit is signed can be exercised on a real commit without
-	// merging anything to exercise it.
+	// because the readback used to run only after a merge, which meant it only
+	// ever ran under a fixture. It runs against any merged pull request, so
+	// that path can be exercised without merging anything.
 	switch {
 	case *fields:
 		if err := checkFields(h, *number, os.Stdout); err != nil {
@@ -1239,22 +1093,14 @@ func main() {
 		fmt.Printf("prmerge: every field name this command uses is one the API has\n")
 		return
 	case *only:
-		name, email, err := identity(r)
-		if err != nil {
-			fail("%v", err)
-		}
-		own, err := trailer(name, email)
-		if err != nil {
-			fail("%v", err)
-		}
-		if err := confirm(h, *number, own, *attempts, *interval, os.Stdout); err != nil {
+		if err := confirm(h, *number, *attempts, *interval, os.Stdout); err != nil {
 			fmt.Fprintf(os.Stderr, "\nprmerge: %v\n", err)
 			os.Exit(1)
 		}
 		return
 	}
 
-	if err := merge(h, r, *number, *bodyText, *dry, *attempts, *interval, os.Stdout); err != nil {
+	if err := merge(h, *number, *bodyText, *dry, *attempts, *interval, os.Stdout); err != nil {
 		fmt.Fprintf(os.Stderr, "\nprmerge: %v\n", err)
 		os.Exit(1)
 	}
@@ -1262,16 +1108,7 @@ func main() {
 
 // merge is the whole decision, kept out of main so that a test can run it end
 // to end against recorded answers rather than against GitHub.
-func merge(h hub, r runner, number int, given string, dry bool, attempts int, interval time.Duration, out io.Writer) error {
-	name, email, err := identity(r)
-	if err != nil {
-		return err
-	}
-	own, err := trailer(name, email)
-	if err != nil {
-		return err
-	}
-
+func merge(h hub, number int, given string, dry bool, attempts int, interval time.Duration, out io.Writer) error {
 	p, err := h.pull(number)
 	if err != nil {
 		return err
@@ -1319,7 +1156,7 @@ func merge(h hub, r runner, number int, given string, dry bool, attempts int, in
 	}
 
 	subject := subjectFor(p.Title, number)
-	body, err := bodyFor(given, own)
+	body, err := bodyFor(given)
 	if err != nil {
 		problems = append(problems, err.Error())
 	}
@@ -1327,19 +1164,6 @@ func merge(h hub, r runner, number int, given string, dry bool, attempts int, in
 	problems = append(problems, prose("body", body)...)
 
 	args := mergeArgs(h.repo, number, subject, body)
-
-	// The last line of defence, and it is not redundant with bodyFor. That one
-	// builds a body; this one reads the command that is about to be issued and
-	// refuses to run it if the body in it does not carry the trailer, whatever
-	// built that body. The whole failure was a command that went out with
-	// `--body ""`.
-	if !willCarry(args, own) {
-		problems = append(problems, fmt.Sprintf(
-			"the squash body would not carry %q, so the commit on %s would have no Developer "+
-				"Certificate of Origin sign-off. That is the exact defect this command exists "+
-				"to prevent: six merges made that way failed main's authorship context and "+
-				"cd.yml refused to deploy any of them", own, p.BaseRefName))
-	}
 
 	if noted := unrequired(all); len(noted) > 0 {
 		_, _ = fmt.Fprintf(out, "    not required by protection, and not blocking: %s\n", strings.Join(noted, ", "))
@@ -1358,7 +1182,7 @@ func merge(h hub, r runner, number int, given string, dry bool, attempts int, in
 	if _, err := h.gh(args...); err != nil {
 		return fmt.Errorf("the merge was refused: %w", err)
 	}
-	if err := confirm(h, number, own, attempts, interval, out); err != nil {
+	if err := confirm(h, number, attempts, interval, out); err != nil {
 		return err
 	}
 

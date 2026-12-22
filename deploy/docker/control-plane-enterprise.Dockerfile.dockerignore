@@ -50,6 +50,7 @@ deploy
 !deploy/docker/backup-cli-enterprise.mjs
 !deploy/docker/af-operator
 !deploy/docker/personas.mjs
+!deploy/docker/viewer-probe.mjs
 # DIFFERENCE 2. ee/ is NOT excluded here, which is the entire reason this file
 # exists. What is excluded from it is the same class of thing excluded from
 # web/: the Go module, which this image does not run, the tests, and the

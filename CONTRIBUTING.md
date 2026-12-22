@@ -98,10 +98,9 @@ just test      # unit and property tests
 `brew install just`, or see https://just.systems. `just` with no argument
 lists every recipe.
 
-`just hooks` is worth the ten seconds. It adds the sign-off trailer for you
-and refuses a commit authored by an address that is known to belong to somebody
+`just hooks` is worth the ten seconds. It refuses a commit authored by an address that is known to belong to somebody
 else's GitHub account, which is a mistake this repository has actually made.
-CI checks both, so the hooks only decide whether you find out before the push
+CI checks it too, so the hook only decides whether you find out before the push
 or after it.
 
 You need Go 1.26, Node 24 or newer, npm, and a working Docker daemon. The
@@ -114,23 +113,16 @@ hooks are on and that your commit identity is set.
 `af doctor` does the same for a machine that only runs Antifailure rather than
 developing it.
 
-## Sign your commits off
+## The license of what you contribute
 
-Every commit needs a Developer Certificate of Origin sign-off. There is no CLA.
+There is no CLA and no sign-off to add. You keep your copyright, and your
+contribution is accepted under this repository's license: MIT everywhere except
+`ee/`, which is under the Antifailure Enterprise License.
 
-```
-git commit -s -m "engine: fix chunk boundary on partitioned tables"
-```
+## Where process notes go
 
-By signing off you state that you wrote the patch or otherwise have the right
-to submit it under this repository's license: MIT everywhere except `ee/`,
-which is under the Antifailure Enterprise License. The full DCO text is at
-https://developercertificate.org. There is deliberately no CLA.
-
-## The sign-off, and where process notes go
-
-A commit here carries a `Signed-off-by` and, when it needs them, the three
-process trailers described below. No `Co-Authored-By`, no `Generated-with`, no
+A commit here carries, when it needs them, the three process trailers
+described below. No `Co-Authored-By`, no `Generated-with`, no
 session identifier, and no link back to whatever tool was open at the time, in
 the commit message or in the pull request description.
 
@@ -213,23 +205,11 @@ Merge with `just merge <number>` and not with `gh pr merge` by hand.
 just merge 231
 just merge 231 -dry-run       # check everything and merge nothing
 just merge 231 -check-fields  # ask the API whether its field names still exist
-just merge 231 -confirm-only  # prove a merged commit carries the sign-off
+just merge 231 -confirm-only  # prove a merge landed, and name its commit
 ```
 
-The reason is a deployment outage rather than a style preference. Six pull
-requests were merged on 2026-09-05 with `gh pr merge --squash --body ""`. A
-squash commit made that way carries no `Signed-off-by` trailer, and the trailer
-is a required context, so `commits are attributed to their author` failed on
-main. `.github/workflows/cd.yml` has a gate job that waits for CI on the same
-commit; it read that failure and skipped its build, staging and production
-jobs, so staging stayed six merges behind at `cb3f30f1` while every one of
-those changes was on main. It moved again only when the next merge,
-`597b3819`, carried the trailer.
-
-No hook can prevent this. `.githooks/prepare-commit-msg` writes the trailer
-onto local commits and a squash commit is created on GitHub's side, so the
-only thing that runs at the moment of the merge is whatever the person pressing
-the button typed. `just merge` is that thing:
+GitHub merges whatever branch protection lets through and says nothing about
+what landed. `just merge` checks first and reads back afterwards:
 
 * it requires all eleven of main's required contexts to report the literal word
   `success` on the pull request's exact head sha, and confirms that list
@@ -239,20 +219,14 @@ the button typed. `just merge` is that thing:
 * it says which red checks it is ignoring, because `Antifailure` and
   `dogfood, against the control plane` are not required and reading a red mark
   on either as a block has cost this project hours;
-* it builds the sign-off from your own `git config user.name` and
-  `user.email`, which is clause (c) of the Developer Certificate of Origin:
-  somebody relaying another person's contribution signs as themselves and
-  leaves the authorship alone. It refuses a body carrying anybody else's
-  sign-off rather than adding a second one;
+* it always passes the squash body it was given, even an empty one, so nothing
+  writes one nobody chose, and it refuses an attribution trailer in it;
 * it never passes `--delete-branch`, which deletes the branch even when the
   merge is refused and so closes the pull request. It prints the deletion
   command for you to run afterwards;
-* and it reads the commit back off the remote afterwards and fails if the
-  trailer is not there, because a tool that intends to sign and cannot prove it
-  did is the defect it was written to prevent. `-confirm-only` runs that one
-  check on its own against any merged pull request, so the code that decides
-  whether a commit is signed can be exercised on a real commit without merging
-  one to exercise it.
+* and it reads the commit back off the remote afterwards, so a merge that was
+  accepted and never landed is not reported as done. `-confirm-only` runs that
+  one check on its own against any merged pull request.
 
 The first version of this command asked `gh pr view` for a field called
 `merged`. There is no such field, and all 25 of its tests passed anyway,

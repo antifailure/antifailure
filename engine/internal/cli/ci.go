@@ -348,8 +348,11 @@ change.`),
 			}
 			if upErr != nil {
 				// The environment did not come up, which is not evidence about
-				// the change. The report says so and the exit code agrees.
+				// the change. The report says so and the exit code agrees. It
+				// says what stopped it too, scrubbed, because it is posted where
+				// anybody who can read the pull request can read it.
 				run.Workflows = nil
+				run.Stopped = e.Redactor.String(upErr.Error())
 				finish()
 				return upErr
 			}

@@ -6,9 +6,13 @@ the evidence that both actually work.
 ## The shape
 
 ```
-merge to main  ->  gate  ->  build  ->  staging                      (automatic)
-push a v* tag  ->  gate  ->  build  ->  staging  ->  [approval]  ->  production
+push to main  ->  build  ->  production  ->  health gate
+                  CI on main goes red  ->  previous revision back
 ```
+
+Changed on 2026-12-21. Until then a deploy waited for CI, and before that
+staging came first and a tag moved production. The proof below is from those
+shapes and is kept as it was recorded.
 
 `.github/workflows/cd.yml` drives it. The two scripts that do the work are
 `deploy/cd/deploy.sh` and `deploy/cd/health-gate.sh`, in the repository rather
@@ -85,24 +89,15 @@ it on a real kind cluster on every pull request, including the assertion that
 matters, `pg_has_role('af_app','antifailure_app','MEMBER')`. It remains the
 artifact self-hosting operators use. We do not run it ourselves.
 
-## Why it waits for CI rather than checking anything itself
+## Why it does not wait for CI
 
-The `gate` job polls for CI's conclusion on the same commit and refuses anything
-but success. CI already runs on this push and is the promise the repository
-makes about itself; running the same checks again here would double the work
-and, worse, the two runs could disagree, at which point nobody knows which
-verdict was real.
-
-The first version ran `just gate` directly and failed with exit 127 across half
-its recipes. `just gate` is a workstation command that assumes vale, lychee,
-cspell and an npm install in three workspaces are present; `ci.yml` does not use
-it for exactly that reason, and copying it here without its prerequisites
-produced a gate that failed for reasons unrelated to the commit.
-
-The cost is real and was chosen deliberately: while `main` is red for a reason
-that has nothing to do with the control plane, staging does not move. Staging
-keeps serving the last green build, which is a working system, and the fix is to
-fix `main`.
+It did until 2026-12-21. A deploy took fifteen minutes from the push, ten of
+them spent repeating checks the pull request had passed. What those ten minutes
+could still find is two changes that are green apart and broken together, so CI
+runs on `main` after the deploy, and `cd-rollback.yml` puts the previous
+revision back when a job that judges the control plane fails. The price is that
+such a change can be live for the minutes CI needs, and that a migration it
+carried is not undone.
 
 ## Proof
 

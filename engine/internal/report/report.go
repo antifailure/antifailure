@@ -80,6 +80,13 @@ type Run struct {
 	// Notes say what could not be measured, and why. A report that silently
 	// omits a check reads exactly like a check that found nothing.
 	Notes []string
+	// Stopped is what kept the environment from coming up, when something did.
+	//
+	// The comment used to say "No workflows ran" and send the reader to "the
+	// errors above this line", which are in a log nobody reading a pull request
+	// has open. A migration that refused production's rows was caught and the
+	// comment never said so.
+	Stopped string `json:",omitempty"`
 	// Skipped is why the check did not run at all, when it did not.
 	//
 	// A run that was refused before it started is not a run that found
@@ -966,6 +973,13 @@ func (r Run) Markdown() string {
 	// to take away that nothing was checked.
 	if r.Skipped != "" {
 		fmt.Fprintf(&b, "**This check did not run.** %s\n\n", flatten(r.Skipped))
+	}
+
+	if r.Stopped != "" {
+		// Fenced past any fence of its own, as a check's output is.
+		body := tail(r.Stopped, 3000)
+		fence := strings.Repeat("`", max(3, longestBacktickRun(body)+1))
+		fmt.Fprintf(&b, "**The environment did not start.**\n\n%s\n%s\n%s\n\n", fence, body, fence)
 	}
 
 	// Right after the headline, because every line under it describes a
@@ -1930,4 +1944,18 @@ func millis(ms int64) string {
 		return "no measurable time"
 	}
 	return (time.Duration(ms) * time.Millisecond).Round(time.Millisecond).String()
+}
+
+// tail keeps the end of a long text, because the end of a failed command's
+// output is where the failure is.
+func tail(s string, limit int) string {
+	s = strings.TrimSpace(s)
+	if len(s) <= limit {
+		return s
+	}
+	s = s[len(s)-limit:]
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[i+1:]
+	}
+	return "...\n" + strings.ToValidUTF8(s, "")
 }

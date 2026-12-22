@@ -1,0 +1,15 @@
+A viewer can make themselves an owner by calling the API, which the page never offers.
+
+diff --git a/web/apps/api/src/routers/index.ts b/web/apps/api/src/routers/index.ts
+index 0fc161fa..2c76303b 100644
+--- a/web/apps/api/src/routers/index.ts
++++ b/web/apps/api/src/routers/index.ts
+@@ -1182,7 +1182,7 @@ const membersRouter = router({
+     }
+   }),
+ 
+-  setRole: orgProcedure('members.manage')
++  setRole: orgProcedure('environments.view')
+     .input(z.object({ githubLogin: z.string(), role: z.enum(ROLES) }))
+     .mutation(async ({ ctx, input }) => {
+       const c = ctx as OrgContext

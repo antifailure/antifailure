@@ -1,0 +1,15 @@
+Anybody who can look at an environment can list the organization's tokens.
+
+diff --git a/web/apps/api/src/routers/index.ts b/web/apps/api/src/routers/index.ts
+index 0fc161fa..1e0fcd77 100644
+--- a/web/apps/api/src/routers/index.ts
++++ b/web/apps/api/src/routers/index.ts
+@@ -1412,7 +1412,7 @@ const tokensRouter = router({
+    * point is the opposite: this is the only place a person can see which
+    * terminals are signed in to their account and take one away.
+    */
+-  list: orgProcedure('tokens.manage').query(async ({ ctx }) => {
++  list: orgProcedure('environments.view').query(async ({ ctx }) => {
+     const c = ctx as OrgContext
+     return c.pool.withTenant(c.tenant, async (db) =>
+       db.execute(sql`

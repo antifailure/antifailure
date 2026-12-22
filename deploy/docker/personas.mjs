@@ -216,6 +216,7 @@ try {
       ON CONFLICT (org_id, user_id) DO UPDATE SET role = EXCLUDED.role, updated_at = now()`
     id = user.id
     console.log(`${persona.email} is ${persona.role} of ${org.slug}`)
+    if (persona.name === 'owner') await plantFixtures(sql, org.id, user.id)
   }
   // The identifier, last, which the seed contract records.
   console.log(id)
@@ -224,6 +225,60 @@ try {
   process.exit(1)
 } finally {
   await sql.end({ timeout: 5 })
+}
+
+/**
+ * Rows the dogfood checks look for by name.
+ *
+ * Everything else in this database is generated and then masked, so a check
+ * could only ask whether a page had headings on it. An environments page whose
+ * list was empty passed. These are the same on every run, so a check can ask
+ * for one particular branch, one particular failure and one particular token.
+ *
+ * Every value is a constant, because the comparison with the previous version
+ * makes these on both sides and reports any that differ. The token's hash is
+ * the hash of nothing anybody knows, so no token goes with it.
+ */
+async function plantFixtures(sql, orgId, ownerId) {
+  const repo = '00000000-0000-4000-8000-00000000af10'
+  const env = '00000000-0000-4000-8000-00000000af11'
+  const run = '00000000-0000-4000-8000-00000000af12'
+  await sql`
+    INSERT INTO repositories (id, org_id, full_name)
+    VALUES (${repo}, ${orgId}, 'preview/storefront') ON CONFLICT DO NOTHING`
+  await sql`
+    INSERT INTO environments (id, org_id, repository_id, env_id, branch, pull_request, state, created_by)
+    VALUES (${env}, ${orgId}, ${repo}, 'af-storefront-checkout', 'redesign-the-basket', 4242, 'running', ${ownerId})
+    ON CONFLICT DO NOTHING`
+  await sql`
+    INSERT INTO runs (id, org_id, environment_id, kind, state, started_at, finished_at)
+    VALUES (${run}, ${orgId}, ${env}, 'test', 'complete', now(), now()) ON CONFLICT DO NOTHING`
+  await sql`
+    INSERT INTO verdicts (id, org_id, run_id, workflow, persona, value, summary, steps, duration_ms)
+    VALUES ('00000000-0000-4000-8000-00000000af13', ${orgId}, ${run}, 'buy-a-shirt', 'shopper', 'fail',
+            'The basket was empty after paying.', 7, 4100)
+    ON CONFLICT DO NOTHING`
+  await sql`
+    INSERT INTO engine_tokens (id, org_id, name, token_hash, prefix, created_by)
+    VALUES ('00000000-0000-4000-8000-00000000af14', ${orgId}, 'only-the-owner-may-list-this',
+            ${Buffer.alloc(32, 0xaf)}, 'aft_preview', ${ownerId})
+    ON CONFLICT DO NOTHING`
+
+  // Somebody in a different company, whom nobody in this one may ever see.
+  const [other] = await sql`
+    SELECT id FROM organizations WHERE id <> ${orgId} ORDER BY created_at ASC LIMIT 1`
+  if (!other) {
+    console.error('There is only one organization, so nothing can check that two are kept apart.')
+    process.exit(1)
+  }
+  const [stranger] = await sql`
+    INSERT INTO users (id, github_id, github_login, email, name)
+    VALUES ('00000000-0000-4000-8000-00000000af15', ${syntheticGitHubId('stranger')}, 'works-at-another-company', 'stranger@antifailure.test', 'Somebody Else')
+    ON CONFLICT (github_id) DO UPDATE SET github_login = EXCLUDED.github_login
+    RETURNING id`
+  await sql`
+    INSERT INTO members (id, org_id, user_id, role, source)
+    VALUES ('00000000-0000-4000-8000-00000000af16', ${other.id}, ${stranger.id}, 'member', 'manual') ON CONFLICT DO NOTHING`
 }
 
 function titled(role) {

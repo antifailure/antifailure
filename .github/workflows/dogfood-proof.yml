@@ -1,0 +1,52 @@
+name: Dogfood proof
+
+# Proof that the dogfood check can say no.
+#
+# Every bug in tools/dogfood/planted is put into this product, one at a time,
+# and the real dogfood check runs on it. A job here is red when the check let
+# its bug through, or went red for some other reason. Before this existed the
+# check was green on every pull request and nobody could say what it would have
+# caught.
+on:
+  schedule:
+    - cron: '37 5 * * 1'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - antifailure.yaml
+      - deploy/docker/personas.mjs
+      - scenarios/**
+      - tools/dogfood/**
+      - .github/workflows/dogfood.yml
+      - .github/workflows/dogfood-proof.yml
+
+concurrency:
+  group: dogfood-proof-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  planted:
+    name: ${{ matrix.plant }}
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write
+    strategy:
+      fail-fast: false
+      matrix:
+        plant:
+          - ui-branch-column-is-blank
+          - ui-invite-button-does-nothing
+          - feature-environments-list-is-empty
+          - feature-failures-are-hidden
+          - access-viewer-reads-tokens
+          - access-viewer-changes-roles
+          - migration-refuses-real-rows
+          - migration-loses-data
+          - migration-opens-tenants
+    uses: ./.github/workflows/dogfood.yml
+    with:
+      plant: ${{ matrix.plant }}

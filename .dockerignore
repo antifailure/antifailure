@@ -37,6 +37,7 @@ deploy
 !deploy/docker/backup-cli-enterprise.mjs
 !deploy/docker/af-operator
 !deploy/docker/personas.mjs
+!deploy/docker/viewer-probe.mjs
 ee
 web/node_modules
 web/**/node_modules

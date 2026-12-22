@@ -133,15 +133,12 @@ func commitBody(message string) string {
 // fake answers the four questions and the one action, and records every
 // command it was asked to run.
 type fake struct {
-	name       string
-	email      string
 	pulls      []string
 	protection string
 	checkRuns  string
 	statuses   string
 	commit     string
 	mergeErr   error
-	configErr  error
 	protErr    error
 	pullErr    error
 
@@ -152,16 +149,6 @@ func (f *fake) run(name string, args ...string) ([]byte, error) {
 	f.issued = append(f.issued, append([]string{name}, args...))
 	joined := strings.Join(args, " ")
 	switch {
-	case name == "git" && strings.HasSuffix(joined, "user.name"):
-		if f.configErr != nil {
-			return nil, f.configErr
-		}
-		return []byte(f.name + "\n"), nil
-	case name == "git" && strings.HasSuffix(joined, "user.email"):
-		if f.configErr != nil {
-			return nil, f.configErr
-		}
-		return []byte(f.email + "\n"), nil
 	case name == "gh" && args[0] == "pr" && args[1] == "view":
 		if f.pullErr != nil {
 			return nil, f.pullErr
@@ -195,23 +182,20 @@ func (f *fake) run(name string, args ...string) ([]byte, error) {
 }
 
 // ready is a fake set up for the ordinary case: a green pull request, a merge
-// that is accepted, and a commit that carries the trailer.
+// that is accepted, and a commit that can be read back.
 func ready(rs []reported, state string) *fake {
 	return &fake{
-		name:       "Vir Sanghavi",
-		email:      "67278851+VirSanghavi@users.noreply.github.com",
 		pulls:      []string{openPull(state), mergedPull("aa11bb22cc33")},
 		protection: protectionBody,
 		checkRuns:  checkRunsBody(rs),
 		statuses:   noStatuses,
-		commit: commitBody("operator: first sign-in needed a hand-built job (#231)\n\n" +
-			"Signed-off-by: Vir Sanghavi <67278851+VirSanghavi@users.noreply.github.com>\n"),
+		commit:     commitBody("operator: first sign-in needed a hand-built job (#231)\n"),
 	}
 }
 
 func attempt(f *fake) (string, error) {
 	var out bytes.Buffer
-	err := merge(hub{runner: f, repo: "antifailure/antifailure"}, f, 231, "", false, 2, 0, &out)
+	err := merge(hub{runner: f, repo: "antifailure/antifailure"}, 231, "", false, 2, 0, &out)
 	return out.String(), err
 }
 
@@ -277,7 +261,7 @@ func TestTheRealPayloadsGhReturnsAreUnderstood(t *testing.T) {
 // THE POSITIVE CONTROL, and it is load bearing. A command that refused
 // everything would satisfy every refusal test in this file and would be a
 // merge tool nobody could merge with.
-func TestAGreenPullRequestMergesAndCarriesTheSignOff(t *testing.T) {
+func TestAGreenPullRequestMerges(t *testing.T) {
 	f := ready(green(), "CLEAN")
 	out, err := attempt(f)
 	if err != nil {
@@ -288,112 +272,16 @@ func TestAGreenPullRequestMergesAndCarriesTheSignOff(t *testing.T) {
 	}
 	body, ok := f.argument("--body")
 	if !ok {
-		t.Fatal("the merge carried no --body at all, which is the whole defect")
+		t.Fatal("the merge carried no --body at all, so gh would have written one nobody chose")
 	}
-	want := "Signed-off-by: Vir Sanghavi <67278851+VirSanghavi@users.noreply.github.com>"
-	if body != want {
-		t.Errorf("the squash body is %q, want %q", body, want)
+	if body != "" {
+		t.Errorf("nobody gave a body and the squash body is %q", body)
 	}
 	if subject, _ := f.argument("--subject"); subject != "operator: first sign-in needed a hand-built job (#231)" {
 		t.Errorf("the squash subject is %q", subject)
 	}
-	if !strings.Contains(out, "the commit carries the sign-off") {
-		t.Errorf("it never confirmed the commit that landed carries the trailer:\n%s", out)
-	}
-}
-
-// THE DEFECT ITSELF. A merge whose body would carry no trailer must not
-// happen. The identity is the way that state is reached in practice: a clone
-// with no `user.email` produces `gh pr merge --body ""`, which is what was
-// run six times.
-func TestAMergeWhoseBodyWouldCarryNoTrailerIsRefused(t *testing.T) {
-	for _, c := range []struct{ what, name, email, says string }{
-		{"no name", "", "vir@example.com", "user.name is empty"},
-		{"no address", "Vir Sanghavi", "", "user.email is empty"},
-		{"neither", "", "", "is empty"},
-		{"an address that is not one", "Vir Sanghavi", "vir", "not an address"},
-	} {
-		t.Run(c.what, func(t *testing.T) {
-			f := ready(green(), "CLEAN")
-			f.name, f.email = c.name, c.email
-			out, err := attempt(f)
-			if err == nil {
-				t.Fatalf("it merged with an identity that cannot produce a sign-off:\n%s", out)
-			}
-			if f.merged() {
-				t.Fatal("it refused and issued the merge anyway")
-			}
-			// The sentence matters as much as the refusal. Each of these sends
-			// somebody to a different one line fix, and a refusal that names
-			// the wrong one costs more than no refusal.
-			if !strings.Contains(err.Error(), c.says) {
-				t.Errorf("the refusal does not say %q: %v", c.says, err)
-			}
-		})
-	}
-}
-
-// The same defect reached the other way. Whatever built the body, a body
-// without the trailer in it must stop the merge, because that is the property
-// the commit on main is judged on.
-func TestABodyThatDoesNotCarryTheTrailerStopsTheMerge(t *testing.T) {
-	own := "Signed-off-by: Vir Sanghavi <67278851+VirSanghavi@users.noreply.github.com>"
-	body, err := bodyFor("some prose about the failure", own)
-	if err != nil {
-		t.Fatalf("a plain body was refused: %v", err)
-	}
-	if !carries(body, own) {
-		t.Fatalf("bodyFor produced a body with no trailer in it: %q", body)
-	}
-	if !strings.HasSuffix(body, "\n\n"+own) {
-		t.Errorf("the trailer is not the last paragraph, so git will not read it as a trailer: %q", body)
-	}
-	if carries("some prose about the failure", own) {
-		t.Error("a body with no trailer was reported as carrying one")
-	}
-}
-
-// A sentence that mentions a sign-off is not a commit that carries one. The CI
-// gate greps `^Signed-off-by: `, so anything looser here passes a commit the
-// gate then fails, which is this command lying about the one thing it is for.
-func TestASentenceMentioningASignOffIsNotOne(t *testing.T) {
-	own := "Signed-off-by: Vir Sanghavi <vir@example.com>"
-	for _, message := range []string{
-		"the merge should have had a Signed-off-by: Vir Sanghavi <vir@example.com> in it",
-		"prefix " + own,
-		"Signed-off-by: Somebody Else <else@example.com>",
-	} {
-		if carries(message, own) {
-			t.Errorf("%q was read as carrying the trailer", message)
-		}
-	}
-	if !carries("subject\n\n"+own+"\n", own) {
-		t.Error("a real trailer on its own line was not recognised")
-	}
-	if !carries("subject\n\n"+own+"   \n", own) {
-		t.Error("a real trailer with trailing whitespace was not recognised")
-	}
-}
-
-// The last look at the command before it goes out, and the one that reads the
-// argument list rather than the variable it was built from. `--body ""` is an
-// argument list, and it is exactly the one that was issued six times.
-func TestTheCommandItIsAboutToIssueMustCarryTheTrailer(t *testing.T) {
-	own := "Signed-off-by: Vir Sanghavi <vir@example.com>"
-	repo := "antifailure/antifailure"
-	if !willCarry(mergeArgs(repo, 231, "subject (#231)", own), own) {
-		t.Error("a command whose body is the trailer was read as not carrying it")
-	}
-	for what, args := range map[string][]string{
-		"an empty body, which is the defect itself": mergeArgs(repo, 231, "subject (#231)", ""),
-		"a body of prose and nothing else":          mergeArgs(repo, 231, "subject (#231)", "prose"),
-		"somebody else's trailer":                   mergeArgs(repo, 231, "subject (#231)", "Signed-off-by: Else <e@example.com>"),
-		"a mention rather than a trailer":           mergeArgs(repo, 231, "subject (#231)", "add "+own),
-		"no body argument at all":                   {"pr", "merge", "231", "--repo", repo, "--squash"},
-	} {
-		if willCarry(args, own) {
-			t.Errorf("%s was read as carrying the trailer: %v", what, args)
-		}
+	if !strings.Contains(out, "the merge landed") || !strings.Contains(out, "aa11bb22cc33") {
+		t.Errorf("it never named the commit that landed:\n%s", out)
 	}
 }
 
@@ -484,22 +372,16 @@ func TestOnlyANonRequiredContextRedStillMerges(t *testing.T) {
 	}
 }
 
-// The commit that landed must actually carry the trailer, and a command that
-// cannot prove it did must say so rather than report a success.
-func TestAMergedCommitWithoutTheTrailerIsAFailure(t *testing.T) {
+// A merge whose commit cannot be read off the remote has not been proved.
+func TestAMergeCommitThatCannotBeReadIsAFailure(t *testing.T) {
 	f := ready(green(), "CLEAN")
-	f.commit = commitBody("operator: first sign-in needed a hand-built job (#231)\n")
+	f.commit = "not json"
 	out, err := attempt(f)
 	if err == nil {
-		t.Fatalf("a merge that produced an unsigned commit was reported as done:\n%s", out)
+		t.Fatalf("a merge commit nobody could read was reported as done:\n%s", out)
 	}
 	if !f.merged() {
 		t.Fatal("the test never got as far as merging, so it proved nothing about the readback")
-	}
-	for _, want := range []string{"LANDED", "commits are attributed to their author", "Do not rewrite main"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("the failure never mentions %q, so nobody reading it knows what to do: %v", want, err)
-		}
 	}
 }
 
@@ -524,9 +406,9 @@ func TestNoCommandItIssuesDeletesTheBranch(t *testing.T) {
 	cases := map[string]*fake{
 		"merging":  ready(green(), "CLEAN"),
 		"refusing": ready(with("engine", "completed", "failure"), "UNSTABLE"),
-		"unsigned": ready(green(), "CLEAN"),
+		"unread":   ready(green(), "CLEAN"),
 	}
-	cases["unsigned"].commit = commitBody("no trailer here\n")
+	cases["unread"].commit = "not json"
 	for what, f := range cases {
 		t.Run(what, func(t *testing.T) {
 			_, _ = attempt(f)
@@ -650,62 +532,32 @@ func TestARequiredListThatCannotBeReadRefuses(t *testing.T) {
 	}
 }
 
-// The trailer is the merger's own, which is clause (c) of the Developer
-// Certificate of Origin. A body arriving with somebody else's sign-off in it is
-// refused rather than signed alongside, because a certification made in
-// another person's name is worse than no certification.
-func TestItNeverWritesATrailerNamingSomebodyElse(t *testing.T) {
-	own := "Signed-off-by: Vir Sanghavi <vir@example.com>"
-	if _, err := bodyFor("prose\n\nSigned-off-by: Somebody Else <else@example.com>", own); err == nil {
-		t.Fatal("a body carrying another person's sign-off was accepted")
-	}
-	body, err := bodyFor("prose\n\n"+own, own)
-	if err != nil {
-		t.Fatalf("a body already carrying the merger's own sign-off was refused: %v", err)
-	}
-	if strings.Count(body, "Signed-off-by:") != 1 {
-		t.Errorf("it wrote the trailer twice: %q", body)
-	}
-}
-
-// The same rule at the merge level rather than in one function, because the
-// one hard rule is about what reaches GitHub. A maintainer relaying a
-// contribution signs in their own name and leaves the authorship alone, which
-// is clause (c); a trailer naming the contributor would be a legal
-// certification made in their name by somebody else.
-func TestABodyCarryingSomebodyElsesSignOffNeverReachesGitHub(t *testing.T) {
-	f := ready(green(), "CLEAN")
-	var out bytes.Buffer
-	err := merge(hub{runner: f, repo: "antifailure/antifailure"}, f, 231,
-		"relaying a contribution\n\nSigned-off-by: Maksym <maksym@example.com>", false, 2, 0, &out)
-	if err == nil {
-		t.Fatalf("it merged a body carrying another person's sign-off:\n%s", out.String())
-	}
-	if f.merged() {
-		t.Fatal("it refused and issued the merge anyway")
-	}
-	if !strings.Contains(err.Error(), "Developer Certificate of Origin") {
-		t.Errorf("the refusal does not say why: %v", err)
-	}
-	// And nothing carrying that name was ever handed to gh.
-	for _, cmd := range f.issued {
-		for _, a := range cmd {
-			if strings.Contains(a, "maksym@example.com") {
-				t.Fatalf("it passed another person's address to a command: %v", cmd)
-			}
+// The body reaches GitHub as it was given. A Signed-off-by already in it, from
+// anybody, is allowed and is neither required nor repeated.
+func TestTheBodyIsPassedOnAsGiven(t *testing.T) {
+	for _, given := range []string{
+		"some prose about the failure",
+		"relaying a contribution\n\nSigned-off-by: Somebody Else <else@example.com>",
+	} {
+		f := ready(green(), "CLEAN")
+		var out bytes.Buffer
+		if err := merge(hub{runner: f, repo: "antifailure/antifailure"}, 231, given+"\r\n", false, 2, 0, &out); err != nil {
+			t.Fatalf("%q was refused: %v", given, err)
+		}
+		if body, _ := f.argument("--body"); body != given {
+			t.Errorf("the squash body is %q, want %q", body, given)
 		}
 	}
 }
 
 // This repository puts no attribution trailer in a commit, anywhere.
 func TestAnAttributionTrailerIsRefused(t *testing.T) {
-	own := "Signed-off-by: Vir Sanghavi <vir@example.com>"
 	for _, given := range []string{
 		"prose\n\nCo-authored-by: Somebody <somebody@example.com>",
 		"prose\n\nco-authored-by: somebody <somebody@example.com>",
 		"prose\n\nGenerated-with: a thing",
 	} {
-		if _, err := bodyFor(given, own); err == nil {
+		if _, err := bodyFor(given); err == nil {
 			t.Errorf("a body carrying an attribution trailer was accepted: %q", given)
 		}
 	}
@@ -857,7 +709,7 @@ func TestTheRangeCheckReadsCommitMessages(t *testing.T) {
 }
 
 // A merge commit is not a contribution and its message is written by git, so
-// the sign-off step skips one and this must too. Without this, every merge of
+// its message is not a contribution. Without this, every merge of
 // main into a branch would be read as somebody's prose.
 func TestAMergeCommitIsNotChecked(t *testing.T) {
 	dir := t.TempDir()
@@ -1068,7 +920,7 @@ func TestAPullRequestThatIsNotOpenIsRefused(t *testing.T) {
 func TestADryRunIssuesNoMerge(t *testing.T) {
 	f := ready(green(), "CLEAN")
 	var out bytes.Buffer
-	if err := merge(hub{runner: f, repo: "antifailure/antifailure"}, f, 231, "", true, 2, 0, &out); err != nil {
+	if err := merge(hub{runner: f, repo: "antifailure/antifailure"}, 231, "", true, 2, 0, &out); err != nil {
 		t.Fatalf("a dry run over a green pull request failed: %v\n%s", err, out.String())
 	}
 	if f.merged() {
@@ -1264,41 +1116,31 @@ func TestCheckFieldsNamesWhatItCouldNotCheck(t *testing.T) {
 	}
 }
 
-// The readback that proves a merge carried its sign-off used to run only after
-// a merge, which meant it only ever ran under a fixture. It runs against any
-// merged pull request now, and both directions are proved: a merge commit that
-// carries the trailer and one that does not. The unsigned case is real, and it
-// is what `337f4b70` and its five siblings look like.
-func TestTheReadbackRunsAgainstAMergedPullRequest(t *testing.T) {
-	own := "Signed-off-by: Vir Sanghavi <67278851+VirSanghavi@users.noreply.github.com>"
-	t.Run("a merge that carried it", func(t *testing.T) {
+// The readback runs against any merged pull request, not only after a merge, so
+// both directions are proved here: one that landed and one closed unmerged.
+func TestTheReadbackRunsAgainstAPullRequestOnItsOwn(t *testing.T) {
+	t.Run("one that landed", func(t *testing.T) {
 		f := ready(green(), "CLEAN")
 		f.pulls = []string{mergedPull("3692ab054444d634939b5df4bac89eb95465acd2")}
 		var out bytes.Buffer
-		if err := confirm(hub{runner: f, repo: "antifailure/antifailure"}, 235, own, 2, 0, &out); err != nil {
-			t.Fatalf("a signed merge commit was reported as unsigned: %v\n%s", err, out.String())
+		if err := confirm(hub{runner: f, repo: "antifailure/antifailure"}, 235, 2, 0, &out); err != nil {
+			t.Fatalf("a merge that landed was refused: %v\n%s", err, out.String())
 		}
 		if f.merged() {
 			t.Fatal("the readback merged something")
 		}
-		// It has to SAY it read the commit. A readback that returns quietly is
-		// indistinguishable from one that did not run, which is the whole
-		// reason this path is being exercised on its own.
-		if !strings.Contains(out.String(), "the commit carries the sign-off") {
-			t.Errorf("it never said it had read the commit back:\n%s", out.String())
+		if !strings.Contains(out.String(), "3692ab054444d634939b5df4bac89eb95465acd2") {
+			t.Errorf("it never named the commit it read back:\n%s", out.String())
 		}
 	})
-	t.Run("a merge that did not", func(t *testing.T) {
+	t.Run("one closed without merging", func(t *testing.T) {
 		f := ready(green(), "CLEAN")
-		f.pulls = []string{mergedPull("337f4b7000000000000000000000000000000000")}
-		f.commit = commitBody("billing: delivery order could remove paid access (#232)\n")
+		f.pulls = []string{strings.Replace(strings.Replace(openPull("CLEAN"),
+			`"state":"OPEN"`, `"state":"CLOSED"`, 1), `"closed":false`, `"closed":true`, 1)}
 		var out bytes.Buffer
-		err := confirm(hub{runner: f, repo: "antifailure/antifailure"}, 232, own, 2, 0, &out)
-		if err == nil {
-			t.Fatalf("an unsigned merge commit was reported as fine:\n%s", out.String())
-		}
-		if !strings.Contains(err.Error(), "LANDED") {
-			t.Errorf("the failure does not say the merge landed unsigned: %v", err)
+		err := confirm(hub{runner: f, repo: "antifailure/antifailure"}, 232, 2, 0, &out)
+		if err == nil || !strings.Contains(err.Error(), "closed and not merged") {
+			t.Fatalf("a closed pull request was not named as one: %v\n%s", err, out.String())
 		}
 	})
 }

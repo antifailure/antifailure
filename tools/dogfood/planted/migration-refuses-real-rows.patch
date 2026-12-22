@@ -1,0 +1,9 @@
+The migration works on an empty database and fails on one with rows in it.
+
+diff --git a/web/packages/db/migrations/NEXT_refuses_real_rows.sql b/web/packages/db/migrations/NEXT_refuses_real_rows.sql
+new file mode 100644
+index 00000000..8d2df1f3
+--- /dev/null
++++ b/web/packages/db/migrations/NEXT_refuses_real_rows.sql
+@@ -0,0 +1 @@
++ALTER TABLE environments ADD COLUMN region text NOT NULL;
