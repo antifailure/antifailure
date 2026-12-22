@@ -10,15 +10,16 @@ package docs
 // build it is talking to rather than whatever is on the website today.
 var Pages = map[string]string{
 	"concepts/agents.md": `---
-title: Agents
-description: What the agent runner does, and why a workflow is described rather than scripted.
+title: User flow tests
+description: Describe a task in plain English, and an agent does it in a real browser and tells you if it worked.
 sidebar:
   order: 10
 ---
 
-An agent uses the environment the way a person would: it opens the application
-in a browser, signs in as a persona, and works through a workflow described in
-prose.
+You describe a task a user does, such as signing up. An agent opens your app in a
+real browser, signs in as a test user, and tries to do it. You get a result, a
+video and the steps it took. You do not write selectors, so a renamed button does
+not break the test.
 
 ` + "`" + "`" + "`" + `yaml
 personas:
@@ -32,51 +33,39 @@ workflows:
     persona: owner
     description: >
       Sign up for a new account with a fresh email address. Complete every
-      required field, submit, and confirm you land on a signed in page rather
-      than back on the form with an error. Then confirm a welcome email arrives.
+      required field, submit, and confirm you land on a signed in page, not back
+      on the form with an error. Then confirm a welcome email arrives.
     expect:
       - The account is created and the session is signed in.
       - A welcome message arrives in the inbox.
 ` + "`" + "`" + "`" + `
 
-## Why prose and not a script
+` + "`" + "`" + "`" + `sh
+af up     # start the environment
+af test   # run every workflow
+` + "`" + "`" + "`" + `
 
-A selector-based script tests that the page still has the elements it had when
-somebody wrote the script. It breaks when a button moves and passes when a
-button stops working, which is close to the opposite of what is wanted.
+This is slower and less predictable than a scripted test. Use it for the flows that
+matter most. [Workflows](/docs/guides/workflows) explains how to write a good one,
+and [test users](/docs/guides/personas) covers signing in.
 
-A description says what a person is trying to do. The agent finds its own way,
-so a renamed field does not fail the test and a broken flow does.
+## Say what must be true at the end
 
-The cost is honest: it is slower and less deterministic than a selector script.
-It is worth it for the flows that matter and wasteful for a unit test.
+` + "`" + `description` + "`" + ` is what to do. ` + "`" + `expect` + "`" + ` is what must be true on the page where the
+agent finishes, and it decides the result. For a sign in flow, expect the signed in
+page and leave out the sign in button.
 
-## What ` + "`" + `expect` + "`" + ` is for
+With no model key, Antifailure looks for the words of each expectation in the
+page's visible text. So:
 
-` + "`" + `description` + "`" + ` is what to do. ` + "`" + `expect` + "`" + ` is what must be true afterwards, and it is
-what the verdict is decided against. Without it, an agent that clicked around
-and got nowhere can be reported as having finished.
+- Use words the page shows. "The totals are right" matches nothing, and the
+  workflow ends as ` + "`" + `unverified` + "`" + `.
+- Do not name placeholder text inside an empty field. It does not count as visible.
+  Name a heading, a label or a value.
 
-Afterwards is the word to read twice. An expectation is checked against the page
-the workflow ends on, so naming something that is only on the page it starts
-from asks for a page that cannot exist, and the workflow can never pass however
-well it works. A sign-in workflow expects the signed in state, not the button it
-pressed to get there.
+With a model key, the model reads the page and judges the sentence.
 
-With no model key, the check is made against the page's visible text. Two
-consequences worth knowing before you write one:
-
-- A sentence about your product ("the totals are right") usually shares no word
-  with the page, so it can be neither confirmed nor contradicted, and the run
-  comes back ` + "`" + `unverified` + "`" + ` rather than passing. Name what the page says.
-- A placeholder is not visible text. ` + "`" + `filter by action` + "`" + ` inside an empty input is
-  what a browser shows and not what it reports, so an expectation naming one
-  never matches. Name a heading, a label, or a value instead.
-
-A model key removes both limits, because the model reads the page rather than
-matching words against it.
-
-## Budgets
+## Set limits
 
 ` + "`" + "`" + "`" + `yaml
     budget:
@@ -84,90 +73,49 @@ matching words against it.
       duration: 5m
 ` + "`" + "`" + "`" + `
 
-` + "`" + `steps` + "`" + ` is the most actions one attempt may take, and ` + "`" + `duration` + "`" + ` is the time
-the whole workflow may take, retries included. A workflow that declares neither
-gets 60 steps and ten minutes.
+| Setting | Default | What it limits |
+| --- | --- | --- |
+| ` + "`" + `steps` + "`" + ` | ` + "`" + `60` + "`" + ` | The actions in one attempt, up to 500. |
+| ` + "`" + `duration` + "`" + ` | ` + "`" + `10m` + "`" + ` | The whole workflow, including retries. |
 
-For ` + "`" + `duration` + "`" + `, a workflow that reaches it is stopped where it is and ends as
-blocked with the budget named, and no further attempt starts. It is stopped mid
-step if it is waiting on a page. The result says how far in the budget was
-reached, the attempt, and the last thing the agent did:
+A workflow that runs out of time stops where it is and ends as ` + "`" + `blocked` + "`" + `:
 
 ` + "`" + "`" + "`" + `
 Stopped at its time budget of 5m, 5m into the workflow on attempt 1, after:
 Press Pay now: the form is complete.
 ` + "`" + "`" + "`" + `
 
-Blocked rather than failed, because an unfinished run is evidence about neither
-the change nor the application, so it never counts against a pull request.
-
-For ` + "`" + `steps` + "`" + `, a workflow that uses every step passes if everything it expected is
-visible on the page it reached, fails if that page answered with an HTTP error,
-and otherwise ends as blocked with the step budget named:
+A workflow that uses every step passes if the page shows everything it expected. It
+fails if the page answered with an HTTP error. Otherwise it ends as ` + "`" + `blocked` + "`" + `:
 
 ` + "`" + "`" + "`" + `
 Stopped at its budget of 40 steps: the page it reached does not show what was
 expected.
 ` + "`" + "`" + "`" + `
 
-A blocked workflow is never a partial pass.
+` + "`" + `blocked` + "`" + ` is not a failure of your change. ` + "`" + `af test` + "`" + ` still exits with an error if every
+workflow ended as ` + "`" + `blocked` + "`" + ` or ` + "`" + `unverified` + "`" + `. See [verdicts](/docs/concepts/verdicts).
 
-An agent that cannot find its way will keep trying. The budget is what turns
-that into a result instead of a bill, and a workflow that regularly exhausts one
-is usually telling you the flow is genuinely hard to complete.
+## Model key
 
-## The runner
+A model reads the page and decides what a person would do next. You bring your own
+key, and it stays on your machine. See
+[your own model key](/docs/guides/model-keys).
 
-The agent runner ships beside the binary and travels with the release, so the
-source a release was tested with is the source it runs.
+Tests also run with no key. A built in planner then drives the browser by matching
+your words against the page.
 
-` + "`" + "`" + "`" + `
-AF-AGT-004 The agent runner could not be found: no runner directory beside the
-binary.
-AF-AGT-001 The agent runner could not be started: node: command not found.
-AF-AGT-003 The agent runner produced no readable output: exited with status 1.
-` + "`" + "`" + "`" + `
+### Token use
 
-` + "`" + `af runner check` + "`" + ` verifies it can start before you need it, and ` + "`" + `af doctor` + "`" + `
-includes that check.
+` + "`" + `af test` + "`" + ` ends with the tokens and calls the run used, and each workflow shows its
+own total, retries included. ` + "`" + `af test -o json` + "`" + ` has the same numbers under ` + "`" + `usage` + "`" + `.
+A replayed run says that nothing was billed. A call with no token counts is shown as
+unreported.
 
-Installed is not the same as able to run. ` + "`" + `af runner install` + "`" + ` finishes by
-launching the browser headless and opening a blank page, and says Ready only
-when that worked. On a fresh Linux host Chromium often installs and then cannot
-start because system libraries are missing; the install then exits non zero,
-names the libraries it finds missing, and prints the command that
-installs them for the distribution it finds (` + "`" + `sudo npx playwright install-deps
-chromium` + "`" + ` on Debian and Ubuntu). ` + "`" + `af runner check` + "`" + ` and ` + "`" + `af doctor` + "`" + ` run the same
-launch, but only for the installed runner or the one shipped with the binary.
-When the browser cannot start, ` + "`" + `af runner check` + "`" + ` exits non zero and says why,
-so a runner that cannot drive a browser is never reported as ready.
-A runner inside the checkout is code from the checkout, so launching its browser
-needs ` + "`" + `--probe-checkout-runner` + "`" + `, which you should use only on a checkout you trust.
+### Record model answers for CI
 
-## The model
-
-A model reads the page and decides what a person would do next. The key is
-yours and it stays on your machine. See
-[your own model key](/docs/guides/model-keys) for storing one, proving it
-works, pointing it at a local model, and what does and does not leave the
-machine when it is used.
-
-With no key the deterministic planner runs instead, which is a supported mode
-rather than a broken one: workflows still drive a real browser and still
-produce a verdict.
-
-## Recording what the model answered
-
-Asking a model is the only part of a run that is not deterministic: the same page can produce a different plan
-twice, so a check that asks a model on every pull request is a check that can
-change its answer with nothing in the repository changing. That is what makes a
-workflow written as a sentence work, and it is also what makes it worth
-pinning.
-
-Recording fixes both that and the bill. Point the runner at a directory and
-every prompt and answer is written to it, one readable JSON file per exchange.
-Every run afterwards reads from that directory, reaches no network, and costs
-nothing.
+A model can answer the same page differently twice. You can record its answers once
+and replay them. Replays give the same answers, use no network and cost nothing.
 
 ` + "`" + "`" + "`" + `sh
 # Once, with a key set, to make the recording.
@@ -180,78 +128,60 @@ AF_MODEL_CASSETTE=.antifailure/cassette af test
 | Variable | Default | What it does |
 | --- | --- | --- |
 | ` + "`" + `AF_MODEL_CASSETTE` + "`" + ` | unset | The directory of recordings. Unset means the model is asked live. |
-| ` + "`" + `AF_MODEL_CASSETTE_MODE` + "`" + ` | ` + "`" + `replay` + "`" + ` | ` + "`" + `record` + "`" + ` asks the model and writes what it answers. ` + "`" + `replay` + "`" + ` reads only. The default is the one that does not spend money on a schedule. |
-| ` + "`" + `AF_MODEL_PROVIDER` + "`" + ` | ` + "`" + `anthropic` + "`" + ` | Which provider a replay is filed under, when there is no key to read it from. |
-| ` + "`" + `AF_MODEL` + "`" + ` | the provider's default | Which model, likewise. |
+| ` + "`" + `AF_MODEL_CASSETTE_MODE` + "`" + ` | ` + "`" + `replay` + "`" + ` | ` + "`" + `record` + "`" + ` asks the model and saves the answers. ` + "`" + `replay` + "`" + ` only reads. |
+| ` + "`" + `AF_MODEL_PROVIDER` + "`" + ` | ` + "`" + `anthropic` + "`" + ` | The provider to replay when there is no key. |
+| ` + "`" + `AF_MODEL` + "`" + ` | the provider's default | The model to replay. |
 
-A recording is filed under the whole prompt, which already contains the page's
-accessibility snapshot, the workflow, and the history. So a page that changed
-is a different key, and a replay that finds nothing **refuses**. It does not
-fall back to asking the model, and it does not fall back to the deterministic
-planner: the workflow is reported ` + "`" + `blocked` + "`" + `, which is a statement about the
-recording rather than about your application, and the message says to
-re-record.
+If a page or workflow changed, its recording no longer matches. The workflow ends as
+` + "`" + `blocked` + "`" + ` and tells you to record again.
 
-That refusal is the point. A cassette that quietly reached the network would
-spend money nightly and nobody would notice; one that quietly degraded to the
-deterministic planner would keep passing while the recording rotted.
-
-A cassette stores model prompts, which include page content, in the directory
-you choose, so do not commit one for an application with real data.
-
-## What a run spent
-
-When a model reads the pages, ` + "`" + `af test` + "`" + ` ends with one line saying how many
-input and output tokens the run used and in how many calls, and each workflow's
-line carries its own total. ` + "`" + `af test -o json` + "`" + ` has the same figures as ` + "`" + `usage` + "`" + `,
-on the run and on each workflow, and leaves the field out when no model was
-called. A workflow's total covers every attempt, retries included.
-
-Two cases are labeled instead of left to look free. A run replayed from a
-cassette says the figures were replayed from a recording and not billed this
-run. A call whose answer carried no usage figures, from a provider that left
-them out or from a recording made before this existed, counts as a call with
-zero tokens and is reported as unreported.
+**Recordings contain page content.** Do not commit them if your app shows real data.
 
 ## Independent workflows
+
+Workflows run in order, because they share one environment. Mark one as independent
+to run it at the same time as its neighbors:
 
 ` + "`" + "`" + "`" + `yaml
     independent: true
 ` + "`" + "`" + "`" + `
 
-By default workflows share an environment and run in order, because a sign-up
-usually has to happen before a subscription. ` + "`" + `independent: true` + "`" + ` says this one
-does not depend on the others, which lets it run at the same time as its
-neighbors.
+- Independent workflows in a row run together. A workflow that is not independent
+  waits for everything before it and runs alone.
+- Up to four run at once, or fewer on a machine with fewer than four CPUs. Change
+  this with ` + "`" + `af test --concurrency 8` + "`" + ` or ` + "`" + `AF_CONCURRENCY=8` + "`" + `, up to 16.
+- Two workflows with the same test user never run together, because they would take
+  each other's sign in codes.
+- Each workflow has its own browser window, cookies and storage.
+- **They share your app and its database.** Only mark workflows independent if they
+  do not change the same rows.
 
-Exactly what runs together:
+If a [` + "`" + `synth` + "`" + `](/docs/guides/synth) rule answers a request, every workflow running at
+that moment is marked ` + "`" + `unverified` + "`" + `.
 
-- A run of workflows in a row that are all ` + "`" + `independent: true` + "`" + ` runs as a group,
-  at most four at once, or fewer on a machine with fewer than four CPUs. Set
-  ` + "`" + `af test --concurrency 8` + "`" + ` or ` + "`" + `AF_CONCURRENCY=8` + "`" + ` to change the limit. The
-  ceiling is 16, and a value that is not a whole number above zero stops the
-  run rather than being ignored.
-- A workflow that is not independent never runs beside another. It starts when
-  everything declared before it has finished, and everything declared after it
-  waits for it. So ` + "`" + `signup` + "`" + `, then three independent checks, then ` + "`" + `billing` + "`" + `
-  runs the three checks together and the other two alone, in that order.
-- Two workflows that sign in as the same persona never run at the same time,
-  even when both are independent, because a sign-in code is looked up by the
-  persona's address and two sign-ins at once would take each other's code.
-- Each workflow gets its own browser window with its own cookies and storage,
-  inside one Chromium process that the whole run shares. Nothing a window
-  stores reaches another.
-- What ` + "`" + `af` + "`" + ` cannot separate is your application's own data. Two independent
-  workflows run against the same app and the same database, so mark workflows
-  independent only when they do not touch the same rows.
+## The runner
 
-Retries, time budgets, the five verdicts, and the video and trace for each
-workflow work exactly as they do when it runs alone, and results come back in
-the order you declared them. A response a model invented for an outside call
-marks every workflow running at that moment as unverified, because the log
-cannot say which of them caused it.
+The program that drives the browser is called the runner. It ships with ` + "`" + `af` + "`" + `.
 
-Related: [workflows](/docs/guides/workflows), [personas](/docs/guides/personas),
+` + "`" + "`" + "`" + `sh
+af runner install  # install it and its browser, then start the browser once
+af runner check    # check that it can start
+` + "`" + "`" + "`" + `
+
+` + "`" + `af doctor` + "`" + ` runs the same check. If the browser cannot start, both ` + "`" + `install` + "`" + ` and
+` + "`" + `check` + "`" + ` exit with an error and say why. On Linux the usual cause is missing system
+libraries, and ` + "`" + `install` + "`" + ` prints the command to add them.
+
+A runner found inside your repository is code from that repository, so its browser is
+not started by default. Pass ` + "`" + `--probe-checkout-runner` + "`" + ` only if you trust it.
+
+| Error | What it means |
+| --- | --- |
+| ` + "`" + `AF-AGT-001` + "`" + ` | The runner could not start, for example because ` + "`" + `node` + "`" + ` is missing. |
+| ` + "`" + `AF-AGT-003` + "`" + ` | The runner produced no readable result. |
+| ` + "`" + `AF-AGT-004` + "`" + ` | The runner is not installed. Run ` + "`" + `af runner install` + "`" + `. |
+
+Related: [workflows](/docs/guides/workflows), [test users](/docs/guides/personas),
 [invariants](/docs/guides/invariants).
 `,
 	"concepts/change-analysis.md": `---
@@ -724,19 +654,16 @@ and run it again, or read the new one against the old with ` + "`" + `git diff` 
 Related: [the manifest reference](/docs/reference/manifest), [building](/docs/guides/build).
 `,
 	"concepts/egress.md": `---
-title: Egress
-description: Why an environment reaches nothing by default, and what each mode does.
+title: Network rules
+description: Choose which outside APIs a test environment can call, and what happens to every other request.
 sidebar:
   order: 5
 ---
 
-An environment can reach nothing on the network except the hosts its manifest's
-rules name or match, each in the mode named. Everything else is refused, and every refusal
-carries a decision you can read.
-
-That default is the point. A preview environment that can reach production
-Stripe will eventually charge somebody, and a preview that can reach production
-Sentry will drown the error feed the day somebody opens a branch that throws.
+An environment is a temporary copy of your app, and it cannot call the internet
+until you allow it. You list the outside APIs your app uses in ` + "`" + `antifailure.yaml` + "`" + `
+and choose what happens to each one. This keeps a test from charging a card, emailing
+a customer or filling your production error tracker.
 
 ` + "`" + "`" + "`" + `yaml
 egress:
@@ -757,241 +684,31 @@ egress:
       note: "preview errors would drown the production feed"
 ` + "`" + "`" + "`" + `
 
+All traffic leaves through a network proxy that applies these rules.
+
 ## The modes
 
 | Mode | What happens |
 | --- | --- |
-| ` + "`" + `block` + "`" + ` | Refused, with a decision naming the rule. |
-| ` + "`" + `allow` + "`" + ` | Passed through untouched, and not intercepted. |
-| ` + "`" + `sandbox` + "`" + ` | Sent to the provider's sandbox, with the sandbox credential substituted for the one the application holds. |
-| ` + "`" + `capture` + "`" + ` | Answered locally and recorded, so a workflow finishes and nothing leaves. |
-| ` + "`" + `mock` + "`" + ` | Answered from a fixture pack, with no network at all. |
-| ` + "`" + `emulate` + "`" + ` | Answered by an emulator running inside the environment, at the provider's own hostname, so the application needs no endpoint override. |
-| ` + "`" + `synth` + "`" + ` | Answered by a model, for an API with no sandbox and no fixture. |
+| ` + "`" + `block` + "`" + ` | The request is refused with a reason. This is the default. |
+| ` + "`" + `allow` + "`" + ` | The request goes to the real service, unread and unchanged. |
+| ` + "`" + `sandbox` + "`" + ` | The request goes to the provider's sandbox, with your sandbox key added on the way out. |
+| ` + "`" + `capture` + "`" + ` | The message is recorded in [the inbox](/docs/guides/inbox) and your app gets a success. Nothing is sent. |
+| ` + "`" + `mock` + "`" + ` | The answer comes from a fixture file. Nothing is sent. |
+| ` + "`" + `emulate` + "`" + ` | A local emulator answers, such as LocalStack for S3. |
+| ` + "`" + `synth` + "`" + ` | A model makes up an answer, for an API with no sandbox and no fixture. Workflows that use it report ` + "`" + `unverified` + "`" + `. |
 
-` + "`" + `sandbox` + "`" + ` is the one worth understanding. The application inside the container
-never holds the live credential: it holds a placeholder, the proxy substitutes
-the sandbox key on the way out, and the live key is never inside the
-environment at all. There is a conformance test that starts a container and
-proves the live value is not in its environment, its filesystem, or its process
-list.
+With ` + "`" + `sandbox` + "`" + `, your app only holds a placeholder. The proxy replaces it with the
+key that ` + "`" + `credential` + "`" + ` names. ` + "`" + `sandbox` + "`" + ` and ` + "`" + `emulate` + "`" + ` need a rule of their own and
+are refused as the default.
 
-` + "`" + `sandbox` + "`" + ` is refused as a default. The credential is named on a rule and a
-default names none, and with nothing to substitute a sandbox request leaves
-exactly as the application wrote it, for whatever host it named. A sandbox
-default would reach the whole internet the way ` + "`" + `default: allow` + "`" + ` does, and that
-is refused for the same reason.
-
-## Narrowing a rule
-
-A rule can be narrower than a host.
-
-` + "`" + "`" + "`" + `yaml
-    - host: api.github.com
-      mode: allow
-      methods: [GET]
-      paths: ["/repos/*/issues*"]
-      rate_limit: 10/s
-      note: "reading issues only, and not quickly enough to be noticed"
-` + "`" + "`" + "`" + `
-
-` + "`" + `paths` + "`" + ` and ` + "`" + `methods` + "`" + ` narrow what the rule covers; a request to the same host
-outside them falls through to the next rule that matches, and then to the
-default. ` + "`" + `rate_limit` + "`" + ` is a token bucket, which is what stops a retry loop in a
-preview from looking like an attack to somebody's rate limiter.
-
-` + "`" + `fixtures` + "`" + ` names a pack for ` + "`" + `mock` + "`" + ` mode. ` + "`" + `emulator` + "`" + ` names the emulator for
-` + "`" + `emulate` + "`" + ` mode, and is required there and refused everywhere else.
-
-` + "`" + `record: true` + "`" + ` keeps a sanitized copy of each real response on an ` + "`" + `allow` + "`" + ` or
-` + "`" + `sandbox` + "`" + ` rule, so ` + "`" + `af net record` + "`" + ` can build a fixture pack from it. Nothing is
-kept unless a rule asks, and the other modes refuse it.
-
-## Matching a host
-
-A rule names one host, or a shape that several hosts share.
-
-| Pattern | Matches |
-| --- | --- |
-| ` + "`" + `api.stripe.com` + "`" + ` | that host and nothing else |
-| ` + "`" + `10.0.0.1` + "`" + ` | that address, and not a name that resolves to it |
-| ` + "`" + `*.stripe.com` + "`" + ` | one label or more before ` + "`" + `.stripe.com` + "`" + `, but not ` + "`" + `stripe.com` + "`" + ` itself |
-| ` + "`" + `email.*.amazonaws.com` + "`" + ` | exactly one label where the star is, so every SES region and no other service |
-| ` + "`" + `*.s3.*.amazonaws.com` + "`" + ` | a bucket in any region, in the virtual hosted form |
-
-A star anywhere but the front stands for exactly one label. That is what lets a
-rule name an AWS service rather than the whole account: every regional endpoint
-is ` + "`" + `<service>.<region>.amazonaws.com` + "`" + `, so the only leading wildcard that reaches
-S3 also reaches SES, SQS, STS and Secrets Manager. Antifailure's own catalog
-took that wildcard once, in ` + "`" + `capture` + "`" + ` mode under a mail rule, and an S3 ` + "`" + `PUT` + "`" + `
-was answered with a mail provider's success.
-
-A star has to be a whole label. ` + "`" + `web-*.example.com` + "`" + ` is refused rather than read
-as a prefix somebody did not write, and a pattern of nothing but stars is
-refused because it matches every host while reading as though it named one.
-Only a bare ` + "`" + `*` + "`" + ` matches everything, and only in ` + "`" + `block` + "`" + ` mode.
-
-### A pattern that lets a request out
-
-A leading wildcard in ` + "`" + `allow` + "`" + ` or ` + "`" + `sandbox` + "`" + ` is accepted, and it is not a small
-decision. ` + "`" + `*.zapier.com` + "`" + ` lets out every name under ` + "`" + `zapier.com` + "`" + `, however many
-labels deep and including hosts nobody has written down, and a request to any
-of them reaches the real service. For a CRM catch hook, that is a rehearsal
-posting to somebody's live automation.
-
-Some providers leave no other way to write it, because the host belongs to one
-customer and is not known when the manifest is written: a Supabase project is
-` + "`" + `<ref>.supabase.co` + "`" + `. So a wildcard over that host is accepted, and its breadth is
-said wherever it is explained, unless the database is Supabase itself, where the
-rule is confined as described below. With any other database, a wildcard in
-` + "`" + `allow` + "`" + ` under Supabase's domains is refused. ` + "`" + `af net explain` + "`" + `, ` + "`" + `af net policy` + "`" + `, ` + "`" + `af init` + "`" + `, the MCP probe
-and the fidelity report carry the same sentence, and their JSON carries it as
-` + "`" + `caution` + "`" + `:
-
-` + "`" + "`" + "`" + `
-POST https://hooks.zapier.com/hooks/catch/1234/abcd
-
-  ALLOW
-
-  The rule for *.zapier.com decided allow because the host ends in .zapier.com.
-
-  The rule for *.zapier.com names no host. It covers every name under
-  zapier.com, however many labels deep, including names nobody has written
-  down, and a request to any of them reaches the real host.
-` + "`" + "`" + "`" + `
-
-Some suffixes are handed out by a platform to its customers, and ` + "`" + `supabase.co` + "`" + `
-is one. A wildcard over one reaches every customer's names and not only yours,
-and the caution says that instead, or, when the database is not Supabase, the
-manifest refuses the rule. Which suffixes those are comes from the
-public suffix list compiled into the engine, so asking opens no connection.
-
-### When the database is the platform
-
-That caution was not enough for one case, and the case is worth knowing. With
-` + "`" + `database.provider: supabase` + "`" + `, every environment is its own Supabase project,
-and ` + "`" + `af init` + "`" + ` used to write ` + "`" + `*.supabase.co` + "`" + ` in ` + "`" + `allow` + "`" + ` for it. The rule read as
-"Supabase" and meant every Supabase project, so an environment that had been
-handed production's API address reached production, and the policy said allow.
-
-No rule can say "only this environment's project", because the project is
-created with the environment. So the database provider tells the sidecar which
-hosts are the environment's own, and the sidecar applies that after the rules
-rather than as one of them:
-
-- the environment's own project is allowed, with no rule;
-- every other host under ` + "`" + `supabase.co` + "`" + ` and ` + "`" + `supabase.in` + "`" + ` is refused, whatever
-  rule or default would have let it out, and so is every host under
-  ` + "`" + `supabase.com` + "`" + `, where the pooler hosts every project shares live;
-- a rule naming another project's host exactly is honoured, because an exact
-  host is a choice and a wildcard is not.
-
-` + "`" + `af net explain` + "`" + `, ` + "`" + `af net policy` + "`" + ` and the MCP probe apply the same thing, so
-they do not print allow for a request the sidecar refuses. The refusal names
-the rule it set aside. ` + "`" + `af init` + "`" + ` writes no Supabase rule for such a project.
-When Supabase is only a service the application calls and the database is
-somewhere else (` + "`" + `docker` + "`" + `, ` + "`" + `neon` + "`" + `, ` + "`" + `pgurl` + "`" + ` and the rest), a wildcard in ` + "`" + `allow` + "`" + `
-under Supabase's domains is refused when the manifest loads, with the code
-` + "`" + `egress_wildcard_platform_allow` + "`" + `. Nothing in that setup confines the rule to one
-project, so the application's own Supabase key, production's included, would be
-sent to the real service. Emulate the storage routes instead, with
-` + "`" + `mode: emulate` + "`" + ` and ` + "`" + `emulator: supabase-storage` + "`" + ` on ` + "`" + `/storage/v1` + "`" + `, and leave
-other Supabase hosts to the default block. Or name the exact project host you
-mean to allow. An exact project host is still accepted, and ` + "`" + `af up` + "`" + ` and
-` + "`" + `af net policy` + "`" + ` print a notice that the application's own key for that project
-is sent to the real service. [Supabase Storage](/docs/guides/supabase-storage)
-has the detail.
-
-A star where the owner's name goes is refused outside ` + "`" + `block` + "`" + `. ` + "`" + `*.com` + "`" + `,
-` + "`" + `*.co.uk` + "`" + ` and ` + "`" + `hooks.*.com` + "`" + ` hold still only a suffix nobody owns, so they reach
-names registered by anybody. That is the reach a bare ` + "`" + `*` + "`" + ` has, arrived at one
-label down.
-
-Specificity decides, never order. An exact host beats everything. A pattern
-whose stars are all interior beats a leading wildcard, because it pins both
-ends and the number of labels. Among leading wildcards, the one that pins more
-text after the star wins, so ` + "`" + `*.s3.*.amazonaws.com` + "`" + ` beats ` + "`" + `*.amazonaws.com` + "`" + `. A
-` + "`" + `*.amazonaws.com` + "`" + ` block and an ` + "`" + `email.*.amazonaws.com` + "`" + ` capture can therefore sit
-in one manifest, and neither reaches the other's hosts.
-
-## Capture answers as the provider would, or refuses
-
-` + "`" + `capture` + "`" + ` returns the shape the provider's own client expects to parse, because
-an application that gets a 200 with the wrong body from its mail provider
-usually carries on and fails three steps later in a way that looks like an
-application bug. Resend, SendGrid, Postmark, Mailgun, Twilio, Amazon SES and
-Slack each have a handler.
-
-For anything else, capture records the body and answers ` + "`" + `200 {}` + "`" + `, which is a
-guess. It makes that guess only when the rule **names the host**: an exact host,
-an address, or a pattern whose stars are all interior. A host swept in by a
-leading wildcard, or reached through ` + "`" + `default: capture` + "`" + ` with no rule at all, is
-refused instead, with a decision saying so, because an invented success is
-believed and nobody wrote that host down.
-
-## Emulate answers at the provider's own hostname
-
-` + "`" + `emulate` + "`" + ` hands the request to an emulator running beside your services.
-LocalStack, Azurite and the vendors' own emulators carry years of fidelity work
-that a replacement written here would not have, so Antifailure writes none of
-them and routes to them instead.
-
-` + "`" + "`" + "`" + `yaml
-    - host: "s3.*.amazonaws.com"
-      mode: emulate
-      emulator: aws
-    - host: "*.s3.*.amazonaws.com"
-      mode: emulate
-      emulator: aws
-      note: "the bucket is in the hostname, so this is a second rule"
-` + "`" + "`" + "`" + `
-
-The reason the mode exists is what it does not ask you to change. Using an
-emulator normally means an endpoint override, or a client constructed one way in
-tests and another way in production, and an application changed for the test is
-not the application that ships. Here the name still resolves to the sidecar, the
-sidecar still presents a certificate for ` + "`" + `s3.us-east-1.amazonaws.com` + "`" + ` signed by
-the authority the environment already trusts, and the body is forwarded to a
-container on the environment's own network. Your SDK is configured for
-production and stays that way.
-
-` + "`" + `emulator` + "`" + ` names a registration rather than an image or an address. What
-container runs, which digest it is pinned to and what it is started with belong
-to whoever registered the emulator, so a manifest cannot point traffic at a host
-of its choosing. A name this build has not registered refuses the environment
-before it starts, rather than falling through to ` + "`" + `block` + "`" + `, because a rule that
-silently does nothing is how somebody comes to believe an environment was tested
-against S3.
-
-The emulator container joins the environment's inner network and nothing else.
-That network is created with Docker's ` + "`" + `internal` + "`" + ` flag, so the emulator has no
-route to the internet at all, which is a property of the network rather than a
-promise made here.
-
-### Two headers are deliberately not rewritten
-
-The destination is rewritten. The request is not.
-
-The ` + "`" + `Host` + "`" + ` header keeps the name your application asked for. Virtual hosted
-addressing puts the S3 bucket in the hostname, so
-` + "`" + `mybucket.s3.us-east-1.amazonaws.com` + "`" + ` **is** the request, and an emulator told
-the host is ` + "`" + `af-emu-aws-<environment>:4566` + "`" + ` has been told a different
-request. LocalStack, Azurite and fake-gcs-server all read it from the header.
-
-The ` + "`" + `Authorization` + "`" + ` header is forwarded untouched. ` + "`" + `sandbox` + "`" + ` replaces a
-credential because the request leaves the environment and a real provider is on
-the other end; here the other end has no route out, so there is nothing for a
-credential to leak to. Re-signing is not an option either, because SigV4 signs
-the ` + "`" + `Host` + "`" + ` header, so replacing the credential without re-signing would produce
-a signature that disagrees with its own request. The sidecar records the access
-key id, never the secret, so that the live credential tripwire's refusals can be
-read against the requests that were accepted.
-
-## Reading a decision
+## Check a rule
 
 ` + "`" + "`" + "`" + `sh
+af net policy         # every rule in effect
 af net explain GET https://api.stripe.com/v1/charges
 af net log            # everything the environment tried
+af net log --blocked  # only what was refused
 ` + "`" + "`" + "`" + `
 
 ` + "`" + "`" + "`" + `
@@ -1008,92 +725,129 @@ GET https://api.stripe.com/v1/charges
   No other rule matches this request.
 ` + "`" + "`" + "`" + `
 
-` + "`" + `af net explain` + "`" + ` and the proxy share the same decision code, so the explanation
-cannot disagree with what actually happened.
+When a request is refused, your app gets HTTP 403 with the reason in the body, or
+a closed connection for HTTPS that the proxy does not read. ` + "`" + `af net log --blocked` + "`" + `
+always has the reason. Add a rule if your app needs that API. Leaving analytics and error tracking blocked is usually right.
 
-## When something is blocked
+## Settings for a rule
 
-` + "`" + "`" + "`" + `
-AF-NET-001 The request to api.segment.io was blocked by rule default.
-  Next: Add an egress rule for api.segment.io with the mode you intend, or
-  leave it blocked.
-` + "`" + "`" + "`" + `
-
-Leaving it blocked is a real answer, and often the right one. Analytics from a
-preview pollutes production reporting, and a build that fails because a
-telemetry call was refused is a build telling you something useful about your
-error handling.
-
-## The agents' own model call is not governed by this
-
-A model call is outbound HTTP, so it is reasonable to expect a ` + "`" + `default: block` + "`" + `
-manifest to switch the agents' planner off. It does not, and you do not have to
-name Anthropic or OpenAI in your manifest.
-
-The policy governs traffic *through* the sidecar. Services sit on a network
-with no route out and every name they resolve points at the sidecar, so their
-packets have nowhere else to go. Neither model caller is on that network. The
-runner is a subprocess of ` + "`" + `af` + "`" + ` on your own machine, outside the environment
-entirely, and a [synth](/docs/guides/synth) rule's model call originates in
-the sidecar itself, which is the container that has the route out.
-
-What this *does* govern is your **application** calling a model. If your own
-code calls ` + "`" + `api.anthropic.com` + "`" + `, that is traffic through the sidecar like
-everything else, and under ` + "`" + `default: block` + "`" + ` it is refused until a rule names
-it. The same provider in the same run is reached from two places for two
-different reasons, so ` + "`" + `af net log` + "`" + ` is worth reading before concluding that the
-planner is broken. ` + "`" + `af model test` + "`" + ` answers the other half: it reports whether
-this machine can reach the endpoint at all, and says in as many words that the
-manifest is not what is stopping it.
-
-See [your own model key](/docs/guides/model-keys).
-
-## A live credential on the way out
-
-` + "`" + "`" + "`" + `
-AF-NET-004 A request to api.stripe.com carried a live credential in the
-Authorization header and was blocked.
-  Next: Replace the credential with a sandbox key; an environment must never
-  hold a live one.
+` + "`" + "`" + "`" + `yaml
+    - host: api.github.com
+      mode: allow
+      methods: [GET]
+      paths: ["/repos/*/issues*"]
+      rate_limit: 10/s
+      note: "reading issues only"
 ` + "`" + "`" + "`" + `
 
-The request is refused, not redacted. A live key inside an environment is a
-problem whether or not this particular request reached anywhere, and quietly
-stripping it would hide that the key is in there.
+| Setting | What it does |
+| --- | --- |
+| ` + "`" + `host` + "`" + ` | The host the rule covers. Required. |
+| ` + "`" + `mode` + "`" + ` | What happens to the request. Required. |
+| ` + "`" + `methods` + "`" + `, ` + "`" + `paths` + "`" + ` | Limit the rule to these. Other requests go to the next matching rule, then the default. |
+| ` + "`" + `rate_limit` + "`" + ` | A limit such as ` + "`" + `10/s` + "`" + ` or ` + "`" + `600/m` + "`" + `, for ` + "`" + `allow` + "`" + ` and ` + "`" + `sandbox` + "`" + `. |
+| ` + "`" + `credential` + "`" + ` | The variable that holds the sandbox key. |
+| ` + "`" + `webhook_path` + "`" + ` | Where the provider's webhooks are delivered in your app. |
+| ` + "`" + `fixtures` + "`" + ` | The fixture pack or OpenAPI document for ` + "`" + `mock` + "`" + `. |
+| ` + "`" + `emulator` + "`" + ` | The emulator for ` + "`" + `emulate` + "`" + `. Required there and refused elsewhere. |
+| ` + "`" + `record` + "`" + ` | ` + "`" + `true` + "`" + ` keeps a sanitized copy of each real response, for ` + "`" + `allow` + "`" + ` and ` + "`" + `sandbox` + "`" + `. ` + "`" + `af net record` + "`" + ` turns them into fixtures. Off by default. |
+| ` + "`" + `note` + "`" + ` | Why the rule exists. |
 
-The value is never printed. The detector recognises the prefixes providers use,
-which is the same detector CI runs over the repository.
-For inspected HTTP requests, it checks headers, decoded query parameters, and
-request bodies, including JSON, URL encoded forms, and multipart forms. A body
-larger than the inspection limit or one that cannot be decoded is refused
-before forwarding. Streaming gRPC payloads are not buffered for inspection;
-their metadata is checked. Opaque TLS traffic cannot be inspected.
+## Matching a host
 
-## What the sidecar refuses whatever the policy says
+| Pattern | Matches |
+| --- | --- |
+| ` + "`" + `api.stripe.com` + "`" + ` | that host only |
+| ` + "`" + `10.0.0.1` + "`" + ` | that address, and no name that resolves to it |
+| ` + "`" + `*.stripe.com` + "`" + ` | one or more labels before ` + "`" + `.stripe.com` + "`" + `, but not ` + "`" + `stripe.com` + "`" + ` itself |
+| ` + "`" + `email.*.amazonaws.com` + "`" + ` | exactly one label at the star, such as a region |
+| ` + "`" + `*.s3.*.amazonaws.com` + "`" + ` | an S3 bucket in any region |
 
-The sidecar is the only thing in an environment with a route out, so a service
-that cannot reach an address itself can still ask the sidecar to reach it. Some
-addresses are refused there regardless of the rules, because no rule was ever
-written about them.
+A star must be a whole label, so ` + "`" + `web-*.example.com` + "`" + ` is refused. A bare ` + "`" + `*` + "`" + ` works
+only with ` + "`" + `block` + "`" + `. So does a pattern such as ` + "`" + `*.com` + "`" + ` or ` + "`" + `*.co.uk` + "`" + `, which would
+cover names anybody can register.
 
-- **Loopback, link local, private and carrier grade addresses.** The link local
-  range holds the instance metadata endpoint, which hands out the node's own
-  cloud credentials to anything on the node that asks. ` + "`" + `default: allow` + "`" + ` is a
-  sentence about the internet, not about the machine the environment is running
-  on, so it does not cover these.
-- **A name that resolves to one of them.** The check reads the address the name
-  resolved to, so pointing a domain you control at ` + "`" + `169.254.169.254` + "`" + ` reaches
-  nothing.
-- **Anything but an address lookup for an external name.** ` + "`" + `TXT` + "`" + `, ` + "`" + `NULL` + "`" + `,
-  ` + "`" + `CNAME` + "`" + ` and ` + "`" + `SRV` + "`" + ` queries are answered inside the environment rather than
-  forwarded, because the payload of a DNS query is whatever the client puts in
-  the name and forwarding one is a way out that opens no connection. Names
-  inside the environment resolve normally.
-- **A port the client picked.** A transparent connection arrives on 80 or 443,
-  and that is the port the rule is evaluated against. The port in a ` + "`" + `Host` + "`" + `
-  header is not a destination.
+The most specific rule wins, and order does not matter. An exact host beats a star
+in the middle, and that beats a star at the front. Between two patterns with a star
+at the front, the longer one wins.
 
-To reach a private address on purpose, name it in a rule:
+**Take care with ` + "`" + `*.` + "`" + ` in ` + "`" + `allow` + "`" + ` or ` + "`" + `sandbox` + "`" + `.** ` + "`" + `*.zapier.com` + "`" + ` lets out every host
+under ` + "`" + `zapier.com` + "`" + `, so a test could post to a live automation. ` + "`" + `af net explain` + "`" + `,
+` + "`" + `af net policy` + "`" + ` and ` + "`" + `af init` + "`" + ` print a caution for these rules.
+
+### Supabase hosts
+
+If ` + "`" + `database.provider` + "`" + ` is ` + "`" + `supabase` + "`" + `, each environment has its own Supabase
+project. That project is allowed with no rule. Every other host under
+` + "`" + `supabase.co` + "`" + `, ` + "`" + `supabase.in` + "`" + ` and ` + "`" + `supabase.com` + "`" + ` is refused, unless a rule names it
+exactly.
+
+With any other database, a wildcard in ` + "`" + `allow` + "`" + ` under Supabase's domains is refused
+with ` + "`" + `egress_wildcard_platform_allow` + "`" + `, because it could send your production key to
+a real project. You can do one of these:
+
+- Use ` + "`" + `mode: emulate` + "`" + ` with ` + "`" + `emulator: supabase-storage` + "`" + ` on ` + "`" + `/storage/v1` + "`" + `.
+- Name the exact project host. Your app's own key for that project is then sent to
+  the real service, and ` + "`" + `af up` + "`" + ` prints a notice.
+
+See [Supabase Storage](/docs/guides/supabase-storage).
+
+## Capture
+
+` + "`" + `capture` + "`" + ` answers in the format each provider's client expects. It supports Resend,
+SendGrid, Postmark, Mailgun, Twilio, Amazon SES and Slack.
+
+For any other host that a rule names, it records the body and answers ` + "`" + `200 {}` + "`" + `. A
+host that only matches a leading ` + "`" + `*.` + "`" + ` or ` + "`" + `default: capture` + "`" + ` is refused, because a
+made up success could hide a problem.
+
+## Emulate
+
+` + "`" + "`" + "`" + `yaml
+    - host: "s3.*.amazonaws.com"
+      mode: emulate
+      emulator: aws
+    - host: "*.s3.*.amazonaws.com"
+      mode: emulate
+      emulator: aws
+      note: "the bucket is in the hostname, so this is a second rule"
+` + "`" + "`" + "`" + `
+
+Your app keeps its production settings. The real host name leads to the emulator,
+so you do not change an endpoint or a client. The emulator runs beside your
+services and has no internet access. The ` + "`" + `Host` + "`" + ` and ` + "`" + `Authorization` + "`" + ` headers reach
+it unchanged.
+
+An unknown emulator name stops ` + "`" + `af up` + "`" + ` before anything starts.
+
+## Live credentials are refused
+
+The proxy blocks any request it can read that carries a live key, in every mode
+that reads the request. It checks headers, query parameters and bodies, including
+JSON and forms. The refusal says what kind of key it found and where. The key is
+never printed.
+
+Replace the key with a sandbox one, or use ` + "`" + `mode: sandbox` + "`" + `.
+
+Limits of this check:
+
+- It recognizes keys by the prefixes providers use.
+- A request body over 8 MiB, or one it cannot decode, is refused.
+- gRPC bodies are not read. Their headers are.
+- HTTPS traffic to an ` + "`" + `allow` + "`" + ` host is not read, unless another rule for that host
+  needs inspection.
+
+## Always refused
+
+Some requests are refused under any rule or default:
+
+- **Private, loopback, link local and carrier grade addresses**, and names that
+  resolve to them. This includes the cloud metadata address ` + "`" + `169.254.169.254` + "`" + `.
+- **DNS lookups other than addresses**, such as ` + "`" + `TXT` + "`" + `, ` + "`" + `NULL` + "`" + `, ` + "`" + `CNAME` + "`" + ` and ` + "`" + `SRV` + "`" + `,
+  for outside names.
+- **A port chosen in the ` + "`" + `Host` + "`" + ` header.** HTTP and HTTPS use ports 80 and 443.
+
+To reach a private address on purpose, name it in a rule. A wildcard does not count:
 
 ` + "`" + "`" + "`" + `yaml
     - host: 10.0.4.20
@@ -1101,122 +855,64 @@ To reach a private address on purpose, name it in a rule:
       note: "the staging API on our own network"
 ` + "`" + "`" + "`" + `
 
-Naming the address is the consent. A wildcard is not: ` + "`" + `*` + "`" + ` means every host on
-the internet.
-
 ## Certificate pinning
 
-` + "`" + "`" + "`" + `
-AF-NET-020 api.example.com rejected the environment certificate, which usually
-means the client pins its own.
-  Next: Set the host to ALLOW so that its traffic is not intercepted, or
-  disable pinning in the client for previews.
-` + "`" + "`" + "`" + `
-
-` + "`" + `sandbox` + "`" + `, ` + "`" + `capture` + "`" + `, ` + "`" + `mock` + "`" + `, ` + "`" + `emulate` + "`" + ` and ` + "`" + `synth` + "`" + ` all terminate TLS, because deciding
-what a request means requires reading it. A client that pins a certificate will
-refuse. ` + "`" + `allow` + "`" + ` does not intercept, so a pinned client works, at the cost of
-the engine not seeing what it sent.
+To read a request, the proxy presents its own certificate, which your services
+trust. An app that pins a provider's certificate rejects it in every mode except
+` + "`" + `allow` + "`" + ` and ` + "`" + `block` + "`" + `. Set the host to ` + "`" + `allow` + "`" + `, or turn off pinning for tests.
 
 ## IPv6
 
-` + "`" + "`" + "`" + `
-AF-NET-021 api.example.com resolves only to IPv6 and the environment has IPv6
-disabled.
-  Next: Set egress.allow_ipv6 for this environment, or use a host with an IPv4
-  address.
-` + "`" + "`" + "`" + `
+IPv6 is off. A host with both kinds of address is reached over IPv4, and a host
+with only IPv6 is refused with that reason. Set ` + "`" + `egress.allow_ipv6: true` + "`" + ` to allow
+it. The same rules apply to both.
 
-IPv6 is off by default, because an environment that can reach a host by an
-address the policy did not evaluate is an environment whose policy is advisory.
-Turning it on is one line, and the policy applies to both families equally.
+## Databases, brokers and other traffic that is not HTTP
 
-The refusal is per address rather than per name, so a host that resolves to
-both families is still reached over IPv4 with IPv6 off, and a host with only an
-IPv6 address is refused with that as the reason.
-
-## Protocols that are not HTTP
-
-An application talks to more than websites. A broker, a managed database, a
-mail relay and a cache are all outbound calls, and none of them is HTTP.
-
-Those connections reach the sidecar the same way an HTTPS call does. The
-environment's resolver answers every external name with the sidecar's own
-address, so the client connects to it believing it reached the broker.
-
-Which ports it answers on is the manifest's decision, and only the manifest's.
-A rule that spells out a port opens a listener for that port. A rule that names
-a host and no port opens none:
+To allow one of these connections, name the port in the rule:
 
 ` + "`" + "`" + "`" + `yaml
     - host: broker.example.com:5671
       mode: allow
 ` + "`" + "`" + "`" + `
 
-That is stricter than it looks and it is deliberate. A connection accepted on
-this path is forwarded on the strength of the name in its handshake, and a rule
-that names no port applies to every port, so answering on a port nobody asked
-for would carry an allowed host's cache and its mail alongside its website.
-Writing the port down is the consent, in the same way that naming a private
-address is. A listener is shared by all destinations on its port, so the
-matched allow rule must name the port for this host too. Allowing
-` + "`" + `broker.example.com:5671` + "`" + ` never grants ` + "`" + `website.example.com` + "`" + ` that port.
+A rule with no port opens no port of this kind. The connection must also use TLS
+from the first byte, because the proxy reads the host name from the TLS handshake.
+Use ` + "`" + `amqps` + "`" + ` on 5671, ` + "`" + `rediss` + "`" + ` on 6380, ` + "`" + `SASL_SSL` + "`" + ` for Kafka on 9093, or mail on 465.
+Plain connections, and PostgreSQL, MySQL or mail that switches to TLS later, carry
+no host name and are refused.
 
-Rules scoped to a path or method require inspection. If any rule for the host
-and port needs inspection, the opaque connection is refused, including when a
-broader allow rule would otherwise match. No synthetic path or method can
-stand in for the bytes the sidecar cannot read.
+Only ` + "`" + `block` + "`" + ` and ` + "`" + `allow` + "`" + ` work here. The proxy cannot read the contents, so it
+refuses ` + "`" + `capture` + "`" + `, ` + "`" + `mock` + "`" + `, ` + "`" + `synth` + "`" + ` and ` + "`" + `sandbox` + "`" + ` for these ports. It also refuses
+the connection if any rule for that host and port uses ` + "`" + `paths` + "`" + ` or ` + "`" + `methods` + "`" + `.
 
-Antifailure still knows what these ports usually carry: 5671 and 5672 for AMQP,
-9092 and 9093 for Kafka, 27017 for MongoDB, 6379 and 6380 for Redis, 5432 for
-PostgreSQL, 3306 for MySQL, 25, 465 and 587 for mail, 8883 for MQTT, 636 for
-LDAP, 4222 for NATS and 22 for SSH. That table is what lets a refusal name the
-protocol you were probably speaking, and what lets a rule be refused at
-validation rather than at the connection. It is not what decides which ports
-are answered.
+Antifailure knows the usual ports and names the protocol when it refuses one:
 
-The decision is made on the server name in the TLS handshake, which is what the
-client wrote. Nothing inside the connection is read, and nothing about the
-design could read it.
+| Protocol | Ports |
+| --- | --- |
+| AMQP | 5671, 5672 |
+| Kafka | 9092, 9093 |
+| MongoDB | 27017 |
+| Redis | 6379, 6380 |
+| PostgreSQL | 5432 |
+| MySQL | 3306 |
+| Mail | 25, 465, 587 |
+| MQTT | 8883 |
+| LDAP | 636 |
+| NATS | 4222 |
+| SSH | 22 |
 
-### What that means for a rule
+` + "`" + `af net log` + "`" + ` marks these connections with ` + "`" + `stream` + "`" + `, because their contents were
+not read.
 
-Two modes work on these connections and four do not.
+## Model calls made by the test agents
 
-` + "`" + `block` + "`" + ` and ` + "`" + `allow` + "`" + ` are decisions about whether a connection happens, and the
-handshake carries everything they need.
+The agents that test your app run on your own machine, so these rules do not block
+their model calls. You do not need a rule for Anthropic or OpenAI. A
+[` + "`" + `synth` + "`" + `](/docs/guides/synth) rule's model call also needs none.
 
-` + "`" + `capture` + "`" + `, ` + "`" + `mock` + "`" + `, ` + "`" + `synth` + "`" + ` and ` + "`" + `sandbox` + "`" + ` are decisions about a request.
-Capture has to understand a message before it can record one, mock has to
-understand a request before it can choose a fixture, synth has to describe one
-to a model, and sandbox has to find the credential before it can replace it.
-None of that exists in an opaque stream, so a rule that uses one of them on a
-port carrying one is refused rather than quietly treated as ` + "`" + `allow` + "`" + `.
-
-Sandbox is the one worth stating on its own. A sandbox rule that forwarded
-without replacing the credential would send the application's own key to the
-real provider and report a successful sandbox call, which is worse than
-blocking and worse than refusing.
-
-### A connection with no name in it
-
-Most of these protocols have a cleartext form. AMQP on 5672, Redis on 6379 and
-Kafka on 9092 send no handshake, and PostgreSQL, MySQL and SMTP submission
-negotiate TLS after a cleartext exchange rather than before one. There is no
-host name anywhere in those bytes, so the connection cannot be attributed to a
-host, so no rule can apply to it and it is refused with that as the reason.
-
-For providers offering TLS from the first byte, use that form: ` + "`" + `amqps` + "`" + ` on 5671, ` + "`" + `rediss` + "`" + ` on 6380, Kafka's
-` + "`" + `SASL_SSL` + "`" + ` on 9093, MongoDB Atlas, and mail on 465.
-
-### Reading it afterwards
-
-Every one of these decisions is recorded with ` + "`" + `stream` + "`" + ` set as well as
-` + "`" + `host_only` + "`" + `, and ` + "`" + `af net log` + "`" + ` and the containment report both count them and
-name the hosts. The two flags say different things: ` + "`" + `host_only` + "`" + ` means a path
-was not seen on a request that had one, and ` + "`" + `stream` + "`" + ` means there was no request
-to see. A twin whose broker traffic was never inspected is a twin with a blind
-spot, and it should be possible to point at it.
+If your **app** calls a model, that is a normal outside call and needs a rule. See
+[your own model key](/docs/guides/model-keys).
 
 Related: [mocking](/docs/guides/mocking), [sandbox credentials](/docs/guides/sandbox),
 [the inbox](/docs/guides/inbox), [webhooks](/docs/guides/webhooks).
@@ -1450,82 +1146,112 @@ exists to have.
 - [Workflows](/docs/guides/workflows), for writing the block an exploration compiles into
 `,
 	"concepts/goldens.md": `---
-title: Goldens
-description: The masked, verified copy every environment branches from, and why it is immutable.
+title: Masked copies
+description: How Antifailure copies your production database, removes personal data, and gives each test its own branch.
 sidebar:
   order: 1
 ---
 
-A golden is one masked, verified copy of your production database. Every
-environment gets a branch of one. Nothing branches from production, and nothing
-branches from a golden that has not been verified.
+A masked copy is a copy of your production database with personal data replaced.
+Antifailure calls it a **golden**, and the ` + "`" + `af golden` + "`" + ` commands manage it. Each
+environment, which is a temporary copy of your app, gets its own branch of that
+copy. Your tests then run on data shaped like production and never touch the
+production database.
 
 ` + "`" + "`" + "`" + `
-production ──copy──> candidate ──mask──> ──verify──> golden
+production ──copy──> candidate ──mask──> ──scan──> masked copy
                                                        │
                               ┌────────────────────────┼────────────────┐
                               ▼                        ▼                ▼
                           env for PR 41           env for PR 42    env for PR 43
 ` + "`" + "`" + "`" + `
 
-## Versions are immutable
+If the scan finds personal data, the copy is thrown away.
 
-A refresh produces a new version. It never rewrites an existing one.
-
-That is not tidiness. An environment that branched an hour ago has to keep
-seeing the data it branched from, or a test that passed becomes a test that
-fails for a reason nobody can reproduce. A version is identified by
-` + "`" + `gv_<timestamp>_<hash>` + "`" + `, so sorting by name sorts by age.
-
-The hash does not make two refreshes distinct, and this page used to say that it
-did. It is a digest of the masking rules, so two refreshes under the same rules
-carry the same hash on purpose: it tells you what a golden was made by, not
-which golden it is. Telling two apart is the timestamp's job alone, which is why
-it is written to the microsecond. At one second it was possible to refresh twice
-inside one tick and be handed one identifier for two goldens.
+## Commands
 
 ` + "`" + "`" + "`" + `sh
 af golden list          # what exists, newest first
 af golden refresh       # build a new version from the source
-af golden verify <ver>  # rescan an existing one
-af golden gc            # list versions nothing came from; nothing is removed
+af golden verify <ver>  # scan an existing one again
+af golden gc            # list versions past the retention count; nothing is removed
 af golden gc --yes      # remove exactly what that listed
 af golden pull [ver]    # bring a published one onto this machine
 ` + "`" + "`" + "`" + `
 
-## Which golden an environment branches
+## Settings
 
-A golden pool is shared. With the Docker provider a golden is an image on the
-daemon, and a daemon is machine wide, so every repository on your laptop draws
-from one pool. A published store is shared by a whole fleet on purpose.
+` + "`" + "`" + "`" + `yaml
+database:
+  source_url_env: PRODUCTION_DATABASE_URL
+  golden:
+    schedule: "0 6 * * *"
+    max_age: 24h
+    retain: 5
+` + "`" + "`" + "`" + `
 
-So ` + "`" + `af up` + "`" + ` does not take the newest verified golden. It takes the newest
-verified golden **made for this project**, and a golden records what made it:
+| Setting | Default | What it does |
+| --- | --- | --- |
+| ` + "`" + `source_url_env` + "`" + ` | none | The name of the variable that holds a read only connection string for production. |
+| ` + "`" + `golden.schedule` + "`" + ` | none | When a refresh is due, as a five field cron expression. |
+| ` + "`" + `golden.max_age` + "`" + ` | ` + "`" + `168h` + "`" + ` | How old the newest copy may be before it is refreshed. |
+| ` + "`" + `golden.retain` + "`" + ` | ` + "`" + `5` + "`" + ` | How many versions ` + "`" + `af golden gc` + "`" + ` keeps, from 1 to 100. |
+| ` + "`" + `golden.storage` + "`" + ` | ` + "`" + `local` + "`" + ` | Where copies are published: ` + "`" + `local` + "`" + `, ` + "`" + `azure_blob` + "`" + `, ` + "`" + `s3` + "`" + ` or ` + "`" + `gcs` + "`" + `. |
+| ` + "`" + `golden.storage_url` + "`" + ` | none | The variable that holds the store's URL. |
 
-| Recorded | Why it separates two projects |
+The connection string is read on the machine that runs the refresh, and is never
+stored.
+
+With no source, a refresh makes an empty copy. Your migrations then create the
+schema.
+
+## When a refresh happens
+
+You can run ` + "`" + `af golden refresh` + "`" + ` at any time. Antifailure also refreshes before it
+starts an environment, in two cases:
+
+- The newest copy is older than ` + "`" + `max_age` + "`" + `.
+- The ` + "`" + `schedule` + "`" + ` came due since the last refresh.
+
+No background process runs the schedule. The next command that needs a copy
+checks it and tells you why it is refreshing:
+
+` + "`" + "`" + "`" + `
+refreshing the golden first: the schedule 0 3 * * * came due
+` + "`" + "`" + "`" + `
+
+Add a time zone if the hour matters to you:
+
+` + "`" + "`" + "`" + `yaml
+    schedule: "CRON_TZ=Europe/London 0 3 * * *"
+` + "`" + "`" + "`" + `
+
+When clocks go forward and skip the hour you chose, the refresh is due as soon as
+the clock passes it. When clocks go back, the repeated hour counts once.
+
+## Versions are immutable
+
+A refresh makes a new version and never changes an old one. An environment keeps
+the data it started with. A version is named ` + "`" + `gv_<timestamp>_<hash>` + "`" + `, so sorting
+by name sorts by age. The hash identifies the masking rules, so two versions made
+with the same rules share it.
+
+## Which copy an environment uses
+
+` + "`" + `af up` + "`" + ` uses the newest scanned copy that was made for this project. With the
+Docker provider, every repository on your machine shares one pool of copies.
+Antifailure tells them apart by what made them:
+
+| Recorded | What it is |
 | --- | --- |
-| ` + "`" + `name` + "`" + ` | The project the manifest names. |
-| ` + "`" + `source_url_env` + "`" + ` | The variable naming production, or nothing. |
-| ` + "`" + `seed` + "`" + ` | The command that fills a golden when there is no production. |
-| masking rules | The digest of ` + "`" + `masking.yaml` + "`" + `, or of no rules at all. |
-| ` + "`" + `subset` + "`" + ` | A slice and the whole database are different content. |
-| ` + "`" + `version` + "`" + ` | The Postgres major the golden holds. |
+| ` + "`" + `name` + "`" + ` | The project name in ` + "`" + `antifailure.yaml` + "`" + `. |
+| ` + "`" + `source_url_env` + "`" + ` | The variable that names production, or nothing. The value is not recorded. |
+| ` + "`" + `seed` + "`" + ` | The command that fills a copy when there is no production. |
+| masking rules | A digest of ` + "`" + `masking.yaml` + "`" + `. |
+| ` + "`" + `subset` + "`" + ` | The part of the database that was copied. |
+| ` + "`" + `version` + "`" + ` | The Postgres major version. |
 
-The variable's **name** is recorded, never the connection string it resolves
-to. The machine that pulls a published golden has no production credential,
-which is the entire point of publishing, so an identity built from the resolved
-host would differ between the machine that made a golden and every machine
-entitled to use it.
-
-The repository's path on disk is deliberately not part of it either. CI checks
-out somewhere new on every run and a separate checkout per branch is a different
-directory, so keying on the path would refuse the golden every time and cost a
-full copy of production.
-
-Nothing changes for the ordinary case: one project, many branches, one golden.
-What changes is that a golden belonging to a different project, or made under
-masking rules you have since edited, or taken as a subset when this manifest
-asks for the whole database, is refused rather than branched:
+If you change any of these, older copies no longer match and you need a refresh:
 
 ` + "`" + "`" + "`" + `
 AF-DB-012 No golden here was made for this project, and 3 were made for
@@ -1533,138 +1259,46 @@ something else.
   Next: Run 'af golden refresh' to make one from the source this manifest names.
 ` + "`" + "`" + "`" + `
 
-Every run says where its data came from, so the choice can be checked rather
-than assumed:
+Each run says which copy it used:
 
 ` + "`" + "`" + "`" + `
 branching the database from gv_20260901033741_74234e98, made for acme-billing
 from the database named by PRODUCTION_DATABASE_URL, under masking rules a91f0c
 ` + "`" + "`" + "`" + `
 
-` + "`" + `af golden list` + "`" + ` marks each version with the project it belongs to, and
-` + "`" + `af golden gc` + "`" + ` only collects this project's, so running it in one repository
-never removes another repository's goldens.
+## Share one copy with your team and CI
 
-## Refreshing
+One machine can read production and publish the result. Every other machine pulls
+it and needs no production access.
 
 ` + "`" + "`" + "`" + `yaml
 database:
-  source_url_env: PRODUCTION_DATABASE_URL   # read once, never stored
   golden:
-    schedule: "0 6 * * *"
-    max_age: 24h
-    retain: 5
-` + "`" + "`" + "`" + `
-
-` + "`" + `source_url_env` + "`" + ` names the variable, not the value. It is read on the machine
-running the refresh, used for one ` + "`" + `pg_dump` + "`" + `, and never written anywhere an
-environment can reach.
-
-A refresh with no source configured still produces a golden. It is empty, your
-migrations create the schema, and everything else works. That is the honest
-starting point for a repository that has not connected production yet, and the
-manifest says so where it would otherwise be silent.
-
-### The schedule, and what a cron expression means without a daemon
-
-` + "`" + `schedule` + "`" + ` is a five field cron expression, optionally prefixed with a zone:
-
-` + "`" + "`" + "`" + `yaml
-    schedule: "CRON_TZ=Europe/London 0 3 * * *"
-` + "`" + "`" + "`" + `
-
-The zone is worth setting. Three in the morning means three in the morning where
-the team is, and a schedule kept in UTC drifts an hour twice a year against the
-one thing it was chosen to avoid, which is being awake for it.
-
-There is no daemon. Nothing on your laptop is waiting to fire it. Instead, the
-next command that would use a golden asks whether one came due since the last
-refresh, and does it first, saying why:
-
-` + "`" + "`" + "`" + `
-refreshing the golden first: the schedule 0 3 * * * came due
-` + "`" + "`" + "`" + `
-
-Two details that only matter twice a year, and both are tested against the real
-transition timestamps:
-
-- When the clocks go **forward** and the time you named does not exist, the
-  refresh happens at the first instant the clock reaches. ` + "`" + `30 2 * * *` + "`" + ` in New
-  York runs at 03:00 on the day it jumps, rather than being skipped for the year
-  or, worse, running an hour early.
-- When the clocks go **back** and the hour repeats, it runs **once**.
-
-### max_age
-
-` + "`" + "`" + "`" + `yaml
-    max_age: 24h
-` + "`" + "`" + "`" + `
-
-If the newest golden is older than this when an environment comes up, it is
-refreshed first. A golden that has drifted far enough from production is one
-that is testing last quarter's data, and ` + "`" + `max_age` + "`" + ` is where you say how far is
-too far. Unset, it is ` + "`" + `168h` + "`" + `.
-
-### retain
-
-` + "`" + "`" + "`" + `yaml
-    retain: 5
-` + "`" + "`" + "`" + `
-
-How many versions ` + "`" + `af golden gc` + "`" + ` keeps. It is in the manifest so that every
-machine and every runner collects the same way; ` + "`" + `--keep` + "`" + ` overrides it for one
-run.
-
-Two versions are never removed whatever the number says. One is any version an
-environment is still branched from. The other is the newest verified golden,
-because a project with nothing left to branch cannot bring an environment up at
-all, which is worse than the disk it saved.
-
-A version that is **not** verified is always collected and never counts against
-the number. Nothing can branch it, so keeping it holds disk for something no
-environment can use, and counting it would let it push out one that can.
-
-## Publishing, so a fleet reads production once
-
-` + "`" + "`" + "`" + `yaml
-    storage: azure_blob            # or s3, or local
+    storage: azure_blob            # or s3, gcs, or local
     storage_url: $AF_GOLDEN_STORE  # the variable holding the URL
 ` + "`" + "`" + "`" + `
 
-One machine holds the production credential and refreshes. Every other machine
-pulls what it published and never reads production at all.
-
-` + "`" + `storage_url` + "`" + ` names an environment variable rather than carrying a URL, because
-a container URL carries a shared access signature and a bucket URL can carry a
-user, and a manifest is committed. For ` + "`" + `s3` + "`" + ` the credential is not in the URL at
-all: it is read from ` + "`" + `AWS_ACCESS_KEY_ID` + "`" + ` and ` + "`" + `AWS_SECRET_ACCESS_KEY` + "`" + `, the same
-names the AWS tools already use.
-
-Each version becomes two objects, and the order they are written in is the
-contract:
-
-` + "`" + "`" + "`" + `
-gv_20260826120000_a1b2c3d4/dump.pgcustom      written first
-gv_20260826120000_a1b2c3d4/attestation.json   written second
-` + "`" + "`" + "`" + `
-
-A version with only a dump is a publish that died partway, and it is invisible
-to everything that lists the store rather than being offered. A dump with
-nothing to check it against is not a golden.
+` + "`" + `storage_url` + "`" + ` names a variable because the URL can contain a credential. For ` + "`" + `s3` + "`" + `,
+the credential comes from ` + "`" + `AWS_ACCESS_KEY_ID` + "`" + ` and ` + "`" + `AWS_SECRET_ACCESS_KEY` + "`" + `. See
+[golden stores](/docs/providers/stores) for each store.
 
 ` + "`" + "`" + "`" + `sh
 af golden pull        # the newest complete version
 af golden pull <ver>  # a particular one
 ` + "`" + "`" + "`" + `
 
-A pulled golden is **not** trusted because it came from the store. The
-verification scan runs again, on the machine that pulled it, against the
-database that actually arrived. Skipping that would make the store a way to get
-an unverified database branched, which is the one thing the product refuses.
+Each version is two objects. The dump is written first and the signed scan report
+second:
 
-Nor is it assumed to be yours. The attestation carries the project the golden
-was made for, and a version made for another project is refused before any of
-it is restored:
+` + "`" + "`" + "`" + `
+gv_20260826120000_a1b2c3d4/dump.pgcustom
+gv_20260826120000_a1b2c3d4/attestation.json
+` + "`" + "`" + "`" + `
+
+A version without its report is ignored. A pulled copy is scanned again on the
+machine that pulled it, and gets a new version name there.
+
+A copy made for another project is refused before it is restored:
 
 ` + "`" + "`" + "`" + `
 AF-DB-015 The published golden gv_20260901033741_74234e98 in the local store at
@@ -1673,39 +1307,24 @@ AF-DB-015 The published golden gv_20260901033741_74234e98 in the local store at
   or run 'af golden refresh' on a machine that can reach the source.
 ` + "`" + "`" + "`" + `
 
-That matters most for ` + "`" + `af golden pull` + "`" + ` with no version named, which takes the
-newest complete object in the store. In a bucket several projects publish to,
-the newest object is not necessarily yours.
+Two limits to know:
 
-That check is against an accidental collision, not against an attacker. The
-pull reads the project identity out of the attestation and compares it. It does
-not check the attestation's signature, and checking it would not settle the
-question anyway: a signature proves the document was not changed after it was
-signed, not who signed it, because the verifying key is generated for each
-signature and travels inside the document. What protects the data in a pulled
-golden is the scan above, which runs again on whatever actually arrived. Who
-may publish at all is decided by the store rather than by anything here, so the
-store's credentials and its bucket policy are the trust boundary.
-[Golden stores](/docs/providers/stores) says that plainly.
+- **Protect the store.** The pull does not check who wrote a copy. Anyone who can
+  write to the store can publish one, so limit its credentials and bucket policy.
+- **A dump larger than 8 GiB is not published.** To make it smaller, copy only
+  part of the database. See [subsetting](/docs/concepts/subsetting).
 
-The local copy gets a new version identifier, because an identifier carries when
-the version was made and this copy was made now. ` + "`" + `af golden pull` + "`" + ` prints both.
+If publishing fails, the refresh still succeeds and this machine can use the copy.
+The failure is printed.
 
-A publish that fails does not fail the refresh. The golden exists and this
-machine can branch it; the expensive part, reading production, already
-succeeded, and throwing that away because an upload timed out would be the wrong
-trade. The failure is printed.
+## Remove old copies
 
-Publishing goes through memory, so it is bounded, and it refuses a dump larger
-than the bound rather than swallowing the machine. If you are publishing you
-almost certainly want [subsetting](/docs/concepts/subsetting) as well: a slice is
-what makes a golden small enough to move.
+` + "`" + `af golden gc` + "`" + ` lists the versions past ` + "`" + `retain` + "`" + `, and ` + "`" + `--yes` + "`" + ` removes them. Use
+` + "`" + `--keep` + "`" + ` to change the count for one run. It only looks at this project's copies.
+A copy that was never scanned is always listed and does not count toward ` + "`" + `retain` + "`" + `.
 
-## Collection
-
-` + "`" + `af golden gc` + "`" + ` lists the versions past the retention count and removes them with
-` + "`" + `--yes` + "`" + `. A version an environment
-came from is refused:
+It always keeps the newest scanned copy. A version that an environment still uses
+is refused:
 
 ` + "`" + "`" + "`" + `
 AF-DB-005 The golden version gv_20260826120000_a1b2c3d4 is still referenced by
@@ -1713,79 +1332,62 @@ AF-DB-005 The golden version gv_20260826120000_a1b2c3d4 is still referenced by
   Next: Run 'af down' on those environments first, or leave the version in place.
 ` + "`" + "`" + "`" + `
 
-That refusal is the point. Collecting a referenced version would pull the floor
-out from under a running environment, and the failure would arrive later, in
-somebody else's test, as a database that stopped existing.
+To remove every copy, including the newest:
 
-### Removing every golden
-
-The newest verified golden is normally kept, whatever the retention count says,
-because a project with nothing left to branch cannot bring an environment up at
-all, which is worse than the disk it saved.
-
-` + "`" + `af golden gc --all` + "`" + ` changes this behavior: it marks every golden for removal,
-including the newest verified one. Without ` + "`" + `--yes` + "`" + ` it lists them and removes
-nothing.
-
-` + "`" + `af golden gc --all --yes` + "`" + ` removes all goldens. If any golden is still the
-source of an environment, the command refuses with AF-DB-005 before removing
-anything, and prints which environments use each golden.
-
-` + "`" + `af golden gc --all --yes --with-environments` + "`" + ` first removes the databases of
-those environments (so the goldens they used can go), then removes the goldens.
-The environments' own containers are not touched; run ` + "`" + `af down` + "`" + ` for them.
-
-After ` + "`" + `af golden gc --all --yes` + "`" + ` the project has no goldens. The next
-` + "`" + `af golden refresh` + "`" + ` makes one.
-
-## When a version is gone
-
-` + "`" + "`" + "`" + `
-AF-DB-004 The golden version gv_20260101000000_deadbeef no longer exists.
+` + "`" + "`" + "`" + `sh
+af golden gc --all                            # list them
+af golden gc --all --yes                      # remove them
+af golden gc --all --yes --with-environments  # also remove databases that use them
 ` + "`" + "`" + "`" + `
 
-Usually a ` + "`" + `--golden` + "`" + ` pinned to a version that has since been collected. ` + "`" + `af
-golden list` + "`" + ` shows what is there. Pinning is worth doing when you are chasing a
-bug that only reproduces against particular data, and worth removing afterwards,
-because a pin is a version that can never be collected.
+If an environment still uses a copy, ` + "`" + `--all --yes` + "`" + ` removes nothing and names the
+environments. ` + "`" + `--with-environments` + "`" + ` deletes their databases first and leaves their
+containers, so run ` + "`" + `af down` + "`" + ` for those. The next ` + "`" + `af golden refresh` + "`" + ` makes a new
+copy.
 
-## When the pool is full
+With the Docker provider each copy is an image, so copies use disk until you
+remove them.
 
-` + "`" + "`" + "`" + `
-AF-DB-010 The storage pool has 1.2 GiB free and the operation needs 4.0 GiB.
-  Next: Run 'af golden gc' to see which versions nothing references, then
-        'af golden gc --yes' to reclaim them, or grow the pool.
-` + "`" + "`" + "`" + `
+## Limits
 
-With the Docker provider each golden is an image and they accumulate. ` + "`" + `retain` + "`" + `
-in the manifest bounds how many ` + "`" + `af golden gc` + "`" + ` keeps. With a copy on write
-provider such as Neon this is rarer, because a branch shares its parent's
-storage rather than copying it.
+- **This is not a backup.** The data is masked on purpose. Never restore a masked
+  copy into production.
+- A version you name may be gone. ` + "`" + `AF-DB-004` + "`" + ` means it was removed, and
+  ` + "`" + `af golden list` + "`" + ` shows what is left.
 
-The other answer is to make each golden smaller. See
-[subsetting](/docs/concepts/subsetting).
-
-## What a golden is not
-
-It is not a backup. It is masked, which means it is deliberately not the data
-production has. Do not restore one into production, and do not treat a
-successful branch as evidence that your backups work.
-
-Related: [masking](/docs/concepts/masking), [verification](/docs/concepts/verification),
+Related: [masking](/docs/concepts/masking), [the scan](/docs/concepts/verification),
 [subsetting](/docs/concepts/subsetting), [providers](/docs/providers/overview).
 `,
 	"concepts/insights.md": `---
-title: Insights
-description: What Postgres itself can tell you about a change, before anybody clicks anything.
+title: Migration and query checks
+description: Run your migrations on a masked copy of your data, and see which ones lock a table, rewrite it, or slow a query down.
 sidebar:
   order: 14
 ---
 
-A branch is a real database with production's shape in it, which makes some
-questions answerable without running the application at all.
+A migration that takes four seconds on a test database can lock a production table
+for minutes. Antifailure runs your new migrations on a throwaway branch of your
+masked production data. It reports which statements are slow, which lock or rewrite
+a table, which queries got slower, and whether your current release still works
+while you deploy.
 
-Every check is on unless the manifest turns it off, so a project that has said
-nothing about insights gets them. The block below is the defaults written out:
+` + "`" + "`" + "`" + `sh
+af insights
+` + "`" + "`" + "`" + `
+
+These checks also run in ` + "`" + `af ci` + "`" + `, so the results reach your pull request. All of
+them are on by default.
+
+To compare queries with your base branch, save a report there first:
+
+` + "`" + "`" + "`" + `
+af insights --save baseline.json      # on main
+af insights --baseline baseline.json  # on your branch
+` + "`" + "`" + "`" + `
+
+In ` + "`" + `af ci` + "`" + ` the same flags are ` + "`" + `--save-baseline` + "`" + ` and ` + "`" + `--baseline` + "`" + `.
+
+## Settings
 
 ` + "`" + "`" + "`" + `yaml
 insights:
@@ -1801,117 +1403,18 @@ insights:
     against: merge-base
 ` + "`" + "`" + "`" + `
 
-` + "`" + "`" + "`" + `
-af insights --save baseline.json      on main
-af insights --baseline baseline.json  on the branch
-` + "`" + "`" + "`" + `
+These are the defaults. Set one check to ` + "`" + `false` + "`" + ` to turn off that check only. The
+report names each check that is off, and anything it could not measure.
 
-Every check here also runs inside ` + "`" + `af ci` + "`" + `, so what it finds reaches the pull
-request comment rather than only a terminal somebody chose to open. ` + "`" + `af ci` + "`" + `
-takes the same two flags, spelled ` + "`" + `--save-baseline` + "`" + ` and ` + "`" + `--baseline` + "`" + `. What each
-finding does to the check is the manifest's
-[policy block](/docs/concepts/verdicts): a lock held past two seconds fails by
-default, a rewrite and a lint finding warn.
+What a finding does to your pull request is set in your
+[policy](/docs/concepts/verdicts). By default, a failed migration or a lock held for
+more than two seconds fails the check. A table rewrite and a lint finding only warn.
 
-The rehearsal runs on every change, including one with no migrations in it.
-There is no cheaper way to know: ` + "`" + `af up` + "`" + ` applies the branch's migrations to the
-environment's own database, so asking that database what is pending returns
-nothing on exactly the pull requests that have migrations. Finding out costs a
-branch of the golden, which is the branch the rehearsal needs anyway, so the
-check runs and a change with nothing pending gets one line saying so. Set
-` + "`" + `insights.migration_rehearsal: false` + "`" + ` to skip it.
+## The migration run
 
-## Migration rehearsal
-
-The pending migrations run against a branch made for the rehearsal and thrown
-away afterwards, never against the environment's own database. Migrations are
-not required to be idempotent and most are not, so a rehearsal against a
-database they have already touched measures nothing.
-
-Which migrations are pending is decided from the database, not from a diff
-against the base branch. A branch of a golden carries production's own history
-table, so what is pending against the branch is exactly what is pending against
-production. A diff gets that wrong the moment somebody applies a migration out
-of band, which is the case where a rehearsal matters most.
-
-A migration that fails here is a migration that would have failed in
-production, found before merge instead of during a deploy window.
-
-` + "`" + "`" + "`" + `
-AF-DB-030 Migrations failed on the branch: relation "users_email_key" already
-exists
-` + "`" + "`" + "`" + `
-
-` + "`" + `af insights` + "`" + ` exits non-zero when that happens, and inside ` + "`" + `af ci` + "`" + ` it is a
-` + "`" + `migration_failed` + "`" + ` finding, which fails the check by default. Either way a
-pull request check fails rather than printing a note nobody reads.
-
-### A rehearsal that did not run is not a pass
-
-Three outcomes, three exit codes, and the middle one used to be missing.
-
-| Outcome | Exit | What it means |
-| --- | --- | --- |
-| The migrations ran and nothing was found | ` + "`" + `0` + "`" + ` | a pass |
-| A migration failed to apply | ` + "`" + `AF-DB-030` + "`" + `, ` + "`" + `5` + "`" + ` | a proven break |
-| The rehearsal was asked for and did not run | ` + "`" + `AF-DB-033` + "`" + `, ` + "`" + `7` + "`" + ` | nothing was measured |
-
-The third used to exit ` + "`" + `0` + "`" + ` and print ` + "`" + `ok  nothing to report` + "`" + `. The body said
-"the migrations were not rehearsed" three times above it, every one of those
-sentences was true, and the last line was not. The last line is the one a
-developer reads and the exit code is the only thing a pipeline reads, so the
-run reported a clean bill of health for a check that never happened.
-
-It is a separate code from a break on purpose. A blocked check that exited like
-a failure would cry wolf until somebody switched it off, and one that exits
-like a pass is the bug above. ` + "`" + `7` + "`" + ` is the code this catalog already gives to
-"could not verify".
-
-` + "`" + `--no-rehearsal` + "`" + ` is the way to say a run is deliberately without one. That is a
-decision, it is recorded in the output, and it exits ` + "`" + `0` + "`" + `. So does
-` + "`" + `insights.migration_rehearsal: false` + "`" + ` in the manifest. What exits ` + "`" + `7` + "`" + ` is a
-rehearsal nobody declined and that did not happen anyway.
-
-A rehearsal that ran and had nothing to rehearse is the same thing. If no
-migration tool is recognised anywhere in the repository, the branch is still
-prepared and the rehearsal still runs: it times no statements, samples no
-locks and lints nothing, so every check below it reports no findings and the
-run is indistinguishable from a repository whose migrations are all safe. That
-exits ` + "`" + `7` + "`" + ` too, and says which of the three ways to settle it applies: name the
-directory under ` + "`" + `database.migrations` + "`" + `, turn the check off in the manifest, or
-pass the flag for one run.
-
-**The rolling deploy check below does the opposite, and the difference is the
-default rather than an inconsistency.** A rolling check that could not run exits
-` + "`" + `0` + "`" + ` and says so. That check is conditional: ` + "`" + `when: risky` + "`" + ` is the default and it
-runs only when the pending migrations contain something the previous release
-could notice, so "did not run" is the ORDINARY outcome for a purely additive
-migration and exiting non zero for it would fire on most runs of most
-repositories. The migration rehearsal has no such condition. It is what this
-command is for, it was asked for on every run that did not decline it, and a
-rehearsal that did not happen is therefore a gap rather than a normal Tuesday.
-
-A tool that IS recognised but whose migrations are not SQL is not this case.
-Rails, Django, Alembic and Knex are applied by running the project's own
-migrate command in the service's image, so the check did run, and the note
-about what could not be read from the files is a note rather than an exit code.
-
-**The output format never changes the verdict.** ` + "`" + `-o json` + "`" + ` writes the document
-and then exits exactly as the text rendering would, including ` + "`" + `5` + "`" + ` for a break
-and ` + "`" + `7` + "`" + ` for a blocked check. It used to return as soon as the document was
-written, so adding ` + "`" + `-o json` + "`" + ` turned a failed migration into a successful
-command.
-
-### Every statement is timed on its own
-
-The timing matters as much as the outcome. A migration that takes four seconds
-on an empty test database and ninety on a branch with production's row counts
-is a migration that will lock a table in production, and the branch is where
-that becomes visible.
-
-Every tool reports one number for a migration file. The number somebody needs
-is which statement inside it took the ninety seconds, so each statement is run
-and timed separately:
+Antifailure makes a new branch of the masked copy, applies the migrations that
+production does not have yet, and deletes the branch. It decides which are new from
+the migration history in the copy. Each statement is timed on its own:
 
 ` + "`" + "`" + "`" + `
 Migrations rehearsed: 2 pending, 1m34s in total.
@@ -1919,119 +1422,74 @@ Migrations rehearsed: 2 pending, 1m34s in total.
     94.1s   UPDATE orders SET currency = 'usd'
 ` + "`" + "`" + "`" + `
 
-### Rewrites come from Postgres, not from reading the SQL
+It also reports each table that Postgres rewrote, which copies every row while
+nothing can read the table. This needs a superuser. Many hosted databases do not
+allow that, and the report then says so.
 
-An ` + "`" + `ALTER TABLE` + "`" + ` that rewrites a table copies every row under a lock nothing
-can read through. Whether a given statement rewrites is not something the
-statement says: ` + "`" + `ALTER COLUMN ... TYPE` + "`" + ` rewrites or does not depending on the
-type it is coming from, and ` + "`" + `ADD COLUMN` + "`" + ` depends on the server version and on
-whether the default is volatile.
-
-So the rehearsal asks the server. An event trigger on ` + "`" + `table_rewrite` + "`" + ` fires
-immediately before Postgres copies a table, and names the table it is about to
-copy. That needs a superuser, which is true on a local branch and often not on
-a hosted one; where it is refused, the report says so rather than reporting no
-rewrites.
-
-### Locks are sampled while the migrations run
-
-` + "`" + `pg_locks` + "`" + ` and ` + "`" + `pg_stat_activity` + "`" + ` are sampled every 250 milliseconds from a
-second connection, because a lock held by a statement in flight is invisible to
-the session holding it until that statement returns, which is exactly when the
-interesting part is over.
+Locks are sampled every 250 milliseconds, so each time is a minimum:
 
 ` + "`" + "`" + "`" + `
 Locks held while the migrations ran:
   orders   AccessExclusiveLock for at least 1.2s, with another session waiting on it
 ` + "`" + "`" + "`" + `
 
-The figures are sampled, so each one is a lower bound rather than a
-measurement, and the report says so.
+### Exit codes
 
-What it names is limited to relations the project owns, in the database being
-rehearsed. A lock on a TOAST relation is left out, because ` + "`" + `pg_toast_16388` + "`" + ` is
-not a name the author of a migration can look up, and the table it belongs to is
-in the same sample anyway. A temporary relation is left out, because it belongs
-to one session and nothing in production can queue behind it. And ` + "`" + `pg_locks` + "`" + ` is
-cluster wide, naming relations by object id alone, so the sample asks for this
-database: a branch is a copy of the golden and two copies agree on the id of
-every table in them, which is how another rehearsal's lock could otherwise be
-reported under a name from this one.
-
-### The lint rules
-
-Each rule fires on the statement and reports the row count of the table it
-touches, because every one of these is harmless on an empty table. Each finding
-carries what will happen and what to write instead: a lint that says "unsafe"
-and stops is a lint people turn off.
-
-Every finding also carries an identifier, ` + "`" + `LINT-004` + "`" + ` and its kind, and the
-[lint findings reference](/docs/reference/lint-findings) lists all of them
-against the rule names they have today. Match on the identifier. It is assigned
-once and never changes, and the rule name beside it is prose: rules are renamed
-as they sharpen, and a name that cannot be improved is a rule that cannot be
-improved.
-
-| Rule | Why it matters | What to do instead |
+| Outcome | Code | Exit |
 | --- | --- | --- |
-| **No ` + "`" + `lock_timeout` + "`" + `** | A lock request that is not granted immediately queues, and every query arriving after it queues behind the request rather than behind the table. A four millisecond ` + "`" + `ALTER TABLE` + "`" + ` blocked behind one long transaction stops all traffic on that table for as long as that transaction runs. | ` + "`" + `SET lock_timeout = '3s'` + "`" + ` before the first statement, and have the deploy retry. The statement gives up instead of queueing, which turns a stalled table into a failed migration somebody runs again. |
-| **NOT NULL column added with no default** | Refused outright on a table with any rows, because every existing row would violate it. | Add it nullable, backfill in batches, then add the constraint ` + "`" + `NOT VALID` + "`" + ` and validate separately. A constant ` + "`" + `DEFAULT` + "`" + ` also works from Postgres 11 and does not rewrite. |
-| **NOT NULL set on a column that already exists** | ` + "`" + `SET NOT NULL` + "`" + ` reads every row to prove none is null, under an ` + "`" + `ACCESS EXCLUSIVE` + "`" + ` lock held for the whole scan. | Add ` + "`" + `CHECK (col IS NOT NULL) NOT VALID` + "`" + `, ` + "`" + `VALIDATE CONSTRAINT` + "`" + ` it separately, then ` + "`" + `SET NOT NULL` + "`" + `. From Postgres 12 the validated ` + "`" + `CHECK` + "`" + ` is proof enough and the scan is skipped. |
-| **Column type change that rewrites the table** | Copies every row under an ` + "`" + `ACCESS EXCLUSIVE` + "`" + ` lock, so nothing can read it either. ` + "`" + `int` + "`" + ` to ` + "`" + `bigint` + "`" + ` is the common one and looks like a widening. | Add a new column, backfill, switch reads and writes over, drop the old one. |
-| **Index built without ` + "`" + `CONCURRENTLY` + "`" + `** | Takes a ` + "`" + `SHARE` + "`" + ` lock, blocking every insert, update and delete until the index is built. | ` + "`" + `CREATE INDEX CONCURRENTLY` + "`" + `. It cannot run inside a transaction, and a failed build leaves an invalid index to drop and retry. |
-| **Index dropped without ` + "`" + `CONCURRENTLY` + "`" + `** | ` + "`" + `DROP INDEX` + "`" + ` takes an ` + "`" + `ACCESS EXCLUSIVE` + "`" + ` lock on the table, not on the index alone. The drop itself is instant; the wait for the lock is the whole cost. | ` + "`" + `DROP INDEX CONCURRENTLY` + "`" + `, which takes a ` + "`" + `SHARE UPDATE EXCLUSIVE` + "`" + ` lock. Like the concurrent build it cannot run inside a transaction. |
-| **Index rebuilt without ` + "`" + `CONCURRENTLY` + "`" + `** | ` + "`" + `REINDEX` + "`" + ` takes an ` + "`" + `ACCESS EXCLUSIVE` + "`" + ` lock on the index and a ` + "`" + `SHARE` + "`" + ` lock on the table, so writes wait for the whole rebuild. | ` + "`" + `REINDEX CONCURRENTLY` + "`" + `, from Postgres 12. A failed run leaves an invalid index with a ` + "`" + `_ccnew` + "`" + ` suffix to drop before retrying. |
-| **Foreign key added without ` + "`" + `NOT VALID` + "`" + `** | Scans every existing row to validate, holding a ` + "`" + `SHARE ROW EXCLUSIVE` + "`" + ` lock on both tables, so writes to the referenced table block too. | ` + "`" + `ADD CONSTRAINT ... NOT VALID` + "`" + `, then ` + "`" + `VALIDATE CONSTRAINT` + "`" + ` separately. New rows are checked from the moment the constraint exists either way. |
-| **CHECK constraint added without ` + "`" + `NOT VALID` + "`" + `** | Reads every existing row to validate it, under an ` + "`" + `ACCESS EXCLUSIVE` + "`" + ` lock held for the whole scan. | ` + "`" + `ADD CONSTRAINT ... CHECK (...) NOT VALID` + "`" + `, then ` + "`" + `VALIDATE CONSTRAINT` + "`" + ` in a second migration under a lock reads and writes pass through. |
-| **Unique constraint that builds its index in place** | A unique constraint is an index with a catalogue entry, and ` + "`" + `ADD CONSTRAINT` + "`" + ` builds that index without ` + "`" + `CONCURRENTLY` + "`" + `, under ` + "`" + `ACCESS EXCLUSIVE` + "`" + ` for the whole build. | ` + "`" + `CREATE UNIQUE INDEX CONCURRENTLY` + "`" + `, then ` + "`" + `ADD CONSTRAINT ... UNIQUE USING INDEX` + "`" + `. Name the index what the constraint should be called: ` + "`" + `USING INDEX` + "`" + ` renames it. |
-| **Rows changed in the same transaction as the schema** | Every tool here applies one migration file in one transaction, so the lock the ` + "`" + `ALTER` + "`" + ` took is held until the file commits: for the length of the backfill, not the length of the schema change. | Put the row change in its own migration after the schema one, and run it in batches with a commit between them. |
-| **Column renamed while something still reads it** | Not backward compatible. Between the migration and the last old instance shutting down, the running application asks for a column that no longer exists, and a rolling deploy guarantees that window. | Add the new column, write to both, migrate readers, drop the old one. |
-| **Column dropped while a view still selects it** | Postgres refuses without ` + "`" + `CASCADE` + "`" + `, and with ` + "`" + `CASCADE` + "`" + ` it drops the view too, silently. | Change or drop the view first, in its own migration. |
-| **` + "`" + `VACUUM FULL` + "`" + `** | Copies the table into a new file and rebuilds every index, under ` + "`" + `ACCESS EXCLUSIVE` + "`" + ` for the whole copy. It also needs as much free disk as the table and its indexes already occupy. | Plain ` + "`" + `VACUUM` + "`" + ` makes the dead space reusable without a rewrite and without blocking anything. Where the file itself has to shrink, ` + "`" + `pg_repack` + "`" + ` holds the strong lock only at the start and the end. |
-| **` + "`" + `CLUSTER` + "`" + `** | Rewrites the table in index order under ` + "`" + `ACCESS EXCLUSIVE` + "`" + `, and the ordering is not maintained afterwards, so the benefit decays and somebody schedules the outage again. | ` + "`" + `pg_repack --order-by` + "`" + `, or an index that covers the query, which is usually cheaper than an ordering that has to be re-established. |
-| **Table dropped** | The rows are gone at commit, and a rolling deploy means old instances are still reading the table until the last one stops. | Stop the application reading it and deploy that first. Rename the table out of the way next, so a rollback is a rename back, and drop it a release later. |
-| **Table truncated** | ` + "`" + `ACCESS EXCLUSIVE` + "`" + `, every row at once, and unlike ` + "`" + `DELETE` + "`" + ` there is nothing to recover from except rolling back the transaction. | Decide whether the rows are meant to be gone in production, because a migration reaches production too. Where the table is being reloaded, truncate and reload in one transaction. |
+| The migrations ran | none | ` + "`" + `0` + "`" + ` |
+| A migration failed | ` + "`" + `AF-DB-030` + "`" + ` | ` + "`" + `5` + "`" + ` |
+| The previous release broke on the new schema | ` + "`" + `AF-DB-032` + "`" + ` | ` + "`" + `8` + "`" + ` |
+| The migrations could not be run, or no migration tool was found | ` + "`" + `AF-DB-033` + "`" + ` | ` + "`" + `7` + "`" + ` |
 
-The ` + "`" + `lock_timeout` + "`" + ` rule fires once for the whole migration rather than once per
-statement, because the fix is one line for the whole migration. It reads
-` + "`" + `current_setting('lock_timeout')` + "`" + ` from the branch before it fires, so a project
-that sets the timeout on the role or on the database rather than in the file is
-not told it has none. It then follows the migrations in the order one session
-runs them, one transaction per file, and a timeout counts only where it is in
-effect when the lock is taken. A ` + "`" + `SET` + "`" + ` after the ` + "`" + `ALTER` + "`" + `, a ` + "`" + `RESET` + "`" + ` or a ` + "`" + `SET` + "`" + `
-to ` + "`" + `0` + "`" + ` before it, a ` + "`" + `SET LOCAL` + "`" + ` whose transaction has ended, and a ` + "`" + `ROLLBACK` + "`" + `
-that undid the ` + "`" + `SET` + "`" + ` all leave the lock uncovered. ` + "`" + `ALTER ROLE` + "`" + ` and
-` + "`" + `ALTER DATABASE` + "`" + ` with ` + "`" + `SET lock_timeout` + "`" + ` reach only sessions that start later,
-so inside a migration they do not cover that migration's own locks.
-` + "`" + `set_config('lock_timeout', value, is_local)` + "`" + ` counts as ` + "`" + `SET` + "`" + ` or ` + "`" + `SET LOCAL` + "`" + `
-when its value and ` + "`" + `is_local` + "`" + ` are both written out. A value the file does not
-spell out never counts, and the finding says the timeout could not be read
-statically. When the rehearsal saw the lock, the finding also carries
-how long it was really held on a table with production's row counts, which is
-how long production's queries would have been queued behind it.
+` + "`" + "`" + "`" + `
+AF-DB-030 Migrations failed on the branch: relation "users_email_key" already
+exists
+` + "`" + "`" + "`" + `
 
-A change is only reported when it is genuinely unsafe. ` + "`" + `varchar` + "`" + ` widened to
-` + "`" + `text` + "`" + ` shares an on disk representation and does not rewrite, and it is not
-reported, because a false alarm on the exact change somebody made to avoid a
-rewrite is how a check loses its reader.
+If no tool is found, set ` + "`" + `database.migrations.dir` + "`" + ` to your migrations directory. To
+skip the check on purpose, pass ` + "`" + `--no-rehearsal` + "`" + ` for one run or set
+` + "`" + `insights.migration_rehearsal: false` + "`" + `. Both exit with ` + "`" + `0` + "`" + `. ` + "`" + `-o json` + "`" + ` uses the same exit
+codes.
 
-` + "`" + `large_table_rows` + "`" + ` decides which findings read as urgent. It does not decide
-whether a rule fires: a rewrite of a small table is still a rewrite, and the
-row count is on the finding so a reader can judge it.
+## The lint rules
+
+These rules read your migration and name statements that are risky on a real table.
+Each finding shows the table's row count. It also has a fixed identifier such as
+` + "`" + `LINT-004` + "`" + `, listed in the [lint findings reference](/docs/reference/lint-findings).
+
+| Rule | Why it matters | What to do |
+| --- | --- | --- |
+| **No ` + "`" + `lock_timeout` + "`" + `** | If the statement waits for a lock, every later query on that table waits behind it. | Run ` + "`" + `SET lock_timeout = '3s'` + "`" + ` before the first statement, and retry the deploy if it fails. |
+| **NOT NULL column added with no default** | Postgres refuses it on a table with any rows. | Add it nullable, backfill in batches, then add the constraint ` + "`" + `NOT VALID` + "`" + ` and validate it separately. From Postgres 11 a constant ` + "`" + `DEFAULT` + "`" + ` also works and does not rewrite. |
+| **NOT NULL set on a column that already exists** | Reads every row while an ` + "`" + `ACCESS EXCLUSIVE` + "`" + ` lock blocks all use of the table. | Add ` + "`" + `CHECK (col IS NOT NULL) NOT VALID` + "`" + `, run ` + "`" + `VALIDATE CONSTRAINT` + "`" + ` separately, then ` + "`" + `SET NOT NULL` + "`" + `. Postgres 12 and later then skip the scan. |
+| **Column type change that rewrites the table** | Copies every row under an ` + "`" + `ACCESS EXCLUSIVE` + "`" + ` lock. ` + "`" + `int` + "`" + ` to ` + "`" + `bigint` + "`" + ` is the common case. | Add a new column, backfill, switch reads and writes to it, then drop the old one. |
+| **Index built without ` + "`" + `CONCURRENTLY` + "`" + `** | Blocks every insert, update and delete until the index is built. | ` + "`" + `CREATE INDEX CONCURRENTLY` + "`" + `. It cannot run inside a transaction. If it fails, drop the invalid index and try again. |
+| **Index dropped without ` + "`" + `CONCURRENTLY` + "`" + `** | Takes an ` + "`" + `ACCESS EXCLUSIVE` + "`" + ` lock on the table, and can wait a long time for it. | ` + "`" + `DROP INDEX CONCURRENTLY` + "`" + `. It cannot run inside a transaction. |
+| **Index rebuilt without ` + "`" + `CONCURRENTLY` + "`" + `** | ` + "`" + `REINDEX` + "`" + ` blocks writes to the table for the whole rebuild. | ` + "`" + `REINDEX CONCURRENTLY` + "`" + `, from Postgres 12. If it fails, drop the index that ends in ` + "`" + `_ccnew` + "`" + ` and try again. |
+| **Foreign key added without ` + "`" + `NOT VALID` + "`" + `** | Checks every row and blocks writes to both tables. | ` + "`" + `ADD CONSTRAINT ... NOT VALID` + "`" + `, then ` + "`" + `VALIDATE CONSTRAINT` + "`" + ` separately. |
+| **CHECK constraint added without ` + "`" + `NOT VALID` + "`" + `** | Checks every row under an ` + "`" + `ACCESS EXCLUSIVE` + "`" + ` lock. | ` + "`" + `ADD CONSTRAINT ... CHECK (...) NOT VALID` + "`" + `, then ` + "`" + `VALIDATE CONSTRAINT` + "`" + ` in a second migration. |
+| **Unique constraint that builds its index in place** | Builds an index under an ` + "`" + `ACCESS EXCLUSIVE` + "`" + ` lock. | ` + "`" + `CREATE UNIQUE INDEX CONCURRENTLY` + "`" + `, then ` + "`" + `ADD CONSTRAINT ... UNIQUE USING INDEX` + "`" + `. The index takes the constraint's name. |
+| **Rows changed in the same transaction as the schema** | The schema lock is held until all the rows are changed. | Put the row change in its own later migration, and run it in batches. |
+| **Column renamed while something still reads it** | Instances of the old release still ask for the old name during the deploy. | Add the new column, write to both, move the readers, then drop the old one. |
+| **Column dropped while a view still selects it** | Postgres refuses it. With ` + "`" + `CASCADE` + "`" + ` it also drops the view. | Change or drop the view first, in its own migration. |
+| **` + "`" + `VACUUM FULL` + "`" + `** | Copies the table under an ` + "`" + `ACCESS EXCLUSIVE` + "`" + ` lock, and needs free disk for the table and its indexes. | Plain ` + "`" + `VACUUM` + "`" + ` does not block. To shrink the file, use ` + "`" + `pg_repack` + "`" + `. |
+| **` + "`" + `CLUSTER` + "`" + `** | Rewrites the table under an ` + "`" + `ACCESS EXCLUSIVE` + "`" + ` lock, and the order is not kept afterwards. | ` + "`" + `pg_repack --order-by` + "`" + `, or an index that covers the query. |
+| **Table dropped** | The rows are gone, and instances of the old release may still read the table. | Deploy code that stops reading it. Then rename the table, and drop it a release later. |
+| **Table truncated** | Removes every row at once under an ` + "`" + `ACCESS EXCLUSIVE` + "`" + ` lock. | Check that you want this in production. To reload a table, truncate and load in one transaction. |
+
+` + "`" + `large_table_rows` + "`" + ` decides which findings are marked urgent. A rule still fires on a
+small table. Safe changes, such as ` + "`" + `varchar` + "`" + ` to ` + "`" + `text` + "`" + `, are not reported.
+
+The ` + "`" + `lock_timeout` + "`" + ` rule fires once per migration run. A timeout set on the role or
+database also counts. A ` + "`" + `SET` + "`" + ` counts only if it is still in effect when the lock is
+taken. ` + "`" + `ALTER ROLE` + "`" + ` and ` + "`" + `ALTER DATABASE` + "`" + ` do not cover the migration that runs them.
 
 ## The rolling deploy check
 
-The rehearsal proves what a migration costs. It does not prove the thing a
-deploy depends on.
-
-A rolling deploy replaces instances one at a time, so for the minutes between
-the migration applying and the last old instance stopping, the **previous
-release is talking to the new schema**. If that release still selects a column
-this migration dropped, every request it serves in that window fails, and
-nothing in the rehearsal would have said so.
-
-So the previous release is built and run against the migrated branch, and its
-own workflows are driven through it:
+During a deploy, your previous release runs against the new schema for a while. If it
+still reads a column you dropped, those requests fail. Antifailure builds the previous
+release, runs it on the migrated branch, and runs its workflows:
 
 ` + "`" + "`" + "`" + `
 Rolling deploy compatibility:
@@ -2044,142 +1502,64 @@ Rolling deploy compatibility:
               dropped.
               customer list: ERROR: column "email" does not exist (SQLSTATE 42703)
               ALTER TABLE customers DROP COLUMN email
-
-  A rolling deploy runs both releases at once. Until the last old
-  instance stops, the release above is talking to this schema.
 ` + "`" + "`" + "`" + `
 
-` + "`" + `af insights` + "`" + ` exits with ` + "`" + `AF-DB-032` + "`" + ` when that happens.
+A failed workflow is run again on a branch without your migrations. This shows whether
+your migrations are the cause:
 
-### It is a controlled experiment, not a single run
-
-A workflow that fails against the migrated branch has proved nothing on its
-own. It might be a workflow the previous release does not pass anyway. So a
-failure is re-run against a second branch of the **same golden**, carrying the
-schema the previous release was deployed against and nothing from this pull
-request:
-
-| Migrated branch | Control branch | Verdict |
+| With your migrations | Without them | Result |
 | --- | --- | --- |
-| fail | pass | ` + "`" + `fail` + "`" + `, and the migration is the only difference |
-| fail | fail | ` + "`" + `unverified` + "`" + `, because this workflow does not pass on that release either |
-| fail | could not be run | ` + "`" + `unverified` + "`" + `, because there is no evidence the migration changed anything |
+| fail | pass | ` + "`" + `fail` + "`" + ` |
+| fail | fail | ` + "`" + `unverified` + "`" + `: the workflow does not pass on that release anyway |
+| fail | could not run | ` + "`" + `unverified` + "`" + ` |
 | pass or flaky | not run | ` + "`" + `pass` + "`" + ` |
-| blocked | not run | ` + "`" + `blocked` + "`" + `, which never counts against the change |
+| blocked | not run | ` + "`" + `blocked` + "`" + ` |
 
-The control runs only when something has already failed. Confirming a pass
-would double the cost of the usual case to learn nothing.
+If the image does not build or the commit cannot be found, the check is ` + "`" + `blocked` + "`" + `,
+exits with ` + "`" + `0` + "`" + `, and says why. In GitHub Actions, set ` + "`" + `fetch-depth: 0` + "`" + ` on
+` + "`" + `actions/checkout` + "`" + `, or the previous commit is missing.
 
-### What it will and will not claim
+` + "`" + `when` + "`" + ` decides if the check runs:
 
-The finding names the object when it can support the claim, and says so plainly
-when it cannot. The evidence is the previous release's own output, where its
-driver puts the message Postgres composed, matched against the objects this
-migration changed. An error naming something the migration never touched is
-reported without a claim attached rather than attributed to it, and a column
-name that two changed tables share is left unattributed rather than guessed.
-
-A release that swallows its database errors gives nothing to match, and the
-report says the cause was not identified rather than inventing one. The finding
-itself still stands, because the control run is what establishes it.
-
-### Anything the check itself could not do is ` + "`" + `blocked` + "`" + `
-
-An image that will not build, a previous commit that will not resolve, a runner
-that will not start: none of those is evidence about the schema, so none of
-them fails the run. The check exits zero and says which happened. The first
-time a check like this reports "your migration breaks the previous release"
-because a base image moved, nobody believes it again.
-
-A shallow checkout is the usual cause. ` + "`" + `actions/checkout` + "`" + ` needs ` + "`" + `fetch-depth: 0` + "`" + `
-for the merge base to exist locally.
-
-### Which commit the previous release is
-
-` + "`" + `against` + "`" + ` decides, and the three answers are different questions.
-
-| Value | What it resolves to |
+| Value | What it does |
 | --- | --- |
-| ` + "`" + `merge-base` + "`" + ` | The commit this branch was cut from. The default, because under continuous deployment that commit was built, merged and deployed. |
-| ` + "`" + `previous-commit` + "`" + ` | HEAD's first parent, for a repository that deploys every commit on a trunk. |
-| Anything else | Handed to git, so a team that deploys from tags writes the tag: ` + "`" + `against: v2.4.0` + "`" + `. |
+| ` + "`" + `risky` + "`" + ` | The default. Runs when a migration could break the old release. |
+| ` + "`" + `always` + "`" + ` | Runs every time. |
+| ` + "`" + `never` + "`" + ` | Off. |
 
-` + "`" + `--against` + "`" + ` overrides it for one run.
+Risky means a dropped or renamed column or table, a dropped view, a type change, a new
+` + "`" + `NOT NULL` + "`" + ` column with no default, a ` + "`" + `SET NOT NULL` + "`" + `, a dropped default, or a new
+constraint. The check adds one image build and one environment, which can double the
+time of a run.
 
-### When it runs
+` + "`" + `against` + "`" + ` decides which commit is the previous release:
 
-` + "`" + `when: risky` + "`" + `, the default, runs the check only when the pending migrations
-contain something the previous release could notice: a dropped or renamed
-column, a dropped or renamed table, a dropped view, a column type change, a new
-` + "`" + `NOT NULL` + "`" + ` column with no default, a ` + "`" + `SET NOT NULL` + "`" + `, a dropped default, or a
-new constraint.
+| Value | Commit |
+| --- | --- |
+| ` + "`" + `merge-base` + "`" + ` | The default. The commit your branch started from. |
+| ` + "`" + `previous-commit` + "`" + ` | The parent of your latest commit. |
+| anything else | Any git revision, such as ` + "`" + `v2.4.0` + "`" + `. |
 
-Everything else is invisible to code that never heard of it. A new table, a
-nullable column, a column with a default, an index, a view: none of them can
-break a release that does not mention them, so running a second build and a
-second environment for those would double a pipeline and learn nothing.
+` + "`" + `--against` + "`" + ` changes it for one run.
 
-` + "`" + "`" + "`" + `yaml
-insights:
-  rolling_compatibility:
-    when: always
-` + "`" + "`" + "`" + `
+## Slower queries
 
-` + "`" + `always` + "`" + ` runs it for every migration, including a purely additive one.
-` + "`" + `never` + "`" + ` turns it off, and the report says so rather than leaving it out.
+Antifailure reads the queries your app ran from ` + "`" + `pg_stat_statements` + "`" + `, so you do not
+list them. Compared with the saved report, it names:
 
-A check that did not run is named in the report rather than left out:
+- a query that runs ` + "`" + `regression_factor` + "`" + ` times more often
+- a query whose average time grew by that factor, and by at least ` + "`" + `regression_min_ms` + "`" + `
+- a query the base branch did not run
 
-` + "`" + "`" + "`" + `
-Rolling deploy compatibility:
-  not run: these migrations only add things the previous release cannot notice.
-  Set insights.rolling_compatibility.when to always to run it regardless
-` + "`" + "`" + "`" + `
+` + "`" + `regression_min_ms` + "`" + ` does not apply to how often a query runs, so an N+1 of fast queries
+is still reported. The ` + "`" + `pg_stat_statements` + "`" + ` extension must be available. If it is not,
+the report says so.
 
-### What it costs
+## Changed query plans
 
-One extra image build and one extra environment, so roughly double a run when
-it fires, plus a second environment again on the rare run where something
-failed and the control is needed. That is the reason the default is ` + "`" + `risky` + "`" + `
-rather than ` + "`" + `always` + "`" + `.
-
-## Query regression
-
-The statements come from ` + "`" + `pg_stat_statements` + "`" + ` on the environment's own
-database, so the set is what this application actually ran rather than a list
-somebody maintains by hand. A hand maintained list goes stale exactly when a
-new query is added, which is the change most likely to be the problem.
-
-Save a report on the base branch and compare against it:
-
-` + "`" + "`" + "`" + `
-af insights --save baseline.json
-af insights --baseline baseline.json
-` + "`" + "`" + "`" + `
-
-A statement that runs ` + "`" + `regression_factor` + "`" + ` times more often, or whose mean time
-grew by that factor, is reported. So is a statement this branch runs and the
-baseline did not.
-
-` + "`" + `regression_min_ms` + "`" + `, five milliseconds by default, is the floor on the absolute change. A query going from
-0.1 ms to 0.3 ms is three times slower and means nothing. Without a floor the
-report is all noise and people stop reading it. The floor applies to time per
-call and never to call counts, so the four hundred calls of a fast query that
-make up an N+1 are still reported however high the floor is set.
-
-## Plan diff
-
-` + "`" + `EXPLAIN (FORMAT JSON)` + "`" + ` on the branch before the migrations, against the same
-statements after them. The two captures are of the same branch holding the same
-rows, so the only thing that changed is the migrations. There is nothing else
-to hold equal, which is the part a plan comparison usually gets wrong.
-
-Three things are reported: a table now read end to end that was not before, an
-index the plan used before and does not now, and a cost estimate that grew by
-more than ` + "`" + `regression_factor` + "`" + `. Structural findings come first, because a cost
-estimate is a number the planner made up from statistics and moves for reasons
-nobody changed, while a sequential scan appearing where an index scan was is a
-decision somebody can act on.
+Antifailure runs ` + "`" + `EXPLAIN` + "`" + ` for the same queries before and after your migrations, on the
+same rows. It reports a table that is now read from end to end, an index that is no
+longer used, and a cost estimate that grew by more than ` + "`" + `regression_factor` + "`" + `:
 
 ` + "`" + "`" + "`" + `
 Query plans that changed:
@@ -2189,125 +1569,37 @@ Query plans that changed:
     SELECT id, status FROM orders WHERE user_id = $1
 ` + "`" + "`" + "`" + `
 
-Two details make this work rather than merely run:
-
-` + "`" + `ANALYZE` + "`" + ` runs on both sides before the capture. A freshly created branch has
-no statistics until something gathers them, and a planner with no statistics
-guesses. Comparing a guess to a measurement produces a report full of findings
-that mean nothing.
-
-The plans are generic. ` + "`" + `pg_stat_statements` + "`" + ` normalises every literal to ` + "`" + `$1` + "`" + `,
-and before Postgres 16 there was no way to explain a statement with an unbound
-parameter. ` + "`" + `GENERIC_PLAN` + "`" + ` asks for the plan the server caches for a prepared
-statement, which is also the plan production runs for a parameterised query, so
-it is the right thing to compare as well as the only thing available.
-
-A sequential scan on a table below ` + "`" + `large_table_rows` + "`" + ` is not reported. On a
-small table it is the right plan and flagging it is the noise somebody learns
-to ignore.
+A full read of a table smaller than ` + "`" + `large_table_rows` + "`" + ` is not reported.
 
 ## Where the migrations are found
 
-The migration tool is recognised from the repository, and the rehearsal replays
-the SQL it finds:
-
-| Tool | Migrations read from | Version matched against |
+| Tool | Migrations read from | Applied versions read from |
 | --- | --- | --- |
 | Prisma | ` + "`" + `prisma/migrations/<name>/migration.sql` + "`" + ` | ` + "`" + `_prisma_migrations.migration_name` + "`" + ` |
 | Supabase CLI | ` + "`" + `supabase/migrations/*.sql` + "`" + ` | ` + "`" + `supabase_migrations.schema_migrations.version` + "`" + ` |
-| Drizzle | the directory beside ` + "`" + `meta/_journal.json` + "`" + ` | the file stem |
+| Drizzle | the directory beside ` + "`" + `meta/_journal.json` + "`" + ` | the file name without its extension |
 | Flyway | ` + "`" + `db/migration` + "`" + `, ` + "`" + `sql` + "`" + `, or ` + "`" + `src/main/resources/db/migration` + "`" + ` | ` + "`" + `flyway_schema_history.version` + "`" + ` |
-| A plain SQL directory | ` + "`" + `migrations` + "`" + `, ` + "`" + `db/migrations` + "`" + `, ` + "`" + `sql/migrations` + "`" + `, or any directory of numbered files such as ` + "`" + `0042_add_index.sql` + "`" + `, nearest the service that migrates | the project's own ledger, read from ` + "`" + `schema_migrations` + "`" + ` or ` + "`" + `migrations` + "`" + ` by filename, stem or number |
-| A declared directory | ` + "`" + `database.migrations.dir` + "`" + ` in the manifest, and nothing is inferred | ` + "`" + `database.migrations.table` + "`" + `, or the same probe |
-| Rails, Django, Alembic, Knex | not read: the tool runs in the service's image | the tool's own history table |
+| A plain SQL directory | ` + "`" + `migrations` + "`" + `, ` + "`" + `db/migrations` + "`" + `, ` + "`" + `sql/migrations` + "`" + `, or any directory of numbered files such as ` + "`" + `0042_add_index.sql` + "`" + ` | ` + "`" + `schema_migrations` + "`" + ` or ` + "`" + `migrations` + "`" + ` |
+| A directory you set | ` + "`" + `database.migrations.dir` + "`" + ` | ` + "`" + `database.migrations.table` + "`" + `, or the same two tables |
+| Rails, Django, Alembic, Knex | the tool runs in the service's image | the tool's own history table |
 
-**Every marker in that table is looked for in a monorepo, not only at the root.**
-` + "`" + `packages/database/prisma/migrations` + "`" + `, ` + "`" + `apps/api/drizzle` + "`" + `,
-` + "`" + `services/worker/db/migrate` + "`" + `, ` + "`" + `apps/backend/supabase/config.toml` + "`" + `,
-` + "`" + `services/api/alembic.ini` + "`" + ` and ` + "`" + `packages/db/knexfile.js` + "`" + ` are all ordinary
-workspace layouts, and the search reaches each of them.
-
-Where more than one candidate exists, the one under a path a service in the
-manifest declares wins, and then the shallowest. Ties keep the order the walk
-found them in, which is lexical, so the answer is the same on every run. So a
-monorepo with two migration directories rehearses the one beside the service
-that migrates rather than whichever the filesystem returned first.
-
-Directories holding somebody else's project, or a build of this one, are never
-looked inside. The list in full: ` + "`" + `node_modules` + "`" + `, ` + "`" + `vendor` + "`" + `, ` + "`" + `examples` + "`" + `,
-` + "`" + `example` + "`" + `, ` + "`" + `testdata` + "`" + `, ` + "`" + `fixtures` + "`" + `, ` + "`" + `fixture` + "`" + `, ` + "`" + `dist` + "`" + `, ` + "`" + `build` + "`" + `, ` + "`" + `target` + "`" + `, ` + "`" + `tmp` + "`" + `,
-` + "`" + `docs` + "`" + `, ` + "`" + `__pycache__` + "`" + `, and anything whose name begins with a dot. A dependency
-that ships its own ` + "`" + `prisma/migrations` + "`" + ` is that dependency's schema, not yours.
-
-A project that applies its own directory of SQL files with a script of its own
-should declare it, because a guess that lands on the wrong directory rehearses
-the wrong migrations with a straight face. See
+Monorepos work too. If there are several candidates, the one inside a service's ` + "`" + `path` + "`" + `
+wins, and then the one nearest the root. If you apply SQL files with your own script, set
+the directory, so the check does not have to guess. See
 [the manifest reference](/docs/reference/manifest#migrations).
 
-Flyway is ordered by version rather than by filename, because it compares
-versions component by component and numerically: ` + "`" + `V1.1` + "`" + ` comes after ` + "`" + `V1` + "`" + `, while
-the filenames sort the other way round.
+These directories are never searched: ` + "`" + `node_modules` + "`" + `, ` + "`" + `vendor` + "`" + `, ` + "`" + `examples` + "`" + `,
+` + "`" + `example` + "`" + `, ` + "`" + `testdata` + "`" + `, ` + "`" + `fixtures` + "`" + `, ` + "`" + `fixture` + "`" + `, ` + "`" + `dist` + "`" + `, ` + "`" + `build` + "`" + `, ` + "`" + `target` + "`" + `, ` + "`" + `tmp` + "`" + `,
+` + "`" + `docs` + "`" + `, ` + "`" + `__pycache__` + "`" + `, and any name that begins with a dot.
 
-Rails, Django, Alembic and Knex write their migrations as Ruby, Python or
-JavaScript, and only those tools know what SQL they become. So they are not
-replayed: the project's own migrate command runs inside the service's own
-image, against the rehearsal branch.
-
-It has to be the image rather than the workstation. What a Rails migration
-becomes depends on the gems in the image, and what a Django one becomes depends
-on its installed packages. Running the tool here would rehearse something the
-deploy does not do, which is worse than not rehearsing, because it produces a
-result somebody would believe.
-
-The migrate command comes from the service that declares one, and the
-connection string is handed to it as ` + "`" + `database.url_env` + "`" + `, because not every
-framework reads ` + "`" + `DATABASE_URL` + "`" + `. If the tool fails, its own output is the
-finding: a migration tool explains itself far better than an exit code does.
-
-**That container has no route off the machine.** It runs on a network created
-` + "`" + `internal` + "`" + `, holding the branch's database and nothing else. This container has
-a connection to a copy of production's data, and the product's premise is that
-an environment has nowhere to send a packet, so a rehearsal quietly running
-with the internet attached would be the one hole in it. There is a test that
-tries to resolve a public name and open a socket from inside, and requires both
-to fail while the database still answers.
-
-Since the tool is opaque, per-statement timing comes from the server instead.
-Two event triggers around every DDL command record what was sent and how long
-it took, so a Rails migration is still reported statement by statement:
-
-` + "`" + "`" + "`" + `
-Migrations rehearsed: 3 pending, 1m12s in total.
-      71.4s  ALTER TABLE orders ALTER COLUMN total_cents TYPE bigint
-             rewrote orders, which copies every row under a lock nothing can read through
-` + "`" + "`" + "`" + `
-
-Where the event triggers cannot be installed, because they need a superuser and
-a hosted provider often will not give one, the report says so.
-
-## Turning things off
-
-Every check is a ` + "`" + `*bool` + "`" + `, so ` + "`" + `false` + "`" + ` is distinguishable from unset. Setting
-` + "`" + `plan_diff: false` + "`" + ` turns off that check and nothing else, and a block that sets
-only ` + "`" + `regression_factor` + "`" + ` leaves all three checks on.
-
-A check that is off is named in the report:
-
-` + "`" + "`" + "`" + `
-Turned off in the manifest: the plan diff, because insights.plan_diff is false
-` + "`" + "`" + "`" + `
-
-So is anything that could not be measured, and for the same reason. A report
-that silently omits a check reads exactly like a check that found nothing,
-which is the difference between a clean bill of health and no examination.
-
-` + "`" + "`" + "`" + `
-Not measured: query statistics need the pg_stat_statements extension, which is
-not available here
-` + "`" + "`" + "`" + `
+For Rails, Django, Alembic and Knex, Antifailure runs the service's ` + "`" + `migrate` + "`" + ` command
+inside the service's image. The connection string is in the variable that
+` + "`" + `database.url_env` + "`" + ` names. That container can reach the database and nothing else, so a
+migration that calls the internet fails. Timing each statement here needs a superuser,
+and the report says when it is missing.
 
 Related: [verdicts](/docs/concepts/verdicts),
-[goldens](/docs/concepts/goldens), [load](/docs/concepts/load),
+[masked copies](/docs/concepts/goldens), [load testing](/docs/concepts/load),
 [invariants](/docs/guides/invariants).
 `,
 	"concepts/interface.md": `---
@@ -2720,33 +2012,29 @@ names dimensions under ` + "`" + `require` + "`" + ` is refused: a requirement n
 reads in review as a gate that is enforced.
 `,
 	"concepts/journal.md": `---
-title: The journal
-description: Why every resource is recorded before it is created, and what that buys.
+title: Cleanup
+description: How Antifailure removes everything it created, and what to do when something is left behind.
 sidebar:
   order: 8
 ---
 
-Antifailure writes down what it is about to create before it creates it, and
-what it has removed after it removes it. That record is the journal, and it is
-what makes "nothing outlives an environment" a property rather than a hope.
+Antifailure creates containers, networks and database branches for each
+environment. It writes each one to a cleanup log, called the journal, before it
+creates it. ` + "`" + `af down` + "`" + ` uses the log to remove them all, even after a crash.
 
+` + "`" + "`" + "`" + `sh
+af down                            # remove this branch's environment
+af env list                        # what is running, read from Docker
+af env prune --older-than 0s       # list every environment; nothing is removed
+af env prune --older-than 0s --yes # remove exactly what that listed
 ` + "`" + "`" + "`" + `
-intend  container web        ──> create it  ──> confirm
-intend  network  inner       ──> create it  ──> confirm
-intend  branch   env-pr-41   ──> create it  ──> confirm
-` + "`" + "`" + "`" + `
 
-The order matters. A process killed between intending and creating leaves a
-record of something that may or may not exist, and teardown can check. A
-process killed after creating and before recording would leave a resource
-nobody knows about, which is the leak this ordering prevents.
+**` + "`" + `af env prune` + "`" + ` covers every project on this machine**, so read the list before you
+add ` + "`" + `--yes` + "`" + `. Without ` + "`" + `--older-than` + "`" + `, it only covers environments older than a day.
 
-## Teardown reconciles
+## When something could not be removed
 
-` + "`" + `af down` + "`" + ` walks the journal, removes each resource, and confirms each removal
-against the provider. It does not trust the record: a resource the journal
-knows about and the provider does not is fine, and a resource the provider has
-and the journal does not is reported.
+` + "`" + `af down` + "`" + ` tries every resource and names the ones that are left:
 
 ` + "`" + "`" + "`" + `
 AF-RUN-030 The environment could not be torn down completely; 2 resources are
@@ -2755,22 +2043,13 @@ still recorded.
   remembers what is left.
 ` + "`" + "`" + "`" + `
 
-Running it again is safe and is the answer. Teardown is idempotent by
-construction: removing something already gone succeeds, in every provider,
-because the conformance suite has a behaviour that requires it.
+It exits with code 10. Fix the cause and run ` + "`" + `af down` + "`" + ` again. This is safe to repeat.
 
-## When the runtime is down
+## When Docker is not running
 
-If the container runtime (Docker) is not running when ` + "`" + `af down` + "`" + ` executes, the
-teardown order changes to protect paid provider-side resources:
-
-1. **Database branch** - destroyed first (billed by the hour, must not wait)
-2. **Datastores** - each destroy call bounded by 60 seconds
-3. **Runtime probe** - a single bounded ping (10 seconds by default) replaces the unbounded label sweep
-4. **Rolling check environments** - database destroy always runs; runtime sweep only if probe succeeded
-5. **Journal replay** - skips Docker client path entirely when probe failed; drops the runtime's own container/network/volume Skipped records because the single runtime pending sentence covers them
-
-The pending output shows one clear sentence instead of individual container lines:
+` + "`" + `af down` + "`" + ` still removes the database branch and other hosted databases first, because
+those can cost money. It then checks Docker for up to 10 seconds. If Docker does not
+answer, the containers, networks and volumes stay in the log:
 
 ` + "`" + "`" + "`" + `
 AF-RUN-030 The environment could not be torn down completely; 1 resource is
@@ -2778,25 +2057,11 @@ still recorded.
   runtime test-env: the container runtime did not answer (AF-RUN-002: The Docker daemon at unix:///var/run/docker.sock could not be reached.), so this environment's containers, networks and volumes were not removed and are still recorded. Start Docker, then run: af down --branch feature-x
 ` + "`" + "`" + "`" + `
 
-The journal records stay live (not compensated) so the next ` + "`" + `af down` + "`" + ` after
-starting Docker finishes them. The database branch and datastores are already
-gone because provider side runs first.
+Start Docker and run the command it prints.
 
-## Leak detection
+## When another run holds the lock
 
-` + "`" + "`" + "`" + `sh
-af env list                        # what exists, read from the daemon
-af env prune --older-than 0s       # list all of it; nothing is removed
-af env prune --older-than 0s --yes # remove exactly what that listed
-` + "`" + "`" + "`" + `
-
-The check that matters compares what the provider holds against what the
-journal recorded. Anything the provider has and the journal does not is
-something that escaped, and that is the failure the whole design exists to
-catch. The conformance suite runs it after every provider's suite, and it has
-caught a provider leaking a golden per refresh.
-
-## The lock
+Only one ` + "`" + `af` + "`" + ` command can change a branch's environment at a time on one machine:
 
 ` + "`" + "`" + "`" + `
 AF-RUN-003 Another Antifailure process holds the lock for this branch (process
@@ -2804,49 +2069,42 @@ AF-RUN-003 Another Antifailure process holds the lock for this branch (process
   Next: Wait for it to finish, or stop it and run 'af down' to clean up.
 ` + "`" + "`" + "`" + `
 
-One environment per branch per machine. Two runs would race on the same names
-and both fail in ways neither explains. The lock names the process and when it
-took it, so a stale one is recognisable.
+## Where the log is stored
 
-## When the state database is damaged
+The log is in ` + "`" + `.antifailure/state.db` + "`" + `, in your repository. ` + "`" + `af doctor` + "`" + ` checks that the
+folder is writable and private. Keep ` + "`" + `.antifailure/` + "`" + ` in ` + "`" + `.gitignore` + "`" + `, which ` + "`" + `af init` + "`" + `
+does for you. The file holds no secrets.
 
-` + "`" + "`" + "`" + `
-AF-RUN-011 The local state database at ~/.antifailure/state.db is corrupt.
-  Next: A backup was written to ~/.antifailure/state.db.bak. The database was
-  rebuilt, so it now tracks nothing: run 'af env list' to see what is still
-  running and 'af env prune --older-than 0s --yes' to remove all of it.
-` + "`" + "`" + "`" + `
-
-The old file is kept rather than deleted, and the reconcile is the important
-half: a rebuilt journal knows about nothing, so anything still running is now
-untracked. ` + "`" + `af env list` + "`" + ` reads the daemon rather than the journal, which is what
-makes it the right tool here, and ` + "`" + `af env prune --older-than 0s` + "`" + ` lists what it
-finds, and removes it with ` + "`" + `--yes` + "`" + `. That is the one situation where reading the provider matters more than
-reading the record.
-
-## Where it lives
-
-` + "`" + `.antifailure/` + "`" + ` in the repository, next to the manifest. Per repository rather
-than per user, because the lock that stops two ` + "`" + `af up` + "`" + ` runs racing on one branch
-lives here, and a directory shared between checkouts would put two repositories'
-environments in one lock namespace. ` + "`" + `af doctor` + "`" + ` prints the path it is using.
-
-It is local state and belongs in ` + "`" + `.gitignore` + "`" + `, which ` + "`" + `af init` + "`" + ` adds. It holds no
-secrets: connection strings are resolved when needed and never written down.
+If the file is damaged, Antifailure moves it to ` + "`" + `state.db.corrupt.<time>` + "`" + ` in the same
+folder and starts an empty one. **It does not print a message, and the new log does
+not know about environments that are already running.** Use ` + "`" + `af env list` + "`" + ` to find them and
+` + "`" + `af env prune` + "`" + ` to remove them.
 
 Related: [the local runtime](/docs/guides/local-runtime), [providers](/docs/providers/overview).
 `,
 	"concepts/load.md": `---
-title: Load
-description: Traffic shaped like production, replayed against a branch.
+title: Load testing
+description: Send traffic shaped like production to your change, and see which routes got slower or started to fail.
 sidebar:
   order: 12
 ---
 
-A preview environment with one person clicking through it does not resemble
-production. Load replays your real traffic shape against the branch: the same
-endpoint mix, the same relative rates, at whatever fraction of production you
-ask for.
+A preview with one person clicking through it hides slow routes. Load testing sends
+your change the same mix of requests that production gets, at a rate you choose. It
+then reports each route's speed and errors, and fails if they pass your limits.
+
+` + "`" + "`" + "`" + `sh
+af load smoke     # a 10 second burst, to check that the app answers
+af load run       # the full mix
+af load scenario  # a journey you wrote
+af load compare   # the same traffic against your base branch too
+af load sql       # queries sent straight to the database
+` + "`" + "`" + "`" + `
+
+Load only goes to an environment that Antifailure created. You cannot point it at
+another address.
+
+## Settings
 
 ` + "`" + "`" + "`" + `yaml
 load:
@@ -2858,97 +2116,70 @@ load:
   duration: 5m
   safe_routes: ["GET /**", "POST /api/search"]
   unsafe_routes: ["POST /api/payments/**", "DELETE /**"]
-  traffic:
-    profile: .antifailure/traffic.json
-    max_age: 336h
   thresholds:
     p95_increase: 0.25
     error_rate: 0.01
 ` + "`" + "`" + "`" + `
 
-## Where the shape comes from
+| Setting | Default | What it does |
+| --- | --- | --- |
+| ` + "`" + `enabled` + "`" + ` | ` + "`" + `false` + "`" + ` | Run load in ` + "`" + `af ci` + "`" + `. ` + "`" + `af ci --load` + "`" + ` also turns it on. |
+| ` + "`" + `source` + "`" + ` | ` + "`" + `none` + "`" + ` | Where the mix of requests comes from. |
+| ` + "`" + `scale` + "`" + ` | ` + "`" + `0.05` + "`" + ` | The fraction of production's request rate to send, from 0.001 to 1. |
+| ` + "`" + `duration` + "`" + ` | ` + "`" + `2m` + "`" + ` | How long to run, up to 15 minutes. |
+| ` + "`" + `safe_routes` + "`" + ` | none | The routes that may be called. |
+| ` + "`" + `unsafe_routes` + "`" + ` | none | Routes that are never called, even if they also match ` + "`" + `safe_routes` + "`" + `. |
+| ` + "`" + `during_agents` + "`" + ` | ` + "`" + `false` + "`" + ` | Run load while the agents test the app. |
+| ` + "`" + `thresholds.p95_increase` + "`" + ` | ` + "`" + `0.25` + "`" + ` with ` + "`" + `otel` + "`" + ` | How much slower than production a route may be. |
+| ` + "`" + `thresholds.error_rate` + "`" + ` | ` + "`" + `0.01` + "`" + ` | The share of requests that may fail. |
 
-| Source | What it reads |
+Requests arrive in clumps, as real traffic does. Redirects are not followed.
+
+## Choose which routes may be called
+
+**Only routes that match ` + "`" + `safe_routes` + "`" + ` are sent.** Everything else is refused, so a
+test does not submit a payment or delete a record by surprise.
+
+` + "`" + `*` + "`" + ` matches one part of a path and ` + "`" + `**` + "`" + ` matches the rest. This matters most in
+` + "`" + `unsafe_routes` + "`" + `: ` + "`" + `DELETE /*` + "`" + ` blocks ` + "`" + `DELETE /orders` + "`" + ` but not ` + "`" + `DELETE /orders/42` + "`" + `. Use
+` + "`" + `DELETE /**` + "`" + `.
+
+## Use your real traffic mix
+
+| ` + "`" + `source` + "`" + ` | What it reads |
 | --- | --- |
-| ` + "`" + `otel` + "`" + ` | An OpenTelemetry trace export in OTLP/JSON, at ` + "`" + `source_config.path` + "`" + ` |
-| ` + "`" + `access_log` + "`" + ` | A combined format log file, at ` + "`" + `source_config.path` + "`" + ` |
-| ` + "`" + `none` + "`" + ` | Equal-weight literal safe GET and HEAD routes, or the root when none can be derived. Reported as an assumed smoke, not production traffic. |
+| ` + "`" + `otel` + "`" + ` | An OpenTelemetry trace export in OTLP/JSON, at ` + "`" + `source_config.path` + "`" + `. |
+| ` + "`" + `access_log` + "`" + ` | A combined format access log, at ` + "`" + `source_config.path` + "`" + `. |
+| ` + "`" + `none` + "`" + ` | No file. Sends each exact ` + "`" + `GET` + "`" + ` or ` + "`" + `HEAD` + "`" + ` route in ` + "`" + `safe_routes` + "`" + ` equally, or ` + "`" + `/` + "`" + ` if there is none. |
 
-Both file sources are read from the repository, so no credential and no
-outbound call is involved in deciding what traffic to send.
+Files are read from your repository, so no credentials are needed.
 
-` + "`" + `af ci` + "`" + ` runs load when ` + "`" + `load.enabled` + "`" + ` is true. The ` + "`" + `--load` + "`" + ` flag also requests
-it when the block is absent or disabled. With no telemetry, literal read routes
-in ` + "`" + `safe_routes` + "`" + ` become a five-request-per-second smoke before ` + "`" + `scale` + "`" + ` applies.
-Glob patterns are filters, not URLs, and write methods are never invented.
-` + "`" + `unsafe_routes` + "`" + ` still overrides every allowance. If filtering leaves no route,
-the report is inconclusive, not a pass. Each completed route's request and
-error counts appear in the report.
+**OpenTelemetry.** Point it at what the collector's file exporter wrote. One document,
+or one per line, both work, and a line that does not parse is skipped. Only requests
+your app received are used. The export also carries production's p95 for each route,
+which is the time that 95 percent of requests beat. A route seen fewer than 20 times
+has no p95.
 
-A smoke counts 4xx responses as errors: a literal page you named must exist.
-A smoke sends every route of its shape at least once before it samples the mix, so no safe route is skipped by chance.
-A smoke that has to send every route is allowed to run up to 30 seconds past its duration and to send at most 200 covering requests, and only for a shape the manifest fixes (` + "`" + `safe_routes` + "`" + ` or the default); a route it could not reach in that time is listed as not sent.
-An observed production mix retains its recorded 4xx semantics. Neither generator
-follows redirects, because a response cannot authorize another route
-or an external destination.
+**Access logs.** These have no durations, so ` + "`" + `p95_increase` + "`" + ` needs a traffic profile,
+described below. The request rate comes from the timestamps. If none can be read, the
+report says the rate was assumed.
 
-` + "`" + "`" + "`" + `
-AF-LOD-012 There is no load source called datadog.
-` + "`" + "`" + "`" + `
+**None.** This is a smoke test at five requests a second, before ` + "`" + `scale` + "`" + `. It sends every
+route at least once, can run up to 30 seconds past its duration to do that, and sends at
+most 200 of these extra requests. Any route it did not reach is listed. Here a 4xx answer
+counts as an error. With real traffic it does not.
 
-There were four sources here once. Two of them existed only in the schema and
-were refused when a run reached them, which is worse than not offering them at
-all: a key you can set that cannot work reads as a broken product rather than
-an unfinished one. They are gone, and anything unrecognised is refused by name
-with the sources that do work.
+If no route is left to send, the result is inconclusive and does not pass.
 
-The shape is the point. Uniform traffic across every endpoint exercises nothing
-real: production is ninety percent reads on three routes, and a change that
-makes the fourth-busiest endpoint slow is invisible under a flat mix.
+### Record a traffic profile
 
-Arrivals are Poisson, not evenly spaced, because real traffic arrives in
-clumps and evenly spaced requests hide the queueing behaviour that matters.
-
-### OpenTelemetry
-
-Point ` + "`" + `source_config.path` + "`" + ` at what an OpenTelemetry collector's file exporter
-wrote. One OTLP/JSON document is read, and so is a file with one document per
-line, which is what that exporter appends. A line that will not parse is
-counted and skipped, because a truncated last line is the normal state of a
-file something is still writing to.
-
-Only server spans become traffic. A client span is an outbound call your
-service made, and replaying those would send the environment's own dependency
-calls at itself. ` + "`" + `http.route` + "`" + ` is preferred over ` + "`" + `url.path` + "`" + ` because it is
-already templated, and both the current semantic convention attribute names
-and the pre-1.21 ones are read.
-
-A trace carries a duration, which a log line does not, so a shape read this way
-arrives with production's own p95 for each route already in it. That is the
-baseline ` + "`" + `p95_increase` + "`" + ` compares against. A route seen fewer than twenty times
-in the export arrives with no baseline at all and can never be a breach:
-comparing against a percentile made of three numbers is how a check becomes
-noise people turn off.
-
-### Access logs
-
-A combined format line has no duration in it, so routes read from a log have no
-baseline and ` + "`" + `p95_increase` + "`" + ` has nothing to measure. The manifest refuses the
-combination rather than accepting it and staying quiet, and no default fills
-the threshold in under this source, so a run here is judged on ` + "`" + `error_rate` + "`" + `
-alone and says as much.
+A profile shows how much of production your test covers. Make one from a trace export or
+an access log, and commit it:
 
 ` + "`" + "`" + "`" + `
-load.thresholds.p95_increase: The load source is access_log and p95_increase
-is set.
+af traffic record --from telemetry/traces.json
+af traffic show
 ` + "`" + "`" + "`" + `
-
-Everything else works: the mix, the relative weights and the arrival rate,
-which is counted from the timestamps rather than assumed. When no line carries
-a readable timestamp the report says the arrival rate was assumed rather than
-presenting a guess as production's number.
-
-## What production actually serves
 
 ` + "`" + "`" + "`" + `yaml
 load:
@@ -2957,81 +2188,45 @@ load:
     max_age: 336h
 ` + "`" + "`" + "`" + `
 
-A route list written by hand cannot know which routes touch which tables.
-Measured on the Antifailure repository on 2026-09-06: a migration held an
-` + "`" + `ACCESS EXCLUSIVE` + "`" + ` lock on nine relations for thirty seconds, ` + "`" + `pg_locks` + "`" + `
-confirmed it from a second connection, and ` + "`" + `af load smoke` + "`" + ` ran through the
-whole window reporting 0.0 percent failed with p95 improving from 41 ms to
-17 ms. None of its four ` + "`" + `safe_routes` + "`" + ` reads the locked table. It was not a
-weak result. It was a green one.
-
-` + "`" + `af traffic record` + "`" + ` counts what production served, from an OpenTelemetry trace
-export or a combined format access log that a collector or a reverse proxy
-already wrote, and writes a profile you commit beside the manifest:
+` + "`" + `af traffic show` + "`" + ` lists production's routes, busiest first, and marks the ones your test
+sends. It prints ` + "`" + `safe_routes` + "`" + ` lines for the rest. Check that each is safe before you add
+it.
 
 | It records | From a trace export | From an access log |
 | --- | --- | --- |
-| The endpoint mix, per route | yes | yes |
-| The arrival rate, over the window it saw | yes | yes |
-| Production's p95, per route | yes | no, a log line carries no duration |
+| Requests per route | yes | yes |
+| The request rate | yes | yes |
+| Production's p95 per route | yes | no |
 | Peak concurrency | yes | no |
 
-It carries no request body, no header, no query string and no identifier: a
-path with an identifier in it collapses to ` + "`" + `/users/{id}` + "`" + ` before it is counted,
-so what lands in the file is a route and a number. Nothing here opens a socket,
-there is no agent, and no application code changes. The file is one you already
-have.
+The file holds routes and numbers. It has no bodies, headers, query strings or ids:
+` + "`" + `/users/42` + "`" + ` becomes ` + "`" + `/users/{id}` + "`" + `. A profile older than ` + "`" + `max_age` + "`" + ` is refused, and the
+default is 14 days.
+
+## Limits that fail the run
 
 ` + "`" + "`" + "`" + `
-af traffic record --from telemetry/traces.json
-af traffic show
+AF-LOD-011 Load exceeded 2 thresholds the manifest sets.
 ` + "`" + "`" + "`" + `
 
-` + "`" + `af traffic show` + "`" + ` prints what production serves, busiest route first, with a
-mark against every route your run reaches, and prints the ` + "`" + `safe_routes` + "`" + ` lines
-that would cover the ones it does not. It prints them. It does not write them:
-this measures and states, and the manifest confirms it. A route being served in
-production is not a promise that sending it a thousand times is safe.
+` + "`" + `p95_increase: 0.25` + "`" + ` fails a route that is more than 25 percent slower than production.
+It needs production's p95 for that route, from an ` + "`" + `otel` + "`" + ` source or a traffic profile.
+Without either, the setting is refused. If no route had a p95 to compare with, the run
+exits with an error:
 
-With a profile, three things change. The fidelity report's traffic dimension
-states the fraction of production's requests your run actually sends and names
-the heaviest route it never touches, instead of reporting any shape at all as
-a reproduction. The arrival rate is stated beside production's own. And
-` + "`" + `p95_increase` + "`" + ` becomes able to fire under ` + "`" + `access_log` + "`" + ` and ` + "`" + `none` + "`" + `, because the
-profile carries the baseline the source could not.
+` + "`" + "`" + "`" + `
+AF-LOD-016 The p95_increase threshold proved nothing: no baseline for any of
+the 4 routes the run sent, so nothing was compared.
+` + "`" + "`" + "`" + `
 
-A profile older than ` + "`" + `max_age` + "`" + ` is refused rather than quoted, the way a stale
-golden is refused rather than branched. Fourteen days by default, where the
-volume profile's is thirty: an endpoint mix moves at the rate a team ships, and
-a volume profile at the rate a business grows.
+Use a longer export to fix that. ` + "`" + `error_rate` + "`" + ` works with every source.
 
-## Safe and unsafe routes
+These limits compare with production. To compare with your base branch, use
+` + "`" + `af load compare` + "`" + `.
 
-` + "`" + `unsafe_routes` + "`" + ` are never called. Payments, deletes, anything that emails a
-person. Everything they touch is still sandboxed, so this is a second layer
-rather than the only one, but a load run that charges a thousand sandbox cards
-is a mess to read even when no money moves.
+## Write a scenario
 
-` + "`" + `safe_routes` + "`" + ` is the allowlist when you would rather state what may be called
-than what may not.
-
-` + "`" + `*` + "`" + ` covers exactly one path segment and ` + "`" + `**` + "`" + ` covers the rest, and for these two
-lists the difference matters more than it looks. ` + "`" + `DELETE /*` + "`" + ` blocks
-` + "`" + `DELETE /orders` + "`" + ` and does not block ` + "`" + `DELETE /orders/42` + "`" + `, and a delete almost
-always carries an id, so the entry written to stop deletes would send the
-realistic ones and say nothing. Write ` + "`" + `**` + "`" + ` unless you mean one segment
-exactly. The asymmetry is worth knowing in both directions: getting it wrong in
-` + "`" + `safe_routes` + "`" + ` is loud, because the run refuses everything and tells you, and
-getting it wrong in ` + "`" + `unsafe_routes` + "`" + ` is silent.
-
-## Scenarios
-
-A mix says what production serves. It says nothing about order, and order is
-where a lot of breakage lives: the second request arriving while the first is
-still in flight, fifty sessions walking one journey while everything else
-carries on underneath.
-
-A scenario is that journey, declared:
+A scenario is a journey with an order, such as opening a page and submitting twice:
 
 ` + "`" + "`" + "`" + `yaml
 scenario: impatient_upgrade
@@ -3055,7 +2250,7 @@ assertions:
     p95_below_ms: 800
 ` + "`" + "`" + "`" + `
 
-Name it from the manifest and say how hard to run it:
+Add it to ` + "`" + `antifailure.yaml` + "`" + `, then run ` + "`" + `af load scenario` + "`" + `:
 
 ` + "`" + "`" + "`" + `yaml
 load:
@@ -3070,123 +2265,35 @@ load:
       start_after: 30s
 ` + "`" + "`" + "`" + `
 
-Then ` + "`" + `af load scenario` + "`" + `.
+| Setting | Default | What it does |
+| --- | --- | --- |
+| ` + "`" + `sessions` + "`" + ` | ` + "`" + `1` + "`" + ` | How many sessions run at once, up to 1,000. They start within ` + "`" + `ramp_ms` + "`" + `. |
+| ` + "`" + `iterations` + "`" + ` | ` + "`" + `1` + "`" + ` | How often each session repeats the journey, up to 1,000. |
+| ` + "`" + `start_after` + "`" + ` | none | How long to wait before it starts. |
 
-The steps are HTTP requests. Clicking a button is ` + "`" + `af test` + "`" + ` and the browser
-agents; this is what the load generator sends, at the concurrency load runs at,
-with no model call in the loop.
+Each assertion uses one of these, for the whole scenario or for the request named in
+` + "`" + `step` + "`" + `:
 
-` + "`" + `sessions` + "`" + ` walk the journey at once, spread over ` + "`" + `ramp_ms` + "`" + ` so fifty of them do
-not arrive on the same millisecond. ` + "`" + `iterations` + "`" + ` is how many times each session
-repeats it, so the work a scenario does is declared rather than decided by how
-long the clock happened to run. ` + "`" + `start_after` + "`" + ` delays a scenario, which is how
-you get a burst landing on an application that is already busy.
-
-Every step is checked against ` + "`" + `safe_routes` + "`" + ` before anything is sent. A scenario
-that names a route nobody declared safe does not run at all, including the safe
-half of it, because a measurement of half a journey under the whole journey's
-name is worse than no measurement.
-
-### Assertions
-
-An assertion sets exactly one of four measures, and each one is something the
-generator observes directly:
-
-| Measure | Holds when |
+| Assertion | Holds when |
 | --- | --- |
-| ` + "`" + `every_request_succeeded` + "`" + ` | No transport error and no status at or above 400 |
-| ` + "`" + `p95_below_ms` + "`" + ` | The ninety fifth percentile is under the number |
-| ` + "`" + `error_rate_below` + "`" + ` | The share of failed requests is under the fraction |
-| ` + "`" + `status_in` + "`" + ` | Every response carried one of the listed codes |
+| ` + "`" + `every_request_succeeded` + "`" + ` | No connection error and no status of 400 or above. |
+| ` + "`" + `p95_below_ms` + "`" + ` | The p95 is under this number. |
+| ` + "`" + `error_rate_below` + "`" + ` | The share of failed requests is under this fraction. |
+| ` + "`" + `status_in` + "`" + ` | Every response has one of these status codes. |
 
-Add ` + "`" + `step: GET /settings/billing` + "`" + ` to scope one to a single request. Without it
-the assertion covers the whole scenario.
-
-A 400 counts as a failure here and does not in the mix. A 404 inside
-production's own traffic is production's own traffic; a 404 inside a declared
-journey means the journey is broken.
-
-Assertions about a database row belong to
-[invariants](/docs/guides/invariants), which run against the branch after the
-workflows and can see the data. Assertions about what a page shows belong to
-workflows. A scenario measures the requests it sent.
-
-### Verdicts
-
-Scenarios answer in the same words the rest of a run does.
-
-| Verdict | Means |
+| Result | Means |
 | --- | --- |
-| ` + "`" + `pass` + "`" + ` | Every assertion held |
-| ` + "`" + `fail` + "`" + ` | An assertion was measured and did not hold |
-| ` + "`" + `blocked` + "`" + ` | It did not run, because a route it sends is not in ` + "`" + `safe_routes` + "`" + ` |
-| ` + "`" + `unverified` + "`" + ` | It ran and nothing could be measured, or it asserts nothing |
+| ` + "`" + `pass` + "`" + ` | Every assertion held. |
+| ` + "`" + `fail` + "`" + ` | An assertion did not hold (` + "`" + `AF-LOD-014` + "`" + `). |
+| ` + "`" + `blocked` + "`" + ` | It did not run, because a route is not in ` + "`" + `safe_routes` + "`" + ` (` + "`" + `AF-LOD-015` + "`" + `). |
+| ` + "`" + `unverified` + "`" + ` | It ran, but nothing could be measured or it has no assertions. |
 
-` + "`" + `blocked` + "`" + ` is deliberately not a failure: a scenario that could not be sent has
-found nothing wrong with your change. ` + "`" + `af ci` + "`" + ` exits non-zero only on ` + "`" + `fail` + "`" + `, so
-what keeps it from reading as a pass is ` + "`" + `AF-LOD-015` + "`" + ` below and its own count in
-the summary.
+If any route in a scenario is not safe, none of it runs. Only ` + "`" + `fail` + "`" + ` fails ` + "`" + `af ci` + "`" + `.
 
-` + "`" + "`" + "`" + `
-AF-LOD-014 3 scenario assertions did not hold.
-AF-LOD-015 The scenario impatient_upgrade proved nothing: it did not run,
-1 request is not named in safe_routes
-` + "`" + "`" + "`" + `
+## Compare two builds
 
-## Thresholds
-
-` + "`" + "`" + "`" + `
-AF-LOD-011 Load exceeded 2 thresholds the manifest sets.
-` + "`" + "`" + "`" + `
-
-` + "`" + `p95_increase: 0.25` + "`" + ` means a quarter slower than the baseline is a failure. The
-baseline is production's own p95 for that route, which comes from the traffic
-source, so a route the source could not measure is never a breach. Absolute
-numbers are deliberately not used: they fail on a slow CI runner and tell you
-nothing about the change.
-
-Which means the threshold needs durations from somewhere, and the traffic
-source carries them only under ` + "`" + `otel` + "`" + `. Setting it under ` + "`" + `access_log` + "`" + ` or ` + "`" + `none` + "`" + `
-with nothing else to compare against is refused by the manifest, and the
-default is not applied there either: a threshold the report lists and no route
-can be measured against is a check everybody believes is running.
-
-The second place a baseline can come from is a recorded traffic profile, which
-carries production's own p95 per route. Declare ` + "`" + `load.traffic.profile` + "`" + ` and the
-threshold is allowed under any source, because the comparison now has something
-on the other side of it. The run says which routes took their baseline from the
-profile, and says so when none could.
-
-` + "`" + "`" + "`" + `
-AF-LOD-016 The p95_increase threshold proved nothing: no baseline for any of
-the 4 routes the run sent, so nothing was compared.
-` + "`" + "`" + "`" + `
-
-That is the case the manifest cannot see. A trace export whose every route was
-seen fewer than twenty times arrives with no baseline anywhere, so the
-threshold was in force and evaluated nothing, and the run exits non-zero rather
-than reporting a clean p95. Point ` + "`" + `source_config.path` + "`" + ` at a longer export.
-
-` + "`" + `error_rate: 0.01` + "`" + ` is counted from the run's own responses, so it needs no
-baseline and applies under every source.
-
-Neither of these compares against the base branch, and nothing in
-` + "`" + `load.thresholds` + "`" + ` does: no key in it brings a second environment up, so none of
-them can see another build. That comparison is ` + "`" + `load.comparison` + "`" + ` below.
-
-There is no ` + "`" + `query_count_increase` + "`" + `. It was in the schema, nothing ever read it,
-and a manifest that sets it is now refused by name. The check it describes is
-` + "`" + `insights.query_regression` + "`" + `, and how much growth fails it is
-` + "`" + `insights.regression_factor` + "`" + `.
-
-## Comparing two builds
-
-Everything above measures ONE build. ` + "`" + `p95_increase` + "`" + ` divides a measured p95 by
-production's own p95 for that route, which answers "is this route slower than
-the fleet serves it". It does not answer "did my change make it slower", and
-for a long time nothing here did, while the schema's own description of this
-block claimed otherwise. The block that answers the second question is
-` + "`" + `load.comparison` + "`" + `.
+` + "`" + `af load compare` + "`" + ` answers "did my change make it slower?" It starts a second environment
+from your base branch. Both use the same data and get the same requests.
 
 ` + "`" + "`" + "`" + `yaml
 load:
@@ -3200,318 +2307,113 @@ load:
     enabled: true
     baseline: merge_base
     thresholds:
-      # There is no default for either of these, and these numbers are not one.
-      # Measure your own noise floor first, below, and set them above it.
+      # Examples. Neither has a default. Measure your noise first, below.
       p95_increase: 0.6
       throughput_drop: 0.3
 ` + "`" + "`" + "`" + `
 
 ` + "`" + "`" + "`" + `
-af load compare
+  route            base p95  this build p95  change   moved             can see
+  GET /accounts    44        61              +38.6%   worse             19%
+  GET /health      4         9               +125.0%  too close to say  240%
 ` + "`" + "`" + "`" + `
 
-It brings a second environment up from the base revision, branches the SAME
-golden for both so the two sides answer queries over identical rows, sends both
-the same weighted mix in the same order under the same seed, and reports every
-route and every run wide number that moved.
+` + "`" + `can see` + "`" + ` is the smallest change this run could detect on that route. A smaller change
+reads ` + "`" + `too close to say` + "`" + `.
 
-` + "`" + "`" + "`" + `
-  route          base p95  this build p95  change    moved
-  GET /orders    41.2      104.7           +154.1%   worse
-  GET /health    2.1       2.0             -4.8%     better
-` + "`" + "`" + "`" + `
-
-One golden for both sides is the part that makes the number worth anything. Two
-goldens would mean the two builds answered queries over different rows, and
-every latency difference would be a difference in how much data each side held
-rather than a difference in the code. The candidate environment comes up first
-so that its golden is the one the base side is pinned to, which also means a
-scheduled golden refresh landing mid comparison cannot separate the two.
-
-### Varying the database instead of the application
-
-` + "`" + "`" + "`" + `
-af load compare --image postgres:17-alpine --baseline-image pgvector/pgvector:pg17
-` + "`" + "`" + "`" + `
-
-` + "`" + `--image` + "`" + ` and ` + "`" + `--baseline-image` + "`" + ` name the database build each side runs, and
-each defaults to the manifest's ` + "`" + `database.image` + "`" + `. They turn this comparison
-around: instead of two application revisions over one database, it becomes one
-application revision over two databases. When only the images differ the two
-sides run the same commit built from the same tree, and a base revision equal to
-this one is allowed rather than refused.
-
-There is still one golden, so one build wrote its data directory and the other
-opens it. The report names which axis differed, which build wrote the pages, and
-what a difference can and cannot be attributed to. A build that cannot open the
-other build's data directory is reported as ` + "`" + `AF-DB-044` + "`" + ` with the server's own
-words, rather than as an environment that would not start.
-
-The full account is under
-[SQL workloads](/docs/concepts/sql-workloads#comparing-two-database-builds), because
-the person who needs it is usually measuring the database directly.
-
-### What the comparison cannot control
-
-Every report says this, because a number labelled a regression that is really
-machine noise is how a check stops being read.
-
-The two runs are sequential. Two environments sending traffic at once on one
-host would contend with each other and measure that instead, so the base
-branch runs first and this build runs second, and the second meets a host the
-first has just warmed. The seed makes the request sequence identical. It does
-not make the machine, the neighbours on the host or the time of day identical.
-
-So a difference is a difference. A threshold is what turns one into a verdict,
-and it is yours to set.
-
-### Measure your own noise floor first
-
-None of the comparison thresholds has a default, and that is a measurement
-rather than an omission.
-
-Two builds of IDENTICAL code, sent the same requests under the same seed,
-differed by this much. Five repeats per run length.
-
-| run length | worst p95 difference | median | worst throughput difference | median |
-| --- | --- | --- | --- | --- |
-| 2 seconds | 52.0% | 24.7% | 9.6% | 3.1% |
-| 10 seconds | 44.3% | 17.9% | 20.9% | 4.9% |
-| 30 seconds | 36.4% | 7.6% | 6.8% | 1.1% |
-
-Where those numbers came from, because a measurement with no conditions
-attached is worth less than no measurement. They were taken on one 8 core
-developer laptop running several other builds at the same time, at a load
-average around 49 with the container virtualisation taking most of a core.
-That is six times the point at which this repository's own gate warns that
-timing measurements stop meaning anything. The test prints the core count, the
-load average and the virtualisation share beside every cell it measures, so
-nobody reads one machine's figures as another's.
-
-They are therefore an UPPER bound, and how much of that bound is the
-instrument rather than the machine is NOT known. Two things are mixed together
-in it and they behave differently. A p95 estimated from a few hundred samples
-carries sampling error on any machine, and that part shrinks as the run
-lengthens: the MEDIAN divergence above falls from 24.7% to 7.6% between a two
-second run and a thirty second one. Contention adds spikes on top, and that
-part barely moves with run length: the WORST divergence only falls from 52% to
-36% over the same range. Sampling error is the product's, spikes are the
-host's, and this measurement does not separate them.
-
-So the claim this product is entitled to make is the narrow one. This
-comparison reliably catches large regressions. How small a regression it can
-catch depends on the hardware you run it on, and the only honest way to know
-yours is to measure it.
-
-### What a run can see, and when it refuses
-
-Before it judges anything, the comparison measures its own resolution, per
-route, from the run's own sample count and distribution. A percentile taken
-from n samples is an order statistic whose rank is itself random, so a p95 from
-twenty samples sits one slow request from the maximum and moves by the width of
-the whole tail. That distance is printed beside the difference:
-
-` + "`" + "`" + "`" + `
-  route          base p95  this build p95  change    moved             can see
-  GET /accounts  83.1      570             +585.9%   too close to say  1024%
-  GET /statements 237      309             +30.2%    too close to say  480%
-` + "`" + "`" + "`" + `
-
-A difference of plus 586 percent beside a resolution of plus 1024 is a reading
-nobody can mistake for a regression, and those two numbers came from comparing
-a branch against itself where the only change was a comment.
-
-The verdict follows from where your limit falls relative to that interval:
-
-| the interval around the difference | verdict |
+| Limit | What it fails |
 | --- | --- |
-| entirely above the limit | the limit was crossed |
-| entirely at or below the limit | the limit held |
-| the limit falls inside it | this run cannot tell, and says so |
+| ` + "`" + `p95_increase` + "`" + ` | A route this much slower than on the base branch. |
+| ` + "`" + `throughput_drop` + "`" + ` | A build that serves this much less. ` + "`" + `0.1` + "`" + ` is a tenth fewer requests per second. |
+| ` + "`" + `error_rate_increase` + "`" + ` | A rise in the error rate, in points. ` + "`" + `0.01` + "`" + ` is from one percent to two. |
 
-The third case is reported as unverified and exits non-zero. It is never a
-pass. A run that could not place your limit has not cleared it.
+A limit is only judged when the run can tell. If it cannot, the result is unverified and
+the command exits with an error. A route served by one side only cannot be compared. If
+nothing could be judged, you get ` + "`" + `AF-LOD-024` + "`" + `.
 
-This does not loosen your threshold. A limit is your declared tolerance for a
-real change, and widening it to silence a false alarm would hide real ones. A
-run that CAN see the difference still decides: a regression of 600 percent
-against a 100 percent limit, measured by a run whose resolution is 200 percent,
-is still a failure, because even the pessimistic end of that interval is above
-the limit.
+Each side gets a 5 second warm up that is thrown away, then 16 rounds in turn. Change
+these with ` + "`" + `--warmup` + "`" + ` and ` + "`" + `--rounds` + "`" + `. The base environment is deleted afterwards unless
+you pass ` + "`" + `--keep` + "`" + `.
 
-A direction is withheld on the same evidence. A change smaller than the
-distance the number could have moved on its own reads ` + "`" + `too close to say` + "`" + `
-instead of better or worse.
+` + "`" + `baseline: ref` + "`" + ` with ` + "`" + `base_ref` + "`" + ` compares with a branch, tag or commit. ` + "`" + `--baseline` + "`" + ` does
+that for one run.
 
-If a route refuses, the two things that fix it are more samples and a quieter
-machine. Send for longer, or raise the rate.
+### Measure your noise first
 
-One limit, stated rather than implied: this band is the sampling error a SINGLE
-run can see in itself. It does not include drift between the two runs on a busy
-host, which is larger. The two samples described above disagree with each other
-by more than the band around either of them. So treat it as a floor on the
-uncertainty and not the whole of it, which is the other reason to measure your
-own noise floor below.
-
-### Measuring yours
-
-Point the comparison at a branch that changes nothing, and run it a few times.
-Every difference it reports is noise by construction, because there is no
-change for it to be measuring.
+The same code never measures exactly the same twice. On one busy laptop, with each side
+measured once, identical code differed by up to 52 percent over 2 seconds and 36 percent
+over 30 seconds. Find your own number with a branch that changes nothing:
 
 ` + "`" + "`" + "`" + `
 git switch -c noise-floor origin/main
 af load compare --baseline origin/main --duration 30s
 ` + "`" + "`" + "`" + `
 
-Repeat that five times and read the largest p95 difference it prints. That
-number is your floor. Set ` + "`" + `p95_increase` + "`" + ` above it, and prefer a longer
-` + "`" + `duration` + "`" + `: more samples in the tail is the one thing that helps on every
-machine.
+Run it five times. Set ` + "`" + `p95_increase` + "`" + ` above the largest p95 change you see. To detect
+smaller changes, use a longer ` + "`" + `--duration` + "`" + `, more rounds or a quieter machine.
 
-Nothing is wrong with either side during those runs. A p95 is the tail of a
-distribution, a short run has few samples in that tail, and a shared machine
-has neighbours. Even so, the obvious defaults, 0.25 for latency to match the
-production facing threshold and 0.1 for throughput, sit UNDER the floor
-measured above: shipping them would have failed builds that changed nothing,
-and a check that cries wolf is the last one anybody reads.
+### Compare databases
 
-The table above was produced by this product's own test of the same thing,
-which is in the repository if you want to read what it does:
+- ` + "`" + `af load compare --sql` + "`" + ` compares the [database load test](/docs/concepts/sql-workloads)
+  and needs a ` + "`" + `load.sql` + "`" + ` block.
+- ` + "`" + `--image` + "`" + ` and ` + "`" + `--baseline-image` + "`" + ` compare two
+  [database builds](/docs/concepts/sql-workloads#comparing-two-database-builds) with the
+  same app. ` + "`" + `AF-DB-044` + "`" + ` means one build could not open the other's data.
 
-` + "`" + "`" + "`" + `
-AF_NOISE_FLOOR=1 go test ./internal/workload -run TestNoiseFloor -v
-` + "`" + "`" + "`" + `
-
-For scale: the deliberate regression this product tests against, a single route
-given a sleep of 40 milliseconds, moves that route's p95 by roughly 600 to 750
-percent and cuts throughput by roughly 78 percent, measured on the same
-contended machine as the floor. That is an order of magnitude clear of it. A
-regression of 20 percent on a two second run is not, and no threshold can
-rescue that. Lengthen the run instead.
-
-### Thresholds against the base branch
-
-` + "`" + `p95_increase` + "`" + ` under ` + "`" + `load.comparison.thresholds` + "`" + ` is a different number from
-the one under ` + "`" + `load.thresholds` + "`" + `, and they are spelled the same on purpose: the
-question "how much slower is too slow" has one answer, and the two keys differ
-in what they divide by. This one divides by the base branch's own p95 for that
-route.
-
-` + "`" + `throughput_drop: 0.1` + "`" + ` fails a build serving a tenth fewer requests per second
-than the base branch did. It is read from the rate each run actually achieved
-rather than the rate it aimed at, because a run that fell behind its target
-reports the target as fine while the queue grows. Nothing else in this product
-compares throughput, and a build can serve every request it completes quickly
-while completing half as many.
-
-` + "`" + `error_rate_increase` + "`" + ` is in absolute points rather than as a ratio, and has no
-default. A base branch that failed nothing has no ratio to be measured against,
-and a build that introduces errors where there were none is the case that most
-needs catching.
-
-A route present on one side only is ` + "`" + `unmeasurable` + "`" + `, never a breach and never a
-pass. A candidate that stopped serving a route has no p95 to be slower than,
-and reporting that as clean would hide the loudest result the run can produce.
-
-` + "`" + "`" + "`" + `
-AF-LOD-024 The base branch comparison judged nothing: every declared base
-branch threshold went unmeasured, so this comparison judged nothing.
-` + "`" + "`" + "`" + `
-
-That is the same discipline ` + "`" + `AF-LOD-016` + "`" + ` applies to the single run threshold. A
-limit that was in force and evaluated zero routes has not passed, and the
-command exits non-zero rather than reporting a clean comparison.
-
-### How it differs from the oracle
-
-` + "`" + `af oracle` + "`" + ` also brings a second environment up from a baseline revision and
-also branches one golden for both. It sends declared probes and diffs the
-RESPONSES and the DATABASE CONTENTS, which is a much stronger claim about
-correctness and says nothing about speed. ` + "`" + `af load compare` + "`" + ` sends the traffic
-mix and differences the TIMING and the THROUGHPUT. They answer different
-questions and neither replaces the other.
+This measures speed only. To compare what each version returned and stored, use
+[` + "`" + `af oracle` + "`" + `](/docs/concepts/oracle).
 
 ## Load while the agents run
 
-By default ` + "`" + `af ci` + "`" + ` sends the load after the agents have finished, on an environment nothing else is using. Set ` + "`" + `load.during_agents: true` + "`" + `, or pass ` + "`" + `--load-during-agents` + "`" + `, and the load starts at the same time as the agents instead. The latency is then measured while the agents drive the environment, and the agents run while it is under load, which is closer to a real day of traffic. The thresholds apply unchanged.
+` + "`" + `af ci` + "`" + ` normally sends load after the agents finish. Set ` + "`" + `load.during_agents: true` + "`" + `, or
+pass ` + "`" + `--load-during-agents` + "`" + `, to run both at once. The same limits apply, the report says
+so, and the database checks then include the queries that load made.
 
-The report says so: the load section reads "Measured while the agents ran", and the database insights include the queries the load run made. The option is off by default, and it only matters when the load runs at all.
-An incomplete concurrent load blocks the verdict: when the load running beside the agents ends without a result, whether it failed, panicked, was cancelled or produced nothing, the load section says why and the run cannot pass on it, and the same holds for a load run after the agents.
+If a load run in ` + "`" + `af ci` + "`" + ` ends without a result, the whole run cannot pass.
 
-## Aborting
-
-` + "`" + "`" + "`" + `
-AF-LOD-002 The load run was aborted after the error rate exceeded 50% for 30s.
-` + "`" + "`" + "`" + `
-
-A branch that is failing every request has already answered the question, and
-continuing wastes several minutes to produce a number nobody needs.
-
-## Targets
-
-` + "`" + "`" + "`" + `
-AF-LOD-001 The load target https://staging.example.com is not an environment
-this engine created.
-` + "`" + "`" + "`" + `
-
-Load runs against environments Antifailure made, and refuses anything else.
-This is a load generator with a production traffic shape pointed at it; the one
-thing it must never do is point at production.
-
-## Everything on this page goes over HTTP
-
-Which is the right measurement for a change to a handler and the wrong one for
-a change to an index, a lock or a query. A mix, a scenario and a workflow all
-reach the database through the application, so the number each reports is the
-application's latency with the database somewhere inside it.
-
-[A SQL workload](/docs/concepts/sql-workloads) is the other half: clients on
-their own connections running whole transactions against the branch, reported
-as transactions per second and statement latency. It runs under ` + "`" + `af load sql` + "`" + `
-and is configured under ` + "`" + `load.sql` + "`" + `.
-
-` + "`" + `af load compare --sql` + "`" + ` compares THAT workload on two builds instead of the
-HTTP mix. Same second environment, same golden for both sides, same
-interleaved rounds and the same ` + "`" + `load.comparison.thresholds` + "`" + `. What changes is
-the unit, which becomes the transaction and the statement inside it with p50,
-p95 and p99 on each side, and the throughput, which becomes committed
-transactions a second. It is refused without a ` + "`" + `load.sql` + "`" + ` block rather than
-quietly falling back to the mix.
-
-Related: [SQL workloads](/docs/concepts/sql-workloads),
-[insights](/docs/concepts/insights), [scheduling](/docs/concepts/scheduling).
+Related: [database load tests](/docs/concepts/sql-workloads),
+[migration and query checks](/docs/concepts/insights),
+[scheduling](/docs/concepts/scheduling).
 `,
 	"concepts/masking.md": `---
 title: Masking
-description: How production data becomes data that is safe to branch, and what stays true about it.
+description: Replace personal data in the copy of your database, and keep the shapes, formats and joins your app needs.
 sidebar:
   order: 2
 ---
 
-Masking replaces every value that identifies a person with a synthetic one,
-while keeping everything a test depends on: shapes, lengths, formats, joins,
-distributions, and uniqueness.
+Masking replaces the values that identify a person with made up ones. It keeps
+what your app depends on: formats, lengths, joins and unique values. Your tests
+then run on realistic data that belongs to nobody.
 
-That second half is the whole difficulty. Nulling every string is easy and
-gives you an environment where nothing renders, no form validates, and no join
-returns a row. A masked database has to still behave like the one it came from.
+Masking only changes the copy. Antifailure reads your production database once
+with ` + "`" + `pg_dump` + "`" + ` and never writes to it. After masking,
+[a scan](/docs/concepts/verification) looks for personal data that is left. The
+scan cannot recognize names or street addresses, so your rules have to cover
+those.
 
-## Where it runs
+## Set it up
 
-On a golden candidate, never on a source.
-
+` + "`" + "`" + "`" + `sh
+af mask init      # read the source database, write masking.yaml
+af mask plan      # every column, the rule that matched, and why
+af mask preview   # before and after on a sample, values redacted
+af golden refresh # make a masked copy with the rules
 ` + "`" + "`" + "`" + `
-AF-MSK-005 Masking is only permitted on a golden candidate, and
-postgres://prod/app is a source database.
-  Next: Run masking against a golden candidate; the engine never rewrites a
-  source.
-` + "`" + "`" + "`" + `
 
-The source is read once, with ` + "`" + `pg_dump` + "`" + `, and never written to. There is no flag
-that changes this.
+` + "`" + `af mask init` + "`" + ` drafts a rule for each column that looks personal, and for each
+column it does not recognize. Read the draft before you use it. Columns it cannot
+decide are printed under **Needs your decision**, and ` + "`" + `af mask plan` + "`" + ` refuses the
+file until each one has a rule.
 
-## The rules
+It does not overwrite an existing ` + "`" + `masking.yaml` + "`" + `. ` + "`" + `--force` + "`" + ` replaces the file, and
+you lose any rule you edited by hand. ` + "`" + `af init` + "`" + ` writes the same draft when it can
+reach your source database.
+
+To try rules on an environment that is already running, use ` + "`" + `af mask apply` + "`" + ` and
+then ` + "`" + `af mask verify` + "`" + `. ` + "`" + `apply` + "`" + ` permanently overwrites that environment's data.
+
+## Write a rule
 
 ` + "`" + "`" + "`" + `yaml
 # masking.yaml
@@ -3529,16 +2431,29 @@ rules:
     why: "keeps foreign keys joinable after remapping"
 ` + "`" + "`" + "`" + `
 
-` + "`" + `table` + "`" + ` and ` + "`" + `column` + "`" + ` accept ` + "`" + `*` + "`" + `. ` + "`" + `type` + "`" + ` matches the type name, written in the
-Postgres vocabulary whichever store the column is in: see [more than one
-store](#more-than-one-store). ` + "`" + `why` + "`" + ` is one sentence, printed by ` + "`" + `af mask plan` + "`" + `
-beside the column it applies to, so a decision made months ago is readable when
-somebody questions it.
+| Field | What it does |
+| --- | --- |
+| ` + "`" + `table` + "`" + `, ` + "`" + `column` + "`" + ` | What the rule covers. ` + "`" + `*` + "`" + ` matches anything. |
+| ` + "`" + `type` + "`" + ` | Only match columns of this Postgres type. |
+| ` + "`" + `transform` + "`" + ` | How to replace the value. See [transforms](/docs/reference/transforms). |
+| ` + "`" + `link` + "`" + ` | Columns with the same link mask the same value to the same result. |
+| ` + "`" + `why` + "`" + ` | One sentence for the next reader. ` + "`" + `af mask plan` + "`" + ` prints it. |
+| ` + "`" + `satisfies_checks` + "`" + ` | ` + "`" + `true` + "`" + ` says you checked that the result passes the column's ` + "`" + `CHECK` + "`" + ` constraints. |
 
-### ` + "`" + `link` + "`" + ` is the one that catches people
+The most specific rule wins, and the order in the file does not matter. Your rules
+always win over the built in ones.
 
-Two columns joined by a foreign key must mask to the same value, or the join
-returns nothing. ` + "`" + `link` + "`" + ` groups them:
+` + "`" + `af mask decide <table.column> <transform> --why <reason>` + "`" + ` writes one rule for you.
+
+**A rule that matches no column is ignored without a message.** After you edit the
+file, run ` + "`" + `af mask plan` + "`" + ` and check that the column shows your transform. A typo
+such as ` + "`" + `emial` + "`" + ` leaves the real column without your rule.
+
+### Keep joins working
+
+Two columns joined by a foreign key must mask to the same value. Columns that use
+the same transform are linked by default, so this works with no ` + "`" + `link` + "`" + `. If you set
+` + "`" + `link` + "`" + `, set the same one on both sides:
 
 ` + "`" + "`" + "`" + `yaml
   - table: users
@@ -3551,54 +2466,150 @@ returns nothing. ` + "`" + `link` + "`" + ` groups them:
     link: user
 ` + "`" + "`" + "`" + `
 
-Without the link, ` + "`" + `users.id` + "`" + ` and ` + "`" + `orders.user_id` + "`" + ` get different new UUIDs, every
-order becomes an orphan, and the environment looks like a customer base with no
-orders. Nothing errors. That is why it is worth stating explicitly.
+If the two sides differ, ` + "`" + `af mask plan` + "`" + ` refuses a foreign key that does not cascade. A
+join with no foreign key returns nothing, and no error tells you why.
+
+### Mask Stripe and other provider ids
+
+A Stripe customer id points to one real customer. Use ` + "`" + `prefixed_id` + "`" + `, which keeps
+the prefix and replaces the rest with a hash of the same length:
+
+` + "`" + "`" + "`" + `yaml
+  - table: subscriptions
+    column: stripe_customer_id
+    transform: prefixed_id
+    link: stripe
+    why: "a live pointer into a real Stripe account"
+` + "`" + "`" + "`" + `
+
+### Mask encrypted columns
+
+The scan cannot read encrypted ` + "`" + `bytea` + "`" + ` values, so give each one a rule. Use
+` + "`" + `nullify` + "`" + ` where the column allows null, or ` + "`" + `hash_hex` + "`" + ` where it does not:
+
+` + "`" + "`" + "`" + `yaml
+  - table: provider_keys
+    column: ciphertext
+    transform: hash_hex
+    why: "the customer's sealed API key"
+` + "`" + "`" + "`" + `
+
+Your app will fail to decrypt the replaced value. Check that it handles that
+error.
+
+### Mask lists
+
+` + "`" + `each:<transform>` + "`" + ` replaces every element of a text array, for example
+` + "`" + `each:email` + "`" + `. Nested arrays are refused.
+
+## Columns with no rule
+
+` + "`" + `af mask plan` + "`" + ` starts with two counts:
+
+` + "`" + "`" + "`" + `
+Masking plan
+  Read from the source named by AF_SOURCE_DATABASE_URL.
+  231 columns across 55 tables, about 6111 rows.
+  128 columns have no rule, and 128 of those are copied unchanged.
+` + "`" + "`" + "`" + `
+
+**Look at the second number first.** Those columns hold what production holds. The
+same count appears in ` + "`" + `af mask apply` + "`" + `, ` + "`" + `af mask verify` + "`" + ` and ` + "`" + `af golden refresh` + "`" + `,
+and in the ` + "`" + `NO RULE` + "`" + ` column of ` + "`" + `af golden list` + "`" + `.
+
+This is what happens to a column that neither you nor a built in rule covers:
+
+| Column | What happens |
+| --- | --- |
+| Text that can be null | Emptied with ` + "`" + `nullify` + "`" + `, or hashed if it must be unique. |
+| Text that cannot be null | Copied unchanged, and counted. |
+| JSON | Replaced with empty JSON. |
+| A list of text | Each element is replaced with generated text. |
+| ` + "`" + `bytea` + "`" + ` | Emptied, or hashed if it must be unique or cannot be null. |
+| Enums, and references such as ` + "`" + `regclass` + "`" + ` | Kept. |
+| Numbers, dates, booleans, UUIDs | Kept, and not counted. |
+| Anything else, such as ` + "`" + `inet` + "`" + ` or a list of numbers | Copied unchanged, and counted. |
+
+The draft from ` + "`" + `af mask init` + "`" + ` already has a rule for text that cannot be null, which
+replaces it with generated text. To keep readable text, use ` + "`" + `free_text` + "`" + `. To keep the real value, use ` + "`" + `preserve` + "`" + ` with
+a ` + "`" + `why` + "`" + `.
+
+A text column named ` + "`" + `timezone` + "`" + `, ` + "`" + `time_zone` + "`" + `, ` + "`" + `tz` + "`" + `, ` + "`" + `locale` + "`" + `, ` + "`" + `currency` + "`" + `,
+` + "`" + `currency_code` + "`" + ` or ` + "`" + `country_code` + "`" + ` is kept only if every sampled value is a real
+time zone, locale, currency or country code.
+
+## Columns the plan refuses
+
+` + "`" + `af mask plan` + "`" + ` stops before anything is written when a rule cannot work. It names
+the column, the reason and what to do.
+
+### CHECK constraints
+
+The plan tests your transform against the column's ` + "`" + `CHECK` + "`" + ` constraints on up to
+200 sampled values, in a read only transaction with a 10 second limit. The values
+are never logged or shown.
+
+- If the masked values pass, the rule is accepted.
+- If they fail, the rule is refused and the constraint is named.
+- If the test cannot run, the rule is refused. Check the constraint yourself, then
+  add ` + "`" + `satisfies_checks: true` + "`" + `. Rules with this field are not tested.
+
+For a column with no rule of yours, Antifailure tries several transforms and keeps
+the first that passes. For a pattern such as ` + "`" + `accent ~ '^#[0-9a-fA-F]{6}$'` + "`" + `, it can
+write a transform named ` + "`" + `matches:<pattern>` + "`" + `. A column with a fixed list of allowed
+values is kept, unless a built in rule marks it as personal data.
+
+### Foreign keys
+
+A column that other tables reference can be masked in two cases:
+
+- The constraint is ` + "`" + `ON UPDATE CASCADE` + "`" + `.
+- The constraint is ` + "`" + `ON UPDATE NO ACTION` + "`" + `, and both sides use the same transform
+  and the same link.
+
+` + "`" + `RESTRICT` + "`" + `, ` + "`" + `SET NULL` + "`" + `, keys over several columns, and children with a different
+rule are refused. You can make the constraint cascade, leave the rows out, or write
+a ` + "`" + `preserve` + "`" + ` rule. An integer or UUID key that nothing recognizes as personal is
+kept and listed as copied unchanged.
+
+After masking, Antifailure checks every affected foreign key for rows that lost
+their parent.
+
+### Triggers
+
+Masking turns off a table's ` + "`" + `UPDATE` + "`" + ` triggers while it writes, then restores them.
+This needs the table's owner, or a role that may set ` + "`" + `session_replication_role` + "`" + `.
+Without either, the column is refused and the triggers are named.
+
+## Supabase projects
+
+Built in rules cover Supabase's own schemas. They mask ` + "`" + `auth.users.email` + "`" + `,
+` + "`" + `auth.users.phone` + "`" + ` and ` + "`" + `auth.users.raw_user_meta_data` + "`" + `. They keep what sign in
+needs:
+
+- ` + "`" + `aud` + "`" + `, ` + "`" + `role` + "`" + `, ` + "`" + `instance_id` + "`" + ` and ` + "`" + `raw_app_meta_data` + "`" + ` in ` + "`" + `auth.users` + "`" + `
+- ` + "`" + `auth.identities.provider` + "`" + `
+- ` + "`" + `storage.buckets.name` + "`" + `, ` + "`" + `storage.buckets_analytics.name` + "`" + ` and
+  ` + "`" + `vault.secrets.name` + "`" + `
+
+These migration tables are left alone, because they hold no production data:
+` + "`" + `auth.schema_migrations` + "`" + `, ` + "`" + `storage.migrations` + "`" + `, ` + "`" + `realtime.schema_migrations` + "`" + `,
+` + "`" + `supabase_migrations.schema_migrations` + "`" + `, ` + "`" + `supabase_migrations.seed_files` + "`" + ` and
+` + "`" + `supabase_functions.migrations` + "`" + `.
+
+A Supabase copy brings rows from ` + "`" + `auth.users` + "`" + ` and ` + "`" + `auth.identities` + "`" + ` only. Other
+tables in ` + "`" + `auth` + "`" + `, ` + "`" + `storage` + "`" + ` and ` + "`" + `realtime` + "`" + ` are left alone as long as they did not
+change while the copy was made. If one changed or cannot be read, its rules apply.
+` + "`" + `af mask plan` + "`" + ` cannot check this ahead of time, and says so.
 
 ## More than one store
 
-An environment can hold more than one datastore, and the same person is usually
-in several of them: a Postgres holding accounts and a ClickHouse holding the
-events about them, joined on an identifier that is in both.
+If you also use ClickHouse or MySQL, one person must mask to the same value in
+every database, or joins between them break. One ` + "`" + `masking.yaml` + "`" + ` covers every store.
+Write ` + "`" + `type` + "`" + ` as the Postgres name: ` + "`" + `type: text` + "`" + ` also matches a ClickHouse ` + "`" + `String` + "`" + `.
+See [datastores](/docs/providers/datastores) for how each store is copied.
 
-**One identity has to mask to one person across every store.** If it does not,
-a join across the two returns nothing or returns somebody else, every report
-built on it is plausible, and nothing anywhere says so. That is worse than a
-store nobody copied at all, because an empty store is visible within a minute of
-opening a chart.
-
-It is one ` + "`" + `masking.yaml` + "`" + ` for every store, and the ` + "`" + `type` + "`" + ` in a rule is written in
-the Postgres vocabulary whatever the store is. Each engine's own type names are
-mapped onto the Postgres ones before a rule is matched, so ` + "`" + `type: text` + "`" + ` means
-Postgres ` + "`" + `text` + "`" + ` and ClickHouse ` + "`" + `String` + "`" + ` and nobody writes the rule twice. A
-rules file per engine would be a rules file that goes stale for one engine and
-not the other, and the failure mode of that is a column masked in one store and
-real in the next.
-
-Two refusals follow from the same principle:
-
-- A store whose engine this build has no dialect for is refused when the plan is
-  made. Guessing at Postgres would mean matching a rule against a vocabulary the
-  store does not have, so nothing would match, so every column would fall
-  through to the branch that says nobody decided. A column that looks classified
-  and was not is the failure this whole page is about.
-- A ClickHouse table with no sorting key is refused for the same reason a half
-  masked table is never started. ClickHouse has no physical row identifier, so
-  there is no statement that means one row. Postgres always has ` + "`" + `ctid` + "`" + `, so the
-  refusal is the engine's rather than a new rule about keys.
-
-The transforms themselves never needed a store. Every one is a pure function of
-the project key, the column identity, and the input value, computed on the
-machine running the refresh and never in the database, so what a value masks to
-has never depended on which store it came out of. What did depend on the store
-was the classifier deciding what to do with a column, and that is what the
-dialect settles.
-
-### The check that says the two stores agree
-
-The guarantee is checked rather than argued, and you run the check on your own
-stores rather than reading about ours. Give each datastore the name of the
-variable holding a read only connection string:
+Give each store a read only connection string:
 
 ` + "`" + "`" + "`" + `yaml
 database:
@@ -3611,67 +2622,25 @@ datastores:
     source_url_env: CLICKHOUSE_URL
 ` + "`" + "`" + "`" + `
 
-Then:
+Then compare them:
 
 ` + "`" + "`" + "`" + `
 af mask crossstore
 ` + "`" + "`" + "`" + `
 
-It takes both stores' plans, finds every identifier that appears in both, masks
-probe values through each side, and reports the share that come out identical:
-
 ` + "`" + "`" + "`" + `
 join keys verified identical across primary and events: 4 of 4 (100.0%)
 ` + "`" + "`" + "`" + `
 
-**It reads catalogs and no rows.** The probe values are its own, so what it
-needs from a store is the schema, which is why it is safe to point at
-production. The report says how many tables and columns it read and that it read
-no rows, as a field rather than as a promise on this page.
+This reads table definitions and no rows, so you can point it at production. It
+masks made up values through both sides and compares the results. Below 100
+percent, look for one of these:
 
-**That is enforced by a test rather than by intent.** A live test runs the
-check against a real ClickHouse, then reads the server's OWN ` + "`" + `system.query_log` + "`" + `
-back and fails if any statement the check sent selected from a data table. A
-sentence saying no rows are read is something anybody can write; a query log
-the server keeps is something that can contradict it, and if it ever does, the
-` + "`" + `rows_read` + "`" + ` of zero in the report is a lie and the build says so.
+- One side is masked and the other is copied unchanged.
+- The two sides use different transforms.
+- The two sides use different links.
 
-A table the reader deliberately left out is named with the reason, because a
-share of the join keys it could see is a true answer to a smaller question when
-half a schema was dropped in silence. A ClickHouse view has no rows of its own
-and a ` + "`" + `Distributed` + "`" + ` engine is a pointer at another server, so neither is a store
-whose masking can be compared. Both are left out of the comparison and named in
-the report, rather than dropped in silence.
-
-Every store it could not read is named with the reason, and a store that names
-no ` + "`" + `source_url_env` + "`" + ` is named as never read at all. A run that reached one store
-says it proved nothing rather than reporting a hundred percent of one, and that
-answer carries a different exit code from a real disagreement: one is a
-statement about your data and the other is a statement about what could be
-reached.
-
-The same question is the ` + "`" + `cross_store` + "`" + ` question of the ` + "`" + `inspect_data_masking` + "`" + `
-tool, where it answers PASS, FAIL or INCONCLUSIVE. Where two stores are present
-it is also a line in the [component inventory](/docs/concepts/inventory), and
-until something compares them that line reads unmeasured rather than passed.
-
-Anything below 100 percent is a bug, and there are three ways to get there:
-
-- one side is masked and the other is copied unchanged, which is a leak as well
-  as a broken join
-- the two sides are masked with different transforms
-- the two sides are masked under different links, so each derives its own subkey
-  and one input produces two different outputs
-
-There is deliberately no way to mark a pair exempt. Two columns with one name in
-two stores that genuinely mean different things is a real thing to look at, and
-the cost of looking at it is a rule; the cost of silencing it is a twin that is
-wrong in a way nobody can see. A report that found nothing to compare is not a
-pass either.
-
-The commonest thing it finds is a blob that is ` + "`" + `jsonb` + "`" + ` on one side and a
-` + "`" + `String` + "`" + ` holding JSON on the other. Nothing leaks, and the two stores still hold
-different values for one field. A rule settles it:
+A common case is JSON stored as ` + "`" + `jsonb` + "`" + ` on one side and ` + "`" + `String` + "`" + ` on the other:
 
 ` + "`" + "`" + "`" + `yaml
   - table: "*"
@@ -3681,372 +2650,34 @@ different values for one field. A rule settles it:
     why: "the analytics store keeps this JSON in a String"
 ` + "`" + "`" + "`" + `
 
-### What is not built yet
+| Result | Exit code |
+| --- | --- |
+| Every shared column matches | ` + "`" + `0` + "`" + ` |
+| A shared column differs (` + "`" + `AF-MSK-014` + "`" + `) | ` + "`" + `7` + "`" + ` |
+| A store could not be read, or there was nothing to compare (` + "`" + `AF-MSK-015` + "`" + `) | ` + "`" + `1` + "`" + ` |
 
-The dialect boundary is the classification, the statements and the verification
-scan. Nothing yet refreshes a golden for a second store or branches one: there
-is no ClickHouse provider, and ` + "`" + `datastores` + "`" + ` entries other than ` + "`" + `primary` + "`" + ` are
-reported with their declared stance rather than measured. ` + "`" + `af mask crossstore` + "`" + `
-opens a connection to a second store to READ ITS CATALOG and nothing else; a
-ClickHouse is read over its HTTP interface, and a URL naming the native port is
-refused with the HTTP one in the message rather than attempted. Said here rather
-than left to be discovered, because a boundary that looks complete from outside
-is how somebody ends up trusting one.
+Limits:
 
-## Writing the rules from the schema
+- For ClickHouse, use the HTTP URL. The native port is refused.
+- ClickHouse views and ` + "`" + `Distributed` + "`" + ` tables are not compared. The report names what
+  it left out.
+- A ClickHouse table with no sorting key cannot be masked, so the plan refuses it.
+- You cannot exempt a pair of columns.
 
-` + "`" + "`" + "`" + `sh
-af mask init      # reads the source database, writes masking.yaml
-` + "`" + "`" + "`" + `
-
-` + "`" + `af mask init` + "`" + ` connects to the source the manifest names, reads the catalog,
-and runs the classifier over it. It writes one rule per column that carries
-personal data, restating the default that matched with its ` + "`" + `why` + "`" + `, and one
-explicit rule per column the classifier could not place, so the file records a
-decision for every column rather than leaving the unplaced ones to the
-inconvenient default. ` + "`" + `af mask plan` + "`" + ` on the result reports zero problems and
-zero unmatched columns, which is the point: the first plan you read is one
-where every row is a choice to confirm rather than a gap to fill.
-
-It refuses to overwrite a ` + "`" + `masking.yaml` + "`" + ` that exists. Pass ` + "`" + `--force` + "`" + ` to
-replace one, and read the diff, because a rule you edited by hand is what the
-rewrite would lose. ` + "`" + `af init` + "`" + ` runs the same code when the source resolves at
-init time, and says either that the rules were written from N tables or that
-they were not written because there is no source yet.
-
-## Planning before applying
-
-` + "`" + "`" + "`" + `sh
-af mask plan      # every column, the rule that matched, and why
-af mask preview   # before and after, on a sample, values redacted
-af mask apply     # run it against a candidate
-af mask verify    # scan the result
-` + "`" + "`" + "`" + `
-
-` + "`" + `af mask plan` + "`" + ` is the one to read. It lists every column in the schema, which
-rule matched it, and what will happen. A column with no rule is shown as such,
-which is how you find the ` + "`" + `notes` + "`" + ` field nobody thought about.
-
-Its first lines are the two counts that matter:
-
-` + "`" + "`" + "`" + `
-Masking plan
-  Read from the source named by AF_SOURCE_DATABASE_URL.
-  231 columns across 55 tables, about 6111 rows.
-  128 columns have no rule, and 128 of those are copied unchanged.
-` + "`" + "`" + "`" + `
-
-Two different things share "no rule". Most such columns are emptied by the
-fail closed default, which is a question with a safe answer already in place.
-The rest are copied unchanged: a ` + "`" + `NOT NULL` + "`" + ` text column, a ` + "`" + `bytea` + "`" + `, an enum, an
-array, anything the default has no way to empty. Those hold exactly what
-production holds, and that count is the one to read first. It is printed at the
-top because the list it summarises is printed at the bottom, after every
-assignment, and on a real schema that is several hundred lines down.
-
-The same count travels. ` + "`" + `af mask apply` + "`" + ` and ` + "`" + `af golden refresh` + "`" + ` print
-"N columns copied unchanged with no rule" beside their own success line,
-` + "`" + `af mask verify` + "`" + ` prints it beside its verdict, the golden's attestation records
-the count and the names, and ` + "`" + `af golden list` + "`" + ` shows it in a column called
-` + "`" + `NO RULE` + "`" + `, so a golden made from a rules file with a gap in it says so wherever
-the golden is looked at.
-
-## Columns with no rule
-
-` + "`" + "`" + "`" + `
-AF-MSK-008 The columns orders.notes, tickets.body hold free text and have no
-masking rule.
-  Next: Give each column a rule, or allowlist it explicitly if it is known to
-  hold no personal data.
-` + "`" + "`" + "`" + `
-
-Unclassified free text defaults to ` + "`" + `nullify` + "`" + `, because a column nobody has
-confirmed is safe is a column that might hold anything a customer typed. That
-default is deliberately inconvenient: it makes the page render wrong, which
-makes somebody look.
-
-To keep the shape, give it ` + "`" + `free_text` + "`" + `. To state it was reviewed and is safe,
-give it ` + "`" + `preserve` + "`" + ` and a ` + "`" + `why` + "`" + `.
-
-## A rule that names nothing
-
-` + "`" + "`" + "`" + `
-AF-MSK-003 The masking rule for users.emial names a column that does not exist
-in the schema.
-  Next: Remove the rule or correct the name; 'af mask plan' lists the columns
-  it found.
-` + "`" + "`" + "`" + `
-
-A typo in a rule is a column with no masking and no warning, so a rule that
-matches nothing is an error rather than a shrug. Wildcards are exempt: ` + "`" + `column:
-"*_id"` + "`" + ` matching nothing in a small schema is normal.
-
-## Third party identifiers
-
-A Stripe customer id, a subscription id, an invoice id: none of these is a
-secret, and every one of them is a live pointer into a real account. Stripe
-issues it once and it never changes, so anybody who has seen it in an invoice
-email or the Stripe dashboard can say which real customer a masked row belongs
-to, and it works the same in every environment because the value is the same
-in every environment.
-
-They are ` + "`" + `NOT NULL` + "`" + ` text in almost every schema, so the default cannot empty
-them, and they are copied unchanged until a rule names them. ` + "`" + `prefixed_id` + "`" + `
-keeps the prefix and replaces the body with a keyed hash of the same length:
-
-` + "`" + "`" + "`" + `yaml
-  - table: subscriptions
-    column: stripe_customer_id
-    transform: prefixed_id
-    link: stripe
-    why: "a live pointer into a real Stripe account"
-` + "`" + "`" + "`" + `
-
-The billing code still recognises ` + "`" + `cus_` + "`" + ` as a customer, the unique constraint
-holds, and with one ` + "`" + `link` + "`" + ` across every table that carries the id the same
-customer maps to the same fake customer in all of them. The masked body is
-lowercase hex, which the verification scan's provider identifier detector does
-not report, so the scan can still catch a real one.
-
-## Columns the scan cannot read
-
-A ` + "`" + `bytea` + "`" + ` column holds whatever was written into it, and the verification scan
-cannot pattern match a sealed blob. It decodes each value as UTF-8 where it
-decodes and lists the column as not readable where it does not. A column the
-scan cannot read is masked by its rule or by nothing, so give every one a rule:
-` + "`" + `nullify` + "`" + ` where the column allows it, ` + "`" + `hash_hex` + "`" + ` where it does not.
-
-` + "`" + "`" + "`" + `yaml
-  - table: provider_keys
-    column: ciphertext
-    transform: hash_hex
-    why: "the customer's sealed API key; the api refuses a body its tag does not authenticate"
-` + "`" + "`" + "`" + `
-
-Read how the application treats an unreadable value before choosing. A
-decryption that fails closed with a typed error is what you want on the copy; a
-crash is not.
-
-## CHECK constraints
-
-The plan reads every CHECK constraint on a column. For each column with a
-CHECK constraint, the plan tests the transform on the column's own values
-(up to 200 distinct non-null values read in the same read-only transaction
-with a 10 second statement timeout; the values never leave the process and
-are never logged or shown). The test evaluates the constraint the way Postgres
-prints it: single column checks use only the generated values; multi column
-checks read up to 200 real rows, mask each row's own value, and judge it with that
-row's other columns, so a constraint that ties the column to its neighbors (a key
-row has a 64 character hash and an OAuth row has none) is not tested against rows
-it never meets.
-
-Every probe computation on real values uses a random key generated with
-crypto/rand (32 bytes), created once per call of ` + "`" + `RuleSet.Probing` + "`" + `, held in
-memory only, and never written, logged, or derived from anything. A keyed hash
-of a real value under a known key can be reversed by dictionary, so a fresh
-random key is used for every probing run.
-
-For built-in rules, the first transform that passes is kept, trying the matched
-transform first, then free_text, then hash_hex, then nullify (when nullable).
-A check that calls a non-immutable function, a query that fails, or a planner
-with no database connection cannot be decided - the column is refused with a
-Problem naming the constraint. A drafted file records the proven result as
-` + "`" + `satisfies_checks: true` + "`" + `.
-
-For a rule you wrote (not a built-in default), the plan probes exactly that
-transform on the column's real values. If the probe passes, the rule is
-accepted with ` + "`" + `ChecksProven` + "`" + ` and ` + "`" + `ChecksSatisfied` + "`" + ` set, and the ` + "`" + `Why` + "`" + ` is
-unchanged. If the probe fails, the rule is refused with a Problem that names
-the constraint and says how many of the sampled values its output rejected.
-No value from your data, and nothing computed from your data, is ever shown or
-written. A failing example is shown only when a made-up (synthetic) input also
-fails the constraint; that example is a function of synthetic data only. If the
-probe cannot run (no connection, volatile function, timeout, error, or no
-usable inputs), the column is refused with a message telling you to write
-` + "`" + `satisfies_checks: true` + "`" + `, and the reason is appended. A rule with
-` + "`" + `satisfies_checks: true` + "`" + ` is never probed and never refused.
-
-` + "`" + `af mask init` + "`" + ` keeps a column under an enumerated check with preserve because a
-fixed list of values is a category and not personal data. The
-` + "`" + `satisfies_checks: true` + "`" + ` rule field lets you confirm a transform you have
-verified passes the constraint.
-
-Built in defaults on a checked column fall back to nullify where that is safe
-and otherwise refuse the column with a Problem. A column that a built in rule
-or the Supabase preset recognised as personal data is never copied unchanged
-or drafted as preserve automatically. Instead the plan refuses it and names two
-ways out: write a rule with a transform that fits and satisfies_checks: true,
-or write preserve yourself once you have decided its values are not personal
-data. An enumerated check only keeps a column that nothing matched, as a category.
-
-A column that nothing recognised and that sits under a check which does not
-enumerate values is never copied unchanged and never drafted as preserve. It gets
-what an unconstrained unrecognised column gets, chosen by testing the check:
-free_text, hash_hex, each: of those for a list of text, or nullify when it may be
-null, and the first candidate that passes is drafted with ` + "`" + `satisfies_checks:
-true` + "`" + `. A column no candidate passes, or one the check cannot be tested for, goes
-under "Needs your decision" with no rule, and ` + "`" + `af mask plan` + "`" + ` refuses it until you
-write one. A nullable column whose checks do not mention NULL falls back to
-nullify.
-
-When a CHECK on a column is a pattern, such as ` + "`" + `accent ~ '^#[0-9a-fA-F]{6}$'` + "`" + `, or
-allows exactly one constant, such as ` + "`" + `source = 'azure'` + "`" + `, the plan tries a generated
-value that matches it, written as ` + "`" + `matches:<pattern>` + "`" + ` in the rules file. The
-database confirms that every generated value passes the check before the rule is
-used. A pattern with too few possible values is not offered on a unique column,
-because two rows could come out the same. A CHECK that ties the column to another
-column still needs a rule from you.
-
-On a Supabase project, Supabase's own migration ledgers are left alone, named one
-by one: ` + "`" + `auth.schema_migrations` + "`" + `, ` + "`" + `storage.migrations` + "`" + `, ` + "`" + `realtime.schema_migrations` + "`" + `,
-` + "`" + `supabase_migrations.schema_migrations` + "`" + `, ` + "`" + `supabase_migrations.seed_files` + "`" + ` and
-` + "`" + `supabase_functions.migrations` + "`" + `. Supabase creates them on every branch, the branch
-role cannot write them, and they hold bookkeeping, not production data. Nothing else
-of the platform is kept: pg_net's queue and responses carry request headers and
-bodies, and ` + "`" + `supabase_functions.hooks` + "`" + ` carries webhook payloads. Those schemas are
-never copied from production in the first place, and no rule keeps them. The
-Supabase rules apply only to a catalog that is Supabase's (it has ` + "`" + `auth.users` + "`" + ` and
-` + "`" + `auth.identities` + "`" + ` or ` + "`" + `storage.buckets` + "`" + `).
-
-A text column named ` + "`" + `timezone` + "`" + `, ` + "`" + `time_zone` + "`" + `, ` + "`" + `tz` + "`" + `, ` + "`" + `locale` + "`" + `, ` + "`" + `currency` + "`" + `,
-` + "`" + `currency_code` + "`" + ` or ` + "`" + `country_code` + "`" + ` is kept only on evidence: every distinct value
-sampled from it is a member of the set its name stands for (IANA zone names, ISO
-4217 currencies, ISO 3166 alpha-2 country codes, a BCP 47 shape for locales). One
-value outside the set, an empty table, or no database to sample, and it is treated
-like any other text column nobody classified. The application parses these from a
-fixed vocabulary and a generated value is not a member of it. A rule you wrote for
-a column always wins over a built in one.
-
-## What the plan decides before the run
-
-A masking run that stops on the third table, one database round trip at a time,
-is a slow way to find out what the plan could have said. These are decided from
-the catalog, for every column at once, when you run ` + "`" + `af mask plan` + "`" + ` or ` + "`" + `af mask
-init` + "`" + `:
-
-- **A column other tables' foreign keys point at.** Rewriting it needs ` + "`" + `ON UPDATE
-  CASCADE` + "`" + `. A column something recognised as personal data or a secret, or text
-  nothing recognised that the default would empty, is refused with every
-  constraint listed and the ways out: make each constraint cascade on the
-  source, exclude the rows, or write a ` + "`" + `preserve` + "`" + ` rule of your own. Nothing
-  recognised is ever kept for you, because that would ship it unmasked and out
-  of every list. A surrogate key (an integer or uuid nothing recognised) is
-  left as it is and listed as copied unchanged.
-- **A table whose triggers cannot be switched off.** The run disables a table's
-  UPDATE triggers for the chunk it writes, which needs the table's owner or a
-  role that can act as it, or failing that ` + "`" + `session_replication_role` + "`" + `. A column
-  that would be rewritten on such a table is refused with the owner and the
-  triggers named and the ways out that exist, by the same rule.
-- **A list of text.** It gets what a text column gets: each element is replaced
-  (` + "`" + `each:free_text` + "`" + `, or ` + "`" + `each:email` + "`" + `, ` + "`" + `each:url` + "`" + ` and the others when its name
-  says what it holds). It is no longer copied because a list "cannot be emptied
-  here". A list of numbers is still reported as copied unchanged.
-- **An enum, a reference by name (` + "`" + `regclass` + "`" + ` and its kin) and a bytea.** An
-  enum and a ` + "`" + `regclass` + "`" + ` are kept as the fixed vocabulary they are, with the
-  reason said; a bytea is emptied, or hashed when it cannot hold null or must be
-  unique.
-
-On a Supabase project the tables of the ` + "`" + `auth` + "`" + ` (except ` + "`" + `users` + "`" + ` and ` + "`" + `identities` + "`" + `),
-` + "`" + `storage` + "`" + ` and ` + "`" + `realtime` + "`" + ` schemas are left alone, with the reason, when the
-provider that made the copy says it brought none of production's rows into them
-(a Supabase golden carries the rows of ` + "`" + `auth.users` + "`" + ` and ` + "`" + `auth.identities` + "`" + ` only).
-That is told by the provider and never guessed from a name: with nobody saying
-so, every preset rule and default applies to them. It is also checked. When the
-candidate is ready and before anything is written to it, the provider
-fingerprints each such table (row count and the newest transaction that wrote
-a row, per leaf partition), and masking fingerprints them again once the copy
-and any seed have run. A table that is the same is the branch's own, and is left
-alone. One that changed, or that cannot be read, has its rules applied like any
-other table, and a caller with no fingerprint exempts nothing. ` + "`" + `af mask plan` + "`" + `
-cannot make that comparison, because it needs the candidate, and says so.
-
-## Triggers, foreign keys and speed
-
-Masking rewrites rows on the copy of the database it was given, never on the
-source. A trigger the application defined on UPDATE would run during that
-rewrite, and a guard on an append only audit table refuses it. So for the
-transaction that rewrites a chunk of such a table, the triggers that fire on UPDATE
-are disabled by name and put back as they were before it commits (a trigger the
-owner had disabled stays disabled, one set to fire always comes back as always).
-That needs the table's owner. A role that is not the owner falls back to
-` + "`" + `session_replication_role = replica` + "`" + ` when it may set it. A role that may do
-neither stops with an error that names the triggers, instead of the trigger's own
-message.
-
-Foreign keys stay enforced. A rewritten column that other tables reference is
-allowed when the constraint is ` + "`" + `ON UPDATE CASCADE` + "`" + `: the database then rewrites the
-child rows too, including tables outside the plan. A constraint with no cascade
-(` + "`" + `ON UPDATE NO ACTION` + "`" + `) is also allowed, in one case: the referenced column and
-every column that references it are rewritten with the same transform and the same
-link, so they get the same new value. Antifailure then rewrites the parent and its
-children in one transaction, lets the database check the key just before that
-transaction commits, and puts the constraint back exactly as it was. If any child
-is left with a value that has no parent, nothing is written. This applies only to the
-copy being filled, a golden or an environment's branch, and never to a source
-database.
-Any other constraint without a cascade (` + "`" + `RESTRICT` + "`" + `, ` + "`" + `SET NULL` + "`" + `, a key over several
-columns, a child with a different rule) is refused before anything is written, with
-the constraint named, because the alternative leaves the children holding the real
-value. The replica role is never
-used for a table that a cascade starts from. After the last table every foreign
-key in the database, single column or composite, with a rewritten column on either
-side, is read from the catalog and checked for child rows with no parent. The error
-names the constraint and counts rows, never a value. After each chunk the table's
-triggers are read back from ` + "`" + `pg_trigger` + "`" + ` and the run fails if any is not in the
-state it was in before.
-
-Each chunk is written in one round trip, not one per row. Through a 40 ms round
-trip that is the difference between about 20 and about 580 rows a second.
-
-When ` + "`" + `af mask init` + "`" + ` encounters a column it cannot safely mask, it prints
-a "Needs your decision" section listing each column and the reason, writes no
-rule for it, and ` + "`" + `af mask plan` + "`" + ` refuses the file until you add a rule.
-
-## Supabase's own schemas
-
-The built in preset masks Supabase's platform schemas. It keeps what sign in
-needs: auth.users.aud, role, instance_id, raw_app_meta_data,
-auth.identities.provider, storage.buckets.name,
-storage.buckets_analytics.name, vault.secrets.name all preserve. It masks
-auth.users.email with email, auth.users.phone with hash_hex because it is
-unique, auth.users.raw_user_meta_data with empty_json because it is the profile
-a user typed. Generated columns are never transformed. Unique columns get
-hash_hex when a default would collide. A rule of your own beats the preset.
-
-Anything the preset or a built in rule recognises is masked, refused, or left
-for you to decide, never copied unchanged.
-
-## Arrays
-
-` + "`" + `each:<transform>` + "`" + ` applies a transform to every element of a text array, using
-the same seeding as the scalar so a link keeps joins. Nested arrays are
-refused. ` + "`" + `af mask init` + "`" + ` drafts an ` + "`" + `each:` + "`" + ` rule for an array column whose name
-matches a built in rule and the plan reports one it does not rewrite.
-
-## What masking does not decide
-
-Whether the result is safe. That is [verification](/docs/concepts/verification),
-which runs afterwards, scans for anything that still looks like a person, and
-refuses to publish if it finds something. The rules are a claim; the scan is
-the check.
-
-Related: [transforms](/docs/reference/transforms), [goldens](/docs/concepts/goldens).
+Related: [transforms](/docs/reference/transforms),
+[masked copies](/docs/concepts/goldens), [the scan](/docs/concepts/verification).
 `,
 	"concepts/oracle.md": `---
-title: The differential oracle
-description: Run a change beside the version it replaces, on the same data, and report what the two did differently.
+title: Compare with the last version
+description: Send the same requests to your change and to the version it replaces, and see every difference.
 sidebar:
   order: 17
 ---
 
-A test says whether the application does what you told it to. The oracle says
-what this change did that the last version did not, which is a different
-question and usually the one being asked in a review.
-
-It brings a second environment up from a baseline revision, branches the same
-golden for both so they start from identical rows, sends both the same requests
-in the same order, and reports every difference in what came back and in what
-ended up in the database.
+` + "`" + `af oracle` + "`" + ` runs your change beside the version it replaces. Both start from the
+same data and get the same requests. You then see every difference in what they
+returned and what they wrote to the database. Use it to catch a field that
+disappeared or a row that is no longer written, even when no test covers it.
 
 ` + "`" + "`" + "`" + `
 af oracle
@@ -4054,78 +2685,20 @@ af oracle --baseline v2.4.0
 af oracle --keep --report oracle.md
 ` + "`" + "`" + "`" + `
 
-## What is compared, and what is not
-
-Responses and database contents. Not events, not outbound effects, not traces,
-not query plans.
-
-That is a decision rather than an omission. Two comparisons done completely are
-worth more than six done shallowly, because the first check that reports a
-difference which is not one is the last check anybody looks at. When the other
-four arrive they will arrive finished.
-
-What is compared:
-
-| | |
+| Flag | What it does |
 | --- | --- |
-| Status code | Exactly, and by class. A status that falls into an error class outranks one that moves inside its class. |
-| Response headers | Every header except a default list of the ones no two runs agree on. The list is printed on every run. |
-| JSON bodies | Structurally, by path. Key order in the document is not a difference; a field that appeared, disappeared, changed type or changed value is. |
-| Other bodies | By content. The report says the two differ and where, and does not attempt a text diff. |
-| Database contents | Every table, row by row, matched on the primary key, with each column compared. |
-| Table structure | Columns added, dropped, or retyped between the two sides. |
+| ` + "`" + `--baseline` + "`" + ` | The version to compare with. |
+| ` + "`" + `--fail-on` + "`" + ` | The lowest severity that fails the command: ` + "`" + `none` + "`" + `, ` + "`" + `minor` + "`" + `, ` + "`" + `major` + "`" + ` or ` + "`" + `critical` + "`" + `. |
+| ` + "`" + `--keep` + "`" + ` | Leave the old version's environment running. |
+| ` + "`" + `--report` + "`" + ` | Also write the report to this file. |
 
-A table without a primary key is compared as a collection of whole rows,
-including repeated identical rows. Adding a second copy of a row is a database
-change. Every occurrence counts toward the snapshot's row limit.
+Your change's environment stays running afterwards. The old version's is deleted
+unless you pass ` + "`" + `--keep` + "`" + `.
 
-## The baseline
+## Set it up
 
-` + "`" + `oracle.baseline` + "`" + ` decides which revision the comparison is against, and the two
-values answer different questions.
-
-` + "`" + `merge_base` + "`" + `, the default, is the commit this branch and the base branch share.
-It answers "what does this branch change", and it does not move when somebody
-else lands a commit on the base branch halfway through a review.
-
-` + "`" + `ref` + "`" + ` is a revision named outright: a branch, a tag, or a commit. It answers
-"what changes when this ships", which is what a release gate wants.
-
-There is no value for "the revision currently deployed", because the engine
-cannot know what that is. A deployment pipeline does, and it passes the commit:
-
-` + "`" + "`" + "`" + `
-af oracle --baseline "$DEPLOYED_SHA"
-` + "`" + "`" + "`" + `
-
-With no ` + "`" + `base_ref` + "`" + ` set, the comparison tries ` + "`" + `origin/HEAD` + "`" + `, then ` + "`" + `origin/main` + "`" + `,
-then ` + "`" + `origin/master` + "`" + `, then ` + "`" + `main` + "`" + `, then ` + "`" + `master` + "`" + `, and the report says which one
-it used.
-
-## Two environments, one golden
-
-The two versions cannot share an environment. They want the same ports, the same
-service names and the same database.
-
-They do share a golden. The candidate comes up first and the baseline is pinned
-to whatever golden version the candidate branched, so a scheduled refresh
-landing between the two cannot separate them. That matters more than it sounds:
-if the two sides start from different rows, every row in the report is noise and
-the comparison says nothing.
-
-Only the images are built from the baseline checkout. The manifest, the egress
-policy, the personas, the ports and the secrets all come from the candidate's
-manifest. If the baseline's own manifest were used, a manifest change in the
-pull request would move the application and the harness at once, and no
-difference in the report could be attributed to either.
-
-The candidate environment is left running whether or not ` + "`" + `af oracle` + "`" + ` brought it
-up. The baseline is torn down unless ` + "`" + `--keep` + "`" + ` says otherwise.
-
-## The probes
-
-Both versions have to receive the same bytes in the same order, so the plan is
-written down rather than discovered:
+List the requests to send. They go out one at a time, first to the old version and
+then to yours:
 
 ` + "`" + "`" + "`" + `yaml
 oracle:
@@ -4141,192 +2714,14 @@ oracle:
       body: '{"customer_id": 1, "total_cents": 2599}'
 ` + "`" + "`" + "`" + `
 
-Each probe goes to the baseline and then immediately to the candidate, rather
-than the whole plan to one side and then the whole plan to the other. Any value
-that comes from the clock is much more likely to agree when the two requests are
-milliseconds apart, and a probe that depends on an earlier probe's write sees
-the same state on both sides at the same point in the sequence.
-
-Requests are sent one at a time. Concurrency would make the order of the two
-databases' writes depend on scheduling, and then the identifier a row got would
-depend on scheduling too.
-
-The agents that drive a workflow are not used here. They decide their next step
-from what is on the screen, so two runs of one workflow send two different
-request sequences, and a comparison of those compares the agent with itself.
-
-## Non-determinism
-
-A byte comparison of two responses reports a different ` + "`" + `Date` + "`" + `, a different
-session cookie, a different request identifier and a different generated
-timestamp on every single request. So values are normalised before they are
-compared, and every normaliser is narrow on purpose.
-
-| Source | What happens |
-| --- | --- |
-| Clocks | Two strings that both parse as a timestamp and are within an hour of each other are equal. Further apart, they are reported. One side a timestamp and the other not is reported. |
-| Random identifiers | Two strings that are both UUIDs are equal. |
-| Sequence identifiers | Compared exactly, deliberately. See below. |
-| Floating point | Numbers are equal within a relative tolerance of 1e-9, so representation noise is not news. |
-| Session cookies, request ids | ` + "`" + `Set-Cookie` + "`" + `, ` + "`" + `ETag` + "`" + `, ` + "`" + `Date` + "`" + `, ` + "`" + `X-Request-Id` + "`" + ` and ten others are not compared. The full list is printed on every run. |
-| Ordering of writes | Requests are sent one at a time, and rows are matched on the primary key, so storage order is never a difference. |
-
-The hour is configurable, and every run says how wide a gap the timestamp
-normaliser actually absorbed. A gap of four milliseconds is the harness; a gap
-of fifty minutes is worth a look.
-
-What is not normalised is as considered as what is.
-
-**Sequence identifiers are compared exactly.** Both databases branch one golden
-and receive the same requests in the same order, so the sequences have to agree.
-A sequence at 41 on one side and 42 on the other means the candidate wrote a row
-the baseline did not, which is the most useful thing this comparison can tell
-anybody. Normalising identifiers away would have thrown it out.
-
-**A numeric epoch is compared exactly.** Deciding that a number is a clock from
-the name of the field it sits under would silently ignore an expiry that moved
-by a day. When a number under a name like ` + "`" + `expires_at` + "`" + ` differs, the report says
-so and prints the line that would ignore it.
-
-**An opaque token that is neither a UUID nor a timestamp is compared exactly.**
-There is no shape to recognise, and this is not a place to guess. Ignore it by
-path.
-
-Everything the comparison declined to look at is printed, defaults included,
-assembled while comparing rather than described in a document. An oracle that
-silently ignores a field is worse than one that reports it, because the field it
-ignored is where the bug was.
-
-## What counts as a difference worth reporting
-
-Findings are ranked, and the ranking is directional. A candidate that stops
-returning a field, stops writing a row, or turns a served request into an error
-has lost something the baseline had, and that is rarely intended. A candidate
-that returns an extra field or writes an extra row is what a feature branch does
-all day.
-
-**Critical.** A request the baseline served and the candidate did not answer at
-all. A status that fell into an error class. A row the baseline wrote and the
-candidate did not. A body declared JSON that no longer parses.
-
-**Major.** A status that moved inside its class. A field the baseline returned
-and the candidate does not. A value that changed JSON type. An array that lost
-elements. A media type that changed. A row whose columns disagree. A table or a
-column the baseline has and the candidate does not.
-
-**Minor.** A field or a row the candidate added. A scalar value that changed. An
-array reordered with the same members. A compared header that changed. A status
-that left an error class.
-
-` + "`" + `oracle.fail_on` + "`" + ` decides which of those fails the command, and defaults to
-` + "`" + `critical` + "`" + `. A pull request exists to change behaviour, so failing on any
-difference at all would fail every branch and teach everybody to pass the flag
-that turns it off.
-
-## Database contents
-
-The two branches are compared by their contents rather than by the statements
-that produced them.
-
-Logical decoding needs a replication slot and an output plugin installed in the
-database, and audit triggers need schema changes on every table in a database
-that is supposed to have production's shape. Both also answer a question nobody
-asked, which is which statements ran. What a review needs to know is what a row
-holds.
-
-Two snapshots are taken on each side, one before any request and one after. A
-row that already differed before either version served a request is the
-migrations' doing; a row that differs only afterwards is the application's.
-The report labels each finding with which it was.
-
-Tables are read inside a read only repeatable read transaction, so Postgres
-refuses a write rather than this code promising not to make one, and every table
-is read at one instant.
-
-A table with more rows than ` + "`" + `oracle.database.max_rows` + "`" + `, ten thousand by default,
-is reported as not compared, with its approximate size. It is never silently
-skipped: a report that omits a table reads exactly like a report that found
-nothing wrong in it.
-
-A table with no primary key has its rows matched on their whole content, so an
-update reads as one row removed and one row added. Without a key there is no
-fact about which row on one side corresponds to which row on the other.
-
-A persona's rows are matched by the persona rather than by their key. Both sides
-provision the manifest's personas, each into its own database, so the owner's
-account carries a different generated key on each side. A row the two sides do
-not share by key is matched when a column holds a persona's ` + "`" + `email` + "`" + ` or ` + "`" + `phone` + "`" + `,
-or holds a UUID already matched that way, which is how a membership follows its
-account. The matched row is then compared column by column, so a persona
-provisioned under a different name, or a role a migration rewrote, is still
-reported as a changed row. A match is made only when it is the only one on both
-sides: two sessions for the owner on each side have nothing to say which is
-which, and they are reported as they would be without a persona. Integer keys
-are not followed, because a generated 5 is also every other 5 in the database.
-
-Some columns differ on every build whatever the change did. A password hashed
-under a random salt is written differently by each side, and an audit chain's
-hash over a timestamp is recomputed with each side's own clock. The comparison
-cannot tell a new salt from a broken hash, so it reports the difference, and
-when the column is named like a digest (with ` + "`" + `hash` + "`" + `, ` + "`" + `salt` + "`" + `, ` + "`" + `digest` + "`" + ` or ` + "`" + `mac` + "`" + `
-as a word of its name) and both values look like random values of the same
-length in hexadecimal or base64, it adds a hint naming the entry that would
-quiet it, such as ` + "`" + `$.password_hash` + "`" + `. It never leaves the finding out on its
-own. The entry goes in ` + "`" + `oracle.ignore.fields` + "`" + `, and it applies to that column in
-every table and to that field in every response body, so check that nothing
-else by that name matters before adding it.
-
-## Ignoring a field
-
-` + "`" + `oracle.ignore.fields` + "`" + ` takes the subset of JSONPath people actually write:
-
-` + "`" + "`" + "`" + `yaml
-oracle:
-  ignore:
-    headers: [x-served-by]
-    fields:
-      - $.payment_intent
-      - $.orders[*].reference
-      - $..updated_at
-` + "`" + "`" + "`" + `
-
-` + "`" + `$.field` + "`" + ` selects one field, ` + "`" + `$.list[0]` + "`" + ` one element, ` + "`" + `$.list[*]` + "`" + ` every element,
-` + "`" + `$..name` + "`" + ` that name at any depth, and ` + "`" + `$.object.*` + "`" + ` every field of one object. A
-pattern that does not parse is refused when the manifest is validated, rather
-than matching nothing quietly.
-
-A path applies to a response body and to a table row alike. A row's path is
-` + "`" + `$.<column>` + "`" + `, so ` + "`" + `$..updated_at` + "`" + ` written once covers the response field and the
-column behind it.
-
-Paths in the report are written in the same syntax, so one can be copied out of
-a report and pasted into the manifest.
-
-## Limits
-
-These are real and are not going to be discovered by surprise.
-
-- **An insert and a delete inside one request are invisible**, because the
-  comparison is of contents and the net effect is nothing.
-- **A background worker that writes a different number of rows on two runs**
-  will report a difference that is not the change. Exclude its tables.
-- **Non-JSON bodies are compared by content, not by structure.** A probe pointed
-  at an HTML page will report a difference for a CSRF token. Point probes at
-  endpoints that return JSON.
-- **A new service in the candidate's manifest fails the baseline build**, since
-  the baseline checkout has no source for it. That is a change the comparison
-  cannot make, and it says so rather than comparing what is left.
-- **The comparison costs a second environment.** On a copy-on-write database
-  provider the second branch is nearly free and the second build is usually a
-  cache hit; the containers are not.
-
-## Configuration
+The comparison only runs when ` + "`" + `antifailure.yaml` + "`" + ` has an ` + "`" + `oracle` + "`" + ` block. These are
+all the settings, with their defaults except where a value is an example:
 
 ` + "`" + "`" + "`" + `yaml
 oracle:
   enabled: true
   baseline: merge_base        # or ref
-  base_ref: origin/main
+  base_ref: origin/main       # example
   fail_on: critical           # none, minor, major, or critical
   compare_timestamps: false   # true compares timestamp strings exactly
   compare_uuids: false        # true compares UUIDs exactly
@@ -4343,11 +2738,106 @@ oracle:
     max_rows: 10000
 ` + "`" + "`" + "`" + `
 
-The block is absent by default. The comparison doubles the environments a run
-costs and it needs a probe plan somebody wrote, so it does not happen unless a
-manifest asks for it. A block that is present with ` + "`" + `enabled: false` + "`" + ` is a
-different answer from no block at all: it is a probe plan somebody kept and a
-check they turned off, and ` + "`" + `af oracle` + "`" + ` says so and exits zero.
+With ` + "`" + `enabled: false` + "`" + `, ` + "`" + `af oracle` + "`" + ` says it is off and exits with code 0.
+
+### Choose the version to compare with
+
+| ` + "`" + `baseline` + "`" + ` | Compares with | Answers |
+| --- | --- | --- |
+| ` + "`" + `merge_base` + "`" + ` | The commit your branch started from. | What does this branch change? |
+| ` + "`" + `ref` + "`" + ` | The branch, tag or commit in ` + "`" + `base_ref` + "`" + `. | What changes when this ships? |
+
+With no ` + "`" + `base_ref` + "`" + `, it tries ` + "`" + `origin/HEAD` + "`" + `, ` + "`" + `origin/main` + "`" + `, ` + "`" + `origin/master` + "`" + `, ` + "`" + `main` + "`" + `
+and ` + "`" + `master` + "`" + `, and the report says which it used. To compare with what is deployed,
+pass the commit from your pipeline:
+
+` + "`" + "`" + "`" + `
+af oracle --baseline "$DEPLOYED_SHA"
+` + "`" + "`" + "`" + `
+
+Only the code comes from the old version. Settings, network rules, test users and
+secrets all come from your change's ` + "`" + `antifailure.yaml` + "`" + `.
+
+## What is compared
+
+| | |
+| --- | --- |
+| Status code | Exactly. |
+| Response headers | All except a short default list, which the report prints. |
+| JSON bodies | Field by field. The order of keys does not matter. |
+| Other bodies | By content. The report says where they first differ. |
+| Database rows | Every table, matched on the primary key, column by column. |
+| Table structure | Columns added, dropped or retyped. |
+
+It does not compare events, outside calls, traces, query plans or speed. For speed,
+use [` + "`" + `af load compare` + "`" + `](/docs/concepts/load).
+
+### Differences that are ignored
+
+| Value | What happens |
+| --- | --- |
+| Timestamps | Equal if they are within one hour. ` + "`" + `compare_timestamps: true` + "`" + ` compares them exactly. |
+| UUIDs | Two UUIDs are equal. ` + "`" + `compare_uuids: true` + "`" + ` compares them exactly. |
+| Decimal numbers | Equal within a relative difference of 1e-9. |
+| Headers | ` + "`" + `Set-Cookie` + "`" + `, ` + "`" + `ETag` + "`" + `, ` + "`" + `Date` + "`" + `, ` + "`" + `X-Request-Id` + "`" + ` and ten others are skipped. |
+
+Everything else is compared exactly. That includes ids from a sequence, times stored
+as numbers, and random tokens. The report lists everything it skipped.
+
+### Ignore a field
+
+` + "`" + "`" + "`" + `yaml
+oracle:
+  ignore:
+    headers: [x-served-by]
+    fields:
+      - $.payment_intent
+      - $.orders[*].reference
+      - $..updated_at
+` + "`" + "`" + "`" + `
+
+` + "`" + `$.field` + "`" + ` is one field, ` + "`" + `$.list[0]` + "`" + ` is one element, ` + "`" + `$.list[*]` + "`" + ` is every element,
+and ` + "`" + `$.object.*` + "`" + ` is every field of an object. ` + "`" + `$..name` + "`" + ` is that name at any depth.
+A path applies to response bodies and to database columns, where it is ` + "`" + `$.<column>` + "`" + `.
+You can copy paths from the report. A path that does not parse is refused.
+
+## Severity
+
+` + "`" + `oracle.fail_on` + "`" + ` decides which findings fail the command. The default is ` + "`" + `critical` + "`" + `.
+
+| Severity | Findings |
+| --- | --- |
+| Critical | A request your change did not answer. A status that became an error. A row your change did not write. JSON that no longer parses. |
+| Major | Another status in the same class. A missing field. A changed JSON type. A shorter list. A changed media type. A changed row. A missing table or column. |
+| Minor | A new field or row. A changed value. A reordered list. A changed header. An error that became a success. |
+
+## How rows are matched
+
+Antifailure reads each database before and after the requests. Each finding says
+whether migrations or requests caused it.
+
+- **No primary key:** whole rows are compared, so an update shows as one row removed
+  and one added.
+- **Test users:** each side creates its own, so their rows are matched by email,
+  phone or a linked UUID. Integer keys are not followed.
+- **Hashes and salts:** these differ on every run and are reported. The report
+  suggests the entry to ignore, such as ` + "`" + `$.password_hash` + "`" + `. That entry applies to
+  every table and response with the name, so check it first.
+- **Large tables:** a table with more rows than ` + "`" + `max_rows` + "`" + ` is not compared, and the
+  report says so.
+
+## Limits
+
+- A row inserted and deleted in the same request is not seen.
+- A background worker that writes at its own pace causes false differences. Exclude
+  its tables.
+- HTML pages often differ in a token. Send requests to endpoints that return JSON.
+- If your change adds a service, the old version cannot build it and the comparison
+  stops.
+- It needs a second environment, so it takes more time and memory.
+
+Related: [masked copies](/docs/concepts/goldens), [load testing](/docs/concepts/load),
+[verdicts](/docs/concepts/verdicts).
 `,
 	"concepts/scheduling.md": `---
 title: Scheduling
@@ -4500,27 +2990,16 @@ the location, and never a value, so the loop is read a finding, read its fix
 and its location, change the code, re-run the rehearsal, and read again.
 `,
 	"concepts/sql-workloads.md": `---
-title: SQL workloads
-description: Clients on their own connections running transactions against the branch, so a database change is measured as a database change.
+title: Database load tests
+description: Run many database clients against your change at once, and measure transactions per second, query time and lock waits.
 sidebar:
   order: 13
 ---
 
-Every other kind of traffic in this product goes over HTTP. A load run sends a
-weighted mix of requests, a scenario walks a journey, a workflow drives a
-browser. All three reach the database only through the application, so the
-number they report is the application's latency with the database somewhere
-inside it.
-
-That is the right measurement for an application change and the wrong one for a
-database change. If you are altering an index, a lock, a storage parameter or a
-query, you want transactions per second and the cost of one statement. The HTTP
-path can answer that only through whatever the application happens to do on a
-route you can reach.
-
-A SQL workload opens connections to the branch and runs statements on them. N
-clients, each on its own connection, each running whole transactions, with think
-time between them and a seed that makes two runs execute the same sequence.
+` + "`" + `af load sql` + "`" + ` opens many connections to your environment's database and runs
+transactions on them. Use it when you change an index, a query, a lock or a database
+setting. [Load testing](/docs/concepts/load) goes through your app, so it also measures
+the app. This measures the database alone.
 
 ` + "`" + "`" + "`" + `yaml
 load:
@@ -4535,16 +3014,33 @@ load:
 af load sql
 ` + "`" + "`" + "`" + `
 
-## Where the statements come from
+The database holds masked, production shaped data. It does not run on production's
+hardware, so compare runs with each other and not with production's numbers.
 
-Two sources, and they answer different questions.
+## Settings
 
-### Declared
+These go under ` + "`" + `load.sql` + "`" + `:
 
-A document in the repository holds the transactions. You write the statements
-and say where their parameter values come from, so it is exact, and it is the
-only way to rehearse a write path honestly: you are the only one who knows which
-values are legal.
+| Setting | Default | What it does |
+| --- | --- | --- |
+| ` + "`" + `source` + "`" + ` | ` + "`" + `declared` + "`" + ` | Where the queries come from: ` + "`" + `declared` + "`" + ` or ` + "`" + `statement_statistics` + "`" + `. |
+| ` + "`" + `script` + "`" + ` | none | The file that holds your transactions. Required with ` + "`" + `declared` + "`" + `. |
+| ` + "`" + `clients` + "`" + ` | ` + "`" + `8` + "`" + ` | How many connections run at once, up to 1,000. |
+| ` + "`" + `duration` + "`" + ` | ` + "`" + `60s` + "`" + ` | How long to run, up to 15 minutes. |
+| ` + "`" + `transactions` + "`" + ` | none | How many transactions each client runs. Use it in place of ` + "`" + `duration` + "`" + `. |
+| ` + "`" + `think_time` + "`" + ` | ` + "`" + `0ms` + "`" + ` | How long a client waits between transactions. |
+| ` + "`" + `writes` + "`" + ` | ` + "`" + `false` + "`" + ` | Also replay writes from the statistics. |
+| ` + "`" + `max_statements` + "`" + ` | ` + "`" + `20` + "`" + ` | How many statements to take from the statistics, up to 200. |
+| ` + "`" + `thresholds.mean_increase` + "`" + ` | ` + "`" + `0.25` + "`" + ` | How much slower than its recorded average a transaction may be. |
+| ` + "`" + `thresholds.error_rate` + "`" + ` | ` + "`" + `0.01` + "`" + ` | The share of transactions that may fail. |
+
+` + "`" + `--concurrency` + "`" + `, ` + "`" + `--duration` + "`" + `, ` + "`" + `--transactions` + "`" + ` and ` + "`" + `--think-time` + "`" + ` change these for one
+run. ` + "`" + `--only` + "`" + ` runs the transactions you name. Two runs with the same ` + "`" + `--seed` + "`" + ` run the
+same sequence.
+
+## Write the transactions yourself
+
+Use this for writes, or when the exact values matter:
 
 ` + "`" + "`" + "`" + `yaml
 load:
@@ -4579,36 +3075,21 @@ transactions:
           - int: {min: 1, max: 200}
 ` + "`" + "`" + "`" + `
 
-A transaction is an ordered list of statements that run inside one ` + "`" + `BEGIN` + "`" + ` and
-` + "`" + `COMMIT` + "`" + `, because that is the unit a database's throughput is measured in and
-because a lock held across two statements is the thing worth rehearsing. The
-weights decide how often each one is picked, relative to the others.
+The statements of one transaction run in order between ` + "`" + `BEGIN` + "`" + ` and ` + "`" + `COMMIT` + "`" + `. ` + "`" + `weight` + "`" + `
+decides how often a transaction runs compared with the others.
 
-A parameter sets exactly one of three things:
+Each parameter uses one of these:
 
-| Parameter | What it draws from |
+| Parameter | Where the value comes from |
 | --------- | ------------------ |
-| ` + "`" + `int: {min, max}` + "`" + ` | A whole number in the range, inclusive |
-| ` + "`" + `text: {values: [...]}` + "`" + ` | One of the strings you list |
-| ` + "`" + `query: SELECT ...` + "`" + ` | The values the query's first column returned when the run started |
+| ` + "`" + `int: {min, max}` + "`" + ` | A whole number in the range, both ends included. |
+| ` + "`" + `text: {values: [...]}` + "`" + ` | One of the strings you list. |
+| ` + "`" + `query: SELECT ...` + "`" + ` | The first column of this query, which runs once at the start. |
 
-` + "`" + `query` + "`" + ` is the one that turns a benchmark into a rehearsal. An id drawn from the
-table is an id that exists, so the statement reads a row rather than proving
-that an empty result is fast. The query runs once when the run starts, on one
-connection, and every client draws from the same pool, so the seed alone decides
-which value each client picks. A query that returns no rows fails the run before
-anything executes, because a statement bound to nothing measures nothing.
+Use ` + "`" + `query` + "`" + ` for ids, so each statement finds a real row. If the query returns nothing,
+the run stops before it starts.
 
-The statements are sent to the server unchanged and the values are bound by the
-driver. There is no substitution language, so a value can never become syntax,
-and the statement in the document is the statement you can paste into ` + "`" + `psql` + "`" + `.
-
-### Derived from ` + "`" + `pg_stat_statements` + "`" + `
-
-The other source reads the statistics on the branch and takes the statements
-that actually ran, weighted by how often they ran. The mix is your own traffic
-rather than a shape somebody invented, and the mean the statistics recorded for
-each statement becomes a baseline.
+## Use the queries your app really ran
 
 ` + "`" + "`" + "`" + `yaml
 load:
@@ -4619,47 +3100,27 @@ load:
       mean_increase: 0.25
 ` + "`" + "`" + "`" + `
 
-What it cannot do is recover the parameter values, because ` + "`" + `pg_stat_statements` + "`" + `
-stores the normalised text with every literal replaced. Two things follow, and
-neither is hidden.
+This takes the statements from ` + "`" + `pg_stat_statements` + "`" + ` on your environment's database, and
+runs the common ones more often. The statistics do not keep the original values, which
+has two effects:
 
-**A write is refused unless you ask for it.** A generated value in a ` + "`" + `SET` + "`" + `
-clause writes nonsense and a generated value in the ` + "`" + `WHERE` + "`" + ` clause of a ` + "`" + `DELETE` + "`" + `
-either deletes nothing or deletes the wrong row. Set ` + "`" + `writes: true` + "`" + ` when the
-branch is disposable and you want them replayed anyway. Anything that is not a
-query is refused under every setting.
-
-**A read is replayed with a value of the right type and not the right value.**
-The type is not guessed: the statement is prepared on the branch and the server
-reports what it inferred, so a uuid primary key comes back as a uuid. The plan,
-the locks, the buffer traffic and the storage engine are exercised faithfully,
-and the result set size is not. A selective predicate filled this way may match
-no rows, which is why every run reports the rows its statements touched. A run
-of forty thousand statements that touched nothing measured the cost of finding
-nothing, which is a real measurement of an index and is not a measurement of
-your result sets.
+- **Writes are refused** unless you set ` + "`" + `writes: true` + "`" + `. They would write made up values
+  into the environment's database.
+- **Reads use made up values of the right type.** Many will match no rows. Check the
+  row count in the result, because a query that finds nothing is fast.
 
 Values can be generated for ` + "`" + `smallint` + "`" + `, ` + "`" + `integer` + "`" + `, ` + "`" + `bigint` + "`" + `, ` + "`" + `numeric` + "`" + `, ` + "`" + `real` + "`" + `,
 ` + "`" + `double precision` + "`" + `, ` + "`" + `text` + "`" + `, ` + "`" + `character varying` + "`" + `, ` + "`" + `name` + "`" + `, ` + "`" + `boolean` + "`" + `, ` + "`" + `uuid` + "`" + `,
 ` + "`" + `date` + "`" + ` and the two timestamp types.
 
-An integer is drawn from one to a million, a string is twelve lowercase
-letters, and a timestamp falls in the five years after 2020. Any other type is
-refused by name, so a ` + "`" + `jsonb` + "`" + ` parameter tells you it cannot be replayed rather
-than being filled with an empty object you would read as a measurement of your
-document workload.
+Any other type, such as ` + "`" + `jsonb` + "`" + `, is refused by name. Integers are from one to a million,
+strings are twelve lowercase letters, and timestamps fall in the five years after the
+start of 2020.
 
-Preparing every candidate has a second use worth as much as the first. A
-statement that will not prepare does not parse against this branch's schema: a
-column your change renamed, a function it dropped, a type it altered. Those
-appear as refusals naming the server's own message, before a single transaction
-runs.
+A statement that no longer works on your schema, for example because you renamed a
+column, is refused with Postgres's message before the run starts.
 
-## What a run measures
-
-` + "`" + "`" + "`" + `
-af load sql --concurrency 8 --duration 3s
-` + "`" + "`" + "`" + `
+## Read the result
 
 ` + "`" + "`" + "`" + `
 Running a SQL workload
@@ -4675,82 +3136,21 @@ Running a SQL workload
   read one order   order by id            186  121.2ms   186       0
 ` + "`" + "`" + "`" + `
 
-Those are measurements rather than an illustration: one run of eight clients
-against a Postgres 18 container on a busy laptop, which is why the latencies
-are what they are. The statements are listed slowest first, because that is the
-line somebody changing an index is looking for.
+This run was on a busy laptop with Postgres 18. The slowest statement is first.
 
-Throughput is counted from committed transactions alone. A rate that counted
-failures would report a database refusing every transaction instantly as the
-fastest database anybody ever measured.
+- **Sessions** shows how many clients really overlapped. If only one was inside a
+  transaction at a time, the run did not test concurrency.
+- **Transactions a second** counts committed transactions only.
+- **p50, p95 and p99** are the times that 50, 95 and 99 percent of transactions beat.
+- **Retried** counts deadlocks and serialization failures. Each is tried again up to
+  three times.
 
-A run that commits nothing reports no throughput and no latency, and exits
-non-zero. Every threshold it carries passed over an empty measurement, which is
-not the same as passing, so the run says so rather than leaving three zeros to
-be read as a fast run:
+If nothing was committed, there is no speed to report and the command exits with an
+error.
 
-` + "`" + "`" + "`" + `
-Running a SQL workload
+### Lock waits
 
-  declared statements.
-  2 clients held 2 separate sessions, and the server had 0 of them inside a transaction at once (0 executing).
-  0 transactions committed in 812ms at 0.0 a second, 40 failed, 0 retried.
-  Transaction p50 0.0ms, p95 0.0ms, p99 0.0ms. 0 statements touched 0 rows.
-
-  warn 40 attempts: SQLSTATE 22012
-
-  fail This run committed nothing, so it measured neither a throughput nor a latency: all 40 transaction attempts failed, so there is neither a throughput nor a latency to report.
-` + "`" + "`" + "`" + `
-
-A deadlock and a serialization failure are retried up to three times, counted,
-and reported on their own line. They are what a database says when two
-transactions wanted the same rows, and the correct response is to run the
-transaction again. A generator that did not retry would report every concurrent
-run as broken. The error rate counts transactions that failed, over commits plus
-failures, with retries in neither.
-
-### The evidence that it was concurrent
-
-N goroutines are not N database sessions, and N sessions are not N overlapping
-ones. A pool, a lock, a client library that serialises or a think time longer
-than the statement all produce a run that asked for eight clients and never had
-two statements in the server at once.
-
-So the claim is measured rather than made. A separate connection samples
-` + "`" + `pg_stat_activity` + "`" + ` while the run is going and reports three numbers: how many
-distinct backends of this run it ever saw, the most it saw executing a statement
-at one instant, and the most it saw holding a transaction open. A run whose peak
-is one did not rehearse concurrency whatever its client count said, and you can
-see that without taking anybody's word for it.
-
-The sampling understates rather than overstates. Two statements that overlapped
-entirely between two samples are not counted, which is the right direction for
-the error to go: it can never manufacture the evidence it exists to provide. A
-run whose watching connection could not open reports nothing rather than zero,
-because "no overlap" and "nobody looked" are different answers.
-
-### The contention it was under
-
-A deadlock and a serialization failure end a transaction, so the client sees a
-` + "`" + `SQLSTATE` + "`" + ` and the run counts it. The commonest outcome of lock contention ends
-nothing at all: a transaction queues behind another one, gets its lock, and
-commits normally. Nothing is raised, nothing is retried, and a build that takes
-a lock a little earlier or holds it a little longer moves the percentiles and
-changes no other number in the result.
-
-So the same watching connection also asks ` + "`" + `pg_blocking_pids` + "`" + ` which of this
-run's backends are in a lock queue and which backends are in front of them.
-The run reports how many times one of its clients started waiting, how many
-backend milliseconds of waiting the samples found, and the pairs: the statement
-that waited, the statement that blocked it, the kind of lock and the mode.
-
-Both sides are named with the mix's own statement labels rather than with a
-process id, because the run knows what each of its clients is executing. A
-holder with no statement against it was idle in transaction, which is to say
-holding its locks and doing nothing, and that is usually the finding. A holder
-reported as another session on the database is exactly that: the waiter is
-always one of this run's clients, because nobody else's wait is this run's
-finding, and the holder may be anything else connected to the same database.
+The result also shows which statements waited for a lock, and which held it:
 
 ` + "`" + "`" + "`" + `
   6 times a client of this run queued for a lock, 3.6s of waiting between them across 3 backends.
@@ -4763,27 +3163,15 @@ finding, and the holder may be anything else connected to the same database.
       queued on tuple on counters, ExclusiveLock, 2 times, 400ms
 ` + "`" + "`" + "`" + `
 
-The same understatement applies and it is stated in the result rather than left
-to be discovered. The wait queues are sampled every 200 milliseconds, so a wait
-that began and ended between two samples is missing entirely and the counts are
-floors rather than totals. Every lock type the server queues on is in scope,
-including the transaction id waits a row conflict produces, tuple locks and
-advisory locks, and each pair says which kind it was. Contention that never
-becomes a wait is out of scope by definition: a lock granted with nobody ahead
-of it cost nothing.
+"Idle in transaction" means that a session held its locks while it did nothing.
 
-A run nobody watched reports nothing here rather than zero, and that matters
-more than it does above. Zero lock waits is the most reassuring answer this
-result can give, so an instrument that did not run must not be able to produce
-it.
+Sessions and locks are sampled every 200 milliseconds, so short waits can be missed and
+the counts are minimums. If the sampling could not start, the result says they were not
+measured.
 
-` + "`" + `af workload compare` + "`" + ` differences ` + "`" + `lock_waits` + "`" + ` and ` + "`" + `lock_wait_ms` + "`" + ` between two
-runs the way it differences deadlocks and retries, so "this build blocked more
-than the last one" is a sentence the comparison can now make. It differences
-the two numbers rather than the pairs, which stay in ` + "`" + `af load sql -o json` + "`" + ` and
-in the MCP result.
+` + "`" + `af workload compare` + "`" + ` compares the lock waits of two runs.
 
-## Thresholds
+## Limits that fail the run
 
 ` + "`" + "`" + "`" + `yaml
 load:
@@ -4794,29 +3182,20 @@ load:
       error_rate: 0.01
 ` + "`" + "`" + "`" + `
 
-` + "`" + `error_rate` + "`" + ` is the share of transaction attempts that may fail. It is counted
-from the run's own attempts, so it needs no baseline and works under both
-sources.
+` + "`" + `error_rate` + "`" + ` works with both sources. Retries do not count as errors.
 
-` + "`" + `mean_increase` + "`" + ` divides a transaction's measured mean by the mean
-` + "`" + `pg_stat_statements` + "`" + ` recorded for it. It needs a baseline, so it applies under
-` + "`" + `statement_statistics` + "`" + ` only, and the engine refuses it under ` + "`" + `declared` + "`" + ` where a
-statement somebody wrote has never run and nothing could compare it with. A
-threshold that was in force and measured nothing exits non-zero rather than
-passing, for the same reason ` + "`" + `af load run` + "`" + ` refuses an inert ` + "`" + `p95_increase` + "`" + `: a
-check that ran nothing and reported green is a check everybody believes is
-running.
+` + "`" + `mean_increase` + "`" + ` needs the recorded averages, so it only works with
+` + "`" + `statement_statistics` + "`" + ` and is refused with ` + "`" + `declared` + "`" + `. If it could not measure anything,
+the command exits with an error.
 
-## Comparing two builds
+## Compare with your base branch
 
 ` + "`" + "`" + "`" + `
 af load compare --sql
 ` + "`" + "`" + "`" + `
 
-It brings a second environment up from the base revision, branches the SAME
-golden for both so the two sides start over identical rows, runs the same mix
-at the same client count with the same think time and the same per round seed,
-and reports every unit and every run wide number that moved.
+This starts a second environment from your base branch with the same data, and runs the
+same transactions on both:
 
 ` + "`" + "`" + "`" + `
   Latency is p50 / p95 / p99. The change and the verdict are on the p95.
@@ -4825,34 +3204,18 @@ and reports every unit and every run wide number that moved.
     insert item   4 / 12 / 30ms   5 / 44 / 180ms     +266.0%  worse         22%
 ` + "`" + "`" + "`" + `
 
-The unit is the transaction and the statement inside it, because either alone
-loses the finding. A transaction is what throughput is counted in and what a
-lock is held across, so a transaction whose p99 doubled while its p50 held is a
-lock or a checkpoint and no statement row says so. A statement is the row
-somebody who changed an index reads, and a transaction's latency is the sum of
-several of them.
+` + "`" + `CAN SEE` + "`" + ` is the smallest change the run could detect. The limits come from
+` + "`" + `load.comparison.thresholds` + "`" + `, and ` + "`" + `throughput_drop` + "`" + ` uses committed transactions a second.
+See [compare two builds](/docs/concepts/load#compare-two-builds).
 
-Three percentiles a side rather than one, because a p95 alone is not a latency
-distribution. The verdict is still decided on the p95: the manifest declares
-one latency limit and this does not invent two more.
+` + "`" + `--concurrency` + "`" + `, ` + "`" + `--transactions` + "`" + ` and ` + "`" + `--think-time` + "`" + ` apply to both sides. ` + "`" + `--scale` + "`" + ` is
+refused with ` + "`" + `--sql` + "`" + `.
 
-Throughput here is committed transactions a second, judged against the same
-` + "`" + `load.comparison.thresholds.throughput_drop` + "`" + `. The HTTP comparison reads the
-achieved REQUEST rate for it; a SQL workload sends no requests, and reading
-that measure for one would report a declared limit as unmeasurable forever.
+Some differences are not caused by your change:
 
-Everything is settled once, on this build, and handed to both sides: the mix,
-the client count, the duration or the transaction bound, and the think time.
-The mix matters most. A DERIVED mix is read from ` + "`" + `pg_stat_statements` + "`" + ` on the
-database it is about to run against, so a side left to build its own would
-weight the statements by whatever that environment's own startup executed, and
-the two sides would be running two different workloads.
-
-` + "`" + `--concurrency` + "`" + `, ` + "`" + `--transactions` + "`" + ` and ` + "`" + `--think-time` + "`" + ` override the manifest for
-BOTH sides. There is deliberately no way to set one per side: a comparison of
-eight clients against sixteen measures the client count. ` + "`" + `--scale` + "`" + ` is refused
-with ` + "`" + `--sql` + "`" + `, because it is a fraction of production's arrival rate and this
-workload has none.
+- Writes change the data, so later rounds run on different tables than earlier ones.
+- On a copy on write branch, the first write to a page is slower than later ones.
+- Autovacuum and checkpoints can fall in one round and miss the other.
 
 ## Comparing two database builds
 
@@ -4860,33 +3223,15 @@ workload has none.
 af load compare --sql --baseline-image postgres:17-alpine
 ` + "`" + "`" + "`" + `
 
-` + "`" + `--image` + "`" + ` and ` + "`" + `--baseline-image` + "`" + ` name the database build each side runs, and
-each one defaults to the manifest's ` + "`" + `database.image` + "`" + `. Naming one varies that
-side and leaves the other where it was. This is the other axis of the same
-comparison: the ordinary run holds the database still and varies the
-application, and these two flags hold the application still and vary the
-database.
+This keeps your app the same and changes the Postgres image. ` + "`" + `--image` + "`" + ` sets it for your
+side and ` + "`" + `--baseline-image` + "`" + ` for the other side. Both default to ` + "`" + `database.image` + "`" + `. Use it
+to test an extension, a patch or a new minor version.
 
-Holding the application still is what makes the answer attributable, so when
-only the images differ the two sides run the same application revision, built
-from the same tree. A base revision equal to this one is normally refused,
-because there would be nothing to compare. With two images it is allowed, and
-it is the point: same commit, same rows, same workload, two database builds.
+Both sides use the same masked copy, written by the image in ` + "`" + `database.image` + "`" + `. The report
+says which image wrote it. Two images with different major versions are refused before
+anything starts, because one cannot read the other's files.
 
-There is still one golden, because two would be two sets of rows and then every
-difference in the report is a difference in the data. One build wrote that data
-directory, the one ` + "`" + `database.image` + "`" + ` names, and the other build opens it. The
-report says which axis differed and which build wrote the pages, so you never
-have to infer either from the numbers.
-
-A major version mismatch between the two images is refused before either
-environment is built. The golden is one data directory and a build of another
-major cannot open it, so there is nothing to learn from starting.
-
-### When the other build cannot open the data directory
-
-This is a finding rather than a failure, and for somebody hardening a storage
-engine it is often the most useful thing the tool will say.
+If the other image cannot open the data for another reason, you get its own message:
 
 ` + "`" + "`" + "`" + `
 AF-DB-044: The build postgres:16-alpine could not open the data directory of
@@ -4896,60 +3241,12 @@ golden gv_20260927070738148927_rebase20, and the server said: 2026-09-27
 PostgreSQL version 17, which is not compatible with this version 16.15.
 ` + "`" + "`" + "`" + `
 
-That is real output, from
-` + "`" + `TestABuildThatCannotOpenTheOtherBuildsDataDirectoryIsAFinding` + "`" + ` in
-` + "`" + `engine/internal/db/docker/rebase_live_test.go` + "`" + `, which provokes the refusal at the
-provider rather than through the command. Two different majors are the cheapest
-way to produce a data directory a server will not open, and ` + "`" + `af load compare` + "`" + `
-refuses two majors before it builds anything, so the command can never show you
-this particular sentence. The shape is what matters: a build of your own engine
-with a catalog version, a block size or a page layout the other build does not
-accept produces the same finding with its own detail line.
+The example shows two major versions because that is the easiest way to cause the error.
+Your build may give another reason, such as a different block size or catalog version.
 
-The server's own words are carried into the message, because the verdict line
-is the same sentence for a catalog version, a block size, a write ahead log
-format and a toast chunk size, and only the detail beneath it says which. It is
-kept apart from an environment that failed to start for an unrelated reason: a
-container that stops without the server refusing anything reports that instead,
-and the refusal is noticed when the container stops rather than after the
-readiness wait, so it never arrives as a timeout.
-
-### What a SQL comparison cannot see
-
-Every report says this, and it is not the same list the HTTP comparison prints.
-
-A mix that WRITES changes the rows, the table size and the index depth it is
-measuring, so the two databases diverge from the golden they branched as soon
-as the first write commits, and each side's later rounds meet a table its own
-earlier rounds produced.
-
-A branch is copy on write. The first write to a page pays for copying it and a
-later write to the same page does not, so a write heavy round measures the
-branching as well as the build, on whichever side reached that page first.
-
-Autovacuum, the checkpointer and the background writer run on the server's own
-schedule rather than the comparison's, so a checkpoint can fall inside one
-round and not inside the round it is paired with. That is noise the interval
-between rounds can see and a single pass cannot.
-
-## What this does not do
-
-It does not replace the differential oracle, which brings up a baseline
-revision, branches one golden for both sides and diffs the responses and the
-database contents. That is a much stronger claim than a throughput comparison.
-
-It does not shell out to ` + "`" + `pgbench` + "`" + `. The generator is Go, so it is present
-wherever the engine is, its output is the same result shape every other workload
-produces, and the parameter types the server reported are bound directly rather
-than being written into a second script language and hoping the quoting
-survived.
-
-It measures the database this environment is running, which is a copy of
-production's shape rather than production's hardware. Two runs against two
-environments are not a controlled experiment: the seed makes the sequence the
-same and does not make the machine, the cache or the neighbours the same. A
-difference is a difference, and calling it a regression is a judgement you or a
-threshold makes.
+Related: [load testing](/docs/concepts/load),
+[compare with the last version](/docs/concepts/oracle),
+[migration and query checks](/docs/concepts/insights).
 `,
 	"concepts/subsetting.md": `---
 title: Subsetting
@@ -5313,145 +3610,55 @@ There is no per workflow ` + "`" + `warn` + "`" + `, because an agent either car
 through or it did not.
 `,
 	"concepts/verification.md": `---
-title: Verification
-description: Why a golden is scanned after masking, and why an unverified one cannot be branched.
+title: The personal data scan
+description: Antifailure scans each masked copy for personal data and secrets, and refuses to use a copy that has any.
 sidebar:
   order: 3
 ---
 
-Masking is a claim. Verification is a check.
-
-After the masking rules run, the engine scans the candidate for data that still
-looks like a person: addresses, card numbers, national identifiers, names in
-free text. If it finds anything, nothing is published. If it finds nothing, it
-signs a statement of what it scanned and what it found, and that statement is
-what makes the version branchable.
+After masking, Antifailure scans the copy of your database for data that still
+looks real. If it finds any, the copy is not published and no environment can use
+it. This catches the column you forgot to mask.
 
 ` + "`" + "`" + "`" + `
-copy ──> mask ──> scan ──> attestation ──> golden
+copy ──> mask ──> scan ──> signed scan report ──> masked copy
                     │
                     └── anything found: nothing is published
 ` + "`" + "`" + "`" + `
 
-## What the scan reads, and what it says it did not
+The scan runs in every ` + "`" + `af golden refresh` + "`" + ` and ` + "`" + `af golden pull` + "`" + `. You can also run
+it yourself:
 
-Strings, JSON and XML are read as they are. Arrays, enums and extension types
-are read through their text form. A ` + "`" + `bytea` + "`" + ` column is decoded as UTF-8 where
-it decodes, because a secret pasted into a binary column is text in a binary
-coat. Numbers, times, booleans and identifiers the database generates are not
-read, because their text form cannot carry a sentence somebody typed.
-
-Anything else is listed as not readable by the scanner, with the type that made
-it so:
-
-` + "`" + "`" + "`" + `
-✓ clean  231 columns across 55 tables, 6111 rows sampled
-  ! public.provider_keys.ciphertext: 4 of 4 sampled values are binary rather than text and could not be read (masked by its rule)
-  0 columns copied unchanged with no rule.
+` + "`" + "`" + "`" + `sh
+af mask verify          # scan this environment's database
+af golden verify <ver>  # scan an existing masked copy again
 ` + "`" + "`" + "`" + `
 
-That line is the difference between "the scan found nothing" and "the scan
-found nothing in what it opened". Until it existed the scan read six text
-types and nothing else, said clean, and a ` + "`" + `bytea` + "`" + ` holding a sealed private key
-was neither read, nor skipped, nor counted. ` + "`" + `af mask plan` + "`" + ` on the same database
-listed it as copied unchanged. Two instruments, one database, opposite answers,
-and the one that said clean was the one that gated publication.
+## What it looks for
 
-The scan cannot fail every column it cannot read; an environment with no enum
-columns is no environment. It fails the narrow case where three facts line up:
-it cannot read the column, no masking rule covers it, and the name says what
-it holds.
+The scan reads up to 2,000 rows from each column and looks for:
 
-` + "`" + "`" + "`" + `
-AF-MSK-013 Verification could not read public.sso_connection_secrets.sp_private_key
-(bytea), no masking rule covers it, and its name says it holds a secret.
-  Next: Give public.sso_connection_secrets.sp_private_key a rule in
-  masking.yaml, nullify or hash_hex, and refresh the golden.
-` + "`" + "`" + "`" + `
+- email addresses, phone numbers and routable IP addresses
+- payment card numbers, IBANs and United States social security numbers
+- private keys, JSON Web Tokens, and credentials with a known provider prefix
+- Stripe identifiers such as ` + "`" + `cus_` + "`" + `, ` + "`" + `sub_` + "`" + `, ` + "`" + `in_` + "`" + `, ` + "`" + `pm_` + "`" + ` and ` + "`" + `price_` + "`" + `
 
-The words are ` + "`" + `secret` + "`" + `, ` + "`" + `key` + "`" + `, ` + "`" + `token` + "`" + `, ` + "`" + `private` + "`" + `, ` + "`" + `ciphertext` + "`" + `, ` + "`" + `password` + "`" + ` and
-` + "`" + `credential` + "`" + `, in the table name or the column name. A rule on the column, any
-rule, turns the failure into a note.
+**It cannot recognize a person's name or a street address.** It also reads a
+sample, so it can miss a rare value. Your [masking rules](/docs/concepts/masking)
+are what protect those columns.
 
-## Third party identifiers
+A Stripe identifier is not a secret, but it points to one real customer. Mask it
+with ` + "`" + `prefixed_id` + "`" + `, which the scan accepts.
 
-The detectors know Stripe's object identifier families as well as its secret
-keys: ` + "`" + `cus_` + "`" + `, ` + "`" + `sub_` + "`" + `, ` + "`" + `in_` + "`" + `, ` + "`" + `pm_` + "`" + `, ` + "`" + `price_` + "`" + ` and the rest, a prefix at the
-start of a token followed by a body of at least twelve letters and digits
-carrying a digit and a capital. A column of real customer ids trips it; a
-column masked with ` + "`" + `prefixed_id` + "`" + ` does not, because the masked body is lowercase
-hex. A Stripe identifier is not a secret, and it is exactly the kind of value
-the scan exists to catch: one that says which real customer a row belongs to,
-the same in every environment.
-
-## Columns copied unchanged
-
-The scan does not know the rules. The command that runs it does, and it hands
-the scan the list of columns masking copied unchanged because no rule covered
-them. The scan carries that list into its report, so the attestation records
-the count and the names, ` + "`" + `af golden list` + "`" + ` shows the count beside ` + "`" + `verified` + "`" + `,
-and ` + "`" + `inspect_goldens` + "`" + ` returns it. A verified golden with 145 of these is a
-different thing from one with none, and the listing used to say ` + "`" + `verified` + "`" + `
-about both.
-
-## Why the check is separate from the rules
-
-Because the rules are written by people. A column added last month has no rule,
-a rule can name the wrong column, and a ` + "`" + `notes` + "`" + ` field can hold an address
-somebody pasted into it. A masking pass that ran successfully proves the rules
-ran, not that the data is safe.
-
-Verification is the part that can say no.
-
-## Nothing branches an unverified golden
+## When it finds something
 
 ` + "`" + "`" + "`" + `
-AF-MSK-001 The golden gv_20260826120000_a1b2c3d4 has no valid verification
-attestation and cannot be branched.
-  Next: Run 'af golden verify gv_...'; a golden is branchable only once
-  verification has passed.
+AF-MSK-002 Verification found data matching payment-card in public.orders.notes.
+  Next: Add a masking rule for public.orders.notes and refresh the golden. The
+  value itself is never printed.
 ` + "`" + "`" + "`" + `
 
-This is enforced in code rather than in a checklist. It is the product's
-central promise: an environment cannot contain unmasked production data,
-because the only thing an environment can branch is a golden, and a golden is
-not a golden until the scan passed.
-
-**Where it is enforced differs by provider, and the difference is worth
-knowing.** Neon, Supabase and Database Lab check the attestation at branch time
-and refuse with ` + "`" + `AF-MSK-001` + "`" + `. The Docker provider, which is the default on a
-laptop, refuses earlier instead: a refresh whose verification fails never
-commits an image, so there is no unverified golden in existence to branch. That
-is the stronger place to refuse, and it is why the conformance behaviour named
-below passes for it.
-
-**It is not equivalent, and this page used to say it was.** Two things follow
-from the Docker provider treating the existence of an image as the
-verification, and a reader relying on this page should have both:
-
-- A golden the provider lists is reported as verified because the image is
-  there, not because anything re-read the attestation.
-- Re-running ` + "`" + `af golden verify` + "`" + ` on a published golden and having it FAIL does
-  not stop that golden being branched again, because nothing marks it
-  unverified afterwards. On the other three providers the next branch is
-  refused.
-
-The conformance suite every provider runs has a behaviour for exactly this, so
-a provider written outside this repository is held to it too.
-
-## When the scan finds something
-
-` + "`" + "`" + "`" + `
-AF-MSK-002 Verification found data matching card number in orders.notes.
-  Next: Add a masking rule for orders.notes and refresh the golden. The value
-  itself is never printed.
-` + "`" + "`" + "`" + `
-
-The value is never printed, and it is never written to a log, an artifact, or a
-CI annotation. A finding that quoted the data would publish it in the output of
-the job that caught it.
-
-Add a rule and refresh:
+The value is never printed or logged. Add a rule and refresh:
 
 ` + "`" + "`" + "`" + `yaml
 # masking.yaml
@@ -5462,43 +3669,77 @@ rules:
     why: "customers paste anything into this field"
 ` + "`" + "`" + "`" + `
 
-If the column genuinely holds no personal data and the detector is wrong, say
-so explicitly rather than deleting the check:
+**There is no setting to ignore a finding.** A ` + "`" + `preserve` + "`" + ` rule copies the column
+unchanged, and the scan still reads it, so the same value fails again. If the
+finding is a false alarm, mask the column with a transform that keeps the shape
+your app needs. See [transforms](/docs/reference/transforms).
 
-` + "`" + "`" + "`" + `yaml
-  - table: orders
-    column: notes
-    transform: preserve
-    why: "internal fulfilment codes, never free text from a customer"
+## Columns it cannot read
+
+The scan reads text, JSON and XML directly. It reads arrays, enums and extension
+types as text, and decodes ` + "`" + `bytea` + "`" + ` as UTF-8 where it can. It skips numbers, times,
+booleans and generated identifiers.
+
+Any other column is listed in the result:
+
+` + "`" + "`" + "`" + `
+✓ clean  231 columns across 55 tables, 6111 rows sampled
+  ! public.provider_keys.ciphertext: 4 of 4 sampled values are binary rather than text and could not be read (masked by its rule)
+  0 columns copied unchanged with no rule.
 ` + "`" + "`" + "`" + `
 
-` + "`" + `preserve` + "`" + ` is the exemption, and ` + "`" + `why` + "`" + ` is what makes it reviewable. An
-exemption with no sentence beside it is a decision nobody can check later, and
-` + "`" + `af mask plan` + "`" + ` prints the sentence next to the column so it is read.
+The scan fails when it cannot read a column, no rule covers it, and its name
+suggests a secret:
 
-## The attestation
+` + "`" + "`" + "`" + `
+AF-MSK-013 Verification could not read public.sso_connection_secrets.sp_private_key
+(bytea), no masking rule covers it, and its name says it holds a secret.
+  Next: Give public.sso_connection_secrets.sp_private_key a rule in
+  masking.yaml, nullify or hash_hex, and refresh the golden.
+` + "`" + "`" + "`" + `
 
-A signed statement: which version, which rules, which detectors ran, how many
-rows and columns were scanned, which columns the scanner could not read, which
-columns masking copied unchanged with no rule, and what was found. It is stored with the golden
-so anyone holding an environment can read what was checked without asking the
-engine.
+The words it checks in table and column names are ` + "`" + `secret` + "`" + `, ` + "`" + `key` + "`" + `, ` + "`" + `token` + "`" + `,
+` + "`" + `private` + "`" + `, ` + "`" + `ciphertext` + "`" + `, ` + "`" + `password` + "`" + ` and ` + "`" + `credential` + "`" + `. Any rule on the column turns
+the failure into a note.
 
-With the Neon provider it lives in the branch itself:
+The last line of the result counts columns that were copied unchanged because no
+rule covers them. ` + "`" + `af golden list` + "`" + ` shows the same count. Check those columns
+first.
+
+## A copy with no scan cannot be used
+
+` + "`" + `af up` + "`" + ` only uses a copy that carries a scan report. Asking a hosted provider for
+a copy that was never scanned fails:
+
+` + "`" + "`" + "`" + `
+AF-MSK-001 The golden gv_20260826120000_a1b2c3d4 has no valid verification
+attestation and cannot be branched.
+  Next: Run 'af golden verify gv_...'; a golden is branchable only once
+  verification has passed.
+` + "`" + "`" + "`" + `
+
+**` + "`" + `af golden verify` + "`" + ` does not withdraw a copy.** If a later scan of a published
+copy fails, the command reports it and exits with an error, but new environments
+can still use that copy. Fix the rule and run ` + "`" + `af golden refresh` + "`" + `. The new version
+is used from then on.
+
+## The scan report
+
+The report is stored with the copy and called the attestation. It records the
+version, the masking rules, the detectors that ran, the rows and columns scanned,
+the columns it could not read, the columns copied with no rule, and what it found.
+
+With the Neon provider you can read it in the branch:
 
 ` + "`" + "`" + "`" + `sql
 SELECT version, rules_hash, created_at, attestation FROM _antifailure.golden;
 ` + "`" + "`" + "`" + `
 
-It is signed so that an altered copy can be told from the original.
-` + "`" + `af fidelity` + "`" + ` reads the stored attestation back in a process that did not sign
-it and checks the signature before repeating what it says. What that proves is
-that the document was not changed after it was signed. It does not prove who
-signed it, because the verifying key is generated for each signature and
-travels inside the document, so a machine that trusts an attestation is
-trusting whoever was able to write it.
+The report is signed, and ` + "`" + `af fidelity` + "`" + ` checks the signature. The signature proves
+that the report did not change after it was signed. It does not prove who signed
+it, because each report carries its own key.
 
-Related: [masking](/docs/concepts/masking), [goldens](/docs/concepts/goldens).
+Related: [masking](/docs/concepts/masking), [masked copies](/docs/concepts/goldens).
 `,
 	"concepts/workloads.md": `---
 title: Workloads
@@ -10410,14 +8651,14 @@ Related: [invariants](/docs/guides/invariants), [terminal workflows](/docs/guide
 `,
 	"guides/build.md": `---
 title: Building services
-description: How an image is produced for each service, and what to do when it will not build.
+description: How Antifailure builds an image for each of your services, and what to do when a build fails.
 sidebar:
   order: 1
 ---
 
-Each service in the manifest becomes an image. If the repository has a
-Dockerfile, that is used. If it does not, a buildpack is detected from what is
-there.
+Antifailure builds a container image for each service in ` + "`" + `antifailure.yaml` + "`" + `. It uses your
+Dockerfile if you have one. If not, it writes one for you from what it finds, such as
+` + "`" + `package.json` + "`" + ` or ` + "`" + `go.mod` + "`" + `.
 
 ` + "`" + "`" + "`" + `yaml
 services:
@@ -10432,143 +8673,18 @@ services:
       context: .
 ` + "`" + "`" + "`" + `
 
-` + "`" + `strategy: auto` + "`" + ` prefers a Dockerfile and falls back to a buildpack, which is
-almost always what you want. The other two are for saying explicitly which one
-should be used when both would work.
+` + "`" + `auto` + "`" + ` is usually right. Use ` + "`" + `dockerfile` + "`" + ` or ` + "`" + `buildpack` + "`" + ` to force one.
 
-## What detection finds
-
-` + "`" + `af init` + "`" + ` reports what it decided and why:
+` + "`" + `af init` + "`" + ` prints what it found and why. If it is wrong, correct ` + "`" + `antifailure.yaml` + "`" + `:
 
 ` + "`" + "`" + "`" + `
 web   node   package.json and pnpm-lock.yaml put this on Node 22 with pnpm.
 ` + "`" + "`" + "`" + `
 
-The sentence is the useful part. If it says something you did not expect, the
-detection is wrong and the manifest is where to correct it, by hand, once.
+` + "`" + `af up --only web` + "`" + ` builds and starts one service and everything it depends on. Name several
+with commas, or repeat the flag. ` + "`" + `af up --rebuild` + "`" + ` builds every image again.
 
-## No strategy could be detected
-
-` + "`" + "`" + "`" + `
-AF-BLD-010 No build strategy could be detected for worker.
-` + "`" + "`" + "`" + `
-
-Nothing in the service's directory said what it is: no ` + "`" + `package.json` + "`" + `, no
-` + "`" + `go.mod` + "`" + `, no ` + "`" + `requirements.txt` + "`" + `, no ` + "`" + `Dockerfile` + "`" + `. Either point ` + "`" + `build.context` + "`" + `
-at the right directory, or add a ` + "`" + `Dockerfile` + "`" + ` and set ` + "`" + `strategy: dockerfile` + "`" + `.
-
-Detection deliberately refuses to guess rather than picking the buildpack that
-fits worst. A wrong guess produces an image that builds and then fails at run
-time, which is a longer way to the same answer.
-
-## Lockfiles
-
-With a lockfile the install is frozen: ` + "`" + `npm ci` + "`" + `, ` + "`" + `pnpm install
---frozen-lockfile` + "`" + `, ` + "`" + `yarn install --frozen-lockfile` + "`" + `. Without one it falls back
-to ` + "`" + `npm install` + "`" + ` and says so, because the environment is then not running the
-dependency versions production runs, and a result from it means less than it
-appears to.
-
-Commit a lockfile. It is the difference between an environment that reproduces
-a bug and one that might.
-
-## A package in a workspace
-
-A service whose ` + "`" + `path` + "`" + ` is a package inside a pnpm, yarn, npm or bun workspace
-is built as a member of that workspace, not as a project of its own. The
-generated Dockerfile copies the whole repository in, runs the frozen install
-once at the root, builds the package, and starts it from its own directory:
-
-` + "`" + "`" + "`" + `
-web   node   apps/web/package.json and the pnpm workspace at the root put this on Node 22, so the whole workspace installs from pnpm-lock.yaml and the service starts from apps/web.
-` + "`" + "`" + "`" + `
-
-The whole repository, because a workspace install reads files from all of it:
-every member's ` + "`" + `package.json` + "`" + `, the patch files named by
-` + "`" + `patchedDependencies` + "`" + `, ` + "`" + `.yarn` + "`" + `, and whatever a member's ` + "`" + `postinstall` + "`" + ` runs.
-Copying only the package and the lockfile fails on the first of those, often
-as ` + "`" + `ERR_PNPM_PATCH_NOT_FOUND` + "`" + `.
-
-The build runs through whatever orders the workspace, so a package that
-imports another package's compiled output finds it built:
-
-- with ` + "`" + `turbo.json` + "`" + ` and ` + "`" + `turbo` + "`" + ` in the root ` + "`" + `package.json` + "`" + `:
-  ` + "`" + `turbo run build --filter=<name>...` + "`" + `
-- with pnpm: ` + "`" + `pnpm --filter <name>... run build` + "`" + `, the package and everything
-  it depends on, in dependency order
-- with npm or yarn: the package's own ` + "`" + `build` + "`" + ` script
-
-A package with its own lockfile is treated as a project that happens to sit in
-a subdirectory, and installs in that directory.
-
-## What a generated image holds, and a migrate command
-
-A generated image has the language runtime and your own dependencies. It has no
-database client: no ` + "`" + `psql` + "`" + `, no Supabase CLI, no Flyway. A service's ` + "`" + `migrate` + "`" + `
-command runs inside that image, so one that names such a program can never run.
-` + "`" + `af up` + "`" + ` refuses it before building, with ` + "`" + `AF-BLD-013` + "`" + `, and ` + "`" + `af doctor` + "`" + ` reports
-the same on the manifest. Install the program in a Dockerfile for the service,
-point ` + "`" + `build.image` + "`" + ` at an image that has it, or remove ` + "`" + `migrate` + "`" + ` and let the
-golden carry the schema. A project that lists the ` + "`" + `supabase` + "`" + ` package in its own
-dependencies is not refused for ` + "`" + `supabase` + "`" + `.
-
-## What a generated build leaves out
-
-A generated Dockerfile is Antifailure's file, so Antifailure decides what it
-reads. Its build context never holds ` + "`" + `.git` + "`" + ` or any ` + "`" + `node_modules` + "`" + `, whatever
-` + "`" + `.dockerignore` + "`" + ` says: dependencies are installed inside the image, for Linux,
-and a ` + "`" + `node_modules` + "`" + ` copied from a Mac afterwards would replace them. A rule in
-` + "`" + `.dockerignore` + "`" + ` that re-includes something, such as ` + "`" + `!vendor/node_modules` + "`" + `,
-still wins. A Dockerfile you wrote keeps Docker's behaviour, where only your
-` + "`" + `.dockerignore` + "`" + ` decides.
-
-It never holds a dotenv file either: ` + "`" + `.env` + "`" + ` and every file whose name begins
-with ` + "`" + `.env.` + "`" + `, such as ` + "`" + `.env.production` + "`" + ` or the local override beside it, in
-any directory. On a developer's machine those files hold production's values,
-a generated Dockerfile copies the whole context into the image, and a
-framework such as Next.js reads its local override when it builds and again
-when it starts. Without this, a repository with no
-` + "`" + `.dockerignore` + "`" + ` put production secrets into every image and into the running
-service, under any name the manifest did not set. Templates are kept, because
-they hold names and no values: a file ending in ` + "`" + `.example` + "`" + `, ` + "`" + `.sample` + "`" + `,
-` + "`" + `.template` + "`" + ` or ` + "`" + `.defaults` + "`" + `, such as ` + "`" + `.env.example` + "`" + ` or
-` + "`" + `.env.production.example` + "`" + `.
-
-A value the service needs is named in the service's ` + "`" + `env` + "`" + ` in the manifest and
-looked up the way [Secrets](/docs/guides/secrets) describes, which still reads
-the ` + "`" + `.env` + "`" + ` on your machine: leaving the file out of the image does not stop
-Antifailure reading it. The names in a dotenv file are still read, without
-their values, to decide which public variables the build is given: with a
-Supabase database, a name such as ` + "`" + `NEXT_PUBLIC_SUPABASE_URL` + "`" + ` set in one of
-them is passed to the build with the environment's own value. If a
-dotenv file holds only public defaults and the build needs the file itself,
-re-include it in ` + "`" + `.dockerignore` + "`" + `, for example ` + "`" + `!.env.production` + "`" + `.
-
-Every build, generated or not, leaves out a git worktree checked out inside the
-repository, such as ` + "`" + `.worktrees/fix-login` + "`" + ` or ` + "`" + `.claude/worktrees/agent-1` + "`" + `. Each
-is a second copy of the repository, and coding agents create one per task. The
-build says which it left out:
-
-` + "`" + "`" + "`" + `
-web: left 2 git worktrees out of the build, checked out inside this repository: .claude/worktrees/agent-1, .worktrees/fix-login
-` + "`" + "`" + "`" + `
-
-A submodule is kept. Its ` + "`" + `.git` + "`" + ` points into ` + "`" + `.git/modules` + "`" + `, not
-` + "`" + `.git/worktrees` + "`" + `, and its source belongs to the build.
-
-## Bringing up some of the services
-
-` + "`" + "`" + "`" + `bash
-af up --only web
-` + "`" + "`" + "`" + `
-
-` + "`" + `--only` + "`" + ` brings up the named services and everything they need: their
-` + "`" + `depends_on` + "`" + `, all the way down, and the service a datastore's ` + "`" + `rebuild` + "`" + ` runs
-in. Name several with commas or by repeating the flag. It is the way to get the
-services you care about running in a large manifest before the rest of it
-builds, without editing the manifest.
-
-## A build that fails
+## When a build fails
 
 ` + "`" + "`" + "`" + `
 AF-BLD-001 The build for service web failed after 34s.
@@ -10576,21 +8692,28 @@ AF-BLD-001 The build for service web failed after 34s.
   failed.
 ` + "`" + "`" + "`" + `
 
-The full log is printed on failure, always, even without ` + "`" + `--verbose` + "`" + `. During a
-successful build it is hidden, because a Docker build prints a line per
-instruction and a line per layer and burying two useful lines under seventy is
-not help.
+The full log is printed when a build fails.
 
-## A context that is too large
+### No strategy was found
 
 ` + "`" + "`" + "`" + `
-AF-BLD-003 The build context for web is 1.8 GiB, above the 500 MiB limit.
-AF-BLD-004 The build context for web holds more than 20000 files;
+AF-BLD-010 No build strategy could be detected for worker.
+` + "`" + "`" + "`" + `
+
+Nothing in the folder says what the service is. Point ` + "`" + `build.context` + "`" + ` at the right folder, or add
+a ` + "`" + `Dockerfile` + "`" + ` and set ` + "`" + `strategy: dockerfile` + "`" + `.
+
+### The build has too many files
+
+` + "`" + "`" + "`" + `
+AF-BLD-003 The build context for web is over 2.0 GiB at data/dump.bin, above the
+2.0 GiB limit.
+AF-BLD-004 The build context for web holds more than 200000 files;
 node_modules/.cache/x is where the count was reached.
 ` + "`" + "`" + "`" + `
 
-Both mean the same thing: the context is carrying output as well as source. Add
-a ` + "`" + `.dockerignore` + "`" + `:
+The limits are 2 GiB and 200,000 files. From 256 MiB, the build continues and names the largest
+folder, because everything is sent on each build. Add a ` + "`" + `.dockerignore` + "`" + `:
 
 ` + "`" + "`" + "`" + `
 node_modules
@@ -10600,32 +8723,75 @@ coverage
 *.log
 ` + "`" + "`" + "`" + `
 
-The limits exist because sending a gigabyte to the daemon on every build makes
-` + "`" + `af up` + "`" + ` feel broken, and the usual cause is one directory nobody meant to
-include. The error names the path where the count was reached, so you know
-which one.
+### The migrate command is missing a program
 
-## Layer order
+A generated image has your language and your dependencies. It has no database tools such as
+` + "`" + `psql` + "`" + `, Flyway or the Supabase CLI. The ` + "`" + `migrate` + "`" + ` command runs inside that image, so ` + "`" + `af up` + "`" + `
+stops with ` + "`" + `AF-BLD-013` + "`" + ` if it needs one. You can do one of these:
 
-A generated Dockerfile installs dependencies before copying source, so editing
-a file does not reinstall the dependency graph. If you write your own, do the
-same: it is the difference between a two second rebuild and a two minute one.
+- Write a Dockerfile that installs the program.
+- Set ` + "`" + `build.image` + "`" + ` to an image that has it.
+- Remove ` + "`" + `migrate` + "`" + `, and use the tables in your [masked copy](/docs/concepts/goldens).
 
-The exception is a workspace member, described above. Its install needs the
-whole repository, so it runs after the copy, and a source change reinstalls.
-That is slower to rebuild and it is the version that installs.
+If your project lists the ` + "`" + `supabase` + "`" + ` package as a dependency, ` + "`" + `supabase` + "`" + ` commands work.
 
-## Builder choice
+## How a generated image is built
 
-Antifailure uses Docker's BuildKit builder when the local daemon supports it.
-On a daemon that requires a BuildKit session, it uses the Docker Buildx CLI if
-available and loads the resulting image into the same daemon used to run the
-environment. If Buildx is unavailable, the build continues with Docker's
-legacy builder. The build log says when either fallback is used.
+**Commit a lockfile.** With one, the install is exact: ` + "`" + `npm ci` + "`" + `, ` + "`" + `pnpm install
+--frozen-lockfile` + "`" + ` or ` + "`" + `yarn install --frozen-lockfile` + "`" + `. Without one, it runs ` + "`" + `npm install` + "`" + ` and
+warns you, because the versions may differ from production.
 
-Set ` + "`" + `DOCKER_BUILDKIT=0` + "`" + ` to use the legacy builder deliberately. Antifailure
-still checks its content digest before building, so an unchanged service image
-is reused regardless of the builder.
+Dependencies are installed before your source is copied, so a source change rebuilds quickly. Do
+the same in your own Dockerfile.
+
+### Workspaces
+
+If a service's ` + "`" + `path` + "`" + ` is a package in a pnpm, yarn, npm or bun workspace, Antifailure copies the
+whole repository, installs once at the root, and starts the service from its folder:
+
+` + "`" + "`" + "`" + `
+web   node   apps/web/package.json and the pnpm workspace at the root put this on Node 22, so the whole workspace installs from pnpm-lock.yaml and the service starts from apps/web.
+` + "`" + "`" + "`" + `
+
+| Workspace | Build command |
+| --- | --- |
+| ` + "`" + `turbo.json` + "`" + ` and ` + "`" + `turbo` + "`" + ` in the root ` + "`" + `package.json` + "`" + ` | ` + "`" + `turbo run build --filter=<name>...` + "`" + ` |
+| pnpm | ` + "`" + `pnpm --filter <name>... run build` + "`" + `, with the packages it depends on first |
+| npm or yarn | the package's own ` + "`" + `build` + "`" + ` script |
+
+A source change here installs dependencies again, so rebuilds are slower. A package with its own
+lockfile is built alone.
+
+### Files that are left out
+
+A generated image never includes:
+
+- ` + "`" + `.git` + "`" + ` and every ` + "`" + `node_modules` + "`" + `
+- ` + "`" + `.env` + "`" + ` and every file that starts with ` + "`" + `.env.` + "`" + `, because they often hold production secrets
+
+Files that end in ` + "`" + `.example` + "`" + `, ` + "`" + `.sample` + "`" + `, ` + "`" + `.template` + "`" + ` or ` + "`" + `.defaults` + "`" + ` are kept. To include another
+file, add an exception to ` + "`" + `.dockerignore` + "`" + `, such as ` + "`" + `!.env.production` + "`" + `. **Only do this for a file
+with no secrets.**
+
+Set values the service needs in its ` + "`" + `env` + "`" + `. See [secrets](/docs/guides/secrets). Antifailure still
+reads ` + "`" + `.env` + "`" + ` on your machine for that. It also reads the names in it, so a public Supabase variable
+such as ` + "`" + `NEXT_PUBLIC_SUPABASE_URL` + "`" + ` gets the environment's own value in the build.
+
+If you write your own Dockerfile, only your ` + "`" + `.dockerignore` + "`" + ` decides what is left out.
+
+Every build leaves out git worktrees inside your repository, and says so:
+
+` + "`" + "`" + "`" + `
+web: left 2 git worktrees out of the build, checked out inside this repository: .claude/worktrees/agent-1, .worktrees/fix-login
+` + "`" + "`" + "`" + `
+
+Submodules are kept.
+
+## The Docker builder
+
+Antifailure uses BuildKit when your Docker supports it, then Buildx, then Docker's older builder.
+The log says when it falls back. Set ` + "`" + `DOCKER_BUILDKIT=0` + "`" + ` to use the older builder. An unchanged
+service uses its existing image.
 
 Related: [detection](/docs/concepts/detection), [the local runtime](/docs/guides/local-runtime).
 `,
@@ -14424,174 +12590,53 @@ Related: [egress](/docs/concepts/egress), [synth](/docs/guides/synth).
 `,
 	"guides/model-keys.md": `---
 title: Your own model key
-description: Bring an Anthropic or OpenAI key, keep it on your machine, point it at a local model, and prove it works, all from a terminal.
+description: Add an Anthropic or OpenAI key for the test agents, check that it works, or use a local model.
 sidebar:
   order: 20
 ---
 
-The agents drive a real browser. To read a page and decide what a person would
-do next, they need a model, and the key is yours. It stays on your machine, the
-call goes straight to the provider, and nothing hosted is involved.
-
-Everything on this page works with no account, no control plane and no network
-except the one call to your provider.
+The agents that test your app use a model to read a page and decide what to do next. You
+bring the key. It stays on your machine, and calls go straight to your provider. You do not
+need an Antifailure account.
 
 ` + "`" + "`" + "`" + `sh
-af model set anthropic   # asks for the key, without echoing it
-af model test            # one cheap call: does it work?
-af model show            # what is configured, and where it came from
+af model set anthropic   # asks for the key and does not show it
+af model test            # one cheap call to check that it works
+af model show            # what is set, and where it came from
 ` + "`" + "`" + "`" + `
 
-## Two ways to bring a key
+The providers are ` + "`" + `anthropic` + "`" + ` and ` + "`" + `openai` + "`" + `. If you have keys for both, Anthropic is used.
 
-They are different arrangements and the right one depends on whether you have a
-control plane.
-
-| | ` + "`" + `af model` + "`" + ` | [` + "`" + `af provider` + "`" + `](/docs/guides/provider-keys) |
-| --- | --- | --- |
-| Where the key lives | this machine | the control plane, sealed |
-| Who calls the provider | this machine | the control plane |
-| Monthly spending cap | none | checked before the key is decrypted |
-| Needs an account | no | yes |
-
-If you have a control plane, prefer ` + "`" + `af provider` + "`" + `. A cap is only a cap when
-something you control checks it before the money is spent; a key handed to a
-build machine is spent by that machine and you find out afterwards, if at all.
-
-If you do not, this page is the whole story and nothing here is a lesser
-version of it.
-
-### Having both is the one combination to watch
-
-Nothing routes a run through your control plane on its own. Reaching the sealed
-key means pointing the base URL at the gateway yourself:
-
-` + "`" + "`" + "`" + `sh
-export ANTHROPIC_BASE_URL=https://your-control-plane/byok/anthropic
-export ANTHROPIC_API_KEY=<your Antifailure token>
-` + "`" + "`" + "`" + `
-
-So a local key and a capped key on a control plane can both exist, and **the
-local one wins**, because it is the one the runner reaches without being told
-anything. That is the right precedence: the base URL is an explicit instruction
-and a stored key is a default. It is also the more expensive way round to be
-wrong, since somebody who ran ` + "`" + `af provider budget anthropic 50` + "`" + ` has a ceiling
-they believe in and are not getting.
-
-` + "`" + `af model show` + "`" + ` and ` + "`" + `af doctor` + "`" + ` say so rather than leaving you to notice:
-
-` + "`" + "`" + "`" + `
-warn  Model key    anthropic/claude-sonnet-5 from the system keyring, not capped
-` + "`" + "`" + "`" + `
-
-They check only whether this machine is signed in to a control plane, which is
-a local read and not a request, so the warning appears whenever a cap could
-have been in force and never on a machine that has no control plane at all.
-
-## With no key at all
-
-Runs work. This is worth saying plainly because it is the thing people assume
-is not true: without a key, workflows still run, still drive a real browser,
-still sign in, still capture evidence and still produce a verdict. The
-deterministic planner takes over, which follows a workflow by matching its
-expectations against the page.
-
-What a model adds is tolerance for a workflow written as a sentence. "Sign up
-and confirm you land on a signed in page" is something the deterministic
-planner half understands and a model follows without being told every field.
-
-` + "`" + `af doctor` + "`" + ` reports this as a pass rather than a warning, because it is a
-supported mode:
+**You can also run with no key.** A built in planner then drives the browser by matching the
+words of your workflow. A model copes better with a task written as a sentence. ` + "`" + `af doctor` + "`" + `
+shows which one you have:
 
 ` + "`" + "`" + "`" + `
 ok    Model key    none set, so agents use the deterministic planner
 ` + "`" + "`" + "`" + `
 
-## Storing a key
-
-The key is never an argument, and there is no ` + "`" + `--key` + "`" + ` flag. A secret on a
-command line is written to your shell's history file. It is visible in ` + "`" + `ps` + "`" + ` to
-every other user on the machine. It is captured by any recording of the
-terminal. That is three exposures before it is used once.
-
-So there are three ways to give it, and none of them put it in the argument
-vector.
+## Add a key
 
 ` + "`" + "`" + "`" + `sh
-af model set anthropic                       # asks, without echoing
+af model set anthropic                       # asks for it
 af model set anthropic --stdin < key.txt     # reads one line
 af model set anthropic --from-env MY_KEY     # reads that variable
 ` + "`" + "`" + "`" + `
 
-` + "`" + `anthropic` + "`" + ` and ` + "`" + `openai` + "`" + ` are the providers the agents can use.
+There is no ` + "`" + `--key` + "`" + ` flag, because a key on the command line ends up in your shell history.
 
-### Where it goes
-
-Into the **system keyring** where the platform has one, which is the macOS
-keychain, the freedesktop Secret Service on Linux, and the Credential Manager
-on Windows. That is the only place on a workstation where a secret is protected
-by something other than file permissions.
-
-Some machines have no keyring: a Linux server without ` + "`" + `libsecret` + "`" + `, most
-containers, and the platforms with no credential store at all. There the key
-goes into the **encrypted local store**, a file under ` + "`" + `.antifailure` + "`" + `. It is
-sealed with AES-256-GCM under a key derived from a passphrase with Argon2id.
-
-That store needs ` + "`" + `AF_SECRET_PASSPHRASE` + "`" + `, and there is deliberately no default.
-With no keyring and no passphrase there is nowhere to write a key. The command
-says so rather than writing a file that only looks encrypted:
+The key is stored in your system keyring: the macOS keychain, Secret Service on Linux, or
+Credential Manager on Windows. A machine with no keyring uses an encrypted file under
+` + "`" + `.antifailure` + "`" + `. That needs a passphrase in ` + "`" + `AF_SECRET_PASSPHRASE` + "`" + `, which has no default:
 
 ` + "`" + "`" + "`" + `
 AF-SEC-004 The encrypted local store has no passphrase: no system keyring
 answered and AF_SECRET_PASSPHRASE is not set.
 ` + "`" + "`" + "`" + `
 
-The command always says which of the two it used, because they do not have the
-same properties and "stored" for either would hide the difference that matters.
+The command tells you which one it used.
 
-## Where a key is looked up
-
-The same order every other secret in this product uses, most specific first:
-
-1. **This shell's environment**, ` + "`" + `ANTHROPIC_API_KEY` + "`" + ` or ` + "`" + `OPENAI_API_KEY` + "`" + `.
-2. **` + "`" + `.env` + "`" + `** in the repository.
-3. **The encrypted local store**, under ` + "`" + `.antifailure` + "`" + `.
-4. **The system keyring**, which is what ` + "`" + `af model set` + "`" + ` writes to.
-
-The first source that has a key wins. An export beats a stored key, which is
-deliberate: somebody who typed one meant it and is usually trying a different
-key for one run. There is one precedence rule in this product rather than a
-separate one for models, which is the whole reason to reuse the chain.
-
-With keys for both providers, Anthropic is used.
-
-### When the key you stored is not the key in use
-
-This is the most common first-run surprise: a key exported months ago in a
-shell profile, a fresh one stored today, and every run quietly using the old
-one. Nothing is broken and nothing normally says anything, so both commands say
-it:
-
-` + "`" + "`" + "`" + `
-$ af model set anthropic
-
-  Stored the anthropic key in the system keyring.
-
-  It is not the key runs will use. ANTHROPIC_API_KEY is also set
-  in this shell's environment, which is asked first.
-  Unset it there, or storing this one has no effect.
-` + "`" + "`" + "`" + `
-
-It names where the other key is rather than only that there is one, because
-"unset it" is not advice until you know which file to open.
-
-When nothing shadows the key you just stored, that paragraph does not appear
-and the command ends with ` + "`" + `Check it works: af model test` + "`" + `.
-
-` + "`" + `af model show` + "`" + ` reports it from the other direction, naming the source that won
-and the one being shadowed.
-
-## Proving it works
+## Check a key
 
 ` + "`" + "`" + "`" + `
 $ af model test
@@ -14603,184 +12648,54 @@ Model
   412 ms, fingerprint 8f2c41ad.
 ` + "`" + "`" + "`" + `
 
-One real completion of a single token, which costs a fraction of a cent. A real
-call rather than a check of the key's shape, because a well formed key that was
-revoked this morning passes every shape check there is.
+This makes one real call for a single token. If it fails, it tells you which of these
+happened:
 
-Every failure it can tell apart, it tells apart, because they have different
-fixes and being told only that the call failed sends you to the wrong one:
-
-| What happened | What it says |
+| What happened | What to do |
 | --- | --- |
-| The key is revoked or wrong | Store the right one. A key that worked yesterday was revoked or rotated. |
-| The account has no credit | The key is valid and there is nothing to spend. Retrying will not help. |
+| The key is revoked or wrong | Store the right one. |
+| The account has no credit | Add credit. The key is valid. |
 | The model name does not exist | Set ` + "`" + `AF_MODEL` + "`" + ` to a model this key can use, or unset it. |
-| Rate limited | The key works. Wait and run it again; nothing needs changing. |
-| The provider is down | This says nothing about the key. |
-| Nothing answered | Check this machine can reach the endpoint. |
-| It answered, but not with a completion | The endpoint is not speaking the provider's API. |
+| Rate limited | Wait and run it again. The key works. |
+| The provider is down | Try later. This says nothing about the key. |
+| Nothing answered | Check that this machine can reach the endpoint. |
+| The answer was not a completion | The endpoint does not speak the provider's API. |
 
-The last one matters more than it looks. A reverse proxy in front of a model
-that is not running answers ` + "`" + `200` + "`" + ` with an error page, and reporting that as a
-working key would certify a setup that fails on the first real run.
+` + "`" + `af model show` + "`" + ` and ` + "`" + `af doctor` + "`" + ` then show the date you checked it. A key you have not tested
+shows as a warning. A new key has to be tested again.
 
-A success is written down, and ` + "`" + `af model show` + "`" + ` and ` + "`" + `af doctor` + "`" + ` report it:
-
-` + "`" + "`" + "`" + `
-ok    Model key    anthropic/claude-sonnet-5 from the system keyring, verified 2026-08-30
-` + "`" + "`" + "`" + `
-
-The note is tied to the exact key that was verified. Rotate the key and it is
-discarded rather than shown beside the new one, which would be a lie in exactly
-the situation where you are checking whether a rotation worked.
-
-A key that is set and has never been tested is a **warning** rather than a
-pass. A revoked key and a working one are indistinguishable without making a
-call, and the difference costs a whole run to discover.
-
-## A local model, or a gateway
-
-Point the base URL somewhere else. This is a first class path: it is tested,
-and the failures it produces have their own advice.
+## Choose a model
 
 ` + "`" + "`" + "`" + `sh
-export ANTHROPIC_BASE_URL=http://127.0.0.1:11434
-export OPENAI_BASE_URL=http://127.0.0.1:8080
-af model test
+export AF_MODEL=claude-opus-5
 ` + "`" + "`" + "`" + `
 
-The endpoint has to speak the provider's own API, because that is what the
-runner and the sidecar send. Concretely, for ` + "`" + `anthropic` + "`" + ` it must accept
-` + "`" + `POST {base}/v1/messages` + "`" + ` with an ` + "`" + `x-api-key` + "`" + ` header and answer with the
-provider's response shape; for ` + "`" + `openai` + "`" + ` it must accept
-` + "`" + `POST {base}/v1/chat/completions` + "`" + ` with a bearer token and answer with
-` + "`" + `choices[].message.content` + "`" + `. Most local servers and gateways offer an
-OpenAI compatible mode, and that is the one to point ` + "`" + `OPENAI_BASE_URL` + "`" + ` at.
+Without it, the model is ` + "`" + `claude-sonnet-5` + "`" + ` for Anthropic and ` + "`" + `gpt-4.1` + "`" + ` for OpenAI.
 
-Set the base URL to the **base**, without the path on the end. A ` + "`" + `404` + "`" + ` from a
-custom endpoint says so, because "your model name is wrong" would be the wrong
-half of the message when the real problem is that the gateway does not serve
-that path.
+## Which key is used
 
-A local model loading its weights for the first time can take longer than any
-hosted one ever does. A timeout there is not a sign anything is wrong; the
-answer is ` + "`" + `af model test --timeout 5m` + "`" + `.
+Antifailure looks in this order and uses the first key it finds:
 
-` + "`" + `af model show` + "`" + ` and ` + "`" + `af doctor` + "`" + ` both name a custom endpoint explicitly, so a
-run that is quietly going somewhere unexpected is visible rather than something
-you have to remember. A control plane gateway is named as that rather than as
-an anonymous custom endpoint, because it is the one destination that changes
-what the key means:
+1. ` + "`" + `ANTHROPIC_API_KEY` + "`" + ` or ` + "`" + `OPENAI_API_KEY` + "`" + ` in your shell.
+2. ` + "`" + `.env` + "`" + ` in the repository.
+3. The encrypted file under ` + "`" + `.antifailure` + "`" + `.
+4. The system keyring, which is where ` + "`" + `af model set` + "`" + ` normally writes.
+
+An old key in your shell therefore wins over one you just stored. ` + "`" + `af model set` + "`" + ` warns you:
 
 ` + "`" + "`" + "`" + `
-Endpoint       https://your-control-plane/byok/anthropic  (your control plane, where the monthly cap applies)
+$ af model set anthropic
+
+  Stored the anthropic key in the system keyring.
+
+  It is not the key runs will use. ANTHROPIC_API_KEY is also set
+  in this shell's environment, which is asked first.
+  Unset it there, or storing this one has no effect.
 ` + "`" + "`" + "`" + `
 
-## Egress policy does not switch the model off
+## Use it in CI
 
-This is worth being explicit about, because this product's whole job is
-intercepting and controlling outbound HTTP, and a model call is outbound HTTP.
-
-**A ` + "`" + `default: block` + "`" + ` manifest does not stop the agents planning with a model,
-and you do not have to name your model provider in the manifest.**
-
-The policy applies to traffic *through* the sidecar. Services sit on a network
-with no route out and every name they resolve points at the sidecar, so their
-packets have nowhere else to go. Neither model caller is on that network:
-
-- The **runner** is a subprocess of ` + "`" + `af` + "`" + ` on your own machine, outside the
-  environment entirely.
-- A **synth** rule's model call originates *in* the sidecar, which is the one
-  container with a route out. It is made with the sidecar's own client, not
-  through the engine that decides about everybody else's traffic.
-
-What the policy does govern is the **application under test** calling a model.
-If your own code calls ` + "`" + `api.anthropic.com` + "`" + `, that is traffic through the sidecar
-like any other, and under ` + "`" + `default: block` + "`" + ` it is refused until a rule names it.
-` + "`" + `af net log` + "`" + ` shows the refusal. The same key in the same run can be reached
-from two places for two reasons, so it is worth knowing which one you are
-looking at.
-
-If a model call does fail, ` + "`" + `af model test` + "`" + ` says whether this machine can reach
-the endpoint, and it says in as many words that the manifest is not what is
-stopping it.
-
-## What leaves your machine
-
-The request to the provider, and nothing else.
-
-**The model never sees the page's HTML.** It sees the accessibility snapshot,
-which is the page's URL and title, the form fields and controls by their
-accessible names, and the rendered text of the body. That is what a person
-navigating with a screen reader gets, it is enough to decide from, and it keeps
-whatever is in the DOM out of somebody else's logs. There is no cookie, no
-local storage, no request body and no markup in the prompt.
-
-The model is also confined to what is on the page. It chooses from a fixed set
-of actions against names that are actually there, so it cannot invent a button;
-anything it names that is not on the page is refused rather than attempted.
-
-Your key is not sent anywhere except the provider. It is never written to an
-event, an artifact, a log line or a support bundle. It is registered with the
-redactor before it is handed to any subprocess, so output that quotes it is
-scrubbed on the way back.
-
-Nothing prints a key back. There is no ` + "`" + `af model get` + "`" + `, no ` + "`" + `--show` + "`" + ` flag and no
-scope that would grant one. What any screen can read is the provider, the
-endpoint, the source, and a short non-reversible fingerprint. That is enough to
-answer the question this is usually asked: whether the key here is the one you
-think it is.
-
-If a key ever ends up in a place that will not answer, a custom endpoint is
-still somebody else's code. A gateway that echoes your key back in an error
-message cannot get it onto your terminal: provider text is redacted before it
-is printed.
-
-## Rotating
-
-Store the new key. It replaces whatever was there.
-
-` + "`" + "`" + "`" + `sh
-af model set anthropic --stdin < new-key.txt
-af model test
-` + "`" + "`" + "`" + `
-
-Rotating discards the previous verification, so ` + "`" + `af model show` + "`" + ` will say the
-new key has never been tested until you test it.
-
-**This does not reach the provider.** Storing a key here does not create one
-and removing one does not revoke one. If a key leaked, revoke it at Anthropic
-or OpenAI as well.
-
-## Removing
-
-` + "`" + "`" + "`" + `sh
-af model rm anthropic
-` + "`" + "`" + "`" + `
-
-It clears the key from both places this can write, not from the first that
-answers. A key left in the encrypted store after the keyring entry was removed
-is a key the next run silently uses, which is the exact failure you are trying
-to prevent.
-
-It cannot reach a key you exported in a shell or wrote into a ` + "`" + `.env` + "`" + `. It says
-so rather than reporting a removal that changed nothing:
-
-` + "`" + "`" + "`" + `
-  Removed the anthropic key from the system keyring.
-
-  A ANTHROPIC_API_KEY is still supplied by this shell's environment, so runs
-  will keep using one. This command cannot reach there; unset it yourself.
-` + "`" + "`" + "`" + `
-
-Removing a key that is not there is not an error. This is a command people run
-in a hurry, and a retry after a timeout must not report failure for reaching
-the state you asked for.
-
-## In CI
-
-CI has no keyring and no terminal. Use the platform's own secret store and
-export the variable, which is the first source in the chain:
+Keep the key in your CI's secret store and export it:
 
 ` + "`" + "`" + "`" + `yaml
 - run: af test
@@ -14788,21 +12703,91 @@ export the variable, which is the first source in the chain:
     ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
 ` + "`" + "`" + "`" + `
 
-` + "`" + `af model set anthropic --from-env ANTHROPIC_API_KEY` + "`" + ` is there for a runner that has the key in a variable
-and wants it in the store as well. With neither a terminal nor ` + "`" + `--stdin` + "`" + ` the
-command refuses rather than reading. A read from a stdin nobody is typing into
-either blocks forever or returns nothing at once, and both look like a network
-problem in a CI log.
+In CI, ` + "`" + `af model set` + "`" + ` needs ` + "`" + `--stdin` + "`" + ` or ` + "`" + `--from-env` + "`" + `, because there is nobody to ask.
 
-## Choosing a model
-
-` + "`" + `AF_MODEL` + "`" + ` picks the model for whichever provider's key is in use.
+## Use a local model or a gateway
 
 ` + "`" + "`" + "`" + `sh
-export AF_MODEL=claude-opus-5
+export ANTHROPIC_BASE_URL=http://127.0.0.1:11434
+export OPENAI_BASE_URL=http://127.0.0.1:8080
+af model test
 ` + "`" + "`" + "`" + `
 
-Unset, it is ` + "`" + `claude-sonnet-5` + "`" + ` for Anthropic and ` + "`" + `gpt-4.1` + "`" + ` for OpenAI.
+The endpoint must speak the provider's API:
+
+| Provider | Request | Answer |
+| --- | --- | --- |
+| ` + "`" + `anthropic` + "`" + ` | ` + "`" + `POST {base}/v1/messages` + "`" + ` with an ` + "`" + `x-api-key` + "`" + ` header | Anthropic's response format |
+| ` + "`" + `openai` + "`" + ` | ` + "`" + `POST {base}/v1/chat/completions` + "`" + ` with a bearer token | ` + "`" + `choices[].message.content` + "`" + ` |
+
+Most local servers have an OpenAI compatible mode. Use it with ` + "`" + `OPENAI_BASE_URL` + "`" + `. Set the base
+address only, without the path. A local model can be slow to load the first time, so try
+` + "`" + `af model test --timeout 5m` + "`" + `. The default is 30 seconds.
+
+` + "`" + `af model show` + "`" + ` and ` + "`" + `af doctor` + "`" + ` name a custom endpoint.
+
+## Set a spending limit
+
+A key on your machine has no spending limit. If you have a control plane, you can store the
+key there and set a monthly cap:
+
+| | ` + "`" + `af model` + "`" + ` | [` + "`" + `af provider` + "`" + `](/docs/guides/provider-keys) |
+| --- | --- | --- |
+| Where the key lives | this machine | the control plane, encrypted |
+| Who calls the provider | this machine | the control plane |
+| Monthly spending cap | none | checked before each call |
+| Needs an account | no | yes |
+
+Runs only use the control plane's key if you point the base URL at it:
+
+` + "`" + "`" + "`" + `sh
+export ANTHROPIC_BASE_URL=https://your-control-plane/byok/anthropic
+export ANTHROPIC_API_KEY=<your Antifailure token>
+` + "`" + "`" + "`" + `
+
+**If you have both and do not set this, the local key is used and the cap does not apply.**
+` + "`" + `af doctor` + "`" + ` warns you:
+
+` + "`" + "`" + "`" + `
+warn  Model key    anthropic/claude-sonnet-5 from the system keyring, not capped
+` + "`" + "`" + "`" + `
+
+## Change or remove a key
+
+Run ` + "`" + `af model set` + "`" + ` again to replace a key, then ` + "`" + `af model test` + "`" + `.
+
+` + "`" + "`" + "`" + `sh
+af model rm anthropic
+` + "`" + "`" + "`" + `
+
+This removes the key from the keyring and from the encrypted file. It cannot remove one from
+your shell or ` + "`" + `.env` + "`" + `, and tells you if one is still there.
+
+**Neither command revokes a key.** If a key leaked, revoke it at Anthropic or OpenAI too.
+
+## What is sent to the provider
+
+The model gets the workflow, the steps so far, and what a screen reader would read on the page:
+
+- the page's address and title
+- the names of its fields and buttons
+- the visible text
+
+It does not get HTML, cookies, local storage or request bodies. **Visible text is sent**, so it
+includes any data the page shows.
+
+Your key is sent only to the provider, or to the custom endpoint you set. It is not written to
+logs, events or support bundles, and is removed from any output that quotes it. No command
+prints a key. ` + "`" + `af model show` + "`" + ` prints a short fingerprint so you can tell which key it is.
+
+## Network rules do not block it
+
+The agents run on your machine, outside the environment. So ` + "`" + `default: block` + "`" + ` in your
+[network rules](/docs/concepts/egress) does not stop their model calls, and you do not need a
+rule for the provider. If your **app** calls a model, that does need a rule.
+
+Related: [user flow tests](/docs/concepts/agents),
+[provider keys](/docs/guides/provider-keys), [network rules](/docs/concepts/egress).
 `,
 	"guides/nextjs-neon.md": `---
 title: Next.js with Neon
@@ -15014,14 +12999,15 @@ Related: [building services](/docs/guides/build), [the local
 runtime](/docs/guides/local-runtime).
 `,
 	"guides/personas.md": `---
-title: Personas
-description: The users an agent signs in as, and how they come to exist.
+title: Test users
+description: Set up the users that agents sign in as, and choose how each one is created and signs in.
 sidebar:
   order: 10
 ---
 
-A persona is a user of your application. Agents sign in as one, and different
-roles see different things, which is the point.
+A test user is an account in your app that an agent signs in as. Antifailure creates it
+in the temporary copy of your app, so you never use a real customer's account. List them
+under ` + "`" + `personas` + "`" + ` in ` + "`" + `antifailure.yaml` + "`" + `:
 
 ` + "`" + "`" + "`" + `yaml
 personas:
@@ -15045,236 +13031,79 @@ personas:
       onboarded: "false"
 ` + "`" + "`" + "`" + `
 
-` + "`" + `example.test` + "`" + ` is a reserved domain that can never receive mail, so a persona
-address is safe by construction even before capture mode is considered. A
-persona that signs in by SMS gets a number from the ` + "`" + `+1 555 0100` + "`" + ` block, which
-is reserved for fictional use, for the same reason.
+| Setting | Default | What it does |
+| --- | --- | --- |
+| ` + "`" + `name` + "`" + ` | none | The name that workflows use. |
+| ` + "`" + `email` + "`" + ` | ` + "`" + `<name>@example.test` + "`" + ` | The sign in address. ` + "`" + `example.test` + "`" + ` can never receive real mail. |
+| ` + "`" + `phone` + "`" + ` | a number starting ` + "`" + `+1 555 01` + "`" + ` | For ` + "`" + `sms_code` + "`" + `. These numbers are reserved and reach nobody. |
+| ` + "`" + `role` + "`" + ` | none | Your app's own name for the role. |
+| ` + "`" + `login` + "`" + ` | ` + "`" + `password` + "`" + ` | How the user signs in. |
+| ` + "`" + `mfa` + "`" + ` | ` + "`" + `false` + "`" + ` | Also set up a one time code secret. |
+| ` + "`" + `sign_in_path` + "`" + ` | none | Where this user's sign in form is. |
+| ` + "`" + `session_storage` + "`" + ` | detected | ` + "`" + `cookie` + "`" + ` or ` + "`" + `local_storage` + "`" + `, for ` + "`" + `login: session` + "`" + `. |
+| ` + "`" + `attributes` + "`" + ` | none | Extra values your app reads, such as a plan. |
 
-## Login strategies
+## How a user signs in
 
-| Strategy | How the agent signs in |
+| ` + "`" + `login` + "`" + ` | What the agent does |
 | --- | --- |
-| ` + "`" + `none` + "`" + ` | Does not sign in at all, for an application with no sign in or a page that is public. |
+| ` + "`" + `none` + "`" + ` | Does not sign in. Use it for a public page or an app with no accounts. |
 | ` + "`" + `password` + "`" + ` | Types the password. |
-| ` + "`" + `magic_link` + "`" + ` | Waits for the mail, opens the link. |
-| ` + "`" + `email_code` + "`" + ` | Waits for the mail, reads the code. |
-| ` + "`" + `sms_code` + "`" + ` | Reads the code from the captured text. |
-| ` + "`" + `totp` + "`" + ` | Types the password, then generates the code from the enrolled secret. |
-| ` + "`" + `session` + "`" + ` | Does not use the sign in page: the environment makes the session and the runner installs it (hosted Supabase). |
+| ` + "`" + `magic_link` + "`" + ` | Waits for the email and opens the link. |
+| ` + "`" + `email_code` + "`" + ` | Waits for the email and types the code. |
+| ` + "`" + `sms_code` + "`" + ` | Types the code from the text message. |
+| ` + "`" + `totp` + "`" + ` | Types the password, then a code from an authenticator secret. |
+| ` + "`" + `session` + "`" + ` | Skips the sign in page. The environment makes a session. For hosted Supabase. |
 
-Everything except ` + "`" + `none` + "`" + ` and ` + "`" + `password` + "`" + ` depends on capture mode: a magic link
-that was really emailed is a link the agent cannot read, and a real address
-receiving it is a person getting mail from a pull request.
+Emails and texts are read from [the inbox](/docs/guides/inbox), so set your mail or SMS
+provider to ` + "`" + `capture` + "`" + ` in the [network rules](/docs/concepts/egress).
 
-### Sign in by an emailed code on a Supabase branch
+A workflow always names a test user. For a public page, use one with ` + "`" + `login: none` + "`" + `. No
+account is created for it.
 
-An environment's Supabase branch is not allowed to send mail through your
-production provider. A branch inherits its parent project's custom SMTP
-settings, production's mail provider and credentials included, so at ` + "`" + `af up` + "`" + `
-Antifailure clears the custom SMTP settings on the environment's own branch
-only, then reads them back to prove they are gone. If it cannot prove that,
-` + "`" + `af up` + "`" + ` stops, removes the environment and exits with ` + "`" + `AF-DB-050` + "`" + `; Antifailure
-sent no mail. What remains is Supabase's built-in mailer. Per Supabase's
-documentation (https://supabase.com/docs/guides/auth/auth-smtp, read
-2026-12-11) it refuses to deliver to addresses that are not part of the
-project's team and is limited to 2 messages per hour. Supabase documents no
-way to turn auth email off entirely, so Antifailure does not try. When the
-application asks for a code (` + "`" + `signInWithOtp` + "`" + `) to a synthetic address, the
-branch refuses it, the application turns that into an error, and its page never
-shows the field the code goes in. The egress capture never sees the mail either,
-because the application did not send it. So on a branch the page's own code
-step cannot be driven, and nothing Antifailure does can change what the
-application does with that error. There are two honest ways through.
+### ` + "`" + `sign_in_path` + "`" + `
 
-**` + "`" + `login: session` + "`" + ` (what ` + "`" + `af init` + "`" + ` drafts for a Supabase project).** The
-environment signs the persona in and the page's sign in is not used. The engine
-asks the branch's auth admin API (` + "`" + `generate_link` + "`" + `, with the branch's own service
-role key, never production's) for a code, verifies it against the branch's own
-` + "`" + `/auth/v1/verify` + "`" + ` with the branch's publishable key (the call the page's
-` + "`" + `verifyOtp` + "`" + ` makes), and the runner installs the resulting session the way the
-application's auth library keeps it: as the ` + "`" + `sb-<ref>-auth-token` + "`" + ` cookie in the
-` + "`" + `@supabase/ssr` + "`" + ` format (chunked past 3180 characters), or as the same key in
-` + "`" + `localStorage` + "`" + ` for ` + "`" + `supabase-js` + "`" + ` alone. The engine reads which from the
-project's ` + "`" + `package.json` + "`" + `; ` + "`" + `session_storage: cookie` + "`" + ` or ` + "`" + `local_storage` + "`" + ` on the
-persona overrides it. The report says the session was installed and that the
-sign in page was not used, so nobody mistakes it for the page flow.
+The agent looks for a sign in form where the workflow starts, then in the usual places. If
+this user signs in somewhere else, say where:
 
 ` + "`" + "`" + "`" + `yaml
 personas:
-  - name: owner
-    email: owner@example.test
-    role: admin
-    login: session
-    session_storage: cookie   # optional; detected from package.json when absent
+  - name: operator
+    role: owner
+    login: password
+    sign_in_path: /admin
 ` + "`" + "`" + "`" + `
 
-**` + "`" + `login: email_code` + "`" + ` drives the page.** It works when the branch can deliver
-mail, which means giving the branch a working SMTP server of your own (Supabase
-documents branch secrets and the ` + "`" + `[auth.smtp]` + "`" + ` block of ` + "`" + `config.toml` + "`" + `; the
-Management API takes ` + "`" + `smtp_host` + "`" + `, ` + "`" + `smtp_port` + "`" + `, ` + "`" + `smtp_user` + "`" + `, ` + "`" + `smtp_pass` + "`" + ` on
-` + "`" + `PATCH /v1/projects/{ref}/config/auth` + "`" + `). Antifailure does not point a branch at
-an SMTP sink of its own: Supabase's auth would have to reach that sink from
-Supabase's network, and the capture runs on the machine that runs the
-environment, a laptop or a runner with no public mail port, so nothing it hosts
-is reachable from there. Whether Supabase accepts SMTP settings on a branch
-project through that endpoint has not been measured.
+### ` + "`" + `attributes` + "`" + `
 
-#### The inbox contract
+Use these to reach a state that is slow to click through, such as a user who has not
+finished onboarding. A value goes in the column with its name. If there is none, it goes in
+your users table's JSON column, which is ` + "`" + `raw_user_meta_data` + "`" + ` on Supabase. If there is no
+place for it, ` + "`" + `af up` + "`" + ` stops with an error.
 
-* ` + "`" + `af inbox list` + "`" + ` never makes a code. Reading the inbox must not use up GoTrue's
-  60 second per address allowance, because the application's own request for a
-  code is refused for as long as that allowance is spent.
-* ` + "`" + `af inbox wait --persona <name>` + "`" + ` (or ` + "`" + `--to <address>` + "`" + `) returns the newest code
-  for that persona issued after the wait began, or after ` + "`" + `--since <number>` + "`" + `. A
-  code the application's own request or an earlier wait already replaced is
-  never returned. When none has arrived it asks the branch's auth for one, once,
-  and waits out GoTrue's cooldown inside ` + "`" + `--timeout` + "`" + `; if the cooldown is longer
-  than the time left it says how many seconds remain. ` + "`" + `--no-mint` + "`" + ` only waits for
-  what arrives.
-* The runner reads the inbox before it presses the button only to learn where
-  the numbering stood, and asks for the code after the button, so the
-  application's own request always comes first.
-* A code is minted with ` + "`" + `redirect_to` + "`" + ` set to the environment's own address. A
-  link whose redirect leads anywhere else is withheld and only the code is
-  shown. At ` + "`" + `af up` + "`" + ` the branch's site URL and redirect allow list are set to the
-  environment's address, on the environment's own branch only; the call is
-  refused for production and for the default branch.
-* Two waits for one persona at the same time share one code.
+## Where the account is created
 
-A persona's ` + "`" + `role:` + "`" + ` is the application's own word for the role. On Supabase it is
-written to ` + "`" + `user_metadata.role` + "`" + `, and the database role in the token
-(` + "`" + `auth.users.role` + "`" + `) is always ` + "`" + `authenticated` + "`" + `, because the database API runs every query
-as that role and an application role such as ` + "`" + `member` + "`" + ` is not a database role.
+Antifailure picks an adapter from your packages and your database, and what it finds in the
+database wins. Set ` + "`" + `auth.adapter` + "`" + ` to choose one yourself.
 
-Known limits: a code made by the engine is numbered one above everything the
-inbox holds, so a capture that arrives later can share a number with it; and
-all of this was written against fake auth and management servers, so a run on a
-real branch is still to be proven.
-
-` + "`" + `af init` + "`" + ` writes ` + "`" + `login: session` + "`" + ` for the personas when the project has a
-Supabase directory and the source calls ` + "`" + `signInWithOtp` + "`" + ` with an email and never
-` + "`" + `signInWithPassword` + "`" + `, and ` + "`" + `login: email_code` + "`" + ` with the sign in page's ` + "`" + `sign_in_path` + "`" + ` when it
-finds one for the same source without one.
-
-A persona set to ` + "`" + `none` + "`" + ` has no account, so nothing is created for it and your
-application does not need anywhere to put one. That is the shape an API with no
-sign in has, and until it was actually run, such a manifest was refused with
-"no users table could be found" for an account that was never going to be used.
-A workflow still has to name a persona, because a workflow runs as somebody
-even when that somebody is a visitor who never signed in.
-
-## Where personas come from
-
-They are created before the agents run, by an authentication adapter, and the
-adapter is chosen for you. A repository that depends on ` + "`" + `@supabase/supabase-js` + "`" + `
-gets the Supabase adapter written into its manifest by ` + "`" + `af init` + "`" + `; at run time
-the engine looks at the branch's actual schema, and what it finds there wins,
-because a table is a fact and a dependency list is an intention.
-
-| Adapter | Where the persona is created | Chosen when |
+| Adapter | Where the user is created | Chosen when |
 | --- | --- | --- |
 | ` + "`" + `direct` + "`" + ` | Your own users table | You own authentication |
-| ` + "`" + `supabase` + "`" + ` | Supabase's ` + "`" + `auth` + "`" + ` schema, in the branch | ` + "`" + `@supabase/supabase-js` + "`" + ` and friends |
+| ` + "`" + `supabase` + "`" + ` | Supabase's ` + "`" + `auth` + "`" + ` schema, in the branch | ` + "`" + `@supabase/supabase-js` + "`" + ` and similar packages |
 | ` + "`" + `supabase_api` + "`" + ` | A Supabase project's auth admin API | You set it, and give a project URL |
 | ` + "`" + `nextauth` + "`" + ` | The NextAuth and Auth.js tables | ` + "`" + `next-auth` + "`" + `, ` + "`" + `@auth/core` + "`" + ` |
-| ` + "`" + `clerk` + "`" + ` | Clerk, through its backend API | ` + "`" + `@clerk/nextjs` + "`" + ` and friends |
-| ` + "`" + `auth0` + "`" + ` | Auth0, through the Management API | ` + "`" + `auth0` + "`" + `, ` + "`" + `@auth0/nextjs-auth0` + "`" + ` |
+| ` + "`" + `clerk` + "`" + ` | Clerk's API | ` + "`" + `@clerk/nextjs` + "`" + ` and similar packages |
+| ` + "`" + `auth0` + "`" + ` | Auth0's Management API | ` + "`" + `auth0` + "`" + `, ` + "`" + `@auth0/nextjs-auth0` + "`" + ` |
 | ` + "`" + `workos` + "`" + ` | WorkOS User Management | ` + "`" + `@workos-inc/node` + "`" + ` |
 | ` + "`" + `seed` + "`" + ` | A command you name | Nothing else fits |
 
-Provisioning is idempotent and reconciles rather than duplicates. That matters
-because a golden is a masked copy of production, so a persona's address may
-already be there as a real user who has since been masked. Two rows with one
-email is a broken fixture that looks exactly like a broken application, and
-takes a day to find. Running twice is safe, which is also what lets a persona
-be created once in the golden and reconciled again on every branch.
+If the address already exists, the account is updated. Passwords and secrets are derived
+from the environment and the user's name, and are never stored. Each environment has
+different ones.
 
-Passwords and TOTP secrets are derived from the environment and the persona
-name, never stored and never transmitted. The adapter that writes the hash and
-the runner that types the password compute the same value independently. Two
-branches of the same repository therefore have different passwords for the same
-persona, and neither is a secret that outlives its branch.
+### Your own users table
 
-## Sessions do not survive
-
-Masking rewrites a customer's name and address. It does not touch the row in
-` + "`" + `auth.sessions` + "`" + ` that still authenticates as them, because a session token is
-not personal data by any rule a scanner applies. A branch published with those
-rows intact hands anybody who can reach it a working login belonging to a real
-person.
-
-So provisioning empties the session and token tables of whichever scheme is in
-use, every time. If your application keeps its own alongside the framework's,
-name them:
-
-` + "`" + "`" + "`" + `yaml
-auth:
-  sessions: [app_sessions, api_tokens]
-` + "`" + "`" + "`" + `
-
-## Hosted providers
-
-Clerk, Auth0 and WorkOS will not accept a row written into a table, because the
-table is not in your database. Personas are created through their APIs instead,
-and they need somewhere that is not production to create them:
-
-` + "`" + "`" + "`" + `yaml
-auth:
-  adapter: clerk
-  token_env: CLERK_SECRET_KEY
-  sandbox: true
-` + "`" + "`" + "`" + `
-
-` + "`" + `token_env` + "`" + ` is the name of the variable holding the admin key, never the key
-itself. ` + "`" + `sandbox: true` + "`" + ` says that the tenant the key belongs to is a
-development instance, a sandbox or a staging environment. Without it,
-provisioning refuses:
-
-` + "`" + "`" + "`" + `
-AF-DB-020 Personas cannot be provisioned because clerk creates users only
-through its own API, and no sandbox tenant is configured.
-` + "`" + "`" + "`" + `
-
-That refusal is deliberate and ` + "`" + `af init` + "`" + ` will never set ` + "`" + `sandbox` + "`" + ` for you. The
-only tenant left to fall back to is the production one, and a persona created
-there is a real user of your real product with a password Antifailure
-generated. It is the one setting that has to come from a person.
-
-### A hosted persona's credentials
-
-A hosted provider keeps one account per address, so every environment that
-reaches the tenant uses the same account. Its password and second factor are
-derived from the tenant's admin token, the one ` + "`" + `token_env` + "`" + ` names, so every
-environment arrives at the same values and one environment's ` + "`" + `af up` + "`" + ` does not
-lock another out. Two rules follow from that.
-
-- Environments that share a tenant share its admin token. Two environments
-  that reach one tenant with different tokens, such as two Auth0 machine to
-  machine clients, derive different passwords and overwrite each other's on
-  every ` + "`" + `af up` + "`" + `.
-- Rotating the admin token changes every persona's password. The next ` + "`" + `af up` + "`" + `
-  finds each account and sets the new one, so there is nothing to do by hand.
-
-An empty admin token is refused with AF-DB-025 rather than used.
-
-### What ` + "`" + `af down` + "`" + ` leaves in the tenant
-
-` + "`" + `af down` + "`" + ` does not delete a hosted persona, because the account does not belong
-to one environment: another environment reaching the same tenant may be signed
-in with it. So one account per persona address stays in the tenant after the
-last environment is gone. To remove it, delete the user with that address in the
-provider's dashboard or through its admin API, and the next ` + "`" + `af up` + "`" + ` creates it
-again:
-
-- Clerk: Users in the development instance, or ` + "`" + `DELETE /v1/users/{id}` + "`" + `.
-- Auth0: User Management, then Users, or ` + "`" + `DELETE /api/v2/users/{id}` + "`" + `.
-- WorkOS: User Management, then Users, or ` + "`" + `DELETE /user_management/users/{id}` + "`" + `.
-- Supabase: Authentication, then Users, or ` + "`" + `DELETE /auth/v1/admin/users/{id}` + "`" + `.
-
-## An application that owns its users
-
-With no ` + "`" + `auth` + "`" + ` block the engine looks for a users table and reads its columns.
-Where the names are not ones it would guess, say them:
+Name the columns if Antifailure does not find them:
 
 ` + "`" + "`" + "`" + `yaml
 auth:
@@ -15290,9 +13119,8 @@ auth:
     timestamps: [created_at, updated_at]
 ` + "`" + "`" + "`" + `
 
-Passwords are hashed with bcrypt at cost 10, which is what most frameworks
-write. If your application's rules are stricter than the generator, say so, and
-the generated password is shaped to fit rather than being refused at sign in:
+Passwords are hashed with bcrypt at cost 10. If your app has password rules, state them so
+the generated password fits:
 
 ` + "`" + "`" + "`" + `yaml
 auth:
@@ -15301,10 +13129,43 @@ auth:
     forbid: "!"
 ` + "`" + "`" + "`" + `
 
-## ` + "`" + `seed` + "`" + `
+### Clerk, Auth0 and WorkOS
 
-For anything else. The command runs once per persona, against the branch, with
-the persona in its environment:
+These create users through the provider's API, so you need a development or sandbox tenant:
+
+` + "`" + "`" + "`" + `yaml
+auth:
+  adapter: clerk
+  token_env: CLERK_SECRET_KEY
+  sandbox: true
+` + "`" + "`" + "`" + `
+
+` + "`" + `token_env` + "`" + ` is the name of the variable that holds the admin key. **Set ` + "`" + `sandbox: true` + "`" + `
+only if the key belongs to a tenant that is not production.** Without it, Antifailure
+refuses to create users:
+
+` + "`" + "`" + "`" + `
+AF-DB-020 Personas cannot be provisioned because clerk creates users only
+through its own API, and no sandbox tenant is configured.
+` + "`" + "`" + "`" + `
+
+` + "`" + `af init` + "`" + ` never sets it for you.
+
+- **Use one admin key per tenant.** The password is derived from the key. Two environments
+  with different keys for one tenant overwrite each other's passwords.
+- If you change the key, the next ` + "`" + `af up` + "`" + ` sets the new passwords. An empty key is refused
+  with ` + "`" + `AF-DB-025` + "`" + `.
+- **` + "`" + `af down` + "`" + ` leaves these accounts in the tenant**, because another environment may use
+  them. To remove one, delete the user in the provider. The next ` + "`" + `af up` + "`" + ` creates it again.
+
+| Provider | Where to delete the user | API |
+| --- | --- | --- |
+| Clerk | Users | ` + "`" + `DELETE /v1/users/{id}` + "`" + ` |
+| Auth0 | User Management, then Users | ` + "`" + `DELETE /api/v2/users/{id}` + "`" + ` |
+| WorkOS | User Management, then Users | ` + "`" + `DELETE /user_management/users/{id}` + "`" + ` |
+| Supabase | Authentication, then Users | ` + "`" + `DELETE /auth/v1/admin/users/{id}` + "`" + ` |
+
+### Your own command
 
 ` + "`" + "`" + "`" + `yaml
 auth:
@@ -15312,62 +13173,85 @@ auth:
   seed: npm run seed:persona
 ` + "`" + "`" + "`" + `
 
+The command runs once for each test user, with these variables:
+
 | Variable | What it holds |
 | --- | --- |
-| ` + "`" + `AF_PERSONA_NAME` + "`" + ` | The persona's name |
-| ` + "`" + `AF_PERSONA_EMAIL` + "`" + ` | Its address |
-| ` + "`" + `AF_PERSONA_PHONE` + "`" + ` | Its number, for ` + "`" + `sms_code` + "`" + ` |
-| ` + "`" + `AF_PERSONA_ROLE` + "`" + ` | Its role |
-| ` + "`" + `AF_PERSONA_LOGIN` + "`" + ` | Its login strategy |
+| ` + "`" + `AF_PERSONA_NAME` + "`" + ` | The user's name |
+| ` + "`" + `AF_PERSONA_EMAIL` + "`" + ` | The address |
+| ` + "`" + `AF_PERSONA_PHONE` + "`" + ` | The number, for ` + "`" + `sms_code` + "`" + ` |
+| ` + "`" + `AF_PERSONA_ROLE` + "`" + ` | The role |
+| ` + "`" + `AF_PERSONA_LOGIN` + "`" + ` | How the user signs in |
 | ` + "`" + `AF_PERSONA_PASSWORD` + "`" + ` | The password it must end up with |
-| ` + "`" + `AF_PERSONA_TOTP_SECRET` + "`" + ` | The base32 secret to enrol, when ` + "`" + `mfa` + "`" + ` is set |
+| ` + "`" + `AF_PERSONA_TOTP_SECRET` + "`" + ` | The base32 secret to enroll, when ` + "`" + `mfa` + "`" + ` is set |
 | ` + "`" + `AF_PERSONA_MFA` + "`" + ` | ` + "`" + `1` + "`" + ` when a second factor is wanted |
 | ` + "`" + `AF_PERSONA_ATTRIBUTES` + "`" + ` | The attributes, as a JSON object |
-| ` + "`" + `AF_DATABASE_URL` + "`" + ` | The branch to write to, also as ` + "`" + `DATABASE_URL` + "`" + ` |
+| ` + "`" + `AF_DATABASE_URL` + "`" + ` | The database to write to, also as ` + "`" + `DATABASE_URL` + "`" + ` |
 
-Two rules. It must be idempotent, because it runs again on every branch. And it
-must exit non zero if it did not create the account, because an exit code of
-zero is read as "the persona exists", and an agent told about an account that
-was never created reports the application refusing a correct password.
+- It must be safe to run twice, because it runs again on every branch.
+- It must exit with an error if it did not create the account.
+- It can print the account's id on its last line.
 
-It can print the account's identifier on its last line, and that is recorded.
-Anything else it prints is ignored unless it fails, in which case its output is
-what explains why.
+## Real sessions are removed
 
-## ` + "`" + `sign_in_path` + "`" + `
+Masking does not remove session tokens, and a real one could still sign in as a customer.
+So Antifailure empties the session and token tables of the adapter in use. **If your app
+has its own, list them**, or they stay in the copy:
 
-Where this persona's sign-in form is, when it is not where the workflow starts.
+` + "`" + "`" + "`" + `yaml
+auth:
+  sessions: [app_sessions, api_tokens]
+` + "`" + "`" + "`" + `
+
+## Emailed codes on a Supabase branch
+
+Antifailure turns off your production mail provider on each environment's Supabase branch.
+If it cannot confirm that, ` + "`" + `af up` + "`" + ` stops, removes the environment and exits with
+` + "`" + `AF-DB-050` + "`" + `. The branch then only has Supabase's own mailer. That mailer
+[sends only to your project's team](https://supabase.com/docs/guides/auth/auth-smtp), at
+two messages an hour. So a page that emails a code to a test user does not work.
+
+**Use ` + "`" + `login: session` + "`" + `.** ` + "`" + `af init` + "`" + ` drafts it when your code calls ` + "`" + `signInWithOtp` + "`" + ` with an
+email and never ` + "`" + `signInWithPassword` + "`" + `. The environment gets a code from the branch, verifies
+it, and gives the browser the session. The report says that the sign in page was not used.
 
 ` + "`" + "`" + "`" + `yaml
 personas:
-  - name: operator
-    role: owner
-    login: password
-    sign_in_path: /admin
+  - name: owner
+    email: owner@example.test
+    role: admin
+    login: session
+    session_storage: cookie   # optional; detected from package.json when absent
 ` + "`" + "`" + "`" + `
 
-The runner looks for a sign-in form at the workflow's start path first, then at
-the usual paths. That is right for the persona the workflow acts as, and wrong
-for one whose form is somewhere else on the same origin: an operator portal at
-` + "`" + `/admin` + "`" + ` beside a console that answers every other route with the console's own
-sign-in screen. Without this the runner finds the console's email field at the
-start path and types an operator's address into the wrong form. A persona's own
-path is tried ahead of the workflow's.
+**To test the sign in page itself, use ` + "`" + `login: email_code` + "`" + `** and give the branch an SMTP
+server of your own that Supabase can reach. Supabase accepting SMTP settings on a branch
+project has not been tested.
 
-## ` + "`" + `attributes` + "`" + `
+` + "`" + `role` + "`" + ` is written to ` + "`" + `user_metadata.role` + "`" + `. The database role stays ` + "`" + `authenticated` + "`" + `.
 
-Anything your application reads to decide what a user sees: plan, feature
-flags, onboarding state. An attribute with a column of its own goes there; the
-rest go to the scheme's JSON column, which for Supabase is
-` + "`" + `raw_user_meta_data` + "`" + `. An attribute with nowhere to go is an error rather than a
-silent omission, because a persona quietly in the wrong state fails a workflow
-for a reason nobody can see.
+### Read a code yourself
 
-Use them to reach states that are otherwise hard to arrange. A persona that has
-never onboarded is one line here and twenty minutes of clicking otherwise.
+` + "`" + "`" + "`" + `sh
+af inbox wait --persona owner
+` + "`" + "`" + "`" + `
+
+This returns the newest code sent after the wait began, or after ` + "`" + `--since <number>` + "`" + `. If none
+arrives, it asks the branch for one, once. Supabase allows one code per address every 60
+seconds, so it may have to wait, up to ` + "`" + `--timeout` + "`" + `. ` + "`" + `--no-mint` + "`" + ` only waits. ` + "`" + `af inbox list` + "`" + `
+never makes a code.
+
+The link in a code's message must lead to the environment's own address. If it does not, only
+the code is shown.
+
+Known limits:
+
+- A message that arrives late can share a number with a code Antifailure made.
+- Sign in by session was tested against simulated Supabase servers, and still has to be
+  proven on a real branch.
 
 Related: [workflows](/docs/guides/workflows), [the inbox](/docs/guides/inbox),
-[agents](/docs/concepts/agents).
+[user flow tests](/docs/concepts/agents).
 `,
 	"guides/pipelines.md": `---
 title: A pipeline with a worker, storage and third parties
@@ -17043,13 +14927,14 @@ Related: [egress](/docs/concepts/egress), [mocking](/docs/guides/mocking),
 `,
 	"guides/workflows.md": `---
 title: Workflows
-description: Writing a description an agent can follow and a verdict can be decided against.
+description: Write a task in plain English for an agent to do in your app, and say what must be true at the end.
 sidebar:
   order: 8
 ---
 
-A workflow is one thing a user does, described well enough that somebody who
-had never seen your product could do it.
+A workflow is one task a user does in your app. You describe it in
+` + "`" + `antifailure.yaml` + "`" + `, and an agent does it in a real browser when you run ` + "`" + `af test` + "`" + `. See
+[user flow tests](/docs/concepts/agents) for how the agent works.
 
 ` + "`" + "`" + "`" + `yaml
 workflows:
@@ -17068,77 +14953,75 @@ workflows:
     tags: [billing]
 ` + "`" + "`" + "`" + `
 
-## Writing a good description
+` + "`" + "`" + "`" + `sh
+af test                   # run them all
+af test --only subscribe  # run one
+` + "`" + "`" + "`" + `
 
-Say what a person is trying to achieve and what they would check. Do not say
-which element to click.
+| Setting | Default | What it does |
+| --- | --- | --- |
+| ` + "`" + `description` + "`" + ` | none | What to do. |
+| ` + "`" + `expect` + "`" + ` | none | What must be true at the end. |
+| ` + "`" + `persona` + "`" + ` | the first one | The [test user](/docs/guides/personas) to sign in as. |
+| ` + "`" + `personas` + "`" + ` | none | Several test users to sign in as, in order. Use it in place of ` + "`" + `persona` + "`" + `. |
+| ` + "`" + `start_path` + "`" + ` | ` + "`" + `/` + "`" + ` | Where to begin. Start deep in the app to save steps. |
+| ` + "`" + `independent` + "`" + ` | ` + "`" + `false` + "`" + ` | May run at the same time as its neighbors. |
+| ` + "`" + `budget.steps` + "`" + ` | ` + "`" + `60` + "`" + ` | The most actions in one attempt. |
+| ` + "`" + `budget.duration` + "`" + ` | ` + "`" + `10m` + "`" + ` | The most time for the workflow, retries included. |
+| ` + "`" + `surface` + "`" + ` | ` + "`" + `web` + "`" + ` | What the workflow drives. |
+| ` + "`" + `tags` + "`" + ` | none | Labels for people who read the file. No command uses them. |
 
-Bad, because it breaks when the button moves and passes when the flow breaks:
+## Write a good description
+
+Say what the person wants to do and what they would check. Do not name elements.
+
+This breaks when a button moves:
 
 > Click ` + "`" + `#signup-btn` + "`" + `, fill ` + "`" + `#email` + "`" + `, click ` + "`" + `#submit` + "`" + `.
 
-Good, because it fails when the flow fails:
+This fails when the flow fails:
 
 > Sign up with a fresh email address. Complete every required field and submit.
 > You should land on a signed in page, not back on the form with an error.
 
-Name the negative case where there is one. "not back on the form with an error"
-is the sentence that turns a vague pass into a real one.
+Say what a failure looks like, as "not back on the form with an error" does here.
 
-## ` + "`" + `expect` + "`" + ` decides the verdict
+**With no model key**, the agent presses common buttons such as sign up, continue and
+subscribe. If your page uses other words, name the button by its label:
 
-` + "`" + `description` + "`" + ` is the task; ` + "`" + `expect` + "`" + ` is the outcome. Each line is checked
-independently, and a workflow with no ` + "`" + `expect` + "`" + ` can be reported as finished by an
-agent that clicked around and achieved nothing.
+` + "`" + "`" + "`" + `yaml
+    description: >
+      Open the application from Preview Applicant, press Mark reviewed, and
+      confirm the waiting queue is empty afterwards.
+` + "`" + "`" + "`" + `
 
-Expectations can name things outside the browser. "A welcome message arrives in
-the inbox" is checked against [the inbox](/docs/guides/inbox), which is why capture
-mode exists.
+## Say what must be true
 
-## Quote a sentence the page either shows or does not
+Write each ` + "`" + `expect` + "`" + ` line about the page where the workflow ends. A workflow with no
+` + "`" + `expect` + "`" + ` can finish without proving anything. A line can also be about an email: "A
+welcome message arrives in the inbox" is checked against
+[the inbox](/docs/guides/inbox).
 
-An ordinary expectation is a sentence about the product, and it is judged by how
-many of its meaningful words appear on the page. Two thirds of them is enough,
-because an expectation carries connective words no page repeats and requiring
-all of them would mean writing expectations for the matcher instead of for a
-person.
+With no model key, a line holds when two thirds of its words are on the page. Words
+shorter than three letters and surrounding punctuation are ignored. Words such as
+` + "`" + `total_cents` + "`" + `, ` + "`" + `v1.2.3` + "`" + ` and ` + "`" + `application/json` + "`" + ` must appear exactly.
 
-A word is read as you wrote it. The punctuation wrapped around it is ignored, so
-a sentence's final full stop and a bracketed aside cost nothing, and the
-characters inside a word are kept, so ` + "`" + `total_cents` + "`" + `, ` + "`" + `order_id` + "`" + `, ` + "`" + `v1.2.3` + "`" + ` and
-` + "`" + `application/json` + "`" + ` are looked for on the page exactly that way. A word of fewer
-than three letters carries no weight. An expectation left with no word to look
-for is named in the run's own report rather than reported as an unclear page.
-
-That reading is wrong for a page that renders one specific sentence when
-something works and a different one when it does not, which is the ordinary case
-for a form. Put such a sentence in double quotes and it is required on the page
-character for character, up to case and runs of whitespace:
+**Two thirds is easy to reach on a page with a lot of text.** When your app shows an
+exact message, put it in double quotes:
 
 ` + "`" + "`" + "`" + `yaml
 expect:
   - '"It is written down."'
 ` + "`" + "`" + "`" + `
 
-Two thirds of the words is a low bar on a page with four thousand characters of
-prose on it. Our own careers page is the case that earned this: the control
-plane's refusal, "Use a public http or https link without credentials", scores
-six of its seven words against that page before the form has been touched,
-because ` + "`" + `public` + "`" + `, ` + "`" + `link` + "`" + `, ` + "`" + `use` + "`" + `, ` + "`" + `credentials` + "`" + ` and an install command containing
-` + "`" + `https` + "`" + ` are all already on it. The expectation was satisfied before the agent
-did anything, and the workflow passed in one step over a form it never
-submitted.
+The page must then show that text exactly, apart from upper case and extra spaces. If it
+is missing, the workflow fails. An ordinary line that is unclear ends as ` + "`" + `unverified` + "`" + `.
+That does not fail the run unless every workflow ends that way.
 
-A quoted expectation that is absent is a FAILURE rather than an unclear result.
-A string is on the page or it is not, and there is no third answer to hedge
-towards. That is the difference that matters: an unclear result is ` + "`" + `unverified` + "`" + `,
-and ` + "`" + `unverified` + "`" + ` exits zero.
+## Sign in as more than one person
 
-## Signing in as more than one person
-
-Most workflows sign in as one persona. A workflow about somebody who holds more
-than one session at once names them as a list instead, and the runner signs in
-as each in turn, in the same browser, so the cookies accumulate:
+Some people hold two sessions, such as an operator who is also a customer. List the test
+users in order:
 
 ` + "`" + "`" + "`" + `yaml
 workflows:
@@ -17153,128 +15036,48 @@ workflows:
       - '"Checkout is not available on this control plane."'
 ` + "`" + "`" + "`" + `
 
-The last persona named is the one the workflow acts as; the ones before it are
-signed in first and kept. ` + "`" + `personas` + "`" + ` and ` + "`" + `persona` + "`" + ` are mutually exclusive. This
-is for a real product state that a single login cannot reach: an operator who is
-also a customer holds a session in each of two independent tables at once, and a
-request that carries both is a case a workflow signed in as one identity can
-never produce. A persona whose sign-in form is not where the workflow starts
-says so with [` + "`" + `sign_in_path` + "`" + `](/docs/guides/personas), which the runner tries
-before the usual paths.
+Each one signs in, in the same browser, and the workflow acts as the last. You cannot set
+both ` + "`" + `persona` + "`" + ` and ` + "`" + `personas` + "`" + `. If a sign in form is on another page, set
+[` + "`" + `sign_in_path` + "`" + `](/docs/guides/personas) on that test user.
 
-## Naming a button
+## Order
 
-Without a model key the runner presses the controls every application shares:
-sign up, continue, subscribe, the button that sends a form it has just filled.
-A page with no shared shape, an operator's review queue say, gets nothing
-pressed and a run that says so. Name the control in the description by the
-label a person reads:
+Workflows run in the order you write them and share one environment. Put sign up first,
+then what depends on it. Set ` + "`" + `independent: true` + "`" + ` on workflows that can run together. See
+[independent workflows](/docs/concepts/agents#independent-workflows).
 
-` + "`" + "`" + "`" + `yaml
-    description: >
-      Open the application from Preview Applicant, press Mark reviewed, and
-      confirm the waiting queue is empty afterwards.
-` + "`" + "`" + "`" + `
+## When a limit is reached
 
-A control whose whole visible label appears in the description is pressed once
-the shared words have nothing left to offer, in the order the description
-mentions them. This is a label, not a selector, and it still says nothing about
-when: a control is pressed when it is on the page and not before. The sign-in
-vocabulary is never pressed this way, because every description says "sign in"
-somewhere and the runner already did.
-
-## Ordering
-
-Workflows share an environment and run in order, because a subscription usually
-needs an account. ` + "`" + `independent: true` + "`" + ` opts one out of that: a run of independent
-workflows in a row runs at the same time, up to four at once, and a workflow
-that is not independent still runs alone, in its place. The
-[agents page](/docs/concepts/agents#independent-workflows) lists exactly what
-runs together and how to change the limit.
-
-Order the file the way a user meets the product: sign up, then the first useful
-thing, then the thing you charge for.
-
-## Budgets
-
-` + "`" + "`" + "`" + `yaml
-    budget:
-      steps: 50
-      duration: 3m
-` + "`" + "`" + "`" + `
-
-The step budget is the most actions one attempt may take. A workflow that uses
-every step passes if everything it expected is visible on the page it reached,
-fails if that page answered with an HTTP error, and otherwise ends as blocked
-with the step budget named:
+A workflow that uses every step passes if the page shows everything it expected. It fails
+if the page answered with an HTTP error. Otherwise it ends as ` + "`" + `blocked` + "`" + `, which is not a
+failure of your change:
 
 ` + "`" + "`" + "`" + `
 Stopped at its budget of 50 steps: the page it reached does not show what was
 expected.
 ` + "`" + "`" + "`" + `
 
-The time budget covers the whole workflow, retries included. A workflow that
-reaches it is stopped where it is and ends as blocked with the budget named, and
-no further attempt starts:
+A workflow that runs out of time also ends as ` + "`" + `blocked` + "`" + `, with no further attempt:
 
 ` + "`" + "`" + "`" + `
 Stopped at its time budget of 3m, 3m into the workflow on attempt 1, after:
 Open /billing: the plans are listed there.
 ` + "`" + "`" + "`" + `
 
-Either the budget is too small for a long flow, or the flow is genuinely hard
-to complete. The run's trace shows which: an agent going in circles looks
-different from one making steady progress and running out.
+Look at the run's trace. If the agent made steady progress, raise the limit. If it went in
+circles, the flow may be hard to complete.
 
-## ` + "`" + `start_path` + "`" + `
+## Test something other than a website
 
-Where to begin. Defaults to ` + "`" + `/` + "`" + `. Worth setting for a workflow that starts deep
-in the application, so the agent does not spend its budget navigating to the
-starting line.
+` + "`" + `surface` + "`" + ` can be ` + "`" + `web` + "`" + `, ` + "`" + `desktop` + "`" + `, ` + "`" + `ios` + "`" + ` or ` + "`" + `android` + "`" + `. If your version of ` + "`" + `af` + "`" + ` cannot drive
+the one you name, it says so when it reads the file.
 
-## ` + "`" + `surface` + "`" + `
+- ` + "`" + `surface: desktop` + "`" + ` also needs a [` + "`" + `desktop` + "`" + `](/docs/guides/desktop) block that names the
+  application.
+- For a command line program, use [` + "`" + `terminal_workflows` + "`" + `](/docs/guides/terminal).
+  ` + "`" + `surface: terminal` + "`" + ` is refused here.
 
-What the workflow drives. Defaults to ` + "`" + `web` + "`" + `, which is a browser.
-
-` + "`" + "`" + "`" + `yaml
-workflows:
-  - name: subscribe
-    surface: web
-    persona: owner
-    description: ...
-` + "`" + "`" + "`" + `
-
-The product knows five surfaces: ` + "`" + `web` + "`" + `, ` + "`" + `terminal` + "`" + `, ` + "`" + `desktop` + "`" + `, ` + "`" + `ios` + "`" + ` and
-` + "`" + `android` + "`" + `. All five may be written here, including the ones a build has no
-driver for, and that is deliberate. A build registers the drivers it carries,
-so a manifest naming a surface this build cannot drive is refused by name,
-against the surfaces that build actually has, which tells you far more than a
-schema saying the value is unknown. It is the same decision ` + "`" + `runtime.provider` + "`" + `
-documents for runtimes.
-
-The refusal happens twice, and neither half is redundant. The engine says it
-when it reads the manifest, so the answer arrives before an environment is
-built. The runner says it again before it drives anything, so a surface nothing
-drove can never come back green. A workflow refused that way is blocked, which
-counts against nobody, and the workflows beside it still run.
-
-` + "`" + `surface: desktop` + "`" + ` also needs a
-[` + "`" + `desktop` + "`" + `](/docs/guides/desktop) block saying which application the workflow
-is driven in, because there is no default the way there is a default address
-for a browser run. A workflow that names the surface without one is refused
-while the manifest is read, rather than after an environment has been built for
-a run that could never open anything.
-
-Write a terminal workflow in
-[` + "`" + `terminal_workflows` + "`" + `](/docs/guides/terminal) rather than here. It needs a
-program to run where a browser workflow needs a persona to sign in as, so the
-two do not share an entry; ` + "`" + `surface: terminal` + "`" + ` written here is refused with
-that sentence rather than treated as a typo.
-
-This is not ` + "`" + `change.rules[].surface` + "`" + `, which says what a changed FILE is. This
-says what a workflow DRIVES.
-
-Related: [agents](/docs/concepts/agents), [personas](/docs/guides/personas),
+Related: [user flow tests](/docs/concepts/agents), [test users](/docs/guides/personas),
 [desktop workflows](/docs/guides/desktop),
 [terminal workflows](/docs/guides/terminal).
 `,

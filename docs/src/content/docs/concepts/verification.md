@@ -1,143 +1,53 @@
 ---
-title: Verification
-description: Why a golden is scanned after masking, and why an unverified one cannot be branched.
+title: The personal data scan
+description: Antifailure scans each masked copy for personal data and secrets, and refuses to use a copy that has any.
 sidebar:
   order: 3
 ---
 
-Masking is a claim. Verification is a check.
-
-After the masking rules run, the engine scans the candidate for data that still
-looks like a person: addresses, card numbers, national identifiers, names in
-free text. If it finds anything, nothing is published. If it finds nothing, it
-signs a statement of what it scanned and what it found, and that statement is
-what makes the version branchable.
+After masking, Antifailure scans the copy of your database for data that still
+looks real. If it finds any, the copy is not published and no environment can use
+it. This catches the column you forgot to mask.
 
 ```
-copy ──> mask ──> scan ──> attestation ──> golden
+copy ──> mask ──> scan ──> signed scan report ──> masked copy
                     │
                     └── anything found: nothing is published
 ```
 
-## What the scan reads, and what it says it did not
+The scan runs in every `af golden refresh` and `af golden pull`. You can also run
+it yourself:
 
-Strings, JSON and XML are read as they are. Arrays, enums and extension types
-are read through their text form. A `bytea` column is decoded as UTF-8 where
-it decodes, because a secret pasted into a binary column is text in a binary
-coat. Numbers, times, booleans and identifiers the database generates are not
-read, because their text form cannot carry a sentence somebody typed.
-
-Anything else is listed as not readable by the scanner, with the type that made
-it so:
-
-```
-✓ clean  231 columns across 55 tables, 6111 rows sampled
-  ! public.provider_keys.ciphertext: 4 of 4 sampled values are binary rather than text and could not be read (masked by its rule)
-  0 columns copied unchanged with no rule.
+```sh
+af mask verify          # scan this environment's database
+af golden verify <ver>  # scan an existing masked copy again
 ```
 
-That line is the difference between "the scan found nothing" and "the scan
-found nothing in what it opened". Until it existed the scan read six text
-types and nothing else, said clean, and a `bytea` holding a sealed private key
-was neither read, nor skipped, nor counted. `af mask plan` on the same database
-listed it as copied unchanged. Two instruments, one database, opposite answers,
-and the one that said clean was the one that gated publication.
+## What it looks for
 
-The scan cannot fail every column it cannot read; an environment with no enum
-columns is no environment. It fails the narrow case where three facts line up:
-it cannot read the column, no masking rule covers it, and the name says what
-it holds.
+The scan reads up to 2,000 rows from each column and looks for:
 
-```
-AF-MSK-013 Verification could not read public.sso_connection_secrets.sp_private_key
-(bytea), no masking rule covers it, and its name says it holds a secret.
-  Next: Give public.sso_connection_secrets.sp_private_key a rule in
-  masking.yaml, nullify or hash_hex, and refresh the golden.
-```
+- email addresses, phone numbers and routable IP addresses
+- payment card numbers, IBANs and United States social security numbers
+- private keys, JSON Web Tokens, and credentials with a known provider prefix
+- Stripe identifiers such as `cus_`, `sub_`, `in_`, `pm_` and `price_`
 
-The words are `secret`, `key`, `token`, `private`, `ciphertext`, `password` and
-`credential`, in the table name or the column name. A rule on the column, any
-rule, turns the failure into a note.
+**It cannot recognize a person's name or a street address.** It also reads a
+sample, so it can miss a rare value. Your [masking rules](/docs/concepts/masking)
+are what protect those columns.
 
-## Third party identifiers
+A Stripe identifier is not a secret, but it points to one real customer. Mask it
+with `prefixed_id`, which the scan accepts.
 
-The detectors know Stripe's object identifier families as well as its secret
-keys: `cus_`, `sub_`, `in_`, `pm_`, `price_` and the rest, a prefix at the
-start of a token followed by a body of at least twelve letters and digits
-carrying a digit and a capital. A column of real customer ids trips it; a
-column masked with `prefixed_id` does not, because the masked body is lowercase
-hex. A Stripe identifier is not a secret, and it is exactly the kind of value
-the scan exists to catch: one that says which real customer a row belongs to,
-the same in every environment.
-
-## Columns copied unchanged
-
-The scan does not know the rules. The command that runs it does, and it hands
-the scan the list of columns masking copied unchanged because no rule covered
-them. The scan carries that list into its report, so the attestation records
-the count and the names, `af golden list` shows the count beside `verified`,
-and `inspect_goldens` returns it. A verified golden with 145 of these is a
-different thing from one with none, and the listing used to say `verified`
-about both.
-
-## Why the check is separate from the rules
-
-Because the rules are written by people. A column added last month has no rule,
-a rule can name the wrong column, and a `notes` field can hold an address
-somebody pasted into it. A masking pass that ran successfully proves the rules
-ran, not that the data is safe.
-
-Verification is the part that can say no.
-
-## Nothing branches an unverified golden
+## When it finds something
 
 ```
-AF-MSK-001 The golden gv_20260826120000_a1b2c3d4 has no valid verification
-attestation and cannot be branched.
-  Next: Run 'af golden verify gv_...'; a golden is branchable only once
-  verification has passed.
+AF-MSK-002 Verification found data matching payment-card in public.orders.notes.
+  Next: Add a masking rule for public.orders.notes and refresh the golden. The
+  value itself is never printed.
 ```
 
-This is enforced in code rather than in a checklist. It is the product's
-central promise: an environment cannot contain unmasked production data,
-because the only thing an environment can branch is a golden, and a golden is
-not a golden until the scan passed.
-
-**Where it is enforced differs by provider, and the difference is worth
-knowing.** Neon, Supabase and Database Lab check the attestation at branch time
-and refuse with `AF-MSK-001`. The Docker provider, which is the default on a
-laptop, refuses earlier instead: a refresh whose verification fails never
-commits an image, so there is no unverified golden in existence to branch. That
-is the stronger place to refuse, and it is why the conformance behaviour named
-below passes for it.
-
-**It is not equivalent, and this page used to say it was.** Two things follow
-from the Docker provider treating the existence of an image as the
-verification, and a reader relying on this page should have both:
-
-- A golden the provider lists is reported as verified because the image is
-  there, not because anything re-read the attestation.
-- Re-running `af golden verify` on a published golden and having it FAIL does
-  not stop that golden being branched again, because nothing marks it
-  unverified afterwards. On the other three providers the next branch is
-  refused.
-
-The conformance suite every provider runs has a behaviour for exactly this, so
-a provider written outside this repository is held to it too.
-
-## When the scan finds something
-
-```
-AF-MSK-002 Verification found data matching card number in orders.notes.
-  Next: Add a masking rule for orders.notes and refresh the golden. The value
-  itself is never printed.
-```
-
-The value is never printed, and it is never written to a log, an artifact, or a
-CI annotation. A finding that quoted the data would publish it in the output of
-the job that caught it.
-
-Add a rule and refresh:
+The value is never printed or logged. Add a rule and refresh:
 
 ```yaml
 # masking.yaml
@@ -148,40 +58,74 @@ rules:
     why: "customers paste anything into this field"
 ```
 
-If the column genuinely holds no personal data and the detector is wrong, say
-so explicitly rather than deleting the check:
+**There is no setting to ignore a finding.** A `preserve` rule copies the column
+unchanged, and the scan still reads it, so the same value fails again. If the
+finding is a false alarm, mask the column with a transform that keeps the shape
+your app needs. See [transforms](/docs/reference/transforms).
 
-```yaml
-  - table: orders
-    column: notes
-    transform: preserve
-    why: "internal fulfilment codes, never free text from a customer"
+## Columns it cannot read
+
+The scan reads text, JSON and XML directly. It reads arrays, enums and extension
+types as text, and decodes `bytea` as UTF-8 where it can. It skips numbers, times,
+booleans and generated identifiers.
+
+Any other column is listed in the result:
+
+```
+✓ clean  231 columns across 55 tables, 6111 rows sampled
+  ! public.provider_keys.ciphertext: 4 of 4 sampled values are binary rather than text and could not be read (masked by its rule)
+  0 columns copied unchanged with no rule.
 ```
 
-`preserve` is the exemption, and `why` is what makes it reviewable. An
-exemption with no sentence beside it is a decision nobody can check later, and
-`af mask plan` prints the sentence next to the column so it is read.
+The scan fails when it cannot read a column, no rule covers it, and its name
+suggests a secret:
 
-## The attestation
+```
+AF-MSK-013 Verification could not read public.sso_connection_secrets.sp_private_key
+(bytea), no masking rule covers it, and its name says it holds a secret.
+  Next: Give public.sso_connection_secrets.sp_private_key a rule in
+  masking.yaml, nullify or hash_hex, and refresh the golden.
+```
 
-A signed statement: which version, which rules, which detectors ran, how many
-rows and columns were scanned, which columns the scanner could not read, which
-columns masking copied unchanged with no rule, and what was found. It is stored with the golden
-so anyone holding an environment can read what was checked without asking the
-engine.
+The words it checks in table and column names are `secret`, `key`, `token`,
+`private`, `ciphertext`, `password` and `credential`. Any rule on the column turns
+the failure into a note.
 
-With the Neon provider it lives in the branch itself:
+The last line of the result counts columns that were copied unchanged because no
+rule covers them. `af golden list` shows the same count. Check those columns
+first.
+
+## A copy with no scan cannot be used
+
+`af up` only uses a copy that carries a scan report. Asking a hosted provider for
+a copy that was never scanned fails:
+
+```
+AF-MSK-001 The golden gv_20260826120000_a1b2c3d4 has no valid verification
+attestation and cannot be branched.
+  Next: Run 'af golden verify gv_...'; a golden is branchable only once
+  verification has passed.
+```
+
+**`af golden verify` does not withdraw a copy.** If a later scan of a published
+copy fails, the command reports it and exits with an error, but new environments
+can still use that copy. Fix the rule and run `af golden refresh`. The new version
+is used from then on.
+
+## The scan report
+
+The report is stored with the copy and called the attestation. It records the
+version, the masking rules, the detectors that ran, the rows and columns scanned,
+the columns it could not read, the columns copied with no rule, and what it found.
+
+With the Neon provider you can read it in the branch:
 
 ```sql
 SELECT version, rules_hash, created_at, attestation FROM _antifailure.golden;
 ```
 
-It is signed so that an altered copy can be told from the original.
-`af fidelity` reads the stored attestation back in a process that did not sign
-it and checks the signature before repeating what it says. What that proves is
-that the document was not changed after it was signed. It does not prove who
-signed it, because the verifying key is generated for each signature and
-travels inside the document, so a machine that trusts an attestation is
-trusting whoever was able to write it.
+The report is signed, and `af fidelity` checks the signature. The signature proves
+that the report did not change after it was signed. It does not prove who signed
+it, because each report carries its own key.
 
-Related: [masking](/docs/concepts/masking), [goldens](/docs/concepts/goldens).
+Related: [masking](/docs/concepts/masking), [masked copies](/docs/concepts/goldens).
