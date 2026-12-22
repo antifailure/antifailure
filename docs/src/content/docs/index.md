@@ -1,35 +1,29 @@
 ---
 title: Antifailure documentation
-description: A disposable copy of your production stack for every pull request, and what to read first.
+description: Test every pull request on a temporary copy of your app. Start here.
 ---
 
-Antifailure gives a branch its own environment: a masked copy of your production
-database, your services built and running, and a network that reaches nothing
-you did not name. Agents drive your real workflows against it and return
-verdicts with evidence. Then it is destroyed, and the destruction is proved
-rather than assumed.
+Antifailure makes a temporary copy of your app for each pull request. The copy has
+your services and your Postgres data with personal details masked. Antifailure tests
+your change there, reports what broke, and deletes the copy.
 
-Everything here runs on your own machine first. The hosted pieces are optional
-and come later.
+It runs on your own machine. You do not need an account.
 
 <div class="af-home-lead not-content">
   <a class="af-home-card" href="/docs/getting-started/quickstart">
     <span class="af-home-card-kicker">Start here</span>
     <span class="af-home-card-title">Quickstart</span>
-    <span class="af-home-card-body">From an empty machine to a running environment, and what each command
-    actually did. Needs Docker and a Postgres connection string. No account.</span>
+    <span class="af-home-card-body">Install Antifailure and run your first test. You need Docker.</span>
   </a>
   <a class="af-home-card" href="/docs/getting-started/pull-requests">
     <span class="af-home-card-kicker">Then</span>
-    <span class="af-home-card-title">An environment per pull request</span>
-    <span class="af-home-card-body">The same run inside GitHub Actions, with one comment on the pull request
-    that is edited in place. One file, which af init already wrote, and no server.</span>
+    <span class="af-home-card-title">Test every pull request</span>
+    <span class="af-home-card-body">Run it in GitHub Actions and get the results as a comment on the pull request.</span>
   </a>
   <a class="af-home-card" href="/docs/getting-started/hosted">
     <span class="af-home-card-kicker">When you need it</span>
-    <span class="af-home-card-title">When one machine is not enough</span>
-    <span class="af-home-card-body">What a control plane adds, why nothing depends on it, and the shortest
-    path to running one.</span>
+    <span class="af-home-card-title">The hosted service</span>
+    <span class="af-home-card-body">Share environments and results with your team.</span>
   </a>
 </div>
 
@@ -37,96 +31,75 @@ and come later.
 
 ```bash
 curl -fsSL https://antifailure.dev/install.sh | sh
-af init            # reads your repo, writes antifailure.yaml
-af golden refresh  # only if the manifest names a production database: set
-                   # that variable first, and this makes the masked copy once
-af up              # database branch from the golden, built services, sealed network
-af test            # agents run your workflows and return verdicts with evidence
-af down            # every resource it created, gone
+cd your-project
+af setup           # writes antifailure.yaml, starts a copy, runs your tests
 ```
 
-`af start` reports each of those as observed on this machine and names the
-next one, so it is the command to run when you are unsure where you are.
+After that you need three commands: `af up` starts a copy, `af test` tests your
+change, and `af down` deletes the copy. If you are unsure what to do next, run
+`af start`.
 
-The installer puts `af` under `~/.antifailure` and puts that on your PATH by
-appending one line to the startup file your login shell reads, printing the line
-and naming the file. [Quickstart](/docs/getting-started/quickstart) has the
-detail, including how to decline it.
+See [install options](/docs/getting-started/install) for Windows and other setups.
 
-## The ideas the rest depends on
+## How it works
 
-These pages carry the guarantees. Everything else is a consequence of them.
+Read these pages to understand what happens in a run.
 
 <div class="af-home-grid not-content">
   <a class="af-home-row" href="/docs/concepts/goldens">
-    <span class="af-home-row-title">Goldens</span>
-    <span class="af-home-row-body">How a masked copy of production is built once and branched cheaply.</span>
+    <span class="af-home-row-title">Masked copies</span>
+    <span class="af-home-row-body">How your database is copied once and shared by every environment.</span>
   </a>
   <a class="af-home-row" href="/docs/concepts/masking">
     <span class="af-home-row-title">Masking</span>
-    <span class="af-home-row-body">How identifiers are replaced, deterministically, and how that is proved.</span>
+    <span class="af-home-row-body">How personal data is replaced.</span>
   </a>
   <a class="af-home-row" href="/docs/concepts/verification">
     <span class="af-home-row-title">Verification</span>
-    <span class="af-home-row-body">Why an unverified golden cannot be branched, enforced in code.</span>
+    <span class="af-home-row-body">How each copy is scanned for personal data before use.</span>
   </a>
   <a class="af-home-row" href="/docs/concepts/egress">
-    <span class="af-home-row-title">Egress</span>
-    <span class="af-home-row-body">What an environment can reach, and the mode each host is given.</span>
+    <span class="af-home-row-title">Network rules</span>
+    <span class="af-home-row-body">How to block, mock or allow the APIs your app calls.</span>
   </a>
   <a class="af-home-row" href="/docs/concepts/agents">
-    <span class="af-home-row-title">Agents</span>
-    <span class="af-home-row-body">How a workflow written as a sentence becomes a run with evidence.</span>
+    <span class="af-home-row-title">User flow tests</span>
+    <span class="af-home-row-body">How agents try tasks in a real browser.</span>
   </a>
   <a class="af-home-row" href="/docs/concepts/journal">
-    <span class="af-home-row-title">The journal</span>
-    <span class="af-home-row-body">How a killed engine reconciles instead of leaking.</span>
+    <span class="af-home-row-title">Cleanup</span>
+    <span class="af-home-row-body">How everything is removed, even after a crash.</span>
   </a>
 </div>
 
 ## Look something up
 
-If you arrived from an error message, the code in it has its own page. The
-[error reference](/docs/reference/errors) lists every code the engine can
-return, what causes it, and what to do next.
+* [Errors](/docs/reference/errors): every error code and how to fix it.
+* [Commands](/docs/reference/cli): every command and option.
+* [Settings](/docs/reference/manifest): every key in `antifailure.yaml`.
+* [Masking functions](/docs/reference/transforms): every way to replace a value.
 
-Three of the four reference pages are checked against the thing they document,
-so they cannot drift: the [command reference](/docs/reference/cli) against the
-command tree, the [error reference](/docs/reference/errors) against the
-catalogue, and the [transform reference](/docs/reference/transforms) against the
-registry. A build gate fails if any of those stops matching.
+The settings page is written by hand. If it disagrees with the generated
+[schema page](/docs/reference/schemas/manifest-v1), trust the schema page.
 
-The [manifest reference](/docs/reference/manifest) is written by hand and no
-gate compares it to `schemas/manifest.v1.json`. The generated rendering of the
-schema is the [manifest schema page](/docs/reference/schemas/manifest-v1), and
-that is the one to trust where the two disagree.
+## Give the docs to your coding agent
 
-The rest of the documentation is in the sidebar: guides for a stack or a task,
-database providers, security, self-hosting, and the enterprise edition.
-
-## Hand it to an agent
-
-Every page on this site is available as plain text, and the whole of it is one
-file.
+The docs are also available as plain text.
 
 <div class="af-home-agent not-content">
   <a class="af-home-agent-link" href="/docs/llms-full.txt">
     <span class="af-home-agent-title">The whole documentation, as one file</span>
-    <span class="af-home-agent-body">Every page here as plain text, in the order the sidebar reads. Paste the
-    address into an assistant, or fetch it.</span>
+    <span class="af-home-agent-body">Every page in one text file.</span>
     <code>https://antifailure.dev/docs/llms-full.txt</code>
   </a>
   <a class="af-home-agent-link" href="/llms.txt">
-    <span class="af-home-agent-title">The index, for a crawler</span>
-    <span class="af-home-agent-body">What this product is and where each part of the site lives, in the
-    <code>llms.txt</code> convention.</span>
+    <span class="af-home-agent-title">A short index</span>
+    <span class="af-home-agent-body">What Antifailure is and where to find each page.</span>
     <code>https://antifailure.dev/llms.txt</code>
   </a>
 </div>
 
-One page on its own works the same way: add `.md` to any documentation address,
-or use the copy control in the bar at the top of every page. The address of this
-page as Markdown is [`/docs/index.md`](/docs/index.md).
+For one page, add `.md` to its address. This page is [`/docs/index.md`](/docs/index.md).
 
 <style>
   /* The documentation home.

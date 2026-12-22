@@ -570,6 +570,10 @@ starlight-theme-select select,
 .cms-doc-block h2 { max-width: 18ch; margin: 0 0 1rem; color: var(--color-gray-new-10); font-size: clamp(1.9rem,4vw,3.2rem); line-height: 1.08; letter-spacing: -.055em; font-weight: 400; }
 .cms-doc-block p { max-width: 65ch; margin: 0; font-size: 1rem; line-height: 1.7; }
 .cms-doc-rich p + p { margin-top: 1rem; }
+/* The reset sets list-style to none on every list, so numbered steps showed no
+ * numbers. Lists with a class are layout and keep their own style. */
+.sl-markdown-content ul:not([class], .not-content *) { list-style: disc; padding-left: 1.5rem; }
+.sl-markdown-content ol:not([class], .not-content *) { list-style: decimal; padding-left: 1.5rem; }
 .cms-doc-rich ul, .cms-doc-rich ol { margin: 1rem 0; padding-left: 1.5rem; }
 .cms-doc-rich ul { list-style: disc; }
 .cms-doc-rich ol { list-style: decimal; }

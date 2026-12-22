@@ -202,7 +202,8 @@ func main() {
 	if args := flag.Args(); len(args) > 0 {
 		*root = args[0]
 	}
-	if err := run(*root, os.Stdout); err != nil {
+	// Both halves always report, so one failure does not hide the other.
+	if err := errors.Join(run(*root, os.Stdout), runPlain(*root, os.Stdout)); err != nil {
 		fmt.Fprintf(os.Stderr, "\nprosecheck: %v\n", err)
 		os.Exit(1)
 	}

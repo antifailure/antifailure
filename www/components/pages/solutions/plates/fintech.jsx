@@ -61,7 +61,7 @@ export const PacketPath = () => (
         })}
       </ol>
     </Frame>
-    <Note tone="block" kicker="Fail closed" title="Real payment API blocked">
+    <Note tone="block" kicker="Blocked" title="Real payment API blocked">
       The test charge goes to a local Stripe simulator.
     </Note>
   </div>
