@@ -298,23 +298,23 @@ func (r Run) gaps() []gap {
 		g := gap{kind: gapFinding, finding: &f}
 		// A project that set the rule to fail has said that it is not normal.
 		if f.Rule == "chaos.integrity.checksums_off" && f.Level == LevelWarn {
+			// Counted with the warnings, where it is listed.
 			g.kind = gapExpectedChecks
-		}
-		if !repeats {
+		} else if !repeats {
 			g.n, g.one, g.many = 1, "finding that says something could not be checked", "findings that say something could not be checked"
 		}
 		out = append(out, g)
 	}
 
 	if c := r.Coverage; c != nil && c.Total > c.Exercised {
-		out = append(out, gap{kind: gapRoutes, one: fmt.Sprintf("%d of %d routes, which nothing opened", c.Total-c.Exercised, c.Total)})
+		out = append(out, gap{kind: gapRoutes, one: fmt.Sprintf("%d of %d routes were not opened", c.Total-c.Exercised, c.Total)})
 	}
 	for _, note := range r.allNotes() {
 		kind := noteKind(note)
 		if kind == gapNote {
 			add(kind, 1, "other check that did not run", "other checks that did not run", prose(plainNote(note)))
 		} else {
-			add(kind, 1, "limit that is normal, named below", "limits that are normal, each named below", prose(plainNote(note)))
+			add(kind, 1, "normal limit", "normal limits", prose(plainNote(note)))
 		}
 	}
 	return out

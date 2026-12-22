@@ -219,7 +219,7 @@ func (r Run) warningSection(docs string) string {
 	if len(warned) > 0 {
 		fmt.Fprintf(&b,
 			"A warning is a real finding about this change that does not fail the check. "+
-				"Which findings fail is the manifest's `policy` block. "+
+				"The `policy` block in antifailure.yaml sets which findings fail it. "+
 				"[What the verdicts mean](%s/concepts/verdicts)\n\n",
 			docs)
 	}

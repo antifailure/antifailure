@@ -52,11 +52,11 @@ func TestEveryGapHasARow(t *testing.T) {
 		}), "1 finding that says something could not be checked"},
 		{gapNote, couldNotTell, with(func(r *Run) { r.Notes = []string{"the security access probe could not run"} }), "1 other check that did not run"},
 
-		{gapExpectedNote, ready, with(func(r *Run) { r.Notes = []string{"no baseline, so query counts are not compared. Save one"} }), "1 limit that is normal, named below"},
+		{gapExpectedNote, ready, with(func(r *Run) { r.Notes = []string{"no baseline, so query counts are not compared. Save one"} }), "**Normal limits:** 1, listed below"},
 		{gapExpectedChecks, ready, with(func(r *Run) {
 			r.Findings = []Finding{{Rule: "chaos.integrity.checksums_off", Level: LevelWarn, Title: "Checksums are off."}}
-		}), "1 finding that says something could not be checked"},
-		{gapRoutes, ready, with(func(r *Run) { r.Coverage = &coverage.Report{Total: 5, Exercised: 2} }), "3 of 5 routes, which nothing opened"},
+		}), "1 warning"},
+		{gapRoutes, ready, with(func(r *Run) { r.Coverage = &coverage.Report{Total: 5, Exercised: 2} }), "**Normal limits:** 3 of 5 routes were not opened"},
 	}
 	covered := map[gapKind]bool{}
 	for _, row := range rows {
@@ -67,7 +67,10 @@ func TestEveryGapHasARow(t *testing.T) {
 		require.Equal(t, row.answer, row.run.readiness(), "%s", row.kind)
 		require.Equal(t, row.answer == ready, gapRules[row.kind].expected, "%s", row.kind)
 		require.NotEmpty(t, gapRules[row.kind].why, "%s has no reason written down", row.kind)
-		require.Contains(t, row.run.tally(), "**Not checked:** "+row.counted+".", "%s", row.kind)
+		tally := row.run.tally()
+		require.Contains(t, tally, row.counted+".", "%s", row.kind)
+		require.Equal(t, row.answer == couldNotTell, strings.Contains(tally, "**Not checked:** "+row.counted+"."), "%s", row.kind)
+		require.Equal(t, row.answer == ready, strings.Contains(tally, "Every check that was meant to run has an answer."), "%s", row.kind)
 		if g := got[0]; g.line != "" {
 			above, under, _ := strings.Cut(row.run.Markdown(), "<details>")
 			require.Equal(t, row.answer == couldNotTell, strings.Contains(above, g.line), "%s above the fold", row.kind)
@@ -164,6 +167,26 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 	} {
 		require.Equal(t, gapNote, noteKind(note), note)
 	}
+}
+
+// The sentence under the answer, the line of counts and the fold all say how many
+// warnings there are, and a finding above the fold is in none of them.
+func TestTheNumberOfWarningsIsTheSameEverywhere(t *testing.T) {
+	t.Parallel()
+	r := with(func(r *Run) {
+		r.Findings = []Finding{
+			{Rule: "masking", Level: LevelWarn, Title: "a"},
+			{Rule: "chaos.integrity.checksums_off", Level: LevelWarn, Title: "b"},
+		}
+	})
+	body := r.Markdown()
+	require.Contains(t, body, "Nothing failed, with 2 warnings.")
+	require.Contains(t, body, "1 workflow passed, 2 warnings.")
+	require.Contains(t, body, "<summary>2 warnings, and")
+
+	r.Findings[1].Rule = "security.secret_exposure.not_checked"
+	require.Contains(t, r.Headline(), "with 1 warning.")
+	require.Contains(t, r.tally(), "1 workflow passed, 1 warning.")
 }
 
 // The database checks give one sentence to the migration and to the statistics. It

@@ -587,7 +587,7 @@ func (r Run) Headline() string {
 	for _, w := range r.Workflows {
 		counts[read(w.Verdict)]++
 	}
-	_, warns := r.Counts()
+	warns := len(r.warnings())
 	verdict := r.Verdict()
 	// A drafted manifest's workflows are guesses about what the application
 	// does, and a run of them that reached no verdict has verified nothing

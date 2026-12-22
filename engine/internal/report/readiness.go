@@ -1,6 +1,7 @@
 package report
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
@@ -98,8 +99,11 @@ func (r Run) findingsAt(level Level, unlooked bool) []Finding {
 	return out
 }
 
-// tally is the one line of counts: what was checked and how it came out, then
-// what was not checked.
+// tally is the one line of counts: what was checked and how it came out, what was
+// meant to run and did not, and what a healthy run leaves out as well. The last
+// two are kept apart. A run where every check finished used to say that five
+// things were not checked, on every pull request, and nobody reads a line that
+// always says the same.
 func (r Run) tally() string {
 	var did, not []string
 	count := func(to *[]string, n int, one, many string) {
@@ -117,13 +121,22 @@ func (r Run) tally() string {
 	count(&did, r.invariantsHeld(), "invariant held", "invariants held")
 	count(&did, r.InvariantsViolated(), "invariant did not hold", "invariants did not hold")
 	count(&did, len(r.findingsAt(LevelFail, false)), "problem found", "problems found")
-	count(&did, len(r.findingsAt(LevelWarn, false)), "warning", "warnings")
+	count(&did, len(r.warnings()), "warning", "warnings")
 
 	// One phrase for each sort of gap, in the order the gaps come.
 	total := map[string]int{}
 	many := map[string]string{}
 	var order []string
+	routes, limits := "", 0
 	for _, g := range r.gaps() {
+		if g.kind == gapRoutes {
+			routes = g.one
+			continue
+		}
+		if g.expected() {
+			limits += g.n
+			continue
+		}
 		if g.one == "" {
 			continue
 		}
@@ -145,13 +158,21 @@ func (r Run) tally() string {
 	if len(did) > 0 {
 		line = "**Checked:** " + strings.Join(did, ", ") + "."
 	}
-	if len(not) == 0 {
-		if r.readiness() != ready {
-			return line
-		}
-		return line + " **Not checked:** nothing this run set out to do was left out."
+	if len(not) > 0 {
+		line += " **Not checked:** " + strings.Join(not, "; ") + "."
+	} else {
+		line += " Every check that was meant to run has an answer."
 	}
-	return line + " **Not checked:** " + strings.Join(not, "; ") + "."
+	more := plural(limits, "more is", "more are") + " listed below"
+	switch {
+	case routes != "" && limits > 0:
+		line += " **Normal limits:** " + routes + ", and " + more + "."
+	case routes != "":
+		line += " **Normal limits:** " + routes + "."
+	case limits > 0:
+		line += fmt.Sprintf(" **Normal limits:** %d, listed below.", limits)
+	}
+	return line
 }
 
 // unfinished says which goals have no complete result.

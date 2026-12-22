@@ -158,7 +158,7 @@ func TestTheProblemsAreAboveOneFoldAndEverythingElseIsUnderIt(t *testing.T) {
 
 	order := []string{"Not ready to merge", "2 problems to fix.", "**Server error on /runs**", "HTTP 500",
 		"- See it again: Follow user 5, then press Start. Or check out `125a586` and run `af ci`.", "- Fix: Read af logs.",
-		"**A column holds real data.**", "- See it again: check out `125a586` and run `af ci`.", "**Checked:**", "**Not checked:**"}
+		"**A column holds real data.**", "- See it again: check out `125a586` and run `af ci`.", "**Checked:**", "**Normal limits:**"}
 	at := -1
 	for _, want := range order {
 		next := strings.Index(above, want)
@@ -186,7 +186,8 @@ func TestTheCountsSayInWordsWhatWasNotChecked(t *testing.T) {
 	t.Parallel()
 	body := fullReport().Markdown()
 	require.Contains(t, body, "**Checked:** 1 workflow passed, 1 check passed, 1 invariant held, 2 problems found, 1 warning. "+
-		"**Not checked:** 1 of 2 routes, which nothing opened; 2 limits that are normal, each named below.\n")
+		"Every check that was meant to run has an answer. "+
+		"**Normal limits:** 1 of 2 routes were not opened, and 2 more are listed below.\n")
 
 	gaps := report.Run{
 		Declared:     4,
@@ -203,9 +204,9 @@ func TestTheCountsSayInWordsWhatWasNotChecked(t *testing.T) {
 		"1 invariant that could not be asked; behaviour under load; all of the exploration; "+
 		"whether the data is masked; recovery from a fault.\n")
 
-	require.Contains(t, run(pass("a")).Markdown(), "**Not checked:** nothing this run set out to do was left out.")
+	require.Contains(t, run(pass("a")).Markdown(), "**Checked:** 1 workflow passed. Every check that was meant to run has an answer.\n")
 	require.Contains(t, report.Run{}.Markdown(), "**Checked:** nothing. **Not checked:** the application, because no workflow ran.\n")
-	require.NotContains(t, report.Run{}.Markdown(), "was left out")
+	require.NotContains(t, report.Run{}.Markdown(), "has an answer")
 	require.Contains(t, report.Run{}.Markdown(), "- No workflow ran, because antifailure.yaml has none.\n")
 	require.Contains(t, report.Run{Declared: 3}.Markdown(), "- 3 workflows in antifailure.yaml never ran.\n")
 }
