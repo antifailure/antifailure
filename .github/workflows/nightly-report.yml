@@ -11,7 +11,7 @@
 #
 # WHY IT IS NOT A JOB INSIDE nightly.yml. Same reasoning as ci-watch.yml. A job
 # that judges the nightly from inside the nightly run would make a commit that
-# passed its own tests look red, and cd.yml gates on CI. Here the answer is loud and assignable
+# passed its own tests look red, and publish.yml gates on CI. Here the answer is loud and assignable
 # and blocks nothing.
 #
 # WHY IT ONLY FIRES FOR THE SLOW LANE. Pushes and pull requests run the fast

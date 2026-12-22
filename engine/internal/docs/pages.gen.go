@@ -7522,7 +7522,8 @@ bring it back with its checks if a feature is ever in that state again.
 
 ## Contributing
 
-Contributions are under the DCO, not a CLA. You keep your copyright. See
+There is no CLA and no sign-off to add. You keep your copyright, and what you
+contribute is licensed under the license of the directory it lands in. See
 ` + "`" + `CONTRIBUTING.md` + "`" + `.
 
 Related: [policy](/docs/enterprise/policy), [runtimes](/docs/enterprise/runtimes),
@@ -34737,9 +34738,9 @@ written for the person downloading a build rather than the person shipping one.
    prerelease is invisible to the installer, so nothing points at the build yet.
 5. **The build is promoted.** Promotion is the only step that moves the pointer
    the installer reads. It is covered in the next section.
-6. **The hosted service deploys the same commit.** ` + "`" + `.github/workflows/cd.yml` + "`" + `
-   deploys the hosted control plane from that commit, straight to production with
-   no staging hop. It never deploys a commit older than the one already live. See
+6. **The hosted service deploys on the push**, without waiting for the steps
+   above. ` + "`" + `.github/workflows/cd.yml` + "`" + ` puts the commit straight into production
+   and never deploys one older than the commit already live. See
    [Hosted deploys](#hosted-deploys).
 7. **The website deploys on every push** to ` + "`" + `main` + "`" + `.
 
@@ -34886,19 +34887,31 @@ including every ` + "`" + `v1.x.y` + "`" + ` release, are history and are never 
 
 ## Hosted deploys
 
-For continuous deploy, the ` + "`" + `production` + "`" + ` environment must have **no required
-reviewers rule**, so that a green commit on ` + "`" + `main` + "`" + ` reaches production without a
-person approving it. While the rule is on, each automatic run waits at the
-` + "`" + `production` + "`" + ` job for approval, which GitHub shows as a waiting job. Nothing
-reaches production until someone approves it. The rule is removed at the
-repository's environment settings.
+Every push to ` + "`" + `main` + "`" + ` starts a production deploy at once. It does not wait for
+CI, because the pull request already passed the same checks and branch protection
+keeps a red one out.
 
-What a production deploy does, in order: it reads the configuration it will apply
-and refuses changes that are not environment settings, applies migrations before
-any traffic moves, creates the new revision at zero traffic, health checks it,
-shifts traffic, health checks the public address, and rolls back if that last
-check fails. If a migration fails, nothing has moved and the previous revision is
-still serving.
+A deploy builds the image, creates the new revision at zero traffic, health
+checks it on its own address, shifts traffic, and health checks the public
+address. If that last check fails, traffic goes back to the previous revision.
+
+Two slower steps run only when they have work to do, compared with the commit
+that is live. The configuration apply runs when the Terraform stack changed, and
+refuses any change that is not an environment setting. Migrations run when the
+database package changed, before any traffic moves, so a failed one leaves the
+previous revision serving. When the live commit cannot be read, or the deploy
+before this one failed or was rolled back, both run.
+
+CI still runs on ` + "`" + `main` + "`" + ` afterwards. If the ` + "`" + `control plane` + "`" + ` or ` + "`" + `enterprise` + "`" + ` job
+fails on the commit that is live, ` + "`" + `.github/workflows/cd-rollback.yml` + "`" + ` moves
+traffic back to the previous revision and fails, so somebody looks. When another
+deploy is already on its way it waits for that one to finish and asks again. It
+leaves a commit that a person deployed by hand. It does not undo a migration.
+The next push deploys as usual.
+
+The ` + "`" + `production` + "`" + ` environment must have **no required reviewers rule**. With one,
+every deploy waits for a person to approve it. The rule is removed at the
+repository's environment settings.
 
 ## When a stage goes red
 
@@ -34910,9 +34923,10 @@ still serving.
 | ` + "`" + `publish` + "`" + ` | The release could not be created or uploaded | The pointer does not move. Re-run the run |
 | ` + "`" + `promote` + "`" + ` refuses a diverged commit | The build cannot be placed in the order of ` + "`" + `main` + "`" + ` | Nothing is promoted. Read the log, then fix the cause on ` + "`" + `main` + "`" + ` |
 | ` + "`" + `promote` + "`" + ` skips a behind build | A newer build is already live | Expected. The older build stays as a prerelease |
-| ` + "`" + `cd` + "`" + ` gate or build | CI is not green on the commit, or the image does not build | Nothing deployed. Fix ` + "`" + `main` + "`" + ` |
+| ` + "`" + `cd` + "`" + ` before its deploy step | The commit is not on ` + "`" + `main` + "`" + `, deploys are on hold, or the image does not build | Nothing deployed. Fix ` + "`" + `main` + "`" + ` |
 | ` + "`" + `cd` + "`" + ` production, migration | A migration failed | No traffic moved. The previous revision is still serving. Read the job's log before retrying |
 | ` + "`" + `cd` + "`" + ` production, health check | The public address failed after traffic moved | The previous revision was restored. The run still fails, which is correct |
+| ` + "`" + `cd-rollback` + "`" + ` | CI failed on the live commit | Production is back on the previous revision, or the log says why it is not. Fix ` + "`" + `main` + "`" + `. If the check was wrong and the commit was fine, run ` + "`" + `cd` + "`" + ` by hand with its sha |
 
 `,
 	"self-hosting/rotating-secrets.md": `---

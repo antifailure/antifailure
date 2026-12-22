@@ -46,9 +46,10 @@ concurrency:
   #                      descendant. It still refuses a cancelled run at the
   #                      tip, one with no successful descendant, a skipped run,
   #                      and every other conclusion that is not a verdict.
-  #   publish.yml, cd.yml  act only on a CI run whose conclusion is `success`
+  #   publish.yml        acts only on a CI run whose conclusion is `success`
   #                      for that run's own head sha. A cancelled run never
-  #                      publishes or deploys, and the next green head does.
+  #                      publishes, and the next green head does.
+  #   cd-rollback.yml    acts only on a failed job. A cancelled run is not one.
   #   deploy/cd/fresh-check.sh  moves production forward by ancestry only.
   #   tools/cigate       a release cut from a cancelled sha is refused.
   #   `blocking lane`    still fails on any needed job that was skipped or
@@ -594,6 +595,16 @@ jobs:
         # update have different safe end states. This runs the real deploy
         # script against fake Azure and health endpoints and proves all three.
         run: ./deploy/cd/deploy_test.sh
+
+      - name: A deploy skips only what did not change, and goes back when main is red
+        # Every push deploys without waiting for this workflow, so three scripts
+        # decide what reaches production and what is taken back out of it. Each
+        # runs for real: against throwaway repositories, and against a fake
+        # Azure, GitHub and origin for the rollback.
+        run: |
+          ./deploy/cd/fresh-check_test.sh
+          ./deploy/cd/changed-since_test.sh
+          ./deploy/cd/rollback_test.sh
 
       - name: The deploy refuses an environment that cannot run this edition
         # cd.yml deploys the enterprise image, whose entry point exits before it
@@ -2645,86 +2656,6 @@ jobs:
           fi
           echo "every commit in $range is attributed to its author"
 
-      - name: Every commit carries a Developer Certificate of Origin sign-off
-        # CONTRIBUTING.md has always said this is required. Nothing checked,
-        # and 65 of the first 80 commits had no trailer, which is how a rule in
-        # a document stops being a rule.
-        #
-        # New commits only, for the same reason as above: the history before
-        # this cannot be signed retroactively without rewriting it, and
-        # rewriting it would break every existing clone.
-        env:
-          BEFORE: ${{ github.event.before }}
-          BASE: ${{ github.event.pull_request.base.sha }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-
-          if [ -n "${BASE:-}" ]; then
-            # On a pull request the checkout is the MERGE commit, so ^1 is the
-            # base branch tip and ^2 is this branch, and the commits the pull
-            # request ADDS are the ones reachable from ^2 but not from ^1.
-            #
-            # This used to be "$BASE..HEAD", where BASE is the base sha as it
-            # was when the pull request was OPENED. That range grows every time
-            # the base branch moves, so it ends up containing commits the pull
-            # request did not write. An unsigned commit landed on main and this
-            # check then failed on every open pull request whose base predated
-            # it, blaming each author for somebody else's commit. The comment
-            # above already promised "only the commits this push or pull
-            # request added"; this makes that true.
-            if git rev-parse -q --verify 'HEAD^2' >/dev/null 2>&1; then
-              range="HEAD^1..HEAD^2"
-            else
-              range="$BASE..HEAD"
-            fi
-          elif [ -n "${BEFORE:-}" ]; then
-            # NOT "$BEFORE..HEAD". A newer push cancels the run on an older head,
-            # so BEFORE can be a commit no run ever judged, and its commits
-            # would then be checked by nobody. The range starts at the newest
-            # main commit whose CI push run concluded success and is an
-            # ancestor of this one. Fails closed when there is none, which
-            # includes a force push to unrelated history.
-            base=$(tools/ci/judged-base.sh "$GITHUB_REPOSITORY" HEAD)
-            range="$base..HEAD"
-          else
-            # A root commit has no parent, so its own history is the range.
-            if git rev-parse -q --verify 'HEAD^' >/dev/null 2>&1; then
-              range="HEAD^..HEAD"
-            else
-              range="HEAD"
-            fi
-          fi
-
-          # A check that examined nothing must say so and fail. An empty range
-          # is what a wrong fallback produces, and a green step over zero commits
-          # is a false green, so this stops before any commit is looked at.
-          count=$(git rev-list --count "$range")
-          if [ "$count" -eq 0 ]; then echo "::error::the range $range holds no commits, so nothing was examined"; exit 1; fi
-
-          missing=0
-          for sha in $(git rev-list "$range"); do
-            # A merge commit is not a contribution and has nothing to certify.
-            if [ "$(git rev-list --no-walk --count --merges "$sha")" = "1" ]; then
-              continue
-            fi
-            if ! git log -1 --format='%B' "$sha" | grep -q '^Signed-off-by: '; then
-              echo "no sign-off: $(git log -1 --format='%h %s' "$sha")"
-              missing=$((missing + 1))
-            fi
-          done
-
-          if [ "$missing" -gt 0 ]; then
-            echo
-            echo "$missing commits have no Developer Certificate of Origin sign-off."
-            echo "Add one with 'git commit -s', or let the repository's hook do it:"
-            echo "  git config core.hooksPath .githooks"
-            echo
-            echo "The DCO text is at https://developercertificate.org. There is no CLA."
-            exit 1
-          fi
-          echo "every commit in $range is signed off"
-
       - name: No commit attributes itself to whatever wrote it
         # CLAUDE.md: "No attribution trailers. No Generated with Claude, no
         # Co-Authored-By, nothing of that shape, anywhere."
@@ -2736,10 +2667,10 @@ jobs:
         # prosecheck reads tracked files and a commit message is not one. So the
         # ban held exactly where somebody happened to run `just merge`.
         #
-        # It is the same range as the sign-off step above, computed the same way
-        # and for the same reason: on a pull request the checkout is the merge
-        # commit, so HEAD^1..HEAD^2 is the commits the branch ADDS rather than
-        # everything since its base last moved.
+        # On a pull request the checkout is the merge commit, so HEAD^1..HEAD^2
+        # is the commits the branch ADDS rather than everything since its base
+        # last moved. The range is computed the same way as the attribution
+        # check above it, and for the same reason.
         #
         # `-pr` reads the pull request's DESCRIPTION as well, which is a third
         # surface and the one where the trailer arrives with no key in front of

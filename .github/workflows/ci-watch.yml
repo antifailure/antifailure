@@ -20,7 +20,7 @@
 #
 # WHY IT IS NOT A JOB INSIDE ci.yml. A job there judging main's earlier commits
 # would turn a hole behind this commit into a red CI run on this commit, and
-# cd.yml gates on CI, so a commit whose own tests passed would stop deploying
+# publish.yml gates on CI, so a commit whose own tests passed would stop deploying
 # because of somebody else's cancelled run. That punishes the wrong commit. Here
 # the answer is loud, assignable and blocks nothing that was ever green.
 #
@@ -106,7 +106,7 @@ jobs:
 
       # The job goes red as well as leaving the issue. A red check is visible
       # without opening a notification. It blocks nothing: this workflow is not
-      # a required context and cd.yml does not read it.
+      # a required context and cd-rollback.yml does not read it.
       - name: Fail loudly
         if: steps.check.outcome == 'failure'
         run: |

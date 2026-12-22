@@ -394,6 +394,33 @@ expect "a refused re-sealing update names the live state" contains \
 run_deploy reseal-unhealthy RESEAL_JOB=reseal AF_DEPLOY_TEST_REVISION=fail
 expect "an unhealthy candidate leaves the re-sealing job alone" omits "job-update reseal" "$CASE_LOG"
 
+# Skipping the migration execution, which cd.yml asks for only when nothing the
+# bootstrap job runs has changed since the live commit.
+run_deploy migrations-default
+expect "migrations run unless a deploy is told to skip them" contains \
+  "containerapp job start -n bootstrap" "$CASE_LOG"
+expect "migrations run before the new revision exists" later_than \
+  "app-update" "containerapp job start -n bootstrap" "$CASE_LOG"
+
+run_deploy migrations-skipped SKIP_MIGRATIONS=true
+expect "a deploy that skips migrations succeeds" is_zero "$CASE_RC"
+expect "a deploy that skips migrations starts no execution" omits \
+  "containerapp job start" "$CASE_LOG"
+expect "a deploy that skips migrations says so" contains "migrations skipped" "$CASE_OUT"
+expect "the bootstrap job still moves to the tested image" has_line \
+  "job-update bootstrap ghcr.io/example/control-plane@sha256:tested" "$CASE_LOG"
+expect "and moves only after public health" later_than \
+  "job-update bootstrap" "health https://public.example/readyz" "$CASE_LOG"
+
+run_deploy migrations-unclear SKIP_MIGRATIONS=yes
+expect "anything but the word true runs them" contains \
+  "containerapp job start -n bootstrap" "$CASE_LOG"
+
+run_deploy jobs-one-fails RESEAL_JOB=reseal AF_DEPLOY_TEST_MAINTENANCE=fail
+expect "one job failing to move fails the run" is_nonzero "$CASE_RC"
+expect "and does not stop the other from moving" contains \
+  "re-sealing job now uses ghcr.io/example/control-plane@sha256:tested" "$CASE_OUT"
+
 run_deploy maintenance-failed AF_DEPLOY_TEST_MAINTENANCE=fail
 expect "a refused maintenance update fails the run" is_nonzero "$CASE_RC"
 expect "a refused maintenance update does not roll back a healthy app" omits \

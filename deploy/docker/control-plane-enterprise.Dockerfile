@@ -138,10 +138,6 @@ RUN npm run build && test -f out/index.html
 # ---------------------------------------------------------------------------
 FROM node:26-alpine AS runtime
 
-ARG AF_VERSION=dev
-ARG AF_COMMIT=unknown
-ARG AF_BUILD_DATE=unknown
-
 LABEL org.opencontainers.image.title="Antifailure enterprise control plane" \
       org.opencontainers.image.description="The control plane with single sign-on and directory provisioning mounted, gated on a license." \
       org.opencontainers.image.source="https://github.com/antifailure/antifailure" \
@@ -152,17 +148,12 @@ LABEL org.opencontainers.image.title="Antifailure enterprise control plane" \
       # a license key. An image asserting MIT over that content would be a
       # licensing claim this repository does not make anywhere else.
       org.opencontainers.image.licenses="LicenseRef-Antifailure-Enterprise" \
-      org.opencontainers.image.version="${AF_VERSION}" \
-      org.opencontainers.image.revision="${AF_COMMIT}" \
-      org.opencontainers.image.created="${AF_BUILD_DATE}" \
       # Where the third party notices are inside the image, so somebody
       # holding only the image can find what its licences require it to carry.
       dev.antifailure.notices="/usr/share/doc/antifailure/THIRD_PARTY_NOTICES.md"
 
 ENV NODE_ENV=production \
     AF_PORT=8080 \
-    AF_VERSION=${AF_VERSION} \
-    AF_COMMIT=${AF_COMMIT} \
     NODE_OPTIONS=--disable-warning=ExperimentalWarning
 
 WORKDIR /app/web
@@ -241,6 +232,17 @@ RUN out="$(node backup-cli.mjs sealed-tables)" \
   && printf '%s\n' "$out" | cut -f1 | grep -qx audit_stream_destinations \
   && printf '%s\n' "$out" | cut -f1 | grep -qx provider_keys \
   || (echo "the enterprise launcher would re-seal only: $out" && exit 1)
+
+# Which build this is, last. These differ on every commit, and anything after
+# them is built again, so above the copies they made every layer new each time.
+ARG AF_VERSION=dev
+ARG AF_COMMIT=unknown
+ARG AF_BUILD_DATE=unknown
+LABEL org.opencontainers.image.version="${AF_VERSION}" \
+      org.opencontainers.image.revision="${AF_COMMIT}" \
+      org.opencontainers.image.created="${AF_BUILD_DATE}"
+ENV AF_VERSION=${AF_VERSION} \
+    AF_COMMIT=${AF_COMMIT}
 
 USER node
 

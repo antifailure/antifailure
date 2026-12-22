@@ -1014,10 +1014,15 @@ resource "azurerm_container_app" "this" {
       }
 
       readiness_probe {
-        transport               = "TCP"
-        port                    = 8080
-        interval_seconds        = 10
-        failure_count_threshold = 3
+        transport = "TCP"
+        port      = 8080
+        # Azure's default is three good answers ten seconds apart, so every
+        # deploy waited half a minute on a server that was already listening.
+        # One is enough here, because deploy/cd/health-gate.sh asks the revision
+        # which commit it serves before any traffic moves to it.
+        interval_seconds        = 2
+        success_count_threshold = 1
+        failure_count_threshold = 5
       }
     }
   }
