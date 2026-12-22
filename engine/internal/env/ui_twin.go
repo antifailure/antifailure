@@ -47,9 +47,32 @@ type InterfaceTwin struct {
 	// else. DecisionsErr says it could not be read, which is not "none".
 	Decisions    []local.Decision
 	DecisionsErr error
-	Branch       string
-	TornDown     bool
+	// Leftover is what teardown did not remove, one line each and empty when
+	// everything went. Finish is the command that removes it.
+	Leftover []string
+	Finish   string
 }
+
+// leftBehind is what a teardown did not remove. A teardown can return no error
+// and still hold resources whose provider did not answer, and reading only the
+// error called those gone.
+func leftBehind(td *Teardown, err error) []string {
+	var left []string
+	if err != nil {
+		left = append(left, err.Error())
+	}
+	if td != nil {
+		for _, p := range td.Pending {
+			left = append(left, fmt.Sprintf("%s %s: %s", p.Kind, p.ID, p.Reason))
+		}
+	}
+	return left
+}
+
+// finishTeardown is the command that takes an environment down by hand. The
+// branch is quoted for a shell, because whoever opened a pull request chose it
+// and whoever reads the report pastes this.
+func finishTeardown(branch string) string { return "af down --branch " + shellQuote(branch) }
 
 // interfaceOrchestrator is this orchestrator with a second environment.
 func (o *Orchestrator) interfaceOrchestrator(golden string) (*Orchestrator, error) {
@@ -89,16 +112,15 @@ func (o *Orchestrator) InterfaceTwin(ctx context.Context, opts InterfaceTwinOpti
 		return nil, err
 	}
 	side.MarkEphemeral(opts.TTL)
-	twin = &InterfaceTwin{Branch: side.opts.Branch}
+	twin = &InterfaceTwin{Finish: finishTeardown(side.opts.Branch)}
 	up, upErr := side.Up(ctx)
 	// Before the error is looked at, because an Up that failed leaves things
 	// behind and those are the ones to remove.
 	defer func() {
 		c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
 		defer cancel()
-		if _, downErr := side.Down(c); downErr == nil {
-			twin.TornDown = true
-		}
+		td, downErr := side.Down(c)
+		twin.Leftover = leftBehind(td, downErr)
 	}()
 	if upErr != nil {
 		return twin, fmt.Errorf("the environment for the interface did not come up: %w", upErr)

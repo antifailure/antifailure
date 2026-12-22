@@ -539,7 +539,7 @@ func TestSecurityFindings_ABaseTwinLeftUpIsNamedForHandTeardown(t *testing.T) {
 		messages: []local.Message{{Kind: "email"}}, // candidate made one, so the probe completes
 		baselineTwin: &env.BaselineTwin{
 			Messages: []local.Message{{Kind: "email"}}, // base made one too, so no increase, only the leak note
-			TornDown: false, Branch: "feature (side-effect baseline)",
+			TornDown: false, Finish: "af down --branch 'feature (side-effect baseline)'",
 		},
 	}
 

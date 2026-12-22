@@ -59,7 +59,7 @@ func beginInterface(f *fakeInspector) *earlyInterface {
 func TestEarlyInterface_RunsBesideAndHandsOverEverythingItFound(t *testing.T) {
 	f := newInspector(&env.InterfaceTwin{
 		Report: &uiinspect.Report{Verdict: "fail"}, Findings: []report.Finding{{Rule: "ui.server_error"}},
-		Decisions: []local.Decision{{Host: "tracker.example"}}, TornDown: true,
+		Decisions: []local.Decision{{Host: "tracker.example"}},
 	}, nil)
 	early := beginInterface(f)
 	select {
@@ -84,7 +84,7 @@ func TestEarlyInterface_RunsBesideAndHandsOverEverythingItFound(t *testing.T) {
 // must never be what it reports.
 func TestEarlyInterface_FallsBackToTheCandidateWhenItHadNoEnvironment(t *testing.T) {
 	for name, f := range map[string]*fakeInspector{
-		"did not come up": newInspector(&env.InterfaceTwin{TornDown: true}, errors.New("no port was free")),
+		"did not come up": newInspector(&env.InterfaceTwin{}, errors.New("no port was free")),
 		"panicked":        {started: make(chan struct{}), release: make(chan struct{}), panics: true},
 	} {
 		early := beginInterface(f)
@@ -136,7 +136,7 @@ func TestEarlyInterface_StopEndsItAndWaitWaitsForIt(t *testing.T) {
 
 func TestEarlyInterface_SaysWhatItLeftBehindAndWhatItCouldNotRead(t *testing.T) {
 	f := newInspector(&env.InterfaceTwin{
-		Branch: "feature (interface)", Err: errors.New("the runner exited 1"), DecisionsErr: errors.New("no log"),
+		Leftover: []string{"container x: no answer"}, Finish: "af down --branch 'f (interface)'", Err: errors.New("the runner exited 1"), DecisionsErr: errors.New("no log"),
 	}, nil)
 	early := beginInterface(f)
 	close(f.release)
@@ -147,6 +147,10 @@ func TestEarlyInterface_SaysWhatItLeftBehindAndWhatItCouldNotRead(t *testing.T) 
 	got.apply(withRedactor(), &run, nil)
 	require.False(t, run.InterfaceInspected)
 	require.Len(t, run.Notes, 2)
-	require.Contains(t, run.Notes[0], `af down --branch "feature (interface)"`)
+	require.Contains(t, run.Notes[0], "af down --branch 'f (interface)'")
 	require.Contains(t, run.Notes[1], "the interface was not inspected: the runner exited 1")
+
+	addLeftover(&run, got.leftover)
+	require.NotNil(t, cleanupFinding(run.Cleanup, report.Policy{Cleanup: report.LevelWarn}),
+		"an environment left behind is one, whichever it was")
 }

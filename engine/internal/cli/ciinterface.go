@@ -78,6 +78,9 @@ type interfaceResult struct {
 	err       error
 	notes     []string
 	decisions []local.Decision
+	// leftover is what that environment did not remove. The run answers for it
+	// under the cleanup policy, as it does for its own.
+	leftover []string
 	// unread is why the second environment's network log is missing.
 	unread error
 }
@@ -95,22 +98,37 @@ func (i *earlyInterface) result(ctx context.Context, o interfaceInspector, runne
 	}
 	i.wait()
 	var notes []string
-	if i.twin != nil && !i.twin.TornDown {
-		notes = append(notes, "the environment the interface was inspected in is still up; run 'af down --branch \""+
-			i.twin.Branch+"\"' where this ran")
+	var leftover []string
+	if i.twin != nil && len(i.twin.Leftover) > 0 {
+		leftover = i.twin.Leftover
+		notes = append(notes, "the environment the interface was inspected in was not wholly removed; "+
+			"run this where it ran: "+i.twin.Finish)
 	}
 	if i.err != nil {
-		return inPlace(append(notes,
+		r := inPlace(append(notes,
 			"the interface was inspected after the other checks, because it could not have an environment of its own: "+
 				i.err.Error())...)
+		r.leftover = leftover
+		return r
 	}
 	if i.twin == nil {
 		return interfaceResult{}
 	}
 	return interfaceResult{
 		report: i.twin.Report, findings: i.twin.Findings, err: i.twin.Err, notes: notes,
-		decisions: i.twin.Decisions, unread: i.twin.DecisionsErr,
+		leftover: leftover, decisions: i.twin.Decisions, unread: i.twin.DecisionsErr,
 	}
+}
+
+// addLeftover puts another environment's leftovers in the run's own cleanup.
+func addLeftover(run *report.Run, leftover []string) {
+	if len(leftover) == 0 {
+		return
+	}
+	if run.Cleanup == nil {
+		run.Cleanup = &report.Cleanup{}
+	}
+	run.Cleanup.Pending = append(run.Cleanup.Pending, leftover...)
 }
 
 // apply writes the inspection into the run and returns what it found, with the

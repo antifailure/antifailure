@@ -278,6 +278,7 @@ change.`),
 			defer func() { early.stop() }()
 			// The inspection of the interface, once started, on the same terms.
 			var earlyUI *earlyInterface
+			var inspected interfaceResult
 			defer func() { earlyUI.stop() }()
 			finish := func() {
 				if finished {
@@ -288,6 +289,7 @@ change.`),
 				// figures and its verdict are in the run that gets written.
 				pending.join(e, &run)
 				tearDown()
+				addLeftover(&run, inspected.leftover)
 				attachCoverage(e, m, &run, started, gate)
 				// Assembled in one place and in a deliberate order, because
 				// findings at the same level are shown in the order they were
@@ -540,7 +542,6 @@ change.`),
 			// Here it comes after everything that measures an environment nothing
 			// broke and before the declared faults. It submits every form and
 			// stops the database, and starts it again.
-			var inspected interfaceResult
 			_ = rec.Run("interface", func() error {
 				inspected = earlyUI.result(ctx, o, runner)
 				uiResults = inspected.apply(e, &run, m.UI)
