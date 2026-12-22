@@ -23,7 +23,7 @@ async function home() {
     <button id="new">New note</button><button id="about">About</button><button id="star" aria-pressed="false">Show starred</button><button id="copy">Copy link</button><button id="help">Help</button><button id="del">Delete all</button>
     ${bad ? '<button id="exp">Export</button><button id="boom">Statistics</button><button id="gear"><svg width="16" height="16"><circle cx="8" cy="8" r="6"/></svg></button><button id="old">Archive</button>' : ''}
     <div class="foot"><button id="sync">Refresh</button><button id="tips">Tips</button></div>`);
-  on('retry', home); on('new', form); on('about', about); on('sync', home); on('help', () => ipcRenderer.invoke('help'));
+  on('retry', home); on('new', () => form()); on('about', about); on('sync', home); on('help', () => ipcRenderer.invoke('help'));
   on('star', (e) => e.target.setAttribute('aria-pressed', e.target.getAttribute('aria-pressed') !== 'true'));
   on('copy', () => navigator.clipboard.writeText('notes')); on('del', () => { document.title = 'DELETED'; el('<h1>Everything was deleted</h1>'); });
   on('boom', () => { process.crash(); }); on('gear', about); on('old', () => el('<h1>Archive</h1><p>Nothing was archived in March.</p>'));

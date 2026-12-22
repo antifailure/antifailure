@@ -38,6 +38,8 @@ export interface NativeJob {
   /** maxMs is the hard stop. Meeting it is never a pass. */
   readonly maxMs: number;
   readonly clock?: Clock;
+  /** said is told each question once it was answered, and how long it took. */
+  readonly said?: (question: string, ms: number) => void;
   readonly limits?: Partial<Limits>;
 }
 
@@ -72,8 +74,9 @@ export async function inspectNative(job: NativeJob): Promise<NativeReport> {
       : [seen('left_the_screen', `The application left the screen by itself after: ${e.after}.`, 'An application stays in front until the person leaves it.', { control: e.after })];
   };
 
-  /** ask does one piece of work, and again when it found something wrong. */
-  const ask = async (name: string, at: string, path: readonly string[], run: () => Promise<Seen[]>, condition?: Condition): Promise<void> => {
+  const ask: typeof asking = async (name, ...rest) => { const t = clockNow(); await asking(name, ...rest); job.said?.(name, clockNow() - t); };
+  /** asking does one piece of work, and again when it found something wrong. */
+  const asking = async (name: string, at: string, path: readonly string[], run: () => Promise<Seen[]>, condition?: Condition): Promise<void> => {
     if (late) { unfinished.push(name); return; }
     const once = async (): Promise<Seen[] | undefined> => {
       for (let go = 0; ; go++) {
@@ -107,13 +110,13 @@ export async function inspectNative(job: NativeJob): Promise<NativeReport> {
     const target = bench.at(ready, step);
     if (target.node.enabled === false) throw new Lost(`${quote(step.name)} cannot be pressed even with the form filled in`);
     // Something that moves by itself cannot show whether a press moved it.
-    const pic = await app.picture(); await bench.clock.sleep(bench.limits.quietMs);
+    await app.point?.(target.node); const pic = await app.picture(); await bench.clock.sleep(bench.limits.quietMs);
     const before = await bench.look('Open the application'); const pic2 = await app.picture();
     const top = app.surface === 'desktop' ? 0 : 60;
     const restless = all(before).join() !== all(ready).join() || (!!pic && !!pic2 && changed(pic, pic2, before.window, top) > 0.0005);
     await app.heard(); const calls = bench.since();
-    await app.press(bench.at(before, step).node);
-    const after = said(step); let moved = false; const lines = new Set<string>(); const until = bench.clock.now() + bench.limits.watchMs;
+    const after = said(step); await bench.press(bench.at(before, step), after);
+    let moved = false; const lines = new Set<string>(); const until = bench.clock.now() + bench.limits.watchMs;
     if (await bench.alive(after) === 'away') return { found: [], away: true };
     while (bench.clock.now() < until && !moved) {
       const now = await bench.look(after); moved = all(now).join() !== all(before).join();
@@ -244,7 +247,7 @@ export async function inspectNative(job: NativeJob): Promise<NativeReport> {
       }
       if (send && list.length > 1) await ask(`what was typed on ${name} after one mistake`, name, steps(path, `Fill in everything but "${list.at(-1)!.name}"`, `Press "${send.name}"`), async () => {
         const typed = await bench.fill((await bench.go(path, state.key)).screen, list.length - 1); const calls = bench.since();
-        await app.press(bench.at(typed, send).node); await bench.alive(said(send)); const to = await bench.settle(said(send));
+        await bench.press(bench.at(typed, send), said(send)); await bench.alive(said(send)); const to = await bench.settle(said(send));
         // Sent all the same, it is a form that did not need that answer.
         if (!samePlace(typed, to.screen) || calls().some((c) => isWrite(c) && (c.status ?? 0) < 400) || saysSuccess(newLines(words(typed), words(to.screen)))) return [];
         if (!saysFailureOrAsks(newLines(words(typed), words(to.screen)))) return [];
@@ -260,14 +263,15 @@ export async function inspectNative(job: NativeJob): Promise<NativeReport> {
       await ask(`${quote(s.name)} pressed twice on ${name}`, name, steps(path, `${said(s)}, twice quickly`), async () => {
         const times = async (how: 'press' | 'pressTwice') => {
           const here = (await bench.go(path, state.key)).screen; const ready = s.kind === 'send' ? await bench.fill(here) : here; const calls = bench.since();
-          backend?.mode('slow'); await app[how](bench.at(ready, s).node); await bench.alive(said(s));
+          backend?.mode('slow'); await bench.press(bench.at(ready, s), said(s), how); await bench.alive(said(s));
           if (how === 'press' && calls().some(isWrite) && backend!.waiting() > 0) {
             const now = await bench.look(said(s)); const still = all(now).filter((l) => !all(ready).includes(l)).length === 0;
             if (still && backend!.waiting() > 0 && calls().every((c) => c.status === undefined)) waited = [seen('no_feedback', `After pressing ${quote(s.name)} nothing shows that it is being sent until the answer comes.`, 'Show that it is working, and do not let it be pressed again.', { control: s.name })];
           }
           const to = await bench.settle(said(s)); backend?.mode('pass');
           const by = new Map<string, number>();
-          for (const c of calls().filter(isWrite)) { const k = `${c.method} ${c.path} ${c.body} ${c.once}`; by.set(k, (by.get(k) ?? 0) + 1); }
+          // The same key on both says that the second is not to be done again.
+          for (const c of calls().filter((c) => isWrite(c) && !c.once)) { const k = `${c.method} ${c.path} ${c.body}`; by.set(k, (by.get(k) ?? 0) + 1); }
           const typed = fields(ready).filter((f) => !f.node.secret && (f.node.value ?? '').length > 3).map((f) => f.node.value!);
           const lines = newLines(words(ready), words(to.screen)).split('\n').filter((l) => typed.some((t) => l.includes(t))).length;
           return { by, lines };
@@ -297,14 +301,14 @@ export async function inspectNative(job: NativeJob): Promise<NativeReport> {
           if (bad) return [bad];
           const retry = controls(s.screen).find((c) => /\b(?:retry|try again|reload)\b/i.test(c.name));
           if (!retry || !saysFailure(words(s.screen))) return [];
-          backend!.mode('pass'); await app.press(retry.node); await bench.alive(`Press ${quote(retry.name)}`); const then = await bench.settle(`Press ${quote(retry.name)}`);
+          backend!.mode('pass'); await bench.press(retry, `Press ${quote(retry.name)}`); await bench.alive(`Press ${quote(retry.name)}`); const then = await bench.settle(`Press ${quote(retry.name)}`);
           return content(state.screen).filter((l) => content(then.screen).includes(l)).length === 0 || saysFailure(newLines(words(state.screen), words(then.screen)))
             ? [seen('no_recovery', `After ${how} and it is well again, ${quote(retry.name)} does not bring the screen back.`, 'Ask again when it is pressed, and take the error away when the answer comes.', { control: retry.name })] : [];
         }, condition);
       }
       if (send) await ask(`sending the form on ${name} when ${how}`, name, steps(path, `${said(send)} while ${how}`), async () => {
         const typed = await bench.fill((await bench.go(path, state.key)).screen); const calls = bench.since();
-        backend!.mode(mode); await app.press(bench.at(typed, send).node); await bench.alive(said(send)); const to = await bench.settle(said(send));
+        backend!.mode(mode); await bench.press(bench.at(typed, send), said(send)); await bench.alive(said(send)); const to = await bench.settle(said(send));
         if (!calls().some((c) => isBad(c) && (isWrite(c) || SIGNS_IN.test(send.name)))) return [];
         conditions.add(condition);
         const worse = leaks(to.screen).filter((x) => !leaks(typed).some((y) => y.control === x.control));

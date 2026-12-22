@@ -55,6 +55,9 @@ export interface NativeApp {
   start(): Promise<void>;
   life(): Promise<Life>;
   screen(): Promise<Screen>;
+  /** point goes to a control without pressing it, where there is a pointer, so
+   *  that what lights up under one is not taken for what a press did. */
+  point?(at: Node): Promise<void>;
   press(at: Node): Promise<void>;
   pressTwice(at: Node): Promise<void>;
   /** type replaces what a field holds. */

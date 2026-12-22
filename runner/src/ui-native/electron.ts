@@ -9,6 +9,7 @@ import { _electron as electron, type CDPSession, type ElectronApplication, type 
 import { launchContained, treeFrom, type ElectronTarget } from '../drivers/electron.ts';
 import { normalizeRole, type AxNode } from '../drivers/ax.ts';
 import { decodePng } from './pixels.ts';
+import { placed, roleOf } from './tree.ts';
 import { within } from './within.ts';
 import type { Life, NativeApp, Node, Rect, Screen } from './types.ts';
 
@@ -28,7 +29,7 @@ export function electronScreen(nodes: readonly RawNode[], placing: ReadonlyMap<n
     const state = ['expanded', 'pressed'].flatMap((k) => { const v = has(k); return v === undefined ? [] : [`${k} ${v}`]; }).join();
     const b = p?.bounds; const role = normalizeRole(a.role);
     return {
-      ...a, role: p?.choice ? 'choice' : a.role, ref: String(r?.backendDOMNodeId ?? ''),
+      ...a, role: p?.choice ? 'choice' : calm(role, has('modal') === 'true') ?? a.role, ref: String(r?.backendDOMNodeId ?? ''),
       ...(state && role !== 'text' ? { value: `${a.value ?? ''} ${state}`.trim() } : {}),
       ...(b ? { bounds: b, visible: b.width > 0 && b.height > 0 && b.x < window.width && b.y < window.height && b.x + b.width > 0 && b.y + b.height > 0 } : {}),
       ...(has('selected') === 'true' ? { selected: true } : {}), ...(p?.secret ? { secret: true } : {}), ...(p?.scrolls ? { scrolls: true } : {}),
@@ -37,6 +38,10 @@ export function electronScreen(nodes: readonly RawNode[], placing: ReadonlyMap<n
   };
   return turn(treeFrom(nodes as Parameters<typeof treeFrom>[0], new Set()));
 }
+
+/** calm names what stands on a page rather than over it. A live region is called
+ *  an alert there, and a menu can be a list down the side. */
+const calm = (role: string, modal: boolean): string | undefined => (role === 'alert' ? 'status' : role === 'menu' || (role === 'dialog' && !modal) ? 'group' : undefined);
 
 export async function openElectronApp(target: ElectronTarget & { readonly env: Readonly<Record<string, string>> }): Promise<NativeApp> {
   let app: ElectronApplication | undefined; let home = ''; let died = false; let page: Page | undefined; let cdp: CDPSession | undefined; const of = new WeakMap<Page, CDPSession>();
@@ -97,6 +102,7 @@ export async function openElectronApp(target: ElectronTarget & { readonly env: R
       return 'front';
     },
     screen: () => within(30_000, read(), 'reading the window'),
+    async point(at) { const { page: p } = await current(); const [x, y] = await place(at); await p.mouse.move(x, y); },
     async press(at) { const { page: p } = await current(); const [x, y] = await place(at); await p.mouse.click(x, y); },
     async pressTwice(at) { const { page: p } = await current(); const [x, y] = await place(at); await p.mouse.dblclick(x, y); },
     async type(into, text) {
@@ -128,7 +134,14 @@ export async function openElectronApp(target: ElectronTarget & { readonly env: R
       await p.evaluate(() => { window.dispatchEvent(new Event('focus')); }).catch(() => undefined); await new Promise((r) => setTimeout(r, 500));
       return true;
     },
-    async picture() { const { page: p } = await current(); return p.screenshot({ type: 'png', timeout: 15_000 }).then(decodePng).catch(() => undefined); },
+    async picture() {
+      const { page: p } = await current();
+      // A zoomed window is photographed by itself. The other way measures in
+      // pixels of its own and cuts the picture short.
+      const own = await within(10_000, app!.evaluate(async ({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows().at(-1); return w && w.webContents.getZoomFactor() !== 1 ? (await w.webContents.capturePage()).toPNG().toString('base64') : ''; }), 'the picture').catch(() => '');
+      if (own) return decodePng(Buffer.from(own, 'base64'));
+      return p.screenshot({ type: 'png', timeout: 15_000 }).then(decodePng).catch(() => undefined);
+    },
     async cut() {
       const { page: p } = await current();
       return p.evaluate(() => [...document.querySelectorAll<HTMLElement>('body *')].flatMap((e) => {
@@ -157,15 +170,16 @@ export async function openElectronApp(target: ElectronTarget & { readonly env: R
     const [tree, snap, metrics, title] = await Promise.all([
       c.send('Accessibility.getFullAXTree') as unknown as Promise<{ nodes: RawNode[] }>,
       c.send('DOMSnapshot.captureSnapshot', { computedStyles: ['overflow-x', 'overflow-y'], includeDOMRects: false }),
-      p.evaluate(() => ({ width: innerWidth, height: innerHeight, x: scrollX, y: scrollY })), p.title(),
+      p.evaluate(() => ({ width: innerWidth, height: innerHeight, x: scrollX, y: scrollY, page: document.documentElement.getBoundingClientRect().width })), p.title(),
     ]);
     const window: Rect = { x: 0, y: 0, width: metrics.width, height: metrics.height };
     const placing = new Map<number, Placing>(); const str = (i: number | undefined) => (i === undefined || i < 0 ? '' : snap.strings[i] ?? '');
     const doc = snap.documents[0]!; const n = doc.nodes; const parent = n.parentIndex ?? []; const at = new Map((doc.layout.nodeIndex).map((node, i) => [node, i]));
-    // The snapshot measures in the pixels of the zoom, the page in its own.
-    const zoom = await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().at(-1)?.webContents.getZoomFactor() ?? 1);
     const flows = (i: number): string => { const l = at.get(i); return l === undefined ? '' : (doc.layout.styles[l] ?? []).map(str).join(' '); };
     const top = (n.nodeName ?? []).findIndex((x) => str(x) === 'HTML'); const body = (n.nodeName ?? []).findIndex((x) => str(x) === 'BODY');
+    // The snapshot has its own idea of a pixel when the window is zoomed. The
+    // page itself was measured both ways, so it says which.
+    const wide = doc.layout.bounds[at.get(top) ?? -1]?.[2]; const zoom = wide && metrics.page ? wide / metrics.page : 1;
     const pageScrolls = !/hidden|clip/.test(`${flows(top)} ${flows(body)}`);
     const scrolls: boolean[] = [];
     (n.backendNodeId ?? []).forEach((backend, i) => {
@@ -175,7 +189,10 @@ export async function openElectronApp(target: ElectronTarget & { readonly env: R
       placing.set(backend, { secret: str(n.nodeName?.[i]) === 'INPUT' && type === 'password', choice: str(n.nodeName?.[i]) === 'SELECT', scrolls: scrolls[i]!,
         ...(b ? { bounds: { x: b[0]! / zoom - metrics.x, y: b[1]! / zoom - metrics.y, width: b[2]! / zoom, height: b[3]! / zoom } } : {}) });
     });
-    return { root: electronScreen(tree.nodes, placing, window), title, window };
+    const root = electronScreen(tree.nodes, placing, window);
+    // Every screen of one window has the window's title, so the heading says more.
+    const heading = [...placed(root)].find((x) => roleOf(x.node) === 'heading' && x.node.name.trim() && x.node.visible !== false)?.node.name.trim();
+    return { root, title: heading ?? title, window };
   }
 
   async function place(at: Node): Promise<readonly [number, number]> {

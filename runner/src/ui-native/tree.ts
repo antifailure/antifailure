@@ -120,9 +120,10 @@ export function key(s: Screen): string {
     what.length + fields(s).length === 0 ? content(s).slice(0, 3).map(plain) : [...placed(open)].filter((p) => roleOf(p.node) === 'heading' && p.node.visible !== false).map((p) => plain(p.node.name))]);
 }
 
-/** all is everything a press could have changed, one entry a node. */
+/** all is everything a press could have changed, one entry a node. That a button
+ *  was the last thing touched is not something it did. */
 export function all(s: Screen): string[] {
-  return [...placed(s.root)].map(({ node: n }) => JSON.stringify([n.role, n.name, n.secret ? (n.value ?? '').length : n.value ?? '', n.enabled !== false, n.visible !== false, !!n.selected, !!n.checked, !!n.focused, !!n.busy,
+  return [...placed(s.root)].map(({ node: n }) => JSON.stringify([n.role, n.name, n.secret ? (n.value ?? '').length : n.value ?? '', n.enabled !== false, n.visible !== false, !!n.selected, !!n.checked, !!n.focused && TYPED.has(roleOf(n)), !!n.busy,
     ...(n.bounds ? [n.bounds.x, n.bounds.y, n.bounds.width, n.bounds.height].map(Math.round) : [])]));
 }
 

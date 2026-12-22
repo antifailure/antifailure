@@ -17,7 +17,7 @@ export async function inspectReal(kind: 'ios' | 'electron', path: string, o: { r
     const app = kind === 'electron'
       ? await openElectronApp({ executablePath: process.env['AF_ELECTRON_BINARY']!, args: [...(process.platform === 'linux' ? ['--no-sandbox'] : []), path], env: childEnvironment(process.env, env, [], { gui: true }) })
       : await (async () => { const target = { udid: process.env['AF_IOS_DEVICE']!, app: path, bundleId: o.id!, environment: env }; await prepareSimulator(target); return openIOS(target, process.env['AF_APPIUM'] ?? 'http://127.0.0.1:4723'); })();
-    return await inspectNative({ app, seed: 'native', maxMs: o.maxMs ?? 45 * 60_000, ...(backend ? { backend } : {}) });
+    return await inspectNative({ app, seed: 'native', maxMs: o.maxMs ?? 45 * 60_000, ...(process.env['AF_NATIVE_TIMES'] ? { said: (q, ms) => console.error(`    ${(ms / 1_000).toFixed(1)} s ${q}`) } : {}), ...(backend ? { backend } : {}) });
   } finally { await backend?.close(); }
 }
 

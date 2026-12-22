@@ -46,6 +46,7 @@ jobs:
     env:
       AF_REQUIRE_NATIVE: ${{ matrix.surface }}
       AF_NATIVE_REPORTS: ${{ github.workspace }}/native-reports
+      AF_NATIVE_TIMES: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -77,8 +78,13 @@ jobs:
           xcrun simctl boot "$device"
           xcrun simctl bootstatus "$device" -b
           echo "AF_IOS_DEVICE=$device" >> "$GITHUB_ENV"
+          # The agent that reads the screen is built here, where its minutes can
+          # be seen, and not inside the first session, where they read as a hang.
+          wda=$(find "$HOME/.appium/node_modules" -maxdepth 5 -type d -name WebDriverAgent.xcodeproj -print -quit)
+          test -n "$wda"
+          xcodebuild build-for-testing -quiet -project "$wda" -scheme WebDriverAgentRunner -destination "id=$device" CODE_SIGNING_ALLOWED=NO
           mkdir -p "$AF_NATIVE_REPORTS"
-          nohup appium server --port 4723 > "$AF_NATIVE_REPORTS/appium.log" 2>&1 &
+          nohup appium server --port 4723 --log-timestamp --log-no-colors > "$AF_NATIVE_REPORTS/appium.log" 2>&1 &
           for _ in $(seq 60); do curl -fsS http://127.0.0.1:4723/status > /dev/null && exit 0; sleep 1; done
           echo "the driver did not start"; exit 1
       - name: Inspect real applications

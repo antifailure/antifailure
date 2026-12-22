@@ -107,10 +107,16 @@ export class Bench {
     return c;
   }
 
+  /** press does it and looks whether the application lived through it, because
+   *  one that closes under the finger answers the tool with an error. */
+  async press(at: Control, after: string, how: 'press' | 'pressTwice' = 'press'): Promise<void> {
+    try { await this.app[how](at.node); } catch (e) { await this.clock.sleep(500); await this.alive(after); throw e; }
+  }
+
   /** take does one step and does not wait for what comes of it. */
   async take(screen: Screen, step: Step): Promise<void> {
     const on = step.kind === 'send' ? await this.fill(screen) : screen;
-    await this.app.press(this.at(on, step).node);
+    await this.press(this.at(on, step), said(step));
   }
 
   /** go starts anew and walks to a place. The last step may be left undone. */
@@ -150,7 +156,7 @@ export class Bench {
       now = await this.look(`Type in "${f.name}"`);
     }
     for (const c of controls(now).filter((c) => ['switch', 'checkbox'].includes(c.role) && !c.node.checked && /\b(?:accept|agree|terms|consent|confirm)\b/i.test(c.name))) {
-      await this.app.press(again(now, c)!.node); now = await this.look(`Press "${c.name}"`);
+      await this.press(again(now, c)!, `Press "${c.name}"`); now = await this.look(`Press "${c.name}"`);
     }
     return now;
   }
