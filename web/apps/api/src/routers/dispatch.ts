@@ -41,7 +41,10 @@ import {
   resolveEntitlements,
 } from '../entitlements.ts'
 import { environmentHoursSince } from '../costs.ts'
-import { GitHubError, blockerFor, type DispatchCause } from '../auth/github.ts'
+import {
+  GitHubError, GitHubUnavailable, blockerFor, type DispatchCause,
+} from '../auth/github.ts'
+import { GitHubAppError } from '../github/app.ts'
 import { engagedReason } from '../admin/controls.ts'
 
 /**
@@ -174,6 +177,44 @@ export async function refuseWhileSuspended(c: OrgContext): Promise<void> {
 }
 
 /**
+ * A GitHub failure as the answer a route gives.
+ *
+ * BAD_GATEWAY when GitHub gave no usable answer, as the billing routes do for
+ * Stripe, because nothing about the organization has to change before it works.
+ * PRECONDITION_FAILED for a refusal, because something does.
+ *
+ * Logged here, because the sentence on the screen deliberately leaves the
+ * reason out and the tRPC handler writes a line only for a 500. The teardown
+ * and workload routes go further and swallow the error, so this is the last
+ * place that is certain to see it.
+ */
+export function githubFailure(c: OrgContext, error: GitHubError, also = ''): TRPCError {
+  if (error.cause !== undefined) {
+    console.error('a GitHub call failed', { requestId: c.requestId ?? 'unassigned' }, error)
+  }
+  return new TRPCError({
+    code: error instanceof GitHubUnavailable ? 'BAD_GATEWAY' : 'PRECONDITION_FAILED',
+    message: also ? `${error.message} ${also}` : error.message,
+    cause: error,
+  })
+}
+
+/** What to record against work whose dispatch failed. "Refused" is a decision
+ *  GitHub made, and a dropped connection is not one. */
+export function dispatchFailure(error: unknown): string {
+  const cause = error instanceof TRPCError ? error.cause : null
+  const how = cause instanceof GitHubUnavailable ? 'got no answer' : 'was refused'
+  return `the dispatch ${how}: ${error instanceof TRPCError ? error.message : String(error)}`
+}
+
+/** Whether GitHub took the dispatch as far as the workflow, so that advice about
+ *  the workflow file is worth giving. Not so when it could not be reached, or
+ *  would not let the App in at all. */
+export function reachedTheWorkflow(error: TRPCError): boolean {
+  return !(error.cause instanceof GitHubUnavailable || error.cause instanceof GitHubAppError)
+}
+
+/**
  * Hands GitHub's refusals to the caller as answers.
  *
  * Every one of these is something the operator can act on: install the App,
@@ -199,7 +240,7 @@ export async function dispatch(
     )
   } catch (error) {
     if (error instanceof GitHubError) {
-      throw new TRPCError({ code: 'PRECONDITION_FAILED', message: error.message })
+      throw githubFailure(c, error)
     }
     throw error
   }

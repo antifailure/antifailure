@@ -29,6 +29,8 @@ import {
   agentsRouter,
   loadRouter,
   dispatch,
+  dispatchFailure,
+  githubFailure,
   installationFor,
   workflowFile,
   environmentReadiness,
@@ -327,9 +329,7 @@ const environmentsRouter = router({
         // would tell the caller nothing was written while the row sits waiting
         // for the sweeper. A refusal that cannot be read afterwards is a silent
         // failure, so it goes on the row as well as into the response.
-        detail =
-          `the dispatch was refused: ` +
-          `${error instanceof TRPCError ? error.message : String(error)}`.slice(0, 1500)
+        detail = dispatchFailure(error).slice(0, 1500)
       }
       if (!dispatched) {
         await c.pool.withTenant(c.tenant, async (db) => {
@@ -1171,11 +1171,17 @@ const membersRouter = router({
       // because doing so would remove every owner and an outage looks exactly
       // like an organization where everybody left.
       //
-      // GitHubError: no App is configured, or GitHub would not answer. Its
+      // GitHubError: no App is configured, GitHub refused, or GitHub could not
+      // be reached, which can happen on the tenth page as easily as the first.
+      // The list is read whole before anything is written, so that is no reason
+      // to wonder which half of the members were changed, and the answer says so. Its
       // messages are written to be read by the operator who has to fix it --
       // "Membership sync needs a GitHub App. Set AF_GITHUB_APP_ID..." -- and
       // they are worth nothing behind a generic internal error.
-      if (error instanceof SignInError || error instanceof GitHubError) {
+      if (error instanceof GitHubError) {
+        throw githubFailure(c, error, 'No membership was changed.')
+      }
+      if (error instanceof SignInError) {
         throw new TRPCError({ code: 'PRECONDITION_FAILED', message: error.message })
       }
       throw error

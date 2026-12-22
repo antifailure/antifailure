@@ -25,9 +25,23 @@
 
 import { createPrivateKey, createSign, timingSafeEqual, createHmac } from 'node:crypto'
 import type { Clock } from '../clock.ts'
-import type { InstalledOn } from '../auth/github.ts'
+import {
+  GitHubError, GitHubUnavailable, gitHubAnswered, gitHubIsBusy, reachGitHub, readGitHub,
+  type InstalledOn,
+} from '../auth/github.ts'
 
-export class GitHubAppError extends Error {}
+/**
+ * GitHub would not deal with this control plane as its App.
+ *
+ * A GitHubError, because the routes turn that class into an answer and this is
+ * one: somebody has to look at the App's settings. While it was a class of its
+ * own nothing caught it, and a wrong App ID reached the console as the control
+ * plane having broken. GitHub's raw body is the `cause` and never the message.
+ */
+export class GitHubAppError extends GitHubError {
+  /** What the failure store groups it under. */
+  override readonly name = 'GitHubAppError'
+}
 
 export interface AppConfig {
   /** The numeric App ID from the App's settings page. */
@@ -112,8 +126,8 @@ export function appJwt(config: AppConfig, clock: Clock): string {
   } catch (err) {
     throw new GitHubAppError(
       'AF_GITHUB_APP_PRIVATE_KEY is not a private key Node can read. It should be the ' +
-        'PEM GitHub generated, newlines and all, or that PEM base64 encoded. ' +
-        `The underlying error was: ${(err as Error).message}`,
+        'PEM GitHub generated, newlines and all, or that PEM base64 encoded.',
+      { cause: err },
     )
   }
   const signature = createSign('RSA-SHA256').update(signingInput).sign(key)
@@ -160,7 +174,8 @@ export class InstallationTokens {
     const cached = this.cache.get(installationId)
     if (cached && cached.expiresAt - 60_000 > now) return cached.token
 
-    const res = await this.fetchImpl(
+    const res = await reachGitHub(
+      this.fetchImpl,
       new URL(`/app/installations/${installationId}/access_tokens`, this.apiBase),
       {
         method: 'POST',
@@ -171,9 +186,18 @@ export class InstallationTokens {
           'x-github-api-version': '2022-11-28',
         },
       },
+      // A token nobody received changed nothing anybody can see, so losing the
+      // answer to this POST leaves no doubt about whether work was started.
+      false,
     )
     if (!res.ok) {
       const body = await res.text().catch(() => '')
+      if (gitHubIsBusy(res, body)) {
+        throw new GitHubUnavailable(
+          `GitHub would not issue an access token just now (${res.status})`,
+          { mayHaveActed: false, cause: gitHubAnswered(res, body) },
+        )
+      }
       // 404 here is the confusing one and is called out: GitHub answers 404 for
       // an installation this App cannot see, which is what a wrong App ID looks
       // like, not what a missing installation looks like.
@@ -182,10 +206,14 @@ export class InstallationTokens {
           ? ' A 404 here usually means the App ID does not match the private key, not that the installation is gone.'
           : ''
       throw new GitHubAppError(
-        `GitHub refused an installation token for ${installationId}: ${res.status}.${hint} ${body.slice(0, 200)}`,
+        `GitHub refused this control plane's GitHub App when it asked for access to ` +
+          `installation ${installationId} (${res.status}). The App's settings need looking at: ` +
+          `AF_GITHUB_APP_ID and AF_GITHUB_APP_PRIVATE_KEY on the control plane have to belong to ` +
+          `the same App, and on GitHub the installation has to exist and not be suspended.${hint}`,
+        { cause: gitHubAnswered(res, body) },
       )
     }
-    const json = (await res.json()) as { token: string; expires_at: string }
+    const json = await readGitHub<{ token: string; expires_at: string }>(res, signal)
     this.cache.set(installationId, {
       token: json.token,
       expiresAt: new Date(json.expires_at).getTime(),
@@ -213,7 +241,7 @@ export class InstallationTokens {
   async onRepository(repository: string, signal?: AbortSignal): Promise<InstalledOn | null> {
     signal?.throwIfAborted()
     const path = `/repos/${repository.split('/').map(encodeURIComponent).join('/')}/installation`
-    const res = await this.fetchImpl(new URL(path, this.apiBase), {
+    const res = await reachGitHub(this.fetchImpl, new URL(path, this.apiBase), {
       signal,
       headers: {
         authorization: `Bearer ${appJwt(this.config, this.clock)}`,
@@ -228,10 +256,14 @@ export class InstallationTokens {
     if (!res.ok) {
       const body = await res.text().catch(() => '')
       throw new GitHubAppError(
-        `GitHub refused to say which installation covers ${repository}: ${res.status}. ${body.slice(0, 200)}`,
+        `GitHub refused to say which installation covers ${repository}: ${res.status}.`,
+        { cause: gitHubAnswered(res, body) },
       )
     }
-    const json = (await res.json()) as { id: number; permissions?: Record<string, string> }
+    const json = await readGitHub<{ id: number; permissions?: Record<string, string> }>(
+      res,
+      signal,
+    )
     return { id: json.id, permissions: json.permissions ?? {} }
   }
 
@@ -256,7 +288,8 @@ export class InstallationTokens {
    * longer exists is how a permission change once took an hour to take effect.
    */
   async revoke(installationId: number): Promise<{ removed: boolean }> {
-    const res = await this.fetchImpl(
+    const res = await reachGitHub(
+      this.fetchImpl,
       new URL(`/app/installations/${installationId}`, this.apiBase),
       {
         method: 'DELETE',
@@ -272,7 +305,8 @@ export class InstallationTokens {
     if (!res.ok) {
       const body = await res.text().catch(() => '')
       throw new GitHubAppError(
-        `GitHub refused to uninstall ${installationId}: ${res.status}. ${body.slice(0, 200)}`,
+        `GitHub refused to uninstall ${installationId}: ${res.status}.`,
+        { cause: gitHubAnswered(res, body) },
       )
     }
     return { removed: true }
