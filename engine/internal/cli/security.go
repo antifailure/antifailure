@@ -231,7 +231,7 @@ func baselineArtifact(
 		// product exists to prevent. Named with the exact command, because the
 		// base env carries a branch suffix a reader would not otherwise guess.
 		run.Notes = append(run.Notes,
-			"the side-effect base environment is still up; run 'af down --branch \""+twin.Branch+"\"' where this ran")
+			"the side-effect base environment is still up; run this where it ran: "+twin.Finish)
 	}
 	return &security.Baseline{Decisions: twin.Decisions, Messages: twin.Messages}
 }

@@ -15,8 +15,8 @@ other.
 | --- | --- |
 | Go build and module caches, the npm cache, browsers, all in `/mnt/af-ci/cache` | Docker images and containers, ports, `/tmp`, the checkout |
 
-Twelve runners on 32 cores is close to the four cores GitHub gives a job. With
-twenty, two pull requests at once starved each other and tests that watch the
+Twelve runners on 64 cores is a little over the four cores GitHub gives a job.
+On 32, two pull requests at once starved each other and tests that watch the
 clock failed. Installing a browser also used to delete the versions it did not
 know, which took one from under a job on another branch, so that is turned off.
 

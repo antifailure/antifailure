@@ -75,6 +75,8 @@ type BaselineTwin struct {
 	// Branch is the base environment's branch name, which `af down --branch`
 	// takes if a teardown was interrupted.
 	Branch string
+	// Finish is the command that removes it by hand.
+	Finish string
 	// TornDown reports the base environment was removed. False with no error is a
 	// leak the collector names, with the exact command to finish it by hand.
 	TornDown bool
@@ -139,7 +141,8 @@ func (o *Orchestrator) BaselineTwin(ctx context.Context, opts BaselineTwinOption
 	// at the end of this call, and this only changes when the process dies first.
 	baseline.MarkEphemeral(opts.TTL)
 
-	result = &BaselineTwin{Rev: rev, How: how, Branch: baseline.opts.Branch}
+	result = &BaselineTwin{Rev: rev, How: how, Branch: baseline.opts.Branch,
+		Finish: baseline.finishTeardown(securityBaselineSuffix)}
 	baseEnv, upErr := baseline.Up(ctx)
 	// Deferred rather than a later statement, for the reason af ci and the oracle
 	// both give: a statement after a failing one does not run, and a base
@@ -149,7 +152,8 @@ func (o *Orchestrator) BaselineTwin(ctx context.Context, opts BaselineTwinOption
 	defer func() {
 		c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
 		defer cancel()
-		if td, downErr := baseline.Down(c); downErr == nil {
+		td, downErr := baseline.Down(c)
+		if len(leftBehind(td, downErr)) == 0 {
 			result.TornDown = true
 			o.progress("the side-effect base twin is torn down, " +
 				plural(td.Removed, "resource", "resources") + " removed")
