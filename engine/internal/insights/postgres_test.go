@@ -1093,7 +1093,7 @@ func TestCollect_CreatesTheStatisticsViewItself(t *testing.T) {
 	}
 
 	var id int64
-	_ = db.conn.QueryRow(ctx, "SELECT id FROM orders WHERE user_id = $1 LIMIT 1", 7).Scan(&id)
+	_ = db.conn.QueryRow(ctx, "SELECT id AS run_before_collect FROM orders WHERE user_id = $1 LIMIT 1", 7).Scan(&id)
 	r, err := insights.Collect(ctx, db.conn, 20)
 	require.NoError(t, err)
 	for _, m := range r.Missing {
@@ -1102,7 +1102,9 @@ func TestCollect_CreatesTheStatisticsViewItself(t *testing.T) {
 	}
 	var seen bool
 	for _, q := range r.Queries {
-		if strings.Contains(q.Text, "orders") {
+		// By a name only that statement has. "orders" is also in the statements
+		// that fill the table, so the report could drop every read and pass.
+		if strings.Contains(q.Text, "run_before_collect") {
 			seen = true
 		}
 	}
