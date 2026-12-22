@@ -1296,15 +1296,20 @@ test('never 6: a forbidden line the screen never got to draw is still read, from
   // arrive, so a backlog does not hide one. Made with `slowParse`, so it needs
   // no slow host: the forbidden line is the ten thousandth of twenty thousand,
   // written in one tight loop, so it sits about 120 KB into a backlog that
-  // parses at 25 ms a kilobyte, far behind anything the screen can have drawn
-  // inside a 1500 ms budget.
+  // parses at 100 ms a kilobyte, which is twelve seconds, far behind anything
+  // the screen can have drawn inside a six second budget.
+  //
+  // Six and not one and a half, because the budget starts before the program
+  // does. A hosted Windows machine took longer than that to start node, the
+  // line was never written, and the run was judged on output that did not have
+  // it in. The parsing is slowed by as much, so it proves the same thing.
   //
   // A tight loop and not a timer. This was a line a millisecond on
   // setInterval, which is a line every 15.6 ms on Windows, where the timer
   // ticks at that rate: the eight hundredth line was due twelve seconds into a
   // 1500 ms budget, so the program never wrote it, the run passed, and the test
   // reported that `never` could not see what was never there.
-  const slow = slowParse(t);
+  const slow = slowParse(t, undefined, 100);
   const program = 'process.stdout.write("ready\\n"); setTimeout(() => { '
     + 'for (let n = 1; n <= 20000; n++) process.stdout.write(n === 10000 ? "panic: lost rows\\n" : "still going\\n"); '
     + 'setInterval(() => {}, 1000); }, 200);';
@@ -1314,7 +1319,7 @@ test('never 6: a forbidden line the screen never got to draw is still read, from
     args: ['-e', program],
     screen: { rows: 10, cols: 40 },
     expect: ['"ready"'],
-    maxMs: 1_500,
+    maxMs: 6_000,
   };
   try {
     const [declared] = await runTerminal({ workflows: [{ ...workflow, never: ['panic'] }] });
