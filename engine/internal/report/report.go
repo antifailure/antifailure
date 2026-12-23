@@ -10,9 +10,11 @@ package report
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/antifailure/antifailure/engine/internal/coverage"
 	"github.com/antifailure/antifailure/engine/internal/explore"
@@ -988,12 +990,59 @@ func flatten(s string) string {
 // that only looks like it.
 var pageText = strings.NewReplacer(
 	"&", "&amp;", "<", "&lt;", ">", "&gt;", "\\", "\\\\", "`", "'", "*", "\\*", "_", "\\_",
-	"[", "\\[", "]", "\\]", "~", "\\~", "|", "\\|", "#", "\\#", "@", "@\u200b",
+	"[", "\\[", "]", "\\]", "~", "\\~", "|", "\\|", "#", "\\#", "@", "@"+unseen,
 )
 
 // AsText writes words the application chose as words, so a page cannot mention
-// somebody, load a picture or open a tag in a pull request.
-func AsText(s string) string { return pageText.Replace(s) }
+// somebody, load a picture, open a tag or place a link in a pull request.
+//
+// GitHub turns a bare address into a link with no markup around it, so an address
+// is broken up with a character nobody sees. An address of our own documentation
+// stays whole, because our error messages name the page that helps.
+func AsText(s string) string {
+	s = strings.Map(visible, s)
+	var b strings.Builder
+	end := 0
+	for _, at := range ownDocs.FindAllStringIndex(s, -1) {
+		b.WriteString(quoted(s[end:at[0]]) + s[at[0]:at[1]])
+		end = at[1]
+	}
+	b.WriteString(quoted(s[end:]))
+	return b.String()
+}
+
+func quoted(s string) string {
+	return bareAddress.ReplaceAllStringFunc(pageText.Replace(s), func(m string) string {
+		if m == "://" {
+			return ":" + unseen + "//"
+		}
+		return m[:len(m)-1] + unseen + "."
+	})
+}
+
+// unseen has no width. It stops what stands on both sides of it from being read
+// as one address or one mention.
+const unseen = "\u200b"
+
+var (
+	bareAddress = regexp.MustCompile(`://|(?i:www)\.`)
+	// Nothing that is markup is in here, because what matches is not escaped.
+	ownDocs = regexp.MustCompile(`https://antifailure\.dev/docs(?:/[A-Za-z0-9/-]*(?:#[A-Za-z0-9-]+)?)?`)
+)
+
+// visible drops what a reader cannot see: control characters, and formatting ones
+// that hide text or turn its direction around. A line stays a line.
+func visible(r rune) rune {
+	switch {
+	case r == '\n' || r == '\t':
+		return r
+	case unicode.IsSpace(r):
+		return ' '
+	case unicode.IsControl(r) || unicode.Is(unicode.Cf, r):
+		return -1
+	}
+	return r
+}
 
 // oneLine keeps a table cell a table cell.
 func oneLine(s string) string {
