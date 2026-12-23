@@ -59,6 +59,7 @@ One line for each package under `engine/`, from the comment above its
 - `engine/internal/insights` answers the questions a branch can answer without running the application at all.
 - `engine/internal/invariant` runs the read only statements a manifest declares against the environment's database, so that a flow which appears to succeed while corrupting data is caught by the data rather than by the screen.
 - `engine/internal/journal` records every external resource before it is created, so that a crash at any instant leaves the system recoverable.
+- `engine/internal/lastrun` keeps the last finished check of each branch, so that af status and an agent can read the answer without running anything again.
 - `engine/internal/lease` records extensions to an environment's stated lifetime.
 - `engine/internal/live` carries a run's frames and events out of the runner while it is still running, so a person can watch it happen.
 - `engine/internal/load` generates traffic shaped like production's.
@@ -83,6 +84,7 @@ One line for each package under `engine/`, from the comment above its
 - `engine/internal/recordpack` keeps what the egress sidecar recorded and turns it into a fixture pack inside the repository.
 - `engine/internal/redact` removes credentials from anything the engine writes.
 - `engine/internal/replay` owns local incident evidence and immutable replay experiments.
+- `engine/internal/report/reporttest` fills a report.Run for tests that have to reach every text in it, including a field that is added later.
 - `engine/internal/report` renders what a run found, for a person reading a pull request.
 - `engine/internal/review` is the static, model-backed code reviewer: it reads the lines a change ADDS and reports the concrete correctness defects a diff introduces.
 - `engine/internal/runnerpath` answers one question in one place: where the agent runner might be.
@@ -107,6 +109,7 @@ One line for each package under `engine/`, from the comment above its
 - `engine/internal/traffic` answers the question a load test could not ask: of everything production serves, how much of it does this run actually send.
 - `engine/internal/uiinspect` holds what an inspection of the interface found, and what each finding does to a check.
 - `engine/internal/urlshape` reduces the URLs and paths a browser run reports to the one shape a report may keep: the path with every token-shaped segment replaced, and the query's parameter NAMES only.
+- `engine/internal/userstate` says where the engine keeps what it must be able to believe about a checkout.
 - `engine/internal/verify` reads a masked database back and looks for anything that still parses as personal data.
 - `engine/internal/volume` answers the question a fidelity report could not ask: how much of production is actually in this copy.
 - `engine/internal/webhook` delivers the inbound events a flow is waiting on.

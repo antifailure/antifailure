@@ -26,8 +26,10 @@ type extent struct {
 // ReadChange reads the change once, before anything else runs. A package
 // manager that rewrites its lock file, or what the project's own checks leave
 // behind, would otherwise make an unchanged checkout look like a change.
-func (o *Orchestrator) ReadChange(ctx context.Context) {
-	e := o.readChange(ctx)
+//
+// onDisk counts the files that are not committed yet as a part of the change.
+func (o *Orchestrator) ReadChange(ctx context.Context, onDisk bool) {
+	e := o.readChange(ctx, onDisk)
 	o.change = &e
 }
 
@@ -35,11 +37,11 @@ func (o *Orchestrator) extentOfChange(ctx context.Context) extent {
 	if o.change != nil {
 		return *o.change
 	}
-	return o.readChange(ctx)
+	return o.readChange(ctx, false)
 }
 
-func (o *Orchestrator) readChange(ctx context.Context) extent {
-	changed, err := o.CodeFiles(ctx, ChangeOptions{Getenv: o.getenv})
+func (o *Orchestrator) readChange(ctx context.Context, onDisk bool) extent {
+	changed, err := o.CodeFiles(ctx, ChangeOptions{Getenv: o.getenv, WorkingTree: onDisk})
 	if err != nil {
 		return extent{unread: o.whyUnread(ctx)}
 	}
