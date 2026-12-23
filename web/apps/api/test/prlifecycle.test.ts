@@ -1917,6 +1917,176 @@ describe(
     })
 
     // -----------------------------------------------------------------------
+    // ordering: a run that waited in GitHub's queue
+    // -----------------------------------------------------------------------
+
+    const MINUTE = 60_000
+
+    it('ordering: the run starts late but in time, and gets the whole deadline', async () => {
+      const head = sha('late-in-time')
+      await deliver('pull_request', pullRequestPayload('opened', 2601, head))
+      h.clock.advance(DEFAULT_DEADLINE_MS - 5 * MINUTE)
+      const first = await claim(head, 60101)
+      assert.equal(first.status, 200)
+
+      // Ten minutes later the deadline stamped at the push has passed.
+      h.clock.advance(10 * MINUTE)
+      await sweepGenerations(lifecycle())
+      assert.equal((await generation(head))?.state, 'running', 'the wait was counted as the run')
+      assert.equal((await generation(head))?.attempt, 1)
+
+      // Asking again does not buy more time, so a silent run still ends.
+      const deadline = (await generation(head))!.deadline_at
+      assert.equal((await claim(head, 60101)).status, 200)
+      assert.equal((await generation(head))!.deadline_at, deadline, 'a repeated claim bought time')
+      h.clock.advance(DEFAULT_DEADLINE_MS)
+      await sweepGenerations(lifecycle())
+      assert.equal(checkFor(head)?.conclusion, 'timed_out')
+    })
+
+    it('ordering: a second run takes over a running check with a deadline of its own', async () => {
+      const head = sha('late-takeover')
+      await deliver('pull_request', pullRequestPayload('opened', 2602, head))
+      assert.equal((await claim(head, 60201)).status, 200)
+      h.clock.advance(DEFAULT_DEADLINE_MS - 5 * MINUTE)
+      const second = await claim(head, 60202)
+      assert.equal(second.status, 200)
+      h.clock.advance(10 * MINUTE)
+      await sweepGenerations(lifecycle())
+      assert.equal((await generation(head))?.state, 'running')
+      assert.equal((await report(second.token!, head, ['pass'])).status, 200)
+    })
+
+    it('ordering: timeout then the run starts, and its report is the verdict', async () => {
+      const head = sha('late-after-timeout')
+      await deliver('pull_request', pullRequestPayload('opened', 2603, head))
+      h.clock.advance(DEFAULT_DEADLINE_MS + MINUTE)
+      await sweepGenerations(lifecycle())
+      assert.equal(checkFor(head)?.conclusion, 'timed_out')
+
+      h.clock.advance(35 * MINUTE)
+      const late = await claim(head, 60301)
+      assert.equal(late.status, 200, `the late run was refused: ${late.error}`)
+      const open = await generation(head)
+      assert.equal(open?.state, 'running')
+      assert.equal(open?.detail, null)
+      assert.equal(open?.workflow_run_id, '60301')
+      // A completed check run stays completed at GitHub, so this is a new one.
+      assert.equal(checksFor(head).length, 2, 'the late run wrote to the concluded check run')
+      assert.equal(checksFor(head)[0]?.conclusion, 'timed_out')
+      assert.equal(checkFor(head)?.status, 'in_progress')
+
+      await sweepGenerations(lifecycle())
+      assert.equal((await generation(head))?.state, 'running', 'it kept the deadline that passed')
+      assert.equal((await report(late.token!, head, ['pass'])).status, 200)
+      assert.equal(checkFor(head)?.conclusion, 'success')
+
+      // It has had its turn, and another run cannot discard what it said.
+      assert.equal((await claim(head, 60301)).status, 409)
+      assert.equal((await claim(head, 60302)).status, 409)
+      assert.equal((await generation(head))?.state, 'passed')
+
+      // GitHub calls this re-run attempt 2, and so does the row already.
+      const again = await claim(head, 60301, 2)
+      assert.equal(again.status, 200, `the re-run was refused: ${again.error}`)
+      assert.equal(checksFor(head).length, 3, 'the re-run wrote to the concluded check run')
+      assert.equal((await report(again.token!, head, ['fail'])).status, 200)
+      assert.equal(checkFor(head)?.conclusion, 'failure')
+    })
+
+    it('a run that started and went silent is not reopened by another run', async () => {
+      const head = sha('late-not-started-only')
+      await deliver('pull_request', pullRequestPayload('opened', 2604, head))
+      assert.equal((await claim(head, 60401)).status, 200)
+      h.clock.advance(DEFAULT_DEADLINE_MS + MINUTE)
+      await sweepGenerations(lifecycle())
+      assert.equal(checkFor(head)?.conclusion, 'timed_out')
+      assert.equal((await claim(head, 60402)).status, 409)
+      assert.equal((await claim(head, 60401)).status, 409)
+      assert.equal((await generation(head))?.state, 'unverified')
+    })
+
+    it('ordering: a second push while the first run still waits, and the first is refused', async () => {
+      const old = sha('late-old')
+      const next = sha('late-next')
+      await deliver('pull_request', pullRequestPayload('opened', 2605, old))
+      h.clock.advance(20 * MINUTE)
+      await deliver('pull_request', pullRequestPayload('synchronize', 2605, next))
+      h.clock.advance(30 * MINUTE)
+      await sweepGenerations(lifecycle())
+      assert.equal((await generation(old))?.state, 'cancelled')
+      assert.equal((await generation(next))?.state, 'queued', 'it was given the first push deadline')
+      assert.equal((await claim(old, 60501)).status, 409)
+      assert.equal((await generation(old))?.state, 'cancelled')
+      assert.equal((await claim(next, 60502)).status, 200)
+    })
+
+    it('ordering: a Re-run after the timeout, and the run still in the queue reports on it', async () => {
+      const head = sha('late-rerun-button')
+      await deliver('pull_request', pullRequestPayload('opened', 2606, head))
+      h.clock.advance(DEFAULT_DEADLINE_MS + MINUTE)
+      await sweepGenerations(lifecycle())
+      await deliver('check_run', {
+        action: 'rerequested',
+        check_run: { head_sha: head },
+        repository: { full_name: repository, owner: { login: org.slug } },
+        organization: { login: org.slug },
+        installation: { id: installationId },
+      })
+      assert.equal((await generation(head))?.state, 'queued')
+      const late = await claim(head, 60601)
+      assert.equal(late.status, 200, `the late run was refused: ${late.error}`)
+      assert.equal((await generation(head))?.attempt, 2, 'one press counted as two attempts')
+      assert.equal((await report(late.token!, head, ['pass'])).status, 200)
+      assert.equal(checkFor(head)?.conclusion, 'success')
+    })
+
+    for (const first of ['claim', 'sweeper'] as const) {
+      it(`ordering: the claim and the sweeper meet at the deadline, ${first} first`, async () => {
+        const head = sha(`late-race-${first}`)
+        await deliver('pull_request', pullRequestPayload('opened', first === 'claim' ? 2607 : 2608, head))
+        h.clock.advance(DEFAULT_DEADLINE_MS + MINUTE)
+        // Hold the row so that both have read it before either writes, then let
+        // them go in the order they queued.
+        const waiting = async () => {
+          const [n] = await h.admin<{ n: number }[]>`
+            SELECT count(*)::int AS n FROM pg_stat_activity
+            WHERE datname = current_database() AND wait_event_type = 'Lock'
+              AND query LIKE '%UPDATE pr_generations%'`
+          return n!.n
+        }
+        const until = async (n: number) => {
+          for (let i = 0; i < 200; i += 1) {
+            if ((await waiting()) >= n) return
+            await new Promise((r) => setTimeout(r, 25))
+          }
+          assert.fail(`${n} writers never waited on the row`)
+        }
+        let answers!: Promise<[Awaited<ReturnType<typeof claim>>, unknown]>
+        await h.admin.begin(async (tx) => {
+          await tx`SELECT id FROM pr_generations WHERE head_sha = ${head} FOR UPDATE`
+          const one = first === 'claim' ? claim(head, 60701) : sweepGenerations(lifecycle())
+          await until(1)
+          const two = first === 'claim' ? sweepGenerations(lifecycle()) : claim(head, 60701)
+          await until(2)
+          answers = Promise.all(first === 'claim' ? [one, two] : [two, one]) as typeof answers
+        })
+        const [claimed] = await answers
+        const row = await generation(head)
+        if (first === 'claim') {
+          assert.equal(claimed.status, 200)
+          assert.equal(row?.state, 'running', 'the sweeper ended a run that had just started')
+        } else {
+          // Never a credential for a check that has concluded, and asking again works.
+          assert.equal(claimed.status, 409)
+          assert.equal(row?.state, 'unverified')
+          assert.equal((await claim(head, 60701)).status, 200)
+          assert.equal((await generation(head))?.state, 'running')
+        }
+      })
+    }
+
+    // -----------------------------------------------------------------------
     // ordering: fork approval followed by a new sha
     // -----------------------------------------------------------------------
 
