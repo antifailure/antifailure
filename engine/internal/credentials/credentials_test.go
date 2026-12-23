@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -536,6 +537,10 @@ func TestALargeFileIsNotAFirebaseConfiguration(t *testing.T) {
 func TestAPathIsNotMarkupInTheReport(t *testing.T) {
 	t.Parallel()
 	evil := "a`**b** <img src=x> @octocat [c](https:x) ~d~\n# e"
+	if runtime.GOOS == "windows" {
+		// Windows has no file with the others in its name.
+		evil = "a` @octocat [c](x) ~d~ # e"
+	}
 	key := "gh" + "p_" + tail(mixed, 36, 93)
 	r := newRepo(t)
 	r.track(evil+"1", key)

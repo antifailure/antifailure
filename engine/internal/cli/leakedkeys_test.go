@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -147,7 +148,11 @@ func TestCI_OnlyAMarkInATouchedFileIsAWarning(t *testing.T) {
 	git("init", "-q", "-b", "main")
 	commit("antifailure.yaml", manifest)
 	// Git quotes a name like this one wherever it can.
-	const odd = "\u00fc \"a\"\t.env"
+	odd := "\u00fc \"a\"\t.env"
+	if runtime.GOOS == "windows" {
+		// Windows has no file with a quote or a tab in its name.
+		odd = "\u00fc a.env"
+	}
 	commit("old.env", "gh"+"p_"+plantedSecret+mark)
 	commit(odd, "gh"+"p_"+plantedSecret+mark)
 	git("checkout", "-qb", "change")
