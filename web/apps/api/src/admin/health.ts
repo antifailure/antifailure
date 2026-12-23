@@ -116,7 +116,13 @@ export async function leakedEnvironments(db: Db, now: Date): Promise<Check> {
  */
 export async function teardownBacklog(db: Db, now: Date): Promise<Check[]> {
   const rows = await db.execute<{ state: string; n: string; oldest: Date | string | null }>(sql`
-    SELECT state, count(*) AS n, min(requested_at) AS oldest
+    SELECT state, count(*) AS n,
+           -- One that waits for a workflow run to end has a time to look again. The
+           -- queue is not stuck on it, however long the customer's run takes.
+           min(requested_at) FILTER (
+             WHERE state <> 'pending' OR leased_until IS NULL
+               OR leased_until <= ${now.toISOString()}::timestamptz
+           ) AS oldest
     FROM teardown_requests
     WHERE state IN ('pending', 'leased', 'abandoned')
     GROUP BY state`)
@@ -146,7 +152,7 @@ export async function teardownBacklog(db: Db, now: Date): Promise<Check[]> {
           ? 'Nothing is waiting. Every teardown asked for has been confirmed or abandoned.'
           : waitedMs >= TEARDOWN_STUCK_MS
             ? `The oldest has been waiting ${Math.floor(waitedMs / 60000)} minutes. The sweeper leases for minutes and retries, so this has survived many passes and is not waiting, it is failing.`
-            : 'Asked for recently. A request is confirmed when the runtime says the environment is gone, not when the cancel is accepted.',
+            : 'Asked for recently. A request is confirmed when the runtime says the environment is gone.',
       remedy:
         waiting > 0 && waitedMs >= TEARDOWN_STUCK_MS
           ? 'Open the teardown ledger and read last_error on the oldest rows. A request with no workflow run and no env id has nothing to reach.'

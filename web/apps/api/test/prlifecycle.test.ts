@@ -41,6 +41,7 @@ import {
   randomUUID,
   type KeyObject,
 } from 'node:crypto'
+import { RealRepositoryApi } from '../src/github/api.ts'
 import { FakeRepositoryApi } from '../src/github/fakeapi.ts'
 import { ACTIONS_ISSUER, CALLBACK_AUDIENCE } from '../src/github/oidc.ts'
 import {
@@ -48,11 +49,15 @@ import {
   FORK_APPROVAL_LABEL,
   sweepGenerations,
   sweepTeardowns,
+  waitingDetail,
+  LONGEST_WAIT_MS,
+  LOOK_AGAIN_MS,
   TEARDOWN_ATTEMPTS,
   TEARDOWN_LEASE_MS,
   TIMED_OUT_DETAIL,
   unclaimedDetail,
   WORKFLOW_ENGINE_TTL_MS,
+  type LifecycleDeps,
 } from '../src/github/lifecycle.ts'
 import { CONTROL_PLANE_VARIABLE, SETUP_DOCS_URL, WORKFLOW_PATH } from '../src/github/setup.ts'
 import { CHECK_NAME, COMMENT_MARKER } from '../src/github/render.ts'
@@ -69,6 +74,7 @@ import {
 
 const hasDatabase = await available()
 const SECRET = 'lifecycle-webhook-secret'
+const HOUR = 60 * 60_000
 
 // ---------------------------------------------------------------------------
 // A GitHub Actions identity, signed the way GitHub signs one.
@@ -967,10 +973,8 @@ describe(
         conclusion: null,
         headSha: head,
       })
-      // The run introduces itself, which is what gives the control plane a run
-      // id to cancel. Cancelling that run is the only route it has into the
-      // runtime holding the environment, so a run that never said which run it
-      // was is a run whose environment nothing can reach.
+      // The run introduces itself, which is what tells the control plane whose
+      // end to wait for.
       assert.ok(await callbackFor(head, 5009))
       await deliver('workflow_run', workflowRunPayload('in_progress', head, 5009))
 
@@ -981,10 +985,7 @@ describe(
         SELECT state FROM teardown_requests WHERE workflow_run_id = 5009`
       assert.equal(pending[0]?.state, 'pending')
 
-      // THE SWEEP IS WHAT REACHES THE RUNTIME. A cancel that was accepted is
-      // not an acknowledgement: GitHub records the request and the run stops
-      // some time later, so a pass that acknowledged here would be marking a
-      // row and calling it cleanup.
+      // The run is still going, so nothing is confirmed and nothing is cancelled.
       //
       // Asserted on THIS request rather than on the sweep's totals. The sweep
       // works through everything that is due, including requests other tests in
@@ -994,12 +995,11 @@ describe(
       const afterFirst = await h.admin<{ state: string; last_error: string | null }[]>`
         SELECT state, last_error FROM teardown_requests WHERE workflow_run_id = 5009`
       assert.equal(afterFirst[0]?.state, 'pending', 'a live run was reported as cleaned up')
-      assert.match(afterFirst[0]!.last_error!, /terminal state/)
-      assert.equal(api.workflowRunById(5009)?.cancelRequests, 1, 'nothing asked GitHub to stop')
+      assert.match(afterFirst[0]!.last_error!, /has not ended yet/)
 
       // The run reaches a terminal state, which is the acknowledgement.
       api.finishWorkflowRun(5009, 'cancelled')
-      h.clock.advance(TEARDOWN_LEASE_MS + 1000)
+      h.clock.advance(LOOK_AGAIN_MS + 1000)
       await sweepTeardowns(lifecycle())
       const done = await h.admin<{ state: string; acknowledged_at: Date | null }[]>`
         SELECT state, acknowledged_at FROM teardown_requests WHERE workflow_run_id = 5009`
@@ -2178,6 +2178,267 @@ describe(
       assert.equal(approved[0]?.approved_sha, null, 'the approval survived a push')
       assert.equal((await generation(second))?.state, 'blocked')
       assert.equal(await callbackFor(second, 5016), null)
+    })
+
+    // -----------------------------------------------------------------------
+    // Nothing on GitHub is ever cancelled
+    // -----------------------------------------------------------------------
+
+    /** The real client over a network that is written down, so that what is
+     *  asserted is what GitHub would have been sent. */
+    function overTheWire(run: 'queued' | 'in_progress' | 'completed' | 'gone' | 'unreadable') {
+      const sent: string[] = []
+      const answer = (status: number, body: unknown) => new Response(JSON.stringify(body), { status })
+      const real = new RealRepositoryApi({
+        tokens: { for: async () => 'a-token' },
+        fetchImpl: (async (url: string | URL | Request, init?: RequestInit) => {
+          const { pathname } = new URL(String(url))
+          sent.push(`${init?.method ?? 'GET'} ${pathname}`)
+          if (/\/actions\/runs\/\d+$/.test(pathname)) {
+            if (run === 'gone') return answer(404, { message: 'Not Found' })
+            if (run === 'unreadable') return answer(502, { message: 'Bad Gateway' })
+            return answer(200, { id: 1, status: run, conclusion: run === 'completed' ? 'success' : null, head_sha: 'x' })
+          }
+          if (pathname.endsWith('/actions/runs')) return answer(200, { workflow_runs: [] })
+          return answer((init?.method ?? 'GET') === 'POST' ? 201 : 200, { id: 1, check_runs: [] })
+        }) as typeof fetch,
+      })
+      return { sent, deps: { ...lifecycle(), api: real } }
+    }
+
+    const ends = {
+      'the check timed out': async (_n: number, _head: string, deps: LifecycleDeps) => {
+        h.clock.advance(DEFAULT_DEADLINE_MS + 60_000)
+        await sweepGenerations(deps)
+      },
+      'a newer commit': async (n: number, head: string) => {
+        await deliver('pull_request', pullRequestPayload('synchronize', n, sha(`after-${head}`)))
+      },
+      'the pull request closed': async (n: number, head: string) => {
+        await deliver('pull_request', pullRequestPayload('closed', n, head, { state: 'closed' }))
+      },
+      'the button in the console': async (_n: number, head: string, _d: LifecycleDeps, runId: number) => {
+        const envId = `env-button-${runId}`
+        await h.admin`
+          INSERT INTO environments (org_id, repository_id, env_id, branch, state)
+          VALUES (${org.orgId}, ${org.repoId}, ${envId}, 'main', 'running')`
+        await h.admin`UPDATE pr_generations SET env_id = ${envId} WHERE head_sha = ${head}`
+        const owner = await signInAs(h, org, 'owner', `button-${runId}`)
+        const res = await callProcedure(h, owner, 'environments.teardown', 'mutation', { envId })
+        assert.equal(res.status, 200)
+        await h.admin`UPDATE teardown_requests SET workflow_run_id = ${runId} WHERE env_id = ${envId}`
+      },
+    }
+    const expected = {
+      queued: 'pending', in_progress: 'pending', completed: 'acknowledged',
+      gone: 'acknowledged', unreadable: 'pending',
+    } as const
+    let nth = 0
+    for (const [reason, end] of Object.entries(ends)) {
+      for (const [run, state] of Object.entries(expected)) {
+        const id = (nth += 1)
+        it(`never cancels: ${reason}, and the run is ${run}`, async () => {
+          const head = sha(`never-cancel-${id}`)
+          const runId = 80_000 + id
+          await deliver('pull_request', pullRequestPayload('opened', 800 + id, head))
+          assert.ok(await callbackFor(head, runId))
+          const wire = overTheWire(run as keyof typeof expected)
+          // One pass looks at twenty, and the tests before this one left some.
+          await h.admin`DELETE FROM teardown_requests WHERE org_id = ${org.orgId}`
+          await end(800 + id, head, wire.deps, runId)
+          await sweepTeardowns(wire.deps)
+          const [request] = await h.admin<{ state: string }[]>`
+            SELECT state FROM teardown_requests WHERE workflow_run_id = ${runId}`
+          assert.equal(request?.state, state)
+          assert.ok(wire.sent.includes(`GET /repos/${repository}/actions/runs/${runId}`), 'the run was not looked at')
+          assert.deepEqual(wire.sent.filter((s) => s.includes('/actions/') && !s.startsWith('GET ')), [])
+        })
+      }
+    }
+
+    it('a teardown waits for a long run, is not a failed attempt, and ends after a day', async () => {
+      const head = sha('teardown-waits')
+      await deliver('pull_request', pullRequestPayload('opened', 840, head))
+      api.addWorkflowRun({ id: 80840, repository, status: 'in_progress', conclusion: null, headSha: head })
+      assert.ok(await callbackFor(head, 80840))
+      await deliver('pull_request', pullRequestPayload('closed', 840, head, { state: 'closed' }))
+      const request = async () => (await h.admin<{ state: string; attempts: number }[]>`
+        SELECT state, attempts FROM teardown_requests WHERE workflow_run_id = 80840`)[0]!
+      for (let i = 0; i < TEARDOWN_ATTEMPTS * 3; i += 1) {
+        await sweepTeardowns(lifecycle())
+        h.clock.advance(LOOK_AGAIN_MS + 1000)
+      }
+      assert.deepEqual({ ...(await request()) }, { state: 'pending', attempts: 0 })
+      // An operator is not told that the queue is stuck.
+      await sweepTeardowns(lifecycle())
+      const [waiting] = await h.admin<{ held: boolean }[]>`
+        SELECT leased_until > ${h.clock.now().toISOString()}::timestamptz AS held
+        FROM teardown_requests WHERE workflow_run_id = 80840`
+      assert.equal(waiting!.held, true)
+      h.clock.advance(LONGEST_WAIT_MS)
+      await sweepTeardowns(lifecycle())
+      assert.equal((await request()).state, 'abandoned')
+    })
+
+    it('twenty long runs do not keep another request from being looked at', async () => {
+      await h.admin`DELETE FROM teardown_requests WHERE org_id = ${org.orgId}`
+      for (let i = 0; i <= 20; i += 1) {
+        const run = { id: 80900 + i, repository, conclusion: null, headSha: sha(`crowd-${i}`) }
+        api.addWorkflowRun({ ...run, status: i === 20 ? 'completed' : 'in_progress' })
+        await h.admin`
+          INSERT INTO teardown_requests (org_id, repository_id, workflow_run_id, reason, requested_at)
+          VALUES (${org.orgId}, ${org.repoId}, ${80900 + i}, 'a crowd',
+                  ${new Date(h.clock.now().getTime() - (30 - i) * 1000).toISOString()})`
+      }
+      await sweepTeardowns(lifecycle())
+      h.clock.advance(LOOK_AGAIN_MS + 1000)
+      await sweepTeardowns(lifecycle())
+      const [last] = await h.admin<{ state: string }[]>`
+        SELECT state FROM teardown_requests WHERE workflow_run_id = 80920`
+      assert.equal(last!.state, 'acknowledged')
+    })
+
+    it('ORDER the report arrives before, between and after the looks of a teardown', async () => {
+      for (const [n, when] of ['before', 'between', 'after'].entries()) {
+        const head = sha(`report-${when}`)
+        const runId = 80_850 + n
+        await deliver('pull_request', pullRequestPayload('opened', 850 + n, head))
+        api.addWorkflowRun({ id: runId, repository, status: 'in_progress', conclusion: null, headSha: head })
+        const token = await callbackFor(head, runId)
+        const send = async () => assert.equal((await report(token!, head, ['pass'])).status, 200)
+        if (when === 'before') await send()
+        h.clock.advance(DEFAULT_DEADLINE_MS - 60_000)
+        await h.admin`
+          INSERT INTO teardown_requests (org_id, repository_id, workflow_run_id, generation_id, reason, requested_at)
+          SELECT ${org.orgId}, ${org.repoId}, ${runId}, id, 'a test', ${h.clock.now().toISOString()}
+          FROM pr_generations WHERE head_sha = ${head}`
+        await sweepTeardowns(lifecycle())
+        if (when === 'between') await send()
+        api.finishWorkflowRun(runId, 'success')
+        h.clock.advance(LOOK_AGAIN_MS + 1000)
+        await sweepTeardowns(lifecycle())
+        if (when === 'after') await send()
+        assert.equal((await generation(head))?.state, 'passed', when)
+        const [request] = await h.admin<{ state: string }[]>`
+          SELECT state FROM teardown_requests WHERE workflow_run_id = ${runId}`
+        assert.equal(request?.state, 'acknowledged', when)
+      }
+    })
+
+    // -----------------------------------------------------------------------
+    // A run that waits for a machine
+    // -----------------------------------------------------------------------
+
+    /** A pull request whose run waits for a machine since now. */
+    async function waitingRun(name: string, number: number, runId: number): Promise<string> {
+      const head = sha(name)
+      await deliver('pull_request', pullRequestPayload('opened', number, head))
+      api.addWorkflowRun({
+        id: runId, repository, status: 'queued', conclusion: null, headSha: head, openSince: h.clock.now(),
+      })
+      return head
+    }
+
+    it('ORDER the deadline passes before the job starts: the check waits, says how long, and the late job reports', async () => {
+      const head = await waitingRun('waits-for-a-machine', 860, 80860)
+      h.clock.advance(DEFAULT_DEADLINE_MS + 60_000)
+      await sweepGenerations(lifecycle())
+      assert.equal((await generation(head))?.state, 'queued')
+      assert.equal(checkFor(head)?.status, 'queued', 'the check went red for a busy queue')
+      assert.match(checkFor(head)!.output.summary, /open for 46 minutes.*Your change did not cause this/)
+
+      h.clock.advance(LOOK_AGAIN_MS + 1000)
+      await sweepGenerations(lifecycle())
+      assert.match(checkFor(head)!.output.summary, /open for 51 minutes/)
+
+      const claimed = await claim(head, 80860)
+      assert.equal(claimed.status, 200)
+      assert.equal((await generation(head))?.detail, null, 'it says that it waits while it runs')
+      assert.equal((await report(claimed.token!, head, ['pass'])).status, 200)
+      assert.equal(checkFor(head)?.conclusion, 'success')
+      assert.equal(checksFor(head).length, 1)
+    })
+
+    it('ORDER the run ends without a claim after the check began to wait: it times out', async () => {
+      const head = await waitingRun('waits-then-ends', 861, 80861)
+      h.clock.advance(DEFAULT_DEADLINE_MS + 60_000)
+      await sweepGenerations(lifecycle())
+      assert.equal((await generation(head))?.state, 'queued')
+      api.finishWorkflowRun(80861, 'cancelled')
+      h.clock.advance(LOOK_AGAIN_MS + 1000)
+      await sweepGenerations(lifecycle())
+      assert.equal((await generation(head))?.detail, TIMED_OUT_DETAIL)
+      assert.equal(checkFor(head)?.conclusion, 'timed_out')
+    })
+
+    it('a check waits for a day and no longer', async () => {
+      const head = await waitingRun('waits-a-day', 862, 80862)
+      h.clock.advance(LONGEST_WAIT_MS - 60_000)
+      await sweepGenerations(lifecycle())
+      assert.equal((await generation(head))?.state, 'queued')
+      h.clock.advance(LOOK_AGAIN_MS + 1000)
+      await sweepGenerations(lifecycle())
+      assert.equal((await generation(head))?.detail, TIMED_OUT_DETAIL)
+    })
+
+    it('a run that started and went silent is not a run that waits', async () => {
+      const head = await waitingRun('started-then-silent', 863, 80863)
+      assert.ok(await callbackFor(head, 80863))
+      h.clock.advance(DEFAULT_DEADLINE_MS + 60_000)
+      await sweepGenerations(lifecycle())
+      assert.equal((await generation(head))?.detail, TIMED_OUT_DETAIL)
+    })
+
+    it('when GitHub will not say, the check times out as before', async () => {
+      const head = await waitingRun('github-will-not-say', 864, 80864)
+      h.clock.advance(DEFAULT_DEADLINE_MS + 60_000)
+      api.revoke('actions: read')
+      try {
+        await sweepGenerations(lifecycle())
+      } finally {
+        api.grant('actions: read')
+      }
+      assert.equal((await generation(head))?.detail, TIMED_OUT_DETAIL)
+    })
+
+    it('ORDER two commits of one pull request wait: the old one is over and the new one goes on waiting', async () => {
+      const old = await waitingRun('two-waiting-old', 865, 80865)
+      const head = sha('two-waiting-new')
+      await deliver('pull_request', pullRequestPayload('synchronize', 865, head))
+      api.addWorkflowRun({
+        id: 80866, repository, status: 'queued', conclusion: null, headSha: head, openSince: h.clock.now(),
+      })
+      h.clock.advance(DEFAULT_DEADLINE_MS + 60_000)
+      await sweepGenerations(lifecycle())
+      assert.equal((await generation(old))?.state, 'cancelled')
+      assert.equal((await generation(head))?.state, 'queued')
+      assert.equal(checkFor(head)?.status, 'queued')
+    })
+
+    it('ORDER a run started again waits for a machine: the new attempt is counted from its own start', async () => {
+      const head = await waitingRun('started-again', 867, 80867)
+      const first = await claim(head, 80867, 1)
+      assert.equal((await report(first.token!, head, ['fail'])).status, 200)
+      await deliver('check_run', {
+        action: 'rerequested',
+        check_run: { id: checkFor(head)!.id, name: CHECK_NAME, head_sha: head },
+        repository: { full_name: repository, owner: { login: org.slug } },
+        organization: { login: org.slug },
+        installation: { id: installationId },
+      })
+      h.clock.advance(HOUR)
+      api.addWorkflowRun({
+        id: 80867, repository, status: 'queued', conclusion: null, headSha: head,
+        openSince: new Date(h.clock.now().getTime() - 50 * 60_000),
+      })
+      await sweepGenerations(lifecycle())
+      assert.equal((await generation(head))?.state, 'queued')
+      assert.match(checkFor(head)!.output.summary, /open for 50 minutes/)
+    })
+
+    it('a long wait is said in hours', () => {
+      assert.match(waitingDetail(119 * 60_000), /119 minutes/)
+      assert.match(waitingDetail(5 * HOUR + 1), /5 hours/)
     })
 
     // -----------------------------------------------------------------------
