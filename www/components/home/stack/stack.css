@@ -2216,3 +2216,9 @@
     display: flex;
   }
 }
+/* The two buttons of the first screen side by side, inside the margins, on the narrowest phones. */
+@media (max-width: 374px) {
+  .hm .first .go {
+    padding-inline: 14px;
+  }
+}
