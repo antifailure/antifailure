@@ -130,6 +130,8 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 		{"the remaining recordings were not sent, because", "../env/evidence.go", "the remaining recordings were not sent, "},
 		{"the drafted manifest assumed db: postgres", "../cli/draft.go", "the drafted manifest assumed "},
 		{"drafted checks, no environment will be brought up: the", "../cli/draft.go", "drafted checks, no environment will be brought up"},
+		{"Keys marked as made up for a test: 2, at a.ts:1", "../credentials/credentials.go", "Keys marked as made up for a test: "},
+		{"Git LFS pointers read: 3. The files", "../credentials/credentials.go", "Git LFS pointers read: "},
 		{"the side-effect base environment is still up; run", "../cli/security.go", "the side-effect base environment is still up"},
 	}
 	used := map[int]bool{}
@@ -161,12 +163,33 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 		"the baseline at x could not be read, so queries and plans are not compared",
 		"3 columns could not be read back: a, b, c",
 		"load.thresholds sets p95_increase and no route had a baseline to compare against",
+		"The change could not be read, so every key marked as made up for a test has to be looked at: x",
+		"the search for leaked keys did not finish: context canceled",
 		// An error's own words cannot excuse the check that failed.
 		"the faults were not injected: no baseline, so query counts are not compared",
 		"the interface was not inspected: Interface: 20 screens, 4 flows",
 	} {
 		require.Equal(t, gapNote, noteKind(note), note)
 	}
+}
+
+// The two notes of the leaked key check are true of a healthy run. The same check
+// when it could not do its work is not, with or without those notes beside it.
+func TestALeakedKeyCheckThatCouldNotLookIsNotReady(t *testing.T) {
+	t.Parallel()
+	marked := "Keys marked as made up for a test: 2, at a.ts:1, b.ts:2."
+	pointers := "Git LFS pointers read: 3. The files they stand for are not in git, so this check does not apply to them."
+	healthy := func(r *Run) { r.Notes = []string{marked, pointers} }
+	require.Equal(t, ready, with(healthy).readiness())
+
+	require.Equal(t, couldNotTell, with(func(r *Run) {
+		healthy(r)
+		r.Findings = []Finding{{Rule: "security.secret_exposure.not_checked", Level: LevelWarn, Title: "Some files were not checked for leaked keys."}}
+	}).readiness(), "a file that could not be read")
+	require.Equal(t, couldNotTell, with(func(r *Run) {
+		healthy(r)
+		r.Notes = append(r.Notes, "The change could not be read, so every key marked as made up for a test has to be looked at: no base")
+	}).readiness(), "a diff that could not be read")
 }
 
 // The sentence under the answer, the line of counts and the fold all say how many
