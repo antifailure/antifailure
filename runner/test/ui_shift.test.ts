@@ -10,6 +10,8 @@ import type { FlowState } from '../src/ui/map.ts';
 // the room for it. The answers come at once, which is when a page that jumps
 // looks like one that does not.
 const block = (h: number, id = '') => `<div${id ? ` id="${id}"` : ''} style="height:${h}px;background:#ccc">Read me</div>`;
+// A string inside a script, which no tag in it can end.
+const quoted = (s: string) => JSON.stringify(s).replace(/</g, '\\u003c');
 const get = (path: string, then: string) => `fetch('${path}').then(r=>r.json()).then(()=>{${then}});`;
 const PIXEL = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 const grow = (id: string, h: number) => `${id}.style.height='${h}px';`;
@@ -17,11 +19,11 @@ const PAGES: Record<string, string> = {
   '/late-list': `<div id="a"></div>${block(400)}<script>${get('/api/a', grow('a', 400))}</script>`,
   // Neither moves anything by itself. The first in the page only pushes the
   // second when it comes after it, in whichever order their names are.
-  '/order-a-first': `<div id="a"></div><div id="b"></div><script>${get('/api/a', grow('a', 400))}${get('/api/b', `b.outerHTML=${JSON.stringify(block(400))};`)}</script>`,
-  '/order-b-first': `<div id="b"></div><div id="a"></div><script>${get('/api/a', `a.outerHTML=${JSON.stringify(block(400))};`)}${get('/api/b', grow('b', 400))}</script>`,
+  '/order-a-first': `<div id="a"></div><div id="b"></div><script>${get('/api/a', grow('a', 400))}${get('/api/b', `b.outerHTML=${quoted(block(400))};`)}</script>`,
+  '/order-b-first': `<div id="b"></div><div id="a"></div><script>${get('/api/a', `a.outerHTML=${quoted(block(400))};`)}${get('/api/b', grow('b', 400))}</script>`,
   // The same two answers, asked for only when another has arrived. Let in as they
   // come, a is first and nothing moves.
-  '/second-order': `<div id="a"></div><div id="b"></div><script>${get('/api/z', `${get('/api/a', grow('a', 400))}${get('/api/b', `b.outerHTML=${JSON.stringify(block(400))};`)}`)}</script>`,
+  '/second-order': `<div id="a"></div><div id="b"></div><script>${get('/api/z', `${get('/api/a', grow('a', 400))}${get('/api/b', `b.outerHTML=${quoted(block(400))};`)}`)}</script>`,
   '/second-question': `<div id="a"></div>${block(400)}<script>${get('/api/a', get('/api/z', grow('a', 400)))}</script>`,
   '/by-timer': `<div id="a"></div>${block(400)}<script>setTimeout(()=>{${grow('a', 400)}},900)</script>`,
   '/late-picture': `<img src="/tall.png" alt="A chart" style="width:400px;display:block">${block(400)}`,

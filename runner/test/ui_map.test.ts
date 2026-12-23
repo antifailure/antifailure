@@ -144,7 +144,7 @@ test('a page linked from the start page is looked at, or named as one nobody saw
       if (q.url === '/far') { if (late === 'the page never loads') { q.socket.destroy(); return; } html('<h1>Far</h1><p>Here at last</p>', late === 'the page answers late' ? 5_000 : 0); return; }
       if (q.url === '/near') { html('<h1>Near</h1>'); return; }
       const far = `<a id="far" href="/far"${late === 'the link cannot be seen' ? ' hidden' : ''}>${late === 'the link has a long name' ? 'All about the far away page, with a good many words in the card that leads to it, more than eighty' : late === 'the link has no name' ? '<svg width="30" height="30"></svg>' : 'Far'}</a>`; const near = '<a href="/near">Near</a>';
-      const add = (h: string, ms: number) => `<nav></nav><script>setTimeout(() => { document.querySelector('nav').innerHTML = ${JSON.stringify(h)} }, ${ms})</script>`;
+      const add = (h: string, ms: number) => `<nav></nav><script>setTimeout(() => { document.querySelector('nav').innerHTML = ${JSON.stringify(h).replace(/</g, '\\u003c')} }, ${ms})</script>`;
       html(`<h1>Start</h1>${late === 'the links come late' ? add(`${near} ${far}`, 4_000) : late === 'one link comes later than the others' ? `${near} ${add(far, 2_500)}` : `${near} ${far}`}
         ${late === 'the click is handled late' ? '<script>far.onclick = (e) => { e.preventDefault(); setTimeout(() => { location.href = "/far" }, 2_000) }</script>' : late === 'the link does nothing' ? '<script>far.onclick = (e) => e.preventDefault()</script>' : ''}`, late === 'the start page answers late' ? 6_000 : 0);
     });
@@ -164,7 +164,7 @@ test('a page linked from the start page is looked at, or named as one nobody saw
 });
 
 test('every linked place is counted once, as opened or not, with the reason', async () => {
-  const app = createServer((q, r) => { r.writeHead(q.url === '/old' ? 302 : 200, { 'content-type': 'text/html', ...(q.url === '/old' ? { location: '/new' } : {}) }); r.end(html(q.url === '/' ? '<a href="/new">New</a> <a href="/old">Old</a> <a href="/delete-account">Delete account</a> <a href="/hidden" hidden>Hidden</a> <a href="/bare" style="display:inline-block;width:30px;height:30px"></a>' : `<h1>${q.url}</h1>`)); });
+  const app = createServer((q, r) => { r.writeHead(q.url === '/old' ? 302 : 200, { 'content-type': 'text/html', ...(q.url === '/old' ? { location: '/new' } : {}) }); r.end(html(q.url === '/' ? '<a href="/new">New</a> <a href="/old">Old</a> <a href="/delete-account">Delete account</a> <a href="/hidden" hidden>Hidden</a> <a href="/bare" style="display:inline-block;width:30px;height:30px"></a>' : `<h1>${['/new', '/delete-account', '/hidden', '/bare'].find((p) => p === q.url) ?? 'No such page'}</h1>`)); });
   await new Promise<void>((ok) => app.listen(0, '127.0.0.1', ok));
   try {
     const own = await mapFlows({ open: async () => { const c = await browser.newContext(); const pw = await c.newPage(); return { pw, watch: await Watch.attach(c, pw), close: () => c.close() }; }, starts: [`http://127.0.0.1:${(app.address() as { port: number }).port}/`], seed: 's' });
