@@ -20,6 +20,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net/url"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -168,6 +169,12 @@ func (c *AWSChain) discover(ctx context.Context) (AWSCredentials, error) {
 }
 
 // fromEndpoint reads credentials from the ECS or Pod Identity agent.
+// awsCodeShape is what a Code from a credential endpoint has to look like to
+// be quoted in an error: letters, digits, '_', '.' and '-', at most 64. Every
+// code instance metadata and the container endpoint give fits, and an escape
+// sequence, a control or invisible character, or a path does not.
+var awsCodeShape = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
+
 func (c *AWSChain) fromEndpoint(ctx context.Context, url string, extra map[string]string, source string, timeout time.Duration) (AWSCredentials, error) {
 	headers := map[string]string{"Accept": "application/json"}
 	for k, v := range extra {
@@ -185,9 +192,27 @@ func (c *AWSChain) fromEndpoint(ctx context.Context, url string, extra map[strin
 		SecretAccessKey string `json:"SecretAccessKey"`
 		Token           string `json:"Token"`
 		Expiration      string `json:"Expiration"`
+		Code            string `json:"Code"`
 	}
 	if err := resp.Decode(&payload); err != nil {
 		return AWSCredentials{}, err
+	}
+	if payload.AccessKeyID == "" || payload.SecretAccessKey == "" {
+		// A 200 is not credentials. Instance metadata serves the document for
+		// a role EC2 cannot assume with a 200, a Code that is not Success and
+		// no keys. Taken as it came, that was an empty key id and an empty
+		// secret with no expiry, so it was held for the life of the process
+		// and every request was signed with nothing: AWS refused each one, and
+		// the refusal read as a wrong key on a machine where nobody had set
+		// one. The Code is the service's own word for why and is passed on
+		// when it is shaped like one; the Message beside it is not.
+		why := ""
+		if code := payload.Code; awsCodeShape.MatchString(code) {
+			why = " (" + code + ")"
+		}
+		return AWSCredentials{}, fmt.Errorf(
+			"%s answered 200 and returned no keys%s, so there is nothing to sign a request "+
+				"with. Check that the role it serves can still be assumed", source, why)
 	}
 	expires, _ := time.Parse(time.RFC3339, payload.Expiration)
 	return AWSCredentials{
