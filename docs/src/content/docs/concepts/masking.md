@@ -20,9 +20,11 @@ those.
 ```sh
 af mask init      # read the source database, write masking.yaml
 af mask plan      # every column, the rule that matched, and why
-af mask preview   # before and after on a sample, values redacted
 af golden refresh # make a masked copy with the rules
 ```
+
+To see your rules at work, start an environment and run `af mask preview`. It shows a
+few rows before and after. **The values are printed as they are.**
 
 `af mask init` drafts a rule for each column that looks personal, and for each
 column it does not recognize. Read the draft before you use it. Columns it cannot
@@ -66,7 +68,7 @@ rules:
 The most specific rule wins, and the order in the file does not matter. Your rules
 always win over the built in ones.
 
-`af mask decide <table.column> <transform> --why <reason>` writes one rule for you.
+`af mask decide <schema.table.column> <transform> --why <reason>` writes one rule for you.
 
 **A rule that matches no column is ignored without a message.** After you edit the
 file, run `af mask plan` and check that the column shows your transform. A typo
@@ -193,7 +195,7 @@ A column that other tables reference can be masked in two cases:
 `RESTRICT`, `SET NULL`, keys over several columns, and children with a different
 rule are refused. You can make the constraint cascade, leave the rows out, or write
 a `preserve` rule. An integer or UUID key that nothing recognizes as personal is
-kept and listed as copied unchanged.
+kept.
 
 After masking, Antifailure checks every affected foreign key for rows that lost
 their parent.
@@ -252,7 +254,7 @@ af mask crossstore
 ```
 
 ```
-join keys verified identical across primary and events: 4 of 4 (100.0%)
+identical  4 of 4 join keys across primary and events
 ```
 
 This reads table definitions and no rows, so you can point it at production. It

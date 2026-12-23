@@ -7,7 +7,8 @@ sidebar:
 
 A preview with one person clicking through it hides slow routes. Load testing sends
 your change the same mix of requests that production gets, at a rate you choose. It
-then reports each route's speed and errors, and fails if they pass your limits.
+then reports each route's speed and errors. `af load run` fails if they pass your limits.
+`af ci` only warns, unless you set `policy.load_regression: fail`.
 
 ```sh
 af load smoke     # a 10 second burst, to check that the app answers
@@ -43,7 +44,7 @@ load:
 | `source` | `none` | Where the mix of requests comes from. |
 | `scale` | `0.05` | The fraction of production's request rate to send, from 0.001 to 1. |
 | `duration` | `2m` | How long to run, up to 15 minutes. |
-| `safe_routes` | none | The routes that may be called. |
+| `safe_routes` | every `GET` route | The routes that may be called. |
 | `unsafe_routes` | none | Routes that are never called, even if they also match `safe_routes`. |
 | `during_agents` | `false` | Run load while the agents test the app. |
 | `thresholds.p95_increase` | `0.25` with `otel` | How much slower than production a route may be. |
@@ -54,7 +55,13 @@ Requests arrive in clumps, as real traffic does. Redirects are not followed.
 ## Choose which routes may be called
 
 **Only routes that match `safe_routes` are sent.** Everything else is refused, so a
-test does not submit a payment or delete a record by surprise.
+test does not submit a payment or delete a record by surprise. If you set none, every
+`GET` route may be sent, so set the list if a `GET` in your app changes data.
+
+**A route with an id in its path is requested with the placeholder.** Traffic from
+`/users/42` becomes a request for `/users/{id}`, which your app will usually answer with a
+404. With real traffic a 404 does not count as an error. To test such a route, write a
+scenario with a real path.
 
 `*` matches one part of a path and `**` matches the rest. This matters most in
 `unsafe_routes`: `DELETE /*` blocks `DELETE /orders` but not `DELETE /orders/42`. Use
@@ -80,8 +87,8 @@ has no p95.
 described below. The request rate comes from the timestamps. If none can be read, the
 report says the rate was assumed.
 
-**None.** This is a smoke test at five requests a second, before `scale`. It sends every
-route at least once, can run up to 30 seconds past its duration to do that, and sends at
+**None.** This sends five requests a second, before `scale`. `af load run` and `af ci` pick
+routes at random and can miss some. `af load smoke` sends every route at least once, can run up to 30 seconds past its duration to do that, and sends at
 most 200 of these extra requests. Any route it did not reach is listed. Here a 4xx answer
 counts as an error. With real traffic it does not.
 
@@ -142,7 +149,9 @@ These limits compare with production. To compare with your base branch, use
 
 ## Write a scenario
 
-A scenario is a journey with an order, such as opening a page and submitting twice:
+A scenario is a list of requests, such as opening a page and submitting twice. Each one
+starts after the `think_ms` of the one before it and does not wait for its answer. Requests
+with no `think_ms` between them start together:
 
 ```yaml
 scenario: impatient_upgrade
@@ -188,7 +197,7 @@ load:
 | `start_after` | none | How long to wait before it starts. |
 
 Each assertion uses one of these, for the whole scenario or for the request named in
-`step`:
+`step`. `status_in` always needs a `step`:
 
 | Assertion | Holds when |
 | --- | --- |
@@ -204,7 +213,9 @@ Each assertion uses one of these, for the whole scenario or for the request name
 | `blocked` | It did not run, because a route is not in `safe_routes` (`AF-LOD-015`). |
 | `unverified` | It ran, but nothing could be measured or it has no assertions. |
 
-If any route in a scenario is not safe, none of it runs. Only `fail` fails `af ci`.
+If any route in a scenario is not safe, none of it runs. `af ci` does not run scenarios.
+`af load scenario` exits with an error for `fail`, for `blocked`, and for an assertion that
+could not be measured.
 
 ## Compare two builds
 
@@ -243,16 +254,18 @@ reads `too close to say`.
 | `throughput_drop` | A build that serves this much less. `0.1` is a tenth fewer requests per second. |
 | `error_rate_increase` | A rise in the error rate, in points. `0.01` is from one percent to two. |
 
-A limit is only judged when the run can tell. If it cannot, the result is unverified and
-the command exits with an error. A route served by one side only cannot be compared. If
+`p95_increase` is only judged when the run can tell. If it cannot, the result is
+unverified and the command exits with an error. The other two limits are always judged, so
+set them well above your noise. A route served by one side only cannot be compared. If
 nothing could be judged, you get `AF-LOD-024`.
 
 Each side gets a 5 second warm up that is thrown away, then 16 rounds in turn. Change
 these with `--warmup` and `--rounds`. The base environment is deleted afterwards unless
 you pass `--keep`.
 
-`baseline: ref` with `base_ref` compares with a branch, tag or commit. `--baseline` does
-that for one run.
+`baseline: ref` with `base_ref` compares with a branch, tag or commit. `--baseline` replaces
+`base_ref` for one run. With the default `merge_base`, it compares with the commit where your
+branch left that revision.
 
 ### Measure your noise first
 
@@ -262,6 +275,7 @@ over 30 seconds. Find your own number with a branch that changes nothing:
 
 ```
 git switch -c noise-floor origin/main
+git commit --allow-empty -m "measure noise"
 af load compare --baseline origin/main --duration 30s
 ```
 

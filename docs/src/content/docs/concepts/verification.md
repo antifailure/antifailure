@@ -27,7 +27,9 @@ af golden verify <ver>  # scan an existing masked copy again
 
 The scan reads up to 2,000 rows from each column and looks for:
 
-- email addresses, phone numbers and routable IP addresses
+- email addresses and routable IP addresses
+- phone numbers with a `+` and a country code. Another format is only found when the
+  same value also has a word such as `phone` in it
 - payment card numbers, IBANs and United States social security numbers
 - private keys, JSON Web Tokens, and credentials with a known provider prefix
 - Stripe identifiers such as `cus_`, `sub_`, `in_`, `pm_` and `price_`
@@ -116,7 +118,7 @@ is used from then on.
 ## The scan report
 
 The report is stored with the copy. It records the
-version, the masking rules, the detectors that ran, the rows and columns scanned,
+version of the scanner, a hash of the masking rules, the rows and columns scanned,
 the columns it could not read, the columns copied with no rule, and what it found.
 
 With the Neon provider you can read it in the branch:

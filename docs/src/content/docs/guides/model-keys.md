@@ -170,7 +170,8 @@ Run `af model set` again to replace a key, then `af model test`.
 af model rm anthropic
 ```
 
-This removes the key from the keyring and from the encrypted file. It cannot remove one from
+This removes the key from the keyring and from the encrypted file. Set
+`AF_SECRET_PASSPHRASE` first, or the file is skipped without a message. It cannot remove one from
 your shell or `.env`, and tells you if one is still there.
 
 **Neither command revokes a key.** If a key leaked, revoke it at Anthropic or OpenAI too.

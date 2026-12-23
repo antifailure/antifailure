@@ -13,8 +13,11 @@ creates it. `af down` uses the log to remove them all, even after a crash.
 af down                            # remove this branch's environment
 af env list                        # what is running, read from Docker
 af env prune --older-than 0s       # list every environment; nothing is removed
-af env prune --older-than 0s --yes # remove exactly what that listed
+af env prune --older-than 0s --yes # remove what that listed
 ```
+
+**`af env prune` does not remove databases.** It removes containers and networks. Use
+`af down` in the project to remove the database too.
 
 **`af env prune` covers every project on this machine**, so read the list before you
 add `--yes`. Without `--older-than`, it only covers environments older than a day.
@@ -46,7 +49,7 @@ Start Docker and run the command it prints.
 
 ## When another run holds the lock
 
-Only one `af` command can change a branch's environment at a time on one machine:
+Only one `af` command can change a branch's environment at a time in one checkout:
 
 ```
 AF-RUN-003 Another Antifailure process holds the lock for this branch (process
@@ -63,6 +66,6 @@ does for you. The file holds no secrets.
 If the file is damaged, Antifailure moves it to `state.db.corrupt.<time>` in the same
 folder and starts an empty one. **It does not print a message, and the new log does
 not know about environments that are already running.** Use `af env list` to find them and
-`af env prune` to remove them.
+`af env prune` to remove their containers and networks. Their databases stay.
 
 Related: [the local runtime](/docs/guides/local-runtime), [providers](/docs/providers/overview).
