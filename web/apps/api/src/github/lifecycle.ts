@@ -65,7 +65,8 @@ import {
  */
 export const FORK_APPROVAL_LABEL = 'antifailure:allow'
 
-/** How long a generation may say nothing before it is unverified. */
+/** How long a generation may say nothing before it is unverified. Counted from
+ *  when it was queued until a run claims it, and from the claim after that. */
 export const DEFAULT_DEADLINE_MS = 45 * 60 * 1000
 
 /**
@@ -1782,9 +1783,12 @@ export async function issueCallback(
         pr_head: string
         workflow_run_id: string | null
         reported_by: string | null
+        never_started: boolean
       }>(sql`
       SELECT g.id, g.state::text AS state, p.from_fork, p.approved_sha, p.head_sha AS pr_head,
-             g.workflow_run_id::text AS workflow_run_id, g.reported_by
+             g.workflow_run_id::text AS workflow_run_id, g.reported_by,
+             (g.state = 'unverified' AND g.started_at IS NULL
+              AND g.detail IS NOT DISTINCT FROM ${TIMED_OUT_DETAIL}) AS never_started
       FROM pr_generations g JOIN pull_requests p ON p.id = g.pull_request_id
       WHERE p.repository_id = ${repo.id}::uuid AND g.head_sha = ${claim.headSha}`)
       const generation = rows[0]
@@ -1845,7 +1849,17 @@ export async function issueCallback(
       const claimedAttempt = attemptIn(generation.reported_by) ?? 1
       const anotherAttempt = sameRun && claim.runAttempt > claimedAttempt
 
-      if (concluded && !anotherAttempt) {
+      // THE CHECK GAVE UP ON A RUN THAT WAS STILL IN GITHUB'S QUEUE. On
+      // 2026-12-23 the check on pull request 975 timed out at 06:05 and its job
+      // was given a machine at 06:40. The job was refused here, so it went red
+      // with nothing wrong and the check kept saying nothing had come back.
+      // Nobody started and nothing was verified, so there is no verdict to lose
+      // and the first run to arrive is the one that was waited for. A check that
+      // concluded in any other way is not this: only the sweeper writes that
+      // sentence, and only a claim sets started_at.
+      const lateStart = generation.never_started
+
+      if (concluded && !anotherAttempt && !lateStart) {
         // Two refusals, and they are different facts. The same run at the same
         // attempt has had its turn: GitHub's identity token stays valid for
         // minutes after the report has landed, so a replayed one could otherwise
@@ -1862,7 +1876,7 @@ export async function issueCallback(
         }
       }
 
-      if (anotherAttempt) {
+      if (anotherAttempt || lateStart) {
         // The reset, and it DISCARDS a recorded verdict on purpose: a second
         // attempt is running, so the previous answer is no longer the answer,
         // which is exactly what the Re-run button already does.
@@ -1888,13 +1902,21 @@ export async function issueCallback(
         // re-run was attempt 3. GitHub's own attempt number is the one a person
         // can see in the Actions tab, so the count follows it and never goes
         // backwards.
+        //
+        // A CONCLUDED CHECK ALWAYS MOVES THE COUNT, whatever number GitHub gave
+        // the run. A late first run is attempt 1 on a row that says 1, and
+        // without this it would adopt the check run that already says timed out,
+        // which GitHub does not move back out of completed.
+        const attempt = concluded
+          ? sql`GREATEST(attempt + 1, ${claim.runAttempt})`
+          : sql`GREATEST(attempt, ${claim.runAttempt})`
         const reopened = await db.execute<{ id: string }>(sql`
         UPDATE pr_generations
         SET callback_hash = ${hash},
             callback_expires_at = ${new Date(now.getTime() + CALLBACK_TTL_MS).toISOString()}::timestamptz,
             reported_by = ${reportedBy},
             workflow_run_id = ${claim.workflowRunId},
-            attempt = GREATEST(attempt, ${claim.runAttempt}),
+            attempt = ${attempt},
             -- Cleared exactly when the attempt moves, because a check run
             -- belongs to one attempt: a completed one cannot be moved back out
             -- of completed at GitHub, so the attempt starting now needs its own
@@ -1902,7 +1924,7 @@ export async function issueCallback(
             -- Unchanged when the count does not move, so the Re-run button's
             -- queued check run is the one this attempt then turns to
             -- in_progress rather than a third row.
-            check_run_id = CASE WHEN GREATEST(attempt, ${claim.runAttempt}) = attempt
+            check_run_id = CASE WHEN ${attempt} = attempt
               THEN check_run_id ELSE NULL END,
             state = 'running',
             detail = NULL,
@@ -1933,11 +1955,23 @@ export async function issueCallback(
         return { generationId: generation.id }
       }
 
-      await db.execute(sql`
+      const claimed = await db.execute<{ id: string }>(sql`
       UPDATE pr_generations
       SET callback_hash = ${hash},
           callback_expires_at = ${new Date(now.getTime() + CALLBACK_TTL_MS).toISOString()}::timestamptz,
           reported_by = ${reportedBy},
+          -- THE RUN GETS THE WHOLE DEADLINE, FROM THE MOMENT IT STARTS. The one
+          -- stamped when the commit was queued also counted the wait for a
+          -- machine, so a run that waited forty minutes had five left. Not on a
+          -- second request from the run that already holds the check, or asking
+          -- again would keep a silent run alive.
+          deadline_at = CASE
+            WHEN state = 'queued'
+              OR workflow_run_id IS DISTINCT FROM coalesce(${claim.workflowRunId}, workflow_run_id)
+            THEN ${new Date(
+              now.getTime() + (deps.deadlineMs ?? DEFAULT_DEADLINE_MS),
+            ).toISOString()}::timestamptz
+            ELSE deadline_at END,
           -- THE RUN THAT HOLDS THE CREDENTIAL IS THE RUN THAT IS REPORTING, and
           -- this used to coalesce the other way round, so a second run claiming
           -- a check that was still running took the credential and left the
@@ -1949,7 +1983,16 @@ export async function issueCallback(
           state = CASE WHEN state = 'queued' THEN 'running' ELSE state END,
           started_at = coalesce(started_at, ${now.toISOString()}),
           updated_at = ${now.toISOString()}
-      WHERE id = ${generation.id}::uuid`)
+      WHERE id = ${generation.id}::uuid AND state IN ('queued', 'running')
+      RETURNING id`)
+      if (!claimed[0]) {
+        // The sweeper or a newer commit concluded it after the read above.
+        return {
+          refused:
+            `the check on ${shortSha(claim.headSha)} changed underneath this claim, so no ` +
+            `credential was issued. Something else concluded it while this call was being served.`,
+        }
+      }
       return { generationId: generation.id }
     },
   )
@@ -2291,7 +2334,10 @@ export async function sweepGenerations(deps: LifecycleDeps): Promise<{ timedOut:
             finished_at = ${now.toISOString()},
             updated_at = ${now.toISOString()},
             callback_hash = NULL, callback_expires_at = NULL
+        -- The deadline again, because a run can claim the check between the read
+        -- above and this write, and the claim moves the deadline.
         WHERE id = ${candidate.id}::uuid AND state IN ('queued', 'running')
+          AND deadline_at < ${now.toISOString()}::timestamptz
         RETURNING id`),
     )
     if (moved.length === 0) continue

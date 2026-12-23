@@ -267,9 +267,9 @@ export async function unhandledDeliveries(db: Db, now: Date): Promise<Check> {
 /**
  * Pull request checks that passed their own deadline without finishing.
  *
- * The deadline is stamped when the generation is queued, so this is the
- * control plane's own promise about when it would give up, measured against
- * what actually happened. A generation still queued or running past it is a
+ * The deadline is stamped when the generation is queued and again when a run
+ * claims it, so this is the control plane's own promise about when it would
+ * give up, measured against what actually happened. A generation still queued or running past it is a
  * check that will sit on somebody's pull request saying "in progress" forever.
  */
 export async function stalledGenerations(db: Db, now: Date): Promise<Check> {
@@ -287,7 +287,7 @@ export async function stalledGenerations(db: Db, now: Date): Promise<Check> {
     detail:
       n === 0
         ? 'Every queued or running check is inside the deadline it was given.'
-        : `${n} ${n === 1 ? 'check is' : 'checks are'} past the deadline stamped when ${n === 1 ? 'it was' : 'they were'} queued. Each shows as in progress on a pull request and will not resolve on its own.`,
+        : `${n} ${n === 1 ? 'check is' : 'checks are'} past the deadline ${n === 1 ? 'it was' : 'they were'} given. Each shows as in progress on a pull request and will not resolve on its own.`,
     remedy:
       n === 0
         ? null
