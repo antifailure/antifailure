@@ -8,6 +8,11 @@ name: Native apps
 # the runner, and a small notes app, once healthy and once with mistakes planted
 # in it. The healthy one must give no finding at all.
 #
+# Electron runs on Linux with a display that nobody sees. It finds there what it
+# finds on a Mac, and GitHub has few Macs: a job that waits twenty minutes for one
+# is cancelled without having run, which is why only iOS asks for them and two at
+# a time.
+#
 # Not a required check. A simulator is a slow machine inside a slow machine, and
 # a change that cannot touch it should not wait for one.
 
@@ -37,15 +42,18 @@ permissions:
 jobs:
   native:
     name: ${{ matrix.surface }} ${{ matrix.part }}
-    runs-on: macos-26
+    runs-on: ${{ matrix.surface == 'ios' && 'macos-26' || 'ubuntu-latest' }}
     timeout-minutes: 90
     strategy:
       fail-fast: false
+      max-parallel: 3
       matrix:
-        surface: [ios, electron]
-        part: [healthy, broken, probe]
-        exclude:
-          - { surface: electron, part: probe }
+        include:
+          - { surface: electron, part: healthy }
+          - { surface: ios, part: broken }
+          - { surface: ios, part: healthy }
+          - { surface: electron, part: broken }
+          - { surface: ios, part: probe }
     env:
       AF_REQUIRE_NATIVE: ${{ matrix.surface }}
       AF_NATIVE_PART: ${{ matrix.part }}
@@ -69,7 +77,7 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/electron" electron@45.8.2
           node "$RUNNER_TEMP/electron/node_modules/electron/install.js"
-          binary="$RUNNER_TEMP/electron/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron"
+          binary="$RUNNER_TEMP/electron/node_modules/electron/dist/electron"
           test -x "$binary"
           echo "AF_ELECTRON_BINARY=$binary" >> "$GITHUB_ENV"
       - name: Start a simulator and the driver
@@ -93,7 +101,10 @@ jobs:
           echo "the driver did not start"; exit 1
       - name: Inspect real applications
         working-directory: runner
-        run: node --experimental-strip-types --test --test-force-exit --test-reporter=spec test/ui_native_device.test.ts
+        run: |
+          display=()
+          if [ "$RUNNER_OS" = Linux ]; then display=(xvfb-run -a -s "-screen 0 1600x1200x24"); fi
+          ${display[@]+"${display[@]}"} node --experimental-strip-types --no-warnings --test --test-force-exit --test-reporter=spec test/ui_native_device.test.ts
       - name: Keep the reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
