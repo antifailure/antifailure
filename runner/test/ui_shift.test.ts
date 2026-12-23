@@ -111,3 +111,30 @@ test('in one application, a page is not blamed for how the one before it moved',
     assert.deepEqual(await at('Calm', 'Jumpy', slowdown), [['layout_shift', '/jumpy']], 'and only the second');
   }
 });
+
+// The page says what time it has when it starts and when its first answer comes.
+// In between the clock is moved on by hand, by the same amount on every machine.
+// Were it running by itself, a slower machine would show more, and the page's own
+// timers would go off while the answers are still held.
+test('the clock of a page stands still while its answers are held', { timeout: 90_000 }, async () => {
+  const passed = async (slowdown: number) => {
+    const app = createServer((q, r) => {
+      if (q.url === '/api/a') { r.writeHead(200, { 'content-type': 'application/json' }); r.end('[]'); return; }
+      r.writeHead(200, { 'content-type': 'text/html' }); r.end(`<!doctype html><title>x</title><link rel="icon" href="data:,"><p>Page</p><script>tell('start', Date.now(), performance.now());setTimeout(() => tell('timer', Date.now(), 0), 700);fetch('/api/a').then(() => tell('answer', Date.now(), performance.now()))</script>`);
+    });
+    await new Promise<void>((ok) => app.listen(0, '127.0.0.1', ok)); const url = `http://127.0.0.1:${(app.address() as { port: number }).port}/`;
+    const visits: { what: string; page: number; real: number }[][] = [];
+    try {
+      await holdsStill({ state: { id: 'x', place: '/', url, title: '', start: url, path: [] }, seed: 's', open: async () => {
+        const c = await browser.newContext(); const pw = await c.newPage(); const watch = await Watch.attach(c, pw); const said: (typeof visits)[number] = []; visits.push(said);
+        await pw.exposeFunction('tell', (what: string, page: number) => { said.push({ what, page, real: Date.now() }); });
+        if (slowdown > 1) await (await c.newCDPSession(pw)).send('Emulation.setCPUThrottlingRate', { rate: slowdown });
+        return { pw, watch, close: () => c.close() };
+      } });
+    } finally { app.closeAllConnections(); app.close(); }
+    return visits.map((v) => { const [a, b] = ['start', 'answer'].map((w) => v.find((x) => x.what === w)!); return { page: b!.page - a!.page, real: b!.real - a!.real, order: v.map((x) => x.what).slice(0, 2).join() }; });
+  };
+  const all = [...await passed(1), ...await passed(6)];
+  assert.ok(all.length >= 4 && all.every((v) => v.real > 600), `the control: more real time went by. ${JSON.stringify(all)}`);
+  assert.ok(all.every((v) => v.page === all[0]!.page && v.page < 600 && v.order === 'start,answer'), JSON.stringify(all));
+});
