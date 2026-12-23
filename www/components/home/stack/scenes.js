@@ -41,7 +41,6 @@ const outside = () => corners(OUT.x, S.outY, OUT.z, OUT.s / 2, OUT.s / 2),
   tower = (x, g, w, d) => [...corners(x, -0.4, 0, w, d), ...corners(x, g * 3 + 1, 0, w, d)];
 const SEE = {
   both: () => [...tower(0, S.gap), ...tower(COPY, S.gap, ...RING)],
-  tower: () => tower(0, S.gap),
   blocked: () => [...tower(COPY, S.gap, ...RING), ...outside()],
   desk: () => {
     const y = S.gap * 3;
@@ -74,7 +73,7 @@ const agent = (t) => {
 };
 // a phone is tall: there the plates stand further apart (TALLER), and the report shows the stack itself instead of a flat plan (FLAT)
 const V = { taller: 1, flat: 1, clean: false };
-const moment = (at, hero, ph) => {
+const moment = (at, ph) => {
   const g = Math.min(at, 4),
     late = g > 2.96;
   S.gap = 5.2;
@@ -91,8 +90,8 @@ const moment = (at, hero, ph) => {
   S.drop0 = g < 2.05 ? line(1.13, 1.26, g) : 1 - ss(2.78, 2.93, g);
   S.hit0 = g < 2.2 ? 0.02 * line(1.262, 1.27, g) + 0.98 * line(1.675, 1.95, g) : 1 - line(2.42, 2.78, g);
   S.high = G * 3 + 14;
-  S.drop1 = hero ? 1 : late ? line(3.44, 3.465, g) : 0;
-  S.hit1 = hero ? hero.hit : late ? line(3.465, 3.57, g) : 0;
+  S.drop1 = late ? line(3.44, 3.465, g) : 0;
+  S.hit1 = late ? line(3.465, 3.57, g) : 0;
   if (g > 3.578) {
     S.hit1 = 1 - line(3.58, 3.6, g);
     S.drop1 = 0;
@@ -106,7 +105,6 @@ const moment = (at, hero, ph) => {
     ? ss(3.255, 3.3, g) * (1 - ss(3.575, 3.6, g)) + ss(3.875, 3.9, g)
     : (1 - ss(1.085, 1.12, g) + ss(1.7, 1.78, g)) * (1 - ss(2.86, 2.94, g));
   S.stripe = late && g < 3.6 ? line(3.295, 3.42, g) : 0;
-  if (hero) S.stripe = 1;
   S.outY = G * 2;
   S.dark = false;
   const lift = [0, 1, 2, 3].map((i) => S.slide.reduce((a, n, j) => a + (j < i ? n * 3.2 : 0), 0));
@@ -152,13 +150,13 @@ const notesAt = (g, ph) => {
   } else if ((g > 3.06 && g < 3.222) || (g > 3.455 && g < 3.585) || (g > 3.9 && g < 4.1)) {
     const turned = g > 3.4 && g < 3.7,
       y = 3 * S.gap;
-    n("prod", `<b>Production</b><span>${turned ? "keeps running" : "real names"}</span>`, [-W / 2, y, D / 2], {
+    n("prod", `<b>Your live app</b><span>${turned ? "keeps working" : "real names"}</span>`, [-W / 2, y, D / 2], {
       side: "top",
     });
     if (g < 3.6 && (!ph || turned || S.at[1][3][0] > COPY * 0.82))
       n(
         "copy",
-        `<b>The copy</b><span${turned ? ' class="bad"' : ""}>${turned ? "<code>orders</code> locked" : "made-up names"}</span>`,
+        `<b>The copy</b><span${turned ? ' class="bad"' : ""}>${turned ? "the problem is here" : "made-up names"}</span>`,
         turned ? [COPY + RING[0], y, -RING[1]] : [S.at[1][3][0] + W / 2, S.at[1][3][1], -D / 2],
         { side: "top", end: "r" },
       );

@@ -25,15 +25,15 @@ import { pageTitle } from "@/lib/site";
  * indexed. The MovedPage carries a canonical to /request-demo and noindex, so
  * the one indexable result is the demo page rather than two spellings of it.
  */
-export const metadata = movedMetadata("/request-demo", pageTitle("Request a demo"));
+export const metadata = movedMetadata("/request-demo", pageTitle("Book a demo"));
 
 export default function Page() {
   return (
     <MovedPage
       to="/request-demo"
-      title="Request a demo"
-      label="request a demo"
-      action="Request a demo"
+      title="Book a demo"
+      label="book a demo"
+      action="Book a demo"
       note={
         <>
           Already have an organization?{" "}

@@ -13,7 +13,7 @@ const LINE_STYLE = {
 const Burger = ({ className = null, dataTest = null, isToggled = null, onClick = null }) => (
   <LazyMotion features={domAnimation}>
     <m.button
-      className={cn('relative flex h-8 w-8 shrink', className)}
+      className={cn('relative flex h-8 w-8 shrink after:absolute after:-inset-1.5', className)}
       type="button"
       initial={false}
       animate={isToggled ? 'toggled' : 'initial'}

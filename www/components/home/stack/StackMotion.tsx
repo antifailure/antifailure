@@ -8,21 +8,16 @@ import { useCms } from "@/components/cms/CmsProvider";
  *
  * The model needs three.js, which is far larger than everything else on this
  * page together, so it is a chunk of its own that nothing waits for: the words,
- * the links and the SQL box are in the HTML or in the small chunk, and a visitor
+ * the links and the frames are in the HTML, and a visitor
  * whose browser cannot draw it keeps a complete page.
  *
  * It starts anew when the website editor hides a section or shows one again: a
- * section that comes back is new HTML, with empty frames and an empty SQL box.
+ * section that comes back is new HTML, with empty frames.
  * A moved section keeps its HTML, so a move restarts nothing.
  */
 export function StackMotion() {
   const hidden = [...useCms().document.sections.hidden].sort().join(" ");
   useEffect(() => {
-    const boxes = new AbortController();
-    if (document.querySelector(".hm [data-box]")) void import("./boxes").then(({ mountBoxes }) => {
-      if (!boxes.signal.aborted) mountBoxes(boxes.signal);
-    });
-
     const narrow = window.matchMedia("(max-width: 860px)");
     let stop: (() => void) | undefined;
     let turn = 0;
@@ -44,7 +39,6 @@ export function StackMotion() {
     if (draws) narrow.addEventListener("change", start);
     return () => {
       turn += 1;
-      boxes.abort();
       narrow.removeEventListener("change", start);
       stop?.();
       document.documentElement.classList.remove("hm-failed");

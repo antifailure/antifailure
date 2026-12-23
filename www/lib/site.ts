@@ -152,7 +152,7 @@ export const CONTACT_POINTS = [
   },
   {
     id: "signup",
-    label: "Request a demo",
+    label: "Book a demo",
     url: "/request-demo",
     contactType: "sales",
   },

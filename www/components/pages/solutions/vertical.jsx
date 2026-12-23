@@ -26,7 +26,7 @@ const VerticalPage = ({ vertical }) => (
       lead={vertical.subtitle}
       actions={
         <>
-          <Go to={LINKS.requestDemo}>Request a demo</Go>
+          <Go to={LINKS.requestDemo}>Book a demo</Go>
           <Go line to={LINKS.quickstart}>
             Get started
           </Go>

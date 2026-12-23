@@ -319,7 +319,7 @@ jobs:
 
           if [ "$status" = "404" ]; then
             echo "::error::THE DEMO FORM POSTS AT NOTHING. The control plane answers 404 for"
-            echo "::error::/v1/leads, so pressing Request a demo shows Could not reach the server and"
+            echo "::error::/v1/leads, so pressing Book a demo shows Could not reach the server and"
             echo "::error::the request is lost. The site publishes on every merge to main and the"
             echo "::error::control plane only moves when a v* tag is promoted, so this is what a"
             echo "::error::rollback to a tag that predates the route looks like from outside."

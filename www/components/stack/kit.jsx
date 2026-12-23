@@ -43,7 +43,7 @@ export const Top = ({ title, lead, actions = null, id = undefined, children = nu
   </section>
 );
 
-export const Section = ({ id, title, lead = null, tint = false, className = '', children, ...props }) => (
+export const Section = ({ id, title, lead = /** @type {import('react').ReactNode} */ (null), tint = false, className = '', children, ...props }) => (
   <section className={`sec part ${tint ? 'tint ' : ''}${className}`} id={id} {...props}>
     <div className="part-head">
       <h2>{title}</h2>
@@ -56,7 +56,7 @@ export const Section = ({ id, title, lead = null, tint = false, className = '', 
 export const Board = ({ children }) => <div className="pane board">{children}</div>;
 
 /** One cell of a board. An article, because a drawing looks there for the bar it moves. */
-export const Cell = ({ mode, good = false, title, text, children = null, ...props }) => (
+export const Cell = ({ mode = '', good = false, title = '', text = '', children = /** @type {import('react').ReactNode} */ (null), ...props }) => (
   <article className="cell" {...props}>
     {mode && <p className={good ? 'mode with' : 'mode'}>{mode}</p>}
     {title && <h3>{title}</h3>}

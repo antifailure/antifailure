@@ -42,7 +42,7 @@ const CONTACT_DETAILS = {
     title: "See it on your stack",
     icon: CalendarIcon,
     body: "See Antifailure on a deployment relevant to your team. We will walk through setup, test coverage, and results.",
-    action: "Request a demo",
+    action: "Book a demo",
     secondary: { text: "Compare plans", href: "/pricing" },
   },
 } as const;
@@ -74,7 +74,7 @@ export default function Page() {
             Tell us about your team size, single sign-on, security review, or data residency
             requirements. For a product walkthrough,{" "}
             <a className={inlineLinkClassName} href="/request-demo">
-              request a demo
+              book a demo
             </a>{" "}
             or{" "}
             <a className={inlineLinkClassName} href="#book">

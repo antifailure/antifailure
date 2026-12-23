@@ -109,7 +109,7 @@ export const VERTICALS = [
       },
       {
         href: LINKS.requestDemo,
-        title: 'Request a demo',
+        title: 'Book a demo',
         description: 'See how Antifailure would test it in a demo with the founder.',
       },
       ALL_USE_CASES,

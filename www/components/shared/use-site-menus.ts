@@ -14,7 +14,7 @@ import { FOOTER_MENUS, GITHUB_URL, HEADER_MENUS, LEGAL_LINKS, type FooterItem, t
 
 const HEADER_ACTIONS = [
   { id: "signin", text: "Log in", href: "/signin" },
-  { id: "demo", text: "Request a demo", href: "/request-demo" },
+  { id: "demo", text: "Book a demo", href: "/request-demo" },
 ];
 
 type ResolvedMenu = HeaderMenu & { sections: NavSection[] };

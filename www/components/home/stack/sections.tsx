@@ -2,325 +2,317 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import LINKS from "@/constants/links";
 import { SPOKESPERSON } from "@/components/pages/case-studies/agentrail-facts";
+import { Board, Cell, Go, Section, Spec } from "@/components/stack/kit";
+import { Explain, Watch } from "@/components/home/bridge/Explain";
 import { CopyCommand } from "./CopyCommand";
+import { SqlBox } from "./SqlBox";
+import { Tools } from "./Tools";
+import { Shot, type ShotName } from "./Shot";
 import { INSTALL } from "./run.js";
 import "./sql-box.css";
 import "./stack.css";
 
 /*
- * The home page, section by section, as plain HTML from the server. motion.js
- * draws into the empty [data-pic] frames, moves the [data-time] bars and fills
- * the [data-box]. A wide screen shows the board (PullRequest) and a phone the
- * same story as steps (Steps); stack.css decides which.
+ * The home page, section by section, as plain HTML from the server. The
+ * drawings are images; only the SQL box ([data-box]) needs a script. Every
+ * block has to make sense to somebody who reads only that block.
  */
 
-const RECORDING = "/home/antifailure-demo.mp4";
+const STEPS: { title: string; text: string; pic?: ShotName }[] = [
+  { title: "We copy your app.", text: "Your real data, with made-up names.", pic: "copied" },
+  { title: "We close it off.", text: "No real card is charged. No real email is sent.", pic: "closed" },
+  { title: "We try your change there.", text: "If something breaks, only the copy breaks.", pic: "tried" },
+  { title: "You see what broke.", text: "One message on GitHub, with a way to fix it." },
+];
 
-const FIX = ["Add a new column", "Backfill it in batches", "Switch reads and writes", "Drop the old column"];
-
-/** Where the change held its lock, as a bar over 9.5 seconds. motion.js sets --t. */
-function LockTime({ limit = false, end }: { limit?: boolean; end: string }) {
+/** A check mark or a cross in a circle, for something that was tried. */
+function Tried({ bad }: { bad?: boolean }) {
   return (
-    <div className="lasts">
-      <i className={limit ? "time lim" : "time"} data-time data-cms-skip aria-hidden="true" />
-      <p className="scale">
-        <span>0 s</span>
-        {limit && <span className="at2">Limit 2 s</span>}
-        <span>{end}</span>
-      </p>
-    </div>
+    <svg className={bad ? "tried bad" : "tried"} viewBox="0 0 16 16" role="img" aria-label={bad ? "Failed" : "Worked"}>
+      <path d={bad ? "M4 4l8 8M12 4l-8 8" : "M3 8.5l3.3 3.3L13 4.8"} />
+    </svg>
   );
 }
 
-function Picture({ name, className }: { name: string; className: string }) {
-  return <div className={className} data-pic={name} data-cms-skip aria-hidden="true" />;
-}
-
-function About() {
+function Result({ bad, children }: { bad?: boolean; children: ReactNode }) {
   return (
-    <div className="about">
-      <p className="src">
-        Timed on our demo app.{" "}
-        <a href={RECORDING} target="_blank" rel="noopener">
-          Watch the run
-        </a>
-      </p>
-      <button type="button" data-calm-toggle data-cms-skip>
-        Pause motion
-      </button>
-    </div>
+    <li>
+      <Tried bad={bad} />
+      {children}
+    </li>
   );
 }
 
 export function FirstScreen() {
   return (
     <div className="hm">
-      <section className="first" id="top">
-        <div className="top">
+      <section className="front" id="top">
+        <div className="words">
           <h1>
-            Test every pull request <span>on a copy of production.</span>
+            <span>Stop your customers</span> from finding your bugs.
           </h1>
-          <div className="say">
-            <p>See what breaks before you merge.</p>
-            <div className="acts">
-              <a className="go" data-test="home-signup" href={LINKS.quickstart}>
-                Get started
-              </a>
-              <a className="go line" href="#check">
-                Check your migration
-              </a>
+          <p className="lead">
+            Add one line to GitHub. Every code change is then tried on a private copy of your app, by AI agents and with
+            realistic data, before a customer sees it.
+          </p>
+          <div className="acts">
+            <Go to={LINKS.requestDemo}>Book a demo</Go>
+            <Watch />
+            <Explain
+              actions={
+                <div className="acts">
+                  <Go to={LINKS.requestDemo}>Book a demo</Go>
+                </div>
+              }
+            />
+          </div>
+          <div className="room">
+            <Shot
+              name="caught"
+              sizes="(max-width: 1099px) 1px, 44vw"
+              alt="Three ladybugs crawl toward a group of customers. A green wall with the Antifailure logo stops them."
+            />
+          </div>
+          <div className="proof">
+            <img className="who-face" src={SPOKESPERSON.photo} width={720} height={720} alt="" />
+            <div>
+              <p className="ran">“Without it, we would be shipping about 25% more errors.”</p>
+              <p>
+                {SPOKESPERSON.name}, {SPOKESPERSON.role}.{" "}
+                <Link prefetch={false} href={LINKS.agentrailCaseStudy}>
+                  Read how
+                </Link>
+              </p>
+            </div>
+            <div className="trust">
+              <p>Trusted by</p>
+              <img src="/customers/agentrail-wordmark.svg" width={143} height={30} alt="Agentrail" />
+              <img src="/customers/heedeo-logo.png" width={124} height={38} alt="Heedeo" />
             </div>
           </div>
         </div>
-        <div className="tags">
-          <p className="tag">
-            <b>Production</b>
-            <span>
-              Your real app<span className="lg"> keeps running</span>
-            </span>
-          </p>
-          <div className="tag">
-            <p>
-              <b>The copy</b>
-            </p>
-            <p data-cms-skip>
-              <span id="herosay">Your change runs here</span>
-            </p>
-            <i className="time" data-time data-cms-skip aria-hidden="true" />
-          </div>
-          <About />
-        </div>
-        <Picture className="fig" name="hero" />
-        <About />
+        <ol className="steps4" aria-label="How it works">
+          {STEPS.map(({ title, text, pic }, i) => (
+            <li key={title}>
+              <h2>
+                {i + 1}. {title}
+              </h2>
+              <p>{text}</p>
+              {pic ? (
+                <Shot name={pic} first sizes="(max-width: 600px) 90vw, 400px" />
+              ) : (
+                <div className="note4">
+                  <p className="from">
+                    <svg viewBox="0 0 18 18" aria-hidden="true">
+                      <path d="M1.8 6.4V1.8H6.4M11.6 1.8H16.2V6.4M16.2 11.6V16.2H11.6M6.4 16.2H1.8V11.6" />
+                    </svg>
+                    <b>Antifailure</b>
+                    <span>Example</span>
+                  </p>
+                  <ul>
+                    <Result>Sign in works</Result>
+                    <Result bad>Checkout stops</Result>
+                    <Result>Orders load</Result>
+                  </ul>
+                  <p className="fix">
+                    <b>Fix:</b> make the change in small steps.
+                  </p>
+                </div>
+              )}
+            </li>
+          ))}
+        </ol>
       </section>
     </div>
   );
 }
 
-// The four plates of the app, seen from the side: pages, service, queue, database.
-const PLATE = [6, 15, 24, 33].map((y) => `M4 ${y}l14-6 26 5-14 6z`);
-
-const FEATURES: { name: string; text: string; href: string; lit: number[]; extra?: ReactNode }[] = [
+const PARTS: { name: string; text: string; more: string; href: string; pic: ShotName }[] = [
   {
-    name: "Migrations",
-    text: "See what locks and for how long.",
-    href: LINKS.sqlWorkloads,
-    lit: [],
-    extra: <path className="p on" d="M14.4 35l14-6 15.6 3-14 6z" />,
-  },
-  { name: "Browser agents", text: "They click through your app and record a video.", href: LINKS.agents, lit: [0] },
-  { name: "Load tests", text: "Your app runs with traffic shaped like production.", href: LINKS.load, lit: [1] },
-  {
-    name: "Masked data",
-    text: "Names, emails and phones are replaced.",
-    href: LINKS.masking,
-    lit: [],
-    extra: <path className="p on" d="M4 33l14-6 10.4 2-14 6z" />,
+    name: "Your pages",
+    text: "AI agents sign in, click around and buy things, like a customer would. You get a video of what went wrong.",
+    more: "How agents test",
+    href: LINKS.agents,
+    pic: "pages",
   },
   {
-    name: "Blocked services",
-    text: "No real charges. No real emails.",
-    href: LINKS.egress,
-    lit: [],
-    extra: <path className="p on" d="M48 20l5-2.2 9 1.8-5 2.2z" />,
+    name: "Your code",
+    text: "Your own tests run. We also look for leaked keys and for users who can see each other’s data.",
+    more: "What we look for",
+    href: LINKS.securityChecks,
+    pic: "code",
   },
-  { name: "Coding agents", text: "Claude Code and Cursor can run it for you.", href: LINKS.mcp, lit: [1, 2] },
   {
-    name: "One report",
-    text: "See what failed and how to fix it.",
+    name: "Your speed",
+    text: "We send it the same kind of traffic your real app gets and show you which parts slow down.",
+    more: "How speed is tested",
+    href: LINKS.load,
+    pic: "speed",
+  },
+  {
+    name: "Your data",
+    text: "We run your database changes on realistic data, with made-up names. You see which ones would freeze your app.",
+    more: "How data changes are tested",
     href: LINKS.insights,
-    lit: [0, 1, 2, 3],
-    extra: <path className="f" d="M1.5 6v28.5l29 6L47 33V4.500L18-1.500z" />,
+    pic: "data",
   },
 ];
 
-export function Overview() {
+export function Parts() {
+  return (
+    <div className="hm in">
+      <Section
+        id="parts"
+        title="Every part of your app gets tested."
+        lead="Turn on the checks you need. They run together on every code change, and you get one answer."
+      >
+        <Board>
+          {[PARTS.slice(0, 2), PARTS.slice(2)].map((row) => (
+            <div className="two" key={row[0]!.name}>
+              {row.map(({ name, text, more, href, pic }) => (
+                <article className="cell fit" key={name}>
+                  <div>
+                    <h3>{name}</h3>
+                    <p className="cell-text">{text}</p>
+                    <p className="more">
+                      <a href={href}>{more}</a>
+                    </p>
+                  </div>
+                  <Shot name={pic} sizes="(max-width: 860px) 88vw, 460px" />
+                </article>
+              ))}
+            </div>
+          ))}
+        </Board>
+      </Section>
+    </div>
+  );
+}
+
+export function OneTool() {
   return (
     <div className="hm">
-      <section className="quick" id="quick">
-        <div className="qh">
-          <h2>What Antifailure does</h2>
-        </div>
-        <ul>
-          {FEATURES.map(({ name, text, href, lit, extra }) => {
-            // what lies on the database plate has to be drawn before the plates above it
-            const onDatabase = name === "Migrations" || name === "Masked data";
-            return (
-              <li key={name}>
-                <svg viewBox="-1 -3 66 46" width="66" height="46" aria-hidden="true">
-                  <path className={lit.includes(3) ? "p on" : "p"} d={PLATE[3]} />
-                  {onDatabase && extra}
-                  {[2, 1, 0].map((i) => (
-                    <path key={i} className={lit.includes(i) ? "p on" : "p"} d={PLATE[i]} />
-                  ))}
-                  {!onDatabase && extra}
-                </svg>
-                <b>
-                  <a href={href}>{name}</a>
-                </b>
-                <p>{text}</p>
-              </li>
-            );
-          })}
-        </ul>
-        <p className="qe">
-          <a href="#check">Try it on your SQL</a>
+      <section className="sec tools-one" id="tools">
+        <h2>
+          All those tools to test your app. <span>Or just one.</span>
+        </h2>
+        <p>
+          Your engineers stop buying, connecting and hosting a separate tool for every kind of test. Antifailure tests
+          every code change and gives you one answer: safe to ship, or not yet.
         </p>
+        <Tools />
       </section>
     </div>
   );
 }
 
-function Board() {
+const TESTERS: { name: string; text: string; more: string; href: string; shot: ShotName; alt: string }[] = [
+  {
+    name: "Tell an agent what to do.",
+    text: "“Invite a friend.” It does that on every change.",
+    more: "How to write a task",
+    href: LINKS.agents,
+    shot: "task",
+    alt: "An agent stands beside a web page with a form and a button.",
+  },
+  {
+    name: "Or let it look around.",
+    text: "It shows you where people get stuck.",
+    more: "How exploring works",
+    href: LINKS.exploration,
+    shot: "maze",
+    alt: "An agent finds its way through a maze to a green flag.",
+  },
+  {
+    name: "Then send a crowd.",
+    text: "Simulated people try it on old phones.",
+    more: "What the crowd finds",
+    href: LINKS.interface,
+    shot: "crowd",
+    alt: "A crowd of people with phones in front of a page of your app.",
+  },
+];
+
+/** One thing the agent did: whether it worked, what it was, and the tool it called. */
+function Call({ bad, tool, children }: { bad?: boolean; tool: string; children: ReactNode }) {
   return (
-    <section className="whole" id="copy">
-      <h2>What happens on every pull request</h2>
-      <div className="pane board">
-        <div className="line">
-          <b>You merge one changed line.</b>
-          <code>ALTER TABLE orders ALTER COLUMN total_cents TYPE bigint;</code>
-          <p>Your tests ran on 5 orders. Production has 5,999,697.</p>
-        </div>
-        <div className="two">
-          <article className="cell" data-g>
-            <p className="mode">Without Antifailure</p>
-            <h3>Checkout stops.</h3>
-            <p>
-              The change locks <code>orders</code>. Everything above it waits.
-            </p>
-            <LockTime end="at least 9.5 s" />
-            <Picture className="fig" name="stop" />
-          </article>
-          <article className="cell" data-g>
-            <p className="mode with">With Antifailure</p>
-            <h3>Your change runs on the copy.</h3>
-            <p>The copy locks. Production keeps running.</p>
-            <LockTime limit end="at least 9.5 s" />
-            <Picture className="fig" name="lock" />
-          </article>
-        </div>
-        <div className="four">
-          <article className="cell">
-            <h3>Antifailure copies your app.</h3>
-            <p>Every pull request gets its own copy.</p>
-            <ul className="spec">
-              <li>
-                <b>Pages</b>
-                <span>from your pull request</span>
-              </li>
-              <li>
-                <b>Service</b>
-                <span>from your pull request</span>
-              </li>
-              <li>
-                <b>Queue</b>
-                <span>runs in the copy</span>
-              </li>
-              <li>
-                <b>Postgres</b>
-                <span>same rows, made-up names</span>
-              </li>
-            </ul>
-            <p className="more">
-              <a href={LINKS.masking}>How masking works</a>
-            </p>
-          </article>
-          <article className="cell" data-g>
-            <h3>Nothing real gets touched.</h3>
-            <p>Stripe is blocked by default. So is every host you did not list.</p>
-            <p className="more">
-              <a href={LINKS.egress}>How blocking works</a>
-            </p>
-            <Picture className="fig" name="out" />
-          </article>
-          <article className="cell" data-g>
-            <h3>An agent uses your app.</h3>
-            <p>You write one sentence. The agent does it in a real browser.</p>
-            <p className="more">
-              <a href={LINKS.agents}>How agents work</a>
-            </p>
-            <Picture className="fig" name="agent" />
-          </article>
-          <article className="cell">
-            <h3>You get a report.</h3>
-            <p>It says what failed and how to fix it.</p>
-            <div className="fix">
+    <li className={bad ? "call bad" : "call"}>
+      <Tried bad={bad} />
+      <span>{children}</span>
+      <code>{tool}</code>
+    </li>
+  );
+}
+
+export function Agents() {
+  return (
+    <div className="hm in">
+      <Section
+        id="agents"
+        tint
+        title="AI writes your code. Let AI test it too."
+        lead="Your coding agent can check its own work before it asks you to look. Other agents then use the app and try to break it."
+      >
+        <Board>
+          <div className="two lean">
+            <Cell
+              title="Your coding agent checks first."
+              text="Connect Claude Code, Cursor or Codex once. It finds what broke and fixes it."
+            >
+              <Shot name="machine" alt="Code changes go into a machine with the Antifailure logo. One is turned away with a cross, the others leave with a check mark." sizes="(max-width: 860px) 88vw, 520px" />
+              <p className="more">
+                <a href={LINKS.mcp}>Connect your agent</a>
+              </p>
+            </Cell>
+            <figure className="chat">
+              <figcaption>
+                Example chat
+              </figcaption>
               <ol>
-                {FIX.map((step) => (
-                  <li key={step}>{step}</li>
-                ))}
+                <li className="you">Is this change safe to ship?</li>
+                <Call tool="start_environment">Copied your app</Call>
+                <Call bad tool="rehearse_migration_safety">
+                  Tried the change. <b>Checkout stops.</b>
+                </Call>
+                <li>Not yet. I’ll do it in small steps, so nobody has to wait.</li>
+                <li className="edit">
+                  <p>
+                    Edited <b>orders.sql</b>
+                  </p>
+                  <code>
+                    <del>ALTER COLUMN total_cents TYPE bigint;</del>
+                    <ins>ADD COLUMN total_cents_new bigint;</ins>
+                  </code>
+                </li>
+                <Call tool="rehearse_migration_safety">
+                  Tried it again. <b>Safe to ship.</b>
+                </Call>
               </ol>
-            </div>
-            <p className="more">
-              <a href={LINKS.insights}>See what a report shows</a>
-            </p>
-          </article>
-        </div>
-        <div className="line end">
-          <b>The copy is deleted.</b>
-          <span>You merge when the check passes.</span>
-        </div>
-      </div>
-    </section>
-  );
-}
-
-function Steps() {
-  return (
-    <section className="ps" id="steps">
-      <h2>What happens on every pull request</h2>
-      <article className="st">
-        <h3>Without Antifailure, checkout stops</h3>
-        <p>
-          You merge one changed line. It locks <code>orders</code> for at least 9.5 seconds, and customers wait.
-        </p>
-        <Picture className="pic" name="stop" />
-      </article>
-      <article className="st">
-        <h3>Antifailure copies your app</h3>
-        <p>Every pull request gets its own copy. Names, emails and phones are replaced.</p>
-        <Picture className="pic" name="copy" />
-      </article>
-      <article className="st">
-        <h3>Nothing real gets touched</h3>
-        <p>Stripe is blocked by default. So is every host you did not list.</p>
-        <Picture className="pic" name="out" />
-      </article>
-      <article className="st">
-        <h3>Your change runs on the copy</h3>
-        <p>It locks the database for at least 9.5 seconds. Production keeps running.</p>
-        <Picture className="pic" name="lock" />
-        <LockTime limit end="9.5 s" />
-      </article>
-      <article className="st">
-        <h3>An agent uses your app</h3>
-        <p>You write one sentence. The agent does it in a real browser.</p>
-        <Picture className="pic wide" name="agent" />
-      </article>
-      <article className="st">
-        <h3>What the report says</h3>
-        <p>It is a comment on the pull request.</p>
-        <div className="pane ans">
-          <p>
-            <b>This change fails.</b> It locks <code>orders</code> for at least 9.5 seconds. The limit is 2.
-          </p>
-          <h4>How to fix it</h4>
-          <ol>
-            {FIX.map((step) => (
-              <li key={step}>{step}</li>
+              <div className="type" aria-hidden="true">
+                <span>Ask your agent</span>
+                <svg viewBox="0 0 32 32">
+                  <circle cx="16" cy="16" r="16" />
+                  <path d="M16 23V10M10 15.5L16 9.5l6 6" />
+                </svg>
+              </div>
+            </figure>
+          </div>
+          <div className="three">
+            {TESTERS.map(({ name, text, more, href, shot, alt }) => (
+              <article className="cell tester" key={name}>
+                <div>
+                  <h3>{name}</h3>
+                  <p className="cell-text">{text}</p>
+                  <p className="more">
+                    <a href={href}>{more}</a>
+                  </p>
+                </div>
+                <Shot name={shot} alt={alt} sizes="(max-width: 860px) 88vw, 300px" />
+              </article>
             ))}
-          </ol>
-        </div>
-      </article>
-    </section>
-  );
-}
-
-export function PullRequest() {
-  return (
-    <div className="hm">
-      <Steps />
-      <Board />
+          </div>
+        </Board>
+      </Section>
     </div>
   );
 }
@@ -329,77 +321,87 @@ export function TryIt() {
   return (
     <div className="hm">
       <section className="sec try" id="check">
-        <div className="head">
-          <h2>Try it on your SQL.</h2>
-          <p>Your SQL stays in your browser.</p>
+        <div className="head shut">
+          <div>
+            <h2>Changing your database?</h2>
+            <p>
+              Some changes shut the door while they run, and every customer in line has to wait. Paste yours to see if it
+              is one of them. It stays in your browser.
+            </p>
+          </div>
+          <Shot
+            name="queue"
+            sizes="(max-width: 860px) 92vw, 720px"
+            alt="A long line of customers waiting at a closed door. The orders table is behind it."
+          />
         </div>
         <div className="pane">
-          {/* ph-no-capture keeps the reader's own SQL out of session recordings; see lib/posthog.ts */}
-          <div className="ph-no-capture" data-box data-cms-skip data-label="Paste yours, or edit this one" />
+          <SqlBox />
         </div>
       </section>
     </div>
   );
 }
 
-const FITS = [
-  ["Your product", "Fintech, marketplaces, developer tools, SaaS. Anything built on Postgres."],
-  ["Your database", "Postgres 14 to 18, hosted anywhere. A read-only connection is enough."],
-  ["Your migrations", "Prisma, Supabase, Drizzle, Flyway, Rails, Django, Alembic, Knex and plain SQL."],
-  ["Your machines", "The copy runs in Docker, on your laptop or your own CI runner."],
+const FITS: { name: string; text: string; shot: ShotName; alt: string; with: [string, string | null][] }[] = [
+  {
+    name: "Your GitHub",
+    text: "Every change passes the gate before it joins your app. Our GitHub App sets it up for you.",
+    shot: "github",
+    alt: "A line of code changes. A second line leaves it and passes through a gate before it joins again.",
+    with: [["GitHub", "github"], ["GitHub Actions", "githubactions"]],
+  },
+  {
+    name: "Your coding agent",
+    text: "The one you already use can run the tests itself, and fix what it broke.",
+    shot: "agent",
+    alt: "An AI agent at a desk, writing code.",
+    with: [["Claude Code", "claude"], ["Cursor", "cursor"], ["Gemini", "googlegemini"], ["Codex", null], ["VS Code", null]],
+  },
+  {
+    name: "Your database",
+    text: "Your real data goes in. A safe copy with made-up names comes out.",
+    shot: "database",
+    alt: "Data moving from one database into a copy of it, changing color on the way.",
+    with: [["Postgres", "postgresql"], ["Supabase", "supabase"], ["Prisma", "prisma"], ["Drizzle", "drizzle"], ["Rails", "rubyonrails"], ["Django", "django"]],
+  },
+  {
+    name: "Your machines",
+    text: "It runs on your laptop or your own servers, so your data never has to leave.",
+    shot: "machines",
+    alt: "A laptop next to a rack of servers.",
+    with: [["Docker", "docker"], ["macOS", "apple"], ["Linux", "linux"]],
+  },
 ];
 
 export function WorksWith() {
   return (
-    <div className="hm">
-      <section className="sec ask" id="fits">
-        <h2>Works with what you have</h2>
-        <dl>
-          {FITS.map(([term, text]) => (
-            <div key={term}>
-              <dt>{term}</dt>
-              <dd>{text}</dd>
+    <div className="hm in">
+      <Section id="fits" title="Works with what you have" lead="Nothing to rip out. It plugs into the tools your team uses today.">
+        <Board>
+          {[FITS.slice(0, 2), FITS.slice(2)].map((row) => (
+            <div className="two" key={row[0]!.name}>
+              {row.map(({ name, text, shot, alt, with: tools }) => (
+                <article className="cell fit" key={name}>
+                  <div>
+                    <h3>{name}</h3>
+                    <p className="cell-text">{text}</p>
+                    <ul>
+                      {tools.map(([tool, file]) => (
+                        <li key={tool}>
+                          {file && <img src={`/home/tools/${file}.svg`} width={18} height={18} alt="" loading="lazy" />}
+                          {tool}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                  <Shot name={shot} alt={alt} sizes="(max-width: 860px) 88vw, 460px" />
+                </article>
+              ))}
             </div>
           ))}
-        </dl>
-      </section>
-    </div>
-  );
-}
-
-export function Customers() {
-  return (
-    <div className="hm">
-      <section className="sec said" id="customers">
-        <div className="pane face">
-          <span>
-            <img src={SPOKESPERSON.photo} width={720} height={720} alt={SPOKESPERSON.name} loading="lazy" />
-          </span>
-        </div>
-        <div>
-          <figure>
-            <blockquote>“Without it, we would be shipping about 25% more errors.”</blockquote>
-            <figcaption>
-              {SPOKESPERSON.name}, {SPOKESPERSON.role}. The 25% is their own estimate.
-            </figcaption>
-          </figure>
-          <div className="who">
-            <p>
-              Antifailure ran on about 7,000 Agentrail commits in four weeks.{" "}
-              <Link prefetch={false} href={LINKS.agentrailCaseStudy}>
-                Read the case study
-              </Link>
-            </p>
-            <div>
-              <p>Trusted by</p>
-              <p className="logos">
-                <img src="/customers/agentrail-wordmark.svg" width={143} height={30} alt="Agentrail" />
-                <img src="/customers/heedeo-logo.png" width={124} height={38} alt="Heedeo" />
-              </p>
-            </div>
-          </div>
-        </div>
-      </section>
+        </Board>
+      </Section>
     </div>
   );
 }
@@ -445,8 +447,14 @@ export function NextStep() {
     <div className="hm">
       <section className="next" id="next">
         <div className="sec">
-          <h2>Test your next pull request.</h2>
+          <h2>Try it on your next change.</h2>
           <div className="do">
+            <div className="acts">
+              <Go to={LINKS.requestDemo}>Book a demo</Go>
+              <Go line to={LINKS.quickstart}>
+                Get started
+              </Go>
+            </div>
             <p className="cmd lg">
               <code>{INSTALL}</code>
               <CopyCommand command={INSTALL} />
@@ -454,14 +462,6 @@ export function NextStep() {
             <p className="note lg">
               macOS and Linux. No account. <a href="https://antifailure.dev/install.sh">Read the script</a>
             </p>
-            <div className="acts">
-              <a className="go" href={LINKS.quickstart}>
-                Get started
-              </a>
-              <Link className="go line" prefetch={false} href={LINKS.requestDemo}>
-                Request a demo
-              </Link>
-            </div>
           </div>
         </div>
         <div className="strip" aria-hidden="true" />

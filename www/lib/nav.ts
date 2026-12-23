@@ -70,7 +70,7 @@ export const HEADER_MENUS: HeaderMenu[] = [
         variant: "cards",
         items: [
           { id: "case-studies", title: "Case studies", href: "/case-studies", description: "Agentrail: about 7,000 commits in four weeks", graphic: "agents" },
-          { id: "demo", title: "Request a demo", href: "/request-demo", description: "See Antifailure on a change from your team", graphic: "platforms" },
+          { id: "demo", title: "Book a demo", href: "/request-demo", description: "See Antifailure on a change from your team", graphic: "platforms" },
         ],
       },
     ],
@@ -148,7 +148,7 @@ export const FOOTER_MENUS: { id: string; heading: string; items: FooterItem[] }[
       { id: "writing", text: "Writing", href: "/blog" },
       { id: "careers", text: "Careers", href: "/careers" },
       { id: "contact", text: "Contact", href: "/contact" },
-      { id: "demo", text: "Request a demo", href: "/request-demo" },
+      { id: "demo", text: "Book a demo", href: "/request-demo" },
     ],
   },
   {

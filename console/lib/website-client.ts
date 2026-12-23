@@ -92,7 +92,7 @@ export function addSection(document: WebsiteDocument, kind: CustomSectionKind, g
   if (["text", "split", "features", "cta"].includes(kind)) fields[`${id}.heading`] = kind === "cta" ? "See Antifailure in action." : "Your next change, tested.";
   if (["text", "split", "features", "cta"].includes(kind)) fields[`${id}.body`] = { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Test your change in a temporary copy of your app before you deploy." }] }] };
   if (kind === "cta") {
-    fields[`${id}.buttonLabel`] = "Request a demo";
+    fields[`${id}.buttonLabel`] = "Book a demo";
     fields[`${id}.buttonHref`] = "/request-demo";
   }
   return { ...document, fields, sections: { ...document.sections, custom: [...document.sections.custom, { id, kind, group, after }] } };
