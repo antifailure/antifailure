@@ -18,9 +18,27 @@ type extent struct {
 	// when it was read. A change nobody could read once looked like one without
 	// files.
 	unread string
+	// loose is the first file that is not committed, when such files alone stand
+	// between this checkout and the base.
+	loose string
+}
+
+// ReadChange reads the change once, before anything else runs. A package
+// manager that rewrites its lock file, or what the project's own checks leave
+// behind, would otherwise make an unchanged checkout look like a change.
+func (o *Orchestrator) ReadChange(ctx context.Context) {
+	e := o.readChange(ctx)
+	o.change = &e
 }
 
 func (o *Orchestrator) extentOfChange(ctx context.Context) extent {
+	if o.change != nil {
+		return *o.change
+	}
+	return o.readChange(ctx)
+}
+
+func (o *Orchestrator) readChange(ctx context.Context) extent {
 	changed, err := o.CodeFiles(ctx, ChangeOptions{Getenv: o.getenv})
 	if err != nil {
 		return extent{unread: o.whyUnread(ctx)}
@@ -29,7 +47,9 @@ func (o *Orchestrator) extentOfChange(ctx context.Context) extent {
 	for _, f := range changed {
 		e.files = append(e.files, f.Path)
 	}
-	e.same = len(e.files) == 0 && o.noDifference(ctx)
+	if len(e.files) == 0 {
+		e.same, e.loose = o.noDifference(ctx)
+	}
 	return e
 }
 
@@ -58,43 +78,59 @@ func (o *Orchestrator) whyUnread(ctx context.Context) string {
 // whenever that is not proven. The commits are compared as whole trees, which
 // covers a file mode and a submodule. What is not committed counts as well,
 // because the application is built from the files as they lie here. A file that
-// git ignores is not part of any change and is not looked at.
-func (o *Orchestrator) noDifference(ctx context.Context) bool {
+// git ignores is not part of any change and is not looked at. loose is the first
+// file in the way when only files that are not committed are.
+func (o *Orchestrator) noDifference(ctx context.Context) (same bool, loose string) {
 	base, err := change.ResolveBase(ctx, o.opts.Root, o.getenv)
-	if err != nil {
-		return false
+	if err != nil || !o.isTheTarget(base) {
+		return false, ""
 	}
 	from, err := o.askGit(ctx, "merge-base", "HEAD", base)
 	if err != nil || from == "" || o.onTheBase(ctx, base, from) {
-		return false
+		return false, ""
 	}
 	was, err := o.askGit(ctx, "rev-parse", "--verify", from+"^{tree}")
 	if err != nil || was == "" {
-		return false
+		return false, ""
 	}
 	is, err := o.askGit(ctx, "rev-parse", "--verify", "HEAD^{tree}")
 	if err != nil || is != was {
-		return false
+		return false, ""
 	}
 	// The settings are spelled out, since a repository can carry its own that
 	// keep quiet about a submodule or a new file. The state directory is this
 	// run's own, and what a change commits there is in its tree.
 	open, err := o.askGit(ctx, "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none",
 		"--", ":/", ":(exclude)"+StateDir)
-	if err != nil || open != "" {
-		return false
+	if err != nil {
+		return false, ""
+	}
+	if open != "" {
+		first, _, _ := strings.Cut(open, "\n")
+		return false, first[3:]
 	}
 	// A file marked assume-unchanged or skip-worktree is left out of the status.
-	files, err := o.askGit(ctx, "ls-files", "-v")
+	files, err := o.askGit(ctx, "ls-files", "-v", "--full-name", ":/")
 	if err != nil {
-		return false
+		return false, ""
 	}
 	for _, line := range strings.Split(files, "\n") {
 		if line != "" && !strings.HasPrefix(line, "H ") {
-			return false
+			return false, ""
 		}
 	}
-	return true
+	return true, ""
+}
+
+// isTheTarget reports that base is where this change is going. ResolveBase takes
+// the main branch when it cannot find the one a pull request names, and one
+// from main into a release would then look like no change at all. A pipeline that
+// does not name the target leaves only a guess, which is no proof.
+func (o *Orchestrator) isTheTarget(base string) bool {
+	if target := o.getenv("GITHUB_BASE_REF"); target != "" {
+		return base == target || base == "origin/"+target
+	}
+	return !inCI(o.getenv)
 }
 
 // onTheBase reports a branch compared with itself, which proves nothing: on the
@@ -108,9 +144,9 @@ func (o *Orchestrator) onTheBase(ctx context.Context, base, from string) bool {
 	if here, err := o.askGit(ctx, "symbolic-ref", "--quiet", "--short", "HEAD"); err == nil {
 		return here == name
 	}
-	// A pipeline checks out a commit and not a branch.
-	if ref := o.getenv("GITHUB_REF_NAME"); ref != "" {
-		return ref == name
+	// A commit and not a branch, which a pull request is as well.
+	if o.getenv("GITHUB_BASE_REF") != "" {
+		return false
 	}
 	head, err := o.askGit(ctx, "rev-parse", "HEAD")
 	return err != nil || head == from

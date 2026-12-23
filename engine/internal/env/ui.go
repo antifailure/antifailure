@@ -113,7 +113,7 @@ func (o *Orchestrator) inspectUI(
 		return nil, aferrors.Coded(aferrors.AFAGT003,
 			"detail", "the runner returned no inspection of the interface, so it is older than this engine. Run af runner install")
 	}
-	rep.Changed, rep.NoChange, rep.Unread = doc.Changed, extent.same, extent.unread
+	rep.Changed, rep.NoChange, rep.Unread, rep.Loose = doc.Changed, extent.same, extent.unread, extent.loose
 	// Not having the log is not worth losing the inspection over. Without it a
 	// server error is reported as one, which is the strict reading.
 	if decisions, dErr := o.Decisions(ctx, -1); dErr == nil {

@@ -3,6 +3,8 @@ package cli
 import (
 	"context"
 	"errors"
+	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -156,4 +158,14 @@ func TestEarlyInterface_SaysWhatItLeftBehindAndWhatItCouldNotRead(t *testing.T) 
 	require.NotContains(t, run.Cleanup.Pending[1], "hunter2")
 	require.NotNil(t, cleanupFinding(run.Cleanup, report.Policy{Cleanup: report.LevelWarn}),
 		"an environment left behind is one, whichever it was")
+}
+
+// Read any later, what the run itself leaves in the checkout is taken for the
+// change. No test can bring an environment up here, so the order is read.
+func TestTheChangeIsReadBeforeTheEnvironmentComesUp(t *testing.T) {
+	src, err := os.ReadFile("ci.go")
+	require.NoError(t, err)
+	read, up := strings.Index(string(src), "o.ReadChange(ctx)"), strings.Index(string(src), "o.Up(ctx)")
+	require.Positive(t, read)
+	require.Less(t, read, up)
 }

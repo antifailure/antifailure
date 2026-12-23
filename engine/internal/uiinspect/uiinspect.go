@@ -81,6 +81,8 @@ type Report struct {
 	// the base. Unread is why the change could not be read, which excuses nothing.
 	NoChange bool   `json:"noChange,omitempty"`
 	Unread   string `json:"unread,omitempty"`
+	// Loose is the first file that is not committed, when only such files differ.
+	Loose string `json:"loose,omitempty"`
 	// Changed is where the inspection began, filled in by the engine.
 	Refused []Refusal `json:"-"`
 	Changed []string  `json:"changed,omitempty"`
@@ -161,7 +163,7 @@ func (r *Report) Redact(clean func(string) string) {
 			list[i] = clean(list[i])
 		}
 	}
-	r.Detail, r.Walks.Ended = clean(r.Detail), clean(r.Walks.Ended)
+	r.Detail, r.Walks.Ended, r.Loose = clean(r.Detail), clean(r.Walks.Ended), clean(r.Loose)
 	all(r.Missing)
 	all(r.Pages)
 	all(r.Map.Flows)
@@ -289,7 +291,7 @@ func Findings(r *Report, cfg *schema.UI, policy report.Policy) []report.Finding 
 			}
 		}
 		if r.NoChange {
-			detail += " Nothing here differs from the base, so this change did not cause it."
+			detail += " No file that git tracks differs from the base, so this change did not cause it."
 		}
 		if len(f.Viewports) > 0 {
 			detail += " Seen on " + strings.Join(f.Viewports, ", ") + "."
@@ -444,9 +446,11 @@ func Summary(r *Report, cfg *schema.UI) string {
 func untied(r *Report) string {
 	switch {
 	case r.NoChange:
-		return " Nothing differs from the base, so no page is reached by this change."
+		return " No file that git tracks differs from the base, and there is no new one, so no page is reached by this change."
 	case r.Unread != "":
 		return " The change could not be read, because " + r.Unread + ". What was found may be older than it."
+	case r.Loose != "":
+		return " Only files that are not committed differ from the base, the first of them " + r.Loose + ", so what was found may be older."
 	}
 	return " No page could be tied to this change, so what was found may be older than it."
 }

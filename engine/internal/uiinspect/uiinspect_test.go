@@ -192,7 +192,7 @@ func TestNoFieldKeepsASecret(t *testing.T) {
 	r.Redact(fill)
 	before, err := json.Marshal(r)
 	require.NoError(t, err)
-	require.Equal(t, 14, strings.Count(string(before), secret), "the control: every field was reached")
+	require.Equal(t, 15, strings.Count(string(before), secret), "the control: every field was reached")
 	r.Redact(func(s string) string { return strings.ReplaceAll(s, secret, "[redacted]") })
 	after, err := json.Marshal(r)
 	require.NoError(t, err)
@@ -218,8 +218,9 @@ func TestOnlyAProvenIdenticalTreeLetsADefectOff(t *testing.T) {
 		level report.Level
 		says  string
 	}{
-		"nothing differs":     {func(r *uiinspect.Report) { r.NoChange = true }, report.LevelWarn, "Nothing differs from the base, so no page is reached by this change."},
+		"nothing differs":     {func(r *uiinspect.Report) { r.NoChange = true }, report.LevelWarn, "No file that git tracks differs from the base, and there is no new one, so no page is reached by this change."},
 		"could not be read":   {func(r *uiinspect.Report) { r.Unread = "git is not installed here" }, report.LevelFail, "The change could not be read, because git is not installed here."},
+		"not committed":       {func(r *uiinspect.Report) { r.Loose = "af" }, report.LevelFail, "Only files that are not committed differ from the base, the first of them af,"},
 		"tied to no page":     {func(*uiinspect.Report) {}, report.LevelFail, "No page could be tied to this change"},
 		"tied to these pages": {func(r *uiinspect.Report) { r.Changed = []string{"/a"} }, report.LevelFail, "up to 0 steps from /a."},
 	} {

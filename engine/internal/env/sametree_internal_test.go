@@ -135,9 +135,9 @@ func TestTheBaseBranchComparedWithItselfProvesNothing(t *testing.T) {
 	require.False(t, c.extent().same, "on the branch")
 	c.git("checkout", "-q", "--detach")
 	require.False(t, c.extent().same, "on a commit, and nobody says which branch")
-	c.env["GITHUB_REF_NAME"] = "main"
-	require.False(t, c.extent().same, "on a commit of main")
-	c.env["GITHUB_REF_NAME"] = "12/merge"
+	c.env["CI"], c.env["GITHUB_REF_NAME"], c.env["GITHUB_REF_TYPE"] = "true", "v1.2.0", "tag"
+	require.False(t, c.extent().same, "on a tag of main")
+	c.env["GITHUB_REF_NAME"], c.env["GITHUB_BASE_REF"] = "12/merge", "main"
 	require.True(t, c.extent().same, "a pull request")
 }
 
@@ -169,10 +169,49 @@ func TestAChangeThatCouldNotBeReadSaysSoAndProvesNothing(t *testing.T) {
 	})
 }
 
+func TestOnlyTheBranchAChangeGoesToCanProveItIdentical(t *testing.T) {
+	c := pullRequest(t)
+	c.env["CI"] = "true"
+	require.False(t, c.extent().same, "a pipeline that names no target")
+	c.env["GITHUB_BASE_REF"] = "main"
+	require.True(t, c.extent().same, "the control: it goes to main")
+	c.env["GITHUB_BASE_REF"] = "release"
+	require.False(t, c.extent().same, "it goes to a branch that is not here, and is level with main")
+}
+
+func TestAHiddenEditAboveTheProjectIsADifference(t *testing.T) {
+	c := pullRequest(t)
+	above := c.root
+	c.root = filepath.Join(above, "server")
+	require.True(t, c.extent().same, "the control")
+	top := checkout{t: t, root: above}
+	top.git("update-index", "--assume-unchanged", ".gitignore")
+	top.write(".gitignore", "other\n")
+	require.False(t, c.extent().same)
+}
+
+func TestTheChangeIsReadBeforeTheRunLeavesFilesBehind(t *testing.T) {
+	c := pullRequest(t)
+	o := c.orchestrator()
+	o.ReadChange(context.Background())
+	side, err := o.interfaceOrchestrator("golden")
+	require.NoError(t, err)
+	c.write("package-lock.json", "{}")
+	require.True(t, o.extentOfChange(context.Background()).same)
+	require.True(t, side.extentOfChange(context.Background()).same, "the environment of the inspection is told the same")
+	late := c.extent()
+	require.False(t, late.same, "the control: read now it would be a change")
+	require.Equal(t, "package-lock.json", late.loose)
+	c.write("server/app.py", "three\n")
+	c.commit()
+	require.Empty(t, c.extent().loose, "with a commit in it, they are not all that differs")
+}
+
 // What is known of the change has to arrive in the report, or everything above
 // is true and nothing comes of it.
 func TestTheReportOfAnInspectionCarriesWhatIsKnownOfTheChange(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil {
+		require.False(t, inCI(os.Getenv), "node is missing, and in CI that is no reason to skip")
 		t.Skip("node is not installed")
 	}
 	runner := filepath.Join(t.TempDir(), "runner.ts")
@@ -187,6 +226,11 @@ func TestTheReportOfAnInspectionCarriesWhatIsKnownOfTheChange(t *testing.T) {
 	rep, got := level(c)
 	require.True(t, rep.NoChange)
 	require.Equal(t, report.LevelWarn, got)
+
+	c.write("left-behind", "x")
+	rep, got = level(c)
+	require.Equal(t, "left-behind", rep.Loose)
+	require.Equal(t, report.LevelFail, got)
 
 	c.write("server/app.py", "three\n")
 	c.commit()
