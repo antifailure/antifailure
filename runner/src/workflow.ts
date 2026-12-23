@@ -589,6 +589,15 @@ export function observed(text: string, from: 'start' | 'end'): string {
   return `No error was showing. Instead it showed: "${cut}"`;
 }
 
+/** listExpectations names each expectation on its own, quoted, for a line a
+ *  person reads: `"Repository", "Branch", "State", "Created"`. Expectations are
+ *  judged one by one, and joined with a bare space four of them read as one
+ *  phrase nobody wrote and no page shows, so a reader following the steps went
+ *  looking for `Repository Branch State Created`. */
+export function listExpectations(expectations: readonly string[]): string {
+  return expectations.map(quoteExpectation).join(', ');
+}
+
 /** quoteExpectation renders an expectation the way its author wrote it, so a
  *  quoted one keeps its own quotes rather than gaining escaped ones. */
 function quoteExpectation(expectation: string): string {
