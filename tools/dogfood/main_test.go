@@ -932,8 +932,13 @@ func TestTheScenariosAndTheOracleRunAfterCIAndDecideTheVerdict(t *testing.T) {
 		// so the scenarios bring their own environment up rather than failing
 		// against one that was never there.
 		{"the oracle refused before it brought anything up", "abc123", map[string]int{"oracle": 3}, false, withOracle, ""},
-		{"af ci failed first", "abc123", map[string]int{"ci": 1}, false, []string{"doctor", "ci --no-color"},
-			"because af ci failed first"},
+		// The bug planted as migration-loses-data was missed in runs in
+		// which a finding about a page kept the oracle from looking at the rows.
+		{"af ci found something", "abc123", map[string]int{"ci": 8}, false, withOracle, ""},
+		{"af ci crashed", "abc123", map[string]int{"ci": 1}, false, []string{"doctor", "ci --no-color"},
+			"because af ci broke before it could judge"},
+		{"af ci could not judge", "abc123", map[string]int{"ci": 3}, false, []string{"doctor", "ci --no-color"},
+			"because af ci broke before it could judge"},
 		{"scenarios with no oracle bring their own environment up", "", nil, true, []string{
 			"doctor", "ci --no-color", "up --no-color", "load scenario --no-color", "down --no-color",
 		}, ""},
