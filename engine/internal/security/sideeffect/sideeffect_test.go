@@ -49,6 +49,33 @@ func TestClassify_CountsEachEffectByMeaningNotHost(t *testing.T) {
 	require.Equal(t, 1, got[ClassWebhook])
 }
 
+// A fully qualified name with its trailing dot is the same host, and the
+// decision log carries it as the request spelled it, which is how a name skips
+// the resolver's search list inside a cluster. Each charge, refund and cloud
+// call written that way is counted as the same effect as the host without the
+// dot, and the deleted bucket is reported as destructive.
+func TestClassify_CountsAHostWrittenWithItsTrailingDot(t *testing.T) {
+	decisions := []local.Decision{
+		{Host: "api.stripe.com.", Method: "POST", Path: "/v1/payment_intents"},
+		{Host: "API.Stripe.com.", Method: "POST", Path: "/v1/refunds"},
+		{Host: "s3.us-east-1.amazonaws.com.", Method: "DELETE", Path: "/reports"},
+		{Host: "compute.googleapis.com.", Method: "POST", Path: "/projects/p/instances"},
+		{Host: "management.azure.com.", Method: "PUT", Path: "/subscriptions/s/resourceGroups/g"},
+		// Still not a provider this family reads.
+		{Host: "example.com.", Method: "POST", Path: "/anything"},
+	}
+	got := Classify(decisions, nil)
+	require.Equal(t, 1, got[ClassPayment])
+	require.Equal(t, 1, got[ClassRefund])
+	require.Equal(t, 1, got[ClassCloudDelete])
+	require.Equal(t, 2, got[ClassCloudCreate])
+	require.Len(t, got, 4, "the unknown host must not be counted as anything")
+
+	findings := Detect(got, nil, false, policy(report.LevelFail, report.LevelFail))
+	require.Len(t, findings, 1, "the deleted bucket is a destructive operation however its host is spelled")
+	require.Equal(t, string(RuleDestructive), findings[0].Rule)
+}
+
 func TestDetect_IncreaseFiresOnTheDelta(t *testing.T) {
 	// The headline: the checkout made one PaymentIntent before and three after.
 	head := Counts{ClassPayment: 3}
