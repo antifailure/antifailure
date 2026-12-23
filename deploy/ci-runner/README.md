@@ -79,13 +79,25 @@ it is why nothing that publishes or deploys runs here.
 GitHub's runner carries on when that script is missing or broken, so a runner
 starts only when `guard-check.sh` has seen it refuse a fork.
 
-Open, on the large runners: a job that may run here is root in its container,
-and the runner's own folder is kept between jobs. So a job of ours could take
-this check out for the jobs after it. A fork's job never gets that far, and on
-the light runners no job can.
-
 The machine's Azure identity can turn this one machine on and off and nothing
 else. Jobs cannot reach the address that hands out its token.
+
+### A job is red after two seconds and has no log
+
+That is a refused job, and the machine is not broken. "Set up job" passed, "Set
+up runner" looks as if it were still in progress, the steps after it have no
+result, and the log says `BlobNotFound`. GitHub cannot show the reason, because
+the process that would send it is what was stopped. The job was not a pull
+request from a branch of this repository, or Dependabot had a part in it. Give
+it `runs-on: ubuntu-latest`.
+
+### What stays open
+
+On the large runners a job that may run here is root in its container, the
+runner's own folder is kept between jobs, and the folder with these scripts could
+be mounted again for writing. So a job of ours could take this check out
+for every runner here, until `install-guard.sh` is run again. A fork's job never
+gets that far, and on the light runners no job can.
 
 ## Setting it up
 
@@ -106,7 +118,19 @@ in this directory.
 scripts that keep forks out or `af-runner@.service` changed, run
 `install-guard.sh`, which restarts nothing, and then `roll.sh` where `gh` and
 `az` are signed in. It restarts one runner at a time after its job is done, and
-stops a runner that does not refuse a fork.
+stops a runner that does not refuse a fork. Run one `roll.sh` at a time, and
+nothing else through `az vm run-command` beside it: Azure takes one command at a
+time, and a refused one makes `roll.sh` stop a healthy runner.
+
+Do not use `install.sh` for this, because it restarts all of them under their
+jobs. The way back is the unit as it was before, and then a restart of each
+runner when it is idle:
+
+```sh
+cp /etc/systemd/system/af-runner@.service.before-guard /etc/systemd/system/af-runner@.service
+systemctl daemon-reload
+systemctl restart af-runner@1
+```
 
 Set the repository variable `AF_CI_MACHINE` to anything but `on` to send every
 run to GitHub's machines.
