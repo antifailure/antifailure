@@ -51,7 +51,7 @@ func (o *Orchestrator) inspects(opts TestOptions) (bool, []coverage.Route) {
 		return false, nil
 	}
 	docs := o.workflowDocs(nil)
-	routes := coverage.Enumerate(o.opts.Root, o.opts.Manifest, coverage.DefaultDetectors()...).Routes
+	routes := coverage.Enumerate(o.opts.Root, o.opts.Manifest, coverage.DefaultDetectors()...).OpenedRoutes()
 	if len(docs) > 0 {
 		return surfaceFor(docs, o.terminalDocs(nil)) == "" || surfaceFor(docs, o.terminalDocs(nil)) == "web", routes
 	}

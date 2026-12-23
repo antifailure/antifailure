@@ -166,6 +166,17 @@ const maxUnmatchedObserved = 20
 func Compute(inv Inventory, visits []Visit, opts Options) Report {
 	routes := inv.Routes
 	n := len(routes)
+	// A run opens the address of one service, so a page of the same name in another
+	// one was not opened by it. A scheduled job is started wherever it lives.
+	match := func(method, path string) []int {
+		var here []int
+		for _, i := range Match(routes, method, path) {
+			if s := routes[i].Service; s == "" || inv.Opened == "" || s == inv.Opened || routes[i].Kind == KindCron {
+				here = append(here, i)
+			}
+		}
+		return here
+	}
 
 	observed := make([]map[string]bool, n)
 	declared := make([]map[string]bool, n)
@@ -178,7 +189,7 @@ func Compute(inv Inventory, visits []Visit, opts Options) Report {
 		if path == "" {
 			continue
 		}
-		idx := Match(routes, method, path)
+		idx := match(method, path)
 		if len(idx) == 0 {
 			if v.Observed && !isStaticAsset(path) {
 				unmatched[Sanitize(method+" "+displayPath(path))] = true
