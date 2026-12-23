@@ -49,7 +49,7 @@ import {
   isUuid,
   listGroups,
   listUsers,
-  membersOf,
+  membersOfGroups,
   removeMember,
   replaceGroup,
   sql,
@@ -555,11 +555,10 @@ async function groupsList(c: Context, options: ScimOptions, caller: Caller): Pro
     startIndex: page.startIndex,
     count: page.count,
   })
-  const resources = await inTenant(options.pool, caller, async (db) =>
-    Promise.all(
-      groups.map(async (g) => groupResource(g, await membersOf(db, g.id), options.baseUrl)),
-    ),
+  const members = await inTenant(options.pool, caller, (db) =>
+    membersOfGroups(db, groups.map((g) => g.id)),
   )
+  const resources = groups.map((g) => groupResource(g, members.get(g.id) ?? [], options.baseUrl))
   return json(c, 200, listResponse(resources, total, page.startIndex))
 }
 

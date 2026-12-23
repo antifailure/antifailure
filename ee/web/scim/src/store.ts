@@ -686,21 +686,49 @@ export async function getGroup(
 }
 
 export async function membersOf(db: Db, groupId: string): Promise<GroupMemberRecord[]> {
+  return (await membersOfGroups(db, [groupId])).get(groupId.toLowerCase()) ?? []
+}
+
+/**
+ * The members of several groups, read together.
+ *
+ * One statement for a page of groups rather than one for each. A directory
+ * reconciles by listing every group on a schedule, and a page is up to two
+ * hundred of them, so reading members group by group made each page two
+ * hundred statements in one transaction for an answer one statement holds.
+ * Every group asked about is in the result, with an empty list when nobody is
+ * in it. Each list is ordered as a read of one group always was: by when the
+ * member was added, and arbitrarily among members added by the same request,
+ * which share a timestamp. The result is keyed by each id in lower case,
+ * which is how the database writes a UUID back whatever case it was asked in.
+ */
+export async function membersOfGroups(
+  db: Db,
+  groupIds: readonly string[],
+): Promise<Map<string, GroupMemberRecord[]>> {
+  const byGroup = new Map<string, GroupMemberRecord[]>(
+    groupIds.map((id) => [id.toLowerCase(), []]),
+  )
+  if (groupIds.length === 0) return byGroup
   const rows = await db.execute<{
+    group_id: string
     member_ref: string
     resource_id: string | null
     user_name: string | null
   }>(sql`
-    SELECT gm.member_ref, gm.resource_id, r.user_name
+    SELECT gm.group_id, gm.member_ref, gm.resource_id, r.user_name
     FROM scim_group_members gm
     LEFT JOIN scim_resources r ON r.id = gm.resource_id
-    WHERE gm.group_id = ${groupId}
+    WHERE gm.group_id = ANY(${sql.param([...groupIds])}::uuid[])
     ORDER BY gm.created_at, gm.id`)
-  return rows.map((r) => ({
-    memberRef: r.member_ref,
-    resourceId: r.resource_id,
-    userName: r.user_name,
-  }))
+  for (const r of rows) {
+    byGroup.get(r.group_id)?.push({
+      memberRef: r.member_ref,
+      resourceId: r.resource_id,
+      userName: r.user_name,
+    })
+  }
+  return byGroup
 }
 
 export interface GroupInput {
