@@ -18,11 +18,17 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 143' INT TERM
 
+# It does not wait for the disk. Its data is thrown away, and these tests drop
+# hundreds of databases, each of which makes Postgres write everything out first.
+# With the disk shared with other jobs that took three packages past their 15
+# minutes, and without it they need 91 seconds on the same machine.
+#
 # It ends by itself after 25 minutes, later than this check may take. A process
 # that is killed outright runs no trap, and a sweep by label could take the
 # server of another job on this machine.
 db="$(docker run -d --rm --label antifailure.dogfood-suite=enterprise -e POSTGRES_PASSWORD=test -e POSTGRES_DB=antifailure \
-  -p 127.0.0.1::5432 --entrypoint timeout "$image" 1500 docker-entrypoint.sh postgres)"
+  -p 127.0.0.1::5432 --entrypoint timeout "$image" 1500 docker-entrypoint.sh postgres \
+  -c fsync=off -c synchronous_commit=off -c full_page_writes=off)"
 address="$(docker port "$db" 5432/tcp)"
 address="${address%%$'\n'*}"
 for _ in $(seq 60); do
