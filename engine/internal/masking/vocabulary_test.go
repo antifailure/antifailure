@@ -155,11 +155,12 @@ func TestOnlyTheNamedMigrationLedgersAreKept(t *testing.T) {
 }
 
 // The preset describes Supabase's own tables and means nothing to a database
-// that is not one: an application with its own auth.schema_migrations keeps no
-// special treatment.
+// that is not one: an application with its own storage.migrations keeps no
+// special treatment. (A table with a migration tool's name and only its columns
+// is kept in any database; see ledgers.go. This one has a column no tool makes.)
 func TestThePresetOnlyAppliesToASupabaseCatalog(t *testing.T) {
-	own := []masking.Table{tableOf("auth", "schema_migrations", textCol("version"))}
-	require.NotEqual(t, masking.PreserveTransform, assignIn(t, nil, nil, own, "auth", "schema_migrations", "version").Transform)
+	own := []masking.Table{tableOf("storage", "migrations", textCol("hash"))}
+	require.NotEqual(t, masking.PreserveTransform, assignIn(t, nil, nil, own, "storage", "migrations", "hash").Transform)
 	withSupabase := append(supabaseShape(), own...)
-	require.Equal(t, masking.PreserveTransform, assignIn(t, nil, nil, withSupabase, "auth", "schema_migrations", "version").Transform)
+	require.Equal(t, masking.PreserveTransform, assignIn(t, nil, nil, withSupabase, "storage", "migrations", "hash").Transform)
 }

@@ -87,7 +87,7 @@ detail behind a row.
 | Route paths | Yes | `engine/internal/workload/result.go` |
 | The reproduce command | Yes | `engine/internal/workload/result.go` |
 | Twin database rows | Yes, five | `engine/internal/report/report.go` |
-| Unmasked production values | Possible | `engine/internal/masking/rules.go` |
+| Unmasked production values | Possible | `engine/internal/masking/unknowntext.go` |
 | Twin page text | Opt in | `runner/src/model.ts` |
 | Traces | Opt in | `engine/internal/telemetry/otel.go` |
 | Analytics, crash reports | None | no client exists |
@@ -105,13 +105,12 @@ no environment can hold one.
 
 Read the scope of that scan rather than the word clean, because it is narrower
 than it sounds in two directions. It samples rows, up to a per-column limit the
-attestation records beside the result. And it reads only the columns whose
-`information_schema` type is one of six: `text`, `character varying`,
-`character`, `json`, `jsonb` and `xml`.
+attestation records beside the result. And it looks for patterns: an email
+address, a card number, a key. A name, a street or a sentence that somebody typed
+matches none of them.
 
-The masking default reads the same six. That is the same list in two files, so
-the two steps are not two controls. See
-[masking and its check are the same instrument](#masking-and-its-check-are-the-same-instrument).
+So the scan does not stand in for a masking rule. See
+[masking and its check are not equals](#masking-and-its-check-are-not-equals).
 
 **The golden itself.** It is an image committed to the local Docker daemon.
 Nothing pushes it. The provider's own words for an empty listing are that there
@@ -178,8 +177,8 @@ kept by a shared cache.
 **What a recording holds.** Whatever the application showed the runner. The
 runner drives the twin, which is masked, so a recording carries what the masked
 copy displays. It inherits the limit in
-[masking and its check are the same instrument](#masking-and-its-check-are-the-same-instrument):
-a page that renders a column of a type outside the six shows that column's real
+[masking and its check are not equals](#masking-and-its-check-are-not-equals):
+a page that renders a column kept by a rule, or a number or a date, shows its real
 value, and the video and the screenshot show it too.
 
 ## The direction of every connection
@@ -463,10 +462,10 @@ They are still row values, so "evidence, not records" is not an accurate
 description of this path.
 
 Read this together with
-[masking and its check are the same instrument](#masking-and-its-check-are-the-same-instrument),
-because the two compound. A column whose type is outside the six is copied into
-the branch unchanged, so a statement that selects it puts a real production
-value into the comment. That is the one place in this system where a production
+[masking and its check are not equals](#masking-and-its-check-are-not-equals),
+because the two compound. A column that still holds its real value, one of the
+five kinds listed there, is in the branch as it was, so a statement that selects
+it puts a real production value into the comment. That is the one place in this system where a production
 value can leave the customer boundary, and it takes a violated invariant that
 selects such a column to get there.
 
@@ -484,58 +483,39 @@ forwarded rather than dropped. That is deliberate and it is documented, and it
 means a future event carrying more than these does so without any gate objecting
 that the boundary moved.
 
-### Masking and its check are the same instrument
+### Masking and its check are not equals
 
-The masking default is fail closed: a column no rule names is emptied rather
-than copied, because a column nobody has classified is not one anybody has
-confirmed is safe. The verification scan then reads the golden back and refuses
-to publish it if a detector finds anything. Two controls, one behind the other.
+The masking default is fail closed: text in a column no rule names is replaced
+or emptied and never copied, because a column nobody has classified is not one
+anybody has confirmed is safe. `replaceUnknown` in
+`engine/internal/masking/unknowntext.go` decides the replacement, and
+`refuseCopies` beside it refuses the plan by name when there is none. That covers
+`text`, `varchar`, `char`, `citext`, `json`, `jsonb`, `xml`, `hstore`, `tsvector`,
+`ltree`, `bytea`, `inet`, `cidr`, composite types, lists of these, and domains over
+them.
 
-They are not two controls. Both decide what to look at from
-`information_schema.columns.data_type`, and both accept the same six values:
+It was not always so. A text column that cannot hold null used to be copied
+unchanged, with one line about it in the plan. A golden made then has another
+recipe, so it is refused and not branched. The
+[masking page](/docs/concepts/masking) says how to make a new one and delete the
+old one.
 
-```
-text  character varying  character  json  jsonb  xml
-```
+Five things still leave production as they are:
 
-`looksSensitive` in `engine/internal/masking/rules.go` is one copy of that list
-and the query in `engine/internal/verify/scan.go` is the other. A column whose
-type is outside it is not emptied by the default and is not read by the scan.
+* A column you keep with a `preserve` rule.
+* Numbers, dates, times, booleans and UUIDs.
+* Enum values, and text under a `CHECK` that lists the allowed values. Those come
+  from your schema.
+* The migration names in a migration tool's own table, and a time zone, locale,
+  currency or country code whose sampled values are all real ones.
+* Types that hold neither text nor a plain number, such as a point on a map, a
+  range or a vector. The plan counts them as copied unchanged and names each one.
 
-The third consequence used to be a silent one and is not any more. `Assign` set
-`Unmatched` only inside the branch that had already passed the type test, so
-such a column was not emptied, not scanned, and not listed among the
-unclassified columns that `af mask plan` asks you about. It was copied and
-nothing said so. #148 moved that flag above the type test and gave the column a
-reason: the plan now names it and says that nothing decided what happens to it,
-that it is copied unchanged, and that the verification scan does not read its
-type either.
-
-So the gap is announced rather than hidden, and it is still a gap. The plan
-telling you a column is copied is not the same as the fail-closed default
-emptying it, and reading a plan is a thing somebody does once while a default
-runs every time. What follows is what the plan is telling you about.
-
-A rule that matches on a column's name still fires, and most of them say
-nothing about type, so a column called `email` is masked whatever it is declared
-as. Two of the shipped defaults are the exception: the ones for `name` and for
-`*_key` require the type to be exactly `text`, and a `citext` column called
-`name` matches neither them nor the type default. The exposure is a column whose
-name no rule matches, or matches only through one of those two, and whose type
-is not one of the six. `citext` is the sharpest case, because `information_schema` reports it
-as `USER-DEFINED` and it is the ordinary Postgres type for an email address or a
-username. An array of text reports `ARRAY`, and `bytea` and `inet` report
-themselves.
-
-This is not being changed today, and the reason is worth stating rather than
-hiding. Widening the list is not an additive change: a column that is copied
-today would start being emptied, which changes `rules_digest`, invalidates every
-existing golden, and can break an environment that expects that column to hold a
-value. It is a decision with a migration attached, not a patch.
-
-Until it changes, treat a masked golden as covering the six types above, and
-name any other column that holds something you care about in `masking.yaml`
-explicitly, where the rule matches on name and the type never comes into it.
+The verification scan then reads the golden back and refuses to publish it if a
+detector finds anything. It reads every type that has a text form, including the
+ones above, and decodes `bytea` where it is UTF-8. It is a weaker control than the
+default in front of it: it finds a value with a known shape, in the rows it
+sampled. An unmasked column of names or messages passes it.
 
 ## What this page does not prove
 
@@ -552,15 +532,16 @@ subsystem never saw is caught only if it matches a pattern rule, and the pattern
 rules cover known provider shapes rather than everything.
 
 Clean is a statement about what the scan read. It read a bounded number of rows
-per column, and it read only the six types named above. It is strong evidence
-that a rule missed nothing in a text column and it is not a proof about the
+per column, and it looked only for values with a known shape. It is evidence
+that no such value was left in what it read, and it is not a proof about the
 whole database.
 
 The engine does not check itself for the property this page describes. Nothing
 compares what a release sends against the list here, so keeping it true is a
-review discipline rather than a gate. The two sentences above and the shared
-type list were each found by reading the code, and each of them was green in
-every check at the time.
+review discipline rather than a gate. The gaps above were each found by reading
+the code or by running it on somebody else's application, and each of them was
+green in every check at the time. This page itself said that every text column
+was covered while the ones that cannot hold null were copied.
 
 Related: [egress](/docs/concepts/egress),
 [masking](/docs/concepts/masking),
