@@ -33,6 +33,27 @@ A workflow's `start_path` is not one of those. It points a workflow at where it
 begins, so the route it names is marked as targeted, which is shown separately
 from exercised. A workflow may or may not get anywhere from its start path.
 
+## Projects with more than one web service
+
+A run opens one web service, the first one in `antifailure.yaml`. If that service
+has no address, the run says so and does not open another in its place.
+
+Each route belongs to the web service that serves it. That is read from the
+service's `path` and from what its Dockerfile copies, and there is nothing to
+configure. Two services that each have a `/pricing` have two routes.
+
+- A page is exercised only when the run reached it in the service it opened. A
+  page of another web service stays in the total and is listed as not reached.
+- A route that cannot be tied to one service counts for every service, and the
+  report names its folder.
+- A cron counts wherever it is declared.
+
+In such a project the share can be lower than it was in earlier versions, which
+counted two pages with the same path as one and counted a visit for either
+service. A `min_ratio` that a run used to meet can now be missed. Run
+`af coverage --refresh` and set the minimum from the share it prints. A project
+with one web service sees no change.
+
 ## What the number does not say
 
 The report says how many routes were reached out of the routes the source

@@ -73,7 +73,10 @@ func finalReportingRun(t *testing.T, synthesized bool) (*TestReport, []events.Ev
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	o, err := New(Options{
 		Root: root, Branch: "final-report", Getenv: func(string) string { return "" },
-		Manifest: &schema.Manifest{Name: "reporting", Workflows: []schema.Workflow{{Name: "checkout"}}},
+		Manifest: &schema.Manifest{
+			Name: "reporting", Workflows: []schema.Workflow{{Name: "checkout"}},
+			Services: []schema.Service{{Name: "web", Kind: schema.ServiceWeb}},
+		},
 	})
 	if err != nil {
 		t.Fatal(err)

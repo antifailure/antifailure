@@ -297,20 +297,6 @@ func copiedPaths(dockerfile string) (paths []string, ok bool) {
 	return paths, true
 }
 
-// OpenedService is the service whose pages a run opens, which is the first web
-// service of the manifest.
-func OpenedService(m *schema.Manifest) string {
-	if m == nil {
-		return ""
-	}
-	for _, svc := range m.Services {
-		if svc.Kind == schema.ServiceWeb {
-			return svc.Name
-		}
-	}
-	return ""
-}
-
 // OpenedRoutes are the routes that can be at the address a run opens: those of the
 // opened service, and those whose service is not known.
 func (inv Inventory) OpenedRoutes() []Route {

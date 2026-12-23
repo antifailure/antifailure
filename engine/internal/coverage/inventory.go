@@ -146,7 +146,7 @@ func Enumerate(root string, m *schema.Manifest, detectors ...Detector) Inventory
 		}
 		inv.Notes = append(inv.Notes, fmt.Sprintf(noFrameworkNote, root, looked))
 	}
-	inv.Opened = OpenedService(m)
+	inv.Opened = m.OpenedService()
 	assigned, unserved := assignServices(root, m, inv.Routes)
 	inv.Routes, inv.Notes = assigned, append(inv.Notes, unserved...)
 	inv.Routes, inv.Notes = dropUnprintableRoutes(inv.Routes, inv.Notes)
