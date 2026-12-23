@@ -85,8 +85,16 @@ func (o *Orchestrator) noDifference(ctx context.Context) (same bool, loose strin
 	if err != nil || !o.isTheTarget(base) {
 		return false, ""
 	}
-	from, err := o.askGit(ctx, "merge-base", "HEAD", base)
-	if err != nil || from == "" || o.onTheBase(ctx, base, from) {
+	// By its full name. A tag called origin/main would be taken before the branch,
+	// and whoever opens a pull request may push a tag.
+	branch := "refs/heads/" + base
+	if strings.HasPrefix(base, "origin/") {
+		branch = "refs/remotes/" + base
+	}
+	// One merge base. With several, being equal to one of them says nothing about
+	// what the merge brings in from the others.
+	from, err := o.askGit(ctx, "merge-base", "--all", "HEAD", branch)
+	if err != nil || from == "" || strings.Contains(from, "\n") || o.onTheBase(ctx, branch, from) {
 		return false, ""
 	}
 	was, err := o.askGit(ctx, "rev-parse", "--verify", from+"^{tree}")
@@ -135,9 +143,9 @@ func (o *Orchestrator) isTheTarget(base string) bool {
 
 // onTheBase reports a branch compared with itself, which proves nothing: on the
 // main branch every run is identical to its base, and would never fail again.
-func (o *Orchestrator) onTheBase(ctx context.Context, base, from string) bool {
-	name := base
-	if full, err := o.askGit(ctx, "rev-parse", "--abbrev-ref", base); err == nil && full != "" {
+func (o *Orchestrator) onTheBase(ctx context.Context, branch, from string) bool {
+	name := branch
+	if full, err := o.askGit(ctx, "rev-parse", "--abbrev-ref", branch); err == nil && full != "" {
 		name = full
 	}
 	name = strings.TrimPrefix(name, "origin/")

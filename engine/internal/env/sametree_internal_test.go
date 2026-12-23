@@ -179,6 +179,30 @@ func TestOnlyTheBranchAChangeGoesToCanProveItIdentical(t *testing.T) {
 	require.False(t, c.extent().same, "it goes to a branch that is not here, and is level with main")
 }
 
+func TestATagCannotStandInForTheBaseBranch(t *testing.T) {
+	c := pullRequest(t)
+	c.env["CI"], c.env["GITHUB_BASE_REF"] = "true", "main"
+	c.write("server/app.py", "three\n")
+	c.commit()
+	c.git("tag", "origin/main")
+	require.False(t, c.extent().same)
+}
+
+func TestSeveralMergeBasesProveNothing(t *testing.T) {
+	c := pullRequest(t)
+	c.commit("--allow-empty")
+	c.git("branch", "mine")
+	c.git("checkout", "-q", "main")
+	c.commit("--allow-empty", "-m", "theirs")
+	c.git("branch", "theirs")
+	c.git("merge", "-q", "--no-ff", "-m", "x", "mine")
+	c.git("push", "-q", "origin", "HEAD:refs/heads/next")
+	c.git("remote", "set-head", "origin", "next")
+	c.git("checkout", "-q", "work")
+	c.git("merge", "-q", "--no-ff", "-m", "x", "theirs")
+	require.False(t, c.extent().same)
+}
+
 func TestAHiddenEditAboveTheProjectIsADifference(t *testing.T) {
 	c := pullRequest(t)
 	above := c.root
