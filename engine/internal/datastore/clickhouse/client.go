@@ -19,6 +19,7 @@ package clickhouse
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
@@ -26,6 +27,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"strings"
@@ -322,16 +324,44 @@ func unwrapType(t string) (base string, nullable bool) {
 	}
 }
 
+// trustedLength is the longest value whose room is set aside before any of it
+// has arrived.
+const trustedLength = 1 << 20
+
+// readString reads one length prefixed value.
+//
+// The length is believed only as far as the bytes that follow it. A server that
+// fails after it has begun to answer writes its exception into the body it
+// already started, so the decoder goes on reading lengths out of the middle of
+// a sentence, and a few bytes of a word that is not ASCII read as a length of
+// terabytes. Setting that much aside at once does not return an error: it
+// takes the process down. Past a megabyte the value is collected as it
+// arrives, so a length the stream cannot honour ends as the short read it is.
 func readString(r *bufio.Reader) ([]byte, error) {
 	n, err := binary.ReadUvarint(r)
 	if err != nil {
 		return nil, err
 	}
-	v := make([]byte, n)
-	if _, err := io.ReadFull(r, v); err != nil {
+	if n <= trustedLength {
+		v := make([]byte, n)
+		if _, err := io.ReadFull(r, v); err != nil {
+			return nil, err
+		}
+		return v, nil
+	}
+	if n > math.MaxInt64 {
+		return nil, fmt.Errorf(
+			"clickhouse: a value claims to be %d bytes long, which no response holds, so the "+
+				"response is not the result it began as; run the statement again", n)
+	}
+	var v bytes.Buffer
+	if _, err := io.CopyN(&v, r, int64(n)); err != nil {
+		if errors.Is(err, io.EOF) {
+			err = io.ErrUnexpectedEOF
+		}
 		return nil, err
 	}
-	return v, nil
+	return v.Bytes(), nil
 }
 
 // firstLine is what an error quotes of a statement.
