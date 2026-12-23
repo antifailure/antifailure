@@ -619,9 +619,23 @@ func (e *Executor) writeChunk(ctx context.Context, tx pgx.Tx, tp TablePlan, batc
 	}
 	br := tx.SendBatch(ctx, pipeline)
 	for range batch {
-		if _, err := br.Exec(); err != nil {
+		tag, err := br.Exec()
+		if err != nil {
 			_ = br.Close()
 			return nil, fmt.Errorf("masking: writing %s: %w", tp.Table, err)
+		}
+		// Each statement addresses one row that was read a moment ago on this
+		// transaction. Postgres reports no error when such a statement changes
+		// nothing: a row security policy that lets this role read a row it may
+		// not update filters the row out of the UPDATE, and a rule that acts
+		// instead of one replaces it. The row then keeps what production had,
+		// and it used to be counted as masked.
+		if tag.RowsAffected() == 0 {
+			_ = br.Close()
+			return nil, fmt.Errorf("masking: a row of %s was read and the statement that rewrites it changed no row, "+
+				"so the row still holds what production had and the run stopped; a row security policy that lets this role "+
+				"read a row it may not update does that, and so does a rule that acts instead of an UPDATE. "+
+				"Run masking as the table's owner, or as a role the policy does not apply to", tp.Table)
 		}
 	}
 	if err := br.Close(); err != nil {
