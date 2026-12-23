@@ -29,6 +29,10 @@
 // Only one attempt may take a claim over. Two retries can read the same old claim
 // before either writes, so the takeover names the claim it read and counts only
 // if it changed the row. The other one is told to come back.
+//
+// The same name is kept for the end. An attempt that is still running when its
+// claim is taken over stamps nothing and gives nothing back, because the claim is
+// no longer its own.
 
 import { sql } from 'drizzle-orm'
 import type { Pool } from '@antifailure/db'
@@ -48,7 +52,7 @@ import type { Clock } from '../clock.ts'
 export const CLAIM_TAKEOVER_MS = 2 * 60 * 1000
 
 export type DeliveryClaim =
-  | { status: 'claimed' }
+  | { status: 'claimed'; heldSince: string }
   | { status: 'replay'; outcome: string | null; handledAt: Date }
   | { status: 'in_flight'; retryAfterSeconds: number }
 
@@ -74,16 +78,19 @@ export async function claimDelivery(
   delivery: { deliveryId: string; event: string; action: string | null; login: string | null },
 ): Promise<DeliveryClaim> {
   const now = clock.now()
+  // What names this attempt's claim until it is closed or given back. The claim is
+  // written with this exact value, so comparing it later loses no precision.
+  const heldSince = now.toISOString()
   return pool.withGitHubDelivery(
     { deliveryId: delivery.deliveryId, login: delivery.login },
     async (db) => {
       const inserted = await db.execute<{ delivery_id: string }>(sql`
         INSERT INTO github_deliveries (delivery_id, account_login, event, action, received_at)
         VALUES (${delivery.deliveryId}, ${delivery.login?.toLowerCase() ?? null},
-                ${delivery.event}, ${delivery.action}, ${now.toISOString()})
+                ${delivery.event}, ${delivery.action}, ${heldSince})
         ON CONFLICT (delivery_id) DO NOTHING
         RETURNING delivery_id`)
-      if (inserted.length > 0) return { status: 'claimed' } as const
+      if (inserted.length > 0) return { status: 'claimed', heldSince } as const
 
       const rows = await db.execute<ClaimRow>(sql`
         SELECT handled_at, outcome, received_at, received_at::text AS received_at_text
@@ -125,7 +132,7 @@ export async function claimDelivery(
       // microseconds, and a claim that has them would then never match and never
       // be taken over.
       const taken = await db.execute<{ delivery_id: string }>(sql`
-        UPDATE github_deliveries SET received_at = ${now.toISOString()}
+        UPDATE github_deliveries SET received_at = ${heldSince}
         WHERE delivery_id = ${delivery.deliveryId} AND handled_at IS NULL
           AND received_at::text = ${row.received_at_text}
         RETURNING delivery_id`)
@@ -137,17 +144,18 @@ export async function claimDelivery(
           retryAfterSeconds: Math.ceil(CLAIM_TAKEOVER_MS / 1000),
         } as const
       }
-      return { status: 'claimed' } as const
+      return { status: 'claimed', heldSince } as const
     },
   )
 }
 
 /** Stamps a delivery handled, with what it did and the tenant it turned out to
- *  be about. */
+ *  be about. Does nothing when another attempt has taken the claim over: that one
+ *  is still running, and its own result decides. */
 export async function closeDelivery(
   pool: Pool,
   clock: Clock,
-  delivery: { deliveryId: string; login: string | null },
+  delivery: { deliveryId: string; login: string | null; heldSince: string },
   result: { orgId: string | null; outcome: string },
 ): Promise<void> {
   await pool.withGitHubDelivery(
@@ -158,7 +166,8 @@ export async function closeDelivery(
         SET handled_at = ${clock.now().toISOString()},
             org_id = ${result.orgId}::uuid,
             outcome = ${result.outcome.slice(0, 500)}
-        WHERE delivery_id = ${delivery.deliveryId}`)
+        WHERE delivery_id = ${delivery.deliveryId} AND handled_at IS NULL
+          AND received_at = ${delivery.heldSince}`)
     },
   )
 }
@@ -172,19 +181,23 @@ export async function closeDelivery(
  * says 200, this control plane says nothing, and an installation event nothing
  * else will ever report is simply gone.
  *
+ * Only the claim this attempt holds. One that a retry has taken over is left
+ * alone, or a third attempt would find no claim and run beside the retry.
+ *
  * This is the one place anything deletes from the ledger, and it is why DELETE
  * is granted on that table and nowhere else in migration 0021.
  */
 export async function releaseDelivery(
   pool: Pool,
-  delivery: { deliveryId: string; login: string | null },
+  delivery: { deliveryId: string; login: string | null; heldSince: string },
 ): Promise<void> {
   await pool.withGitHubDelivery(
     { deliveryId: delivery.deliveryId, login: delivery.login },
     async (db) => {
       await db.execute(sql`
         DELETE FROM github_deliveries
-        WHERE delivery_id = ${delivery.deliveryId} AND handled_at IS NULL`)
+        WHERE delivery_id = ${delivery.deliveryId} AND handled_at IS NULL
+          AND received_at = ${delivery.heldSince}`)
     },
   )
 }
