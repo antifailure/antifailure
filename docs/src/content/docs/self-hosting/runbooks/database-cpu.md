@@ -44,9 +44,17 @@ should be left alone.
 
 ## Before making the server bigger
 
-`GP_Standard_D2ds_v4` is the only General Purpose SKU this subscription's
-`bonfire-sku-allowlist` permits, so there is no larger size available without a
-policy exemption. That is worth knowing before spending an hour planning one.
+Production runs `B_Standard_B2s`, which is burstable: it earns CPU credit while
+it is quiet and spends it under load, and a server out of credit runs at its
+baseline share of two cores. That share is below this alert's 80 percent, so a
+server out of credit can be slow without this alert firing, and nothing else here
+watches the credit. When the database is slow, the portal's CPU credits
+remaining metric says whether a long busy stretch used it up, whether this
+alert is firing or not.
+
+`GP_Standard_D2ds_v4` is the only larger SKU this subscription's
+`bonfire-sku-allowlist` permits, and nothing is larger than it without a policy
+exemption. That is worth knowing before spending an hour planning one.
 
 Scaling compute on a flexible server is a restart, and with high availability
 it is a failover. Neither is free and neither fixes a missing index.

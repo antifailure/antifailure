@@ -15,28 +15,30 @@ It is here even though the production assessment did not ask for it, because
 without it the first news of a dead database arrives as a wave of 5xx, and
 whoever reads that page starts by looking at the application.
 
-## What it means in production, which has high availability
+## What it means in production, which has no standby
 
-Production runs zone redundant high availability: a second server, in a second
-availability zone, kept in synchronous replication. A zone failure is a failover
-that takes tens of seconds and needs nobody. So this alert firing and then
-clearing on its own within a few minutes is the standby doing exactly what it is
-paid for, and the thing to do afterwards is read the failover in the portal
-rather than act.
+Production runs one server, a `B_Standard_B2s`, with `high_availability = false`
+in `production.tfvars`, which says why and what turning it on costs. There is
+no second server to fail over to. When this alert fires, the control plane is
+down until the server answers again, whatever the application's own health
+says, and no failover is coming.
 
-This alert **staying** on is different. Check the server before the application:
+If it clears on its own within a few minutes, Azure restarted the server, which
+it does after a host failure or a maintenance event; read the server's activity
+log in the portal afterwards to see which. If it **stays** on, check the server
+before the application:
 
 ```sh
 az postgres flexible-server show -g af-cp-prod-centralus -n afcpprod-pg \
   --query "{state:state,ha:highAvailability,zone:availabilityZone}" -o json
 ```
 
-## What high availability does not protect against
+## What protects the data
 
-The standby has the same rows. A bad migration, a `DROP TABLE` or a corrupting
-defect reaches it instantly. The thing that protects against those is point in
-time recovery, which production holds for 35 days at a five minute recovery
-point objective, and the restore procedure is on the
+Point in time recovery, which production holds for 35 days at a five minute
+recovery point objective, with backups that leave the region. It is also what
+protects against a bad migration, a `DROP TABLE` or a corrupting defect, which a
+standby would not: a standby has the same rows. The restore procedure is on the
 [operations page](/docs/self-hosting/operations).
 
 **Read that page before restoring anything.** A restore that appears to succeed
@@ -48,8 +50,10 @@ database that exited 3 must not be served from.
 
 ## What not to do
 
-**Do not fail over by hand while the alert is firing.** Azure is already doing
-it, and a manual failover on top of an automatic one is two.
+**Do not restart the server by hand while Azure reports it restarting.** A
+restart on top of one in progress is two, and the second waits for the first.
+With high availability turned on, the same goes for a manual failover: Azure is
+already doing it.
 
 **Do not restore over the live database.** The tool refuses; do not work around
 the refusal. Restore beside it and switch.

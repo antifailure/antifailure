@@ -4,10 +4,11 @@
 # and every difference here is a decision that costs money, so each one says
 # what it buys.
 #
-# THE HEADLINE: this stack projects at 353.04 USD a month against staging's
-# 30.47, measured rather than guessed by the command below. Almost all of the difference is one line, high_availability, which
-# forces a General Purpose SKU and then runs two of it. Read the estimate before
-# applying:
+# THE HEADLINE: this stack projects at 107.35 USD a month against staging's
+# 30.47. The command below measured 353.04 while high_availability was on, and
+# the database line alone priced by the same tool is 310.10 for the zone
+# redundant General Purpose pair and 64.41 for the single B2s it runs now.
+# Most of what remains is that database. Read the estimate before applying:
 #
 #   terraform plan -var-file=production.tfvars -out=plan.tfplan
 #   terraform show -json plan.tfplan > plan.json
@@ -58,23 +59,42 @@ dns_zone_resource_group = "af-web"
 # The database, which is where the money goes.
 # ---------------------------------------------------------------------------
 
-# A second server in a second availability zone, synchronously replicated, that
-# takes over without a restore. It is the difference between a zone failure
-# costing minutes and costing however long a restore takes.
+# OFF, BECAUSE THE SERVER IN AZURE HAS NO STANDBY.
 #
-# It is also NOT a backup and must not be read as one. The standby has the same
-# rows, so a bad migration or a DROP TABLE reaches both instantly. The thing
-# that protects against that is point in time recovery below.
-high_availability = true
+# These two lines said true and GP_Standard_D2ds_v4, and afcpprod-pg was that
+# when this file last reached production, on 2026-09-27: the 859 connections in
+# the module's max_connections_by_sku were read from it. It was changed in
+# Azure after that, outside this file, to a single B_Standard_B2s. Every
+# production deploy from then on planned this file, found the database
+# different, and was refused by tools/configguard, which is right to refuse it:
+# a configuration apply may change the container app and nothing else. That is
+# seventeen deploys from 2026-11-20 to 2026-12-20, and nothing merged after
+# 2026-09-27 was served until these lines matched the server.
+#
+# What turning it back on buys: a second server in a second availability zone,
+# synchronously replicated, that takes over without a restore. It is the
+# difference between a zone failure costing minutes and costing however long a
+# restore takes. It is NOT a backup and must not be read as one. The standby
+# has the same rows, so a bad migration or a DROP TABLE reaches both instantly.
+# The thing that protects against that is point in time recovery below, and
+# that is unchanged.
+#
+# Turning it back on is both lines, high_availability = true and database_sku =
+# "GP_Standard_D2ds_v4", and a person: a full plan and apply of this stack,
+# which restarts the server to change its SKU. A deploy will refuse it, by
+# design, and the deploy after the apply passes.
+high_availability = false
 
-# FORCED BY THE LINE ABOVE. The module refuses zone-redundant HA on a burstable
-# SKU with a readable error, because Azure refuses it too, twenty minutes into
-# an apply. GP_Standard_D2ds_v4 is the only General Purpose SKU this
-# subscription's bonfire-sku-allowlist permits.
+# The server production runs. Burstable: it earns CPU credit while it is quiet
+# and spends it under load, and a server out of credit runs at its baseline
+# share of two cores. 0.07684 USD an hour, so 56.09 a month.
 #
-# 0.2010 USD an hour, so 146.73 a month, and HA runs two of them: 293.46. That
-# single number is 83 percent of this stack's bill.
-database_sku = "GP_Standard_D2ds_v4"
+# It cannot carry high_availability. The module refuses zone redundant HA on a
+# burstable SKU with a readable error, because Azure refuses it too, twenty
+# minutes into an apply, and GP_Standard_D2ds_v4 is the only General Purpose
+# SKU this subscription's bonfire-sku-allowlist permits: 146.73 a month, and
+# HA runs two of them.
+database_sku = "B_Standard_B2s"
 
 # 64 GB rather than staging's 32, and IOPS is the reason rather than capacity.
 # On a flexible server the IOPS ceiling scales with provisioned storage, and the
@@ -145,10 +165,15 @@ concurrent_requests = 40
 # Ten, stated rather than inherited, because the number only means anything
 # next to the server it runs against.
 #
-#   D2ds_v4 answers max_connections = 859, less 5 reserved and 10 superuser
-#   reserved, so an ordinary role gets 844.
-#   (max_replicas 12 + one rollback revision at min_replicas 2) x 10 = 140,
-#   plus 4 for the jobs and break-glass = 144 against 844.
+#   B2s answers max_connections = 429 by Azure's documented series (the
+#   module says how to read it from the server, and deploy.sh measures the
+#   budget after every deploy), less 5 reserved and 10 superuser reserved, so
+#   an ordinary role gets 414.
+#   (max_replicas 12 + one rollback revision at min_replicas 2) x 14, which
+#   is this pool of 10 and the operator portal's pool of 4, = 196, plus 4 for
+#   the bootstrap job, the maintenance job, break-glass and backup = 200
+#   against 414. Those are the module's own numbers: its precondition on the
+#   container app computes them and refuses a plan where they do not fit.
 #
 # Staging runs 5 against the same pipeline because its B1ms hands out 35. The
 # defect that took staging down is present here too and has simply not been
@@ -170,9 +195,12 @@ event_retention_months = 24
 # silence. Two gigabytes a month at 0.12 a gigabyte-month is 0.24.
 log_retention_days = 90
 
-# Above the 353 projection with room for a bad month, and low enough that a
-# runaway is caught in days rather than on an invoice. The budget notifies at
-# 50, 80 and 100 percent on both actual and forecast spend.
+# Set above the 353 projection that high_availability made, with room for a bad
+# month. Against 107.35 it is generous and catches a runaway later than it
+# should. It is left here because a deploy applies the container app alone, so
+# a new number only takes effect at the next full apply of this stack, and that
+# person can set it beside the database lines above. The budget notifies at 50,
+# 80 and 100 percent on both actual and forecast spend.
 monthly_budget_usd = 450
 
 # ---------------------------------------------------------------------------
@@ -357,9 +385,9 @@ response_time_threshold_ms = 2000
 # The connection arithmetic is a precondition in the module rather than a hope,
 # because createAdminPool runs inside the serving process and a pool that fits
 # on its own and not beside the application is a 503 at the next peak. This
-# database is GP_Standard_D2ds_v4 with 844 usable connections and the portal at
-# the default admin_pool_max takes the peak to 116, so it fits with room that is
-# not close.
+# database is B_Standard_B2s with 414 usable connections and the portal at
+# the default admin_pool_max takes the peak to 196, 200 with the jobs (pool_max
+# above has the arithmetic), so it fits with room that is not close.
 #
 # The credential is generated by the apply and written to the vault. Nobody
 # types it and no workflow holds it. It is a SEPARATE role from the one the
