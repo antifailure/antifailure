@@ -7,6 +7,7 @@
 // control nobody pressed, and nothing said so. So the list and the search are
 // the same code, and what was listed can be found.
 
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type { BrowserContext, Locator, Page as PWPage, Request } from 'playwright';
 
 export interface Control {
@@ -21,7 +22,7 @@ export interface Control {
   readonly href: string;
 }
 
-interface Helper { name(e: Element): string; list(): { e: HTMLElement; c: Control }[] }
+interface Helper { name(e: Element): string; list(bare?: string[]): { e: HTMLElement; c: Control }[] }
 type WithHelper = typeof globalThis & { __af?: Helper };
 
 /** helper runs in the page and stays self contained. */
@@ -35,7 +36,7 @@ function helper(): void {
     return by || tidy(e.getAttribute('aria-label')) || tidy(own.labels?.[0]?.innerText) || tidy(own.innerText) || (/^(?:submit|button|reset)$/.test(own.type ?? '') ? tidy(own.value) : '')
       || tidy([...e.querySelectorAll('img[alt], svg title')].map((i) => i.getAttribute('alt') ?? i.textContent).join(' ')) || tidy(e.getAttribute('title'));
   };
-  const list = () => {
+  const list = (bare?: string[]) => {
     // Behind an open dialog nothing can be pressed.
     const open = [...document.querySelectorAll('dialog[open], [aria-modal=true], [role=alertdialog]')].filter((d) => d.checkVisibility({ visibilityProperty: true })).at(-1);
     const out: { e: HTMLElement; c: Control }[] = []; const counts = new Map<string, number>();
@@ -47,7 +48,7 @@ function helper(): void {
       // A link that waits above the page for the keyboard cannot be scrolled to.
       if (r.width < 2 || r.height < 2 || r.bottom + scrollY <= 1 || r.right + scrollX <= 1) continue;
       const says = name(e);
-      if (!says) continue;
+      if (!says) { if (e instanceof HTMLAnchorElement && e.origin === location.origin && !e.hasAttribute('download')) bare?.push(e.href); continue; }
       const link = e instanceof HTMLAnchorElement; const as = e.getAttribute('role');
       const role: Control['role'] = as === 'tab' ? 'tab' : as === 'switch' ? 'switch' : as?.startsWith('menuitem') ? 'item' : link && as !== 'button' ? 'link' : 'button';
       const key = `${role}|${says}`; const nth = counts.get(key) ?? 0; counts.set(key, nth + 1);
@@ -73,6 +74,7 @@ export async function equip(context: BrowserContext): Promise<void> {
 }
 export function follow(pw: PWPage): void {
   if (pending.has(pw)) return;
+  unhurry(pw);
   const open = new Map<Request, number>(); pending.set(pw, open);
   pw.on('request', (r) => { if (/^(?:fetch|xhr)$/.test(r.resourceType())) open.set(r, Date.now()); });
   const over = (r: Request) => { open.delete(r); };
@@ -107,4 +109,48 @@ export async function find(pw: PWPage, want: { readonly name: string; readonly r
   }, { want: { name: want.name, ...(want.role ? { role: want.role } : {}), ...(want.nth === undefined ? {} : { nth: want.nth }) }, mark });
   if (!ok) throw new Error(`"${want.name}" is not on the page`);
   return pw.locator(`[data-af-at="${mark}"]`);
+}
+
+/** bareLinks is the address of every link in this site that can be seen and has
+ *  no name, which is why it is not among the controls. */
+export async function bareLinks(pw: PWPage): Promise<string[]> {
+  await pw.evaluate(helper);
+  return pw.evaluate(() => { const bare: string[] = []; (window as unknown as WithHelper).__af!.list(bare); return bare; });
+}
+
+/** unhurried is how many times longer everything in a check may take. A check
+ *  that could not press what it had to is made once more, by itself and with
+ *  this, so that a slow machine is told apart from a page that is in the way. */
+export const unhurried = new AsyncLocalStorage<number>();
+
+/** WHY is what the browser says was wrong with a control it could not use. */
+const WHY = /<[a-z][^\n]*intercepts pointer events|element is (?:not (?:enabled|visible|editable)|outside of the viewport)/g;
+
+/** whyNot is an error in one line. The browser puts the reason further down, and
+ *  without it a control with something on top reads like a slow machine. Of what
+ *  lies on top only the name of its tag is kept: its words and its attributes are
+ *  the application's. */
+export function whyNot(e: unknown): string {
+  const all = e instanceof Error ? e.message : String(e); const first = all.split('\n')[0]!;
+  const last = (all.match(WHY) ?? []).at(-1)?.replace(/^<([a-z][\w-]*).*(intercepts pointer events)$/, '<$1> $2');
+  return last && !first.includes(last) ? `${first} ${last}` : first;
+}
+
+let given = false;
+/** unhurry gives every use of a control the time its check has, in one place and
+ *  not at each of the sixty that name a time. Outside such a check nothing is
+ *  different. */
+function unhurry(pw: PWPage): void {
+  if (given) return;
+  given = true;
+  const all = Object.getPrototypeOf(pw.locator('body')) as Record<string, (...a: unknown[]) => Promise<unknown>>;
+  for (const [use, at] of [['click', 0], ['check', 0], ['fill', 1], ['press', 1], ['selectOption', 1], ['setChecked', 1]] as const) {
+    const plain = all[use]!;
+    all[use] = async function (this: unknown, ...a: unknown[]) {
+      const longer = unhurried.getStore(); const o = a[at] as { timeout?: number } | undefined;
+      if (!longer || !o?.timeout) return plain.apply(this, a);
+      a[at] = { ...o, timeout: o.timeout * longer };
+      try { return await plain.apply(this, a); } catch (e) { if (e instanceof Error) e.message = `${whyNot(e)}\n${e.message}`; throw e; }
+    };
+  }
 }

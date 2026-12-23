@@ -22,7 +22,7 @@ const LOCKED = /\b(?:too many|locked|paused|temporarily (?:blocked|disabled)|(?:
 const text = (pw: PWPage) => pw.evaluate(() => document.body.innerText);
 
 export async function sense(o: UseRun & { readonly phone?: OpenOptions['viewport'] }): Promise<Reading> {
-  const observations: UIObservation[] = []; const missing: string[] = [];
+  const observations: UIObservation[] = []; const missing: string[] = []; let tried = 0;
   const url = o.state.url;
   const add = (kind: UIKind, control: string, detail: string, fix: string, measured: UIObservation['measured'] = {}, confidence: 'high' | 'medium' = 'high') =>
     observations.push({ kind, severity: UI_KINDS[kind], url, control, confidence, detail, fix, measured });
@@ -31,7 +31,7 @@ export async function sense(o: UseRun & { readonly phone?: OpenOptions['viewport
     try { await first?.(p); if (!await goTo(p.pw, o.state, o.seed)) return undefined; return await act(p); } finally { await p.close(); }
   };
   const jobs: Promise<void>[] = [];
-  const attempt = (what: string, act: () => Promise<unknown>) => { jobs.push((async () => { try { await act(); } catch (e) { missing.push(`Could not check ${what} on ${o.state.place}: ${(e instanceof Error ? e.message : String(e)).split('\n')[0]}`); } })()); };
+  const attempt = (what: string, act: () => Promise<unknown>) => { tried++; jobs.push((async () => { try { await act(); } catch (e) { missing.push(`Could not check ${what} on ${o.state.place}: ${(e instanceof Error ? e.message : String(e)).split('\n')[0]}`); } })()); };
   const press = async (pw: PWPage, c: Pick<Control, 'name' | 'role' | 'nth'>) => { await (await find(pw, c)).click({ timeout: 3_000 }); await settle(pw, 5_000, 300); };
 
   const about = await at(async ({ pw }) => ({ all: (await controls(pw)).filter((c) => !c.away), ...(await claims(pw)) }));
@@ -285,7 +285,7 @@ export async function sense(o: UseRun & { readonly phone?: OpenOptions['viewport
   });
 
   await Promise.all(jobs);
-  return { observations, missing };
+  return { observations, missing, tried };
 }
 
 /** signOutHolds signs out and asks for the same address again. It runs after

@@ -11,9 +11,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/antifailure/antifailure/engine/internal/change"
 	"github.com/antifailure/antifailure/engine/internal/coverage"
 	"github.com/antifailure/antifailure/engine/internal/dockerutil"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
@@ -29,8 +32,15 @@ import (
 type uiDoc struct {
 	Seed    string   `json:"seed"`
 	Changed []string `json:"changed,omitempty"`
-	Routes  []string `json:"routes,omitempty"`
-	MaxMs   int64    `json:"maxMs"`
+	// Hosts are the ones the manifest names. The
+	// runner repeats a host out of an error only when it is one of these.
+	Hosts []string `json:"hosts,omitempty"`
+	// HostKey is made afresh for each run and never logged or reported.
+	HostKey string `json:"hostKey"`
+	// Everywhere says the change reaches the application and names no page.
+	Everywhere bool     `json:"everywhere,omitempty"`
+	Routes     []string `json:"routes,omitempty"`
+	MaxMs      int64    `json:"maxMs"`
 	// Outage is where the runner asks for the database to be stopped. Nil when
 	// this runtime has no container to stop, and the runner reports the gap.
 	Outage *outageDoc `json:"outage,omitempty"`
@@ -81,22 +91,23 @@ func (o *Orchestrator) inspectUI(
 			doc.Routes = append(doc.Routes, r.Pattern)
 		}
 	}
-	var files []string
-	// A diff that cannot be read is not a reason to inspect nothing. The note
-	// says the inspection began at the start page.
-	if changed, cErr := o.CodeFiles(ctx, ChangeOptions{}); cErr == nil {
-		for _, f := range changed {
-			files = append(files, f.Path)
-		}
-	}
-	var note string
-	doc.Changed, note = uiinspect.ChangedRoutes(o.opts.Root, files, routes)
+	changed, _, _, truncated, cErr := change.Read(ctx, change.Source{Root: o.opts.Root, Progress: o.progress})
+	files, read := changedPaths(changed, truncated, cErr)
+	reach := uiinspect.ReachOf(o.opts.Root, files, o.besideTheApplication, read, routes)
+	doc.Changed, doc.Everywhere = reach.Pages, reach.Everywhere
+	note := reach.Note
 
 	if gate, close := o.openOutageGate(ctx); gate != nil {
 		// Whatever happens to the runner, the database is started again here.
 		defer close()
 		doc.Outage = gate
 	}
+	doc.Hosts = namedHosts(o.opts.Manifest)
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		return nil, err
+	}
+	doc.HostKey = hex.EncodeToString(key)
 	base.Workflows, base.Terminal, base.Diversity, base.Live = nil, nil, nil, ""
 	base.UI = &doc
 	began := time.Now()
@@ -118,7 +129,8 @@ func (o *Orchestrator) inspectUI(
 		return nil, aferrors.Coded(aferrors.AFAGT003,
 			"detail", "the runner returned no inspection of the interface, so it is older than this engine. Run af runner install")
 	}
-	rep.Changed = doc.Changed
+	rep.Changed, rep.Everywhere = doc.Changed, doc.Everywhere
+	rep.HostKey = doc.HostKey
 	// Not having the log is not worth losing the inspection over. Without it a
 	// server error is reported as one, which is the strict reading.
 	if decisions, dErr := o.Decisions(ctx, -1); dErr == nil {
@@ -299,4 +311,46 @@ func selfPath() string {
 		return ""
 	}
 	return self
+}
+
+// changedPaths are the files of a change. read is false when it could not be
+// read, is empty, as on a branch compared with itself, or was cut short: a list
+// with files missing cannot say that they reach nothing.
+func changedPaths(changed []change.File, truncated bool, err error) (files []string, read bool) {
+	if err != nil || truncated || len(changed) == 0 {
+		return nil, false
+	}
+	for _, f := range changed {
+		files = append(files, f.Path)
+	}
+	return files, true
+}
+
+// besideTheApplication reports a document, a test or part of the pipeline. A file
+// nothing here recognises is taken to be part of the application.
+func (o *Orchestrator) besideTheApplication(p string) bool {
+	switch change.SurfaceOf(p, o.opts.Manifest) {
+	case change.SurfaceDocs, change.SurfaceTest, change.SurfacePipeline:
+		return true
+	}
+	return false
+}
+
+// namedHosts are the hosts somebody wrote in the manifest, which are the only
+// ones an error may be reported as naming. A host this environment refused came
+// out of the application and can carry a customer's name, so it is not among
+// them. It is recognised by its hash instead: see uiinspect.HostHash.
+func namedHosts(m *schema.Manifest) []string {
+	if m.Egress == nil {
+		return nil
+	}
+	var out []string
+	for _, r := range m.Egress.Rules {
+		// A pattern is not a name anybody would find in an error.
+		if !strings.ContainsAny(r.Host, "*/") {
+			out = append(out, r.Host)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }

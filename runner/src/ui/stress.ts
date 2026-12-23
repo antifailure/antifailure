@@ -9,13 +9,14 @@ import type { Page as PWPage } from 'playwright';
 import { geometry } from './probe.ts';
 import type { Reading } from './types.ts';
 
-/** stress changes the page it is given and leaves it changed, so the caller
- *  hands over one it is finished with. */
+/** stress changes the page it is given. Larger text is put back as it was, and
+ *  longer words stay, so the caller asks for those last and is then finished
+ *  with the page. */
 export async function stress(pw: PWPage, condition: 'text_long' | 'text_large'): Promise<Reading> {
   const url = pw.url();
   const before = new Set((await geometry(pw)).map((p) => `${p.kind}|${p.where}`));
   await pw.evaluate((mode) => {
-    if (mode === 'text_large') { document.documentElement.style.setProperty('font-size', '200%', 'important'); return; }
+    if (mode === 'text_large') { (window as unknown as { __afSize: string }).__afSize = document.documentElement.style.cssText; document.documentElement.style.setProperty('font-size', '200%', 'important'); return; }
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     const nodes: Text[] = [];
     for (let n = walker.nextNode(); n; n = walker.nextNode()) nodes.push(n as Text);
@@ -33,8 +34,10 @@ export async function stress(pw: PWPage, condition: 'text_long' | 'text_large'):
   }, condition);
   await pw.waitForTimeout(150);
   const long = condition === 'text_long';
+  const after = await geometry(pw);
+  if (!long) { await pw.evaluate(() => { document.documentElement.style.cssText = (window as unknown as { __afSize: string }).__afSize; }); await pw.waitForTimeout(150); }
   return {
-    observations: (await geometry(pw)).filter((p) => !before.has(`${p.kind}|${p.where}`) && !p.n['font']).map((p) => ({
+    observations: after.filter((p) => !before.has(`${p.kind}|${p.where}`) && !p.n['font']).map((p) => ({
       kind: long ? 'text_breaks_when_longer' as const : 'text_breaks_when_larger' as const,
       severity: 'advice' as const, url, control: p.name, confidence: 'medium' as const,
       detail: `${long ? 'With text 40 percent longer' : 'With text at 200 percent'}, "${p.name}" has a problem it does not have now: ${p.kind.replaceAll('_', ' ')}.`,

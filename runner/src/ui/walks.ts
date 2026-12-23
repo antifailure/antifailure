@@ -16,7 +16,7 @@
 import { Seeded } from '../random.ts';
 import { controls } from './control.ts';
 import { saysFailure } from './words.ts';
-import { goTo, look, PATIENT, place, take, template, type Action, type FlowMap, type FlowState, type Transition } from './map.ts';
+import { goTo, look, PATIENT, place, routeLike, take, template, type Action, type FlowMap, type FlowState, type Transition } from './map.ts';
 import { inBatches, type Watched } from './sweep.ts';
 import type { Reading, UIObservation } from './types.ts';
 
@@ -29,8 +29,8 @@ const keyOf = (w: Walk) => JSON.stringify([w.from.id, ...w.steps.map((t) => [t.f
 /** changedStates are where the walks begin: every state on a route the change
  *  touches, or the start when nothing says what changed. */
 export function changedStates(map: FlowMap, changed: readonly string[]): FlowState[] {
-  const like = changed.map((r) => new RegExp(`^${r.replace(/[.*+?^${}()|\\]/g, '\\$&').replace(/\[[^\]]+\]|:[A-Za-z_]\w*/g, '[^/]+')}/?$`));
-  const hit = map.states.filter((s) => like.some((l) => l.test(template(s.url))));
+  const like = changed.map(routeLike);
+  const hit = map.states.filter((s) => like.some((l) => l(template(s.url))));
   return hit.length > 0 ? hit : map.states.slice(0, 1);
 }
 
@@ -64,11 +64,13 @@ export function* everyWalk(map: FlowMap, changed: readonly string[]): Generator<
   }
 }
 
-export function* endlessWalks(map: FlowMap, changed: readonly string[], seed: string): Generator<Walk> {
+/** given is every walk already handed out, for one that goes on over a map that
+ *  has grown since. */
+export function* endlessWalks(map: FlowMap, changed: readonly string[], seed: string, given = new Set<string>()): Generator<Walk> {
   const rng = new Seeded(`${seed}|walks`);
   const next = nextOf(map); const starts = changedStates(map, changed);
   const written = new Set(starts.flatMap((s) => map.transitions.filter((t) => t.from === s.id)).flatMap((t) => t.writes ?? []));
-  const pairs = new Map<string, number>(); const given = new Set<string>();
+  const pairs = new Map<string, number>();
   const step = (t: Transition) => `${t.from}|${t.action.kind}|${t.action.name}|${t.action.nth}`;
   const seek = (): Walk | undefined => {
     let w: Walk = { from: rng.pick(starts)!, steps: [] };
@@ -134,46 +136,73 @@ export interface WalkReport extends Reading {
 export const knownKey = (o: Pick<UIObservation, 'kind' | 'url'>) => `${o.kind}|${template(o.url)}`;
 
 export async function takeWalks(o: WalkRun): Promise<WalkReport> {
-  const end = Date.now() + o.maxMs;
-  const places = new Map(o.map.states.map((s) => [s.id, s.place]));
-  const observations: UIObservation[] = []; const missing: string[] = [];
+  const w = walker(o);
+  await w.take({ maxMs: o.maxMs, ...(o.maxWalks === undefined ? {} : { maxWalks: o.maxWalks }) });
+  return w.report();
+}
+
+/** Walker takes walks a part at a time, and never one of them twice. */
+export interface Walker {
+  /** take goes on for a number of walks or a length of time, whichever ends it,
+   *  and answers what this part found. short is how many of the number are left. */
+  readonly take: (part: { readonly maxMs: number; readonly maxWalks?: number; readonly map?: FlowMap; readonly known?: ReadonlySet<string> }) => Promise<{ readonly observations: readonly UIObservation[]; readonly short: number }>;
+  readonly report: () => WalkReport;
+}
+
+export function walker(o: Omit<WalkRun, 'maxMs' | 'maxWalks'>): Walker {
+  let known = o.known; let places = new Map<string, string>(); let source: Generator<Walk>;
+  const given = new Set<string>();
+  const onto = (map: FlowMap) => { places = new Map(map.states.map((s) => [s.id, s.place])); source = endlessWalks(map, o.changed, o.seed, given); };
+  onto(o.map);
+  const observations: UIObservation[] = [];
   const met = new Map<string, number>(); const said = new Set<string>();
-  const source = endlessWalks(o.map, o.changed, o.seed);
   const atOnce = o.atOnce ?? 4; const steadied = new Set<string>();
   let walks = 0; let longest = 0; let ended: WalkReport['ended'] = 'budget'; let lost = 0;
-  while (Date.now() < end && walks < (o.maxWalks ?? Infinity)) {
-    const batch: Walk[] = [];
-    while (batch.length < Math.min(atOnce, (o.maxWalks ?? Infinity) - walks)) { const n = source.next(); if (n.done) { ended = 'every walk taken'; break; } batch.push(n.value); }
-    if (batch.length === 0) break;
-    const results = await inBatches(batch, atOnce, (w) => one(w));
-    // Something that could not be used is tried again alone and with more time,
-    // because on a busy machine the first answer is about the machine.
-    for (const [i, r] of results.entries()) {
-      if (!r.found.some((f) => f.kind === 'breaks_after' && f.confidence === 'medium') || said.has(`${knownKey(r.found.at(-1)!)}|${r.found.at(-1)!.control ?? ''}`)) continue;
-      const again = await one(batch[i]!, PATIENT);
-      if (!again.found.some((f) => f.kind === 'breaks_after')) steadied.add(walkName(batch[i]!));
-      results[i] = again;
-    }
-    batch.forEach((w, i) => {
-      const r = results[i]!;
-      if (r.lost) lost++;
-      walks++; longest = Math.max(longest, w.steps.length);
-      const [a, b] = [w.steps.at(-2), w.steps.at(-1)!];
-      const species = `${a ? `${a.from}|${a.action.name}` : ''}>${b.from}|${b.action.name}|${r.outcome}`;
-      met.set(species, (met.get(species) ?? 0) + 1);
-      for (const f of r.found) {
-        const k = `${knownKey(f)}|${f.control ?? ''}`;
-        if (o.known.has(knownKey(f)) || said.has(k)) continue;
-        said.add(k);
-        observations.push({ ...f, detail: `${f.detail} It happens after: ${walkName(w)}.`, measured: { ...f.measured, walk: walkName(w), steps: w.steps.length } });
+  return { take: go, report };
+
+  async function go(part: Parameters<Walker['take']>[0]) {
+    if (part.map) onto(part.map);
+    known = part.known ?? known; ended = 'budget';
+    const end = Date.now() + part.maxMs; const upTo = walks + (part.maxWalks ?? Infinity); const before = observations.length;
+    while (Date.now() < end && walks < upTo) {
+      const batch: Walk[] = [];
+      while (batch.length < Math.min(atOnce, upTo - walks)) { const n = source.next(); if (n.done) { ended = 'every walk taken'; break; } batch.push(n.value); }
+      if (batch.length === 0) break;
+      const results = await inBatches(batch, atOnce, (w) => one(w));
+      // Something that could not be used is tried again alone and with more time,
+      // because on a busy machine the first answer is about the machine.
+      for (const [i, r] of results.entries()) {
+        if (!r.found.some((f) => f.kind === 'breaks_after' && f.confidence === 'medium') || said.has(`${knownKey(r.found.at(-1)!)}|${r.found.at(-1)!.control ?? ''}`)) continue;
+        const again = await one(batch[i]!, PATIENT);
+        if (!again.found.some((f) => f.kind === 'breaks_after')) steadied.add(walkName(batch[i]!));
+        results[i] = again;
       }
-    });
-    if (ended === 'every walk taken') break;
+      batch.forEach((w, i) => {
+        const r = results[i]!;
+        if (r.lost) lost++;
+        walks++; longest = Math.max(longest, w.steps.length);
+        const [a, b] = [w.steps.at(-2), w.steps.at(-1)!];
+        const species = `${a ? `${a.from}|${a.action.name}` : ''}>${b.from}|${b.action.name}|${r.outcome}`;
+        met.set(species, (met.get(species) ?? 0) + 1);
+        for (const f of r.found) {
+          const k = `${knownKey(f)}|${f.control ?? ''}`;
+          if (known.has(knownKey(f)) || said.has(k)) continue;
+          said.add(k);
+          observations.push({ ...f, detail: `${f.detail} It happens after: ${walkName(w)}.`, measured: { ...f.measured, walk: walkName(w), steps: w.steps.length } });
+        }
+      });
+      if (ended === 'every walk taken') break;
+    }
+    return { observations: observations.slice(before), short: ended === 'every walk taken' || part.maxWalks === undefined ? 0 : upTo - walks };
   }
-  if (steadied.size > 0) missing.push(`${steadied.size} walks could not be finished the first time and could the second, so nothing is reported for them: ${[...steadied][0]}.`);
-  if (lost > 0) missing.push(`${lost} walks could not be followed to their last step, because an earlier step led somewhere else that time.`);
-  const once = [...met.values()].filter((n) => n === 1).length;
-  return { observations, missing, walks, longest, unseen: walks === 0 ? 1 : ended === 'budget' ? once / walks : 0, ended };
+
+  function report(): WalkReport {
+    const missing: string[] = [];
+    if (steadied.size > 0) missing.push(`${steadied.size} walks could not be finished the first time and could the second, so nothing is reported for them: ${[...steadied][0]}.`);
+    if (lost > 0) missing.push(`${lost} walks could not be followed to their last step, because an earlier step led somewhere else that time.`);
+    const once = [...met.values()].filter((n) => n === 1).length;
+    return { observations, missing, walks, longest, unseen: walks === 0 ? 1 : ended === 'budget' ? once / walks : 0, ended };
+  }
 
   async function one(w: Walk, patience?: number): Promise<{ found: UIObservation[]; outcome: string; lost?: boolean }> {
     const p = await o.open();
@@ -185,7 +214,7 @@ export async function takeWalks(o: WalkRun): Promise<WalkReport> {
       }
       // Only the last step is judged. Every shorter walk had its own turn, so
       // judging the steps before it again would pay for an answer twice.
-      const earlier = (await p.watch.take()).observations.filter((f) => /^(?:uncaught_error|server_error)$/.test(f.kind) && !o.known.has(knownKey(f)));
+      const earlier = (await p.watch.take()).observations.filter((f) => /^(?:uncaught_error|server_error)$/.test(f.kind) && !known.has(knownKey(f)));
       const last = w.steps.at(-1)!;
       p.watch.did(`taking "${last.action.name}" at the end of a walk`);
       const before = p.pw.url();

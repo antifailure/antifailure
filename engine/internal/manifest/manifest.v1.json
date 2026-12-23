@@ -1666,7 +1666,7 @@
           "type": "string",
           "pattern": "^[0-9]+(s|m)$",
           "default": "3m",
-          "description": "How long the inspection may take. What the change touches is checked first, and longer walks through the rest of the application use what is left."
+          "description": "How long the inspection goes on through the rest of the application. The start page and what the change touches are always checked to the end, and an inspection that needs three times this long for them is stopped and does not pass."
         },
         "ignore": {
           "type": "array",

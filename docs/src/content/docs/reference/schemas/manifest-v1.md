@@ -743,7 +743,7 @@ The inspection of the interface that runs with every test. It needs no configura
 
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
-| `duration` | string | no | How long the inspection may take. What the change touches is checked first, and longer walks through the rest of the application use what is left. Defaults to `3m`. Matches `^[0-9]+(s\|m)$`. |
+| `duration` | string | no | How long the inspection goes on through the rest of the application. The start page and what the change touches are always checked to the end, and an inspection that needs three times this long for them is stopped and does not pass. Defaults to `3m`. Matches `^[0-9]+(s\|m)$`. |
 | `enabled` | boolean | no | Whether the interface is inspected. On unless this says otherwise. Defaults to `true`. |
 | `ignore` | list of [Accepted finding](#accepted-finding) | no | Findings the project has accepted. Each is still counted in the report. Max items 200. |
 

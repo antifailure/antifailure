@@ -249,7 +249,7 @@ func (r TestReport) UIFailed() *reportpkg.Finding {
 
 // UIInspected reports that the interface was looked at and an answer reached.
 func (r TestReport) UIInspected() bool {
-	return r.UI != nil && (r.UI.Verdict == "pass" || r.UI.Verdict == "fail")
+	return r.UI.Inspected()
 }
 
 // NothingVerified reports that no workflow reached a verdict about the

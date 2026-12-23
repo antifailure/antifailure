@@ -290,7 +290,7 @@ export async function runCondition(o: ConditionRun): Promise<Reading> {
     missing.push(`Did not press "${c.name}" on ${o.url} while ${what}: it looks like it destroys state.`);
     return false;
   });
-  const chosen = [...pressable.filter((c) => c.form), ...pressable.filter((c) => !c.form)].slice(0, 6);
+  const chosen = [...pressable.filter((c) => c.form), ...pressable.filter((c) => !c.form)].slice(0, 6); const tried = chosen.length;
   for (const c of pressable.filter((c) => !chosen.includes(c))) missing.push(`Did not press "${c.name}" on ${o.url} while ${what}: only 6 controls are tried per page.`);
 
   const presses = chosen.map((c) => visit(async (p) => {
@@ -314,5 +314,5 @@ export async function runCondition(o: ConditionRun): Promise<Reading> {
   }));
   const settled = await Promise.allSettled([load, ...presses]);
   if (settled[0]!.status === 'rejected') missing.push(`${o.url} could not be opened while ${what}: ${String(settled[0]!.reason).split('\n')[0]}`);
-  return { observations, missing };
+  return { observations, missing, tried };
 }

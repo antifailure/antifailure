@@ -375,10 +375,11 @@ func gateError(f report.Finding) error {
 		// the check and not the migration or security subsystem a generic code
 		// would point at.
 		return aferrors.Coded(aferrors.AFAGT026, "check", f.Where, "detail", f.Detail)
-	case ruleUnevaluated:
+	case ruleUnevaluated, uiinspect.RuleUnverified:
 		// The catalog's "no workflow reached a verdict" entry is the closest
 		// exit this gap has: a declared invariant or check that was never
-		// looked at. The detail carries the counts and the first reason.
+		// looked at, or an interface that was not inspected to the end. The detail
+		// carries the counts and the first reason.
 		return aferrors.Coded(aferrors.AFAGT007, "detail", f.Detail)
 	case ruleWorkflowsUnverified:
 		if f.Title == budgetStoppedTitle {

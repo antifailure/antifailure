@@ -552,7 +552,7 @@ func describeWorkflows(rep *env.TestReport) *workflowsDoc {
 
 	if rep.UI != nil {
 		doc.Interface = neutralize(uiinspect.Summary(rep.UI, nil), 600)
-		for _, m := range rep.UI.Missing {
+		for _, m := range append(uiinspect.NotLookedAt(rep.UI), rep.UI.Missing...) {
 			if len(doc.NotInspected) == 10 {
 				break
 			}
@@ -692,7 +692,9 @@ func workflowSummary(rep *env.TestReport, nothingVerified bool, hypothesis strin
 	}
 
 	if rep.UI != nil {
-		if f := rep.UIFailed(); f != nil {
+		if f := rep.UIFailed(); f != nil && f.Rule == uiinspect.RuleUnverified {
+			fmt.Fprintf(&b, "The interface was not judged, which is not a pass: %s ", neutralize(f.Detail, 400))
+		} else if f != nil {
 			fmt.Fprintf(&b, "The interface has a defect this change can reach: %s. ", neutralize(f.Title, 200))
 		}
 		b.WriteString(neutralize(uiinspect.Summary(rep.UI, nil), 400) + " ")

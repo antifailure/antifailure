@@ -143,10 +143,15 @@ func (r interfaceResult) apply(e *Env, run *report.Run, ui *schema.UI) []report.
 	if r.err != nil {
 		run.Notes = append(run.Notes, "the interface was not inspected: "+e.Redactor.String(r.err.Error()))
 	} else if r.report != nil {
-		run.InterfaceInspected = r.report.Verdict == "pass" || r.report.Verdict == "fail"
+		run.InterfaceInspected = r.report.Inspected()
 		run.Notes = append(run.Notes, report.AsText(e.Redactor.String(uiinspect.Summary(r.report, ui))))
 		for _, u := range uiinspect.Unfinished(r.report) {
 			run.Unfinished = append(run.Unfinished, report.Unfinished{Check: e.Redactor.String(u)})
+		}
+		// A note of its own, because a long note loses its end in the comment, and
+		// this is what the run did not do.
+		for _, s := range uiinspect.NotLookedAt(r.report) {
+			run.Notes = append(run.Notes, report.AsText(e.Redactor.String(s)))
 		}
 	}
 	return r.findings

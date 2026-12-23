@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
-import { gather, hideCut, inspectUI, merge, sameHouse, seenTwice, type Found } from '../src/ui/inspect.ts';
+import { answered, cause, gather, hideCut, inspectUI, merge, notLooked, sameHouse, seenTwice, undisturbed, type Found } from '../src/ui/inspect.ts';
 import type { UIKind } from '../src/ui/types.ts';
 
 const found = (kind: UIKind, severity: 'defect' | 'advice', control: string, more: Partial<Found> = {}, measured: Found['o']['measured'] = {}): Found =>
@@ -23,6 +23,24 @@ test('one crash met by the crowd and explained by a walk says both', () => {
   // The engine reads walk to know that the change reached this page.
   assert.equal(one!.measured['walk'], '/invite > Invite > Spend');
   assert.equal(one!.users?.affected, 6);
+});
+
+test('what the time left over met is marked, and never makes worse what was always looked at', () => {
+  const crowd = { users: { affected: 1, exposed: 4, low: 0, high: 0.7, first: 1 } };
+  const one = (...all: Found[]) => { const got = merge(all); assert.equal(got.length, 1); return [got[0]!.severity, got[0]!.extra ?? false, got[0]!.users?.affected ?? 0]; };
+  const [mild, bad] = [(more: Partial<Found> = {}) => found('layout_shift', 'advice', '', more), (more: Partial<Found> = {}) => found('layout_shift', 'defect', '', more)];
+  assert.deepEqual(one(bad({ extra: true }), mild()), ['advice', false, 0]);
+  assert.deepEqual(one(bad(crowd), mild()), ['advice', false, 1], 'and says who else met it');
+  assert.deepEqual(one(bad(crowd)), ['defect', true, 1]);
+  assert.deepEqual(one(bad({ extra: true }), bad()), ['defect', false, 0]);
+  // Three pages have it, and the first of them was only reached by luck.
+  const on = (page: string, extra: boolean) => ({ kind: 'back_ignored' as const, severity: 'defect' as const, url: `http://x/${page}`, confidence: 'high' as const, detail: '', fix: '', measured: {}, viewports: [], reproduction: [], ...(extra ? { extra } : {}) });
+  assert.deepEqual(gather([on('a', true), on('b', false), on('c', true)]).map((f) => [f.url, f.extra]), [['http://x/b', undefined]]);
+});
+
+test('a table whose every row breaks with longer words is said once', () => {
+  const row = (n: string, page = 'audit') => ({ ...found('text_breaks_when_longer', 'advice', n), o: { ...found('text_breaks_when_longer', 'advice', n).o, url: `http://x/${page}` } });
+  assert.deepEqual(merge([row('a'), row('b'), row('c'), row('d', 'runs')]).map((f) => [f.url, f.control, f.detail]), [['http://x/audit', 'a', ' 2 other places on this page have the same.'], ['http://x/runs', 'd', '']]);
 });
 
 test('a link to nowhere is named as one, on the page it is on', { timeout: 120_000 }, async () => {
@@ -74,7 +92,7 @@ test('whose site it is', () => {
 test('nothing is sent to a site that is not the application', { timeout: 120_000 }, async () => {
   const got: string[] = []; const other: Server = createServer((q, r) => { got.push(`${q.method} ${q.url}`); r.writeHead(200, { 'content-type': 'text/html' }); r.end('<form method="post" action="/paid"><label>Card <input name="c"></label><button>Pay</button></form>'); });
   await new Promise<void>((ok) => other.listen(0, '127.0.0.1', ok)); const there = `http://not-ours.test:${(other.address() as { port: number }).port}`;
-  const app: Server = createServer((q, r) => { if (/^\/(?:go|send)/.test(q.url!)) { r.writeHead(q.url === '/go' ? 303 : 307, { location: `${there}${q.url}` }); r.end(); return; } r.writeHead(200, { 'content-type': 'text/html' }); r.end(`<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><link rel="icon" href="data:,"></head><body style="font:16px sans-serif"><h1>Cart</h1><button onclick="location.href='${there}/checkout'">Go to payment</button><form method="post" action="${there}/order"><label>Name <input name="n"></label><button>Order there</button></form><button onclick="fetch('${there}/track',{method:'POST',body:'x'}).catch(()=>{o.textContent='Could not tell them.'})">Tell them</button><form method="post" action="/go"><button>Pay with them</button></form><form method="post" action="/send"><label>Note <input name="m"></label><button>Send it on</button></form><form method="post" action="/send" target="_blank"><button>In a new window</button></form><a href="/go" target="_blank">Partner window</a><button onclick="try{new WebSocket('${there.replace('http', 'ws')}/live')}catch{}o.textContent='Live.'">Go live</button><p id="o"></p></body></html>`); });
+  const app: Server = createServer((q, r) => { if (/^\/(?:go|send)/.test(q.url!)) { r.writeHead(q.url!.startsWith('/go') ? 303 : 307, { location: `${there}${q.url}` }); r.end(); return; } r.writeHead(200, { 'content-type': 'text/html' }); r.end(`<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><link rel="icon" href="data:,"></head><body style="font:16px sans-serif"><h1>Cart</h1><button onclick="location.href='${there}/checkout'">Go to payment</button><form method="post" action="${there}/order"><label>Name <input name="n"></label><button>Order there</button></form><button onclick="fetch('${there}/track',{method:'POST',body:'x'}).catch(()=>{o.textContent='Could not tell them.'})">Tell them</button><form method="post" action="/go"><button>Pay with them</button></form><form method="post" action="/send"><label>Note <input name="m"></label><button>Send it on</button></form><form method="post" action="/send-window" target="_blank"><button>In a new window</button></form><a href="/go-window" target="_blank">Partner window</a><button onclick="try{new WebSocket('${there.replace('http', 'ws')}/live')}catch{}o.textContent='Live.'">Go live</button><p id="o"></p></body></html>`); });
   other.on('upgrade', (q, socket) => { got.push(`UPGRADE ${q.url}`); socket.destroy(); });
   await new Promise<void>((ok) => app.listen(0, '127.0.0.1', ok));
   // The name is made to lead to the other server, or nothing could ever arrive
@@ -82,7 +100,11 @@ test('nothing is sent to a site that is not the application', { timeout: 120_000
   const { chromium } = await import('playwright'); const control = await chromium.launch({ args: ['--host-resolver-rules=MAP not-ours.test 127.0.0.1'] });
   try {
     const pw = await control.newPage(); await pw.goto(`${there}/control`); assert.deepEqual(got, ['GET /control']); got.length = 0;
-    await inspectUI({ baseURL: `http://127.0.0.1:${(app.address() as { port: number }).port}`, artifacts: '/tmp', personas: [], browserArgs: ['--host-resolver-rules=MAP not-ours.test 127.0.0.1'], doc: { seed: 's', users: 4, stepsPerUser: 4, maxWalks: 6, maxMs: 60_000 } });
+    // One page on one screen: every way out is on it, and a crowd or a second
+    // screen would take the same ones past the same guard.
+    const r = await inspectUI({ baseURL: `http://127.0.0.1:${(app.address() as { port: number }).port}`, artifacts: '/tmp', personas: [], browserArgs: ['--host-resolver-rules=MAP not-ours.test 127.0.0.1'], doc: { seed: 's', users: 0, maxWalks: 0, maxPages: 1, conditions: [], viewports: [{ name: 'laptop', width: 1280, height: 800, mobile: false }], maxMs: 38_000 } });
+    const taken = r.map.flows.join('\n');
+    for (const way of ['Go to payment', 'Order there', 'Tell them', 'Pay with them', 'Send it on', 'In a new window', 'Partner window', 'Go live']) assert.ok(taken.includes(`/ > ${way}`), `${way} was tried, in ${taken}`);
     assert.deepEqual(got, []);
   } finally { await control.close(); for (const s of [app, other]) { s.closeAllConnections(); s.close(); } }
 });
@@ -116,4 +138,31 @@ test('one that never stops refusing is said to be unjudged, and still not blamed
   const r = await limited(true);
   assert.ok(r.refused > 1, 'it was asked again'); assert.ok(!r.kinds.includes('script_failed'), r.kinds.join());
   assert.equal(r.missing.length, 1); assert.match(r.missing[0]!, /to the end/);
+});
+
+test('a check that mostly could not press has not looked, and one press that failed is a note', () => {
+  const r = (failed: number, tried: number | undefined, why = '"Runs" is not on the page') => ({ observations: [], missing: Array.from({ length: failed }, (_, i) => `Could not press "${i}" on /a: ${why}`), ...(tried === undefined ? {} : { tried }) });
+  assert.equal(notLooked(r(1, 3)), undefined);
+  assert.equal(notLooked(r(2, 20)), undefined);
+  assert.match(notLooked(r(3, 20))!, /^3 of 20 attempts failed/);
+  const covered = r(9, 10, '<div> intercepts pointer events'); const on = (kind: UIKind, url = 'http://x/a') => [{ o: { kind, severity: 'defect' as const, url, confidence: 'high' as const, detail: '', fix: '', measured: {} } }];
+  assert.match(notLooked(covered)!, /^9 of 10/, 'a reason does not make a check one that has looked');
+  assert.ok(answered(covered.missing, on('control_covered'), '/a'), 'the page is reported for just that');
+  assert.ok(!answered(covered.missing, [], '/a'), 'nobody was told'); assert.ok(!answered(covered.missing, on('control_covered', 'http://x/b'), '/a'), 'told of another page'); assert.ok(!answered(covered.missing, on('low_contrast'), '/a'), 'told of something else');
+  assert.ok(!answered([...covered.missing, 'Could not check c on /a: Timeout'], on('control_covered'), '/a'), 'one of them has no reason');
+  for (const why of ['element is not stable', 'element was detached from the DOM']) assert.ok(!answered(r(9, 10, why).missing, on('control_covered'), '/a'), why);
+  assert.equal(notLooked({ observations: [], missing: ['/a could not be reached again, so it was not used.'] }), '/a could not be reached again, so it was not used.');
+});
+
+test('what this machine disturbed is done again, whatever came of it', async () => {
+  const run = (times: number, fails = false) => { let n = 0; return undisturbed(async () => { n++; if (fails) throw new Error('page gone'); return n; }, () => n <= times, 1); };
+  assert.equal(await run(0), 1); assert.equal(await run(2), 3);
+  await assert.rejects(run(3), /network of this machine changed each time/);
+  await assert.rejects(run(1, true), /page gone/, 'undisturbed, the error is the page\'s own');
+});
+
+test('a run that could not judge says what was in the way', () => {
+  assert.equal(cause({ late: true, redone: 0, refused: 0 }), 'The application was too slow to be judged.');
+  assert.match(cause({ late: true, redone: 3, refused: 0 }), /^The application could not be judged\. The network of this machine changed .* 3 checks/);
+  assert.doesNotMatch(cause({ late: true, redone: 1, refused: 2 }), /too slow/); assert.match(cause({ late: false, redone: 0, refused: 2 }), /429/);
 });

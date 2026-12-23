@@ -97,13 +97,13 @@ func TestAMissingWorkflowIsNotHiddenByATerminalResult(t *testing.T) {
 }
 
 func TestAnInspectionCutShortKeepsTheReportFromSayingReady(t *testing.T) {
-	body := func(missing ...string) string {
+	body := func(unfinished ...string) string {
 		run := report.Run{Declared: 1, Workflows: []report.Workflow{{Name: "sign-in", Verdict: report.VerdictPass}}}
-		interfaceResult{report: &uiinspect.Report{Verdict: "pass", Missing: missing}}.apply(withRedactor(), &run, nil)
+		interfaceResult{report: &uiinspect.Report{Verdict: "pass", Unfinished: unfinished}}.apply(withRedactor(), &run, nil)
 		return run.Markdown()
 	}
 	require.Contains(t, body(), "Ready to merge")
-	cut := body("The time ran out before 3 of 40 checks, starting with zoom.")
+	cut := body("using /plan", "/plan on phone")
 	require.Contains(t, cut, "Could not tell if this is ready to merge")
-	require.Contains(t, cut, "3 of 40 checks")
+	require.Contains(t, cut, "using /plan, /plan on phone")
 }

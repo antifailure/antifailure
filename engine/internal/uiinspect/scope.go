@@ -13,14 +13,14 @@ import (
 
 // maxScopeFiles and maxScopeBytes bound the reading, so a repository with a
 // generated tree in it cannot hold a check up.
-const (
-	maxScopeFiles = 20000
-	maxScopeBytes = 1 << 20
-)
+const maxScopeBytes = 1 << 20
+
+// A variable so that a test can meet the limit without twenty thousand files.
+var maxScopeFiles = 20000
 
 var (
 	importOf   = regexp.MustCompile(`(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)["']([^"'\n]+)["']`)
-	sourceExts = []string{".tsx", ".ts", ".jsx", ".js", ".mjs", ".vue", ".svelte", ".css", ".scss", ".module.css"}
+	sourceExts = []string{".tsx", ".ts", ".jsx", ".js", ".mjs", ".vue", ".svelte", ".css", ".scss", ".module.css", ".mdx", ".md", ".json"}
 	skipDirs   = map[string]bool{"node_modules": true, ".git": true, ".next": true, "dist": true, "build": true, "out": true, "coverage": true, ".antifailure": true, "vendor": true}
 )
 
@@ -36,42 +36,7 @@ var (
 // caller is told so rather than given an empty list that looks like an answer.
 func ChangedRoutes(root string, changed []string, routes []coverage.Route) (hit []string, note string) {
 	importers, truncated := importGraph(root)
-	reached := map[string]bool{}
-	queue := make([]string, 0, len(changed))
-	for _, c := range changed {
-		queue = append(queue, path.Clean(filepath.ToSlash(c)))
-	}
-	for len(queue) > 0 {
-		f := queue[0]
-		queue = queue[1:]
-		if reached[f] {
-			continue
-		}
-		reached[f] = true
-		queue = append(queue, importers[f]...)
-	}
-	found := map[string]bool{}
-	for _, r := range routes {
-		if r.Kind != coverage.KindPage {
-			continue
-		}
-		if reached[r.Source] {
-			found[r.Pattern] = true
-			continue
-		}
-		for f := range reached {
-			base := strings.TrimSuffix(path.Base(f), path.Ext(f))
-			if base != "layout" && base != "template" && base != "_app" && base != "_layout" {
-				continue
-			}
-			dir := path.Dir(f)
-			if dir == "." || strings.HasPrefix(r.Source, dir+"/") {
-				found[r.Pattern] = true
-				break
-			}
-		}
-	}
-	for p := range found {
+	for p := range pagesFrom(importers, changed, routes) {
 		hit = append(hit, p)
 	}
 	sort.Strings(hit)

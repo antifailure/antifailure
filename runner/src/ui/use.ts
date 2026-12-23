@@ -22,11 +22,17 @@ export interface UseRun {
   readonly seed: string;
 }
 
+/** Said is a line that a press brought onto the page, and how long it was there. */
+export interface Said { readonly text: string; readonly at: number; gone?: number; waited?: boolean }
+/** redrawn is whether a line came and went with most of a page around it. That is
+ *  the page drawing itself and failing again, and nobody was being told anything. */
+export const redrawn = (s: Said, all: readonly Said[]): boolean => all.filter((o) => Math.abs(o.at - s.at) < 30 && o.gone !== undefined && Math.abs(o.gone - s.gone!) < 30).length >= 5;
+
 interface Shown { readonly url: string; readonly title: string; readonly place: string }
 const TEXT = 'input:not([type]), input[type=text], input[type=email], input[type=tel], input[type=search], input[type=url], input[type=password], input[type=number], textarea';
 
 export async function use(o: UseRun): Promise<Reading> {
-  const observations: UIObservation[] = []; const missing: string[] = [];
+  const observations: UIObservation[] = []; const missing: string[] = []; let tried = 0;
   const url = o.state.url;
   const add = (kind: UIKind, control: string | undefined, detail: string, fix: string, measured: UIObservation['measured'] = {}, confidence: 'high' | 'medium' = 'high', on = url) =>
     observations.push({ kind, severity: UI_KINDS[kind], url: on, ...(control ? { control } : {}), confidence, detail, fix, measured });
@@ -36,7 +42,7 @@ export async function use(o: UseRun): Promise<Reading> {
     // whose button was cleared as safe and never on another one beside it.
     try { if (!await goTo(p.pw, o.state, o.seed)) return undefined; await formsOf(p.pw); return await act(p); } finally { await p.close(); }
   };
-  const attempt = async (what: string, act: () => Promise<unknown>) => { try { await act(); } catch (e) { missing.push(`Could not check ${what} on ${o.state.place}: ${(e instanceof Error ? e.message : String(e)).split('\n')[0]}`); } };
+  const attempt = async (what: string, act: () => Promise<unknown>) => { tried++; try { await act(); } catch (e) { missing.push(`Could not check ${what} on ${o.state.place}: ${(e instanceof Error ? e.message : String(e)).split('\n')[0]}`); } };
 
   const about = await at(async ({ pw }) => ({ forms: await formsOf(pw), controls: await listControls(pw), scrolls: await canScroll(pw) }));
   if (!about) return { observations, missing: [`${o.state.place} could not be reached again, so it was not used.`] };
@@ -248,18 +254,25 @@ export async function use(o: UseRun): Promise<Reading> {
       const r = await at(async ({ pw }) => {
         const before = await pw.evaluate(() => document.body.innerText); const was = pw.url(); const wasOpen = (await look(pw)).open;
         await pw.evaluate((start) => {
-          const w = window as unknown as { __afSaid: { text: string; at: number; gone?: number }[] }; w.__afSaid = [];
+          const w = window as unknown as { __afSaid: Said[] }; w.__afSaid = [];
           const had = new Set(start.split('\n').map((l) => l.trim()));
           new MutationObserver(() => {
             const lines = document.body.innerText.split('\n').map((l) => l.trim()).filter((l) => l && !had.has(l));
             for (const l of lines) if (!w.__afSaid.some((s) => s.text === l && s.gone === undefined)) w.__afSaid.push({ text: l, at: performance.now() });
-            for (const s of w.__afSaid) if (s.gone === undefined && !lines.includes(s.text)) s.gone = performance.now();
+            for (const s of w.__afSaid) if (s.gone === undefined && !lines.includes(s.text)) {
+              s.gone = performance.now();
+            }
           }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
         }, before);
         await (await find(pw, { name: c.name, role: c.as })).click({ timeout: 3_000 });
         await pw.waitForTimeout(2_600);
-        const brief = pw.url() !== was ? [] : (await pw.evaluate(() => (window as unknown as { __afSaid?: { text: string; at: number; gone?: number }[] }).__afSaid ?? []).catch(() => []))
-          .filter((s) => s.gone !== undefined && s.text.split(/\s+/).length >= 4 && !saysLoading(s.text)).map((s) => ({ text: s.text, ms: Math.round(s.gone! - s.at) }));
+        const brief = pw.url() !== was ? [] : (await pw.evaluate(() => {
+          // There while a question was out, and gone as it was answered. Asked at
+          // the end, because a request is only listed once it is over.
+          const asked = (performance.getEntriesByType('resource') as PerformanceResourceTiming[]).filter((r) => /^(?:fetch|xmlhttprequest)$/.test(r.initiatorType));
+          return ((window as unknown as { __afSaid?: Said[] }).__afSaid ?? []).map((s) => ({ ...s, waited: s.gone !== undefined && asked.some((r) => r.startTime <= s.at + 100 && r.responseEnd >= s.at && Math.abs(r.responseEnd - s.gone!) < 250) }));
+        }).catch((): Said[] => []))
+          .filter((s, _, all) => s.gone !== undefined && s.text.split(/\s+/).length >= 4 && !saysLoading(s.text) && !s.waited && !redrawn(s, all)).map((s) => ({ text: s.text, ms: Math.round(s.gone! - s.at) }));
         // A page that could be scrolled, a dialog opened and closed, and a page
         // that cannot.
         const opened = await look(pw);
@@ -314,7 +327,7 @@ export async function use(o: UseRun): Promise<Reading> {
     else if (here.pathname + here.search !== from.pathname + from.search && r.before.title !== r.after.title) add('lost_on_reload', name, `"${name}" changes the address to ${here.pathname}${here.search ? ' with a query' : ''} and shows "${r.before.title}". Opening that address again shows "${r.after.title}".`, 'Read the address when the page starts, and show what it names.', {}, 'high', r.from);
   }));
   await Promise.all(jobs);
-  return { observations, missing };
+  return { observations, missing, tried };
 }
 
 /** onPhones compares what can be reached from a page on a laptop with a phone,
