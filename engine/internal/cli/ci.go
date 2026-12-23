@@ -1088,6 +1088,9 @@ func summariseInsights(r insights.Report) *report.Insights {
 
 // writeReport prints the comment and writes it where a workflow can post it.
 func writeReport(e *Env, run report.Run, output, jsonOutput string) {
+	// Before anything is rendered: escaping or cutting a secret hides it from
+	// the redactor and not from a reader.
+	run = redactedReport(e, run)
 	body := run.Comment()
 	if output != "" {
 		if err := os.WriteFile(output, []byte(body), 0o644); err != nil {
