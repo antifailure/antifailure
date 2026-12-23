@@ -1,0 +1,202 @@
+package env
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/antifailure/antifailure/engine/internal/report"
+	"github.com/antifailure/antifailure/engine/internal/uiinspect"
+	"github.com/antifailure/antifailure/engine/pkg/schema"
+)
+
+type checkout struct {
+	t    *testing.T
+	root string
+	env  map[string]string
+}
+
+func (c checkout) git(args ...string) {
+	c.t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", c.root, "-c", "protocol.file.allow=always", "-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@example.test"}, args...)...)
+	out, err := cmd.CombinedOutput()
+	require.NoErrorf(c.t, err, "git %v: %s", args, out)
+}
+
+func (c checkout) write(name, body string) {
+	c.t.Helper()
+	p := filepath.Join(c.root, filepath.FromSlash(name))
+	require.NoError(c.t, os.MkdirAll(filepath.Dir(p), 0o755))
+	require.NoError(c.t, os.WriteFile(p, []byte(body), 0o600))
+}
+
+func (c checkout) commit(args ...string) {
+	c.t.Helper()
+	c.git("add", "-A")
+	c.git(append([]string{"commit", "-qm", "x"}, args...)...)
+}
+
+func (c checkout) orchestrator() *Orchestrator {
+	c.t.Helper()
+	o, err := New(Options{Root: c.root, Branch: "work", Manifest: &schema.Manifest{Name: "x"}, Getenv: func(k string) string { return c.env[k] }})
+	require.NoError(c.t, err)
+	return o
+}
+
+func (c checkout) extent() extent { return c.orchestrator().extentOfChange(context.Background()) }
+
+// pullRequest is a clone of a repository, on a branch that is level with main.
+func pullRequest(t *testing.T) checkout {
+	t.Helper()
+	origin := checkout{t: t, root: t.TempDir()}
+	origin.git("init", "-q", "-b", "main")
+	origin.write("server/app.py", "one\n")
+	origin.write(".gitignore", "local.env\n")
+	origin.commit()
+	origin.write("server/app.py", "two\n")
+	origin.commit()
+	c := checkout{t: t, root: filepath.Join(t.TempDir(), "clone"), env: map[string]string{}}
+	out, err := exec.Command("git", "clone", "-q", origin.root, c.root).CombinedOutput()
+	require.NoErrorf(t, err, "%s", out)
+	c.git("checkout", "-qb", "work")
+	return c
+}
+
+func TestAnIdenticalTreeIsProvenAndNothingElseIs(t *testing.T) {
+	for name, tc := range map[string]struct {
+		do    func(checkout)
+		same  bool
+		files []string
+	}{
+		"level with main":                  {func(checkout) {}, true, nil},
+		"an empty commit":                  {func(c checkout) { c.commit("--allow-empty") }, true, nil},
+		"added and taken away again":       {func(c checkout) { c.write("b.py", "x"); c.commit(); c.git("rm", "-q", "b.py"); c.commit() }, true, nil},
+		"our own state directory":          {func(c checkout) { c.write(".antifailure/state.json", "{}") }, true, nil},
+		"a file git ignores":               {func(c checkout) { c.write("local.env", "x") }, true, nil},
+		"one changed byte":                 {func(c checkout) { c.write("server/app.py", "tw0\n"); c.commit() }, false, []string{"server/app.py"}},
+		"a document, which is no code":     {func(c checkout) { c.write("README.md", "x"); c.commit() }, false, nil},
+		"an edit that is not committed":    {func(c checkout) { c.write("server/app.py", "three\n") }, false, nil},
+		"a new file that is not committed": {func(c checkout) { c.write("new.py", "x") }, false, nil},
+		"a new file, kept quiet by a setting": {func(c checkout) {
+			c.git("config", "status.showUntrackedFiles", "no")
+			c.write("new.py", "x")
+		}, false, nil},
+		"committed in our state directory": {func(c checkout) { c.write(".antifailure/x.py", "x"); c.commit() }, false, nil},
+		"an edit marked assume-unchanged": {func(c checkout) {
+			c.git("update-index", "--assume-unchanged", "server/app.py")
+			c.write("server/app.py", "three\n")
+		}, false, nil},
+		"an edit marked skip-worktree": {func(c checkout) {
+			c.git("update-index", "--skip-worktree", "server/app.py")
+			c.write("server/app.py", "three\n")
+		}, false, nil},
+		"a file mode": {func(c checkout) {
+			c.git("update-index", "--chmod=+x", "server/app.py")
+			c.git("commit", "-qm", "x")
+			c.git("checkout", "-q", "--", ".")
+		}, false, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := pullRequest(t)
+			tc.do(c)
+			got := c.extent()
+			require.Empty(t, got.unread)
+			require.Equal(t, tc.same, got.same)
+			if tc.files != nil {
+				require.Equal(t, tc.files, got.files)
+			}
+		})
+	}
+}
+
+func TestASubmoduleThatMovedIsADifferenceEvenWhenItIsHidden(t *testing.T) {
+	c := pullRequest(t)
+	part := checkout{t: t, root: t.TempDir()}
+	part.git("init", "-q", "-b", "main")
+	part.write("lib.py", "one\n")
+	part.commit()
+	c.git("submodule", "add", "-q", part.root, "part")
+	c.git("config", "-f", ".gitmodules", "submodule.part.ignore", "all")
+	c.commit()
+	c.git("push", "-q", "origin", "HEAD:refs/heads/next")
+	c.git("remote", "set-head", "origin", "next")
+	require.True(t, c.extent().same, "the control: the submodule is as it was")
+	c.write("part/lib.py", "two\n")
+	require.False(t, c.extent().same)
+}
+
+func TestTheBaseBranchComparedWithItselfProvesNothing(t *testing.T) {
+	c := pullRequest(t)
+	c.git("checkout", "-q", "main")
+	require.False(t, c.extent().same, "on the branch")
+	c.git("checkout", "-q", "--detach")
+	require.False(t, c.extent().same, "on a commit, and nobody says which branch")
+	c.env["GITHUB_REF_NAME"] = "main"
+	require.False(t, c.extent().same, "on a commit of main")
+	c.env["GITHUB_REF_NAME"] = "12/merge"
+	require.True(t, c.extent().same, "a pull request")
+}
+
+func TestAChangeThatCouldNotBeReadSaysSoAndProvesNothing(t *testing.T) {
+	t.Run("no base branch", func(t *testing.T) {
+		c := checkout{t: t, root: t.TempDir()}
+		c.git("init", "-q", "-b", "work")
+		c.write("a.py", "x")
+		c.commit()
+		require.Equal(t, extent{unread: "it could not be compared with a base branch in this checkout"}, c.extent())
+	})
+	t.Run("a shallow clone", func(t *testing.T) {
+		from := pullRequest(t)
+		from.write("server/app.py", "three\n")
+		from.commit()
+		c := checkout{t: t, root: filepath.Join(t.TempDir(), "shallow")}
+		out, err := exec.Command("git", "clone", "-q", "--depth", "1", "--no-single-branch", "file://"+from.root, c.root).CombinedOutput()
+		require.NoErrorf(t, err, "%s", out)
+		c.git("remote", "set-head", "origin", "main")
+		got := c.extent()
+		require.Contains(t, got.unread, "fetch-depth: 0")
+		require.False(t, got.same)
+		require.Empty(t, got.files)
+	})
+	t.Run("no git", func(t *testing.T) {
+		c := pullRequest(t)
+		t.Setenv("PATH", t.TempDir())
+		require.Equal(t, extent{unread: "git is not installed here"}, c.extent())
+	})
+}
+
+// What is known of the change has to arrive in the report, or everything above
+// is true and nothing comes of it.
+func TestTheReportOfAnInspectionCarriesWhatIsKnownOfTheChange(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node is not installed")
+	}
+	runner := filepath.Join(t.TempDir(), "runner.ts")
+	require.NoError(t, os.WriteFile(runner, []byte(`console.log(JSON.stringify({ ui: { verdict: "fail", findings: [{ kind: "text_clipped", severity: "defect", url: "/a" }] } }))`), 0o600))
+	level := func(c checkout) (*uiinspect.Report, report.Level) {
+		rep, err := c.orchestrator().inspectUI(context.Background(), runner, jobDocument{Artifacts: t.TempDir()}, nil)
+		require.NoError(t, err)
+		return rep, uiinspect.Findings(rep, nil, report.Configure(nil))[0].Level
+	}
+
+	c := pullRequest(t)
+	rep, got := level(c)
+	require.True(t, rep.NoChange)
+	require.Equal(t, report.LevelWarn, got)
+
+	c.write("server/app.py", "three\n")
+	c.commit()
+	rep, got = level(c)
+	require.False(t, rep.NoChange)
+	require.Equal(t, report.LevelFail, got)
+
+	c.git("remote", "remove", "origin")
+	c.git("branch", "-D", "main")
+	rep, got = level(c)
+	require.NotEmpty(t, rep.Unread)
+	require.Equal(t, report.LevelFail, got)
+}

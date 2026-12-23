@@ -209,3 +209,27 @@ func TestNoFieldKeepsASecret(t *testing.T) {
 	r.Redact(func(s string) string { return strings.ReplaceAll(s, secret, "[redacted]") })
 	require.NotContains(t, said(), secret)
 }
+
+func TestOnlyAProvenIdenticalTreeLetsADefectOff(t *testing.T) {
+	walked := finding("server_error", "defect", "/b")
+	walked.Measured = map[string]any{"walk": "/ > Save"}
+	for name, tc := range map[string]struct {
+		more  func(*uiinspect.Report)
+		level report.Level
+		says  string
+	}{
+		"nothing differs":     {func(r *uiinspect.Report) { r.NoChange = true }, report.LevelWarn, "Nothing differs from the base, so no page is reached by this change."},
+		"could not be read":   {func(r *uiinspect.Report) { r.Unread = "git is not installed here" }, report.LevelFail, "The change could not be read, because git is not installed here."},
+		"tied to no page":     {func(*uiinspect.Report) {}, report.LevelFail, "No page could be tied to this change"},
+		"tied to these pages": {func(r *uiinspect.Report) { r.Changed = []string{"/a"} }, report.LevelFail, "up to 0 steps from /a."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := &uiinspect.Report{Verdict: "fail", Findings: []uiinspect.Finding{finding("text_clipped", "defect", "/a"), walked}}
+			tc.more(r)
+			require.Equal(t, map[string]report.Level{"ui.text_clipped /a": tc.level, "ui.server_error /b": tc.level}, levels(r, nil, nil))
+			require.Contains(t, uiinspect.Summary(r, nil), tc.says)
+		})
+	}
+	blocked := &uiinspect.Report{Verdict: "blocked", NoChange: true}
+	require.Equal(t, map[string]report.Level{"ui.unverified ": report.LevelFail}, levels(blocked, nil, nil), "nobody looked, which an empty change does not excuse")
+}

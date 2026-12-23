@@ -77,6 +77,10 @@ type Report struct {
 	} `json:"walks"`
 	Missing    []string `json:"missing"`
 	DurationMs int64    `json:"durationMs"`
+	// NoChange is set by the engine when it is proven that nothing differs from
+	// the base. Unread is why the change could not be read, which excuses nothing.
+	NoChange bool   `json:"noChange,omitempty"`
+	Unread   string `json:"unread,omitempty"`
 	// Changed is where the inspection began, filled in by the engine.
 	Refused []Refusal `json:"-"`
 	Changed []string  `json:"changed,omitempty"`
@@ -226,7 +230,7 @@ func Ignored(findings []Finding, rules []schema.UIIgnore) (kept, known []Finding
 
 // reaches reports whether the change can reach where a finding is. A walk that
 // began at the change and ended somewhere else reached it by definition. When
-// nothing says what changed, every page is taken as reached: a run that found a
+// no page can be tied to the change, all are taken as reached: a run that found a
 // defect and cannot say whose it is must not call it somebody else's.
 func reaches(changed []string, f Finding) bool {
 	if len(changed) == 0 {
@@ -268,7 +272,7 @@ func Findings(r *Report, cfg *schema.UI, policy report.Policy) []report.Finding 
 	var out []report.Finding
 	for _, f := range kept {
 		level := policy.UI
-		if level == report.LevelFail && (f.Severity != "defect" || !reaches(r.Changed, f)) {
+		if level == report.LevelFail && (f.Severity != "defect" || r.NoChange || !reaches(r.Changed, f)) {
 			level = report.LevelWarn
 		}
 		detail := f.Detail
@@ -283,6 +287,9 @@ func Findings(r *Report, cfg *schema.UI, policy report.Policy) []report.Finding 
 			} else {
 				detail += " The same will happen on the day " + words(host) + " is down."
 			}
+		}
+		if r.NoChange {
+			detail += " Nothing here differs from the base, so this change did not cause it."
 		}
 		if len(f.Viewports) > 0 {
 			detail += " Seen on " + strings.Join(f.Viewports, ", ") + "."
@@ -412,7 +419,7 @@ func Summary(r *Report, cfg *schema.UI) string {
 		r.Map.States, len(r.Map.Flows), r.Walks.Taken, r.Walks.Longest)
 	switch {
 	case len(r.Changed) == 0:
-		s += "the start page."
+		s += "the start page." + untied(r)
 	case len(r.Changed) > 3:
 		s += fmt.Sprintf("%s and %d more changed pages.", strings.Join(r.Changed[:3], ", "), len(r.Changed)-3)
 	default:
@@ -430,6 +437,18 @@ func Summary(r *Report, cfg *schema.UI) string {
 		}
 	}
 	return s
+}
+
+// untied says why no page is named as changed. Three different things look alike
+// there, and only the first lets a defect off.
+func untied(r *Report) string {
+	switch {
+	case r.NoChange:
+		return " Nothing differs from the base, so no page is reached by this change."
+	case r.Unread != "":
+		return " The change could not be read, because " + r.Unread + ". What was found may be older than it."
+	}
+	return " No page could be tied to this change, so what was found may be older than it."
 }
 
 func first(list []string, n int) []string {

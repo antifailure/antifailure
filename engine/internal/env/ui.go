@@ -81,16 +81,11 @@ func (o *Orchestrator) inspectUI(
 			doc.Routes = append(doc.Routes, r.Pattern)
 		}
 	}
-	var files []string
-	// A diff that cannot be read is not a reason to inspect nothing. The note
-	// says the inspection began at the start page.
-	if changed, cErr := o.CodeFiles(ctx, ChangeOptions{}); cErr == nil {
-		for _, f := range changed {
-			files = append(files, f.Path)
-		}
-	}
+	// A diff that cannot be read is not a reason to inspect nothing. The report
+	// says that it was not read.
+	extent := o.extentOfChange(ctx)
 	var note string
-	doc.Changed, note = uiinspect.ChangedRoutes(o.opts.Root, files, routes)
+	doc.Changed, note = uiinspect.ChangedRoutes(o.opts.Root, extent.files, routes)
 
 	if gate, close := o.openOutageGate(ctx); gate != nil {
 		// Whatever happens to the runner, the database is started again here.
@@ -118,7 +113,7 @@ func (o *Orchestrator) inspectUI(
 		return nil, aferrors.Coded(aferrors.AFAGT003,
 			"detail", "the runner returned no inspection of the interface, so it is older than this engine. Run af runner install")
 	}
-	rep.Changed = doc.Changed
+	rep.Changed, rep.NoChange, rep.Unread = doc.Changed, extent.same, extent.unread
 	// Not having the log is not worth losing the inspection over. Without it a
 	// server error is reported as one, which is the strict reading.
 	if decisions, dErr := o.Decisions(ctx, -1); dErr == nil {
