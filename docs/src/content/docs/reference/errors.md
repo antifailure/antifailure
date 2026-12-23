@@ -1564,7 +1564,7 @@ The comparison with the base branch measured nothing: {detail}
 
 No antifailure.yaml was found in {path} or any parent directory.
 
-**What to do.** Run 'af init' in the repository root to create one.
+**What to do.** Run 'af setup' in the repository root. It creates one and does the rest of the first run.
 
 | | |
 | --- | --- |

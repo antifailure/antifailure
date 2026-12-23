@@ -326,7 +326,7 @@ func TestError_RenderingCarriesTheCodeCauseAndNextStep(t *testing.T) {
 	require.Contains(t, got.stderr, "AF-MAN-001")
 	require.Contains(t, got.stderr, "No antifailure.yaml was found")
 	require.Contains(t, got.stderr, "Next:")
-	require.Contains(t, got.stderr, "af init")
+	require.Contains(t, got.stderr, "af setup")
 	require.Contains(t, got.stderr, "https://antifailure.dev/docs/")
 }
 

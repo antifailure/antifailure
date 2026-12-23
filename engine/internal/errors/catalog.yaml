@@ -50,7 +50,7 @@ errors:
   - code: AF-MAN-001
     area: MAN
     message: "No antifailure.yaml was found in {path} or any parent directory."
-    next_step: "Run 'af init' in the repository root to create one."
+    next_step: "Run 'af setup' in the repository root. It creates one and does the rest of the first run."
     docs: reference/manifest
     retryable: false
     exit_code: 3

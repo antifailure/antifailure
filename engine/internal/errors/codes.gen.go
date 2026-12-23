@@ -1879,7 +1879,7 @@ var catalog = map[Code]Entry{
 		Code:      AFMAN001,
 		Area:      "MAN",
 		Message:   "No antifailure.yaml was found in {path} or any parent directory.",
-		NextStep:  "Run 'af init' in the repository root to create one.",
+		NextStep:  "Run 'af setup' in the repository root. It creates one and does the rest of the first run.",
 		Docs:      "reference/manifest",
 		Retryable: false,
 		ExitCode:  ExitConfiguration,

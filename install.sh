@@ -761,7 +761,7 @@ case "${home:+$shell_name}" in
   zsh)
     profile="${ZDOTDIR:-$home}/.zshrc"
     profile_line=$export_line
-    session_line="$export_line && af start"
+    session_line=$export_line
     ;;
   bash)
     # macOS terminals start login shells, which read .bash_profile and never
@@ -773,7 +773,7 @@ case "${home:+$shell_name}" in
       profile="$home/.bashrc"
     fi
     profile_line=$export_line
-    session_line="$export_line && af start"
+    session_line=$export_line
     ;;
   fish)
     # fish_add_path rather than a set -gx line, because it both persists and
@@ -782,7 +782,7 @@ case "${home:+$shell_name}" in
     # It also refuses to add a path twice by itself.
     profile="$home/.config/fish/config.fish"
     profile_line=$fish_line
-    session_line="$fish_line && af start"
+    session_line=$fish_line
     ;;
 esac
 
@@ -805,17 +805,18 @@ in_profile() {
 # list stopped at the third: `af init` writes a manifest and leaves the reader
 # in front of a manifest with no idea that `af up` comes next.
 #
-# `af start` is the whole path, and it reports where you are on it every time
-# you run it, so the installer only has to name one thing and the product
-# carries the rest. It reads the machine and never writes to it, so a reader who
-# pastes it before they have decided anything has changed nothing.
+# `af setup` is the whole path. It skips what is already done, so running it
+# again after an interruption continues where it stopped, and it is the first
+# step the README, the documentation and `af` itself name. It writes files, so
+# it is never put on the line the reader pastes to fix this terminal: that line
+# is pasted wherever they happen to be, and this has to run in their project.
 next_steps() {
-  say "  af start           where you are, and what to run next"
+  say "  af setup           run this in your project. It does the whole first run"
 }
 # The same command for a branch that could not put af on the PATH, so the reader
 # gets something that runs rather than a name that will not resolve.
 next_steps_full() {
-  say "     $1/af start"
+  say "     $1/af setup"
 }
 
 # Said by the installer rather than left for af runner install to discover,
@@ -886,15 +887,13 @@ elif [ -n "$wrote" ]; then
     say "Next:"
     next_steps
   else
-    # One line and no numbered list. This used to print the paste line as step
-    # one and then "2. Then:" followed by three commands, which was right when
-    # there were three. There is one now, the paste line already runs it, and a
-    # step two that repeats step one reads as a second thing to do.
     say ""
-    say "This terminal started before that line existed. Paste this to fix it"
-    say "here and see where you are:"
+    say "This terminal started before that line existed. Paste this to fix it here:"
     say ""
     say "     $session_line"
+    say ""
+    say "Next:"
+    next_steps
   fi
 elif [ "$reason" = already ] || [ "$reason" = managed ]; then
   if on_path; then
@@ -902,9 +901,12 @@ elif [ "$reason" = already ] || [ "$reason" = managed ]; then
     next_steps
   else
     say "$(display_path "$profile") already puts af on the PATH. This terminal started"
-    say "before that line existed. Paste this to fix it here and see where you are:"
+    say "before that line existed. Paste this to fix it here:"
     say ""
     say "     $session_line"
+    say ""
+    say "Next:"
+    next_steps
   fi
 else
   # PATH was not set up and will not be, so nothing below may print a bare af.
@@ -958,8 +960,8 @@ else
     say "     $export_line"
   fi
   say ""
-  say "2. Until then af answers to its full path. This says where you are on the"
-  say "   first run and what to run next, every time you run it:"
+  say "2. Until then af answers to its full path. Run this in your project. It does"
+  say "   the whole first run:"
   say ""
   next_steps_full "$(display_path "$BIN_DIR")"
 fi
