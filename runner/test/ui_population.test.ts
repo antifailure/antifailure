@@ -39,3 +39,19 @@ test('a crowd finds it, says how often, and does the same thing again', async ()
   assert.ok(bad.rates.some((r) => r.observation.kind === 'uncaught_error'));
   for (const r of bad.rates) { assert.ok(r.users.affected <= r.users.exposed); assert.ok(r.users.low <= r.users.affected / r.users.exposed && r.users.high >= r.users.affected / r.users.exposed); }
 });
+
+test('what one visitor met because this machine lost a file is no finding of the crowd, and the report says so', { timeout: 60_000 }, async () => {
+  let visitors = 0;
+  const shop = async (o: OpenOptions) => {
+    const p = await open(o); const unlucky = visitors++ === 1;
+    await p.pw.context().route('http://shop.test/**', (r) => {
+      if (!r.request().url().endsWith('/app.js')) return r.fulfill({ contentType: 'text/html', body: '<!doctype html><html lang="en"><title>Shop</title><link rel="icon" href="data:,"><p>Shop</p><script src="/app.js"></script><script>start()</script>' });
+      return unlucky ? r.abort('internetdisconnected') : r.fulfill({ contentType: 'text/javascript', body: 'function start(){}' });
+    });
+    return p;
+  };
+  const r = await population({ open: shop, starts: ['http://shop.test/'], seed: 'lost', users: 4, steps: 1 });
+  assert.deepEqual(r.observations, []);
+  assert.equal(r.users, 4);
+  assert.deepEqual(r.missing, ['The network of this machine changed while a page was loading, so what broke on that visit was not judged: / lost its script /app.js.']);
+});
