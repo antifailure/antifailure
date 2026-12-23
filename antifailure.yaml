@@ -4,3 +4,4 @@ checks:
   - name: unit-tests
     command: node
     args: [--test]
+    inputs: ["lib/**", "test/**"]

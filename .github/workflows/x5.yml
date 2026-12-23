@@ -22,14 +22,25 @@ jobs:
       - run: |
           set -euo pipefail
           mkdir -p "$HOME/.antifailure/bin"
-          (cd src/engine && go build -o "$HOME/.antifailure/bin/af" ./cmd/af)
+          mkdir -p "$HOME/.antifailure/share/antifailure"
+          (cd src/engine && go build -o "$HOME/.antifailure/bin/af-real" ./cmd/af)
+          cp -r src/runner "$HOME/.antifailure/share/antifailure/runner"
           git -C src rev-parse HEAD
           rm -rf src
+          # The throwaway base stands in for the default branch of a project.
+          cat > "$HOME/.antifailure/bin/af" <<'W'
+          #!/usr/bin/env bash
+          E=$(mktemp); jq '.repository.default_branch=.pull_request.base.ref'"${X5_EVENT:-}" "$GITHUB_EVENT_PATH" > "$E"
+          GITHUB_EVENT_PATH=$E exec "$(dirname "$0")/af-real" "$@"
+          W
+          chmod +x "$HOME/.antifailure/bin/af"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+      - run: git update-ref refs/remotes/origin/main refs/remotes/origin/x5-throwaway-base
       - uses: ./
         env:
           AF_BIN_DIR: ${{ runner.temp }}/af-release/bin
+          X5_EVENT: ''
       - if: always()
         run: command -v af; af version || true; head -c 3000 report.md || true
