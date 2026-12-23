@@ -104,6 +104,7 @@ var expectedNotes = []struct {
 	{regexp.MustCompile(`^the base and this change are the same commit`), "a commit has no difference from itself"},
 	{regexp.MustCompile(`^every lock timing here was measured against this branch's own row counts`), "the locks were measured, and this says how far the number goes"},
 	{regexp.MustCompile(`^the \w+ held on \S+ for \S+ could not be put against production's row count`), "the lock was measured, and this says how far the number goes"},
+	{regexp.MustCompile(`^no lock was seen in \d+ reads? of pg_locks while `), "the migrations were rehearsed with the project's own command, and a short lock in it cannot be seen"},
 	{regexp.MustCompile(`^no ledger table was found on the branch under `), "every migration was rehearsed, including the ones already applied"},
 	{regexp.MustCompile(`^(Rails migrations are Ruby|Django migrations are Python|Alembic revisions are Python|Knex migrations are JavaScript)`), "the migrations were rehearsed with the project's own command"},
 	{regexp.MustCompile(`^turned off in the manifest: `), "the project turned the check off"},
