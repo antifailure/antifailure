@@ -83,6 +83,9 @@ export interface Completion {
    *  ordinary end of an answer, so an answer that came back empty can say
    *  why instead of quoting nothing. */
   readonly stopped?: string;
+  /** The answer with every hidden value still hidden, for anything that is
+   *  written down. Absent when nothing was hidden. See promptguard.ts. */
+  readonly marked?: string;
 }
 
 /** The output allowance a call asks for when the configuration names none.
@@ -174,9 +177,10 @@ export class ModelPlanner implements Planner {
     const decision = parseDecision(completed.text);
     if (!decision) {
       if (this.#fallback) return this.#fallback.next(workflow, snapshot, history);
-      return { kind: 'stuck', why: noDecision(completed, this.#config.maxTokens ?? DEFAULT_MAX_TOKENS) };
+      return { kind: 'stuck', why: noDecision({ ...completed, text: completed.marked ?? completed.text }, this.#config.maxTokens ?? DEFAULT_MAX_TOKENS) };
     }
-    return toAction(decision, snapshot, this.#fallback === undefined);
+    const marked = completed.marked === undefined ? undefined : parseDecision(completed.marked)?.target;
+    return toAction(decision, snapshot, this.#fallback === undefined, marked ?? decision.target);
   }
 }
 
@@ -187,7 +191,7 @@ export class ModelPlanner implements Planner {
  * similar, because a click on the wrong control produces a result that looks
  * like an application failure and is not one.
  */
-function toAction(decision: Decision, snapshot: Snapshot, strict: boolean): Action {
+function toAction(decision: Decision, snapshot: Snapshot, strict: boolean, asked: string | undefined): Action {
   switch (decision.action) {
     case 'done':
       return { kind: 'done', why: decision.why };
@@ -198,7 +202,7 @@ function toAction(decision: Decision, snapshot: Snapshot, strict: boolean): Acti
       if (!field || decision.value === undefined) {
         return {
           kind: 'stuck',
-          why: `The model asked to fill "${decision.target}", which is not a field on this page. ` +
+          why: `The model asked to fill "${asked}", which is not a field on this page. ` +
             `The page offers ${snapshot.fields.map((f) => f.name).join(', ') || 'no fields'}.`,
         };
       }
@@ -209,7 +213,7 @@ function toAction(decision: Decision, snapshot: Snapshot, strict: boolean): Acti
       if (!control) {
         return {
           kind: 'stuck',
-          why: `The model asked to press "${decision.target}", which is not on this page. ` +
+          why: `The model asked to press "${asked}", which is not on this page. ` +
             `The page offers ${snapshot.controls.slice(0, 10).join(', ') || 'no controls'}.`,
         };
       }

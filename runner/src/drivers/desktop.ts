@@ -83,6 +83,8 @@ export interface DesktopJob {
   readonly planner?: Planner;
   readonly model?: import('../model.ts').ModelConfig;
   readonly complete?: import('../model.ts').Complete;
+  /** learned is told the password an attempt makes up, as Job.learned is. */
+  readonly learned?: (secrets: readonly string[]) => void;
   readonly live?: LiveSink;
   /** attempts is how many times a workflow is retried before it is called
    *  flaky or failed, the same two as a browser run. */
@@ -268,9 +270,9 @@ async function attemptOnce(
 
   // A fresh identity per attempt, so a retry of a sign up is a sign up rather
   // than a duplicate the application rightly refuses.
-  const deterministic = new DeterministicPlanner(
-    freshIdentity(`${workflow.name}-${attempt}-${Date.now()}`),
-  );
+  const identity = freshIdentity(`${workflow.name}-${attempt}-${Date.now()}`);
+  job.learned?.([identity.password]);
+  const deterministic = new DeterministicPlanner(identity);
   const planner = job.planner
     ?? (job.model ? new ModelPlanner(job.model, job.complete, deterministic) : deterministic);
 

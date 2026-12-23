@@ -11,6 +11,13 @@ import { fileURLToPath } from 'node:url';
 import { callModel, prompt, type ModelConfig } from '../src/model.ts';
 import { PromptGuard } from '../src/promptguard.ts';
 import { run } from '../src/execute.ts';
+import { runDesktop } from '../src/drivers/desktop.ts';
+import type { AxSurface } from '../src/drivers/surface.ts';
+import { surfaces } from '../src/drivers/driver.ts';
+import { sessionSecrets } from '../src/sessionsecrets.ts';
+import { linkSecrets } from '../src/login.ts';
+import { ModelPlanner } from '../src/model.ts';
+import type { InboxSource } from '../src/inbox.ts';
 import { BASE, SiteSession, inboxFor } from './site_fake.ts';
 
 const config: ModelConfig = { provider: 'anthropic', apiKey: 'not-a-real-key', model: 'test' };
@@ -49,7 +56,7 @@ test('an address keeps its shape and loses its values', () => {
   const hide = (text: string) => new PromptGuard().hide(text).text;
   assert.equal(hide('on http://app/orders?token=abc&page=2, titled'), 'on http://app/orders?token=[hidden-1]&page=[hidden-2] titled');
   assert.equal(hide('go to /reset?code=99#access_token=zz'), 'go to /reset?code=[hidden-1]#access_token=[hidden-2]');
-  assert.equal(hide('https://ada:pw@app.example.test/x'), 'https://[hidden-1]@app.example.test/x');
+  assert.equal(hide('https://ada:pw@app.example.test/x'), 'https://[hidden-2]@app.example.test/x');
   assert.equal(hide('http://app/v/0123456789abcdef0123456789abcdef/edit'), 'http://app/v/[hidden-1]/edit');
   assert.equal(hide('http://127.0.0.1:41234/orders/12 Save/Cancel 24/7 Ready?'), 'http://127.0.0.1:41234/orders/12 Save/Cancel 24/7 Ready?');
 });
@@ -77,6 +84,12 @@ test('a name that needs escaping comes back as it was', async () => {
   const odd = 'a"b\\c-made-up';
   const done = await guarding(odd).wrap(async () => '{"action":"click","target":"[hidden-1]","why":"x"}')(`- ${odd}`, config);
   assert.equal((JSON.parse(typeof done === 'string' ? done : done.text) as { target: string }).target, odd);
+});
+
+test('a value that is escaped in part, or holds half a character, is still hidden', () => {
+  assert.equal(guarding('a b&c d').hide('at /x/a%20b&c%20d/y now').text, 'at [hidden-1] now');
+  const odd = guarding('made\uD800up');
+  assert.doesNotMatch(odd.hide('100% of made\uFFFDup').text, /made/);
 });
 
 test('short values, ordinary words and an unset password hide nothing', () => {
@@ -219,6 +232,180 @@ test('a whole run of the shipped runner sends, records and logs no secret', { ti
     provider.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+/** Every way a page or an address can write a value. */
+const WRITTEN: Readonly<Record<string, (secret: string) => string>> = {
+  plain: (s) => s,
+  'another case': (s) => s.toUpperCase(),
+  'a component': encodeURIComponent,
+  strict: (s) => encodeURIComponent(s).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16)}`),
+  'a form': (s) => new URLSearchParams({ q: s }).toString(),
+  'a path': (s) => new URL(`http://app/a/${s}/b`).href,
+  'a query': (s) => { const u = new URL('http://app/a'); u.searchParams.set('next', s); return u.href; },
+  'escaped twice': (s) => encodeURIComponent(encodeURIComponent(s)),
+  'in groups': (s) => (/^[a-z0-9]+$/i.test(s) ? s.replace(/.{4}(?=.)/g, '$& ') : s),
+  'in groups with a hyphen': (s) => (/^[a-z0-9]+$/i.test(s) ? s.replace(/.{3}(?=.)/g, '$&-') : s),
+};
+
+/** shows is written apart from the guard, so the two cannot be wrong together. */
+function shows(text: string, secret: string): boolean {
+  const plain = (s: string) => s.toLowerCase().replace(/[ -]/g, '');
+  let now = text.replace(/\+/g, ' ');
+  for (let i = 0; i < 4; i++) {
+    if (plain(now).includes(plain(secret))) return true;
+    now = now.replace(/%([0-9a-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+  }
+  return false;
+}
+
+const TOKEN = 'made0up1refresh2token';
+const ACCESS = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJtYWRlLXVwIn0.c2lnbmF0dXJlLW1hZGUtdXA';
+const bundle = `base64-${Buffer.from(JSON.stringify({
+  access_token: ACCESS, refresh_token: TOKEN, user: { email: 'member@example.test' },
+})).toString('base64url')}`;
+const HARD = ['Made up@pass w0rd&9', SEED, '482913', REGISTERED];
+
+/** Every surface, and how to run a workflow there that asks a model. Only the
+ *  two that hand their page to a ModelPlanner do. A new surface, or a new place
+ *  that builds a planner, fails the test below until it has a row. */
+const ROWS: Readonly<Record<string, ((guard: PromptGuard, seen: string[], learned: string[]) => Promise<void>) | 'asks no model'>> = {
+  web: async (guard, seen, learned) => {
+    const inbox = {
+      async session() {
+        return { storage: 'cookie', items: [
+          { kind: 'cookie', name: 'sb-auth-token.0', value: bundle.slice(0, 60) },
+          { kind: 'cookie', name: 'sb-auth-token.1', value: bundle.slice(60) },
+        ] };
+      },
+    } as unknown as InboxSource;
+    await run({
+      baseURL: BASE, artifacts: mkdtempSync(join(tmpdir(), 'af-guard-')), attempts: 1, inbox, model: config,
+      personas: [{ name: 'member', email: 'member@example.test', login: 'session' }],
+      workflows: [{ name: 'w', description: 'Look.', expect: ['Nothing says this'], persona: 'member', maxSteps: 1 }],
+      learned: (values) => { learned.push(...values); guard.learn(values); },
+      complete: guard.wrap(async (sent) => { seen.push(sent); return '{"action":"stuck","why":"x"}'; }),
+      open: async () => {
+        const session = new SiteSession({ pages: { start: { url: `${BASE}/`, text: '' } } }).asSession();
+        const page = session.page();
+        return Object.assign(session, {
+          page: () => ({ ...page, async installSession() {} }),
+          snapshot: async () => leakyPage([...HARD, ...learned, TOKEN, ACCESS]),
+        });
+      },
+    });
+  },
+  desktop: async (guard, seen, learned) => {
+    await runDesktop({
+      app: { kind: 'electron', executablePath: 'unused' }, model: config, attempts: 1, settle: { budgetMs: 0 },
+      workflows: [{ name: 'w', description: 'Look.', expect: ['Nothing says this'], maxSteps: 1 }],
+      learned: (values) => { learned.push(...values); guard.learn(values); },
+      complete: guard.wrap(async (sent) => { seen.push(sent); return '{"action":"stuck","why":"x"}'; }),
+      open: async () => ({
+        async snapshot() { return leakyPage([...HARD, ...learned]); },
+        async fill() {}, async check() {}, async click() {}, async close() {},
+      }) as unknown as AxSurface,
+    });
+  },
+  terminal: 'asks no model',
+  ios: 'asks no model',
+  android: 'asks no model',
+  exploration: 'asks no model',
+  'interface inspection': 'asks no model',
+  'access probe': 'asks no model',
+};
+
+function leakyPage(secrets: readonly string[]) {
+  const all = secrets.flatMap((s) => Object.values(WRITTEN).map((write) => write(s)));
+  // Short, so that nothing is cut off by the limit on a page's text.
+  return {
+    url: `http://app/p?x=${encodeURIComponent(secrets[0]!)}`, title: all.join(' '), text: secrets.join('\n'),
+    fields: all.map((name) => ({ name: `Field ${name}`, type: 'text', filled: true, required: false })),
+    controls: secrets.map((s) => `Copy ${s}`), submits: [], unnamed: 0,
+  };
+}
+
+test('no surface lets a model see a secret, however the page writes it', async (t) => {
+  assert.deepEqual(Object.keys(ROWS).filter((s) => !/exploration|inspection|probe/.test(s)).sort(), [...surfaces()].sort());
+  const src = fileURLToPath(new URL('../src/', import.meta.url));
+  const planners = readdirSync(src, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.ts'))
+    .filter((f) => /new ModelPlanner\(|\bcallModel\(/.test(readFileSync(join(src, f), 'utf8'))).map((f) => f.replaceAll('\\', '/'));
+  assert.deepEqual(planners.sort(), ['drivers/desktop.ts', 'execute.ts'], 'a new place that asks a model needs a row here');
+
+  for (const [surface, ask] of Object.entries(ROWS)) {
+    if (ask === 'asks no model') continue;
+    await t.test(surface, async () => {
+      const guard = guarding(...HARD);
+      const seen: string[] = [];
+      const learned: string[] = [];
+      await ask(guard, seen, learned);
+      assert.equal(seen.length, 1, 'the model was asked');
+      assert.ok(learned.some((v) => v.startsWith('Antifailure-')), 'the made up password was told');
+      const secrets = [...HARD, ...learned, ...(surface === 'web' ? [TOKEN, ACCESS] : [])];
+      for (const secret of secrets) {
+        for (const [form, write] of Object.entries(WRITTEN)) {
+          assert.ok(shows(write(secret), secret), `the control: ${form} shows ${secret}`);
+        }
+        assert.ok(!shows(seen[0]!, secret), `${secret} is in the prompt`);
+      }
+      assert.match(seen[0]!, /Copy \[hidden-\d+\]/);
+    });
+  }
+});
+
+test('a key nobody registered is known by its shape', () => {
+  const guard = new PromptGuard();
+  // Put together here, so that no scanner takes this file for a leak.
+  const keys = [['sk', 'live', 'abcdefghijklmnop1234'].join('_'), ACCESS, `AKIA${'ABCDEFGH12345678'}`];
+  for (const key of keys) {
+    const { text } = guard.hide(`Your new key: ${key} (copy it now)`);
+    assert.equal(text, 'Your new key: [hidden-1] (copy it now)');
+  }
+  assert.equal(guard.hide('postgres://app:hunter22@db:5432/x').text, 'postgres://app:[hidden-1]@db:5432/x');
+  const body = 'QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo'.repeat(2);
+  const pem = `-----BEGIN PRIVATE KEY-----\n${body}\n${body}`;
+  assert.equal(guard.hide(`${pem}\n-----END PRIVATE KEY-----\nDone`).text, '[hidden-1]\nDone');
+  assert.equal(guard.hide(`${pem}\n... (900 more characters)\nAnswer with JSON`).text,
+    '[hidden-1]\n... (900 more characters)\nAnswer with JSON', 'a key whose end is cut off');
+  assert.equal(guard.hide('Order 1234567 for Ada, 14 May 2026, $1,240.50').text, 'Order 1234567 for Ada, 14 May 2026, $1,240.50');
+});
+
+test('a session gives up every credential inside it, and nothing ordinary', () => {
+  const doc = { access_token: ACCESS, refresh_token: TOKEN, token_type: 'bearer', expires: '2026-12-22T10:00:00Z',
+    user: { email: 'member@example.test', name: 'Member', page: 'https://app.example.test/x1' } };
+  const json = JSON.stringify(doc);
+  const wrapped = [json, encodeURIComponent(json), `base64-${Buffer.from(json).toString('base64')}`,
+    Buffer.from(json).toString('base64url'), JSON.stringify(json), encodeURIComponent(JSON.stringify([ACCESS, TOKEN]))];
+  for (const value of wrapped) {
+    const found = sessionSecrets([{ kind: 'cookie', name: 'auth', value }]);
+    assert.ok(found.includes(ACCESS), value.slice(0, 30));
+    assert.ok(found.includes(TOKEN), value.slice(0, 30));
+    for (const ordinary of ['member@example.test', 'Member', '2026-12-22T10:00:00Z', 'https://app.example.test/x1']) {
+      assert.ok(!found.includes(ordinary), `${ordinary} was taken for a credential`);
+    }
+  }
+  assert.deepEqual(sessionSecrets([{ kind: 'cookie', name: 'theme', value: 'dark' }]), ['dark']);
+  // Nothing hostile in a session may stop a sign in.
+  sessionSecrets([{ kind: 'cookie', name: 'x', value: '%E0%A4%A' }, { kind: 'cookie', name: 'y', value: '{"a":' }]);
+  const deep = 50_000;
+  sessionSecrets([{ kind: 'cookie', name: 'z', value: `${'['.repeat(deep)}1${']'.repeat(deep)}` }]);
+});
+
+test('a token in the path of a sign in link is known', () => {
+  const found = linkSecrets('http://app/auth/confirm/k7abc9/now?type=signup');
+  assert.ok(found.includes('k7abc9'));
+  assert.ok(!found.includes('confirm') && !found.includes('now'));
+});
+
+test('a name that is not on the page is reported with its mark', async () => {
+  const guard = guarding(PASSWORD);
+  const complete = guard.wrap(async () => '{"action":"click","target":"Delete [hidden-1]","why":"x"}');
+  const action = await new ModelPlanner(config, complete).next(
+    { name: 'w', description: 'd', expect: ['e'] },
+    { url: 'http://app/', title: PASSWORD, fields: [], controls: ['Home'], submits: [], unnamed: 0, text: '' }, []);
+  assert.equal(action.kind, 'stuck');
+  assert.match(action.why, /asked to press "Delete \[hidden-1\]", which is not on this page/);
+  assert.ok(!action.why.includes(PASSWORD));
 });
 
 test('the guard is the only way to the provider from the entry point', () => {

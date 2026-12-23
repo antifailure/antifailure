@@ -145,7 +145,7 @@ function stripTrailing(secret: string): string {
  *  is checked both as written and decoded, so a secret that was escaped into a
  *  path still matches. Each secret is also tried with its trailing punctuation
  *  removed, if at least MIN_SECRET characters remain. */
-function containsSecret(text: string, secrets: readonly string[]): boolean {
+export function containsSecret(text: string, secrets: readonly string[]): boolean {
   const haystacks = secretHaystacks(text);
   for (const secret of secrets) {
     for (const candidate of [secret, stripTrailing(secret)]) {

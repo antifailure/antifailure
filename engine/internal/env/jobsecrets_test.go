@@ -27,6 +27,7 @@ func TestRunnerDocument_CarriesTheValuesThatAreKeptBack(t *testing.T) {
 		return doc.Secrets
 	}
 	require.Contains(t, read(jobDocument{Workflows: []workflowDoc{{Name: "w"}}}), secret)
+	require.Contains(t, read(jobDocument{Terminal: []terminalDoc{{Name: "t"}}}), secret)
 	require.Empty(t, read(jobDocument{Goals: []goalDoc{{Name: "g"}}}),
 		"an exploration asks no model, so it is not handed the values")
 }

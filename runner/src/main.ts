@@ -307,6 +307,7 @@ async function main(): Promise<number> {
       ...(doc.attempts === undefined ? {} : { attempts: doc.attempts }),
       ...(model ? { model } : {}),
       complete,
+      learned: (values) => guard.learn(values),
     })];
     driven = true;
   }
