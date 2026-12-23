@@ -779,7 +779,8 @@ func TestDescribeChaos_CarriesTheProjectsOwnRulesWithBothSides(t *testing.T) {
 	require.False(t, got[2].Attributable,
 		"a rule the run inherited broken was offered to an agent as caused by the fault")
 
-	require.Equal(t, "not asked: relation does not exist", got[3].Before)
+	require.Equal(t, "not asked: "+invariantErrorWithheld, got[3].Before)
+	require.Equal(t, "not asked: "+invariantErrorWithheld, got[3].After)
 	require.False(t, got[3].Attributable)
 
 	// And the rows themselves do not cross. They come out of the customer's

@@ -237,10 +237,8 @@ const ruleUnevaluated = "unevaluated"
 // unevaluatedFinding in engine/internal/cli, which cannot be shared because
 // that package imports this one. Blocked workflows are not in it.
 //
-// The detail names the counts. It quotes a reason only for a blocked check.
-// An invariant's error is a database message, and a database message can quote
-// the manifest's own SQL, so it stays in the invariant's row rather than in
-// the finding a caller reads first.
+// The detail gives the counts and no reason. A reason is a database message or
+// a command's failure, and both can quote text that the change wrote.
 func unevaluatedFinding(run report.Run, p report.Policy) *report.Finding {
 	if p.Unevaluated == report.LevelIgnore {
 		return nil
@@ -250,7 +248,6 @@ func unevaluatedFinding(run report.Run, p report.Policy) *report.Finding {
 		return nil
 	}
 	where := ""
-	reason := ""
 	for _, i := range run.Invariants {
 		if i.Error != "" {
 			where = i.Name
@@ -262,23 +259,11 @@ func unevaluatedFinding(run report.Run, p report.Policy) *report.Finding {
 			if where == "" {
 				where = c.Name
 			}
-			if invariants == 0 {
-				reason = c.Detail
-				if reason == "" {
-					reason = "no reason was recorded"
-				}
-			}
 			break
 		}
 	}
-	detail := fmt.Sprintf("%s could not be evaluated and %s could not run.",
-		plural(invariants, "invariant", "invariants"), plural(checks, "check", "checks"))
-	switch {
-	case invariants > 0:
-		detail += " The reason for each is in its row."
-	case reason != "":
-		detail += " The first reason given: " + neutralize(reason, 300) + "."
-	}
+	detail := fmt.Sprintf("%d %s could not be evaluated and %d %s could not run. Run af test to read why.",
+		invariants, plural(invariants, "invariant", "invariants"), checks, plural(checks, "check", "checks"))
 	return &report.Finding{
 		Rule: ruleUnevaluated, Level: p.Unevaluated,
 		Count: invariants + checks, Where: neutralize(where, 128),
