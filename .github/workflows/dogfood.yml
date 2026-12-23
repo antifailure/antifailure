@@ -549,7 +549,24 @@ jobs:
 
       - name: The whole check, the way a customer runs it
         id: check
-        continue-on-error: ${{ inputs.plant != '' }}
+        # ON A PULL REQUEST SIX KINDS OF FINDING ABOUT THE INTERFACE DO NOT TURN
+        # THIS JOB RED, FOR NOW. tools/dogfood/only-findings.sh names them.
+        #
+        # The same console code gave 21 findings in one run and 2 in the next,
+        # and in one night 16 of 31 red CI runs were red for this job alone. A
+        # red that comes and goes teaches everybody to look past red. What it
+        # found is still in the comment, in the warning below, and in the
+        # Antifailure check, which does go red.
+        #
+        # Nothing else is let off, and the step after the next one decides that. A
+        # workflow that failed, a finding about security, lost data, a run that
+        # broke, that left out a check or that could not report is red. So are main, a planted bug, and a pull request
+        # from a fork, which has no comment and no Antifailure check to say it.
+        #
+        # THE WAY BACK: take out the pull_request half when twenty runs in a row
+        # on the same code have given the same answer. That comes before this
+        # check becomes one that a merge waits for.
+        continue-on-error: ${{ inputs.plant != '' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) }}
         # tools/dogfood runs `af ci` and nothing else of substance. What it
         # adds is a budget per step, taken from the environment's own event
         # stream, and a JSON record of the run, which is what a ten green
@@ -598,6 +615,23 @@ jobs:
             --scenarios \
             "${oracle[@]}" \
             --record "$GITHUB_WORKSPACE/dogfood-record.json"
+
+      - name: What it found, said out loud
+        # A green job with a finding in it has to say so by itself.
+        if: always() && github.event_name == 'pull_request' && inputs.plant == '' && steps.check.outcome == 'failure'
+        run: |
+          echo "::warning title=Dogfood did not pass::It found something, or could not finish. The comment on the pull request says what. This job stays green only until dogfood gives the same answer every time."
+          {
+            echo "## Dogfood did not pass"
+            echo
+            echo "It found something, or could not finish. This job stays green only until dogfood gives the same answer every time, so read what it found:"
+            echo
+            cat dogfood-report.md 2>/dev/null || echo "There is no report."
+          } | head -c 900000 >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Any other red stays red
+        if: always() && github.event_name == 'pull_request' && inputs.plant == '' && steps.check.outcome == 'failure'
+        run: tools/dogfood/only-findings.sh .
 
       - name: Every check the report promises did run
         # A check that could not start says so in a note, and a note does not
