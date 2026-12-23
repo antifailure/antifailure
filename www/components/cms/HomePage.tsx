@@ -1,11 +1,11 @@
 import { SiteLayout } from "@/components/layout/SiteLayout";
 import {
+  Agents,
   Cost,
-  Customers,
   FirstScreen,
   NextStep,
-  Overview,
-  PullRequest,
+  OneTool,
+  Parts,
   TryIt,
   WorksWith,
 } from "@/components/home/stack/sections";
@@ -24,11 +24,11 @@ import type { SourceSection } from "./SectionGroup";
  */
 const SOURCE_SECTIONS: SourceSection[] = [
   { id: "top", label: "First screen", group: "page", content: <FirstScreen /> },
-  { id: "quick", label: "What Antifailure does", group: "page", content: <Overview /> },
-  { id: "copy", label: "Every pull request", group: "page", content: <PullRequest /> },
-  { id: "check", label: "Try it on your SQL", group: "page", content: <TryIt /> },
+  { id: "parts", label: "What gets tested", group: "page", content: <Parts /> },
+  { id: "tools", label: "One tool", group: "page", content: <OneTool /> },
+  { id: "agents", label: "Agents", group: "page", content: <Agents /> },
   { id: "fits", label: "Works with what you have", group: "page", content: <WorksWith /> },
-  { id: "customers", label: "Customers", group: "page", content: <Customers /> },
+  { id: "check", label: "Check a migration", group: "page", content: <TryIt /> },
   { id: "cost", label: "Plans", group: "page", content: <Cost /> },
   { id: "next", label: "Closing call to action", group: "page", content: <NextStep /> },
 ];

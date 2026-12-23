@@ -15,9 +15,9 @@ const Hero = () => (
     lead="Antifailure makes a temporary copy of your app for each pull request. It runs your migrations, uses your app like a customer would, and tells you what broke before you merge."
     actions={
       <>
-        <Go to={LINKS.quickstart}>Get started</Go>
-        <Go line to={LINKS.docsHome}>
-          Read the docs
+        <Go to={LINKS.requestDemo}>Book a demo</Go>
+        <Go line to={LINKS.quickstart}>
+          Get started
         </Go>
       </>
     }

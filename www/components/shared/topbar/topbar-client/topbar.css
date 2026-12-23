@@ -1,0 +1,46 @@
+/* The announcement, on the same mint and the same grid as the home page. */
+.topbar {
+  border-color: oklch(0.17 0.012 160);
+  background: oklch(0.96 0.026 158);
+}
+/* The floor ends well before the words, and fades on the way. */
+.topbar-floor {
+  position: absolute;
+  top: 0;
+  max-width: none;
+  clip-path: inset(0 max(0px, calc(720px - 50vw + 170px)) 0 0);
+  mask-image: linear-gradient(90deg, #000 0, #000 60px, transparent min(560px, calc(50vw - 170px)));
+}
+.topbar-floor path {
+  fill: none;
+  stroke: oklch(0.3 0.05 155 / 0.28);
+}
+.topbar-floor.left {
+  left: 0;
+}
+.topbar-floor.right {
+  right: 0;
+  transform: scaleX(-1);
+}
+@media (max-width: 480px) {
+  .topbar-floor {
+    mask-image: linear-gradient(90deg, #000 0, transparent calc(50vw - 150px));
+  }
+}
+.topbar-action {
+  margin-left: 6px;
+  text-decoration: underline;
+  text-decoration-color: oklch(0.6 0.19 143);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 4px;
+}
+/* room for the line under the words, which the box would cut off */
+.topbar span:has(> .topbar-action) {
+  margin-block: -6px;
+  padding-block: 6px;
+}
+@media (max-width: 359px) {
+  .topbar-action {
+    display: none;
+  }
+}

@@ -68,11 +68,6 @@
   outline: 2px solid var(--pg-good);
   outline-offset: 3px;
 }
-:where(.hm) :where(.tags, .cmd) button {
-  font: inherit;
-  color: inherit;
-  cursor: pointer;
-}
 .hm code {
   font-family: var(--pg-mono);
   font-size: 0.92em;
@@ -195,84 +190,6 @@
   color: var(--ink);
   font-weight: 500;
 }
-:where(.hm) .first {
-  position: relative;
-  min-height: calc(100svh - var(--head));
-}
-:where(.hm) .first .top {
-  display: grid;
-  grid-template-columns: minmax(0px, 1.5fr) minmax(0px, 1fr);
-  gap: 32px clamp(32px, 5vw, 88px);
-  align-items: end;
-  padding: clamp(24px, 4.4vh, 52px) var(--side) clamp(18px, 3vh, 32px);
-}
-:where(.hm) .first h1 {
-  font-size: clamp(44px, 6.9vw, 116px);
-  line-height: 0.94;
-  letter-spacing: -0.06em;
-}
-:where(.hm) .first h1 span {
-  display: block;
-}
-:where(.hm) .first .say p {
-  font-size: clamp(17px, 1.25vw, 19px);
-  max-width: 32em;
-}
-:where(.hm) .first .acts {
-  margin-top: 18px;
-}
-:where(.hm) .tags {
-  display: grid;
-  grid-template-columns: minmax(0px, 2.18fr) minmax(0px, 1.12fr) minmax(0px, 0.75fr);
-  gap: 8px 32px;
-  align-items: start;
-  margin-inline: var(--side);
-  padding: 12px 0px 0px;
-  border-top: 1px solid var(--pg-line-2);
-  font-size: 15px;
-  line-height: 1.4;
-  font-variant-numeric: tabular-nums;
-}
-:where(.hm) .tag {
-  padding-left: 10px;
-}
-:where(.hm) .tag b {
-  display: block;
-  font-weight: 500;
-  font-size: 17px;
-}
-:where(.hm) .tag span {
-  display: block;
-  color: var(--pg-ink-2);
-}
-:where(.hm) .tag #herosay {
-  color: var(--pg-ink);
-}
-:where(.hm) .tag .time {
-  height: 9px;
-  margin-top: 6px;
-  max-width: 228px;
-}
-:where(.hm) .src {
-  color: var(--ink-2);
-  font-size: 14px;
-  line-height: 1.45;
-}
-:where(.hm) .tags button {
-  height: 34px;
-  margin-top: 2px;
-  padding: 0px;
-  background: none;
-  border: 0px;
-  color: var(--pg-ink-2);
-  font-size: 14px;
-  white-space: nowrap;
-}
-:where(.hm) .tags button:hover {
-  color: var(--pg-ink);
-  text-decoration: underline;
-  text-underline-offset: 0.25em;
-}
 :where(.hm) .time {
   --n: 38;
   --t: 0;
@@ -289,16 +206,6 @@
   background: var(--bars), var(--ink);
   clip-path: inset(0 calc((1 - var(--t)) * 100%) 0 0);
 }
-:where(.hm) .time.lim::after {
-  content: "";
-  position: absolute;
-  left: calc(21.0526% - 2px);
-  top: -7px;
-  bottom: -7px;
-  width: 5px;
-  background: var(--pg-mark);
-  box-shadow: 0 0 0 1px var(--cell);
-}
 :where(.hm) .scale {
   position: relative;
   display: flex;
@@ -308,15 +215,6 @@
   line-height: 20px;
   color: var(--ink-2);
   font-variant-numeric: tabular-nums;
-}
-:where(.hm) .scale .at2 {
-  position: absolute;
-  left: calc(21.0526%);
-  transform: translateX(-50%);
-  color: var(--ink);
-}
-:where(.hm) .lasts {
-  margin-top: 30px;
 }
 :where(.hm) .spec {
   border-top: 1px solid var(--rule);
@@ -339,25 +237,6 @@
 :where(.hm) .spec span {
   color: var(--ink-2);
   font-variant-numeric: tabular-nums;
-}
-:where(.hm) .fix {
-  margin-top: 34px;
-}
-:where(.hm) .fix ol {
-  margin-top: 12px;
-  counter-reset: n 0;
-  border-bottom: 1px solid var(--rule);
-}
-:where(.hm) .fix li {
-  display: flex;
-  gap: 14px;
-  padding: 9px 0px;
-  border-top: 1px solid var(--rule);
-  counter-increment: n 1;
-}
-:where(.hm) .fix li::before {
-  content: counter(n);
-  color: var(--ink-2);
 }
 :where(.hm) .sec {
   --d: clamp(9px, 0.9vw, 13px);
@@ -537,18 +416,6 @@
 :where(.hm) .who > div {
   flex: 0 0 auto;
 }
-:where(.hm) .logos {
-  display: flex;
-  align-items: center;
-  gap: 26px;
-  margin-top: 8px !important;
-}
-:where(.hm) .logos img {
-  display: block;
-  height: 22px;
-  width: auto;
-  filter: grayscale(1) brightness(0);
-}
 :where(.hm) .cost {
   display: grid;
   grid-template-columns: minmax(0px, 0.78fr) minmax(0px, 2fr);
@@ -644,10 +511,6 @@
   position: absolute;
   inset: 0px;
 }
-.hm .first {
-  display: grid;
-  grid-template-rows: auto auto minmax(420px, 1fr);
-}
 @media (min-width: 861px) and (max-height: 780px) {
   .hm h2 {
     font-size: clamp(32px, 3.2vw, 48px);
@@ -659,47 +522,6 @@
     height: 40px;
     line-height: 39px;
   }
-  :where(.hm) .fix {
-    margin-top: 22px;
-  }
-  :where(.hm) .fix li {
-    padding: 6px 0px;
-  }
-  :where(.hm) .first h1 {
-    font-size: clamp(44px, 6.2vw, 92px);
-  }
-  :where(.hm) .first .top {
-    padding-top: 20px;
-    padding-bottom: 14px;
-  }
-  :where(.hm) .first .acts {
-    margin-top: 12px;
-  }
-  :where(.hm) .first .say p {
-    font-size: 16px;
-    line-height: 1.42;
-  }
-  :where(.hm) .first .go {
-    height: 42px;
-  }
-  :where(.hm) .tags {
-    padding-top: 8px;
-    font-size: 14px;
-  }
-  :where(.hm) .tag b {
-    font-size: 16px;
-  }
-  :where(.hm) .tags .src {
-    font-size: 13px;
-    line-height: 1.35;
-  }
-  :where(.hm) .tags button {
-    height: 32px;
-    margin: 0px;
-  }
-  :where(.hm) .lasts {
-    margin-top: 20px;
-  }
 }
 @media (max-width: 860px) {
   .hm {
@@ -707,51 +529,8 @@
     --col: 100%;
     --cut: 0.52;
   }
-  :where(.hm) .first .top {
-    grid-template-columns: minmax(0px, 1fr);
-    gap: 12px;
-    padding: 18px var(--side) 14px;
-  }
-  :where(.hm) .first h1 {
-    font-size: clamp(42px, 12.4vw, 60px);
-  }
-  :where(.hm) .first .say p {
-    font-size: 16px;
-    line-height: 1.4;
-  }
-  :where(.hm) .first .acts {
-    margin-top: 12px;
-    flex-wrap: nowrap;
-  }
   :where(.hm) .go {
     padding: 0px 18px;
-  }
-  :where(.hm) .first .go {
-    height: 46px;
-  }
-  :where(.hm) .tags {
-    grid-template-columns: minmax(0px, 1fr) minmax(0px, 1fr);
-    gap: 6px 14px;
-    padding-top: 8px;
-    font-size: 14px;
-    line-height: 1.35;
-  }
-  :where(.hm) .tag {
-    padding-left: 8px;
-  }
-  :where(.hm) .tag b {
-    font-size: 16px;
-  }
-  :where(.hm) .tag + .tag {
-    padding: 0px 8px 0px 0px;
-    text-align: right;
-  }
-  :where(.hm) .tag span {
-    white-space: nowrap;
-  }
-  :where(.hm) .tag .time {
-    height: 7px;
-    margin-top: 4px;
   }
   :where(.hm) .about {
     grid-area: 1 / 1 / auto / -1;
@@ -760,16 +539,6 @@
     align-items: center;
     gap: 16px;
   }
-  :where(.hm) .tags .src {
-    font-size: 13px;
-    line-height: 1.3;
-  }
-  :where(.hm) .tags button {
-    margin: 0px;
-  }
-  :where(.hm) .lasts {
-    margin-top: 14px;
-  }
   :where(.hm) .spec {
     margin-top: 14px !important;
   }
@@ -777,23 +546,6 @@
     height: 42px;
     line-height: 41px;
     font-size: 16px;
-  }
-  :where(.hm) .fix {
-    margin-top: 16px;
-  }
-  :where(.hm) .fix ol {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 0px 14px;
-    margin-top: 8px;
-    border: 0px;
-  }
-  :where(.hm) .fix li {
-    padding: 7px 0px;
-    gap: 7px;
-    font-size: 14px;
-    white-space: nowrap;
-    letter-spacing: -0.01em;
   }
   :where(.hm) .nt,
   :where(.hm) .nt.big {
@@ -900,37 +652,10 @@
   :where(.hm) .strip {
     height: 92px;
   }
-  .hm .first {
-    grid-template-rows: auto auto 340px;
-    min-height: 0px;
-  }
 }
 @media (max-width: 860px) and (max-height: 739px) {
   .hm {
     --cut: 0.47;
-  }
-  :where(.hm) .first {
-    min-height: calc(100svh - var(--head) + 70px);
-  }
-  :where(.hm) .first h1 {
-    font-size: 42px;
-  }
-  :where(.hm) .first .top {
-    padding-top: 14px;
-    padding-bottom: 10px;
-    gap: 8px;
-  }
-  :where(.hm) .first .say p {
-    font-size: 15px;
-    line-height: 1.36;
-  }
-  :where(.hm) .first .acts {
-    margin-top: 10px;
-  }
-  :where(.hm) .first .go {
-    height: 42px;
-    padding: 0px 15px;
-    font-size: 15px !important;
   }
   :where(.hm) .spec {
     margin-top: 8px !important;
@@ -940,15 +665,6 @@
     line-height: 32px;
     font-size: 15px;
   }
-  :where(.hm) .fix {
-    margin-top: 9px;
-  }
-  :where(.hm) .fix li {
-    padding: 4px 0px;
-  }
-  :where(.hm) .lasts {
-    margin-top: 9px;
-  }
   :where(.hm) .scale {
     margin-top: 5px;
   }
@@ -957,23 +673,13 @@
   }
 }
 @media (max-width: 359px) {
-  :where(.hm) .fix ol {
-    grid-template-columns: minmax(0px, 1fr);
-  }
   :where(.hm) .cmd code {
     font-size: 12px;
-  }
-  :where(.hm) .first .acts {
-    flex-wrap: wrap;
   }
   :where(.hm) .cost dl > div {
     grid-template-columns: minmax(0px, 1fr);
   }
 }
-:where(.hm) .tags {
-  row-gap: 6px;
-}
-:where(.hm) .tags > .tag:first-child,
 :where(.hm) .about {
   grid-row: 1 / span 2;
 }
@@ -991,17 +697,8 @@
   text-underline-offset: 4px;
 }
 @media (max-width: 860px) {
-  :where(.hm) .first h1 {
-    font-size: 11.2vw;
-  }
-  :where(.hm) .tags > .tag:first-child {
-    grid-row: 2;
-  }
   :where(.hm) .about {
     grid-area: 1 / 1 / auto / -1;
-  }
-  :where(.hm) .tag {
-    grid-row: 2;
   }
   :where(.hm) .ask.sec,
   :where(.hm) .said.sec,
@@ -1013,107 +710,6 @@
     padding-block: 48px 20px;
   }
 }
-@media (max-width: 860px) and (max-height: 739px) {
-  :where(.hm) .first h1 {
-    font-size: 11.2vw;
-  }
-  :where(.hm) .first .top {
-    padding-top: 10px;
-    padding-bottom: 8px;
-  }
-  :where(.hm) .tags {
-    row-gap: 3px;
-    padding-top: 5px;
-  }
-}
-:where(.hm) .first h1 {
-  font-size: clamp(40px, 5.05vw, 86px);
-  line-height: 0.98;
-  letter-spacing: -0.055em;
-}
-:where(.hm) .first h1 span {
-  white-space: nowrap;
-}
-:where(.hm) .quick {
-  position: relative;
-  z-index: 2;
-  background: var(--pg-paper);
-  color: var(--pg-ink);
-  min-height: 100svh;
-  padding: calc(var(--head) + clamp(24px, 4.6vh, 56px)) var(--side) clamp(20px, 3.4vh, 40px);
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  border-block: 1px solid var(--pg-line-2);
-}
-:where(.hm) .qh {
-  display: grid;
-  grid-template-columns: minmax(0px, 1.5fr) minmax(0px, 1fr);
-  gap: 16px clamp(32px, 5vw, 88px);
-  align-items: end;
-}
-:where(.hm) .quick ul {
-  margin-top: clamp(18px, 3.4vh, 40px);
-}
-:where(.hm) .quick li {
-  display: grid;
-  grid-template-columns: 66px minmax(150px, 0.5fr) minmax(0px, 1.9fr) 130px;
-  gap: 0px clamp(16px, 2.4vw, 40px);
-  align-items: center;
-  min-height: clamp(54px, 7.6vh, 78px);
-  border-top: 1px solid var(--pg-line-2);
-}
-:where(.hm) .quick li:last-child {
-  border-bottom: 1px solid var(--pg-line-2);
-}
-:where(.hm) .quick b {
-  font-weight: 500;
-  font-size: clamp(19px, 1.6vw, 24px);
-  letter-spacing: -0.03em;
-  line-height: 1.15;
-}
-:where(.hm) .quick li p {
-  font-size: clamp(16px, 1.25vw, 19px);
-  line-height: 1.38;
-}
-:where(.hm) .quick li a {
-  justify-self: end;
-  font-size: 16px;
-  padding: 10px 0px;
-  white-space: nowrap;
-}
-:where(.hm) .quick svg {
-  display: block;
-  overflow: visible;
-  height: clamp(38px, 5vh, 46px);
-  width: auto;
-}
-:where(.hm) .quick .p {
-  fill: var(--pg-paper);
-  stroke: var(--pg-ink);
-  stroke-width: 0.8;
-  stroke-linejoin: round;
-}
-:where(.hm) .quick .p.on {
-  fill: var(--pg-mark);
-}
-:where(.hm) .quick .f {
-  fill: none;
-  stroke: var(--pg-ink);
-  stroke-width: 2;
-  stroke-linejoin: round;
-}
-:where(.hm) .quick li:hover .p.on {
-  fill: var(--pg-ink);
-}
-:where(.hm) .qe {
-  font-size: 16px;
-  color: var(--pg-ink-2);
-  margin-top: clamp(12px, 2.2vh, 24px) !important;
-}
-:where(.hm) .qe a {
-  color: var(--pg-ink);
-}
 :where(.hm) .ask dl {
   grid-template-columns: repeat(4, minmax(0px, 1fr));
 }
@@ -1122,69 +718,9 @@
     grid-template-columns: repeat(2, minmax(0px, 1fr));
   }
 }
-@media (min-width: 861px) {
-  :where(.hm) .ps {
-    display: none;
-  }
-}
 @media (max-width: 860px) {
   :where(.hm) .ask dl {
     grid-template-columns: minmax(0px, 1fr);
-  }
-  :where(.hm) .first {
-    min-height: 0px !important;
-  }
-  :where(.hm) .first .top {
-    display: block;
-    padding: 20px var(--side) 0;
-  }
-  :where(.hm) .first h1 {
-    font-size: clamp(36px, 11vw, 64px) !important;
-    line-height: 1;
-  }
-  :where(.hm) .first h1 span {
-    display: inline;
-    white-space: normal;
-  }
-  :where(.hm) .first .say p {
-    margin-top: 14px;
-    max-width: 34em;
-    font-size: 17px !important;
-    line-height: 1.42 !important;
-  }
-  :where(.hm) .first .acts {
-    gap: 8px;
-    margin-top: 18px !important;
-  }
-  :where(.hm) .first .go {
-    height: 46px !important;
-    font-size: 16px !important;
-  }
-  :where(.hm) .tags {
-    display: flex;
-    justify-content: space-between;
-    margin: 20px var(--side) 0;
-    border: 0px;
-    font-size: 14px;
-    padding: 0px !important;
-  }
-  :where(.hm) .tags .tag {
-    padding: 0px !important;
-  }
-  :where(.hm) .tag b {
-    font-size: 17px;
-  }
-  :where(.hm) .tag .time {
-    width: 162px;
-    max-width: none;
-    margin-left: auto;
-  }
-  :where(.hm) .first .fig {
-    display: block;
-    position: relative;
-    height: clamp(196px, -456px + 100svh, 400px);
-    min-height: 0px;
-    margin: 0px;
   }
   :where(.hm) .about {
     display: flex;
@@ -1194,10 +730,6 @@
     margin: 0 var(--side);
     padding: 6px 0px 10px;
     border-top: 1px solid var(--pg-line-2);
-  }
-  :where(.hm) .about .src {
-    font-size: 13px;
-    line-height: 1.35;
   }
   :where(.hm) .about button {
     flex: 0 0 auto;
@@ -1220,130 +752,11 @@
     font-language-override: inherit;
     font-size: 14px;
   }
-  :where(.hm) .fig canvas,
-  :where(.hm) .pic canvas {
+  :where(.hm) .fig canvas {
     position: absolute;
     inset: 0px;
     width: 100%;
     height: 100%;
-  }
-  :where(.hm) .pic .notes {
-    position: absolute;
-    inset: 0px;
-  }
-  .hm-failed :where(.hm) :is(.pic, .first .fig) {
-    display: none;
-  }
-  :where(.hm) .quick {
-    min-height: 0px;
-    padding: 40px var(--side) 36px;
-    background: var(--pg-mint);
-  }
-  :where(.hm) .qh {
-    display: block;
-  }
-  :where(.hm) .qh h2,
-  :where(.hm) .ps > h2 {
-    font-size: clamp(31px, 8.6vw, 48px);
-    line-height: 1.04;
-  }
-  :where(.hm) .quick ul {
-    margin-top: 20px;
-  }
-  :where(.hm) .quick li {
-    grid-template-columns: 46px minmax(0px, 1fr);
-    gap: 0px 14px;
-    padding: 8px 0px 9px;
-    min-height: 58px;
-    align-content: center;
-  }
-  :where(.hm) .quick svg {
-    grid-row: 1 / span 2;
-    width: 46px;
-    height: auto;
-  }
-  :where(.hm) .quick b {
-    font-size: 17px;
-  }
-  :where(.hm) .quick li a {
-    justify-self: start;
-    font-size: 17px;
-    padding: 0px;
-    color: var(--pg-ink);
-    text-decoration-color: var(--pg-line-2);
-  }
-  :where(.hm) .quick li p {
-    font-size: 15px;
-    line-height: 1.35;
-    color: var(--pg-ink-2);
-  }
-  :where(.hm) .ps {
-    background: var(--pg-paper);
-    padding-top: 44px;
-  }
-  :where(.hm) .ps > h2 {
-    margin: 0 var(--side) 26px;
-  }
-  :where(.hm) .st {
-    padding: 30px var(--side);
-    border-top: 1px solid var(--pg-line-2);
-  }
-  :where(.hm) .st h3 {
-    font-size: clamp(25px, 6.9vw, 36px);
-    line-height: 1.08;
-  }
-  :where(.hm) .st > p {
-    margin-top: 10px;
-    font-size: 17px;
-    line-height: 1.42;
-    max-width: 34em;
-  }
-  :where(.hm) .pic {
-    position: relative;
-    height: clamp(290px, 78vw, 460px);
-    margin: 14px calc(var(--side) * -1) -8px;
-  }
-  :where(.hm) .pic.wide {
-    height: clamp(210px, 58vw, 440px);
-  }
-  :where(.hm) .st .lasts {
-    margin-top: 18px;
-  }
-  :where(.hm) .st .time {
-    height: 24px;
-  }
-  :where(.hm) .ans {
-    --d: 9px;
-    margin-top: 22px;
-    padding: 16px 16px 6px;
-  }
-  :where(.hm) .ans b {
-    font-weight: 500;
-  }
-  :where(.hm) .ans > p {
-    font-size: 17px;
-    line-height: 1.4;
-  }
-  :where(.hm) .ans h4 {
-    margin: 16px 0px 0px;
-    font-weight: 500;
-    font-size: 17px;
-  }
-  :where(.hm) .ans ol {
-    margin-top: 8px;
-    counter-reset: n 0;
-  }
-  :where(.hm) .ans li {
-    display: flex;
-    gap: 12px;
-    padding: 9px 0px;
-    border-top: 1px solid var(--pg-line-2);
-    font-size: 16px;
-    counter-increment: n 1;
-  }
-  :where(.hm) .ans li::before {
-    content: counter(n);
-    color: var(--pg-ink-2);
   }
   :where(.hm) .ask dl > div {
     display: grid;
@@ -1362,111 +775,9 @@
     min-width: 0px;
   }
 }
-@media (min-width: 600px) and (max-width: 860px) {
-  :where(.hm) .st:has(.pic) {
-    display: grid;
-    grid-template-columns: minmax(0px, 1fr) minmax(0px, 1.25fr);
-    grid-template-rows: auto 1fr auto;
-    column-gap: 24px;
-  }
-  :where(.hm) .st:has(.pic) > * {
-    grid-column: 1;
-  }
-  :where(.hm) .st:has(.pic) > .pic {
-    grid-area: 1 / 2 / span 3;
-    margin: 0px;
-    height: 330px;
-  }
-}
 @media (max-width: 359px) {
-  :where(.hm) .first .acts {
-    flex-wrap: nowrap;
-  }
-  :where(.hm) .first .go {
-    padding: 0px 12px !important;
-    font-size: 14px !important;
-  }
-  :where(.hm) .tag .time {
-    width: 140px;
-  }
   :where(.hm) .ask dl > div {
     grid-template-columns: minmax(0px, 1fr);
-  }
-}
-@media (max-width: 860px) {
-  :where(.hm) .quick .qe {
-    margin-top: 18px;
-    font-size: 16px;
-  }
-}
-:where(.hm) .first .say p {
-  font-size: clamp(20px, 1.7vw, 26px);
-  letter-spacing: -0.02em;
-  line-height: 1.3;
-}
-:where(.hm) .quick b a {
-  text-decoration-color: var(--pg-line-2);
-}
-:where(.hm) .quick b a:hover {
-  text-decoration-color: currentcolor;
-}
-:where(.hm) .quick .qe {
-  margin-top: 20px;
-}
-@media (min-width: 861px) {
-  :where(.hm) .quick li {
-    grid-template-columns: 66px minmax(200px, 0.62fr) minmax(0px, 1.4fr);
-  }
-  :where(.hm) .quick li p {
-    font-size: clamp(17px, 1.45vw, 21px);
-    color: var(--pg-ink-2);
-  }
-  :where(.hm) .quick b {
-    font-size: clamp(20px, 1.8vw, 26px);
-  }
-  :where(.hm) .qh {
-    display: block;
-  }
-  :where(.hm) #copy .lasts {
-    margin-top: 26px;
-  }
-}
-@media (max-width: 860px) {
-  :where(.hm) .first .say p {
-    font-size: 19px !important;
-  }
-}
-:where(.hm) .quick b a {
-  justify-self: start;
-  font-size: inherit !important;
-  padding: 0px !important;
-}
-@media (max-width: 860px) {
-  :where(.hm) .first .fig {
-    height: clamp(250px, 76vw, 460px);
-  }
-  :where(.hm) .tags {
-    margin-top: 16px;
-  }
-}
-@media (max-width: 860px) {
-  :where(.hm) .quick li {
-    transition: background-color 0.25s;
-    margin-inline: calc(var(--side) * -1);
-    padding-inline: var(--side);
-  }
-  :where(.hm) .quick .p {
-    transition:
-      transform 0.35s cubic-bezier(0.2, 0.7, 0.2, 1),
-      fill 0.25s;
-  }
-  :where(.hm) .quick li.lit .p.on {
-    fill: var(--m-live);
-    transform: translateX(5px);
-  }
-  :where(.hm) .quick li p {
-    text-wrap: pretty;
-    max-width: none !important;
   }
 }
 :where(.hm) .mode {
@@ -1509,7 +820,6 @@
   --story: calc(var(--col) - var(--side) - var(--gut)) minmax(0, 1fr);
 }
 .hm .sec.sec h2,
-.hm .quick h2,
 .hm .said blockquote {
   font-size: var(--h2);
   letter-spacing: -0.05em;
@@ -1545,11 +855,6 @@
   column-gap: var(--gut);
 }
 @media (min-width: 861px) {
-  .hm .first .top {
-    grid-template-columns: var(--mid);
-    column-gap: var(--gut);
-    padding-block: clamp(32px, 4.6vh, 56px) clamp(24px, 3.4vh, 40px);
-  }
   .hm .try .head,
   .hm .next .sec.sec {
     grid-template-columns: var(--mid);
@@ -1599,36 +904,6 @@
   .hm .note {
     margin-top: 12px !important;
   }
-  .hm .quick {
-    min-height: calc(100svh - var(--head));
-    padding: var(--v) var(--side);
-    justify-content: flex-start;
-  }
-  .hm .quick ul {
-    margin-top: var(--g);
-    flex: 1 1 0%;
-    display: grid;
-    grid-auto-rows: minmax(60px, 1fr);
-  }
-  .hm .quick li {
-    min-height: 0px;
-    grid-template-columns: calc(var(--col) - var(--side) - var(--gut)) minmax(0, 1fr);
-    column-gap: var(--gut);
-    position: relative;
-  }
-  .hm .quick li svg {
-    grid-area: 1 / 1;
-  }
-  .hm .quick li b {
-    grid-area: 1 / 1;
-    padding-left: 92px;
-  }
-  .hm .quick li p {
-    grid-area: 1 / 2;
-  }
-  .hm .quick .qe {
-    margin-top: 24px;
-  }
 }
 @media (max-width: 860px) {
   .hm {
@@ -1636,15 +911,6 @@
     --g: 24px;
     --h2: clamp(28px, 8.1vw, 48px);
     --gut: 20px;
-  }
-  .hm .quick {
-    padding-block: var(--v);
-  }
-  .hm .quick ul {
-    margin-top: var(--g);
-  }
-  .hm .quick .qe {
-    margin-top: 20px;
   }
   .hm .try .head {
     gap: 12px;
@@ -1665,12 +931,6 @@
   .hm .cost dl > div {
     padding: 16px;
   }
-  .hm .ps > .st {
-    padding-block: var(--v);
-  }
-  .hm .st > .pane {
-    margin-top: var(--g);
-  }
   .hm .next .acts {
     margin-top: var(--g);
   }
@@ -1689,12 +949,6 @@
   border-radius: 999px;
   font-size: 15px;
   padding-inline: 20px;
-}
-@media (min-width: 861px) {
-  .hm .about .src a {
-    display: block;
-    width: max-content;
-  }
 }
 .hm .bx-sent {
   display: none;
@@ -1754,14 +1008,6 @@
     margin-top: 20px;
   }
 }
-@media (max-width: 860px) {
-  .hm .tags {
-    margin-top: 28px;
-  }
-  .hm .first .fig {
-    height: clamp(236px, 70vw, 460px);
-  }
-}
 .hm .cost dl > div {
   display: flex;
   flex-direction: column;
@@ -1776,14 +1022,6 @@
   .hm .cost dl > div {
     display: grid;
   }
-}
-.hm .tags {
-  border-top: 0px;
-  padding-top: 0px;
-}
-.hm .tags .tag {
-  padding-left: 0px;
-  border-left: 0px;
 }
 :where(.hm) .whole {
   padding: clamp(40px, 4vw, 68px) var(--side) clamp(44px, 4.4vw, 76px);
@@ -1877,32 +1115,18 @@
 .hm .two .cell .fig {
   height: clamp(320px, 31vw, 520px);
 }
-:where(.hm) .cell .lasts {
-  order: 2;
-  margin-top: 12px !important;
-}
 :where(.hm) .cell .more {
   order: 3;
   margin-top: auto;
   padding-top: 18px;
   font-size: 16px;
 }
-:where(.hm) .cell .spec,
-:where(.hm) .cell .fix {
+:where(.hm) .cell .spec {
   margin-top: 18px !important;
 }
 :where(.hm) .cell .spec li {
   font-size: 15px;
   gap: 8px;
-}
-:where(.hm) .cell .fix li {
-  font-size: 15px;
-  height: 46px;
-  align-items: center;
-  padding: 0px;
-}
-:where(.hm) .cell .fix ol {
-  margin: 0px;
 }
 @media (min-width: 861px) and (max-width: 1180px) {
   :where(.hm) .four {
@@ -1921,31 +1145,6 @@
     margin-left: 0px;
   }
 }
-@media (max-width: 860px) {
-  .hm .first {
-    display: block;
-  }
-}
-.hm .tags {
-  border-top: 0px;
-  padding-top: 0px;
-}
-.hm .tags .tag {
-  padding-left: 0px;
-  border-left: 0px;
-}
-@media (min-width: 861px) {
-  .hm .first {
-    min-height: min(calc(100svh - var(--head)), 58vw);
-  }
-  .hm .quick.quick {
-    min-height: 0px;
-  }
-  .hm .quick ul {
-    flex: 0 0 auto;
-    grid-auto-rows: 64px;
-  }
-}
 .hm .whole {
   padding: var(--v) var(--side) calc(var(--v) + var(--d));
 }
@@ -1956,18 +1155,12 @@
   margin-bottom: var(--g);
 }
 @media (min-width: 861px) {
-  :where(.hm) .cell .spec,
-  :where(.hm) .cell .fix,
-  :where(.hm) .cell .fix ol {
+  :where(.hm) .cell .spec {
     flex: 1 1 0%;
     display: grid;
     grid-auto-rows: 1fr;
   }
-  :where(.hm) .cell .fix {
-    grid-template-rows: 1fr;
-  }
-  :where(.hm) .cell .spec li,
-  :where(.hm) .cell .fix li {
+  :where(.hm) .cell .spec li {
     height: auto;
     min-height: 46px;
     align-items: center;
@@ -1980,42 +1173,20 @@
     margin-top: auto;
   }
 }
-@media (max-width: 860px) {
-  .hm .quick.quick {
-    position: relative;
-    padding-top: calc(var(--v) + 28px);
-  }
-  :where(.hm) .pic[data-pic="copy"] {
-    height: clamp(236px, 66vw, 420px);
-  }
-}
 @media (min-width: 861px) {
   .hm {
     --mid: calc((100% - 64px) * 0.53827) minmax(0, 1fr);
   }
-  .hm .first h1 {
-    font-size: min(5.05vw, 9.6vh + 1.4vw, 108px);
-  }
+  /* The headline is one line across the page. Under it the sentence and the buttons share a row, on the same two
+     columns as the two drawings. */
+  /* The names belong to the drawings under them, so they stand nearer to those than to the headline. */
   .hm .about {
     justify-self: end;
     text-align: right;
   }
-  .hm .about .src a {
-    display: inline;
-  }
   .hm .try .head.head {
     grid-template-columns: minmax(0px, 1fr);
     row-gap: 14px;
-  }
-  .hm .quick.quick {
-    position: relative;
-    padding-top: calc(var(--v) + 28px);
-  }
-  .hm .tags {
-    grid-template-columns: minmax(0px, 2.18fr) minmax(0px, 0.87fr) minmax(0px, 1fr);
-  }
-  .hm .about .src {
-    white-space: nowrap;
   }
 }
 .hm .next .strip.strip {
@@ -2038,15 +1209,11 @@
 .hm .next .strip canvas {
   display: none !important;
 }
-.hm .quick.quick {
-  border: 0px;
-}
 .hm .whole {
   position: relative;
   padding-top: calc(var(--v) + 28px);
 }
-.hm .whole::before,
-.hm .quick.quick::before {
+.hm .whole::before {
   content: "";
   position: absolute;
   left: 0px;
@@ -2068,7 +1235,6 @@
 .hm-alive .hm .sec:not(.next *)::before,
 .hm-alive .hm .next::before,
 .hm-alive .hm .whole::before,
-.hm-alive .hm .quick.quick::before,
 .hm-alive .hm .next .strip.strip {
   background:
     linear-gradient(
@@ -2089,7 +1255,6 @@
 .hm-alive.hm-awake .hm .sec:not(.next *)::before,
 .hm-alive.hm-awake .hm .next::before,
 .hm-alive.hm-awake .hm .whole::before,
-.hm-alive.hm-awake .hm .quick.quick::before,
 .hm-alive.hm-awake .hm .next .strip.strip {
   animation: hm-strip 9s linear 5;
 }
@@ -2102,8 +1267,7 @@
       0px 0px;
   }
 }
-.hm-alive :where(.hm) .cell :is(.spec, .fix) li,
-.hm-alive :where(.hm) .st .ans li {
+.hm-alive :where(.hm) .cell .spec li {
   position: relative;
 }
 .hm-alive :where(.hm) :is(.spec, ol).pass > li::after {
@@ -2132,11 +1296,6 @@
     opacity: 0;
   }
 }
-.hm-alive :where(.hm) .quick .p {
-  transition:
-    transform 0.35s cubic-bezier(0.2, 0.7, 0.2, 1),
-    fill 0.35s;
-}
 .hm-alive :where(.hm) .bx-go svg,
 .hm-alive .hm .go {
   transition:
@@ -2147,16 +1306,6 @@
   transform: translateY(1px);
 }
 @media (hover: hover) and (pointer: fine) {
-  .hm-alive :where(.hm) .quick li:hover .p.on {
-    fill: var(--m-live);
-    transform: translateX(7px);
-  }
-  .hm-alive :where(.hm) .quick li p {
-    transition: color 0.2s;
-  }
-  .hm-alive :where(.hm) .quick li:hover p {
-    color: var(--pg-ink);
-  }
   .hm-alive .hm :is(.face, .cost .pane) {
     transition: transform 0.3s cubic-bezier(0.2, 0.7, 0.2, 1);
   }
@@ -2176,15 +1325,6 @@
     --head: 93px;
   }
 }
-.hm .sm {
-  display: none;
-}
-.hm .tag .lg {
-  display: inline;
-}
-.hm .first > .about {
-  display: none;
-}
 .hm [data-calm-toggle] {
   visibility: hidden;
 }
@@ -2198,31 +1338,16 @@
   max-width: 100%;
 }
 /* No graphics on this computer: the words carry the page and no empty frame is left behind. */
-.hm-failed .hm :is(.fig, .pic, [data-calm-toggle]) {
+.hm-failed .hm :is(.fig, [data-calm-toggle]) {
   display: none;
-}
-.hm-failed .hm .first {
-  display: block;
-  min-height: 0;
-  padding-bottom: var(--v);
 }
 @media (max-width: 860px) {
   .hm .whole,
-  .hm .lg,
-  .hm .tag .lg,
-  .hm .tags .about {
+  .hm .lg {
     display: none;
-  }
-  .hm .first > .about {
-    display: flex;
   }
 }
 /* The two buttons of the first screen side by side, inside the margins, on the narrowest phones. */
-@media (max-width: 374px) {
-  .hm .first .go {
-    padding-inline: 14px;
-  }
-}
 /* The answer of the SQL box fills the pane: the dark side starts at the line above it and ends at the pane's edge. */
 .hm .bx-answer {
   margin-top: 0;
@@ -2231,4 +1356,653 @@
 }
 .hm .bx-found {
   padding-bottom: 8px;
+}
+/* Three plans side by side on a small laptop: the price keeps its line and "a month" goes under it. */
+@media (min-width: 861px) and (max-width: 1100px) {
+  .hm .cost dl > div {
+    padding-inline: 16px;
+  }
+  .hm .cost .price {
+    margin-top: 0;
+    font-size: 23px;
+  }
+  .hm .cost .price small {
+    display: block;
+    min-height: 20px;
+    margin-top: 8px;
+  }
+}
+/* The buttons come first in the closing section, the command for the terminal under them. */
+@media (min-width: 861px) {
+  .hm .next .do .acts {
+    margin-top: 0;
+  }
+  .hm .next .do .cmd {
+    margin-top: 24px;
+  }
+}
+
+/* ---------- the first screen: the words on the left, the copy of the app on its own ground on the right ---------- */
+.hm .front {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  border-bottom: 1px solid var(--pg-ink);
+}
+.hm .front .words {
+  display: flex;
+  flex-direction: column;
+  padding: 32px var(--side) 28px;
+}
+.hm .front h1 {
+  font-size: clamp(34px, 10.2vw, 64px);
+  line-height: 0.96;
+  letter-spacing: -0.055em;
+}
+.hm .front h1 span {
+  display: block;
+  white-space: nowrap;
+}
+.hm .front .lead {
+  max-width: 33em;
+  margin-top: 20px;
+  color: var(--pg-ink-2);
+  font-size: clamp(18px, 1.4vw, 22px);
+  letter-spacing: -0.015em;
+  line-height: 1.42;
+}
+.hm .front .acts {
+  margin-top: 26px;
+}
+.hm .front .proof {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  align-items: center;
+  gap: 18px;
+  margin-top: 32px;
+  padding-top: 22px;
+  border-top: 1px solid var(--pg-line-2);
+}
+.hm .front .room {
+  display: none;
+}
+.hm .front .who-face {
+  width: 76px;
+  height: 76px;
+  border-radius: 50%;
+  object-fit: cover;
+  filter: grayscale(1);
+}
+.hm .front .proof p {
+  margin: 0;
+  color: var(--pg-ink-2);
+  font-size: 15px;
+  line-height: 1.4;
+}
+.hm .front .proof .ran {
+  margin-bottom: 6px;
+  color: var(--pg-ink);
+  font-size: clamp(18px, 1.5vw, 23px);
+  letter-spacing: -0.025em;
+  line-height: 1.22;
+  text-wrap: balance;
+}
+.hm .front .proof a {
+  color: var(--pg-ink);
+}
+@media (min-width: 1100px) {
+  .hm .front {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 6.4fr);
+    /* the band under it ends exactly at the bottom of the window */
+    min-height: min(calc(100svh - var(--head) - 36px), 1320px);
+  }
+  .hm .front .words {
+    padding: clamp(24px, 4.4vh, 72px) clamp(28px, 3vw, 56px) clamp(18px, 2.6vh, 36px) var(--side);
+  }
+  .hm .front h1 {
+    font-size: min(4.45vw, 10.5vh, 92px);
+  }
+  .hm .front .lead {
+    margin-top: clamp(18px, 3vh, 30px);
+  }
+  .hm .front .proof {
+    margin-top: 0;
+  }
+  /* whatever height the words leave goes to the drawing, and a window too low for it goes without */
+  .hm .front .room {
+    display: block;
+    flex: 1 1 0;
+    min-height: 0;
+    margin-bottom: 14px;
+    container-type: size;
+  }
+  .hm .front .room .shot {
+    height: 100%;
+    object-fit: contain;
+    object-position: 0 60%;
+  }
+  @container (max-height: 83px) {
+    .hm .front .room .shot {
+      display: none;
+    }
+  }
+  .hm .front .acts {
+    margin-bottom: clamp(10px, 2.4vh, 40px);
+  }
+  .hm .steps4 {
+    border-left: 1px solid var(--pg-ink);
+  }
+}
+
+/* ---------- a coding agent at work ---------- */
+.hm .chat {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  margin: 0;
+  border-top: 1px solid var(--pg-ink);
+  background: oklch(0.978 0.016 155);
+  font-size: 16px;
+  line-height: 1.4;
+}
+/* on the line of the first message, which stands on the right */
+.hm .chat figcaption {
+  position: absolute;
+  top: 24px;
+  left: var(--in);
+  color: var(--pg-ink-2);
+  font-size: 15px;
+}
+.hm .chat .type span {
+  color: var(--pg-ink-2);
+}
+.hm .chat b {
+  font-weight: 500;
+}
+.hm .chat ol {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 16px var(--in) 14px;
+}
+.hm .chat .you {
+  align-self: flex-end;
+  padding: 8px 16px;
+  border-radius: 18px 18px 4px;
+  background: oklch(0.89 0.065 152);
+}
+.hm .chat code {
+  font-family: var(--pg-mono);
+  font-size: 14px;
+}
+.hm .chat .call {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.hm .chat .bad b {
+  color: oklch(0.5 0.18 33);
+}
+.hm .chat .call code {
+  overflow: hidden;
+  margin-left: auto;
+  color: var(--pg-ink-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hm .chat .edit {
+  background: var(--pg-paper);
+  border: 1px solid var(--pg-line-2);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.hm .chat .edit p {
+  padding: 6px 14px;
+  font-size: 15px;
+}
+.hm .chat :is(del, ins) {
+  display: block;
+  padding: 3px 14px;
+  text-decoration: none;
+}
+.hm .chat del {
+  background: oklch(0.93 0.04 30);
+}
+.hm .chat ins {
+  background: oklch(0.93 0.06 150);
+}
+.hm .chat del::before {
+  content: "\2212\00a0";
+}
+.hm .chat ins::before {
+  content: "+\00a0";
+}
+.hm .chat .type {
+  background: var(--pg-paper);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 var(--in) 16px;
+  padding: 5px 5px 5px 16px;
+  border: 1px solid var(--pg-line-2);
+  border-radius: 12px;
+}
+.hm .chat .type svg {
+  width: 32px;
+  height: 32px;
+}
+.hm .chat circle {
+  fill: var(--pg-ink);
+}
+.hm .chat .type path {
+  fill: none;
+  stroke: var(--pg-paper);
+  stroke-width: 2.2;
+}
+/* the people who test: a name and a line, with the drawing beside them */
+.hm.in .cell.tester {
+  display: grid;
+  gap: 20px;
+  align-items: center;
+}
+.hm .tester > .shot {
+  order: -1;
+  margin: 0;
+}
+@media (max-width: 599px) {
+  .hm .chat figcaption {
+    position: static;
+    padding: 14px var(--in) 0;
+  }
+  .hm .chat .call {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+  .hm .chat .call span {
+    flex: 1;
+  }
+  .hm .chat .call code {
+    flex-basis: 100%;
+    padding-left: 30px;
+  }
+}
+@media (min-width: 1200px) {
+  .hm.in .cell.tester {
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+    padding-block: 20px;
+  }
+  .hm .tester > div {
+    align-self: start;
+  }
+  /* two lines each, so the texts and the links under them line up */
+  .hm .tester h3 {
+    max-width: 7em;
+  }
+  .hm .tester > .shot {
+    order: 0;
+  }
+  .hm .tester .more {
+    padding-top: 12px;
+  }
+}
+@media (min-width: 861px) {
+  .hm .chat {
+    border-top: 0;
+    border-left: 1px solid var(--pg-ink);
+  }
+  .hm .lean .cell > .shot {
+    flex: 1 1 0;
+    min-height: 150px;
+    margin: 12px 0 0;
+    object-fit: contain;
+    object-position: 0 50%;
+  }
+}
+
+/* ---------- the four steps beside the headline ---------- */
+.hm .steps4 {
+  display: grid;
+  grid-auto-rows: 1fr;
+  border-top: 1px solid var(--pg-ink);
+  background: var(--pg-mint);
+  --cell: var(--pg-mint);
+}
+.hm .steps4 > li {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 20px var(--side) 18px;
+}
+.hm .steps4 > li + li {
+  border-top: 1px solid var(--pg-line-2);
+}
+.hm .steps4 h2 {
+  font-size: clamp(21px, 1.75vw, 30px);
+  letter-spacing: -0.04em;
+  line-height: 1.1;
+}
+.hm .steps4 > li > p {
+  margin-top: 6px;
+  color: oklch(0.36 0.02 160);
+  font-size: clamp(15px, 1.1vw, 18px);
+  line-height: 1.4;
+}
+/* the message: who it is from, what was tried, what to do */
+.hm .note4 {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  max-height: 280px;
+  margin-top: 14px;
+  border: 1px solid var(--pg-ink);
+  background: var(--pg-paper);
+  font-size: clamp(16px, 1.2vw, 19px);
+  line-height: 1.35;
+}
+.hm .note4 > *,
+.hm .note4 li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.hm .note4 > p {
+  padding: 9px 16px;
+}
+.hm .note4 b {
+  font-weight: 500;
+}
+.hm .note4 .from {
+  border-bottom: 1px solid var(--pg-line-2);
+  font-size: 15px;
+}
+.hm .note4 .from svg {
+  width: 16px;
+  height: 16px;
+}
+.hm .note4 .from path {
+  fill: none;
+  stroke: var(--pg-mark);
+  stroke-width: 2.6;
+}
+.hm .note4 .from span {
+  margin-left: auto;
+  color: var(--pg-ink-2);
+}
+.hm .note4 ul {
+  flex: 1;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: space-evenly;
+  gap: 4px;
+  padding: 8px 16px;
+}
+.hm .note4 .fix {
+  gap: 0.3em;
+  border-top: 1px solid var(--pg-line-2);
+  background: oklch(0.95 0.035 155);
+}
+.hm .tried {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 3px;
+  border-radius: 50%;
+  background: var(--pg-mark);
+}
+.hm .tried.bad {
+  background: oklch(0.72 0.18 42);
+}
+.hm .tried path {
+  fill: none;
+  stroke: var(--pg-ink);
+  stroke-width: 2.4;
+}
+@media (min-width: 600px) {
+  .hm .steps4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .hm .steps4 > li + li {
+    border-top: 0;
+  }
+  .hm .steps4 > li:nth-child(n + 3) {
+    border-top: 1px solid var(--pg-line-2);
+  }
+  .hm .steps4 > li:nth-child(even) {
+    border-left: 1px solid var(--pg-line-2);
+  }
+}
+@media (min-width: 1100px) {
+  .hm .steps4 {
+    border-top: 0;
+  }
+  .hm .steps4 > li {
+    padding: clamp(14px, 2.4vh, 26px) clamp(16px, 1.6vw, 28px) clamp(10px, 1.6vh, 20px);
+  }
+}
+.hm .shot {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.hm .steps4 .shot {
+  flex: 1 1 0;
+  min-height: 0;
+  max-height: 340px;
+  margin-top: 14px;
+  object-fit: contain;
+}
+.hm .cell > .shot {
+  margin: 28px auto 8px;
+}
+@media (min-width: 1100px) {
+  .hm .steps4 .shot {
+    max-height: 27vh;
+  }
+}
+/* three buttons on one line beside the four steps on a small laptop */
+@media (min-width: 1100px) and (max-width: 1420px) {
+  .hm .front .go {
+    padding-inline: 17px;
+    font-size: 15px !important;
+  }
+  .hm .front .acts {
+    gap: 8px;
+  }
+}
+
+/* ---------- works with what you have ---------- */
+.hm.in .cell.fit {
+  display: grid;
+  gap: 24px;
+  align-items: center;
+}
+.hm .fit > .shot {
+  order: -1;
+  margin: 0;
+}
+.hm .fit ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 20px;
+  margin-top: 20px;
+}
+.hm .fit li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 16px;
+  line-height: 24px;
+}
+.hm .fit li img {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+/* ---------- the line at the closed door ---------- */
+.hm .try .head.shut {
+  display: grid;
+  gap: 24px var(--gut);
+  align-items: end;
+}
+.hm .try .shut p {
+  max-width: 33em;
+  margin-top: 16px;
+  color: oklch(0.36 0.02 160);
+  font-size: clamp(17px, 1.35vw, 21px);
+  line-height: 1.45;
+}
+@media (min-width: 861px) {
+  .hm.in .cell.fit {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  }
+  /* names in one row stand on one line, whatever the length of the text under them */
+  .hm .fit > div {
+    align-self: start;
+  }
+  .hm .fit > .shot {
+    order: 0;
+  }
+  .hm .try .head.head.shut {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+  }
+}
+@media (min-width: 861px) and (max-width: 1180px) {
+  .hm.in .cell.fit {
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+  }
+  .hm .fit > .shot {
+    order: -1;
+  }
+}
+/* one column on a tablet: the drawings keep to a size that suits them */
+@media (max-width: 860px) {
+  .hm :is(.fit, .tester, .lean .cell) > .shot {
+    max-width: 440px;
+    margin-inline: 0;
+  }
+  .hm .chat .call code {
+    letter-spacing: -0.04em;
+  }
+}
+@media (min-width: 861px) and (max-width: 1199px) {
+  .hm .tester > .shot {
+    height: 170px;
+    object-fit: contain;
+    object-position: 0 50%;
+  }
+}
+/* the first cell is as wide as the ones under it, so the lines between them meet */
+@media (min-width: 861px) {
+  .hm .two.lean.lean {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  }
+  .hm.in .two.lean .cell {
+    padding-block: 20px;
+  }
+  .hm.in .two.lean .cell h3 {
+    font-size: clamp(23px, 1.85vw, 34px);
+  }
+  .hm .lean .cell > .more {
+    padding-top: 14px;
+  }
+}
+/* who uses it, beside what one of them says about it */
+.hm .front .trust {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  gap: 18px;
+}
+.hm .front .trust img {
+  width: auto;
+  height: 17px;
+  filter: grayscale(1) brightness(0);
+}
+.hm .front .trust img + img {
+  height: 25px;
+}
+@media (min-width: 560px) {
+  .hm .front .proof {
+    grid-template-columns: 76px minmax(0, 1fr) auto;
+  }
+  .hm .front .trust {
+    grid-column: auto;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 7px;
+    padding-left: 18px;
+    border-left: 1px solid var(--pg-line-2);
+  }
+}
+/* "Explain like I'm 5" speaks up once, when the page opens, and is quiet from then on */
+.hm .front .go.simple {
+  gap: 8px;
+  background: oklch(0.93 0.05 153);
+}
+.hm .front .go.simple img {
+  width: auto;
+  height: 24px;
+}
+.hm .front .go.simple:hover {
+  background: var(--pg-mark);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .hm .front .go.simple {
+    animation: hm-hello 5s 700ms var(--out) 1 backwards;
+  }
+}
+@keyframes hm-hello {
+  0% {
+    transform: none;
+    background: oklch(0.93 0.05 153);
+  }
+  5% {
+    transform: translateY(-9px) rotate(-1.5deg);
+    background: var(--pg-mark);
+  }
+  10% {
+    transform: none;
+  }
+  14% {
+    transform: translateY(-4px);
+  }
+  18%,
+  80% {
+    transform: none;
+    background: var(--pg-mark);
+  }
+  100% {
+    background: oklch(0.93 0.05 153);
+  }
+}
+/* the three buttons keep to one line beside the steps, and the first two on the smallest phones */
+@media (min-width: 1100px) and (max-width: 1260px) {
+  .hm .front .go.simple img {
+    display: none;
+  }
+}
+@media (max-width: 359px) {
+  .hm .front .go {
+    padding-inline: 14px;
+  }
+}
+/* a small tablet or an open folding phone: one card to a row, with the drawing beside its text */
+@media (min-width: 600px) and (max-width: 860px) {
+  .hm.in :is(.cell.fit, .cell.tester) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+    gap: 28px;
+  }
+  .hm :is(.fit, .tester) > .shot {
+    order: 0;
+  }
+}
+@media (min-width: 861px) and (max-width: 1180px) {
+  .hm .fit > .shot {
+    height: clamp(200px, 25vw, 290px);
+    object-fit: contain;
+    object-position: 0 50%;
+  }
 }

@@ -29,7 +29,7 @@ export const CTA = {
   // The filled action on the old page, because it is the only plan a visitor
   // can start without somebody else's permission.
   community: { url: QUICKSTART, text: 'Start the quickstart' },
-  team: { url: '/request-demo', text: 'Request a demo' },
+  team: { url: '/request-demo', text: 'Book a demo' },
   // The calendar on /contact, which is the one route on the site that reaches
   // a person on a known day.
   enterprise: { url: '/contact#book', text: 'Talk to us' },

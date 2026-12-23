@@ -62,7 +62,7 @@ function PagesClose() {
           </div>
           <div className="flex min-w-0 flex-wrap items-center justify-end gap-4 xl:justify-start md:w-full md:flex-col md:items-stretch md:gap-y-3">
             <Button href="/request-demo" theme="filled">
-              Request a demo
+              Book a demo
             </Button>
             <Button href="/docs/reference/mcp" theme="outlined">
               Connect your agent
@@ -122,7 +122,7 @@ export function PageHero({
           {actions ?? (
             <>
               <Button href="/request-demo" theme="filled">
-                Request a demo
+                Book a demo
               </Button>
               <Button href="/docs/reference/mcp" theme="outlined">
                 Connect your agent

@@ -45,7 +45,7 @@ export const ROUTES: readonly Route[] = [
     path: "/",
     title: SITE_TITLE,
     description:
-      "A temporary copy of your app for every pull request. Test changes with masked production data, mocked APIs and simulated users before you merge.",
+      "Catch what breaks before your customers do. AI agents, your own tests, speed, data and security checks run on a private copy of your app for every code change.",
     summary:
       "What Antifailure is, the four things a run produces, and the commands that produce them.",
     section: "root",
@@ -281,7 +281,7 @@ export const ROUTES: readonly Route[] = [
     parent: "/",
   },
 
-  // Request a demo, and sign-in.
+  // Book a demo, and sign-in.
   //
   // /request-demo replaced /signup as the site's front door to the hosted
   // plane, as a decision about the funnel rather than because the door is shut.
@@ -306,7 +306,7 @@ export const ROUTES: readonly Route[] = [
   // belongs to the product pages.
   {
     path: "/request-demo",
-    title: pageTitle("Request a demo"),
+    title: pageTitle("Book a demo"),
     description:
       "Book thirty minutes with the person building Antifailure. Bring a deployment your team is nervous about and see what a disposable production twin catches before it ships. The engine is open source and runs on your own machine without an account at all.",
     summary: "Book a demo of the hosted control plane with the person building it.",

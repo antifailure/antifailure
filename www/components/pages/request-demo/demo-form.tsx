@@ -172,6 +172,13 @@ const DemoForm = () => {
             : "We will review your request and get in touch to arrange a walkthrough."}
         </p>
         <p className="mt-4 text-base leading-normal tracking-tight text-gray-new-30">
+          In a hurry?{" "}
+          <a className={inlineLinkClassName} href="/contact#book">
+            Pick a time in our calendar
+          </a>
+          .
+        </p>
+        <p className="mt-4 text-base leading-normal tracking-tight text-gray-new-30">
           Want to try it while you wait? Follow the{" "}
           <a className={inlineLinkClassName} href="/docs/getting-started/quickstart">
             quickstart
@@ -188,7 +195,7 @@ const DemoForm = () => {
       onSubmit={submit}
       onInput={clearError}
       noValidate
-      aria-label="Request a demo"
+      aria-label="Book a demo"
       className={cn(formFrameClassName, "grid grid-cols-2 gap-6 xl:gap-5 md:grid-cols-1")}
     >
       <Field
@@ -294,7 +301,7 @@ const DemoForm = () => {
         >
           {/* No spinner: a disabled control with a changed label says the same
               thing without animating. */}
-          {sending ? "Requesting" : "Request a demo"}
+          {sending ? "Sending" : "Book a demo"}
         </button>
       </div>
     </form>

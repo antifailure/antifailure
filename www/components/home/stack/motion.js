@@ -4,60 +4,22 @@
    Nothing here runs forever. A picture plays its event once when it is on the screen, and again when the pointer
    comes to it. The first picture repeats while somebody is there: REST seconds after the last scroll, key or pointer
    movement everything settles on its finished picture and stays still until somebody moves again. */
-import { Model, W, D, clamp, ss, mix, fit, climb } from "./model.js";
-import { S, SEE, V, LAYER, moment, notesAt, Notes } from "./scenes.js";
+import { Model, clamp, ss, mix, fit } from "./model.js";
+import { S, SEE, V, moment, notesAt, Notes } from "./scenes.js";
 
-const LOCKED = 9.5; // seconds, from the recorded run
 const REST = 45;
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
-
-const setTime = (el, v) => {
-  const t = String(Math.floor(v * 38 + 0.001) / 38);
-  if (el && el.dataset.t !== t) {
-    el.dataset.t = t;
-    el.style.setProperty("--t", t);
-  }
-};
-
-const layers = () =>
-  LAYER.map((l, i) => {
-    const q = S.at[0][i];
-    const bad = climb(S.hit0, i) > 0.5;
-    const word = bad ? (i ? "waits" : "locked") : ["orders", "requests", "your code", "checkout"][i];
-    return {
-      k: "p" + i,
-      h: `<b>${l.name}</b><span${bad ? ' class="bad"' : ""}>${word}</span>`,
-      at: [q[0] + W / 2, q[1], q[2] - D / 2],
-      side: "right",
-    };
-  });
 
 const onlyThePages = () => {
   for (let i = 0; i < 3; i++) S.at[1][i][3] = 0;
   for (const q of S.at[0]) q[3] = 0;
   S.wall = S.out = 0;
 };
-const lockUp = (t) => {
-  S.hit0 = t <= 0 ? 0 : 0.02 + 0.98 * t;
-  S.card = S.out = 0;
-};
 
 /* What each picture shows. from, to: its part of the story. sec: how long the event takes. see, az, el: what the camera
    shows and from where. pad: the room left for words (left, right, top, bottom). */
 const WIDE = {
-  hero: { from: 0, to: 0, sec: LOCKED, see: "both", pad: [30, 30, 16, 18] },
-  stop: {
-    from: 1.96,
-    to: 1.96,
-    sec: 6,
-    see: "tower",
-    az: 40,
-    el: 25,
-    pad: [8, 104, 14, 18],
-    fix: lockUp,
-    notes: () => notesAt(1.96, true),
-  },
   copy: {
     from: 3.07,
     to: 3.215,
@@ -66,17 +28,6 @@ const WIDE = {
     az: 24,
     el: 25,
     pad: [8, 12, 60, 18],
-    notes: (g) => notesAt(g, true),
-  },
-  lock: {
-    from: 3.47,
-    to: 3.57,
-    sec: 7,
-    see: "both",
-    az: 24,
-    el: 25,
-    pad: [8, 12, 60, 18],
-    fix: () => (S.out = 0),
     notes: (g) => notesAt(g, true),
   },
   out: {
@@ -92,19 +43,6 @@ const WIDE = {
   agent: { from: 3.622, to: 3.7215, sec: 7, see: "desk", az: 8, el: 54, pad: [10, 10, 14, 14], fix: onlyThePages },
 };
 const TALL = {
-  hero: { from: 0, to: 0, sec: LOCKED, see: "both", az: 22, el: 27, pad: [20, 20, 6, 14], apart: 1.95 },
-  stop: {
-    from: 1.9,
-    to: 1.9,
-    sec: 4.5,
-    see: "tower",
-    az: 40,
-    el: 25,
-    pad: [14, 100, 14, 14],
-    fix: lockUp,
-    notes: layers,
-    apart: 1.95,
-  },
   copy: {
     from: 3.07,
     to: 3.215,
@@ -126,33 +64,9 @@ const TALL = {
     pad: [16, 16, 58, 12],
     notes: (g) => notesAt(g, true),
   },
-  lock: {
-    from: 1.9,
-    to: 1.9,
-    sec: 4.5,
-    see: "tower",
-    az: 40,
-    el: 25,
-    pad: [14, 100, 14, 14],
-    fix: (t) => {
-      lockUp(t);
-      S.drop0 = 1;
-    },
-    notes: layers,
-    apart: 1.95,
-  },
   agent: { from: 3.622, to: 3.7215, sec: 6, see: "desk", az: 8, el: 56, pad: [12, 12, 8, 14], fix: onlyThePages },
 };
 
-/* The first picture: a second of calm, the lock, a rest, and back. */
-const heroAt = (seconds) => {
-  const c = seconds % 17;
-  if (c < 1) return [0, "Your change runs here"];
-  if (c < 1 + LOCKED) return [(c - 1) / LOCKED, "Locked for at least 9.5 s"];
-  if (c < 15.6) return [1, "Check failed. Limit 2 s"];
-  return [1 - ss(15.6, 16.8, c), "Your change runs here"];
-};
-const HERO_DONE = 12;
 
 /** Draws the pictures and starts the movement. Returns what stops all of it. */
 export function mount() {
@@ -180,8 +94,7 @@ export function mount() {
   S.flow0 = S.flow1 = 7.3;
 
   const pics = $$(".hm [data-pic]").filter((f) => f.clientWidth && PIC[f.dataset.pic]);
-  const state = new Map(pics.map((f) => [f, { t: f.dataset.pic === "hero" ? 0.4 : 0, x: 0, y: 0, tx: 0, ty: 0 }]));
-  const say = $("#herosay");
+  const state = new Map(pics.map((f) => [f, { t: 0, x: 0, y: 0, tx: 0, ty: 0 }]));
   // sharpness, lowered once on a computer without a graphics chip
   let cap = 2;
 
@@ -200,20 +113,14 @@ export function mount() {
       canvas.width = cw;
       canvas.height = ch;
     }
-    let t = clamp((q.t - 0.4) / P.sec);
-    if (name === "hero") {
-      const [hit, words] = heroAt(q.t);
-      t = hit;
-      if (say && say.textContent !== words) say.textContent = words;
-    }
+    const t = clamp((q.t - 0.4) / P.sec);
     const g = mix(P.from, P.to, t);
     const box = { x: 0, y: 0, w, h };
     model.size(Math.max(w, W0), Math.max(h, H0), d);
     S.card = 1;
     V.taller = P.apart || 1;
-    moment(g, P.from === P.to && (phone || name === "hero") ? { hit: t } : null, phone);
+    moment(g, phone);
     P.fix?.(t);
-    if (phone && name === "hero" && w < 520) S.out = 0;
     S.night = 0;
     // a wide and low first picture is seen from further down
     const flat = P.az === undefined ? clamp((w / h - 2.7) / 1.1) : 0;
@@ -235,13 +142,12 @@ export function mount() {
       }
       f.notes.put(P.notes(g), model, box, true);
     }
-    setTime($(".time", f.closest("article, .first")), t);
   };
 
   const finish = () => {
     for (const f of pics) {
       const q = state.get(f);
-      q.t = f.dataset.pic === "hero" ? HERO_DONE : 99;
+      q.t = 99;
       q.x = q.y = 0;
       draw(f);
     }
@@ -350,8 +256,7 @@ export function mount() {
           q.ty = clamp((e.clientY - r.top - r.height / 2) / r.height, -0.5, 0.5) * 2;
         });
         on(area, "pointerleave", () => (q.tx = q.ty = 0));
-        if (f.dataset.pic !== "hero")
-          on(area, "pointerenter", () => q.t > PIC[f.dataset.pic].sec + 1 && !paused && (q.t = 0.3));
+        on(area, "pointerenter", () => q.t > PIC[f.dataset.pic].sec + 1 && !paused && (q.t = 0.3));
       }
     }
 
@@ -366,26 +271,11 @@ export function mount() {
       },
       { threshold: 0.6 },
     );
-    for (const e of $$(".hm .cell .spec, .hm .cell .fix ol, .hm .st .ans ol")) {
+    for (const e of $$(".hm .cell .spec")) {
       [...e.children].forEach((li, i) => li.style.setProperty("--i", i));
       io.observe(e);
     }
     signal.addEventListener("abort", () => io.disconnect());
-
-    // on a phone the small drawings in the overview open as they pass the middle of the screen
-    if (phone) {
-      const rows = $$(".hm .quick li");
-      const light = () => {
-        if (paused) return;
-        const middle = innerHeight * 0.56;
-        for (const e of rows) {
-          const r = e.getBoundingClientRect();
-          e.classList.toggle("lit", r.top < middle && r.bottom > middle);
-        }
-      };
-      on(window, "scroll", light, { passive: true });
-      light();
-    }
 
     /* A computer without a graphics chip needs a third of a second for one picture, and every tap would wait for it.
        So the page looks once how fast it is. If it is that slow, it shows the finished pictures and draws fewer points. */

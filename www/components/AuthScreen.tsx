@@ -103,7 +103,7 @@ export function AuthScreen() {
       <p className="mt-7 text-[15px] leading-normal tracking-extra-tight text-gray-new-30">
         No organization yet?{" "}
         <a className={linkClass} href="/request-demo">
-          Request a demo
+          Book a demo
         </a>{" "}
         to see Antifailure with your team. Joining an existing workspace? Open your invitation link.
       </p>

@@ -6,7 +6,7 @@ import { Board, Cell, Go, Points, Section, StackPage, Top } from '@/components/s
 
 const SolutionsPage = () => (
   <StackPage>
-    <Top title={HUB.heading} lead={HUB.lead} actions={<Go to={LINKS.requestDemo}>Request a demo</Go>}>
+    <Top title={HUB.heading} lead={HUB.lead} actions={<Go to={LINKS.requestDemo}>Book a demo</Go>}>
       <Points items={HUB.fits.map(({ title, body }) => ({ title, text: body }))} />
       <p className="part-note">{HUB.fitsNote}</p>
     </Top>
