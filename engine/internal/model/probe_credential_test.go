@@ -70,3 +70,45 @@ func TestProbeNamesTheHostOfAGatewayThatTimesOutAndNotItsToken(t *testing.T) {
 	require.Contains(t, res.Detail, "127.0.0.1")
 	require.NotContains(t, res.Detail, "Tk7Tok9")
 }
+
+// answering is a gateway that is up and answers every request with one status
+// and no body, which is what a reverse proxy in front of the wrong thing does.
+func answering(t *testing.T, status int) string {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(status)
+	}))
+	t.Cleanup(srv.Close)
+	return strings.TrimPrefix(srv.URL, "http://")
+}
+
+func fixedNow() time.Time { return time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC) }
+
+func TestProbeNeverQuotesTheCredentialOfAGatewayThatDoesNotServeThePath(t *testing.T) {
+	// The commonest mistake with a gateway: the base URL is right and the
+	// gateway answers 404 for the provider's path. Both sentences name the
+	// base URL so the reader can find the setting, and must name it without
+	// the password in front of the host.
+	host := answering(t, http.StatusNotFound)
+	cfg := gatewayConfig(t, "http://gw:Md5Pass@"+host+"/v1")
+
+	res := model.Probe(context.Background(), http.DefaultClient, cfg, fixedNow)
+
+	require.Equal(t, model.OutcomeUnknownModel, res.Outcome)
+	require.NotContains(t, res.Detail, "Md5Pass")
+	require.NotContains(t, res.NextStep, "Md5Pass")
+	require.Contains(t, res.Detail, host+"/v1 answered 404", "the result still says which address answered")
+	require.Contains(t, res.NextStep, host+"/v1 does not serve")
+}
+
+func TestProbeNeverQuotesTheCredentialOfAGatewayThatAnswersSomethingElse(t *testing.T) {
+	host := answering(t, http.StatusTeapot)
+	cfg := gatewayConfig(t, "http://Tk8Tok3@"+host)
+
+	res := model.Probe(context.Background(), http.DefaultClient, cfg, fixedNow)
+
+	require.Equal(t, model.OutcomeUnreadable, res.Outcome)
+	require.NotContains(t, res.Detail, "Tk8Tok3")
+	require.NotContains(t, res.NextStep, "Tk8Tok3")
+	require.Contains(t, res.NextStep, host+" is the base of an API")
+}
