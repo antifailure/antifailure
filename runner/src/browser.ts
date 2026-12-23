@@ -844,14 +844,37 @@ export class Session {
         // locator that settled on. The loose pattern matches everything the
         // exact one does, so the first wait buys precision rather than
         // reachability and does not need to be long.
-        await (await locate(pw, field, 3_000)).fill(value, { timeout: 10_000 });
+        const target = await locate(pw, field, 3_000);
+        // A dropdown cannot be typed into. Its answer is the option to choose,
+        // matched by value or by label.
+        const tag = await target.evaluate((el) => el.tagName, undefined, { timeout: 10_000 });
+        if (tag === 'SELECT') {
+          await target.selectOption(value, { timeout: 10_000 });
+          return;
+        }
+        await target.fill(value, { timeout: 10_000 });
       },
       async check(field: RegExp) {
         // A checkbox and a radio are not filled, they are chosen, and `fill`
         // on either throws. Separated here rather than branched inside `fill`
         // because the caller already knows which it wants: a planner that
         // decided to tick an acknowledgment has not decided to type into it.
-        await (await locate(pw, field, 3_000)).check({ timeout: 10_000 });
+        const target = await locate(pw, field, 3_000);
+        // A dropdown is chosen too, by its first real option: the first one
+        // with a value, since an empty one is the "Choose..." placeholder the
+        // browser counts as no answer, and not disabled, by itself or by its
+        // <optgroup>, since nobody could choose it.
+        const tag = await target.evaluate((el) => el.tagName, undefined, { timeout: 10_000 });
+        if (tag === 'SELECT') {
+          const values = await target.evaluate(
+            (el) => [...(el as HTMLSelectElement).options]
+              .filter((o) => !o.matches(':disabled') && o.value !== '').map((o) => o.value),
+          );
+          if (values.length === 0) throw new Error(`The dropdown ${field.source} offers no option to choose.`);
+          await target.selectOption(values[0]!, { timeout: 10_000 });
+          return;
+        }
+        await target.check({ timeout: 10_000 });
       },
       async has(field: RegExp, timeoutMs: number) {
         const half = Math.max(250, Math.floor(timeoutMs / 2));
