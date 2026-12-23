@@ -37,6 +37,16 @@ curl "$URL/customers"
 af down
 ```
 
+## Its own tests
+
+```sh
+pip install -r requirements-dev.txt
+pytest
+```
+
+They need no database. The manifest names them under `checks`, so `af ci` runs
+them on every pull request and installs the packages first.
+
 ## What to look at, and why
 
 **Your migrations, not ours.** Nothing here is written twice. The schema lives

@@ -104,3 +104,10 @@ workflows:
       # a person, and a model key reads it as one.
       - "spent 47500"
     tags: [smoke]
+
+# The project's own tests, which need no database. In CI the packages in the
+# requirements files are installed first, into an environment outside this
+# directory. On your own machine, activate one that has them.
+checks:
+  - name: pytest
+    command: pytest

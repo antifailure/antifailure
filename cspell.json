@@ -40,6 +40,7 @@
     "/AF-[A-Z]+-[0-9]+/"
   ],
   "words": [
+    "pipenv",
     "tfsec",
     "netem",
     "qdisc",

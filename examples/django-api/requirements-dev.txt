@@ -1,0 +1,5 @@
+# What the tests need on top of what the service needs. The image installs
+# requirements.txt only.
+-r requirements.txt
+pytest==9.2.0
+pytest-django==4.14.0

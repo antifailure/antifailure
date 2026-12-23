@@ -1088,7 +1088,7 @@ func renderManifestWithNotes(m *schema.Manifest, notes []string) ([]byte, error)
 		"A check passes when it exits with expect_exit (zero unless set) and fails with",
 		"any other status. Without 'service' a check runs on the machine that runs it,",
 		"not in a container. 'cwd' is the directory it runs in, relative to this file.",
-		"In CI, a Node project's locked packages are installed first if they are missing.",
+		"In CI, a Node or Python project's packages are installed first if they are missing.",
 		"'inputs' is optional: globs of the files a result depends on. Declare them only",
 		"for a check that depends on nothing else, and a later run whose inputs are",
 		"unchanged can reuse the recorded result.",
