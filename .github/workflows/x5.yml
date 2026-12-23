@@ -1,0 +1,35 @@
+name: x5 throwaway
+on: pull_request
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  action:
+    name: x5 throwaway action
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      # af is built from F4's commit and put where the action puts af on the PATH.
+      # The published release still installs, into a directory of its own.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: x5-throwaway-engine
+          path: src
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: src/engine/go.mod
+          cache: false
+      - run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.antifailure/bin"
+          (cd src/engine && go build -o "$HOME/.antifailure/bin/af" ./cmd/af)
+          git -C src rev-parse HEAD
+          rm -rf src
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: ./
+        env:
+          AF_BIN_DIR: ${{ runner.temp }}/af-release/bin
+      - if: always()
+        run: command -v af; af version || true; head -c 3000 report.md || true
