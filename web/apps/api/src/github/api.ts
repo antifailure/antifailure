@@ -96,6 +96,41 @@ export interface WorkflowRunStatus {
   status: string
   conclusion: string | null
   headSha: string
+  /** 1 on the first and one higher on each re-run. Null when GitHub did not say. */
+  runAttempt: number | null
+}
+
+/** One workflow run of a commit, with what it takes to tell whose it is. */
+export interface CommitRun extends WorkflowRunStatus {
+  name?: string
+  path?: string
+  event?: string
+}
+
+/** A pull request as it is at this moment, for an event that arrived late. */
+export interface PullRequestNow {
+  number: number
+  title: string | null
+  draft: boolean
+  state: 'open' | 'closed'
+  merged: boolean
+  labels: string[]
+  head: { sha: string; ref: string; repository: string | null }
+  base: { ref: string; repository: string | null }
+}
+
+export interface InstallationNow {
+  state: 'live' | 'suspended' | 'gone'
+  /** The account it is on, in GitHub's own words. Null when it is gone. */
+  login: string | null
+}
+
+export interface InstalledRepository {
+  id: number
+  full_name: string
+  private: boolean
+  default_branch: string
+  archived: boolean
 }
 
 export interface IssueComment {
@@ -181,6 +216,22 @@ export interface RepositoryApi {
   // contents, and they write exactly one file on a branch of their own, never
   // on the default branch.
 
+  // The four below are asked for one reason: an event that failed and was sent
+  // again describes a past moment, and what is true now has to come from GitHub.
+
+  /** The pull request as it is now, or null when GitHub no longer has it. */
+  pullRequestNow(installationId: number, repository: string, number: number): Promise<PullRequestNow | null>
+  /** Whether the installation exists and may be used now, and whose it is. */
+  installationNow(installationId: number): Promise<InstallationNow>
+  /** One repository as it is now, by the id that outlives its name, or null when
+   *  this installation does not cover it. Two calls, whatever the size of the
+   *  organization. */
+  repositoryNow(installationId: number, repositoryId: number): Promise<InstalledRepository | null>
+  /** Every repository the installation covers now, a call for each hundred. */
+  installedRepositories(installationId: number): Promise<InstalledRepository[]>
+  /** The pull request workflow runs of one commit, newest first. */
+  workflowRunsFor(installationId: number, repository: string, headSha: string): Promise<CommitRun[]>
+
   /** Whether a file exists at a path on a ref. A 404 is false, not a failure. */
   fileExists(installationId: number, repository: string, path: string, ref: string): Promise<boolean>
   /** The commit a branch points at. */
@@ -222,7 +273,13 @@ export interface OpenedPullRequest {
 export interface RepositoryApiConfig {
   /** Mints installation tokens. This is InstallationTokens; the interface is
    *  narrowed so a test can pass something simpler. */
-  tokens: { for(installationId: number): Promise<string> }
+  tokens: {
+    for(installationId: number): Promise<string>
+    /** Asked as the App, because an installation's own token cannot say that the
+     *  installation is gone. */
+    now?(installationId: number): Promise<InstallationNow>
+    onRepository?(repository: string): Promise<{ id: number } | null>
+  }
   apiBase?: string
   fetchImpl?: typeof fetch
 }
@@ -493,6 +550,7 @@ export class RealRepositoryApi implements RepositoryApi {
       status?: unknown
       conclusion?: unknown
       head_sha?: unknown
+      run_attempt?: unknown
     }
     return {
       id: typeof json.id === 'number' ? json.id : runId,
@@ -503,6 +561,7 @@ export class RealRepositoryApi implements RepositoryApi {
       status: typeof json.status === 'string' ? json.status : 'unknown',
       conclusion: typeof json.conclusion === 'string' ? json.conclusion : null,
       headSha: typeof json.head_sha === 'string' ? json.head_sha : '',
+      runAttempt: typeof json.run_attempt === 'number' ? json.run_attempt : null,
     }
   }
 
@@ -537,6 +596,128 @@ export class RealRepositoryApi implements RepositoryApi {
       if (!Number.isNaN(at) && (since === null || at < since)) since = at
     }
     return since === null ? null : new Date(since)
+  }
+
+  async pullRequestNow(
+    installationId: number,
+    repository: string,
+    number: number,
+  ): Promise<PullRequestNow | null> {
+    const res = await this.call(
+      installationId, 'GET', RealRepositoryApi.path(repository, `/pulls/${number}`), undefined,
+      'pull requests: read',
+    )
+    if (res.status === 404) return null
+    if (!res.ok) await RealRepositoryApi.refuse(res, `read pull request ${number}`)
+    const json = (await res.json()) as {
+      title?: unknown; draft?: unknown; state?: unknown; merged?: unknown; labels?: unknown
+      head?: { sha?: unknown; ref?: unknown; repo?: { full_name?: unknown } | null }
+      base?: { ref?: unknown; repo?: { full_name?: unknown } | null }
+    }
+    // Refused rather than guessed. The caller is about to write this over what
+    // is stored, and a missing state read as open would reopen a closed one.
+    if (typeof json.head?.sha !== 'string' || (json.state !== 'open' && json.state !== 'closed')) {
+      throw new GitHubApiError(`GitHub sent pull request ${number} without its state or its commit`, 502)
+    }
+    const text = (v: unknown): string | null => (typeof v === 'string' ? v : null)
+    return {
+      number,
+      title: typeof json.title === 'string' ? json.title : null,
+      draft: json.draft === true,
+      state: json.state,
+      merged: json.merged === true,
+      labels: (Array.isArray(json.labels) ? json.labels : [])
+        .map((l: { name?: unknown } | null) => l?.name)
+        .filter((n): n is string => typeof n === 'string'),
+      head: {
+        sha: json.head.sha,
+        ref: text(json.head.ref) ?? '',
+        repository: text(json.head.repo?.full_name),
+      },
+      base: { ref: text(json.base?.ref) ?? '', repository: text(json.base?.repo?.full_name) },
+    }
+  }
+
+  async installationNow(installationId: number): Promise<InstallationNow> {
+    if (!this.config.tokens.now) {
+      throw new GitHubApiError('This client cannot ask GitHub about an installation', 501)
+    }
+    return this.config.tokens.now(installationId)
+  }
+
+  async repositoryNow(
+    installationId: number,
+    repositoryId: number,
+  ): Promise<InstalledRepository | null> {
+    if (!this.config.tokens.onRepository) {
+      throw new GitHubApiError('This client cannot ask GitHub which installation covers a repository', 501)
+    }
+    const res = await this.call(
+      installationId, 'GET', `/repositories/${repositoryId}`, undefined, 'metadata: read',
+    )
+    if (res.status === 404) return null
+    if (!res.ok) await RealRepositoryApi.refuse(res, `read repository ${repositoryId}`)
+    const found = decodeRepository((await res.json()) as Record<string, unknown>)
+    if (!found || found.id !== repositoryId) {
+      throw new GitHubApiError(`GitHub sent repository ${repositoryId} without its id or its name`, 502)
+    }
+    // Anybody may read a public repository, so an answer says nothing about
+    // being covered. The App asks that in its own name.
+    const covering = await this.config.tokens.onRepository(found.full_name)
+    return covering?.id === installationId ? found : null
+  }
+
+  async installedRepositories(installationId: number): Promise<InstalledRepository[]> {
+    const all: InstalledRepository[] = []
+    for (let page = 1; ; page += 1) {
+      const res = await this.call(
+        installationId, 'GET', `/installation/repositories?per_page=100&page=${page}`, undefined,
+        'metadata: read',
+      )
+      if (!res.ok) await RealRepositoryApi.refuse(res, 'list the repositories of the installation')
+      const json = (await res.json()) as { total_count?: unknown; repositories?: unknown }
+      // The answer decides which repositories are archived here, so a list that
+      // is not one is refused rather than read as an empty one.
+      if (!Array.isArray(json.repositories)) {
+        throw new GitHubApiError('GitHub sent a list of repositories that is not a list', 502)
+      }
+      for (const raw of json.repositories as Record<string, unknown>[]) {
+        const repository = decodeRepository(raw)
+        if (repository) all.push(repository)
+      }
+      if (json.repositories.length < 100) return all
+    }
+  }
+
+  async workflowRunsFor(
+    installationId: number,
+    repository: string,
+    headSha: string,
+  ): Promise<CommitRun[]> {
+    const res = await this.call(
+      installationId, 'GET',
+      RealRepositoryApi.path(
+        repository,
+        `/actions/runs?event=pull_request&per_page=100&head_sha=${encodeURIComponent(headSha)}`,
+      ),
+      undefined, 'actions: read',
+    )
+    if (!res.ok) await RealRepositoryApi.refuse(res, 'list the workflow runs of a commit')
+    const json = (await res.json()) as { workflow_runs?: unknown }
+    const runs = Array.isArray(json.workflow_runs) ? (json.workflow_runs as Record<string, unknown>[]) : []
+    const text = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined)
+    return runs
+      .filter((r) => typeof r?.id === 'number')
+      .map((r) => ({
+        id: r.id as number,
+        status: text(r.status) ?? 'unknown',
+        conclusion: text(r.conclusion) ?? null,
+        headSha: text(r.head_sha) ?? '',
+        runAttempt: typeof r.run_attempt === 'number' ? r.run_attempt : null,
+        name: text(r.name),
+        path: text(r.path),
+        event: text(r.event),
+      }))
   }
 
   private static contentsPath(repository: string, path: string, ref?: string): string {
@@ -734,5 +915,16 @@ function checkBody(input: CheckRunInput): Record<string, unknown> {
       summary: input.output.summary.slice(0, 1024),
       ...(input.output.text ? { text: input.output.text.slice(0, MAX_OUTPUT_TEXT) } : {}),
     },
+  }
+}
+
+function decodeRepository(raw: Record<string, unknown> | null): InstalledRepository | null {
+  if (typeof raw?.id !== 'number' || typeof raw.full_name !== 'string') return null
+  return {
+    id: raw.id,
+    full_name: raw.full_name,
+    private: raw.private !== false,
+    default_branch: typeof raw.default_branch === 'string' ? raw.default_branch : 'main',
+    archived: raw.archived === true,
   }
 }

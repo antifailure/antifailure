@@ -1285,6 +1285,8 @@ export const githubDeliveries = pgTable('github_deliveries', {
   event: text('event').notNull(),
   action: text('action'),
   receivedAt: timestamp('received_at', { withTimezone: true }).notNull().defaultNow(),
+  firstReceivedAt: timestamp('first_received_at', { withTimezone: true }),
+  failedAt: timestamp('failed_at', { withTimezone: true }),
   handledAt: timestamp('handled_at', { withTimezone: true }),
   outcome: text('outcome'),
 }, (t) => [index('github_deliveries_org_idx').on(t.orgId, t.receivedAt)])

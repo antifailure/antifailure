@@ -19,6 +19,7 @@
 // organization and the console renders an empty state that looks like a bug.
 // This is the thing that writes it.
 
+import type { InstallationNow, InstalledRepository, RepositoryApi } from './api.ts'
 import { sql } from 'drizzle-orm'
 import type { Pool } from '@antifailure/db'
 import type { Clock } from '../clock.ts'
@@ -53,6 +54,13 @@ export interface DeliveryDeps {
    * every self-hosted control plane that has not created one yet.
    */
   forgetTokens?: (installationId: number) => void
+  /**
+   * When this event first reached for us, if this is not its first try, and what
+   * can say how things are now. Without the App's key there is nobody to ask, and
+   * then an event that would give a right to anybody fails.
+   */
+  late?: Date | null
+  api?: Pick<RepositoryApi, 'installationNow' | 'repositoryNow' | 'installedRepositories'> | null
 }
 
 /** What one delivery did, for the response and for a log line. */
@@ -95,9 +103,8 @@ interface RepositoryChanges {
  *
  * Returns rather than throws for anything that is not our problem: an event we
  * do not subscribe to, an action we do not act on, a payload shaped in a way we
- * did not expect. GitHub retries a delivery that answers 5xx, so answering 500
- * to an event this control plane will never handle produces a retry storm
- * against an endpoint that will refuse it identically every time.
+ * did not expect. A 500 says that this control plane failed, and an
+ * event it will never handle is not one worth sending again.
  */
 export async function handleDelivery(
   pool: Pool,
@@ -126,156 +133,10 @@ export async function handleDelivery(
     case 'ping':
       return { event, action, handled: true, detail: 'ping acknowledged' }
 
-    case 'installation': {
-      const id = installation?.id
-      const account = installation?.account
-      if (typeof id !== 'number' || !account?.login) {
-        return { event, action, handled: false, detail: 'no installation in the payload' }
-      }
-      // Every `installation` action changes what a token minted for it is
-      // worth, so the cached one is dropped before any of them is handled.
-      //
-      // This is the fix for an hour of wrong answers that a person actually
-      // sat through. An installation token is cached for its full hour, GitHub
-      // invalidates the outstanding ones the moment a grant changes, and
-      // `new_permissions_accepted` is that moment. On 2026-08-31 the Actions
-      // write grant was accepted at 00:38:54Z against a process that had
-      // minted a token at 00:35:58Z, so the console answered 403 until roughly
-      // 01:36Z while the permission it was complaining about had already been
-      // granted. Nothing invalidated the token, because `forget` had no
-      // callers anywhere in the tree.
-      //
-      // Unconditional across the actions rather than matched to
-      // `new_permissions_accepted` alone: suspend, unsuspend and deleted all
-      // change what the token can do, `created` can arrive for an id a failed
-      // earlier attempt already cached, and dropping a token that did not need
-      // dropping costs one mint.
-      deps.forgetTokens?.(id)
-      if (action === 'deleted') {
-        await forgetInstallation(pool, account.login, id)
-        return { event, action, handled: true, detail: `installation ${id} removed` }
-      }
-      if (action === 'suspend' || action === 'unsuspend') {
-        await setSuspended(pool, clock, account.login, id, action === 'suspend')
-        return { event, action, handled: true, detail: `installation ${id} ${action}ed` }
-      }
-      // created, new_permissions_accepted, and anything else that means "this
-      // installation exists": recorded the same way, because the row we want is
-      // the same row and writing it twice is harmless.
-      const repos = Array.isArray(payload.repositories) ? (payload.repositories as Repo[]) : []
-      // `live` here and nowhere else. This is the only event that means the
-      // installation exists right now, so it is the only one allowed to clear a
-      // suspension. See rememberInstallation.
-      const orgId = await rememberInstallation(pool, clock, account, id, deps.analytics, { live: true })
-      await rememberRepositories(pool, clock, account.login, orgId, repos)
-      // The pull request that adds the workflow file, asked for and not done:
-      // this handler is leased for two minutes and GitHub times a delivery out
-      // at ten seconds, so the four GitHub calls belong to sweepSetups. A
-      // permission grant is the one action that can change the answer for a
-      // setup GitHub already refused, so it puts those back in the queue too.
-      const setups = await requestSetupsFor(pool, clock, account.login, orgId, repos, {
-        retryRefused: action === 'new_permissions_accepted',
-      })
-      const adopted = await adoptInstaller(pool, clock, deps.github ?? null, {
-        orgId,
-        account,
-        installationId: id,
-        sender: payload.sender as Sender | undefined,
-      })
-      return {
-        event,
-        action,
-        handled: true,
-        detail:
-          `installation ${id} for ${account.login}, ${repos.length} repositories` +
-          (setups.queued ? `, ${setups.queued} setup pull requests queued` : '') +
-          (setups.retried ? `, ${setups.retried} refused setups retried` : '') +
-          (adopted ? `, ${adopted} adopted` : ''),
-      }
-    }
-
-    case 'installation_repositories': {
-      const id = installation?.id
-      const account = installation?.account
-      if (typeof id !== 'number' || !account?.login) {
-        return { event, action, handled: false, detail: 'no installation in the payload' }
-      }
-      const orgId = await rememberInstallation(pool, clock, account, id, deps.analytics)
-      const added = Array.isArray(payload.repositories_added)
-        ? (payload.repositories_added as Repo[])
-        : []
-      const removed = Array.isArray(payload.repositories_removed)
-        ? (payload.repositories_removed as Repo[])
-        : []
-      await rememberRepositories(pool, clock, account.login, orgId, added)
-      const setups = await requestSetupsFor(pool, clock, account.login, orgId, added, {
-        retryRefused: false,
-      })
-      // Archived rather than deleted. A repository removed from an installation
-      // still has runs, verdicts and artifacts that happened, and deleting the
-      // row would cascade them away: the history of what this product found is
-      // the product, and losing it because somebody unticked a checkbox is not
-      // a trade anybody agreed to.
-      await archiveRepositories(pool, clock, account.login, orgId, removed)
-      return {
-        event,
-        action,
-        handled: true,
-        detail:
-          `${added.length} added, ${removed.length} archived` +
-          (setups.queued ? `, ${setups.queued} setup pull requests queued` : ''),
-      }
-    }
-
-    case 'repository': {
-      const id = installation?.id
-      const repo = payload.repository as (Repo & { owner?: Account }) | undefined
-      // NOT installation.account. Every event except `installation` and
-      // `installation_repositories` carries the MINIMAL installation object --
-      // `{ id, node_id }` and nothing else -- so reading the account off it
-      // meant this branch answered "no repository in the payload" for every
-      // repository delivery GitHub has ever sent, silently, with a 200. The
-      // owner is on the repository and on the organization, in the same signed
-      // body, and is trusted for the same reason.
-      const org = payload.organization as { login?: string } | undefined
-      const login = org?.login ?? repo?.owner?.login
-      if (typeof id !== 'number' || !login || !repo?.full_name) {
-        return { event, action, handled: false, detail: 'no repository in the payload' }
-      }
-      const account: Account = { login, type: repo.owner?.type ?? 'Organization' }
-      const changes = payload.changes as RepositoryChanges | undefined
-
-      // A transfer BEFORE rememberInstallation, because that call creates an
-      // organization for whatever login the payload names, and on a transfer
-      // the payload names the new owner. See transferRepository for why the
-      // new owner is not taken on trust.
-      if (action === 'transferred') {
-        const detail = await transferRepository(pool, clock, {
-          repo,
-          installationId: id,
-          newOwner: account,
-          oldOwner: changes?.owner?.from?.organization?.login ?? changes?.owner?.from?.user?.login ?? null,
-        })
-        return { event, action, handled: true, detail }
-      }
-
-      const orgId = await rememberInstallation(pool, clock, account, id, deps.analytics)
-      if (action === 'deleted' || action === 'archived') {
-        await archiveRepositories(pool, clock, account.login, orgId, [repo])
-        return { event, action, handled: true, detail: `${repo.full_name} archived` }
-      }
-      if (action === 'renamed') {
-        const from = changes?.repository?.name?.from
-        const detail = await renameRepository(pool, clock, account.login, orgId, repo, {
-          previousFullName: typeof from === 'string' && from ? `${login}/${from}` : null,
-        })
-        if (detail) return { event, action, handled: true, detail }
-        // Nothing here knew the old name or the id, so there is nothing to
-        // rename: it is recorded under the name it has now, below.
-      }
-      await rememberRepositories(pool, clock, account.login, orgId, [repo])
-      return { event, action, handled: true, detail: `${repo.full_name} recorded` }
-    }
+    case 'installation':
+    case 'installation_repositories':
+    case 'repository':
+      return handleCoverage(pool, clock, event, action, payload, deps)
 
     // Membership changes are noted and deliberately not acted on here. Sign-in
     // is what grants a person a tenant, and it does so from the organizations
@@ -296,6 +157,337 @@ export async function handleDelivery(
 }
 
 /**
+ * The three events that say what an installation covers.
+ *
+ * NOTHING HERE IS GIVEN ON THE WORD OF AN EVENT. Sign-in grants membership on what
+ * is written here, and an event is about a moment that may have passed: GitHub
+ * does not promise an order, its own queue can hold one back, and one that failed
+ * comes again days later. Whether we know that it is late is not something to
+ * depend on. So the event says WHICH installation and repositories to look at, and
+ * GitHub says how they are, every time.
+ *
+ * Only two may act alone, "deleted" and "suspend", because all they do is take
+ * access away. An uninstall is final, since installing again makes another
+ * installation. A suspension that is known to be late is asked about like the
+ * rest, or it would lock out somebody who was let in again since.
+ *
+ * What GitHub says can go old as well, while it is being written down. Every
+ * write below names the rows as they were before the question, and leaves alone
+ * what somebody has written since.
+ */
+async function handleCoverage(
+  pool: Pool,
+  clock: Clock,
+  event: string,
+  action: string | null,
+  payload: Record<string, unknown>,
+  deps: DeliveryDeps,
+): Promise<WebhookOutcome> {
+  const fresh = !deps.late
+  const said = (detail: string, handled = true): WebhookOutcome => ({
+    event, action, handled, detail: handled && !fresh ? `arrived late: ${detail}` : detail,
+  })
+  const installation = payload.installation as { id?: number; account?: Account } | undefined
+  const repo = payload.repository as (Repo & { owner?: Account }) | undefined
+  const org = payload.organization as { login?: string } | undefined
+  const id = installation?.id
+  // NOT installation.account alone. Every event except the two about
+  // installations carries the MINIMAL installation object, `{ id, node_id }`, so
+  // the account comes from the organization or the repository's owner, in the
+  // same signed body.
+  const login = installation?.account?.login ?? org?.login ?? repo?.owner?.login
+  if (event === 'repository' && (typeof id !== 'number' || !login || !repo?.full_name)) {
+    return said('no repository in the payload', false)
+  }
+  if (typeof id !== 'number' || !login) return said('no installation in the payload', false)
+  const account: Account =
+    installation?.account ?? { login, type: repo?.owner?.type ?? 'Organization' }
+
+  // Every `installation` action changes what a token minted for it is worth, so
+  // the cached one is dropped before any of them is handled.
+  //
+  // This is the fix for an hour of wrong answers that a person actually sat
+  // through. An installation token is cached for its full hour, GitHub
+  // invalidates the outstanding ones the moment a grant changes, and
+  // `new_permissions_accepted` is that moment. On 2026-08-31 the Actions write
+  // grant was accepted at 00:38:54Z against a process that had minted a token at
+  // 00:35:58Z, so the console answered 403 until roughly 01:36Z while the
+  // permission it was complaining about had already been granted.
+  if (event === 'installation' || !fresh) deps.forgetTokens?.(id)
+
+  if (event === 'installation' && action === 'deleted') {
+    await forgetInstallation(pool, login, id)
+    return said(`installation ${id} removed`)
+  }
+  if (event === 'installation' && action === 'suspend' && fresh) {
+    await setSuspended(pool, clock, login, id)
+    return said(`installation ${id} suspended`)
+  }
+  const api = deps.api
+  if (!api) {
+    throw new Error(`there is no GitHub App key to ask about installation ${id}, so nothing was recorded for it`)
+  }
+
+  // Before anything is recorded for the account the payload names. On a transfer
+  // that is the new owner, and nobody has said yet that they have the App.
+  if (event === 'repository' && action === 'transferred') {
+    return said(await transferred(pool, clock, api, payload, repo!, id, account, fresh))
+  }
+
+  let orgId: string | null = null
+  let state: InstallationNow['state'] = 'gone'
+  for (let tries = 0; orgId === null; tries += 1) {
+    if (tries === 3) throw new Error(`installation ${id} kept changing while an event about it was being read`)
+    const version = await installationVersion(pool, login, id)
+    const now = await onceItAgrees(
+      clock, fresh, `installation ${id} is in use`,
+      () => api.installationNow(id),
+      (answer) => answer.state === 'live',
+      (answer) => answer.state === 'suspended',
+    )
+    state = now.state
+    if (state === 'gone') {
+      await forgetInstallation(pool, login, id)
+      return said(`installation ${id} no longer exists, so nothing was recorded for it`)
+    }
+    // An account is a tenant here. GitHub's answer says whose installation this
+    // is, and a payload that says something else writes nothing.
+    if (now.login?.toLowerCase() !== login.toLowerCase()) {
+      throw new Error(`installation ${id} is not on ${login} at GitHub, so nothing was recorded for it`)
+    }
+    const suspended = state === 'suspended'
+    orgId = await rememberInstallation(pool, clock, account, id, deps.analytics, { suspended, version })
+    if ((await isSuspended(pool, login, id)) !== suspended) orgId = null
+  }
+  // It cannot be asked what it covers, so nothing is written down about that. When
+  // it is resumed the whole list is read.
+  if (state === 'suspended') return said(`installation ${id} is suspended`)
+
+  const seen = await repositoryVersions(pool, login, orgId)
+  if (event === 'installation' && (action === 'unsuspend' || action === 'suspend')) {
+    const known = await knownRepositories(pool, login, orgId)
+    const missed = (await api.installedRepositories(id)).filter(
+      (r) => !r.archived && !known.has(String(r.id)) && !known.has(r.full_name),
+    )
+    await rememberRepositories(pool, clock, login, orgId, missed, seen)
+    const setups = await requestSetupsFor(pool, clock, login, orgId, missed, { retryRefused: false })
+    return said(
+      `installation ${id} unsuspended` + (missed.length ? `, ${missed.length} repositories recorded` : '') +
+        (setups.queued ? `, ${setups.queued} setup pull requests queued` : ''),
+    )
+  }
+
+  if (event === 'repository') {
+    if (typeof repo!.id !== 'number') return said('no repository in the payload', false)
+    const goes = action === 'deleted' || action === 'archived'
+    const now = await onceItAgrees(
+      clock, fresh, `${repo!.full_name} was ${action}`,
+      () => api.repositoryNow(id, repo!.id),
+      (answer) =>
+        goes
+          ? answer === null || answer.archived
+          : answer !== null && !answer.archived &&
+            (action !== 'renamed' || answer.full_name === repo!.full_name),
+      (answer) => answer !== null,
+    )
+    // Archived rather than deleted. What this product found in it is its history,
+    // and deleting the row would cascade that away.
+    if (!now || now.archived) {
+      await archiveRepositories(pool, clock, login, orgId, [now ?? repo!], seen)
+      return said(`${(now ?? repo!).full_name} archived`)
+    }
+    const from = (payload.changes as RepositoryChanges | undefined)?.repository?.name?.from
+    const renamed = await renameRepository(pool, clock, login, orgId, now, {
+      previousFullName: typeof from === 'string' && from ? `${login}/${from}` : null,
+      seen,
+    })
+    // A name that is already right still leaves the row archived, so it is
+    // written as well.
+    await rememberRepositories(pool, clock, login, orgId, [now], seen)
+    return said(renamed && action === 'renamed' ? renamed : `${now.full_name} recorded`)
+  }
+
+  const list = (value: unknown): Repo[] => (Array.isArray(value) ? (value as Repo[]) : [])
+  const payloadAdded = event === 'installation' ? list(payload.repositories) : list(payload.repositories_added)
+  const payloadRemoved = list(payload.repositories_removed)
+  const agrees = (answer: Map<number, InstalledRepository>): boolean =>
+    payloadAdded.every((r) => answer.has(r?.id)) && !payloadRemoved.some((r) => answer.has(r?.id))
+  const covered = await onceItAgrees(
+    clock, fresh, `installation ${id} covers what the event says`,
+    () => coveredNow(api, id, [...payloadAdded, ...payloadRemoved]),
+    agrees,
+    () => true,
+  )
+  const added = payloadAdded
+    .map((r) => covered.get(r?.id))
+    .filter((r): r is InstalledRepository => r !== undefined && !r.archived)
+  const removed = payloadRemoved.filter((r) => !covered.has(r?.id))
+  await rememberRepositories(pool, clock, login, orgId, added, seen)
+  // The pull request that adds the workflow file, asked for and not done: this
+  // handler is leased for two minutes and GitHub times a delivery out at ten
+  // seconds, so the four GitHub calls belong to sweepSetups. A permission grant is
+  // the one action that can change the answer for a setup GitHub already refused,
+  // so it puts those back in the queue too.
+  const setups = await requestSetupsFor(pool, clock, login, orgId, added, {
+    retryRefused: action === 'new_permissions_accepted',
+  })
+  await archiveRepositories(pool, clock, login, orgId, removed, seen)
+  // Everything GitHub confirmed is written by now. The rest is either not there yet
+  // or not true any more, and one name of the two must not cost the others.
+  if (fresh && !agrees(covered)) {
+    throw new Error(`GitHub does not say yet that installation ${id} covers all the event says`)
+  }
+  const queued = setups.queued ? `, ${setups.queued} setup pull requests queued` : ''
+  if (event === 'installation_repositories') {
+    return said(`${added.length} added, ${removed.length} archived${queued}`)
+  }
+  const adopted = await adoptInstaller(pool, clock, deps.github ?? null, {
+    orgId, account, installationId: id, sender: payload.sender as Sender | undefined,
+  })
+  return said(
+    `installation ${id} for ${login}, ${added.length} repositories${queued}` +
+      (setups.retried ? `, ${setups.retried} refused setups retried` : '') +
+      (adopted ? `, ${adopted} adopted` : ''),
+  )
+}
+
+/**
+ * GitHub's answer, once it agrees with an event that has only just happened.
+ *
+ * The event and the answer leave GitHub by different ways, and the answer can be
+ * a moment behind. Taken at once, "there is no such installation" would turn away
+ * a customer who installed the App a second ago. So a fresh event is given two
+ * more tries. When they still differ, `stands` says whether the answer can be used
+ * as it is. One that only says that there is nothing cannot, because it may be
+ * behind, and then the event fails and can be sent again. An event that is known to
+ * be late takes whatever the answer is, because that is what is true now.
+ */
+async function onceItAgrees<T>(
+  clock: Clock,
+  fresh: boolean,
+  what: string,
+  ask: () => Promise<T>,
+  agrees: (answer: T) => boolean,
+  stands: (answer: T) => boolean = () => false,
+): Promise<T> {
+  for (let tries = 0; ; tries += 1) {
+    const answer = await ask()
+    if (!fresh || agrees(answer)) return answer
+    if (tries === 2) {
+      if (stands(answer)) return answer
+      throw new Error(`GitHub does not say that ${what}, so the event was not acted on`)
+    }
+    await clock.sleep(1000 * (tries + 1))
+  }
+}
+
+/** Up to this many repositories are asked about one by one, at two calls each.
+ *  Beyond it the whole list is read, at a call for each hundred. So one late event
+ *  costs an organization of any size twenty calls, or one for each hundred
+ *  repositories it has. */
+const ASK_ONE_BY_ONE = 10
+
+async function coveredNow(
+  api: NonNullable<DeliveryDeps['api']>,
+  installationId: number,
+  repos: Repo[],
+): Promise<Map<number, InstalledRepository>> {
+  const ids = [...new Set(repos.map((r) => r?.id).filter((id) => typeof id === 'number'))]
+  const found =
+    ids.length > ASK_ONE_BY_ONE
+      ? await api.installedRepositories(installationId)
+      : (await Promise.all(ids.map((id) => api.repositoryNow(installationId, id)))).filter((r) => r !== null)
+  return new Map(found.map((r) => [r.id, r]))
+}
+
+/**
+ * A transfer. Each side is asked about its own half.
+ *
+ * The old owner's row is archived unless the old owner's installation covers the
+ * repository again. The new owner's is written only when the installation in the
+ * event is theirs at GitHub and covers it, and transferRepository still requires
+ * that it is recorded here, so no tenant is made for an owner nobody verified.
+ */
+async function transferred(
+  pool: Pool,
+  clock: Clock,
+  api: NonNullable<DeliveryDeps['api']>,
+  payload: Record<string, unknown>,
+  repo: Repo,
+  installationId: number,
+  newOwner: Account,
+  fresh: boolean,
+): Promise<string> {
+  const from = (payload.changes as RepositoryChanges | undefined)?.owner?.from
+  const oldOwner = from?.organization?.login ?? from?.user?.login ?? null
+  if (oldOwner) {
+    const recorded = await pool.withGitHubAccount(oldOwner, async (db) => {
+      const rows = await db.execute<{ id: string }>(sql`
+        SELECT installation_id::text AS id FROM github_installations
+        WHERE lower(account_login) = ${oldOwner.toLowerCase()} AND suspended_at IS NULL
+        ORDER BY created_at LIMIT 1`)
+      return rows[0] ? Number(rows[0].id) : null
+    })
+    if (recorded !== null && (await api.installationNow(recorded)).state === 'live') {
+      const back = await onceItAgrees(
+        clock, fresh, `${repo.full_name} has left ${oldOwner}`,
+        () => api.repositoryNow(recorded, repo.id),
+        (answer) => answer === null,
+      )
+      if (back) return `${back.full_name} is back with ${oldOwner}`
+    }
+  }
+  const theirs = await api.installationNow(installationId)
+  const now =
+    theirs.state === 'live' && theirs.login?.toLowerCase() === newOwner.login.toLowerCase()
+      ? await api.repositoryNow(installationId, repo.id)
+      : null
+  return transferRepository(pool, clock, {
+    repo: now ?? repo, installationId, newOwner, oldOwner, covered: now !== null && !now.archived,
+  })
+}
+
+async function installationVersion(pool: Pool, login: string, id: number): Promise<string | null> {
+  return pool.withGitHubAccount(login, async (db) => {
+    const rows = await db.execute<{ version: string }>(sql`
+      SELECT xmin::text AS version FROM github_installations WHERE installation_id = ${id}`)
+    return rows[0]?.version ?? null
+  })
+}
+
+/** What is recorded for an organization, by GitHub's id and by name. */
+async function knownRepositories(pool: Pool, login: string, orgId: string): Promise<Set<string>> {
+  return pool.withGitHubAccount(login, async (db) => {
+    const rows = await db.execute<{ github_id: string | null; full_name: string }>(sql`
+      SELECT github_id::text AS github_id, full_name FROM repositories WHERE org_id = ${orgId}::uuid`)
+    return new Set(rows.flatMap((r) => (r.github_id ? [r.github_id, r.full_name] : [r.full_name])))
+  })
+}
+
+async function isSuspended(pool: Pool, login: string, id: number): Promise<boolean> {
+  return pool.withGitHubAccount(login, async (db) => {
+    const rows = await db.execute<{ suspended: boolean }>(sql`
+      SELECT suspended_at IS NOT NULL AS suspended FROM github_installations WHERE installation_id = ${id}`)
+    return rows[0]?.suspended ?? false
+  })
+}
+
+/** The versions of an organization's repository rows, to tell later which of them
+ *  nobody has written since. Postgres never gives a new write an old version. */
+async function repositoryVersions(pool: Pool, login: string, orgId: string): Promise<string> {
+  return pool.withGitHubAccount(login, async (db) => {
+    const rows = await db.execute<{ version: string }>(sql`
+      SELECT DISTINCT xmin::text AS version FROM repositories WHERE org_id = ${orgId}::uuid`)
+    return rows.map((r) => r.version).join(',')
+  })
+}
+
+/** True for every row when nothing was seen beforehand. */
+function unchangedSince(seen: string | null) {
+  return sql`(${seen}::text IS NULL OR repositories.xmin::text = ANY(string_to_array(${seen}, ',')))`
+}
+
+/**
  * The organization and the installation, written together.
  *
  * An organization is created when one does not exist, because an installation
@@ -308,7 +500,8 @@ async function rememberInstallation(
   account: Account,
   installationId: number,
   analytics: Analytics,
-  options: { live: boolean } = { live: false },
+  /** What GitHub said just now, and the row it was asked about. */
+  now: { suspended: boolean; version: string | null },
 ): Promise<string> {
   const login = account.login
   return pool.withGitHubAccount(login, async (db) => {
@@ -343,39 +536,30 @@ async function rememberInstallation(
 
     await db.execute(sql`
       INSERT INTO github_installations
-        (org_id, installation_id, account_login, account_type, created_at, updated_at)
+        (org_id, installation_id, account_login, account_type, suspended_at, created_at, updated_at)
       VALUES (${orgId}::uuid, ${installationId}, ${login}, ${account.type ?? 'Organization'},
+              ${now.suspended ? clock.now().toISOString() : null}::timestamptz,
               ${clock.now().toISOString()}, ${clock.now().toISOString()})
       ON CONFLICT (installation_id) DO UPDATE SET
         account_login = EXCLUDED.account_login,
         account_type = EXCLUDED.account_type,
-        -- Cleared only by a delivery that says the installation is live right
-        -- now, which is the installation event and nothing else. This used to
-        -- clear it unconditionally, and every caller reaches it: a repository
-        -- or installation_repositories delivery retried after a suspend or an
-        -- uninstall would put suspended_at back to null, and sign-in grants
-        -- membership on exactly "suspended_at IS NULL". GitHub does not promise
-        -- delivery order and retries a failed delivery for hours, so the
-        -- ordering that restores access somebody revoked is an ordinary one.
-        suspended_at = CASE WHEN ${options.live} THEN NULL
-                            ELSE github_installations.suspended_at END,
+        -- GitHub's word of just now, and only over the row it was asked about.
+        -- Sign-in grants membership on exactly "suspended_at IS NULL", so a
+        -- suspension that was recorded since the question stays.
+        suspended_at = CASE
+          WHEN github_installations.xmin::text = ${now.version}::text
+          THEN CASE WHEN ${now.suspended} THEN coalesce(github_installations.suspended_at, now()) END
+          ELSE github_installations.suspended_at END,
         updated_at = ${clock.now().toISOString()}`)
     return orgId
   })
 }
 
-async function setSuspended(
-  pool: Pool,
-  clock: Clock,
-  login: string,
-  installationId: number,
-  suspended: boolean,
-): Promise<void> {
+async function setSuspended(pool: Pool, clock: Clock, login: string, installationId: number): Promise<void> {
   await pool.withGitHubAccount(login, async (db) => {
     await db.execute(sql`
       UPDATE github_installations
-      SET suspended_at = ${suspended ? clock.now().toISOString() : null},
-          updated_at = ${clock.now().toISOString()}
+      SET suspended_at = ${clock.now().toISOString()}, updated_at = ${clock.now().toISOString()}
       WHERE installation_id = ${installationId}`)
   })
 }
@@ -403,6 +587,7 @@ async function rememberRepositories(
   login: string,
   orgId: string,
   repos: Repo[],
+  seen: string | null = null,
 ): Promise<void> {
   if (repos.length === 0) return
   await pool.withGitHubAccount(login, async (db) => {
@@ -419,7 +604,8 @@ async function rememberRepositories(
           -- Un-archived on purpose: re-adding a repository to an installation
           -- is somebody restoring it, and it should stop reading as archived.
           archived_at = NULL,
-          updated_at = ${clock.now().toISOString()}`)
+          updated_at = ${clock.now().toISOString()}
+        WHERE ${unchangedSince(seen)}`)
     }
   })
 }
@@ -450,8 +636,8 @@ async function rememberRepositories(
  * GitHub only allows a rename to a name nobody holds, but this table can still
  * hold the new name from a repository that was deleted or moved away under it
  * years ago, archived and never removed. Renaming onto it would violate the
- * unique constraint and the delivery would answer 500, which GitHub retries
- * into the same 500 forever. So when another row holds the new name, the
+ * unique constraint and the delivery would answer 500, and the
+ * same 500 however often it is sent again. So when another row holds the new name, the
  * rename falls back to what it did before, one row per name with the old one
  * archived, and says so in the outcome. That loses the id continuity for that
  * one repository and keeps the delivery answerable, which is the right trade
@@ -464,12 +650,13 @@ async function renameRepository(
   login: string,
   orgId: string,
   repo: Repo,
-  options: { previousFullName: string | null },
+  options: { previousFullName: string | null; seen?: string | null },
 ): Promise<string | null> {
   return pool.withGitHubAccount(login, async (db) => {
     const found = await db.execute<{ id: string; full_name: string }>(sql`
       SELECT id, full_name FROM repositories
       WHERE org_id = ${orgId}::uuid
+        AND ${unchangedSince(options.seen ?? null)}
         AND (github_id = ${repo.id ?? null}
              OR (${options.previousFullName}::text IS NOT NULL
                  AND full_name = ${options.previousFullName}))
@@ -555,7 +742,11 @@ async function renameRepository(
 async function transferRepository(
   pool: Pool,
   clock: Clock,
-  input: { repo: Repo; installationId: number; newOwner: Account; oldOwner: string | null },
+  input: {
+    repo: Repo; installationId: number; newOwner: Account; oldOwner: string | null
+    /** False when GitHub said the new owner's installation does not cover it. */
+    covered?: boolean
+  },
 ): Promise<string> {
   const { repo, newOwner, oldOwner } = input
   const parts: string[] = []
@@ -570,7 +761,7 @@ async function transferRepository(
         UPDATE repositories
         SET archived_at = coalesce(archived_at, ${clock.now().toISOString()}),
             updated_at = ${clock.now().toISOString()}
-        WHERE github_id = ${repo.id ?? null} OR full_name = ${`${oldOwner}/${name}`}
+        WHERE ${isThisRepository(repo.id, `${oldOwner}/${name}`)}
         RETURNING id, full_name`)
       return rows.map((r) => r.full_name)
     })
@@ -591,7 +782,7 @@ async function transferRepository(
         AND suspended_at IS NULL`)
     return rows[0]?.org_id ?? null
   })
-  if (known) {
+  if (known && input.covered !== false) {
     await rememberRepositories(pool, clock, newOwner.login, known, [repo])
     parts.push(`${repo.full_name} recorded under ${newOwner.login}`)
   } else {
@@ -627,12 +818,22 @@ async function requestSetupsFor(
   }))
 }
 
+/**
+ * The row of one repository. By GitHub's id, and by name only when the row never
+ * learned its id: a name in an old event can belong to another repository by now.
+ */
+function isThisRepository(id: number | undefined, fullName: string) {
+  return sql`(github_id = ${id ?? null}::bigint
+    OR (full_name = ${fullName} AND (github_id IS NULL OR ${id ?? null}::bigint IS NULL)))`
+}
+
 async function archiveRepositories(
   pool: Pool,
   clock: Clock,
   login: string,
   orgId: string,
   repos: Repo[],
+  seen: string | null = null,
 ): Promise<void> {
   if (repos.length === 0) return
   await pool.withGitHubAccount(login, async (db) => {
@@ -642,7 +843,8 @@ async function archiveRepositories(
         UPDATE repositories
         SET archived_at = coalesce(archived_at, ${clock.now().toISOString()}),
             updated_at = ${clock.now().toISOString()}
-        WHERE org_id = ${orgId}::uuid AND full_name = ${repo.full_name}`)
+        WHERE org_id = ${orgId}::uuid AND ${isThisRepository(repo.id, repo.full_name)}
+          AND ${unchangedSince(seen)}`)
     }
   })
 }
