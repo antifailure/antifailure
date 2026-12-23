@@ -64,3 +64,26 @@ func TestEmitWorkflows_ACompiledWorkflowRunsAsThePersonaThatExplored(t *testing.
 	require.NoError(t, emitWorkflows(e, o, &explore.Report{Explorations: []explore.Exploration{x}}))
 	require.Contains(t, buf.String(), "persona: owner")
 }
+
+// The detail is printed under the exploration's name, so a closing Got: in the
+// reproduction that repeats it word for word is left out, as af test does. A
+// Got: that says something else is kept.
+func TestPrintExplorations_ShowsTheDetailOnce(t *testing.T) {
+	var buf bytes.Buffer
+	e := &Env{Out: NewOutput(&buf, &buf), Getenv: func(string) string { return "" }}
+
+	detail := "The invoice list never loaded; the page showed a spinner for 30 seconds."
+	x := explore.Exploration{Name: "billing"}
+	x.Outcome.Verdict = "fail"
+	x.Outcome.Detail = detail
+	x.Outcome.Reproduction = []string{"Go to /settings/billing.", "Got: " + detail}
+	printExplorations(e, &explore.Report{Explorations: []explore.Exploration{x}})
+	flat := strings.Join(strings.Fields(buf.String()), " ")
+	require.Equal(t, 1, strings.Count(flat, "spinner for 30 seconds"), buf.String())
+	require.Contains(t, flat, "Go to /settings/billing.")
+
+	buf.Reset()
+	x.Outcome.Reproduction = []string{"Go to /settings/billing.", "Got: an empty table"}
+	printExplorations(e, &explore.Report{Explorations: []explore.Exploration{x}})
+	require.Contains(t, buf.String(), "Got: an empty table")
+}

@@ -29,7 +29,9 @@
 
 import { spawn } from 'node:child_process';
 import { closeSync, constants, openSync } from 'node:fs';
-import { failureSentence, firstShown, judgeAll, meetsAll, notFound, observed } from '../workflow.ts';
+import {
+  failureSentence, firstShown, judgeAll, listExpectations, meetsAll, notFound, observed,
+} from '../workflow.ts';
 import { classify, type Attempt, type Cause } from '../verdict.ts';
 import { nullSink, type LiveSink } from '../live.ts';
 import { openScreen, type Screen } from './screen.ts';
@@ -285,8 +287,8 @@ function reproduction(
     'Bring the environment up with af up, then follow these:',
     `1. ${how}`,
     ...typed,
-    `Expected: ${workflow.expect.join(' ')}`,
-    ...(workflow.never?.length ? [`Must never show: ${workflow.never.join(' ')}`] : []),
+    `Expected: ${listExpectations(workflow.expect)}`,
+    ...(workflow.never?.length ? [`Must never show: ${listExpectations(workflow.never)}`] : []),
     `Got: ${outcome.detail}`,
   ];
 }

@@ -184,7 +184,9 @@ func printExplorations(e *Env, report *explore.Report) {
 			e.Out.Printf("      %s %s\n",
 				e.Out.S(StyleDim, "trace"), e.Out.S(StyleDim, x.Evidence.Trace))
 		}
-		for _, line := range x.Outcome.Reproduction {
+		// The detail is printed above, so a closing Got: that only repeats it
+		// is left out here, as af test leaves it out.
+		for _, line := range withoutRepeatedGot(x.Outcome.Reproduction, x.Outcome.Detail) {
 			e.Out.Printf("      %s\n", e.Out.S(StyleDim, line))
 		}
 	}

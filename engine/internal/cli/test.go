@@ -149,34 +149,7 @@ them on this machine whatever the organization decided.`),
 
 			e.Out.Println("")
 			for _, r := range rep.Results {
-				symbol, style := verdictStyle(e, r.Outcome.Verdict)
-				// The personality that drove this run, when several agents
-				// with different behavioral lenses drove one workflow, so a
-				// verdict reads against the personality that produced it.
-				label := r.Workflow
-				if r.Personality != "" {
-					label = fmt.Sprintf("%s [%s]", r.Workflow, r.Personality)
-				}
-				took := fmt.Sprintf("%s in %s", style, (time.Duration(r.DurationMs) * time.Millisecond).Round(time.Millisecond))
-				if r.Usage != nil {
-					took += ", " + groupDigits(r.Usage.InputTokens+r.Usage.OutputTokens) + " tokens"
-				}
-				e.Out.Status(symbol, label, took)
-				if r.Outcome.Verdict != "pass" {
-					e.Out.Printf("      %s\n", e.Out.Wrap(r.Outcome.Detail, 6))
-				}
-				for _, line := range r.Outcome.Reproduction {
-					e.Out.Printf("      %s\n", e.Out.S(StyleDim, line))
-				}
-				if r.Evidence.Trace != "" {
-					e.Out.Printf("      %s %s\n", e.Out.S(StyleDim, "trace"), e.Out.S(StyleDim, r.Evidence.Trace))
-				}
-				if len(r.Evidence.Failed) > 0 {
-					// Usually the egress policy, and saying so beats leaving
-					// somebody to guess why a page half loaded.
-					e.Out.Printf("      %s %d requests the page could not make, the first was %s\n",
-						e.Out.S(StyleDim, "network"), len(r.Evidence.Failed), r.Evidence.Failed[0])
-				}
+				printWorkflowResult(e, r)
 			}
 
 			printInvariants(e, rep)
@@ -450,4 +423,61 @@ func firstFailing(report *env.TestReport) string {
 		}
 	}
 	return "a workflow"
+}
+
+// printWorkflowResult writes one workflow's verdict, its detail when it did not
+// pass, and the steps that reproduce it, the way af test shows them.
+func printWorkflowResult(e *Env, r env.WorkflowResult) {
+	symbol, style := verdictStyle(e, r.Outcome.Verdict)
+	// The personality that drove this run, when several agents
+	// with different behavioral lenses drove one workflow, so a
+	// verdict reads against the personality that produced it.
+	label := r.Workflow
+	if r.Personality != "" {
+		label = fmt.Sprintf("%s [%s]", r.Workflow, r.Personality)
+	}
+	took := fmt.Sprintf("%s in %s", style, (time.Duration(r.DurationMs) * time.Millisecond).Round(time.Millisecond))
+	if r.Usage != nil {
+		took += ", " + groupDigits(r.Usage.InputTokens+r.Usage.OutputTokens) + " tokens"
+	}
+	e.Out.Status(symbol, label, took)
+	if r.Outcome.Verdict != "pass" {
+		e.Out.Printf("      %s\n", e.Out.Wrap(r.Outcome.Detail, 6))
+	}
+	for _, line := range reproductionBelowDetail(r) {
+		e.Out.Printf("      %s\n", e.Out.S(StyleDim, line))
+	}
+	if r.Evidence.Trace != "" {
+		e.Out.Printf("      %s %s\n", e.Out.S(StyleDim, "trace"), e.Out.S(StyleDim, r.Evidence.Trace))
+	}
+	if len(r.Evidence.Failed) > 0 {
+		// Usually the egress policy, and saying so beats leaving
+		// somebody to guess why a page half loaded.
+		e.Out.Printf("      %s %d requests the page could not make, the first was %s\n",
+			e.Out.S(StyleDim, "network"), len(r.Evidence.Failed), r.Evidence.Failed[0])
+	}
+}
+
+// reproductionBelowDetail is the reproduction as it reads under the detail af
+// test has just printed. A runner ends its reproduction with a Got: line that
+// repeats the detail word for word, and printing it again directly below the
+// detail would show every failing workflow's longest paragraph twice. The line
+// is dropped only when it is exactly that repetition, so a Got: that says
+// something the detail does not is still shown. The JSON report and the PR
+// comment keep it: there the detail is cut short and Got: is the full text.
+func reproductionBelowDetail(r env.WorkflowResult) []string {
+	if r.Outcome.Verdict == "pass" {
+		return r.Outcome.Reproduction
+	}
+	return withoutRepeatedGot(r.Outcome.Reproduction, r.Outcome.Detail)
+}
+
+// withoutRepeatedGot drops a reproduction's closing Got: line when it is the
+// detail already printed above it, word for word. af test and af explore both
+// print the detail first, so the line would only say the same paragraph again.
+func withoutRepeatedGot(lines []string, detail string) []string {
+	if len(lines) > 0 && detail != "" && lines[len(lines)-1] == "Got: "+detail {
+		return lines[:len(lines)-1]
+	}
+	return lines
 }
