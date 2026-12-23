@@ -456,11 +456,17 @@ func printWorkflowResult(e *Env, r env.WorkflowResult) {
 // something the detail does not is still shown. The JSON report and the PR
 // comment keep it: there the detail is cut short and Got: is the full text.
 func reproductionBelowDetail(r env.WorkflowResult) []string {
-	lines := r.Outcome.Reproduction
-	if r.Outcome.Verdict == "pass" || len(lines) == 0 {
-		return lines
+	if r.Outcome.Verdict == "pass" {
+		return r.Outcome.Reproduction
 	}
-	if lines[len(lines)-1] == "Got: "+r.Outcome.Detail {
+	return withoutRepeatedGot(r.Outcome.Reproduction, r.Outcome.Detail)
+}
+
+// withoutRepeatedGot drops a reproduction's closing Got: line when it is the
+// detail already printed above it, word for word. af test and af explore both
+// print the detail first, so the line would only say the same paragraph again.
+func withoutRepeatedGot(lines []string, detail string) []string {
+	if len(lines) > 0 && detail != "" && lines[len(lines)-1] == "Got: "+detail {
 		return lines[:len(lines)-1]
 	}
 	return lines
