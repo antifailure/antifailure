@@ -794,6 +794,11 @@ If the cause has no code, its text is not returned, because it could name a host
 or a path. It is written to the server's standard error. Running the same command
 in a terminal also prints it.
 
+A submitted run that fails, read back with `get_rehearsal_run`, keeps the same
+explanation in its error's `detail`, though not the separate `cause` object. A
+`rehearse_migration_safety` run with no environment up, say, ends `AF-DB-014`,
+the environment it looked for, and "Run 'af up' to create one".
+
 ## What `project_id` is for
 
 `project_id` is **required** on every tool. It confirms which project you mean.

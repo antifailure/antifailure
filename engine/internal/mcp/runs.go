@@ -422,7 +422,18 @@ WHERE id = ?`,
 // The verdict is written as INCONCLUSIVE rather than left empty, so that a
 // caller reading only the verdict field of a failed run cannot mistake an
 // absent word for a passing one.
+//
+// The detail kept is the one the caller would have read had the tool answered
+// in place: the fault's sentence finished with the cause, through the same
+// withCause a refusal goes through. A run keeps only the code and the detail,
+// so a detail stored without it lost the cause for good. The first two
+// rehearsals of 0052 in this repository were INCONCLUSIVE that way, saying a
+// rehearsal needs a golden and a database provider, while the cause, AF-DB-014
+// with its one line fix to run af up, was on standard error where no caller
+// could read it. Only a catalogued cause is written in, in the catalog's own
+// words; a raw one still goes no further than the server log.
 func (s *Store) Fail(ctx context.Context, id string, f *Fault) error {
+	detail := f.document().Detail
 	now := s.clock.Now().UnixMilli()
 	return s.db.Tx(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `
@@ -430,7 +441,7 @@ UPDATE mcp_runs SET status = ?, phase = ?, verdict = ?, error_code = ?,
                     error_detail = ?, updated_at = ?
 WHERE id = ? AND status NOT IN (?, ?)`,
 			string(StatusFailed), phaseComplete, string(VerdictInconclusive),
-			string(f.Code), f.Detail, now,
+			string(f.Code), detail, now,
 			id, string(StatusFinished), string(StatusCancelled))
 		return err
 	})
