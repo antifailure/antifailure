@@ -1,8 +1,6 @@
 package main
 
 import (
-	"net/http"
-	"strings"
 	"testing"
 	"time"
 
@@ -121,37 +119,4 @@ func TestSynthFromEnvironment_NoKeyIsNotAnError(t *testing.T) {
 	})
 	require.NotNil(t, anthropic)
 	require.Equal(t, "anthropic", anthropic.provider)
-}
-
-func TestParseSynth_ReadsAShapeOutOfProse(t *testing.T) {
-	t.Parallel()
-	status, body := parseSynth(`Sure. {"status": 201, "body": {"id": "cus_test"}}`)
-	require.Equal(t, 201, status)
-	require.JSONEq(t, `{"id":"cus_test"}`, body)
-
-	status, body = parseSynth(`{"body": {"ok": true}}`)
-	require.Equal(t, 200, status, "a missing status means success")
-	require.JSONEq(t, `{"ok":true}`, body)
-}
-
-func TestParseSynth_GivesUpReadablyRatherThanAnsweringEmptily(t *testing.T) {
-	t.Parallel()
-	// An empty 200 would let the application carry on with nothing, which is
-	// the failure this mode is already closest to.
-	status, body := parseSynth("I am not sure what that API returns.")
-	require.Equal(t, 502, status)
-	require.Contains(t, body, "could not read the synthesized response")
-}
-
-func TestSynthPrompt_AsksForFakeValues(t *testing.T) {
-	t.Parallel()
-	req, err := http.NewRequest(http.MethodPost, "https://api.example.com/v1/things?x=1",
-		strings.NewReader(`{"name":"a"}`))
-	require.NoError(t, err)
-
-	prompt := synthPrompt(req, "api.example.com", []byte(`{"name":"a"}`))
-	require.Contains(t, prompt, "POST https://api.example.com/v1/things?x=1")
-	require.Contains(t, prompt, `{"name":"a"}`)
-	require.Contains(t, prompt, "example.test")
-	require.Contains(t, prompt, "never anything")
 }

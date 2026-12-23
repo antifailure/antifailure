@@ -17,6 +17,61 @@ egress:
       note: "no sandbox; responses are shaped like the real ones, not real"
 ```
 
+## What the model is told
+
+The form of the request, and none of its values:
+
+```
+POST https://api.enrichment.example/v1/orgs/[hidden-1]/people
+{"email": "[hidden-2]", "team_ids": ["[hidden-3]", "[hidden-4]"]}
+
+[hidden-1] text, one word
+[hidden-2] text, a mail address
+[hidden-3] number
+[hidden-4] number
+```
+
+- **Names.** The name of a field, or a word in the path, is sent only when your
+  code writes the same name. Any other name is hidden like a value, because a
+  name can be a customer's: `/orgs/acme` is sent as `/orgs/[hidden-1]`. Tests,
+  comments, texts on pages and data files do not count as code.
+- **Values.** Hidden, with ten exceptions that decide what an answer looks like:
+  `action`, `method`, `operation`, `fields`, `include`, `expand`, `format`,
+  `version`, `object` and `type`. Their value is sent when your code writes the
+  same value in the same letters.
+- **Secrets and personas.** A secret that Antifailure knows is never sent, and
+  neither is the name of a persona, even when your code has the same word.
+- **Files that are left out.** A file that is generated, or that has more than
+  about 1,000 names, gives no names, because it can be a list of people. The
+  report names it.
+- **The host** is sent as your manifest writes it. A rule for `*.example.com`
+  hides the customer's part. A rule for `acme.example.com` does not.
+- **Headers** are never sent.
+- A body that cannot be read is named by its type and size. A file is named by
+  its type.
+
+A customer who is called like a name in your code is not hidden. This protects
+against accidents. It does not stop an application that wants to send its data
+to the model.
+
+## What comes back
+
+Where the model repeats a hidden value, your application gets its own value back.
+A value that looks like a secret, or that stands in a field named like one,
+stays hidden.
+
+The rest is made up, and it is cleaned before your application sees it:
+
+- An address leads to the host your application called, or to `example.test`,
+  where nothing answers. If your rules allow some paths of that host, your
+  application can follow such an address to the real service.
+- Tags and script addresses are taken out of texts.
+- The status is 200 to 299 or 400 to 599. The model cannot send headers.
+
+A request in XML gets its answer in XML. An answer that is too large or cannot
+be read becomes a 502. One environment makes at most 200 calls to the model.
+After that your application gets a 502 and the report says so.
+
 ## When it is the right answer
 
 An API whose responses are descriptive rather than transactional: enrichment,
@@ -35,7 +90,7 @@ Use [`mock`](/docs/guides/mocking) for those, or a real sandbox.
 
 ## Determinism
 
-Every request is a new call to the model. Nothing is stored, so the same request
+Every request is a new call to the model. No answer is stored, so the same request
 can get a different answer the next time, even in the same environment. Use a
 fixture when a test depends on the answer.
 

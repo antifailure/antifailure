@@ -140,6 +140,7 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 		{"uploaded 57 recording(s) for 19 workflow(s), 41 MB, to the control plane", "../env/evidence.go", "uploaded %d recording(s) for %d workflow(s), "},
 		{"the remaining recordings were not uploaded: This organization keeps at most 256 MiB of artifacts", "../env/evidence.go", "the remaining recordings were not uploaded: "},
 		{"the run's recordings were not uploaded: its artifacts directory could not be read", "../env/evidence.go", "the run's recordings were not uploaded: "},
+		{"the names in src/gen.ts were hidden from the model that made up answers, because", "../env/synthnames.go", " were hidden from the model that made up answers, because"},
 		{"the drafted manifest assumed db: postgres", "../cli/draft.go", "the drafted manifest assumed "},
 		{"drafted checks, no environment will be brought up: the", "../cli/draft.go", "drafted checks, no environment will be brought up"},
 		{"Keys marked as made up for a test: 2, at a.ts:1", "../credentials/credentials.go", "Keys marked as made up for a test: "},
