@@ -358,6 +358,9 @@ func (o *Orchestrator) runnerDocument(job jobDocument) ([]byte, error) {
 	// environment that has an identifier and no branch of its own, so its job
 	// names the candidate, which is what the runner read before.
 	job.Branch = o.opts.Branch
+	if len(job.Workflows) > 0 {
+		job.Secrets = o.opts.Redactor.Registered()
+	}
 	return json.Marshal(job)
 }
 

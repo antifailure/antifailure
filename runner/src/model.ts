@@ -146,7 +146,7 @@ export class ModelPlanner implements Planner {
 
     let completed: Completion;
     try {
-      completed = normalize(await this.#complete(prompt(workflow, snapshot, history, this.#personality), this.#config));
+      completed = answerOf(await this.#complete(prompt(workflow, snapshot, history, this.#personality), this.#config));
     } catch (err) {
       // A cassette with no recording for this page is not a model outage, and
       // falling back would hide it: the run would quietly become a
@@ -313,10 +313,10 @@ function clip(s: string, max = 400): string {
   return s.length <= max ? s : s.slice(0, max) + `\n... (${s.length - max} more characters)`;
 }
 
-/** normalize turns a bare answer into a Completion, so a complete that still
+/** answerOf turns a bare answer into a Completion, so a complete that still
  *  returns a string works exactly as it did before the answer learned to
  *  carry usage. A Completion passes through unchanged. */
-function normalize(result: string | Completion): Completion {
+export function answerOf(result: string | Completion): Completion {
   return typeof result === 'string' ? { text: result } : result;
 }
 

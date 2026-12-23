@@ -67,7 +67,7 @@ const DIGITS6 = /^\d{6,}$/;
  *  non-alphanumeric characters are stripped first, so a value wrapped in
  *  brackets or quotes is still minted, and a route word wrapped in them is still
  *  a route word. */
-function looksMinted(text: string): boolean {
+export function looksMinted(text: string): boolean {
   const decoded = decodeSegment(text);
   return [text, trimNonAlnum(text), decoded, trimNonAlnum(decoded)].some((form) => mintedShape(form));
 }

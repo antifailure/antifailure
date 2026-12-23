@@ -94,6 +94,10 @@ export interface JobDocument {
    *  frames this streams never leave the machine the engine relays them from,
    *  and never reach the control plane. */
   readonly live?: string;
+  /** secrets are the values the engine keeps out of everything it writes. They
+   *  are here so that the runner can keep them out of what it sends to a model,
+   *  and are used for nothing else. */
+  readonly secrets?: readonly string[] | null;
 }
 
 /** The device and application a mobile run drives.

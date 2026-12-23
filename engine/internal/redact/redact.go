@@ -368,6 +368,17 @@ func (r *Redactor) RegisteredCount() int {
 	return len(r.loadExact().values)
 }
 
+// Registered returns the registered values in every form they are matched in,
+// longest first. It exists for one reader: the runner, which has to keep the
+// same values out of what it sends to a model and runs in another process. A
+// Redactor that was never made has none.
+func (r *Redactor) Registered() []string {
+	if r == nil {
+		return nil
+	}
+	return append([]string(nil), r.loadExact().values...)
+}
+
 // String returns s with every match replaced by the marker.
 //
 // Redaction is idempotent: applying it to already redacted text changes
