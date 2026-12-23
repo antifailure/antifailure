@@ -1,0 +1,8 @@
+{
+  "name": "commonroom",
+  "productName": "Commonroom",
+  "version": "1.4.0",
+  "description": "Room bookings for a community building",
+  "main": "main.js",
+  "private": true
+}

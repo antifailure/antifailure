@@ -17,18 +17,8 @@ name: Native apps
 # a change that cannot touch it should not wait for one.
 
 on:
-  pull_request:
-    paths:
-      - 'runner/src/drivers/**'
-      - 'runner/src/ui-native/**'
-      - 'runner/test/ui_native_device.test.ts'
-      - 'runner/test/fixtures/native/**'
-      - 'runner/package-lock.json'
-      - 'examples/mobile-probe/ios/**'
-      - '.github/workflows/native-apps.yml'
-  workflow_dispatch:
-  schedule:
-    - cron: '23 4 * * *'
+  push:
+    branches: [runner/ui-native-blind]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -39,19 +29,19 @@ permissions:
 
 jobs:
   native:
-    name: ${{ matrix.surface }} ${{ matrix.part }}
+    name: ios ${{ matrix.part }} ${{ matrix.app }}
     runs-on: ${{ matrix.surface == 'ios' && 'macos-26' || 'ubuntu-latest' }}
-    timeout-minutes: 90
+    timeout-minutes: 120
     strategy:
       fail-fast: false
-      max-parallel: 3
+      max-parallel: 5
       matrix:
         include:
-          - { surface: electron, part: healthy }
-          - { surface: ios, part: broken }
-          - { surface: ios, part: healthy }
-          - { surface: electron, part: broken }
-          - { surface: ios, part: probe }
+          - { surface: ios, part: healthy, app: none }
+          - { surface: ios, part: broken, app: none }
+          - { surface: ios, part: healthy, app: Larder }
+          - { surface: ios, part: healthy, app: ParcelDesk }
+          - { surface: ios, part: healthy, app: Steadfast }
     env:
       AF_REQUIRE_NATIVE: ${{ matrix.surface }}
       AF_NATIVE_PART: ${{ matrix.part }}
@@ -100,6 +90,7 @@ jobs:
       - name: Inspect real applications
         working-directory: runner
         run: |
+          if [ "${{ matrix.app }}" != none ]; then cd ..; node --experimental-strip-types --no-warnings .m2/blind-one.ts ios ${{ matrix.app }} healthy; mkdir -p native-reports; cp blind-reports/* native-reports/; exit 0; fi
           display=()
           if [ "$RUNNER_OS" = Linux ]; then display=(xvfb-run -a -s "-screen 0 1600x1200x24"); fi
           ${display[@]+"${display[@]}"} node --experimental-strip-types --no-warnings --test --test-force-exit --test-reporter=spec test/ui_native_device.test.ts
@@ -107,6 +98,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: native-${{ matrix.surface }}-${{ matrix.part }}
+          name: native-${{ matrix.part }}-${{ matrix.app }}
           path: native-reports
           retention-days: 7

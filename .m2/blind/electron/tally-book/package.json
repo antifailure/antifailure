@@ -1,0 +1,8 @@
+{
+  "name": "tally-book",
+  "productName": "Tally Book",
+  "version": "2.1.0",
+  "description": "A plain expense log",
+  "main": "main.js",
+  "private": true
+}
