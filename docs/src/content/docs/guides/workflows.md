@@ -75,12 +75,21 @@ Write each `expect` line about the page where the workflow ends. A workflow with
 welcome message arrives in the inbox" is checked against
 [the inbox](/docs/guides/inbox).
 
-With no model key, a line holds when two thirds of its words are on the page. Words
-shorter than three letters and surrounding punctuation are ignored. Words such as
-`total_cents`, `v1.2.3` and `application/json` must appear exactly.
+With no model key, a line without quotes holds in one of two ways:
 
-**Two thirds is easy to reach on a page with a lot of text.** When your app shows an
-exact message, put it in double quotes:
+- The page shows the phrase itself, and nothing beside it says otherwise. "Not shipped
+  yet", "when your order ships" and "Shipped: No" do not count as "Shipped".
+- One line on the page has the same words in the same order. "The order is shipped"
+  holds on "Order 12 shipped" and on "Your order has been shipped". A number or a "not"
+  in your sentence must be in that line too.
+
+Any other line ends as `unverified`, even when all its words are on the page. "The order
+is not cancelled" shares its words with a page that says "Cancelled". The report names
+the line and asks you to quote the text. Words such as `total_cents`, `v1.2.3` and
+`application/json` must appear exactly.
+
+**Quotes are the surest check.** When your app shows an exact message, put it in double
+quotes:
 
 ```yaml
 expect:
@@ -90,6 +99,9 @@ expect:
 The page must then show that text exactly, apart from upper case and extra spaces. If it
 is missing, the workflow fails. An ordinary line that is unclear ends as `unverified`.
 That does not fail the run unless every workflow ends that way.
+
+Quote the words around a number too. `"Total 40 dollars"` is exact, but `"40"` is also
+found inside "400".
 
 ## Sign in as more than one person
 

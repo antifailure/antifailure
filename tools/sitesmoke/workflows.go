@@ -17,11 +17,10 @@ import (
 // browser and nothing here knows a selector.
 //
 // EVERY EXPECTATION IS QUOTED, and that is not a style. An unquoted expectation
-// is judged by how many of its meaningful words appear on the page, which is
-// right for a sentence about a product and wrong for a sentence a page either
-// renders or does not. The control plane's own refusal, "Use a public http or
-// https link without credentials", scores six of its seven words against the
-// careers page BEFORE the form is touched, because `public`, `link`, `use`,
+// that the page does not say is unverified, because the words of a sentence are
+// not the sentence. The control plane's own refusal, "Use a public http or
+// https link without credentials", has six of its seven words on the careers
+// page BEFORE the form is touched, because `public`, `link`, `use`,
 // `credentials` and an install command containing `https` are all already on
 // it. Quoted, it is present or it is absent, and absent is an answer.
 type smokeWorkflow struct {

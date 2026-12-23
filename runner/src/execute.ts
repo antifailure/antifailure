@@ -13,7 +13,7 @@ import { hideCut } from './ui/inspect.ts';
 import { signIn, credentialsOf, type Persona, type Page } from './login.ts';
 import type { InboxSource } from './inbox.ts';
 import {
-  DeterministicPlanner, failureSentence, freshIdentity, judgeAll, notFound, observed, unmatchable,
+  DeterministicPlanner, failureSentence, freshIdentity, judgeAll, notFound, observed, undecided, unmatchable,
   type Action, type Identity, type Planner, type Snapshot, type Workflow,
 } from './workflow.ts';
 import { Observation, reduceURL, scrubReported, type ObservedRequest } from './observe.ts';
@@ -755,6 +755,7 @@ export function finalJudgement(
       // expectation is: it sends somebody to look at a page that may be showing
       // exactly what was asked for.
       const blind = unmatchable(workflow.expect);
+      const unsaid = undecided(workflow.expect, snapshot.text);
       const unreadable =
         `Nothing on the page contradicts what was expected, and nothing confirms it either, so ` +
         `this run proved nothing.`;
@@ -797,6 +798,13 @@ export function finalJudgement(
             `${blind.length === 1 ? 'It carries' : 'They carry'} no word this can look for. ` +
             `Quote a string to require it exactly, or write words of three letters or more. ` +
             `${why} ${unreadable}`
+          : unsaid.length > 0
+          // The words are there and the sentence is not, so the advice is about
+          // the sentence, and it leads for the same reason as above.
+          ? `${unsaid.map((e) => JSON.stringify(e)).join(', ')}: the page has these words but does not ` +
+            `say this. Matching words cannot settle it, least of all with a negation or a number in ` +
+            `it. Put the exact text the page should show in double quotes, or set a model key so the ` +
+            `runner can read the page. ${why} ${unreadable}`
           : `${why} ${unreadable} Set a model key so the runner can read the page, or write an ` +
             `expectation whose words appear on it.`,
         taken,
