@@ -3,6 +3,8 @@ package mcp
 import (
 	"context"
 	"fmt"
+	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -93,6 +95,8 @@ func runMigrationRehearsal(
 	at := checkedOut(ctx, p.Root)
 	full, err := run(ctx, runID)
 	at = at.through(checkedOut(ctx, p.Root))
+	// Asked after the run, so a change while it was going counts too.
+	old := p.settingsChanged()
 	if err != nil {
 		// The rehearsal could not be performed. That is not evidence about the
 		// migration, so it is a failed run and its verdict is INCONCLUSIVE.
@@ -120,8 +124,11 @@ func runMigrationRehearsal(
 		Findings: page,
 		Metrics:  migrationMetrics(full, migration, p.Gate),
 		Evidence: migrationEvidence(full, migration, file),
-		Security: securityOfRehearsal(at.readFrom(ctx, p.Root, migrationFiles(full)), full, findings),
+		Security: securityOfRehearsal(at.readFrom(ctx, p.Root, filesRead(p, full, old)), full, findings),
 	}
+	body.Security.Migrations, body.Security.Folders = migrationsRead(full)
+	body.Security.OldSettings = old
+	body.Security.Edited = body.Security.Edited || old
 	if doc := safeMigration(migration); doc != nil {
 		doc.PreviousRelease = describePreviousRelease(full.Rolling)
 		body.Detail = doc
@@ -129,7 +136,66 @@ func runMigrationRehearsal(
 
 	native := nativeVerdict(full, findings)
 	body.Summary = migrationSummary(full, migration, findings, native, withheld, file, hypothesis)
+	if old {
+		// A fault that was found stays a fault. Nothing else is an answer, because
+		// the settings say which migrations there are.
+		if native != report.VerdictFail {
+			native = report.VerdictUnverified
+		}
+		body.Summary = oldSettings + " " + body.Summary
+	}
 	return native, body, nil
+}
+
+// oldSettings is what an agent has to do when the server still has the settings it
+// started with.
+const oldSettings = "antifailure.yaml changed after this server started, so this run used the old " +
+	"settings and may have read other migrations than the project has now. Restart the server, then " +
+	"run the check again."
+
+// filesRead are the files a rehearsal depends on, with what it read: the
+// migrations, and the settings that say where they are. Old settings are reported
+// by themselves, with something else to do about them.
+func filesRead(p *Project, full insights.Full, old bool) map[string]string {
+	files := migrationFiles(full)
+	if p.ManifestPath != "" && !old {
+		files[filepath.Base(p.ManifestPath)] = string(p.settings)
+	}
+	return files
+}
+
+// migrationsRead is how many migrations were read, and the folders they are in.
+func migrationsRead(full insights.Full) (int, []string) {
+	if full.Rehearsal == nil {
+		return 0, nil
+	}
+	var folders []string
+	for _, m := range full.Rehearsal.Pending {
+		if folder := path.Dir(filepath.ToSlash(m.Path)); m.Path != "" && !slices.Contains(folders, folder) {
+			folders = append(folders, folder)
+		}
+	}
+	return len(full.Rehearsal.Pending), folders
+}
+
+// saysMigrationsRead tells an agent what was read, so that it can see when the
+// migration it wrote is not among them.
+func saysMigrationsRead(n int, folders []string) string {
+	if n == 0 {
+		return "Read no pending migration."
+	}
+	named, total := checkedFiles(folders)
+	in := ""
+	if i := slices.Index(named, "."); i >= 0 {
+		named[i] = "the project's own folder"
+	}
+	if len(named) > 0 {
+		in = " in " + strings.Join(named, ", ")
+	}
+	if more := total - len(named); more > 0 && in != "" {
+		in += fmt.Sprintf(" and %d more %s", more, plural(more, "folder", "folders"))
+	}
+	return fmt.Sprintf("Read %d pending %s%s, and no other.", n, plural(n, "migration", "migrations"), in)
 }
 
 // migrationFiles are the files the rehearsal read, with what it read.
@@ -285,6 +351,7 @@ func migrationSummary(
 	fmt.Fprintf(&b, "Rehearsed %d pending %s against a throwaway branch of the golden, "+
 		"taking %.0fms in total. ",
 		m.Pending, plural(m.Pending, "migration", "migrations"), m.TotalMS)
+	b.WriteString(saysMigrationsRead(migrationsRead(full)) + " ")
 
 	if len(m.Locks) > 0 {
 		var worst float64

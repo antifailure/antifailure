@@ -177,22 +177,30 @@ func Find(dir string) (string, error) {
 // The returned manifest has every default applied and every path cleaned and
 // confined to the repository, so callers never repeat that work.
 func Load(path string) (*schema.Manifest, error) {
+	m, _, err := LoadWithSource(path)
+	return m, err
+}
+
+// LoadWithSource is Load, and returns the bytes it read. A caller that keeps the
+// manifest can tell with them whether the file changed since.
+func LoadWithSource(path string) (*schema.Manifest, []byte, error) {
 	st, err := os.Stat(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, aferrors.Coded(aferrors.AFMAN001, "path", filepath.Dir(path))
+			return nil, nil, aferrors.Coded(aferrors.AFMAN001, "path", filepath.Dir(path))
 		}
-		return nil, fmt.Errorf("manifest: stat %s: %w", path, err)
+		return nil, nil, fmt.Errorf("manifest: stat %s: %w", path, err)
 	}
 	if st.Size() > MaxSize {
-		return nil, aferrors.Coded(aferrors.AFMAN005,
+		return nil, nil, aferrors.Coded(aferrors.AFMAN005,
 			"path", path, "limit", humanBytes(MaxSize))
 	}
 	data, err := os.ReadFile(path) //nolint:gosec // the path is chosen by the user, which is the point
 	if err != nil {
-		return nil, fmt.Errorf("manifest: read %s: %w", path, err)
+		return nil, nil, fmt.Errorf("manifest: read %s: %w", path, err)
 	}
-	return Parse(data, path, filepath.Dir(path))
+	m, err := Parse(data, path, filepath.Dir(path))
+	return m, data, err
 }
 
 // Parse validates and normalizes manifest bytes.
