@@ -211,6 +211,9 @@ func (e *Executor) Apply(ctx context.Context, conn *pgx.Conn, plan Plan) (Result
 	}
 	started := e.clock.Now()
 	res := Result{CopiedUnchanged: plan.CopiedUnchangedNames()}
+	if err := refuseHiddenRows(ctx, conn, plan); err != nil {
+		return Result{Refused: true}, err
+	}
 	if err := e.prepareForeignKeys(ctx, conn, plan); err != nil {
 		return Result{Refused: true}, err
 	}
