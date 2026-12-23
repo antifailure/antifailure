@@ -841,12 +841,16 @@ describe('the webhook endpoint', {
   let api: ApiHarness
 
   before(async () => {
-    api = await startApi({ githubWebhookSecret: SECRET })
+    api = await startApi({
+      githubWebhookSecret: SECRET,
+      forgetInstallationToken: (id) => handlerRuns.push(id),
+    })
   })
   after(async () => {
     const rows = await api.admin<{ id: string }[]>`
       SELECT id FROM organizations
-      WHERE github_login IN ('endpoint-test-org', 'replay-test-org', 'concurrent-test-org')`
+      WHERE github_login IN ('endpoint-test-org', 'replay-test-org', 'concurrent-test-org',
+                             'stale-claim-org', 'two-retries-org', 'fine-claim-org')`
     for (const row of rows) await dropOrg(api.admin, row.id)
     await api.admin`DELETE FROM github_deliveries WHERE delivery_id LIKE ${'%-' + run} 
       OR delivery_id LIKE ${'test-delivery-' + run + '-%'}`
@@ -881,6 +885,35 @@ describe('the webhook endpoint', {
     if (signature) headers['x-hub-signature-256'] = signature
     const res = await api.fetch('/webhooks/github', { method: 'POST', headers, body })
     return { status: res.status, body: await res.text() }
+  }
+
+  // The installation of every delivery whose handler ran. The handler drops the
+  // cached token first thing, before it writes, so this counts runs and not
+  // answers.
+  const handlerRuns: number[] = []
+  const runsFor = (id: number) => handlerRuns.filter((seen) => seen === id).length
+
+  /** Waits for something another request does, and fails by name if it does not. */
+  async function eventually(what: string, check: () => boolean | Promise<boolean>) {
+    const deadline = Date.now() + 20_000
+    while (!(await check())) {
+      if (Date.now() > deadline) assert.fail(`never happened: ${what}`)
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+  }
+
+  /** Runs `during` while another connection holds the one row `lock` selects.
+   *  The row is let go however `during` ends, so a failure cannot leave a
+   *  request waiting. */
+  async function whileRowIsHeld(
+    lock: (tx: ApiHarness['admin']) => Promise<readonly unknown[]>,
+    during: () => Promise<void>,
+  ) {
+    await api.admin.begin(async (tx) => {
+      const held = await lock(tx as unknown as ApiHarness['admin'])
+      assert.equal(held.length, 1, 'there is no row to hold, so nothing would wait')
+      await during()
+    })
   }
 
   /**
@@ -1100,6 +1133,7 @@ describe('the webhook endpoint', {
     const second = await deliver('installation', payload, { deliveryId: 'replay-fence-1' })
     assert.equal(second.status, 200)
     assert.match(second.body, /"replay":true/)
+    assert.equal(runsFor(901777), 1, 'the replay ran the handler again')
     const [after] = await api.admin<{ updated_at: Date }[]>`
       SELECT updated_at FROM github_installations WHERE installation_id = 901777`
     assert.equal(
@@ -1114,26 +1148,110 @@ describe('the webhook endpoint', {
   })
 
   test('ordering: two copies of one delivery arriving at once run the handler once', async () => {
-    // Concurrent rather than sequential, which is the case a primary key alone
-    // does not settle: both attempts insert, one wins, and the loser has to be
-    // told to come back rather than told it succeeded.
+    // The case a primary key alone does not settle: the second copy arrives
+    // while the first is still being handled, and has to be told to come back
+    // rather than told it succeeded.
+    //
+    // The overlap is held open rather than hoped for. Two requests sent together
+    // can also run one after the other, and then the second is rightly a replay.
     const payload = {
       action: 'created',
       installation: { id: 901778, account: { login: 'concurrent-test-org', type: 'Organization' } },
     }
-    const [a, b] = await Promise.all([
-      deliver('installation', payload, { deliveryId: 'concurrent-fence-1' }),
-      deliver('installation', payload, { deliveryId: 'concurrent-fence-1' }),
-    ])
-    const statuses = [a!.status, b!.status].sort()
-    // 200 for the one that took the claim, and 503 with a Retry-After for the
-    // one that did not. Never two 200s: answering success for work that is
-    // still running is how a delivery is lost silently when that work fails.
-    assert.deepEqual(statuses, [200, 503])
+    // A delivery of its own, so that the installation row exists to be held.
+    assert.equal((await deliver('installation', payload)).status, 200)
+    assert.equal(runsFor(901778), 1)
+
+    let first: ReturnType<typeof deliver> | undefined
+    let second: ReturnType<typeof deliver> | undefined
+    try {
+      await whileRowIsHeld(
+        (tx) => tx`SELECT 1 FROM github_installations WHERE installation_id = 901778 FOR UPDATE`,
+        async () => {
+          first = deliver('installation', payload, { deliveryId: 'concurrent-fence-1' })
+          await eventually('the first copy reached its handler', () => runsFor(901778) === 2)
+
+          second = deliver('installation', payload, { deliveryId: 'concurrent-fence-1' })
+          // Bounded, because without the fence the second copy runs the handler
+          // too and waits for the same row.
+          let answer: Awaited<ReturnType<typeof deliver>> | undefined
+          void second.then((res) => { answer = res }, () => {})
+          await eventually('the second copy was answered while the first was running', () =>
+            answer !== undefined)
+          // Never 200: answering success for work that is still running is how a
+          // delivery is lost silently when that work fails.
+          assert.equal(answer!.status, 503)
+        },
+      )
+    } finally {
+      await Promise.allSettled([first, second])
+    }
+    const done = await first!
+    assert.equal(done.status, 200)
+    assert.doesNotMatch(done.body, /"replay":true/)
+    assert.equal(runsFor(901778), 2, 'the second copy ran the handler')
 
     const [ledger] = await api.admin<{ n: number }[]>`
       SELECT count(*)::int AS n FROM github_deliveries WHERE delivery_id = ${`concurrent-fence-1-${run}`}`
     assert.equal(ledger!.n, 1)
+  })
+
+  test('ordering: two retries of one abandoned claim run the handler once', async () => {
+    // Both retries read the claim before either takes it over. Held there by a
+    // lock on the ledger row: reading does not wait for it and writing does.
+    const payload = {
+      action: 'created',
+      installation: { id: 901780, account: { login: 'two-retries-org', type: 'Organization' } },
+    }
+    const id = `two-retries-${run}`
+    const abandoned = new Date(api.clock.now().getTime() - CLAIM_TAKEOVER_MS - 1000)
+    await api.admin`
+      INSERT INTO github_deliveries (delivery_id, event, action, received_at)
+      VALUES (${id}, 'installation', 'created', ${abandoned})`
+
+    let retries: ReturnType<typeof deliver>[] = []
+    try {
+      await whileRowIsHeld(
+        (tx) => tx`SELECT 1 FROM github_deliveries WHERE delivery_id = ${id} FOR UPDATE`,
+        async () => {
+          retries = [1, 2].map(() => deliver('installation', payload, { deliveryId: 'two-retries' }))
+          await eventually('both retries were waiting to take the claim over', async () => {
+            const [waiting] = await api.admin<{ n: number }[]>`
+              SELECT count(*)::int AS n FROM pg_stat_activity
+              WHERE datname = current_database() AND wait_event_type = 'Lock'
+                AND query LIKE '%UPDATE github_deliveries SET received_at%'`
+            return waiting!.n === 2
+          })
+        },
+      )
+    } finally {
+      await Promise.allSettled(retries)
+    }
+    const answers = await Promise.all(retries)
+    assert.equal(runsFor(901780), 1, 'both retries ran the handler')
+    assert.deepEqual(answers.map((a) => a.status).sort(), [200, 503])
+
+    // The one that was told to come back does, and finds the work done.
+    const later = await deliver('installation', payload, { deliveryId: 'two-retries' })
+    assert.equal(later.status, 200)
+    assert.match(later.body, /"replay":true/)
+    assert.equal(runsFor(901780), 1)
+  })
+
+  test('an abandoned claim with microseconds in its time can still be taken over', async () => {
+    // Postgres keeps microseconds and a JavaScript Date does not. A takeover that
+    // compared through a Date would match no such row, and that delivery would be
+    // refused forever.
+    const id = `fine-claim-${run}`
+    await api.admin`
+      INSERT INTO github_deliveries (delivery_id, event, action, received_at)
+      VALUES (${id}, 'installation', 'created', '2020-01-01 00:00:00.123456+00')`
+    const res = await deliver('installation', {
+      action: 'created',
+      installation: { id: 901781, account: { login: 'fine-claim-org', type: 'Organization' } },
+    }, { deliveryId: 'fine-claim' })
+    assert.equal(res.status, 200)
+    assert.equal(runsFor(901781), 1)
   })
 
   test('ordering: a claim a dead process left behind is taken over, not waited on forever', async () => {

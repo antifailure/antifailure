@@ -25,6 +25,10 @@
 // And a claim older than the takeover window is taken over rather than waited
 // for, because a process killed mid-delivery leaves a claim nobody will ever
 // stamp, and without this that delivery is refused forever while looking handled.
+//
+// Only one attempt may take a claim over. Two retries can read the same old claim
+// before either writes, so the takeover names the claim it read and counts only
+// if it changed the row. The other one is told to come back.
 
 import { sql } from 'drizzle-orm'
 import type { Pool } from '@antifailure/db'
@@ -52,6 +56,7 @@ interface ClaimRow extends Record<string, unknown> {
   handled_at: Date | string | null
   outcome: string | null
   received_at: Date | string
+  received_at_text: string
 }
 
 /**
@@ -81,7 +86,8 @@ export async function claimDelivery(
       if (inserted.length > 0) return { status: 'claimed' } as const
 
       const rows = await db.execute<ClaimRow>(sql`
-        SELECT handled_at, outcome, received_at FROM github_deliveries
+        SELECT handled_at, outcome, received_at, received_at::text AS received_at_text
+        FROM github_deliveries
         WHERE delivery_id = ${delivery.deliveryId}`)
       const row = rows[0]
       if (!row) {
@@ -112,9 +118,25 @@ export async function claimDelivery(
 
       // Taken over. received_at moves to now so that this attempt holds the
       // lease for its own full window rather than inheriting a spent one.
-      await db.execute(sql`
+      //
+      // The WHERE names the received_at read above. A second retry that read the
+      // same one waits here for the first to commit, then finds it changed and
+      // updates nothing. Compared as text, because a JavaScript Date drops the
+      // microseconds, and a claim that has them would then never match and never
+      // be taken over.
+      const taken = await db.execute<{ delivery_id: string }>(sql`
         UPDATE github_deliveries SET received_at = ${now.toISOString()}
-        WHERE delivery_id = ${delivery.deliveryId} AND handled_at IS NULL`)
+        WHERE delivery_id = ${delivery.deliveryId} AND handled_at IS NULL
+          AND received_at::text = ${row.received_at_text}
+        RETURNING delivery_id`)
+      if (taken.length === 0) {
+        // Somebody else took it over, or finished it, since the read. Either way
+        // the next attempt gets the right answer.
+        return {
+          status: 'in_flight',
+          retryAfterSeconds: Math.ceil(CLAIM_TAKEOVER_MS / 1000),
+        } as const
+      }
       return { status: 'claimed' } as const
     },
   )
