@@ -231,6 +231,42 @@ describe('the developer platform routes', { skip: hasDb ? false : 'no Postgres a
     )
   })
 
+  test('paging the credentials shows every one, including ones created inside one millisecond', async () => {
+    // The same gap the other lanes had. A cursor that went through a JavaScript
+    // date named an instant just before the row it was taken from, so the next
+    // page began after every other credential in that millisecond.
+    //
+    // Bound as text and cast in the statement, because this suite's own client
+    // would round a timestamp parameter to the millisecond on the way in.
+    const tag = `paged-${randomUUID().slice(0, 8)}`
+    const expected: string[] = []
+    for (const [i, micro] of ['000200', '000500', '000800'].entries()) {
+      const [row] = await h.admin<{ id: string }[]>`
+        INSERT INTO engine_tokens (org_id, name, token_hash, prefix, created_at)
+        VALUES (${alice.orgId}, ${`${tag}-${i}`}, ${Buffer.from(`${tag}-${i}`)}, 'af_paged0000',
+                ${`2031-06-01 12:00:00.${micro}+00`}::text::timestamptz)
+        RETURNING id`
+      expected.push(row!.id)
+    }
+
+    try {
+      const caller = await callerFor('support')
+      const seen: string[] = []
+      let cursor: string | null | undefined = null
+      for (let guard = 0; guard < 6; guard++) {
+        const page = await caller.admin.platform.keys.list({ query: tag, limit: 1, cursor })
+        seen.push(...page.rows.map((r) => r.id))
+        cursor = page.nextCursor
+        if (cursor === null) break
+      }
+      assert.deepEqual(seen.slice().sort(), expected.slice().sort(), 'a credential inside the same millisecond was never listed')
+    } finally {
+      // Dated after everything else, so left behind they would come before
+      // the credentials other tests here look for on the first page.
+      await h.admin`DELETE FROM engine_tokens WHERE id = ANY(${expected}::uuid[])`
+    }
+  })
+
   test('a repository detail names its organization and its installations', async () => {
     const caller = await callerFor('support')
     const repo = await caller.admin.platform.repositories.get({ repositoryId: alice.repoId })

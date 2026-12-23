@@ -139,7 +139,14 @@ function pageOf<Row, Out>(
  * ambiguous and rows fall through it. The id is what makes the ordering total.
  */
 function encodeCursor(at: Date | string, id: string): string {
-  return `${iso(at)}|${id}`
+  // The timestamp as the database printed it, and not through iso(). That
+  // goes by way of a JavaScript date, which holds milliseconds where the
+  // column holds microseconds, so the cursor named an instant just before the
+  // row it was taken from and the next page began after every other row in
+  // that millisecond. The id beside it only decides between timestamps that
+  // are equal, and the cursor's no longer equalled anything. The same change,
+  // for the same reason, as cursorTime in operations.ts.
+  return `${typeof at === 'string' ? at : at.toISOString()}|${id}`
 }
 
 function decodeCursor(cursor: string | null | undefined): { at: string; id: string } | null {

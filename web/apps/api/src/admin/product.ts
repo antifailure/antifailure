@@ -184,6 +184,18 @@ function iso(value: Date | string): string {
   return value instanceof Date ? value.toISOString() : new Date(value).toISOString()
 }
 
+/**
+ * The timestamp half of a page cursor, exactly as the database printed it.
+ *
+ * Not `iso()`, which goes through a JavaScript date and so drops the
+ * microseconds the column holds. A cursor a fraction of a millisecond earlier
+ * than its own row skips every unseen row that shared that millisecond. The
+ * whole argument is beside the same function in operations.ts.
+ */
+function cursorTime(value: Date | string): string {
+  return typeof value === 'string' ? value : value.toISOString()
+}
+
 function isoOrNull(value: Date | string | null | undefined): string | null {
   return value === null || value === undefined ? null : iso(value)
 }
@@ -310,7 +322,7 @@ const twinsRouter = router({
       return pageOf(
         rows,
         input.limit,
-        (r) => encodeCursor([iso(r.created_at), r.id]),
+        (r) => encodeCursor([cursorTime(r.created_at), r.id]),
         (r) => ({
           id: r.id,
           orgId: r.org_id,
@@ -643,7 +655,7 @@ const twinsRouter = router({
       return pageOf(
         rows,
         input.limit,
-        (r) => encodeCursor([iso(r.last_activity), r.repository_id, r.branch]),
+        (r) => encodeCursor([cursorTime(r.last_activity), r.repository_id, r.branch]),
         (r) => ({
           orgId: r.org_id,
           orgSlug: r.org_slug,
@@ -825,7 +837,7 @@ const runsRouter = router({
         return pageOf(
           rows,
           input.limit,
-          (r) => encodeCursor([iso(r.created_at), r.id]),
+          (r) => encodeCursor([cursorTime(r.created_at), r.id]),
           (r): RunListRow => ({
             kind: 'agent',
             id: r.id,
@@ -898,7 +910,7 @@ const runsRouter = router({
         return pageOf(
           rows,
           input.limit,
-          (r) => encodeCursor([iso(r.requested_at), r.id]),
+          (r) => encodeCursor([cursorTime(r.requested_at), r.id]),
           (r): RunListRow => ({
             kind: 'load',
             id: r.id,
@@ -956,7 +968,7 @@ const runsRouter = router({
       return pageOf(
         rows,
         input.limit,
-        (r) => encodeCursor([iso(r.queued_at), r.id]),
+        (r) => encodeCursor([cursorTime(r.queued_at), r.id]),
         (r): RunListRow => ({
           kind: 'check',
           id: r.id,
@@ -1342,7 +1354,7 @@ const dataRouter = router({
       return pageOf(
         rows,
         input.limit,
-        (r) => encodeCursor([iso(r.created_at), r.id]),
+        (r) => encodeCursor([cursorTime(r.created_at), r.id]),
         (r) => ({
           id: r.id,
           orgId: r.org_id,
@@ -1413,7 +1425,7 @@ const dataRouter = router({
       return pageOf(
         rows,
         input.limit,
-        (r) => encodeCursor([iso(r.created_at), r.id]),
+        (r) => encodeCursor([cursorTime(r.created_at), r.id]),
         (r) => ({
           id: r.id,
           orgId: r.org_id,

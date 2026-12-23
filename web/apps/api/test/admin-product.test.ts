@@ -424,6 +424,42 @@ describe('the product routes answer from real rows', { skip: hasDatabase ? false
     )
   })
 
+  it('paging the twins shows every twin, including ones created inside one millisecond', async () => {
+    // An environment's created_at is the engine's own timestamp, which carries
+    // digits past the millisecond. The cursor went through a JavaScript date,
+    // which does not, so it named an instant just before the twin it was taken
+    // from and the next page began after every other twin in that millisecond.
+    //
+    // Bound as text and cast in the statement, because this suite's own client
+    // would round a timestamp parameter to the millisecond on the way in.
+    const fleet = await seedOrg(h.admin, 'paged-twins')
+    try {
+      const expected = [fleet.envId]
+      for (const [i, micro] of ['000300', '000600', '000900'].entries()) {
+        const envId = `env-burst-${i}`
+        await h.admin`
+          INSERT INTO environments (org_id, repository_id, env_id, branch, state, created_at)
+          VALUES (${fleet.orgId}, ${fleet.repoId}, ${envId}, 'main', 'running',
+                  ${`2031-05-01 09:00:00.${micro}+00`}::text::timestamptz)`
+        expected.push(envId)
+      }
+
+      const seen: string[] = []
+      let cursor: string | null = null
+      for (let guard = 0; guard < 8; guard++) {
+        const page = await callerAs('owner').product.twins.list({
+          orgId: fleet.orgId, scope: 'all', limit: 1, cursor,
+        })
+        seen.push(...page.rows.map((r) => r.envId))
+        cursor = page.nextCursor
+        if (cursor === null) break
+      }
+      assert.deepEqual(seen.slice().sort(), expected.slice().sort(), 'a twin inside the same millisecond was never listed')
+    } finally {
+      await dropOrg(h.admin, fleet.orgId)
+    }
+  })
+
   it('a page cursor it did not issue is refused rather than answered with page one', async () => {
     // Falling back to the first page is the failure that matters: the caller
     // asked for page four, got page one, and `More` would offer more forever.
