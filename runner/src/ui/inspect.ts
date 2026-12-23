@@ -33,7 +33,7 @@ import { sense, signOutHolds } from './sense.ts';
 import { habits } from './habits.ts';
 import { looks, preview } from './looks.ts';
 import { onPhones, use } from './use.ts';
-import { UI_KINDS, type Condition, type OpenOptions, type Reading, type UIFinding, type UIJobDoc, type UIObservation, type UIReport, type UserRate } from './types.ts';
+import { UI_KINDS, type Condition, type OpenOptions, type Reading, type UIFinding, type UIJobDoc, type UIObservation, type UIReport, type UIKind, type UserRate } from './types.ts';
 import { changedStates, knownKey, walker, type Walker } from './walks.ts';
 import { askAgain, changesOf, type Paused } from './dropped.ts';
 import { unhurried, whyNot } from './control.ts';
@@ -308,9 +308,13 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
       return work.map((w) => ({ ...w, at: template(s.url) }));
     };
 
-    const made = (w: Work, patience?: number): Promise<Found[]> => {
+    const made = async (w: Work, patience?: number): Promise<Found[]> => {
       let pages: Watch[] = [];
-      return undisturbed(() => { pages = []; return inCheck.run(pages, () => w.run(patience)); }, () => { const lost = pages.some((p) => p.lost); if (lost) redone++; return lost; });
+      const r = await undisturbed(() => { pages = []; return inCheck.run(pages, () => w.run(patience)); }, () => { const lost = pages.some((p) => p.lost); if (lost) redone++; return lost; });
+      // Few checks ask what went wrong beside what they were looking at. A request
+      // the server cut off is one in many, so it counts wherever it was met.
+      const beside = (await Promise.all(pages.map((p) => p.take()))).flatMap((x) => x.observations).filter((o) => o.measured['cut']);
+      return [...r, ...beside.map((o) => ({ o, viewport: LAPTOP.name, path: [] }))];
     };
 
     /** judge does the work and answers what it had not done when the time was up. */
