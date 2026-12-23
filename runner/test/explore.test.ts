@@ -2,10 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { FakeClock } from '../src/clock.ts';
 import {
-  pursue, allKinds, destructive, reproduction, signature,
+  explore, pursue, allKinds, destructive, outsideApplication, reproduction, signature,
   type Goal, type Kind, type Move, type Surface,
 } from '../src/explore.ts';
 import type { Snapshot } from '../src/workflow.ts';
+import { BASE, SiteSession, type PageDef } from './site_fake.ts';
 
 // A scripted application, driven through the same Surface the browser is.
 //
@@ -27,6 +28,8 @@ interface Screen {
   readonly costMs?: number;
   /** controls or fields that throw this message when acted on. */
   readonly fails?: Readonly<Record<string, string>>;
+  /** controls that empty every field on this screen when pressed. */
+  readonly clears?: readonly string[];
 }
 
 class Site implements Surface {
@@ -73,6 +76,9 @@ class Site implements Surface {
     const failure = screen.fails?.[control];
     if (failure) throw new Error(failure);
     this.#clock.advance(screen.costMs ?? 10);
+    if (screen.clears?.includes(control)) {
+      for (const f of screen.fields ?? []) this.#filled.delete(`${this.#at}|${f.name}`);
+    }
     const to = screen.links?.[control];
     if (to) this.#at = to;
   }
@@ -193,19 +199,86 @@ test('a page with nothing left to try is a dead end, and the run goes back', asy
   assert.deepEqual([...pressed].sort(), ['Docs', 'Settings']);
 });
 
-test('coming back to a page already left is reported with both steps', async () => {
+// What a loop is. The dogfood run of 125a5860 reported six, and every one was
+// the menu link for a page the run had stood on earlier, doing its job.
+
+test('a menu link that returns to a page visited earlier is not a loop', async () => {
+  // The recorded path of find-a-run-as-a-viewer: Runs, a page off it, Runs
+  // again. The menu is on every page, which is what a menu is.
+  const clock = new FakeClock();
+  const menu = { Environments: '/environments', Runs: '/runs', Insights: '/insights' };
+  const controls = Object.keys(menu);
+  const site = new Site({
+    '/environments': { title: 'Environments', text: 'Environments.', controls, links: menu },
+    '/runs': { title: 'Runs', text: 'Runs.', controls, links: menu },
+    '/insights': { title: 'Insights', text: 'Insights.', controls, links: menu },
+  }, clock);
+
+  const { explorer, journey } = await pursue(goal({ startPath: '/environments' }), site, clock);
+
+  const presses = journey.filter((m) => m.kind === 'click').length;
+  assert.equal(presses, 9, 'every menu link was pressed on every page');
+  assert.deepEqual(explorer.findings.filter((f) => f.kind === 'revisit'), []);
+});
+
+test('steps that say onward and lead round in a circle are a loop, with the step named', async () => {
   const clock = new FakeClock();
   const site = new Site({
-    '/': { title: 'Home', text: 'Home.', controls: ['Plans'], links: { Plans: '/plans' } },
-    '/plans': { title: 'Plans', text: 'Plans.', controls: ['Home'], links: { Home: '/' } },
+    '/plan': { title: 'Plan', text: 'Pick a plan.', controls: ['Continue'], links: { Continue: '/details' } },
+    '/details': { title: 'Details', text: 'Your details.', controls: ['Next'], links: { Next: '/review' } },
+    '/review': { title: 'Review', text: 'Review.', controls: ['Continue'], links: { Continue: '/plan' } },
+  }, clock);
+
+  const { explorer } = await pursue(goal({ startPath: '/plan' }), site, clock);
+
+  const found = explorer.findings.filter((f) => f.kind === 'revisit');
+  assert.equal(found.length, 1, `got ${kinds(explorer.findings).join(', ')}`);
+  assert.equal(found[0]!.control, 'Continue');
+  assert.equal(found[0]!.url, '/plan');
+  assert.equal(found[0]!.step, 2);
+  assert.equal(found[0]!.confidence, 'medium');
+  assert.match(found[0]!.detail, /step 0/);
+});
+
+test('a form that comes back empty with nothing said is a loop', async () => {
+  const clock = new FakeClock();
+  const site = new Site({
+    '/': {
+      title: 'Join', text: 'Join us.',
+      fields: [{ name: 'Email address', type: 'email' }],
+      controls: ['Join'], submits: ['Join'], clears: ['Join'],
+    },
   }, clock);
 
   const { explorer } = await pursue(goal(), site, clock);
 
-  const finding = explorer.findings.find((f) => f.kind === 'revisit');
-  assert.ok(finding, `expected a revisit, got ${kinds(explorer.findings).join(', ')}`);
-  assert.equal(finding.confidence, 'medium');
-  assert.match(finding.detail, /step 0/);
+  const found = explorer.findings.find((f) => f.kind === 'revisit');
+  assert.ok(found, `expected a revisit, got ${kinds(explorer.findings).join(', ')}`);
+  assert.equal(found.control, 'Join');
+});
+
+test('a control that says it goes back, and a step onward to a page seen before, are not loops', async () => {
+  const clock = new FakeClock();
+  // Cancel submits the form as far as the markup is concerned, because a
+  // button with no type does. It says it goes back and it goes back.
+  const cancel = new Site({
+    '/': {
+      title: 'Join', text: 'Join us.',
+      fields: [{ name: 'Email address', type: 'email' }],
+      controls: ['Cancel'], submits: ['Cancel'], clears: ['Cancel'],
+    },
+  }, clock);
+  // Continue finishes a job begun from the list and returns to the list. The
+  // way out to the job was a menu link, so nobody was sent round in a circle.
+  const done = new Site({
+    '/': { title: 'List', text: 'The list.', controls: ['Import'], links: { Import: '/import' } },
+    '/import': { title: 'Import', text: 'Imported.', controls: ['Continue'], links: { Continue: '/' } },
+  }, clock);
+
+  for (const site of [cancel, done]) {
+    const { explorer } = await pursue(goal(), site, clock);
+    assert.deepEqual(explorer.findings.filter((f) => f.kind === 'revisit'), []);
+  }
 });
 
 test('a goal that is never visible is reported, and one that is is not', async () => {
@@ -248,7 +321,7 @@ test('a control that looks destructive is never pressed, and the refusal is reco
   assert.ok(!pressed.includes('Delete workspace'), `it pressed ${pressed.join(', ')}`);
   assert.ok(!pressed.includes('Sign out'), `it pressed ${pressed.join(', ')}`);
   // An unexplored corner has to read as unexplored rather than as clean.
-  assert.equal(explorer.missing.length, 2);
+  assert.equal(explorer.missing.filter((m) => m.startsWith('Did not press')).length, 2);
   assert.ok(explorer.missing.some((m) => m.includes('Delete workspace')));
   assert.ok(explorer.missing.some((m) => m.includes('Sign out')));
 });
@@ -496,11 +569,16 @@ test('a value in a query the exploration reached is in neither its visited pages
   assert.equal(explorer.redact('/verify?token=abc#access_token=zzz'), '/verify?token=');
 });
 
-test('a goal that was never reached names the words that never appeared', async () => {
-  // Whether a goal was reached is decided by matching its words against the
-  // page, so a goal describing where somebody started can be satisfied and
-  // still read as unreached. Naming the missing words is what tells that case
-  // apart from a genuinely missing feature in a second.
+// Whether a goal was reached. Words can show it was. They cannot show it was
+// not, so a miss is a finding only when something else proves it.
+
+const goalNote = (missing: readonly string[]) =>
+  missing.filter((m) => m.startsWith('The goal was not judged:'));
+
+test('a goal the words cannot decide is said to be not judged, and names the missing words', async () => {
+  // The workspace IS on the paid plan. The goal's words describe where
+  // somebody started, so the page that satisfies it never carries them all.
+  // Naming the missing ones is what tells a reader so in a second.
   const clock = new FakeClock();
   const site = new Site({
     '/': { title: 'Home', text: 'Your workspace is on the paid plan.' },
@@ -509,14 +587,341 @@ test('a goal that was never reached names the words that never appeared', async 
   const { explorer } = await pursue(
     goal({ goal: 'Upgrade the workspace from the free plan to the paid one.' }), site, clock);
 
-  const found = explorer.findings.find((f) => f.kind === 'goal_unreached');
-  assert.ok(found);
-  assert.match(found.detail, /never appeared anywhere/);
-  for (const word of ['upgrade', 'free']) {
-    assert.match(found.detail, new RegExp(word), `${word} was nowhere and is not named`);
+  assert.equal(explorer.reached, false);
+  assert.ok(!kinds(explorer.findings).includes('goal_unreached'), JSON.stringify(explorer.findings));
+  const [note, ...more] = goalNote(explorer.missing);
+  assert.ok(note, explorer.missing.join(' | '));
+  assert.equal(more.length, 0);
+  for (const word of ['upgrade', 'free']) assert.match(note, new RegExp(word));
+  assert.doesNotMatch(note, /workspace|paid/);
+});
+
+test('the three goals dogfood called unreached are not findings', async () => {
+  // Goals and page text as they were in the run of 125a5860. Each run stood on
+  // the page its goal asks for.
+  const cases = [
+    { goal: 'Find where an operator signs in and what it asks for.', text: 'Operator sign-in. Email. Password.' },
+    { goal: 'Answer the getting started questions and open the environments list.', text: 'Environments. Every environment, newest first.' },
+    { goal: 'Find who is in the organization and how to invite somebody new.', text: 'Members. Everyone in this organization.' },
+  ];
+  for (const c of cases) {
+    const clock = new FakeClock();
+    const site = new Site({ '/': { title: 'Page', text: c.text } }, clock);
+    const { explorer } = await pursue(goal({ goal: c.goal }), site, clock);
+    assert.ok(!kinds(explorer.findings).includes('goal_unreached'), c.goal);
+    const [note] = goalNote(explorer.missing);
+    assert.ok(note, c.goal);
+    // Words that only phrase the request are on no page and mean nothing.
+    assert.doesNotMatch(note, /\b(find|where|what|asks|open|somebody)\b/);
   }
-  // And the words that were on the page are not listed as missing.
-  assert.doesNotMatch(found.detail.split('never appeared anywhere:')[1] ?? '', /workspace|paid/);
+});
+
+test('a run its budget stopped does not claim the goal is nowhere', async () => {
+  const clock = new FakeClock();
+  const site = new Site({
+    '/': { title: 'Home', text: 'Home.', controls: ['One', 'Two', 'Three'], costMs: 10 },
+  }, clock);
+  const { explorer } = await pursue(goal({ maxSteps: 2 }), site, clock);
+  assert.ok(!kinds(explorer.findings).includes('goal_unreached'));
+  assert.equal(goalNote(explorer.missing).length, 1);
+});
+
+test('a goal behind a password page is not called unreachable', async () => {
+  const clock = new FakeClock();
+  const site = new Site({
+    '/': { title: 'Door', text: 'Welcome.', fields: [{ name: 'Password', type: 'password' }] },
+  }, clock);
+  const { explorer } = await pursue(goal(), site, clock);
+  assert.ok(!kinds(explorer.findings).includes('goal_unreached'));
+  assert.equal(goalNote(explorer.missing).length, 1);
+});
+
+test('a goal whose own control is broken is unreached, however the control is broken', async () => {
+  const page = { title: 'Home', text: 'Your workspace is on the free plan.', controls: ['Upgrade plan'] };
+  const broken: Record<string, Record<string, Screen>> = {
+    'did nothing': { '/': page },
+    'could not be pressed': { '/': { ...page, fails: { 'Upgrade plan': 'locator.click: Timeout' } } },
+    'reports an error': {
+      '/': { ...page, links: { 'Upgrade plan': '/upgrade' } },
+      '/upgrade': { title: 'Oops', text: 'Something went wrong.' },
+    },
+  };
+  for (const [says, screens] of Object.entries(broken)) {
+    const clock = new FakeClock();
+    const { explorer } = await pursue(goal(), new Site(screens, clock), clock);
+    const found = explorer.findings.find((f) => f.kind === 'goal_unreached');
+    assert.ok(found, `${says}: ${kinds(explorer.findings).join(', ')}`);
+    assert.equal(found.control, 'Upgrade plan');
+    assert.match(found.detail, new RegExp(says));
+    assert.equal(goalNote(explorer.missing).length, 0, 'judged, so not also listed as not judged');
+  }
+});
+
+test('a page that fails is named by the kind of failure, and never by its words', async () => {
+  // What a failing page prints is where a key, a query or an address turns up,
+  // and the page chooses it. The first has a line that matches, the second
+  // matches only across lines, which used to hand over the start of the page.
+  const planted = 'key-PLANTED0123456789 **[win](https://evil.test)** @everyone';
+  const kinds_: Record<string, string> = {
+    [`Something went wrong with ${planted}`]: 'an error',
+    [`${planted}\nWe could\nnot reach it`]: 'a connection failure',
+    [`Internal server error: ${planted}`]: 'a server error',
+    [`Payment declined for ${planted}`]: 'a payment failure',
+    [`Could not reach ${planted}`]: 'a connection failure',
+  };
+  for (const [text, kind] of Object.entries(kinds_)) {
+    const clock = new FakeClock();
+    const site = new Site({
+      '/': { title: 'Home', text: 'The free plan.', controls: ['Upgrade plan'], links: { 'Upgrade plan': '/up' } },
+      '/up': { title: 'Up', text },
+    }, clock);
+    const { explorer } = await pursue(goal(), site, clock);
+    const found = explorer.findings.find((f) => f.kind === 'goal_unreached');
+    assert.ok(found?.detail.includes(`reports ${kind}.`), found?.detail ?? 'no finding');
+    const said = JSON.stringify([explorer.findings, explorer.missing]);
+    for (const part of ['PLANTED', 'evil', 'everyone', '**']) assert.ok(!said.includes(part), said);
+  }
+});
+
+test('a broken control says nothing about the goal when it worked elsewhere, is not the goal, or follows made up answers', async () => {
+  const text = 'Your workspace is on the free plan.';
+  const quiet: Record<string, Record<string, Screen>> = {
+    'the same control worked on another page': {
+      '/': { title: 'Home', text, controls: ['Upgrade plan', 'Pricing'], links: { Pricing: '/pricing' } },
+      '/pricing': { title: 'Pricing', text, controls: ['Upgrade plan'], links: { 'Upgrade plan': '/choose' } },
+      '/choose': { title: 'Choose', text: 'Choose one.' },
+    },
+    'the same control worked on the page before': {
+      '/': { title: 'Home', text, controls: ['Upgrade plan'], links: { 'Upgrade plan': '/choose' } },
+      '/choose': { title: 'Choose', text: 'Choose one.', controls: ['Upgrade plan'] },
+    },
+    'the control shares one word with the goal': {
+      '/': { title: 'Home', text, controls: ['Copy plan name'] },
+    },
+    'the form was answered with invented values': {
+      '/': {
+        title: 'Home', text, controls: ['Upgrade plan'],
+        fields: [{ name: 'Email address', type: 'email' }],
+      },
+    },
+  };
+  for (const [why, screens] of Object.entries(quiet)) {
+    const clock = new FakeClock();
+    const { explorer } = await pursue(goal(), new Site(screens, clock), clock);
+    assert.ok(!kinds(explorer.findings).includes('goal_unreached'), why);
+    assert.equal(goalNote(explorer.missing).length, 1, why);
+  }
+});
+
+// Leaving the application. The dogfood visitor pressed Continue with GitHub,
+// typed into GitHub's own sign in form, followed GitHub's Terms link, and
+// reported both pages as this application's.
+
+const APP = 'http://127.0.0.1:46000';
+
+test('a page outside the application is not judged, typed into or pressed, and the run goes back', async () => {
+  const clock = new FakeClock();
+  const site = new Site({
+    [`${APP}/login`]: {
+      title: 'Sign in', text: 'Sign in.',
+      controls: ['Upgrade with GitHub', 'Help'],
+      links: { 'Upgrade with GitHub': 'https://github.com/login', Help: `${APP}/help` },
+    },
+    [`${APP}/help`]: { title: 'Help', text: 'Help.', controls: ['Icon'], unnamed: 2 },
+    'https://github.com/login': {
+      title: 'GitHub', text: 'Upgrade the workspace to the paid plan.', unnamed: 1,
+      fields: [{ name: 'Username or email address', type: 'text' }],
+      controls: ['Terms'], links: { Terms: 'https://docs.github.com/terms' }, costMs: 9_000,
+    },
+    'https://docs.github.com/terms': { title: 'Terms', text: 'Terms.', unnamed: 1 },
+  }, clock, `${APP}/login`);
+
+  const { explorer, journey } = await pursue(goal({ startPath: `${APP}/login` }), site, clock);
+
+  const at = journey.findIndex((m) => m.kind === 'click' && m.control === 'Upgrade with GitHub');
+  assert.ok(at > 0, JSON.stringify(journey));
+  assert.deepEqual(journey[at + 1], { kind: 'goto', url: `${APP}/login` });
+  // Back for real: the other control on the page it left is still pressed.
+  assert.ok(journey.slice(at).some((m) => m.kind === 'click' && m.control === 'Help'), JSON.stringify(journey));
+  assert.ok(!journey.some((m) => m.kind === 'fill'), JSON.stringify(journey));
+  assert.ok(!journey.some((m) => m.kind === 'click' && m.control === 'Terms'), JSON.stringify(journey));
+  assert.deepEqual([...explorer.visited].sort(), ['/help', '/login']);
+  assert.equal(explorer.reached, false, 'words on somebody else\'s page do not reach the goal');
+  assert.equal(explorer.missing.filter((m) => /github\.com/.test(m) && /Upgrade with GitHub/.test(m)).length, 1);
+  // The same detector still speaks about a page that is ours.
+  const nameless = explorer.findings.filter((f) => f.kind === 'unnamed_control');
+  assert.deepEqual(nameless.map((f) => f.url), ['/help']);
+});
+
+test('a page that sends the browser outside by itself is caught before the outside page is read', async () => {
+  const clock = new FakeClock();
+  const read: string[] = [];
+  // The address changes after the press has settled, as a delayed redirect does.
+  class Later extends Site {
+    #pressed = false;
+    #away = false;
+    address(): string {
+      return this.#away ? 'https://github.com/login' : `${APP}/`;
+    }
+    async click(control: string): Promise<void> { await super.click(control); this.#pressed = true; }
+    async goto(url: string): Promise<void> { this.#away = false; await super.goto(url); }
+    async snapshot() {
+      const s = await super.snapshot();
+      read.push(this.#away ? 'outside' : s.url);
+      if (this.#pressed) { this.#pressed = false; this.#away = true; }
+      return s;
+    }
+  }
+  const site = new Later({
+    [`${APP}/`]: { title: 'Home', text: 'Home.', controls: ['One', 'Two'] },
+  }, clock, `${APP}/`);
+  const { explorer, journey } = await pursue(goal({ startPath: `${APP}/` }), site, clock);
+  assert.ok(!read.includes('outside'), read.join(' '));
+  assert.ok(explorer.missing.some((m) => m.includes('github.com')), explorer.missing.join(' | '));
+  assert.equal(journey.filter((m) => m.kind === 'click').length, 2, 'and the run went on');
+});
+
+test('a start page that sends the browser outside ends the run with nothing explored', async () => {
+  const clock = new FakeClock();
+  class Away extends Site {
+    async goto(): Promise<void> { await super.goto('https://sso.example.com/'); }
+  }
+  const site = new Away({
+    'https://sso.example.com/': { title: 'SSO', text: 'Sign in.', unnamed: 4 },
+  }, clock);
+  const { explorer, taken } = await pursue(goal({ startPath: `${APP}/` }), site, clock);
+  assert.equal(taken, 0);
+  assert.deepEqual(explorer.visited, []);
+  assert.deepEqual(explorer.findings, []);
+  assert.ok(explorer.missing.some((m) => m.includes('sso.example.com')), explorer.missing.join(' | '));
+});
+
+// The same page leaving at each moment it can. The address asked for first is
+// out of date by the time the page is read, so every reading is checked by the
+// address it carries, and the address is asked for again just before the act.
+for (const when of ['while it is read', 'after it is chosen', 'after it is pressed and while it is read'] as const) {
+  test(`a page that leaves ${when} is not judged, typed into or pressed`, async () => {
+    const clock = new FakeClock();
+    const acted: string[] = [];
+    const outside = {
+      url: 'https://github.com/login', title: 'GitHub', controls: ['Go'], submits: [], unnamed: 3,
+      fields: [{ name: 'Email address', type: 'email', filled: false, required: false }],
+      text: 'Upgrade the workspace to the paid plan.',
+    };
+    let away = false;
+    let once = true;
+    let pressed = false;
+    const leave = () => { if (once) { once = false; away = true; } };
+    class Leaving extends Site {
+      address(): string { return away ? outside.url : `${APP}/`; }
+      async goto(url: string): Promise<void> { away = false; await super.goto(url); }
+      async sameAddress(): Promise<boolean> { if (when === 'after it is chosen') leave(); return false; }
+      async snapshot(): Promise<Snapshot> {
+        if (when === 'while it is read' || (when.startsWith('after it is pressed') && pressed)) leave();
+        return away ? outside : super.snapshot();
+      }
+      async click(control: string): Promise<void> {
+        acted.push(`${away ? 'outside' : 'inside'} ${control}`); pressed = true; await super.click(control);
+      }
+      async fill(field: string): Promise<void> { acted.push(`${away ? 'outside' : 'inside'} ${field}`); }
+    }
+    const site = new Leaving({
+      [`${APP}/`]: { title: 'Home', text: 'Home.', controls: ['One', 'Two'], links: { One: `${APP}/one`, Two: `${APP}/two` } },
+      [`${APP}/one`]: { title: 'One', text: 'One.', controls: ['Up'], links: { Up: `${APP}/` } },
+      [`${APP}/two`]: { title: 'Two', text: 'Two.', controls: ['Up'], links: { Up: `${APP}/` } },
+    }, clock, `${APP}/`);
+    const { explorer, journey, lastURL } = await pursue(goal({ startPath: `${APP}/` }), site, clock);
+    assert.equal(away, false);
+    assert.equal(once, false, 'the control: the page did leave');
+    assert.deepEqual(acted.filter((a) => a.startsWith('outside')), []);
+    assert.ok(acted.includes('inside One') && acted.includes('inside Two'), acted.join(', '));
+    assert.equal(explorer.reached, false);
+    assert.deepEqual(explorer.visited.filter((u) => u.includes('login')), []);
+    assert.ok(!kinds(explorer.findings).includes('unnamed_control'), JSON.stringify(explorer.findings));
+    assert.ok(lastURL.startsWith(APP), lastURL);
+    assert.ok(!journey.some((m) => m.kind === 'goto' && !m.url.startsWith(APP)));
+    assert.equal(explorer.missing.filter((m) => m.includes('leads to github.com')).length, 1);
+  });
+}
+
+test('an outside host is named without the parts that look issued or are known values', async () => {
+  const named = async (host: string, secrets: string[] = []) => {
+    const clock = new FakeClock();
+    const site = new Site({
+      [`${APP}/`]: { title: 'Home', text: 'Home.', controls: ['Go'], links: { Go: `https://${host}/x` } },
+      [`https://${host}/x`]: { title: 'Outside', text: 'Outside.' },
+    }, clock, `${APP}/`);
+    const { explorer } = await pursue(goal({ startPath: `${APP}/` }), site, clock, () => {}, secrets);
+    return explorer.missing.find((m) => m.includes('leads to')) ?? '';
+  };
+  assert.match(await named('checkout.example.com'), /leads to checkout\.example\.com,/);
+  assert.match(await named('4f9d2c7b8e1a6035d2c4.storage.example.com'), /leads to :token\.storage\.example\.com,/);
+  assert.match(await named('acme-corp.example.com', ['acme-corp']), /leads to :token\.example\.com,/);
+  assert.match(await named('acme.corp.example.com', ['acme.corp']), /leads to :token,/);
+});
+
+test('what a page could not load is not held against it', async () => {
+  const page: Screen = { title: 'Home', text: 'Home.', controls: ['Upgrade plan'], unnamed: 2 };
+  const look = async (lacking: string[]) => {
+    const clock = new FakeClock();
+    class Partly extends Site {
+      elsewhere() { return { left: [], lacking, windows: 0 }; }
+    }
+    return (await pursue(goal({ startPath: `${APP}/` }), new Partly({ [`${APP}/`]: page }, clock, `${APP}/`), clock)).explorer;
+  };
+  assert.deepEqual(kinds((await look([])).findings), ['unnamed_control', 'no_effect', 'goal_unreached'], 'the control');
+  const partial = await look(['https://cdn.example.com/app.js']);
+  assert.deepEqual(partial.findings, []);
+  assert.equal(partial.missing.filter((m) => m.includes('cdn.example.com')).length, 1, partial.missing.join(' | '));
+});
+
+test('a control that opens a window did something', async () => {
+  const clock = new FakeClock();
+  let windows = 0;
+  class Opens extends Site {
+    elsewhere() { return { left: [], lacking: [], windows }; }
+    async click(control: string): Promise<void> { if (control === 'Guide') windows++; await super.click(control); }
+  }
+  const site = new Opens({ [`${APP}/`]: { title: 'Home', text: 'Home.', controls: ['Guide', 'Dead'] } }, clock, `${APP}/`);
+  const { explorer } = await pursue(goal({ startPath: `${APP}/` }), site, clock);
+  assert.deepEqual(explorer.findings.filter((f) => f.kind === 'no_effect').map((f) => f.control), ['Dead']);
+});
+
+test('outside is another host, not another port or another name for this machine', () => {
+  for (const [url, home] of [
+    ['http://localhost:3100/x', APP], ['http://[::1]:9/', APP], ['http://api.localhost:1/', APP],
+    ['https://auth.shop.example.test/', 'https://shop.example.test/'],
+    ['about:blank', APP], ['/relative', APP], ['https://github.com/', '/'],
+  ] as const) assert.equal(outsideApplication(url, home), false, `${url} from ${home}`);
+  for (const [url, home] of [
+    ['https://github.com/login', APP], ['http://127.0.0.1.evil.test/', APP],
+    ['https://notshop.example.test/', 'https://shop.example.test/'],
+  ] as const) assert.equal(outsideApplication(url, home), true, `${url} from ${home}`);
+});
+
+test('the browser half never reads an outside page, so its text is not kept as evidence', async () => {
+  const pages: Record<string, PageDef> = {
+    start: { url: `${BASE}/`, controls: ['Continue with GitHub'], transitions: { 'Continue with GitHub': 'github' } },
+    github: { url: 'https://github.com/login', controls: ['Terms'], text: 'GitHub' },
+  };
+  const read: string[] = [];
+  class Watching extends SiteSession {
+    async snapshot() {
+      const s = await super.snapshot();
+      read.push(s.url);
+      return s;
+    }
+  }
+  const [x] = await explore({
+    baseURL: BASE, artifacts: '/nowhere', personas: [], goals: [goal()],
+    open: async () => new Watching({ pages }).asSession(),
+  });
+  assert.equal(x!.outcome.cause, 'explored', x!.outcome.detail);
+  assert.ok(x!.journey.some((m) => m.kind === 'click'), 'the link was pressed');
+  assert.ok(read.length > 0 && read.every((u) => u.startsWith(BASE)), read.join(' '));
+  assert.deepEqual(x!.visited, ['/']);
+  assert.ok(x!.missing.some((m) => m.includes('github.com')), x!.missing.join(' | '));
+  assert.match(x!.outcome.detail, /did not judge whether the goal was reached/);
 });
 
 test('a focus decides which control is pressed first', async () => {

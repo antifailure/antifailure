@@ -142,22 +142,39 @@ dialog.
 Each refusal is listed, so an unexplored corner reads as unexplored rather
 than as clean.
 
+## It stays inside the application
+
+The application is the host an exploration was pointed at, the names under that
+host, and its other services when the environment runs on this machine. When a
+link, a form or a redirect leads anywhere else, the exploration goes back. It
+does not read, type into or press anything there, and it lists the site the link
+leads to.
+
+The [egress rules](/docs/concepts/egress) decide whether the other site is
+contacted at all. Without a rule for it, the request is refused before it
+arrives. A sign in on another site needs a rule for that site, and without one
+the exploration is `blocked` and names the rule to add.
+
+A page that did not get a script, a style or data from another site is listed as
+not judged, because it may not work without it. A script that only measures
+visits does not count.
+
 ## The taxonomy
 
 Seven kinds. Every one is decided from something the runner measured, which is
 why there is no "confusion" and no "frustration" here: the runner can see a
-control that did nothing and a page it came back to twice, and it cannot see a
-person's patience.
+control that did nothing and steps that lead round in a circle, and it cannot
+see a person's patience.
 
 | Kind | What it means |
 | --- | --- |
 | `no_effect` | A control was activated and nothing changed: same address, same controls, same fields, same text. |
 | `dead_end` | A page offers no way onward at all: no control and no field, or nothing but controls an exploration must not press. Not a page whose controls this run happens to have tried already, which is just the run finishing. |
-| `revisit` | The path left a page and came back to it unchanged. The route loops. |
+| `revisit` | Steps that should lead forward, such as submitting a form or pressing Continue, go round in a circle. A menu link back to an earlier page is not a loop. |
 | `unnamed_control` | The page carries interactive elements with no accessible name, so neither a screen reader nor an agent can say what they do. |
 | `slow_response` | One step took longer than `slow_ms` allows. The reading and the threshold are both on the finding. |
 | `unpressable_control` | A control could not be pressed because another element covered it or the page would not let it be reached. It names the control and, when Playwright says so, what covers it. |
-| `goal_unreached` | The whole run ended without the goal ever being visible on any page. It names the goal's words that appeared nowhere, which is usually how you find out the goal described where somebody started rather than where they end up. |
+| `goal_unreached` | The goal could not be reached: the control it names is broken, or everything was explored and no page mentions it. When neither is true, the goal is listed as not judged, with its missing words. |
 
 Each finding carries the page, the control where one element is responsible,
 the step, a confidence, what happened and what to do about it. Confidence is

@@ -25,18 +25,19 @@
 // like it destroys state, and it says in `missing` which ones it refused, so
 // an unexplored corner reads as unexplored rather than as clean.
 
-import { DEFAULT_VIEWPORT, Session, clipReported } from './browser.ts';
+import { DEFAULT_VIEWPORT, Session, clipReported, type Elsewhere, type Source } from './browser.ts';
+import { sameHouse } from './house.ts';
 // The surface an exploration reads and drives. A test passes a fake that
 // implements these, so the scrub and the sign in leg are proven on the real
 // exploration code rather than on a copy of it.
 type ExploreSession = Pick<Session, 'page' | 'snapshot' | 'close' | 'reached' | 'markSignedIn'>
-  & Partial<Pick<Session, 'sameAddressLink'>>;
+  & Partial<Pick<Session, 'sameAddressLink' | 'elsewhere' | 'refused' | 'startExploring'>>;
 import { signIn, credentialsOf, type Persona } from './login.ts';
 import type { InboxSource } from './inbox.ts';
 import { systemClock, type Clock } from './clock.ts';
 import { Seeded } from './random.ts';
 import {
-  freshIdentity, identityValueFor, judge, keywords,
+  failureSentence, freshIdentity, identityValueFor, judge, keywords,
   type Identity, type Snapshot,
 } from './workflow.ts';
 import { classify, type Attempt, type Cause, type Outcome } from './verdict.ts';
@@ -94,7 +95,8 @@ export type Kind =
   | 'no_effect'
   /** A page offered nothing that had not already been tried. */
   | 'dead_end'
-  /** The path came back to a page it had already left. */
+  /** Steps that all say onward lead round in a circle. A menu link that
+   *  returns to an earlier page is navigation, and is not this. */
   | 'revisit'
   /** The page carries interactive elements with no accessible name. */
   | 'unnamed_control'
@@ -103,7 +105,8 @@ export type Kind =
   /** A control could not be pressed because something covered it or the page
    *  would not let it be reached. */
   | 'unpressable_control'
-  /** The whole exploration never found what it was looking for. */
+  /** The goal could not be reached, and something other than missing words
+   *  proves it. Words alone leave the goal not judged, said in `missing`. */
   | 'goal_unreached';
 
 /** AllKinds is every kind, in the order the documentation lists them.
@@ -202,6 +205,10 @@ export interface Exploration {
      *  "not handed evidence" rather than "found none". */
     readonly dom: readonly string[];
     readonly responses: readonly string[];
+    /** domFrom and responsesFrom say where each of those came from, at the same
+     *  places in the same order. */
+    readonly domFrom?: readonly Source[];
+    readonly responsesFrom?: readonly Source[];
   };
   /** observations are the structured per-persona authorization readings this
    *  exploration made against the twin: which persona reached which object
@@ -283,6 +290,23 @@ export const DESTRUCTIVE: readonly RegExp[] = [
   /\brevoke\b/i,
 ];
 
+/** Controls that promise to move somebody forward. A submit control does too,
+ *  whatever it is called, and the snapshot says which those are. */
+const ONWARD = /^(next|continue|proceed)\b/i;
+
+/** Controls that say they go back or empty a form. A button with no type
+ *  submits as far as the markup is concerned, so Cancel needs naming. */
+const BACKWARD = /\b(cancel|back|close|clear|reset|discard|dismiss|undo|previous|start over)\b/i;
+
+/** Words that phrase a goal rather than name what it is about. Nobody writes
+ *  "find" or "somebody" on the page that satisfies the goal, so their absence
+ *  means nothing. */
+const PHRASING = new Set([
+  'find', 'see', 'look', 'read', 'open', 'ask', 'asks', 'answer', 'where', 'what', 'who', 'how',
+  'when', 'which', 'why', 'does', 'need', 'needs', 'from', 'into', 'one', 'new', 'their', 'our',
+  'somebody', 'someone', 'something',
+]);
+
 const DEFAULT_STEPS = 40;
 const DEFAULT_SLOW_MS = 3_000;
 
@@ -301,6 +325,8 @@ export class Explorer {
   readonly #slowMs: number;
   readonly #goalWords: readonly string[];
   readonly #focusWords: readonly string[];
+  /** subject is the goal's words without the ones that only phrase it. */
+  readonly #subject: readonly string[];
 
   /** controlsAt is every control seen at a URL, unioned across visits. */
   readonly #controlsAt = new Map<string, string[]>();
@@ -310,6 +336,21 @@ export class Explorer {
   /** signatures maps a page's shape to the step it was first seen at. */
   readonly #signatures = new Map<string, number>();
   readonly #reportedRevisit = new Set<string>();
+  /** onward maps a page's shape to the shapes a step forward led to from it:
+   *  a field filled, or a control that promised to move on. */
+  readonly #onward = new Map<string, Set<string>>();
+  /** broken is each control the goal names that did not work, and how. A
+   *  control that works anywhere is taken out again. */
+  readonly #broken = new Map<string, { url: string; how: string }>();
+  readonly #worked = new Set<string>();
+  readonly #departed = new Set<string>();
+  /** lacking is the addresses the current page asked for and did not get, and
+   *  partial is set once any page was. */
+  #lacking: readonly string[] = [];
+  #partial = false;
+  readonly #unjudged = new Set<string>();
+  /** walled is set once a page asked for a password, which the run invents. */
+  #walled = false;
   readonly #reportedUnnamed = new Set<string>();
   /** everSeen is the goal's words that appeared on some page, so a run that
    *  did not arrive can say which of them were nowhere at all. */
@@ -339,6 +380,7 @@ export class Explorer {
     this.#slowMs = goal.slowMs ?? DEFAULT_SLOW_MS;
     this.#goalWords = keywords(goal.goal);
     this.#focusWords = keywords(goal.focus ?? '');
+    this.#subject = this.#goalWords.filter((w) => !PHRASING.has(w));
   }
 
   /** redact removes anything this exploration typed from a URL it reports.
@@ -359,6 +401,48 @@ export class Explorer {
   get missing(): readonly string[] { return this.#missing; }
   get visited(): readonly string[] { return this.#visited.map((u) => this.redact(u)); }
   get reached(): boolean { return this.#reached; }
+
+  /** lacks says what the current page asked for outside the application and did
+   *  not get. A page without its script may do nothing when it is pressed, and
+   *  that is this run's doing. */
+  lacks(addresses: readonly string[]): void {
+    this.#lacking = addresses;
+    if (addresses.length > 0) this.#partial = true;
+  }
+
+  /** find keeps a finding, unless the page was missing something. */
+  #find(finding: Finding): void {
+    const [missing] = this.#lacking;
+    if (missing === undefined) {
+      this.#findings.push(finding);
+      return;
+    }
+    if (this.#unjudged.has(finding.url)) return;
+    this.#unjudged.add(finding.url);
+    this.#missing.push(
+      `${finding.url} did not get a part of itself from ${this.#host(missing)}. What did not work ` +
+      `there was not judged.`,
+    );
+  }
+
+  /** host names somebody else's site in a report. The application chooses the
+   *  address, so a label that looks issued rather than named, or holds a value
+   *  the run knows, is taken out the way a path segment is. */
+  #host(url: string): string {
+    const host = hostOf(url);
+    if (host === undefined) return 'another site';
+    const known = [...identityValues(this.#identity), ...this.#secrets];
+    const named = host.split('.').map((label) => reduceURL(`/${label}`, known).slice(1)).join('.');
+    // A value with a dot in it is spread over two labels, and neither holds it.
+    return scrubReported(named, known) === named ? named : ':token';
+  }
+
+  /** forget lets a control be pressed, or a field filled, that was chosen and
+   *  never reached because the page left first. */
+  forget(move: Move, url: string): void {
+    if (move.kind === 'click') this.#pressed.delete(`${url}|${move.control}`);
+    if (move.kind === 'fill') this.#filled.delete(`${url}|${move.field}`);
+  }
 
   /** observe records what the page itself says, before anything is done to it.
    *
@@ -381,9 +465,11 @@ export class Explorer {
     const sig = signature(snapshot);
     if (!this.#signatures.has(sig)) this.#signatures.set(sig, step);
 
+    if (snapshot.fields.some((f) => f.type === 'password')) this.#walled = true;
+
     if (snapshot.unnamed > 0 && !this.#reportedUnnamed.has(url)) {
       this.#reportedUnnamed.add(url);
-      this.#findings.push({
+      this.#find({
         kind: 'unnamed_control',
         url: this.redact(url),
         step,
@@ -448,7 +534,7 @@ export class Explorer {
     // arrives at with a goal in mind and cannot advance from, which is the
     // shape of "nothing broke and I left".
     if (this.#offered(url).length === 0) {
-      this.#findings.push({
+      this.#find({
         kind: 'dead_end',
         url: this.redact(url),
         step,
@@ -488,10 +574,10 @@ export class Explorer {
    */
   settle(
     move: Move, before: Snapshot, after: Snapshot, elapsedMs: number, step: number,
-    sameAddress = false,
+    sameAddress = false, opened = false,
   ): void {
     if (elapsedMs > this.#slowMs) {
-      this.#findings.push({
+      this.#find({
         kind: 'slow_response',
         url: this.redact(before.url),
         ...(move.kind === 'click' ? { control: move.control } : {}),
@@ -509,9 +595,10 @@ export class Explorer {
 
     const beforeSig = signature(before);
     const afterSig = signature(after);
+    const inert = move.kind === 'click' && beforeSig === afterSig && !sameAddress && !opened;
 
-    if (move.kind === 'click' && beforeSig === afterSig && !sameAddress) {
-      this.#findings.push({
+    if (inert) {
+      this.#find({
         kind: 'no_effect',
         url: this.redact(before.url),
         control: move.control,
@@ -527,31 +614,89 @@ export class Explorer {
       });
     }
 
-    const first = this.#signatures.get(afterSig);
-    // Only when the page was left and came back. A page whose first sighting
-    // is this same step is the one the move started from, which is a no_effect
-    // and already reported above; counting it here as well would make one
-    // problem read as two.
+    if (move.kind === 'click') {
+      const failure = failureKind(after.text);
+      if (inert) this.#breaks(move.control, before, 'did nothing');
+      else if (failure !== undefined && failureKind(before.text) === undefined) {
+        this.#breaks(move.control, before, `led to a page that reports ${failure}`);
+      } else if (!sameAddress) {
+        this.#worked.add(move.control);
+        this.#broken.delete(move.control);
+      }
+    }
+
+    // Coming back to an earlier page is what a menu is for, and reporting it
+    // put a finding on every application that has one. What a person cannot get
+    // out of is a circle made only of steps that promised to move forward, so
+    // only those steps are followed.
+    if (beforeSig === afterSig) return;
+    const forward = move.kind === 'fill' || (
+      move.kind === 'click' && !BACKWARD.test(move.control)
+      && (before.submits.includes(move.control) || ONWARD.test(move.control))
+    );
+    if (!forward) return;
     if (
-      first !== undefined && first < step && !this.#reportedRevisit.has(afterSig)
-      && !(move.kind === 'click' && sameAddress && after.url === before.url)
+      move.kind === 'click' && !this.#reportedRevisit.has(afterSig)
+      && this.#leadsTo(afterSig, beforeSig)
     ) {
       this.#reportedRevisit.add(afterSig);
-      this.#findings.push({
+      this.#find({
         kind: 'revisit',
         url: this.redact(after.url),
-        ...(move.kind === 'click' ? { control: move.control } : {}),
+        control: move.control,
         step,
         confidence: 'medium',
         detail:
-          `${describeMove(move)} arrived back at the page from step ${first}, unchanged. The path ` +
-          `to ${lowerFirst(this.#goal.goal)} loops through here.`,
+          `${describeMove(move)} went back to the page from step ${this.#signatures.get(afterSig)}, ` +
+          `unchanged. Every step between the two was one that should lead forward, so following ` +
+          `them goes round in a circle.`,
         fix:
-          'Somebody following this route ends up where they started with nothing to show for it. ' +
-          'Check where this control is meant to lead.',
+          'Check where this control is meant to lead. If it refused something, the page has to ' +
+          'say what.',
         measuredMs: 0,
       });
     }
+    const leads = this.#onward.get(beforeSig) ?? new Set<string>();
+    leads.add(afterSig);
+    this.#onward.set(beforeSig, leads);
+  }
+
+  /** leadsTo reports whether steps forward from one page arrive at another. */
+  #leadsTo(from: string, to: string): boolean {
+    const seen = new Set([from]);
+    for (const at of seen) {
+      if (at === to) return true;
+      for (const next of this.#onward.get(at) ?? []) seen.add(next);
+    }
+    return false;
+  }
+
+  /** breaks notes a control that did not work, when the goal names it.
+   *
+   * Every word of the control has to be the goal's: "Copy plan name" failing
+   * says nothing about upgrading a plan. A page whose form was answered is left
+   * out, because the answers are invented and refusing them is correct. */
+  #breaks(control: string, before: Snapshot, how: string): void {
+    if (this.#worked.has(control) || this.#broken.has(control) || this.#lacking.length > 0) return;
+    if (before.fields.some((f) => f.filled || f.required)) return;
+    const words = keywords(control);
+    const named = words.length > 0 && words.every((w) =>
+      this.#subject.some((g) => w.startsWith(g) || g.startsWith(w)));
+    if (named) this.#broken.set(control, { url: before.url, how });
+  }
+
+  /** depart records that a control, or the start page, led out of the
+   *  application. Nothing on the page it led to is this application's. */
+  depart(landed: string, from: string, control?: string): void {
+    const host = this.#host(landed);
+    const by = control === undefined ? this.redact(from) : `"${control}" on ${this.redact(from)}`;
+    const key = `${host}|${by}`;
+    if (this.#departed.has(key)) return;
+    this.#departed.add(key);
+    this.#missing.push(
+      `${by} leads to ${host}, which is not part of the application under test. Nothing there was judged, typed ` +
+      `into or pressed.`,
+    );
   }
 
   /** unpressable records a control the page would not let the runner press.
@@ -560,9 +705,10 @@ export class Explorer {
    * about the application, not a failed run. Recording it here lets the
    * exploration keep going and keeps every other finding it had already made.
    */
-  unpressable(move: Move, err: unknown, url: string, step: number): void {
+  unpressable(move: Move, err: unknown, before: Snapshot, step: number): void {
+    const url = before.url;
     const control = move.kind === 'click' ? move.control : move.kind === 'fill' ? move.field : url;
-    this.#findings.push({
+    this.#find({
       kind: 'unpressable_control',
       url: this.redact(url),
       control,
@@ -574,6 +720,7 @@ export class Explorer {
         'can reach it as well as a screen reader or an agent.',
       measuredMs: 0,
     });
+    if (move.kind === 'click') this.#breaks(move.control, before, 'could not be pressed');
   }
 
   /** refuse records a control the exploration would not press. */
@@ -588,39 +735,63 @@ export class Explorer {
 
   /** finish records what the run as a whole did not manage.
    *
-   * The words that never appeared are named, and that detail is the whole
-   * value of this finding. Whether the goal was reached is decided by matching
-   * its words against the page, so a goal that describes where somebody
-   * started, "upgrade from the free plan to the paid one", can be satisfied by
-   * a page saying "your workspace is on the paid plan" and still read as
-   * unreached, because free and upgrade are nowhere on it. Running this
-   * against a real application produced exactly that, and a finding that only
-   * said "never reached" sent the reader looking for a missing feature when
-   * the answer was four words in the goal. Naming them makes the two cases
-   * tell themselves apart in a second.
-   */
-  finish(step: number, lastURL: string): void {
-    if (this.#reached) return;
-    const never = this.#goalWords.filter((w) => !this.#everSeen.has(w));
-    this.#findings.push({
-      kind: 'goal_unreached',
-      url: this.redact(lastURL),
-      step,
-      confidence: 'medium',
-      detail:
-        `${step} ${step === 1 ? 'step' : 'steps'} across ` +
-        `${this.#visited.length} ${this.#visited.length === 1 ? 'page' : 'pages'} and no page ` +
-        `carried enough of the goal's words to say it had happened. ` +
-        (never.length > 0
-          ? `These never appeared anywhere: ${never.join(', ')}.`
-          : `Every word appeared somewhere, but never enough of them on one page.`),
-      fix:
-        'If those words describe where somebody started rather than where they end up, rewrite ' +
-        'the goal to describe the finished state and run it again. Otherwise the path is longer ' +
-        'than the budget or not discoverable from here: raise the budget or set start_path ' +
-        'closer, and if neither helps, that is the finding.',
-      measuredMs: 0,
-    });
+   * Words on a page can show that a goal was reached. Their absence cannot
+   * show that it was not: a run asked to "open the environments list" stood on
+   * the environments list and was reported as never reaching it, because no
+   * page says "open". So a miss is a finding only when something else proves
+   * it: a control the goal names is broken, or everything was explored and the
+   * goal's subject is mentioned nowhere. Any other miss is said to be not
+   * judged, with the missing words named, because they are what tells a reader
+   * whether the goal describes the start instead of the end.
+   *
+   * `exhausted` is true when the run stopped because nothing was left to try,
+   * rather than because its budget ran out. */
+  finish(step: number, lastURL: string, exhausted: boolean): void {
+    if (this.#reached || this.#visited.length === 0) return;
+    const never = this.#subject.filter((w) => !this.#everSeen.has(w));
+
+    const [broken] = this.#broken;
+    if (broken) {
+      const [control, { url, how }] = broken;
+      this.#findings.push({
+        kind: 'goal_unreached',
+        url: this.redact(url),
+        control,
+        step,
+        confidence: 'medium',
+        detail:
+          `The goal was not reached, and "${control}", the control it names, ${how}.`,
+        fix: 'Make that control work, or show another way to the same place.',
+        measuredMs: 0,
+      });
+      return;
+    }
+
+    // One absent word can be a synonym, a page behind a password was never
+    // seen, and a way out of the application was not followed. None of those
+    // is a run that saw everything there was.
+    const sawEverything = exhausted && !this.#walled && !this.#partial && this.#departed.size === 0;
+    if (sawEverything && this.#subject.length > 1 && never.length === this.#subject.length) {
+      this.#findings.push({
+        kind: 'goal_unreached',
+        url: this.redact(lastURL),
+        step,
+        confidence: 'medium',
+        detail:
+          `Everything reachable from the start page was explored, and no page mentions the goal ` +
+          `at all. These words appeared nowhere: ${never.join(', ')}.`,
+        fix:
+          'Add a way to it from here. If the pages call it something else, use their words in ' +
+          'the goal, or set start_path closer.',
+        measuredMs: 0,
+      });
+      return;
+    }
+
+    this.#missing.push(
+      'The goal was not judged: no page shows enough of its words, which does not prove it was ' +
+      'missed.' + (never.length > 0 ? ` Seen on no page: ${never.join(', ')}.` : ''),
+    );
   }
 
   /** offered is every control at a URL an exploration is willing to press,
@@ -739,6 +910,40 @@ function unpressableReason(err: unknown): string {
   return first.length > 0 ? first : 'the control could not be pressed';
 }
 
+/** hostOf is the host of a web address, or undefined for anything else. */
+function hostOf(raw: string): string | undefined {
+  try {
+    const u = new URL(raw);
+    return /^(?:https?|wss?):$/.test(u.protocol) ? u.hostname : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** outsideApplication reports whether an address belongs to somebody else.
+ *
+ * The application is the host the run started on, the hosts under it, and, for
+ * an environment on this machine, any port of this machine, because its other
+ * services listen there. An address with no host is a page the browser made
+ * itself, and is left to the checks that already read it. */
+export function outsideApplication(url: string, home: string): boolean {
+  if (hostOf(url) === undefined || hostOf(home) === undefined) return false;
+  return !sameHouse(home)(new URL(url));
+}
+
+/** failureKind names the failure a page shows, or nothing when it shows none.
+ *
+ * The kind and never the words. What a page prints when it fails is where a
+ * query, a key or somebody's address turns up, and a report is posted on a pull
+ * request. The trace holds the page for whoever needs the words. */
+export function failureKind(text: string): string | undefined {
+  if (failureSentence(text) === undefined) return undefined;
+  if (/\bpayment (failed|declined)\b/i.test(text)) return 'a payment failure';
+  if (/\b(internal server error|50[023])\b/i.test(text)) return 'a server error';
+  if (/\breach\b|\bconnect(ion)?\b|\bnetwork error\b/i.test(text)) return 'a connection failure';
+  return 'an error';
+}
+
 function lowerFirst(s: string): string {
   const trimmed = s.trim().replace(/\.$/, '');
   return trimmed.charAt(0).toLowerCase() + trimmed.slice(1);
@@ -760,6 +965,13 @@ export interface Surface {
    *  Absent means the surface cannot tell, and the move is treated as any
    *  other click. */
   sameAddress?(control: string): Promise<boolean>;
+  /** address is where the browser is, without reading the page. A page outside
+   *  the application must not be read, because what is read is kept as
+   *  evidence. Absent means the snapshot has to say. */
+  address?(): string;
+  /** elsewhere is what was asked for outside the application. Absent means only
+   *  where the browser stands can say that it left. */
+  elsewhere?(): Elsewhere;
 }
 
 /** Pursuit is what driving one goal produced, before the verdict is decided. */
@@ -791,20 +1003,73 @@ export async function pursue(
   // Measured from before the first page opens, because a time budget is what
   // the whole run may cost somebody waiting on it, and the first page counts.
   const begun = clock.monotonicMs();
-  await surface.goto(start);
-  journey.push({ kind: 'goto', url: start });
-  record(`Open ${start}`, start);
-
   const limit = goal.maxSteps ?? DEFAULT_STEPS;
   let lastURL = start;
   let step = 0;
+  let exhausted = false;
+
+  // Somebody else's page is recognised in two ways, and each holds without the
+  // other. A refused address is in `elsewhere`, and the page may not have moved
+  // at all. A page that was reached is known by its address, which is taken
+  // from the reading that is about to be used, because an address asked for
+  // first can be out of date by the time the page is read.
+  const elsewhere = (): Elsewhere => surface.elsewhere?.() ?? { left: [], lacking: [], windows: 0 };
+  let told = elsewhere().left.length;
+  const address = async () => surface.address?.() ?? (await surface.snapshot()).url;
+  const departed = (landed: string, back: string, control?: string): 'no' | 'stayed' | 'gone' => {
+    const tried = elsewhere().left;
+    const fresh = tried.slice(told);
+    told = tried.length;
+    const outside = outsideApplication(landed, start);
+    for (const url of fresh) explorer.depart(url, back, control);
+    if (outside && fresh.length === 0) explorer.depart(landed, back, control);
+    // A refused page is an error of the browser's own, or the refusal shown at
+    // the address that was asked for.
+    const shown = hostOf(landed) === undefined ? hostOf(start) !== undefined
+      : fresh.some((url) => new URL(url).host === new URL(landed).host);
+    if (outside || (fresh.length > 0 && shown)) return 'gone';
+    return fresh.length > 0 ? 'stayed' : 'no';
+  };
+  const open = async (url: string): Promise<boolean> => {
+    try {
+      await surface.goto(url);
+      return true;
+    } catch (err) {
+      // A page that redirects to somebody else fails to open, and that is not
+      // the runner's failure. Whoever asked finds out where it went next.
+      if (elsewhere().left.length === told && !outsideApplication(await address(), start)) throw err;
+      return false;
+    }
+  };
+  // Goes back when the browser has left the application, and says whether what
+  // was just read or done has to be let go of.
+  const left = async (landed: string, back: string, control?: string): Promise<boolean> => {
+    const how = departed(landed, back, control);
+    if (how !== 'gone') return how === 'stayed';
+    journey.push({ kind: 'goto', url: back });
+    record(`Left the application, so went back to ${back}`, back);
+    await open(back);
+    return true;
+  };
+
+  await open(start);
+  journey.push({ kind: 'goto', url: start });
+  record(`Open ${start}`, start);
+  if (departed(await address(), start) === 'gone') {
+    record('The start page left the application, so nothing was explored.', start);
+    return { explorer, steps, journey, taken: 0, lastURL };
+  }
+
   for (; step < limit; step++) {
     if (goal.maxMs !== undefined && clock.monotonicMs() - begun >= goal.maxMs) {
       record(`The time budget of ${goal.maxMs} ms ran out.`, lastURL);
       break;
     }
+    if (await left(await address(), lastURL)) continue;
     const before = await surface.snapshot();
+    if (await left(before.url, lastURL)) continue;
     lastURL = before.url;
+    explorer.lacks(elsewhere().lacking);
     // Refusals are recorded from what the page offers, not from what was
     // chosen, so the report names every destructive control the exploration
     // walked past rather than only the ones it happened to reach for.
@@ -818,6 +1083,7 @@ export async function pursue(
 
     const move = explorer.decide(before, step);
     if (!move) {
+      exhausted = true;
       record('Nothing left to explore that had not already been tried.', before.url);
       break;
     }
@@ -826,8 +1092,16 @@ export async function pursue(
     if (move.kind === 'click' && surface.sameAddress) {
       sameAddress = await surface.sameAddress(move.control).catch(() => false);
     }
+    // Asked last, with nothing between it and the act: what is typed or pressed
+    // now goes to whichever page is there.
+    if (move.kind !== 'goto' && await left(await address(), before.url)) {
+      explorer.forget(move, before.url);
+      continue;
+    }
 
+    const windows = elsewhere().windows;
     const at = clock.monotonicMs();
+    const control = move.kind === 'click' ? move.control : undefined;
     try {
       switch (move.kind) {
         case 'fill':
@@ -837,7 +1111,7 @@ export async function pursue(
           await surface.click(move.control);
           break;
         case 'goto':
-          await surface.goto(move.url);
+          await open(move.url);
           break;
       }
     } catch (err) {
@@ -847,18 +1121,23 @@ export async function pursue(
       if (move.kind === 'goto' || surfaceGone(err)) throw err;
       journey.push(move);
       record(describeMove(move), before.url);
-      explorer.unpressable(move, err, before.url, step);
+      if (await left(await address(), before.url, control)) continue;
+      explorer.lacks(elsewhere().lacking);
+      explorer.unpressable(move, err, before, step);
       continue;
     }
     journey.push(move);
     record(describeMove(move), before.url);
 
+    if (await left(await address(), before.url, control)) continue;
     const after = await surface.snapshot();
-    explorer.settle(move, before, after, clock.monotonicMs() - at, step, sameAddress);
+    if (await left(after.url, before.url, control)) continue;
+    explorer.lacks(elsewhere().lacking);
+    explorer.settle(move, before, after, clock.monotonicMs() - at, step, sameAddress, elsewhere().windows > windows);
     lastURL = after.url;
   }
 
-  explorer.finish(step, lastURL);
+  explorer.finish(step, lastURL, exhausted);
   return { explorer, steps, journey, taken: step, lastURL };
 }
 
@@ -935,6 +1214,7 @@ async function exploreOne(job: ExploreJob, goal: Goal): Promise<Exploration> {
     session = await open({
       artifacts: job.artifacts,
       ...(job.headless === undefined ? {} : { headless: job.headless }),
+      application: job.baseURL,
       live: { sink, agent: desc.id },
       ...(goal.viewport
         ? { viewport: { width: viewport.width, height: viewport.height }, mobile: viewport.mobile }
@@ -951,6 +1231,7 @@ async function exploreOne(job: ExploreJob, goal: Goal): Promise<Exploration> {
     }
     if (persona) {
       secrets.push(...credentialsOf(persona));
+      const held = session;
       const login = await signIn(page, persona, {
         baseURL: job.baseURL,
         // The same reasoning as execute.ts: the goal's own start path is the
@@ -958,6 +1239,12 @@ async function exploreOne(job: ExploreJob, goal: Goal): Promise<Exploration> {
         // sign-in screen rather than with a redirect to /login.
         ...(goal.startPath ? { signInPath: goal.startPath } : {}),
         ...(job.inbox ? { inbox: job.inbox } : {}),
+      }).catch(async (err: unknown) => {
+        // A page that the egress rules refuse does not load, and that is a gap in the
+        // setup and not the runner's failure. The engine names the host and the rule.
+        const asked = await held.refused?.().catch(() => []) ?? [];
+        if (!asked.some((r) => r.kind === 'document')) throw err;
+        throw new Environment(`The sign in as ${persona.name} needs a page that the egress rules refused.`);
       });
       secrets.push(...(login.secrets ?? []));
       signIns.push(`Sign in as ${persona.name}: ${scrubReported(login.detail, secrets)}`);
@@ -975,6 +1262,7 @@ async function exploreOne(job: ExploreJob, goal: Goal): Promise<Exploration> {
     }
 
     const browser = session;
+    browser.startExploring?.();
     pursuit = await pursue(
       { ...goal, startPath: join(job.baseURL, goal.startPath ?? '/') },
       {
@@ -982,6 +1270,8 @@ async function exploreOne(job: ExploreJob, goal: Goal): Promise<Exploration> {
         goto: (url) => page.goto(url),
         fill: (field, value) => page.fill(anchor(field), value),
         click: (control) => page.click(anchor(control)),
+        address: () => page.url(),
+        ...(browser.elsewhere ? { elsewhere: () => browser.elsewhere!() } : {}),
         sameAddress: async (control) =>
           browser.sameAddressLink ? await browser.sameAddressLink(anchor(control)).catch(() => false) : false,
       },
@@ -1083,6 +1373,9 @@ export function finaliseExploration(raw: RawExploration, secrets: readonly strin
     attempts: raw.outcome.attempts.map((a) => ({ ...a, detail: scrub(a.detail) })),
   };
   const goal = raw.goal;
+  const typed = freshIdentity(goal.seed);
+  const scrubSource = (f: Source): Source =>
+    ({ ...f, url: reduceURL(redactTyped(typed, f.url), [...identityValues(typed), ...secrets]) });
   const scrubMove = (m: Move): Move =>
     m.kind === 'goto' ? { ...m, url: scrub(m.url) }
       : m.kind === 'fill' ? { ...m, field: scrub(m.field), value: scrub(m.value) }
@@ -1119,6 +1412,8 @@ export function finaliseExploration(raw: RawExploration, secrets: readonly strin
       ...raw.evidence,
       console: raw.evidence.console.map(scrub).map(clipReported),
       failed: raw.evidence.failed.map(scrub).map(clipReported),
+      ...(raw.evidence.domFrom ? { domFrom: raw.evidence.domFrom.map(scrubSource) } : {}),
+      ...(raw.evidence.responsesFrom ? { responsesFrom: raw.evidence.responsesFrom.map(scrubSource) } : {}),
     },
     requests: raw.requests.map((r) => ({ ...r, path: scrub(r.path) })),
     durationMs: raw.durationMs,
@@ -1135,7 +1430,11 @@ class Environment extends Error {}
 
 function summarise(explorer: Explorer, steps: number): string {
   const n = explorer.findings.length;
-  const reached = explorer.reached ? 'reached the goal' : 'did not reach the goal';
+  const reached = explorer.reached
+    ? 'reached the goal'
+    : explorer.findings.some((f) => f.kind === 'goal_unreached')
+      ? 'did not reach the goal'
+      : 'did not judge whether the goal was reached';
   if (n === 0) {
     return `Explored ${explorer.visited.length} pages in ${steps} steps and ${reached}, ` +
       `with nothing to report.`;

@@ -147,6 +147,16 @@ func pathOf(raw string) string {
 	return u.Path
 }
 
+// found reports whether the exploration carries a finding of this kind.
+func (e Exploration) found(k Kind) bool {
+	for _, f := range e.Findings {
+		if f.Kind == k {
+			return true
+		}
+	}
+	return false
+}
+
 func notes(e Exploration) []string {
 	out := []string{
 		"The expectation is the goal, because an exploration knows what it was looking for and " +
@@ -164,10 +174,18 @@ func notes(e Exploration) []string {
 				"window. Replay it there before relying on it: a control that only appears at "+
 				"that size will not be found.", e.Viewport))
 	}
-	if !e.Reached {
+	switch {
+	case e.Reached:
+	case e.found(KindGoalUnreached):
 		out = append(out,
 			"This exploration never reached the goal, so the workflow asserts something nobody has "+
 				"seen happen. Expect it to be unverified until the path exists.")
+	default:
+		// The runner found nothing that proves the goal was missed. Saying it
+		// was would send somebody looking for a feature that may be there.
+		out = append(out,
+			"Whether this exploration reached the goal was not judged, because no page showed "+
+				"enough of its words. Rewrite the expectation in words the last page shows.")
 	}
 	for _, f := range e.Findings {
 		if f.Kind == KindGoalUnreached {
@@ -185,9 +203,9 @@ func notes(e Exploration) []string {
 	}
 	if len(e.Missing) > 0 {
 		out = append(out, fmt.Sprintf(
-			"%s of the application was left unexplored, listed on the exploration. The compiled "+
+			"The exploration lists %s it left unexplored or did not judge. The compiled "+
 				"workflow covers only the route that was walked.",
-			plural(len(e.Missing), "part", "parts")))
+			plural(len(e.Missing), "thing", "things")))
 	}
 	return out
 }
