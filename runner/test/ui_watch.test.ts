@@ -44,3 +44,29 @@ test('a poll every second, and a burst that ends, are neither', async () => {
   assert.ok(burst.ms < 2_500, `a burst that has ended was waited on for ${burst.ms}ms`);
 });
 test('a page that asks nothing costs no time', async () => assert.ok((await heard('/quiet')).ms < 150));
+
+// A browser drops what it is loading when the network of its own machine
+// changes, which a container that starts next door is enough for. On a harmless
+// change that was one finding, for one visitor of twelve, and it stopped a merge.
+test('a file this machine lost is not a finding, nor is what the page did without it, and a file the server cut off is', { timeout: 60_000 }, async () => {
+  const visit = async (how: 'connectionreset' | 'internetdisconnected') => {
+    const c = await browser.newContext(); const pw = await c.newPage(); const w = await Watch.attach(c, pw);
+    let lose = true;
+    const kinds = async () => { const r = await w.take(); return { kinds: r.observations.map((o) => o.kind).sort(), missing: r.missing }; };
+    try {
+      await c.route('**/shop', (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><title>x</title><link rel="icon" href="data:,"><p>Shop</p><script src="/app.js"></script><script>fetch("/api/broken");start()</script>' }));
+      await c.route('**/api/broken', (r) => r.fulfill({ status: 500, body: '' }));
+      await c.route('**/app.js', (r) => (lose ? r.abort(how) : r.fulfill({ contentType: 'text/javascript', body: '' })));
+      await pw.goto(`${base}/shop`); await pw.waitForTimeout(300); const first = await kinds();
+      await pw.evaluate(() => { setTimeout(() => { throw new Error('still without its file'); }, 0); }); await pw.waitForTimeout(200); const still = await kinds();
+      lose = false; await pw.goto(`${base}/shop`); await pw.waitForTimeout(300);
+      return { first, still, next: await kinds() };
+    } finally { await c.close(); }
+  };
+  const machine = await visit('internetdisconnected');
+  assert.deepEqual(machine.first.kinds, ['server_error'], 'the server answered 500 all the same');
+  assert.deepEqual(machine.first.missing, ['The network of this machine changed while a page was loading, so what broke on that visit was not judged: /shop lost its script /app.js.']);
+  assert.deepEqual(machine.still, { kinds: [], missing: [] }, 'said once, and the page is still without its file');
+  assert.deepEqual(machine.next, { kinds: ['uncaught_error'], missing: [] }, 'the next load has its file and is judged');
+  assert.deepEqual((await visit('connectionreset')).first.kinds, ['script_failed', 'server_error', 'uncaught_error']);
+});

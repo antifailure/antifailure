@@ -87,6 +87,7 @@ export async function population(o: PopulationRun): Promise<Crowd> {
   });
   const went = all.filter((u) => u !== undefined);
   if (went.length < o.users) missing.push(`${o.users - went.length} of ${o.users} simulated users did not finish, and are in no rate.`);
+  missing.push(...new Set(went.flatMap((u) => [...u.missing])));
   const groups = new Map<string, { observation: UIObservation; who: Set<number> }>();
   for (const u of went) for (const f of u.found) {
     const k = `${f.kind}|${template(f.url)}|${f.control ?? ''}`;
@@ -104,9 +105,10 @@ export async function population(o: PopulationRun): Promise<Crowd> {
 
 async function walkAs(o: PopulationRun, user: UserProfile) {
   const rng = new Seeded(`${o.seed}|walk|${user.index}`);
-  const found: UIObservation[] = []; const places = new Set<string>(); const choices: string[] = []; const looked = new Set<string>();
+  const found: UIObservation[] = []; const missing = new Set<string>(); const places = new Set<string>(); const choices: string[] = []; const looked = new Set<string>();
   const p = await o.open({ viewport: user.viewport, colorScheme: user.dark ? 'dark' : 'light', reducedMotion: user.reducedMotion ? 'reduce' : 'no-preference' });
   const { pw, watch } = p;
+  const took = (r: Reading) => { found.push(...r.observations); for (const m of r.missing) missing.add(m); };
   try {
     let open = 0; let calls = 0;
     const posts = trackPosts(pw);
@@ -131,7 +133,7 @@ async function walkAs(o: PopulationRun, user: UserProfile) {
       // Off to somebody else's site is where this visit ends and another begins.
       if (new URL(pw.url()).origin !== origin) { choices.push('left'); await watch.take(); await pw.goto(start); await settle(pw, 5_000, 300); }
       const at = template(pw.url()); places.add(at);
-      found.push(...(await watch.take()).observations);
+      took(await watch.take());
       if (o.inspect && !looked.has(at)) { looked.add(at); found.push(...(await o.inspect(pw, user.viewport.mobile)).observations); }
       const roll = rng.next();
       if (step > 0 && roll < user.goesBack) { choices.push('back'); watch.did('going back'); await pw.goBack({ timeout: 8_000 }).catch(() => undefined); if (!pw.url().startsWith(origin)) await pw.goto(start); continue; }
@@ -166,7 +168,7 @@ async function walkAs(o: PopulationRun, user: UserProfile) {
       if (twice) { await settle(pw, 3_000, 300); const hit = repeated(posts.sent); if (hit) found.push(doubleSubmit(url, c.name, hit)); }
     }
     await settle(pw, 5_000, 300); places.add(template(pw.url()));
-    found.push(...(await watch.take()).observations);
-    return { user, found, places, choices };
+    took(await watch.take());
+    return { user, found, missing, places, choices };
   } finally { await p.close(); }
 }
