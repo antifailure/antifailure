@@ -2785,7 +2785,7 @@ export function createServer(options: ServerOptions) {
       await closeDelivery(
         options.pool,
         clock,
-        { deliveryId, login },
+        { deliveryId, login, heldSince: claim.heldSince },
         { orgId: outcome.orgId, outcome: detail },
       )
       return c.json(
@@ -2805,7 +2805,9 @@ export function createServer(options: ServerOptions) {
       // The claim goes back first. A claim that survived a failure would be
       // read as "handled" by the retry, so one transient error would turn into
       // a delivery refused forever while looking successful.
-      await releaseDelivery(options.pool, { deliveryId, login }).catch(() => {})
+      await releaseDelivery(options.pool, {
+        deliveryId, login, heldSince: claim.heldSince,
+      }).catch(() => {})
       const message = err instanceof Error ? err.message : String(err)
       return c.json({ event, error: message }, 500)
     }

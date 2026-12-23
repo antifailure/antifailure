@@ -25,7 +25,7 @@ import {
   verifySignature,
 } from '../src/github/app.ts'
 import { handleDelivery, slugFor } from '../src/github/webhook.ts'
-import { CLAIM_TAKEOVER_MS } from '../src/github/deliveries.ts'
+import { CLAIM_TAKEOVER_MS, claimDelivery, closeDelivery } from '../src/github/deliveries.ts'
 import { available, startApi, dropOrg, type ApiHarness } from './harness.ts'
 import type { Clock } from '../src/clock.ts'
 
@@ -843,14 +843,21 @@ describe('the webhook endpoint', {
   before(async () => {
     api = await startApi({
       githubWebhookSecret: SECRET,
-      forgetInstallationToken: (id) => handlerRuns.push(id),
+      forgetInstallationToken: (id) => {
+        handlerRuns.push(id)
+        if (failNextRun) {
+          failNextRun = false
+          throw new Error('the handler failed, as this test asked')
+        }
+      },
     })
   })
   after(async () => {
     const rows = await api.admin<{ id: string }[]>`
       SELECT id FROM organizations
       WHERE github_login IN ('endpoint-test-org', 'replay-test-org', 'concurrent-test-org',
-                             'stale-claim-org', 'two-retries-org', 'fine-claim-org')`
+                             'stale-claim-org', 'two-retries-org', 'fine-claim-org',
+                             'slow-claim-org')`
     for (const row of rows) await dropOrg(api.admin, row.id)
     await api.admin`DELETE FROM github_deliveries WHERE delivery_id LIKE ${'%-' + run} 
       OR delivery_id LIKE ${'test-delivery-' + run + '-%'}`
@@ -891,6 +898,7 @@ describe('the webhook endpoint', {
   // cached token first thing, before it writes, so this counts runs and not
   // answers.
   const handlerRuns: number[] = []
+  let failNextRun = false
   const runsFor = (id: number) => handlerRuns.filter((seen) => seen === id).length
 
   /** Waits for something another request does, and fails by name if it does not. */
@@ -1289,6 +1297,92 @@ describe('the webhook endpoint', {
     assert.ok(org, 'the taken-over delivery was answered and did nothing')
     await dropOrg(api.admin, org!.id)
     await api.admin`DELETE FROM github_deliveries WHERE delivery_id = ${id}`
+  })
+
+  test('ordering: a slow attempt that fails does not give back a claim a retry has taken over', async () => {
+    // The first attempt is still running when its two minutes are up, a retry
+    // takes the delivery over, and then the first one fails. If it deleted the
+    // claim, a third copy would find none and run beside the retry.
+    const payload = {
+      action: 'created',
+      installation: { id: 901782, account: { login: 'slow-claim-org', type: 'Organization' } },
+    }
+    assert.equal((await deliver('installation', payload)).status, 200)
+    assert.equal(runsFor(901782), 1)
+
+    let slow: ReturnType<typeof deliver> | undefined
+    let retry: ReturnType<typeof deliver> | undefined
+    try {
+      await whileRowIsHeld(
+        (tx) => tx`SELECT 1 FROM github_installations WHERE installation_id = 901782 FOR UPDATE`,
+        async () => {
+          slow = deliver('installation', payload, { deliveryId: 'slow-claim' })
+          let waiting: { pid: number }[] = []
+          await eventually('the slow attempt was waiting inside its handler', async () => {
+            waiting = await api.admin<{ pid: number }[]>`
+              SELECT pid FROM pg_stat_activity
+              WHERE datname = current_database() AND usename = 'antifailure_app'
+                AND wait_event_type = 'Lock'`
+            return waiting.length === 1
+          })
+
+          api.clock.advance(CLAIM_TAKEOVER_MS + 1000)
+          retry = deliver('installation', payload, { deliveryId: 'slow-claim' })
+          await eventually('the retry took over and reached its handler', () => runsFor(901782) === 3)
+
+          // The slow attempt's statement is cancelled, and so the attempt fails.
+          await api.admin`SELECT pg_cancel_backend(${waiting[0]!.pid})`
+          assert.equal((await slow).status, 500)
+
+          const third = await deliver('installation', payload, { deliveryId: 'slow-claim' })
+          assert.equal(third.status, 503, 'the retry is still running, and a third copy ran beside it')
+          assert.equal(runsFor(901782), 3)
+        },
+      )
+    } finally {
+      await Promise.allSettled([slow, retry])
+    }
+    assert.equal((await retry!).status, 200)
+    const later = await deliver('installation', payload, { deliveryId: 'slow-claim' })
+    assert.match(later.body, /"replay":true/)
+    assert.equal(runsFor(901782), 3)
+  })
+
+  test('ordering: a slow attempt that finishes does not stamp a claim a retry has taken over', async () => {
+    // Stamped by the slow one, the delivery would read as handled while the retry
+    // is still running, and stay so if the retry then failed.
+    const it = { deliveryId: `slow-finish-${run}`, login: null }
+    const claim = () =>
+      claimDelivery(api.pool, api.clock, { ...it, event: 'installation', action: 'created' })
+    const slow = await claim()
+    assert.ok(slow.status === 'claimed')
+    api.clock.advance(CLAIM_TAKEOVER_MS + 1000)
+    const retry = await claim()
+    assert.ok(retry.status === 'claimed')
+
+    const done = (heldSince: string, outcome: string) =>
+      closeDelivery(api.pool, api.clock, { ...it, heldSince }, { orgId: null, outcome })
+    await done(slow.heldSince, 'the slow attempt')
+    assert.equal((await claim()).status, 'in_flight')
+
+    await done(retry.heldSince, 'the retry')
+    const last = await claim()
+    assert.ok(last.status === 'replay')
+    assert.equal(last.outcome, 'the retry')
+  })
+
+  test('an attempt that fails gives its own claim back, so the next one runs', async () => {
+    const payload = {
+      action: 'created',
+      installation: { id: 901783, account: { login: 'slow-claim-org', type: 'Organization' } },
+    }
+    failNextRun = true
+    const first = await deliver('installation', payload, { deliveryId: 'failed-once' })
+    assert.equal(first.status, 500)
+    const second = await deliver('installation', payload, { deliveryId: 'failed-once' })
+    assert.equal(second.status, 200)
+    assert.doesNotMatch(second.body, /"replay":true/)
+    assert.equal(runsFor(901783), 2)
   })
 
   test('a pull request payload that names no account is answered, not thrown', async () => {
