@@ -174,6 +174,67 @@ func TestNounMustBeWhatIsCounted(t *testing.T) {
 	}
 }
 
+// nineteenSurfaces stands in for the change surfaces, which is the set the
+// false alarm below was raised against.
+func nineteenSurfaces() map[string][]string {
+	out := make([]string, 0, 19)
+	for i := 0; i < 19; i++ {
+		out = append(out, "surface_"+string(rune('a'+i)))
+	}
+	return map[string][]string{"change surfaces": out}
+}
+
+// The false alarm that failed this gate on a correct page, in the shape it had
+// there. Prose in TypeScript is string literals. A literal ending `version.",`
+// has no space after its full stop, so the sentence ran on through the end of
+// the array and the start of a component and took in the heading below. The
+// list item supplied the word "change", the heading supplied "Two ...
+// surfaces", and neither is about the other.
+func TestASentenceDoesNotRunOnPastTheEndOfAStringLiteral(t *testing.T) {
+	body := strings.Join([]string{
+		`  "Interfaces marked internal may change without notice. The documented API will not change incompatibly without a version.",`,
+		`];`,
+		``,
+		`export function DeveloperPolicyPage() {`,
+		`  return (`,
+		`    <StaticPage`,
+		`      heading="Two programmable surfaces, and what each one is allowed to do."`,
+		`      lead="The control plane has an HTTP API."`,
+	}, "\n")
+	if f := checkCounts("legal-pages.tsx", body, nineteenSurfaces(), map[string]int{}); len(f) != 0 {
+		t.Fatalf("a heading was read as a count of the set a sentence in another string literal mentions: %s", f[0].why)
+	}
+}
+
+// The same run-on where a string literal closes an attribute or an expression:
+// `.">`, `."/>` and `."}` end the sentence as `.",` does, so a heading in the
+// next element is not read as part of the sentence before it.
+func TestASentenceDoesNotRunOnPastTheEndOfAnAttributeOrExpression(t *testing.T) {
+	for _, end := range []string{`">`, `"/>`, `"}`} {
+		body := strings.Join([]string{
+			`    <StaticPage lead="Interfaces marked internal may change without notice.` + end,
+			`      <h2>{"Two programmable surfaces, and what each one is allowed to do."}</h2>`,
+		}, "\n")
+		if f := checkCounts("legal-pages.tsx", body, nineteenSurfaces(), map[string]int{}); len(f) != 0 {
+			t.Errorf("after %s a heading was read as a count of the set the sentence before it mentions: %s", end, f[0].why)
+		}
+	}
+}
+
+// The other half: a claim that sits inside one string literal, with its
+// context word beside it, is still a claim. Ending sentences at a closing quote
+// must not be how this gate stops reading TypeScript.
+func TestAMiscountInsideOneStringLiteralIsStillFound(t *testing.T) {
+	body := `  "The classifier sorts every change into two surfaces.",` + "\n" + `];`
+	f := checkCounts("legal-pages.tsx", body, nineteenSurfaces(), map[string]int{})
+	if len(f) != 1 {
+		t.Fatalf("got %d findings, want 1", len(f))
+	}
+	if !strings.Contains(f[0].why, "There are 19") {
+		t.Fatalf("%s", f[0].why)
+	}
+}
+
 // A wrapped paragraph puts the count on one line and the noun on the next.
 func TestClaimWrappedAcrossLines(t *testing.T) {
 	f := found(t, "the lock a migration held, what Postgres rewrote, the six lint\nrules, the plans that changed and the query counts")
