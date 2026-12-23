@@ -275,7 +275,7 @@ export interface Observation {
  * Refusals are recorded rather than silent, so the report says which corners
  * were left alone.
  */
-const DESTRUCTIVE: readonly RegExp[] = [
+export const DESTRUCTIVE: readonly RegExp[] = [
   /^(sign out|log out|logout|sign off)$/i,
   /\b(delete|destroy|erase|wipe)\b/i,
   /\b(deactivate|close|cancel) (account|subscription|plan|workspace|organisation|organization)\b/i,

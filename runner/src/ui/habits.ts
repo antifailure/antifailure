@@ -8,7 +8,7 @@
 
 import { destructive } from '../explore.ts';
 import { fillForm, settle, turnedDown } from './conditions.ts';
-import { controls, find } from './control.ts';
+import { controls, find, judged, pressJudged } from './control.ts';
 import { goTo, look } from './map.ts';
 import type { Watched } from './sweep.ts';
 import type { OpenOptions, Reading, UIKind, UIObservation } from './types.ts';
@@ -363,9 +363,9 @@ export async function habits(o: UseRun & { readonly phone?: OpenOptions['viewpor
         all.forEach((e, i) => e.setAttribute('data-af-mouse', String(i))); return all.map((e) => (e.getAttribute('aria-label') ?? e.innerText).replace(/\s+/g, ' ').trim().slice(0, 60));
       });
       for (let i = 0; i < n.length; i++) {
-        if (destructive(n[i]!)) continue;
+        const j = await judged(pw, pw.locator(`[data-af-mouse="${i}"]`)); if (j.harms || destructive(n[i]!)) continue;
         await pw.evaluate(() => { const w = window as unknown as { __afMoved: boolean }; w.__afMoved = false; new MutationObserver(() => { w.__afMoved = true; }).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true }); });
-        const was = pw.url(); await pw.locator(`[data-af-mouse="${i}"]`).click({ timeout: 2_000 }).catch(() => undefined); await pw.waitForTimeout(400);
+        const was = pw.url(); if (!await pressJudged(pw, j, 2_000).catch(() => false)) continue; await pw.waitForTimeout(400);
         if (pw.url() !== was || await pw.evaluate(() => (window as unknown as { __afMoved?: boolean }).__afMoved !== false)) return n[i];
       }
       return undefined;

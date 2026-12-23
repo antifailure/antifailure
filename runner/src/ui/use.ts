@@ -8,7 +8,7 @@
 
 import type { Page as PWPage, Response } from 'playwright';
 import { destructive } from '../explore.ts';
-import { find } from './control.ts';
+import { find, judged, pressJudged } from './control.ts';
 import { fillForm, readState, settle, turnedDown } from './conditions.ts';
 import { goTo, look, place, take, template, type FlowState } from './map.ts';
 import { listControls, type Watched } from './sweep.ts';
@@ -330,11 +330,12 @@ export async function onPhones(o: UseRun & { readonly phone: OpenOptions['viewpo
         // Only what opens something. A button that sends a form is not one.
         const openers = p.pw.locator('summary, [aria-expanded=false], [aria-haspopup], button:not(form button), form button[type=button]').filter({ visible: true });
         for (let i = 0, n = Math.min(await openers.count(), 12); i < n; i++) {
-          const b = openers.nth(i); // Every way a control can be named is read, and one that has no name, or
-          // whose name says it destroys something, is left alone.
-          const names = await b.evaluate((e: HTMLElement) => [e.getAttribute('aria-label'), ...(e.getAttribute('aria-labelledby') ?? '').split(/\s+/).map((id) => document.getElementById(id)?.textContent), e.innerText, e.getAttribute('title'), ...[...e.querySelectorAll('img[alt], svg title')].map((i) => i.getAttribute('alt') ?? i.textContent)].map((n) => (n ?? '').trim()).filter(Boolean)).catch(() => [] as string[]);
-          if (names.length === 0 || names.some(destructive)) continue;
-          const was = p.pw.url(); await b.click({ timeout: 1_500 }).catch(() => undefined); await p.pw.waitForTimeout(250);
+          // Every way a control can be named is read, and one that has no name, or
+          // whose name says it destroys something, is left alone. What is pressed is
+          // the element that was judged, and not what stands in its place by then.
+          const j = await judged(p.pw, openers.nth(i)).catch(() => undefined);
+          if (!j || j.harms || j.names.length === 0) continue;
+          const was = p.pw.url(); await pressJudged(p.pw, j, 1_500).catch(() => undefined); await p.pw.waitForTimeout(250);
           if (p.pw.url() !== was) { await goTo(p.pw, o.state, o.seed); continue; }
           await keep(); await p.pw.keyboard.press('Escape').catch(() => undefined);
         }
