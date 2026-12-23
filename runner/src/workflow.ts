@@ -665,11 +665,15 @@ export function mentions(sentence: string, text: string): boolean {
 const NEGATION =
   /(?<![\p{L}\p{N}])(?:not|no|never|without|none|nothing|nobody|neither|nor|cannot|zero)(?![\p{L}\p{N}])|n['’]t(?!\p{L})/iu;
 
-/** Words that make the text around a phrase deny it, promise it or only ask
- *  about it: "not shipped yet", "when the order is shipped", "shipped: false".
+/** Words that make a phrase a condition, a promise or a question when they
+ *  stand beside it: "when the order is shipped", "order shipped if you paid".
  *  Looked for beside a phrase and never inside it. */
-const TURNS =
-  /(?<![\p{L}\p{N}])(?:false|if|when|whenever|once|until|unless|unable|before|will|would|should|could|might|may be|soon|yet|pending|waiting|almost|failed|fails|failure|must|ensure|make sure|check|verify|but|except|instead|previously|how|example|e\.g)(?![\p{L}\p{N}])|\?/iu;
+const CONDITION =
+  /(?<![\p{L}\p{N}])(?:if|when|whenever|once|until|unless|before|will|would|should|could|might|may be|must|ensure|make sure|check|verify|how|example|e\.g)(?![\p{L}\p{N}])|\?/iu;
+
+/** Words that say it did not happen, or not yet: "shipped: false". */
+const DENIAL =
+  /(?<![\p{L}\p{N}])(?:false|unable|soon|yet|pending|waiting|almost|failed|fails|failure|but|except|instead|previously)(?![\p{L}\p{N}])/iu;
 
 /** A count beside a phrase that says it is not so, or not so for all of them:
  *  "0 orders shipped", "2 of 5 orders shipped", "Backup complete 40%". */
@@ -759,7 +763,10 @@ function hasPhrase(claim: string, text: string): boolean {
     const lead = text.slice(left, m.index);
     const rest = text.slice(end, next === undefined ? text.length : next + 1);
     if (words.length > 1 && (PARTLY_BEFORE.test(lead) || PARTLY_AFTER.test(rest))) continue;
-    if (NEGATION.test(lead) || NEGATION.test(rest) || TURNS.test(lead) || TURNS.test(rest)) continue;
+    // After a comma a new clause begins, and a condition in it is about
+    // something else: "every action taken, in a log that shows if one changed".
+    if ([lead, rest].some((s) => NEGATION.test(s) || DENIAL.test(s))) continue;
+    if (CONDITION.test(lead) || CONDITION.test(rest.split(',', 1)[0]!)) continue;
     // A phrase put together from two lines is only one when it is all of both:
     // "Order" over "Shipped" is, and "Payment" over "Accepted cards" is not. A
     // long phrase is a wrapped sentence, which nothing spells by accident.
