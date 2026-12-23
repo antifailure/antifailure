@@ -42,6 +42,8 @@ const TURNED: Readonly<Record<string, readonly [string, string]>> = {
   'a denial in the same sentence': ['The order is shipped', 'Order not shipped'],
   'a promise': ['The order is shipped', 'We email you when the order is shipped.'],
   'a question': ['The order is shipped', 'Order shipped?'],
+  'a condition that follows': ['Order shipped', 'Order shipped if you paid, as a rule'],
+  'a condition in front of a comma': ['The order is shipped', 'When the payment clears, the order is shipped'],
   'an answer in the next cell': ['Email verified', 'Email verified\tNo'],
   'an answer on the next line': ['The email is verified', 'Your email verified\nfalse'],
   'a denial on the line above': ['Shipped', 'Order 7\nNot\nshipped'],
@@ -82,6 +84,9 @@ test('a page that says the sentence still passes', () => {
     // Column headings, which a page may put in cells or on lines of their own.
     ['Customer Email Orders Spent', 'Customer\tEmail\tOrders\tSpent\nKatherine\tk@example.test\t0\t0'],
     ['Kind Started', 'Kind\nStarted'],
+    // Our own audit page. The condition is about the log.
+    ['Every action this organization has taken',
+      'Audit\nEvery action this organization has taken, in a log that shows if an entry was changed.'],
     // A row of a JSON answer, where false belongs to another field.
     ['Ada Lovelace', '[{"id":1,"name":"Ada Lovelace","active":false}]'],
     ['Invoice', 'Invoices\nPaid'],
