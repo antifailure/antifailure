@@ -7378,7 +7378,8 @@ It edits that comment in place on the next push rather than adding another.
 until a maintainer adds the ` + "`" + `antifailure:allow` + "`" + ` label, and the check is red until
 then, because nothing was tested. With ` + "`" + `fork_policy: never` + "`" + ` the check is green
 for a fork and nothing was tested either, so such a pull request is not
-protected. The file subscribes to
+protected. An approval is for the commit it was given to, so after a push the
+label has to be removed and added again. The file subscribes to
 ` + "`" + `labeled` + "`" + ` and ` + "`" + `unlabeled` + "`" + ` so that the approval, and a withdrawn approval, reach
 the check without waiting for the next push.
 
@@ -10754,6 +10755,15 @@ the ` + "`" + `antifailure:allow` + "`" + ` label, which is a person deciding. `
 whatever anybody labels. ` + "`" + `always` + "`" + ` runs everything, and is only reasonable for a
 repository where every contributor already has write access.
 
+### An approval is for one commit
+
+The label approves the commit that is on the pull request when you add it. A
+later push, or closing and reopening the pull request, needs a new approval,
+because the label may then be older than the code: remove the label and add it
+again. The check says so when that is what it waits for. Look at the newest
+commit just before you add the label, since a push a moment earlier is part of
+what you approve.
+
 ### What an approved run can reach
 
 With GitHub's defaults, a ` + "`" + `pull_request` + "`" + ` run from a fork has a read only token,
@@ -10833,8 +10843,12 @@ on:
     types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
 ` + "`" + "`" + "`" + `
 
-Without ` + "`" + `labeled` + "`" + `, the approval is real and nothing acts on it until the next
-push.
+Without ` + "`" + `labeled` + "`" + `, no approval can work, because only that event says which commit
+was approved.
+
+A label the check does not know changes nothing. The job runs for a few seconds
+under the name ` + "`" + `Antifailure, label ignored` + "`" + `, and the last result stays. It is not
+skipped, because GitHub counts a skipped job as a success.
 
 The control plane's own gate in front of this one is not configurable: it
 applies ` + "`" + `label` + "`" + ` behaviour to every repository, because it never reads your
@@ -18772,9 +18786,10 @@ file.
 
 ## What the reusable workflow decides for you
 
-The job is named ` + "`" + `Antifailure` + "`" + `, runs on ` + "`" + `ubuntu-latest` + "`" + ` with a thirty minute
+The job is named ` + "`" + `Antifailure rehearsal` + "`" + `, runs on ` + "`" + `ubuntu-latest` + "`" + ` with a thirty minute
 timeout, and checks out with ` + "`" + `fetch-depth: 0` + "`" + `. A ` + "`" + `labeled` + "`" + ` or ` + "`" + `unlabeled` + "`" + ` event
-for any label other than ` + "`" + `antifailure:allow` + "`" + ` skips the job. Everything else
+for any label other than ` + "`" + `antifailure:allow` + "`" + ` ends in seconds under the name
+` + "`" + `Antifailure, label ignored` + "`" + `, so the last result stays. Everything else
 runs, including ` + "`" + `unlabeled` + "`" + ` of the approval label, so a withdrawn approval
 reaches ` + "`" + `af ci` + "`" + ` and is refused there rather than leaving the last result
 standing. The concurrency group is one per branch and event, and a push
@@ -18828,10 +18843,11 @@ jobs:
 Three things are on you in this shape that the reusable workflow otherwise
 carries. The checkout must be ` + "`" + `fetch-depth: 0` + "`" + `, or ` + "`" + `af change` + "`" + ` has no merge
 base. Each secret is named under ` + "`" + `env:` + "`" + `, and only those are visible; the
-` + "`" + `secrets` + "`" + ` output of ` + "`" + `af change` + "`" + ` lists the names the manifest expects. And the fork label gate in the reusable workflow's
-` + "`" + `if:` + "`" + ` is absent, though the engine's own gate still refuses an unapproved fork
-before it names an environment, which [Forks](/docs/guides/github#forks)
-describes.
+` + "`" + `secrets` + "`" + ` output of ` + "`" + `af change` + "`" + ` lists the names the manifest expects. And an event about any
+other label runs the check like any other event, so on a fork it turns an
+approved result red until the approval label is added again. The engine refuses
+an unapproved fork before it names an environment, which
+[Forks](/docs/guides/github#forks) describes.
 
 Related: [An environment per pull request](/docs/getting-started/pull-requests),
 [GitHub](/docs/guides/github#the-reusable-workflow-and-the-action),
