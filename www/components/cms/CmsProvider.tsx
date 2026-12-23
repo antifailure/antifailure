@@ -142,7 +142,11 @@ export function CmsProvider({ children }: { children: ReactNode }) {
       } else if (message.type === "select") {
         setSelection(message.payload);
         const selector = message.payload.key ? `[data-cms-key="${CSS.escape(message.payload.key)}"],[data-cms-field="${CSS.escape(message.payload.key)}"]` : `[data-cms-section="${CSS.escape(message.payload.sectionId ?? "")}"]`;
-        window.document.querySelector(selector)?.scrollIntoView({ block: "center", behavior: "instant" });
+        const found = window.document.querySelector(selector);
+        // A home page section sits in a wrapper without a box, and scrolling to
+        // an element without a box does nothing. The section inside has one.
+        const shown = found?.matches("[data-cms-contents]") ? [...found.querySelectorAll("section")].find((section) => section.getClientRects().length) : found;
+        shown?.scrollIntoView({ block: shown.clientHeight > window.innerHeight ? "start" : "center", behavior: "instant" });
       }
     };
     window.addEventListener("message", onMessage);
@@ -204,7 +208,7 @@ export function CmsProvider({ children }: { children: ReactNode }) {
   const value = useMemo(() => ({ document, isPreview, editing, selection, register, select, edit, mediaUrl }), [document, isPreview, editing, selection, register, select, edit, mediaUrl]);
   const content = <>
     <style>{cmsStyles(document, mediaUrl)}</style>
-    {isPreview && <style>{`html[data-cms-editing] [data-cms-key],html[data-cms-editing] [data-cms-field]{cursor:text}html[data-cms-editing] [data-cms-key]:hover,html[data-cms-editing] [data-cms-field]:hover{outline:1px dashed #168555;outline-offset:3px}html[data-cms-editing] [data-cms-selected]{outline:2px solid #168555!important;outline-offset:4px}html[data-cms-editing] [data-cms-section]:hover{outline:1px dashed #16855566;outline-offset:-1px}[data-cms-placeholder]{padding:48px;border:1px dashed #87958b;background:#e4f1eb;color:#193e30;text-align:center;font:16px/1.5 Arial,sans-serif}`}</style>}
+    {isPreview && <style>{`html[data-cms-editing] [data-cms-key],html[data-cms-editing] [data-cms-field]{cursor:text}html[data-cms-editing] [data-cms-key]:hover,html[data-cms-editing] [data-cms-field]:hover{outline:1px dashed #168555;outline-offset:3px}html[data-cms-editing] [data-cms-selected]{outline:2px solid #168555!important;outline-offset:4px}html[data-cms-editing] [data-cms-contents][data-cms-selected]>.hm>section{outline:2px solid #168555!important;outline-offset:-2px}html[data-cms-editing] [data-cms-section]:hover{outline:1px dashed #16855566;outline-offset:-1px}[data-cms-placeholder]{padding:48px;border:1px dashed #87958b;background:#e4f1eb;color:#193e30;text-align:center;font:16px/1.5 Arial,sans-serif}`}</style>}
     {children}
   </>;
   return <CmsContext.Provider value={value}>{isPreview ? <div className="af-cms-preview" style={{ display: "contents" }}>{content}<SitewideContentBridge /></div> : <>{content}<SitewideContentBridge /></>}</CmsContext.Provider>;

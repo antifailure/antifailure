@@ -25,7 +25,7 @@ export function HomeSections({ source }: { source: readonly SourceSection[] }) {
   const { sections, hidden } = useOrderedSections("page", source);
   const output: ReactNode[] = [];
   const wrap = (section: SourceSection) => (
-    <div key={section.id} data-cms-section={section.id} style={{ display: "contents" }}>
+    <div key={section.id} data-cms-section={section.id} data-cms-contents="true" style={{ display: "contents" }}>
       {section.content}
     </div>
   );

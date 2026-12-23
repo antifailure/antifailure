@@ -49,7 +49,7 @@ export function cmsStyles(document: WebsiteDocument, mediaUrl: (id: string) => s
   for (const [key, responsive] of Object.entries(document.styles)) {
     if (!isSafeFieldKey(key)) continue;
     const fieldSelector = `[data-cms-key=${JSON.stringify(key)}]:not([data-cms-action] *),[data-cms-field=${JSON.stringify(key)}]:not([data-cms-action] *)`;
-    const selector = key === "global" ? "body" : `${fieldSelector},[data-cms-section=${JSON.stringify(key)}],[data-cms-action=${JSON.stringify(key)}]`;
+    const selector = key === "global" ? "body" : `${fieldSelector},[data-cms-section=${JSON.stringify(key)}]:not([data-cms-contents]),[data-cms-action=${JSON.stringify(key)}]`;
     for (const breakpoint of ["desktop", "tablet", "mobile"] as const) {
       const style = responsive[breakpoint];
       if (!style) continue;
@@ -59,6 +59,10 @@ export function cmsStyles(document: WebsiteDocument, mediaUrl: (id: string) => s
       // Hero height and the film's vertical anchor share these variables.
       if (key === "hero" && style.paddingTop !== undefined) declarations += `;--hero-top:${style.paddingTop}px;--hero-shift:${style.paddingTop - 384}px;padding-top:0!important`;
       rules.push(`@media ${media}{${selector}{${declarations}}}`);
+      // The home page wraps each section in an element without a box, where spacing, a background or an offset does
+      // nothing, so they go on the section inside. A stacked section keeps its own display: the home page holds a wide
+      // and a phone version of one section and hides one of them, and a forced display would show both.
+      if (key !== "global") rules.push(`@media ${media}{[data-cms-contents][data-cms-section=${JSON.stringify(key)}]>.hm>section{${styleDeclarations({ ...style, layout: style.layout === "stack" ? undefined : style.layout })}${style.layout === "stack" ? ";grid-template-columns:minmax(0,1fr)!important" : ""}}}`);
       if (key === "global") {
         const text = styleDeclarations({ color: style.color, fontFamily: style.fontFamily });
         rules.push(`@media ${media}{:where(main [data-cms-key]:not([data-cms-section="cta"] *):not([data-cms-action] *):not([data-cms-media-slot]),main [data-cms-key]:not([data-cms-section="cta"] *)>strong){${text}}}`);

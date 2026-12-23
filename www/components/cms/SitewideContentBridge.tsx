@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { usePathname } from "next/navigation";
-import { resolveField, safeBuiltinSource, sitePageSlug, type FieldDefinition, type MediaReference } from "@antifailure/website";
+import { HOME_LEAD_SECTION, resolveField, safeBuiltinSource, sitePageSlug, type FieldDefinition, type MediaReference } from "@antifailure/website";
 import { useCms } from "./CmsProvider";
 import { pathOf, findSectionRoot, homeFieldKey, pageFieldKey } from "@/lib/cms/keys";
 
@@ -21,7 +21,7 @@ export function SitewideContentBridge() {
   const isHome = pathname === "/" || pathname === "/cms-preview";
   useEffect(() => {
     if (pathname === "/cms-page-preview") return;
-    const seoSection = isHome ? "hero" : sectionId;
+    const seoSection = isHome ? HOME_LEAD_SECTION : sectionId;
     const sourceTitle = window.document.querySelector<HTMLMetaElement>('meta[name="af-cms-source-title"]')?.content ?? window.document.title;
     const sourceDescription = window.document.querySelector<HTMLMetaElement>('meta[name="af-cms-source-description"]')?.content ?? window.document.querySelector<HTMLMetaElement>('meta[name="description"]')?.content ?? "";
     const seoFields: FieldDefinition[] = [

@@ -1,6 +1,12 @@
 import type { AuthoredPage, WebsiteDocument } from './types.ts'
 import { resolveOrder } from './resolve.ts'
 import { sitePageSlug } from './page-slug.ts'
+
+/** The home page section that also holds the page's search title and
+ * description, and the one the editor opens on. It has to be a section the home
+ * page really has: www/test/home-stack.test.ts fails when it is not. */
+export const HOME_LEAD_SECTION = 'top'
+
 export { isAuthoredPagePath } from './authored-path.ts'
 export { sitePageSlug } from './page-slug.ts'
 

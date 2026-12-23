@@ -23,7 +23,8 @@
     "posthog-js": "^1.467.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "tailwind-merge": "^3.7.3"
+    "tailwind-merge": "^3.7.3",
+    "three": "^0.188.0"
   },
   "devDependencies": {
     "@headlessui/tailwindcss": "^0.2.2",
