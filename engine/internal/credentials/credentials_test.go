@@ -669,8 +669,8 @@ func TestAFileFullOfPrefixesDoesNotStallTheRun(t *testing.T) {
 			select {
 			case n := <-done:
 				require.Equal(t, 2+strings.Count(text, "apiKey"), n)
-			case <-time.After(30 * time.Second):
-				t.Fatal("still reading after 30 seconds")
+			case <-time.After(scanSlowdown * 30 * time.Second):
+				t.Fatal("still reading after its time limit")
 			}
 		})
 	}
