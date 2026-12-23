@@ -12371,8 +12371,11 @@ workflows:
 - ` + "`" + `id` + "`" + ` is the bundle identifier on iOS, or the package name on Android.
 - ` + "`" + `app` + "`" + ` is the built app to install: a ` + "`" + `.app` + "`" + ` built for the simulator, or an
   ` + "`" + `.apk` + "`" + `. Leave it out to use an app that is already installed.
-- ` + "`" + `device` + "`" + ` is the simulator's identifier, or the serial ` + "`" + `adb devices` + "`" + ` prints.
-  Leave it out to use the one that is running.
+- ` + "`" + `device` + "`" + ` is the simulator's identifier, or the emulator's serial as ` + "`" + `adb
+  devices` + "`" + ` prints it. Leave it out to use the one that is running.
+
+The name inside the file has to be the ` + "`" + `id` + "`" + ` you wrote. If it is another one,
+nothing is installed.
 
 Each workflow also names one of your [test users](/docs/guides/personas). All the
 workflows in one manifest use the same surface, so an app built for both
@@ -12393,13 +12396,38 @@ appium server --address 127.0.0.1 --port 4723
 iOS also needs a Mac with Xcode. The first run on a machine builds a helper app
 and takes minutes. Later runs take seconds.
 
-Android also needs the Android SDK and either a running emulator, a connected
-phone, or one emulator image, which Antifailure starts for you. On Linux an
-emulator needs KVM. Antifailure looks for the SDK in ` + "`" + `ANDROID_HOME` + "`" + `, then in the
+Android also needs the Android SDK and either a running emulator or one emulator
+image, which Antifailure starts for you and stops again. On Linux an emulator
+needs KVM. Antifailure looks for the SDK in ` + "`" + `ANDROID_HOME` + "`" + `, then in the
 place Android Studio puts it.
 
 When something is missing, every workflow is blocked and the report names what
 to install. A run with no phone never passes.
+
+## Your own phone
+
+A manifest comes with a branch, and somebody else can have written the branch. So
+Antifailure uses emulators and simulators. If your own phone is plugged in, it is
+passed over, and a manifest that names it is refused.
+
+You can allow one Android phone yourself, by its serial, on the machine where you
+run ` + "`" + `af` + "`" + `:
+
+` + "`" + "`" + "`" + `sh
+AF_ALLOW_DEVICE=R5CT123ABCD af test
+` + "`" + "`" + "`" + `
+
+Do this only for a branch you trust. The phone is then used like this:
+
+- Only the app that this run installs is opened. If the app is already on the
+  phone, the run stops and changes nothing.
+- The app gets no permission. If it asks for one, or opens another app, the
+  workflow is blocked.
+- The app is removed at the end.
+- The recording shows the whole screen, with any notification that arrives, and
+  it is kept with the run.
+
+A connected iPhone is never used.
 
 ## Reaching the environment
 
@@ -12422,6 +12450,13 @@ The address is usually on ` + "`" + `127.0.0.1` + "`" + `, which on an Android d
 device. Antifailure forwards that port for the length of the run, so the address
 works as it is. It is plain HTTP, which Android refuses unless the build allows
 it with ` + "`" + `android:usesCleartextTraffic="true"` + "`" + `.
+
+[Network rules](/docs/concepts/egress) apply to the environment, and not to the
+app. What the app itself sends to other addresses, such as an analytics or a push
+service, goes straight out over your machine's own connection. It is not blocked,
+not mocked, and not in the report. The report's count of outbound requests is
+about the environment alone. Point those services at test accounts in the build
+you use here.
 
 ## A worked example
 
@@ -12480,21 +12515,33 @@ after that, the workflow is blocked, not failed.
 
 The app is closed and opened again before each workflow. On an Android emulator
 its saved data is erased too, when ` + "`" + `app` + "`" + ` says which build to install, so a
-workflow does not start signed in as the one before it. An app on a connected
-phone keeps its data, and so does an app on the iOS simulator. There, write each
-workflow so that it works either way.
+workflow does not start signed in as the one before it. On the iOS simulator, and
+on a phone of your own, the app keeps its data between workflows. There, write
+each workflow so that it works either way.
+
+At the end, the app is removed if the run installed it, and an emulator or a
+simulator that the run started is stopped. This happens even if the run is killed.
 
 ## When the app crashes
 
 On Android the workflow fails, and the report has the error and the line in your
 code, from the device's own log. It fails even if the app came back and showed
-the right words. On iOS a crash is not recognised as one yet: the workflow is
+the right words. If that log cannot be read, a workflow that would have passed is
+unverified.
+
+An app that catches its own crash and starts itself again leaves nothing in that
+log, so such a workflow can still pass. On iOS a crash is not recognised as one yet: the workflow is
 judged on what is left on the screen.
 
 ## The recording
 
 Every workflow keeps a video of the screen, at most three minutes long on
 Android. It is in the run's artifacts.
+
+## The time limit
+
+` + "`" + `budget.duration` + "`" + ` counts from when the app is opened, so the time the phone needs
+to start is not in it. A workflow that uses it up is blocked.
 
 ## What it does not do
 
@@ -27938,7 +27985,7 @@ Required by a manifest that names a phone surface at all, and refused by one tha
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
 | ` + "`" + `app` + "`" + ` | string | no | The built application to install before it is driven: a ` + "`" + `.app` + "`" + ` built for the simulator on iOS, or an ` + "`" + `.apk` + "`" + ` on Android. Relative paths are resolved against the directory holding the manifest, because the runner is started from somewhere the manifest never mentions. Leave it out to drive an application already installed on the device. Min length 1, max length 512. |
-| ` + "`" + `device` + "`" + ` | string | no | Which device to drive: a simulator's identifier, as ` + "`" + `xcrun simctl list devices available` + "`" + ` prints it, or a device's serial on Android. Leave it out to use the booted one, or the newest one available. Min length 1, max length 128. |
+| ` + "`" + `device` + "`" + ` | string | no | Which device to drive: a simulator's identifier, as ` + "`" + `xcrun simctl list devices available` + "`" + ` prints it, or an emulator's serial on Android. A person's own phone is refused here: only the person can allow one, where they run ` + "`" + `af` + "`" + `. Leave it out to use the booted one, or the newest one available. Min length 1, max length 128. |
 | ` + "`" + `id` + "`" + ` | string | **yes** | The application's identifier: its bundle identifier on iOS, such as ` + "`" + `com.example.ledger` + "`" + `, or its package name on Android. The one thing that cannot be guessed, so the one thing required. Min length 1, max length 255. |
 
 ## Oracle

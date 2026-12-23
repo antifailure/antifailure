@@ -29,10 +29,8 @@ import { assertAvailable, type Surface } from './drivers/driver.ts';
 import { runTerminal } from './drivers/terminal.ts';
 import { runDesktop } from './drivers/desktop.ts';
 import { runMobile, blockedResults, type MobilePlatform } from './drivers/mobile.ts';
-import { iosPlatform, listSimulators, prepareSimulator, iosTargetFor } from './drivers/ios.ts';
-import {
-  androidPlatform, avds, bootEmulator, devices, installApk, toolsPresent, sdkRoot,
-} from './drivers/android.ts';
+import { prepareIOS } from './drivers/ios.ts';
+import { prepareAndroid } from './drivers/android.ts';
 import { parseJobDocument, type JobDocument, type MobileDoc } from './jobdoc.ts';
 
 const exec = promisify(execFile);
@@ -41,16 +39,6 @@ const exec = promisify(execFile);
 /** Where an Appium server listens unless a job says otherwise. The port is
  *  Appium's own default, so a server started with no arguments is found. */
 const DEFAULT_APPIUM_SERVER = 'http://127.0.0.1:4723';
-
-/** sdkHint names where the Android SDK was looked for, so a refusal points at
- *  a path somebody can check rather than at a generic phrase.
- *
- *  Read from sdkRoot rather than from a second copy of the same rule, because
- *  a copy is free to drift from the place the SDK is actually looked for, and
- *  a refusal that names the wrong path sends somebody to the wrong directory. */
-function sdkHint(): string {
-  return sdkRoot();
-}
 
 /** mobilePlatformFor prepares the device and returns the platform the shared
  *  mobile loop drives.
@@ -73,61 +61,9 @@ async function mobilePlatformFor(
     );
   }
 
-  if (surface === 'ios') {
-    const udid = doc.device ?? (await listSimulators())[0]?.udid;
-    if (!udid) {
-      throw new Error(
-        'no iOS simulator is available on this machine. Install one with Xcode, or name a ' +
-        'device with mobile.device. "xcrun simctl list devices available" lists them.',
-      );
-    }
-    // Where the environment is travels in the target, for an application that
-    // talks to one. The terminal and desktop branches send the same address.
-    const target = iosTargetFor(udid, doc, baseURL);
-    await prepareSimulator(target);
-    return iosPlatform(target);
-  }
-
-  // Whether the SDK is here at all, asked before anything is driven, so a
-  // missing toolchain is reported as a missing toolchain rather than as a
-  // device that would not answer.
-  if (!await toolsPresent()) {
-    throw new Error(
-      `no Android SDK platform-tools found under ${sdkHint()}. Install the SDK, or set ` +
-      'ANDROID_HOME to where it lives.',
-    );
-  }
-
-  let serial = doc.device ?? (await devices()).find((d) => d.state === 'device')?.serial;
-  if (!serial) {
-    // Nothing attached, so boot one. Named by the job, or the only one
-    // installed: a machine with a single emulator image does not need to be
-    // told which to use, and a machine with several cannot be guessed at.
-    const available = await avds();
-    const avd = doc.avd ?? (available.length === 1 ? available[0] : undefined);
-    if (!avd) {
-      throw new Error(
-        'no Android device or emulator is attached' +
-        (available.length === 0
-          ? ', and this machine has no emulator images to boot. Create one with avdmanager. ' +
-            'If you already did, set ANDROID_AVD_HOME to the folder it was created in.'
-          : `, and this machine has several images to choose from (${available.join(', ')}). ` +
-            'Start the one to use, or attach a device.'),
-      );
-    }
-    serial = await bootEmulator(avd);
-  }
-  if (doc.app) await installApk(serial, doc.app);
-  return androidPlatform({
-    serial,
-    appPackage: doc.id,
-    ...(doc.activity ? { appActivity: doc.activity } : {}),
-    ...(doc.app ? { app: doc.app } : {}),
-    // Where the environment is, sent as the AF_BASE_URL intent extra on every
-    // launch. The iOS branch above and the terminal and desktop branches send
-    // the same address for the same reason.
-    ...(baseURL ? { baseURL } : {}),
-  });
+  // Where the environment is travels along, for an application that talks to one.
+  // The terminal and desktop branches send the same address.
+  return surface === 'ios' ? prepareIOS(doc, baseURL) : prepareAndroid(doc, baseURL);
 }
 
 /** The document the engine reads back. */
@@ -310,6 +246,7 @@ async function main(): Promise<number> {
       // terminal branch above sends the same address for the same reason.
       baseURL: doc.base_url,
       workflows,
+      personas,
       live,
       ...(doc.attempts === undefined ? {} : { attempts: doc.attempts }),
       ...(model ? { model } : {}),

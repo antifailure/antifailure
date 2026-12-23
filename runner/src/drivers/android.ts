@@ -1,5 +1,5 @@
-// The Android driver: drives an app on an emulator or a connected device
-// through its view hierarchy.
+// The Android driver: drives an app on an emulator, or on a phone its owner
+// allowed by name, through its view hierarchy.
 //
 // An Android view hierarchy IS an accessibility tree: it is what TalkBack
 // reads, and every attribute this driver reads, the content description, the
@@ -23,9 +23,12 @@ import { access, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { fromAndroid } from './axsource.ts';
-import { xpathLiteral } from './axsource.ts';
-import { isPlayable, type MobilePlatform, type Recorder, type Say } from './mobile.ts';
+import { apkPackage, fileSha256 } from './apk.ts';
+import { fromAndroid, xpathLiteral } from './axsource.ts';
+import { Keeper } from './keeper.ts';
+import { isPlayable, type CrashAnswer, type MobilePlatform, type Recorder } from './mobile.ts';
+import type { Say } from './say.ts';
+import type { MobileDoc } from '../jobdoc.ts';
 import type { SurfaceDriver } from './driver.ts';
 import type { AxLocation, AxNode } from './ax.ts';
 import type { Locator, WebDriverSession } from './webdriver.ts';
@@ -36,7 +39,7 @@ export const android: SurfaceDriver = {
   surface: 'android',
   available: true,
   summary:
-    'Drives an Android app on an emulator or a connected device through its view hierarchy, ' +
+    'Drives an Android app on an emulator through its view hierarchy, ' +
     'with Appium\'s UiAutomator2 driver. Needs an Android SDK and an Appium server with the ' +
     'uiautomator2 driver installed.',
 };
@@ -45,8 +48,13 @@ export const android: SurfaceDriver = {
 export interface AndroidTarget {
   /** The adb serial, "emulator-5554" or a device's own. */
   readonly serial: string;
-  /** The built .apk to install. Absent drives an app already installed. */
-  readonly app?: string;
+  /** A person's own phone, which they allowed by name. Absent is an emulator. */
+  readonly phone?: boolean;
+  /** This run installed the application, and the file it installed is the one
+   *  appPackage names. Absent for an application that was already there. */
+  readonly installed?: boolean;
+  /** Holds what the run owes the device. Absent only in a test. */
+  readonly keeper?: Keeper;
   readonly appPackage: string;
   /** The launchable activity. Absent lets the driver resolve it from the
    *  package's manifest, which is what an apk installed out of band needs. */
@@ -130,7 +138,11 @@ async function launcherOf(target: AndroidTarget): Promise<string> {
  *  the command line, which names everything except the reason. */
 async function adb(serial: string, args: readonly string[]): Promise<string> {
   try {
-    const { stdout, stderr } = await run(adbPath(), ['-s', serial, ...args], { timeout: 60_000 });
+    // Past the default of 1 MiB Node ends the command, and a long log would then be
+    // no log at all.
+    const { stdout, stderr } = await run(adbPath(), ['-s', serial, ...args], {
+      timeout: 60_000, maxBuffer: 32 * 1024 * 1024,
+    });
     return `${stdout}\n${stderr}`;
   } catch (err) {
     const { stdout = '', stderr = '', message = String(err) } =
@@ -178,7 +190,9 @@ export function androidPlatform(target: AndroidTarget): MobilePlatform {
         'appium:udid': target.serial,
         'appium:appPackage': target.appPackage,
         ...(target.appActivity ? { 'appium:appActivity': target.appActivity } : {}),
-        ...(target.app ? { 'appium:app': target.app } : {}),
+        // Not started by Appium, which would open it before the run has given it
+        // an address, and not installed by Appium, because by now it is.
+        'appium:autoLaunch': false,
         'appium:noReset': true,
         'appium:newCommandTimeout': 300,
         // UiAutomator2's own helper apks have to be installed on the device
@@ -210,7 +224,7 @@ export function androidPlatform(target: AndroidTarget): MobilePlatform {
     },
 
     async record(into: string): Promise<Recorder | undefined> {
-      return startRecording(target.serial, `${into}.mp4`);
+      return startRecording(target.serial, `${into}.mp4`, target.keeper);
     },
 
     async restart(session: WebDriverSession): Promise<void> {
@@ -241,7 +255,9 @@ export function androidPlatform(target: AndroidTarget): MobilePlatform {
     },
 
     async further(session: WebDriverSession, source: string): Promise<boolean> {
-      for (const area of scrollAreas(source)) {
+      // The largest few. A screen can declare any number of areas that scroll, and
+      // trying each of them would be the whole of the workflow's time.
+      for (const area of scrollAreas(source).slice(0, MAX_SCROLL_AREAS)) {
         // It answers whether there is more after this, not whether it moved, so
         // the answer is left to the caller, who reads the screen again.
         const went = await session.execute('mobile: scrollGesture', [
@@ -267,26 +283,25 @@ export function androidPlatform(target: AndroidTarget): MobilePlatform {
       return home !== undefined && owners.has(home) ? 'home' : 'other';
     },
 
-    async crashed(say: Say): Promise<string | undefined> {
-      if (launchedAt === undefined) return undefined;
-      const log = await adb(target.serial,
-        ['logcat', '-b', 'crash', '-d', '-v', 'raw', '-T', `${launchedAt}.000`]).catch(() => '');
-      return crashIn(log, target.appPackage, say);
+    // On a phone nothing but the application this run installed is used, and that
+    // includes a screen of another one that it opened.
+    ...(target.phone ? { alone: true } : {}),
+
+    async crashed(say: Say): Promise<CrashAnswer> {
+      if (launchedAt === undefined) {
+        return { answer: 'unknown', why: 'the device did not say what time it was when the application opened' };
+      }
+      let log: string;
+      try {
+        log = await adb(target.serial, ['logcat', '-b', 'crash', '-d', '-v', 'raw', '-T', `${launchedAt}.000`]);
+      } catch (err) {
+        return { answer: 'unknown', why: `the device's crash log could not be read: ${say(messageOf(err)).slice(0, 300)}` };
+      }
+      return crashAnswer(log, target.appPackage, say);
     },
 
     async release(): Promise<void> {
-      // The reverse mapping outlives this run otherwise, and the next run on
-      // the same device would find the port already taken by a dead host. It
-      // is removed here rather than in restart, which runs before every
-      // workflow and must leave the mapping in place for the next one.
-      const port = loopbackPort(target.baseURL);
-      if (port === undefined) return;
-      try {
-        await adb(target.serial, ['reverse', '--remove', `tcp:${port}`]);
-      } catch {
-        // Best effort: a device that has gone away has no mapping left to
-        // remove, and a run that produced its verdicts must not fail here.
-      }
+      await target.keeper?.settle();
     },
   };
 }
@@ -323,17 +338,45 @@ export function scrollAreas(source: string): readonly {
  *  signed in as the one before it, the way each web workflow has its own
  *  browser context.
  *
- *  Only on an emulator, and only for an application this run installed. On
- *  somebody's own phone, or for an application that was already there, what it
- *  saved is not ours to erase. Erasing also takes back the permissions the
- *  install granted, so they are granted again. */
+ *  Only on an emulator, and only for an application this run installed from a
+ *  file that says it is that application. On somebody's own phone, or for an
+ *  application that was already there, what it saved is not ours to erase. Erasing
+ *  also takes back the permissions the install granted, so they are granted
+ *  again. */
 async function forget(target: AndroidTarget): Promise<void> {
-  if (!target.app || !target.serial.startsWith('emulator-')) return;
+  if (!target.installed || target.phone) return;
   const name = shellQuote(target.appPackage);
   await adb(target.serial, ['shell', 'pm', 'clear', name]);
   await adb(target.serial, ['shell',
     `for p in $(dumpsys package ${name} | grep -oE 'android\\.permission\\.[A-Z_]+' | sort -u); ` +
     `do pm grant ${name} $p; done >/dev/null 2>&1; true`]);
+}
+
+/** The most areas one scroll tries. */
+const MAX_SCROLL_AREAS = 3;
+
+/** The device keeps its crash log in a ring, and what is oldest falls out. This
+ *  much written since the application opened is far more than a crash is, and
+ *  enough to have pushed one out of the smallest ring Android makes. */
+const CRASH_LOG_FLOODED = 48 * 1024;
+
+/** crashAnswer is what a crash log that was read has to say. A log that is full of
+ *  something else is not an answer: an application can write to it. */
+export function crashAnswer(log: string, appPackage: string, say: Say): CrashAnswer {
+  const detail = crashIn(log, appPackage, say);
+  if (detail) return { answer: 'crashed', detail };
+  const refused = /^(?:logcat: |read: unexpected EOF|Logcat read failure).*/m.exec(log);
+  if (refused) {
+    return { answer: 'unknown', why: `the device's crash log could not be read: ${say(refused[0]).slice(0, 300)}` };
+  }
+  if (log.length > CRASH_LOG_FLOODED) {
+    return { answer: 'unknown', why: 'so much was written to the device\'s crash log that a crash could have been pushed out of it' };
+  }
+  return { answer: 'no' };
+}
+
+function messageOf(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
 }
 
 /** crashIn reads the device's crash log for one application, and says what
@@ -485,6 +528,8 @@ export async function bootEmulator(
     readonly wipe?: boolean;
     /** Megabytes of guest RAM, overriding the AVD's own setting. */
     readonly memoryMb?: number;
+    /** Ends the emulator when the run is over, however it is over. */
+    readonly keeper?: Keeper;
   } = {},
 ): Promise<string> {
   const before = new Set((await devices()).map((d) => d.serial));
@@ -511,12 +556,17 @@ export async function bootEmulator(
     { stdio: ['ignore', 'ignore', 'ignore'], detached: true },
   );
   child.unref();
+  if (child.pid !== undefined) await options.keeper?.owe({ end: child.pid });
 
   const deadline = Date.now() + (options.timeoutMs ?? 300_000);
   let serial: string | undefined;
   while (Date.now() < deadline) {
     if (!serial) {
-      serial = (await devices()).map((d) => d.serial).find((s) => !before.has(s));
+      // A phone can be plugged in while an emulator boots.
+      for (const d of await devices()) {
+        if (!before.has(d.serial) && d.state === 'device'
+          && await isEmulator(d.serial).catch(() => false)) serial = d.serial;
+      }
     }
     if (serial) {
       if (await packageManagerReady(serial)) return serial;
@@ -547,6 +597,178 @@ export async function packageManagerReady(serial: string): Promise<boolean> {
     .catch(() => false);
 }
 
+/** The variable a person sets to let a run use their own phone. */
+export const ALLOW_DEVICE = 'AF_ALLOW_DEVICE';
+
+/** isEmulator asks the device itself. Its name says nothing: a phone can be
+ *  reached over the network under any name, and so can an emulator. Android sets
+ *  this property from what started it, and an application cannot. */
+export async function isEmulator(serial: string): Promise<boolean> {
+  const said = await adb(serial, ['shell', 'getprop ro.boot.qemu; getprop ro.kernel.qemu']);
+  return said.split(/\s+/).includes('1');
+}
+
+/** chooseDevice is which attached device a run may use, or undefined when an
+ *  emulator has to be started.
+ *
+ *  A MANIFEST NEVER CHOOSES A PHONE. It comes with the branch, and the branch can
+ *  be a stranger's: it says what to install, what to open and what to press. On an
+ *  emulator that is what a rehearsal is. On the phone somebody left plugged in it
+ *  is their messages, their photographs and their accounts. So a phone is used
+ *  only when the person at the machine named that exact one, in a variable of
+ *  their own, and is otherwise passed over, whatever the manifest asks for. */
+export async function chooseDevice(
+  named: string | undefined, allowed = process.env[ALLOW_DEVICE]?.trim() || undefined,
+): Promise<{ readonly serial: string; readonly phone: boolean } | undefined> {
+  const ready = (await devices()).filter((d) => d.state === 'device').map((d) => d.serial);
+  const refusal = (serial: string) =>
+    `${serial} is a phone and not an emulator, so nothing was installed on it or opened. What runs ` +
+    `there is decided by the branch, and somebody else can have written that. To allow this ` +
+    `phone, set ${ALLOW_DEVICE}=${serial} where you run af. A manifest cannot do it.`;
+  if (named !== undefined) {
+    if (!ready.includes(named)) {
+      throw new Error(`the manifest names the device ${named}, and no such device is ready. ` +
+        `"adb devices" lists ${ready.length > 0 ? ready.join(', ') : 'none'}.`);
+    }
+    if (await isEmulator(named)) return { serial: named, phone: false };
+    if (named === allowed) return { serial: named, phone: true };
+    throw new Error(refusal(named));
+  }
+  // The one the person named first: they did it on purpose, for this.
+  if (allowed !== undefined && ready.includes(allowed)) {
+    return { serial: allowed, phone: !await isEmulator(allowed) };
+  }
+  const phones: string[] = [];
+  for (const serial of ready) {
+    if (await isEmulator(serial)) return { serial, phone: false };
+    phones.push(serial);
+  }
+  if (phones.length > 0 && (await avds()).length === 0) {
+    throw new Error(`${refusal(phones[0]!)} There is no emulator running either, and this ` +
+      'machine has no emulator images to boot. Create one with avdmanager.');
+  }
+  return undefined;
+}
+
+/** Appium's own helpers, which it installs on a device to drive it. */
+const APPIUM_HELPERS = [
+  'io.appium.settings', 'io.appium.uiautomator2.server', 'io.appium.uiautomator2.server.test',
+];
+
+/** prepareAndroid chooses the device, starts an emulator when there is none, and
+ *  installs the application. Everything it does is on the keeper's list first. */
+export async function prepareAndroid(doc: MobileDoc, baseURL?: string): Promise<MobilePlatform> {
+  // Asked before anything is driven, so a missing toolchain is reported as one
+  // rather than as a device that would not answer.
+  if (!await toolsPresent()) {
+    throw new Error(
+      `no Android SDK platform-tools found under ${sdkRoot()}. Install the SDK, or set ` +
+      'ANDROID_HOME to where it lives.',
+    );
+  }
+  // Read before a device is chosen, because a file that is not what the manifest
+  // says it is has no business on any device.
+  if (doc.app) {
+    const really = await apkPackage(doc.app);
+    if (really !== doc.id) {
+      throw new Error(
+        `mobile.app is ${really}, and mobile.id says ${doc.id}. Nothing was installed or erased. ` +
+        'Name the package of the application under test in both.',
+      );
+    }
+  }
+  const chosen = await chooseDevice(doc.device);
+  const avd = chosen ? undefined : await emulatorToBoot(doc.avd);
+  const keeper = await Keeper.start();
+  try {
+    const serial = chosen?.serial ?? await bootEmulator(avd!, { keeper });
+    const phone = chosen?.phone ?? false;
+    const owe = (...args: string[]) => keeper.owe({ run: [adbPath(), '-s', serial, ...args] });
+
+    // A device adb can see may still be starting, and one that cannot say what is on
+    // it yet must not be taken for one with nothing on it.
+    for (const until = Date.now() + 120_000; !await packageManagerReady(serial);) {
+      if (Date.now() > until) throw new Error(`${serial} did not say what is installed on it`);
+      await new Promise((resolve) => setTimeout(resolve, 2_000));
+    }
+    const there = new Set((await adb(serial, ['shell', 'pm', 'list', 'packages'])).split('\n')
+      .map((line) => line.trim().replace(/^package:/, '')));
+    if (phone) {
+      if (!doc.app) {
+        throw new Error(`${serial} is a phone, and only an application this run installs is opened on ` +
+          'one. Name the file to install with mobile.app.');
+      }
+      if (there.has(doc.id)) {
+        throw new Error(`${doc.id} is already on the phone ${serial}, with whatever it holds. ` +
+          'Nothing was changed. Remove it yourself first, or use an emulator.');
+      }
+      for (const helper of APPIUM_HELPERS) if (!there.has(helper)) await owe('uninstall', helper);
+    }
+    if (doc.app) {
+      if (!there.has(doc.id)) await owe('uninstall', doc.id);
+      await installApk(serial, doc.app, { phone });
+      await assertInstalled(serial, doc.id, doc.app);
+    }
+
+    const port = loopbackPort(baseURL);
+    if (port !== undefined) {
+      const had = mappedTo(await adb(serial, ['reverse', '--list']), port);
+      // One that was there already is somebody's, and is put back as it was.
+      if (had === undefined) await owe('reverse', '--remove', `tcp:${port}`);
+      else if (had !== `tcp:${port}`) await owe('reverse', `tcp:${port}`, had);
+    }
+    return androidPlatform({
+      serial, phone, keeper, appPackage: doc.id, installed: doc.app !== undefined,
+      ...(doc.activity ? { appActivity: doc.activity } : {}),
+      // Where the environment is, sent as the AF_BASE_URL intent extra on every
+      // launch, as iOS, the terminal and the desktop are sent it.
+      ...(baseURL ? { baseURL } : {}),
+    });
+  } catch (err) {
+    await keeper.settle();
+    throw err;
+  }
+}
+
+/** mappedTo is where a port of the device is already forwarded, or undefined. */
+export function mappedTo(listed: string, port: number): string | undefined {
+  for (const line of listed.split('\n')) {
+    const at = /(\S+)\s+(\S+)\s*$/.exec(line);
+    if (at && at[1] === `tcp:${port}`) return at[2];
+  }
+  return undefined;
+}
+
+/** emulatorToBoot is the image to start: the one the job names, or the only one. */
+async function emulatorToBoot(named: string | undefined): Promise<string> {
+  const available = await avds();
+  const avd = named ?? (available.length === 1 ? available[0] : undefined);
+  if (avd) return avd;
+  throw new Error(
+    'no Android emulator is running' +
+    (available.length === 0
+      ? ', and this machine has no emulator images to boot. Create one with avdmanager. ' +
+        'If you already did, set ANDROID_AVD_HOME to the folder it was created in.'
+      : `, and this machine has several images to choose from (${available.join(', ')}). ` +
+        'Start the one to use.'),
+  );
+}
+
+/** assertInstalled is the second look, on the device: what is there under that
+ *  name is byte for byte the file that was installed. The first look read the file
+ *  the way this program does, and Android reads it its own way. */
+async function assertInstalled(serial: string, id: string, apk: string): Promise<void> {
+  const said = await adb(serial, ['shell', 'pm', 'path', shellQuote(id)]).catch(() => '');
+  const path = said.split('\n').map((line) => line.trim())
+    .find((line) => line.startsWith('package:'))?.slice('package:'.length);
+  if (path) {
+    const theirs = /^[0-9a-f]{64}/m.exec(await adb(serial, ['shell', 'sha256sum', shellQuote(path)]))?.[0];
+    if (theirs === await fileSha256(apk)) return;
+  }
+  throw new Error(`${apk} was installed on ${serial}, and what the device has under ${id} is not that ` +
+    'file. Nothing was opened or erased.');
+}
+
 /** A refusal that means "ask again shortly", not "this will never work".
  *
  *  Both sentences below come from a device whose system services are still
@@ -558,7 +780,8 @@ export async function packageManagerReady(serial: string): Promise<boolean> {
  *  reports it could not install. */
 const STILL_SETTLING = /device is still booting|Can't find service: package|closed/i;
 
-/** installApk installs, replacing any previous copy.
+/** installApk installs, replacing any previous copy on an emulator and never on a
+ *  phone.
  *
  *  Retried, because the refusals above are timing rather than truth. The
  *  alternative is to wait longer before the first attempt, which cannot work:
@@ -568,16 +791,20 @@ const STILL_SETTLING = /device is still booting|Can't find service: package|clos
  *  can disagree with it, and on this platform one already does: `pm
  *  install-create` answered Success while `adb install` was still refusing. */
 export async function installApk(
-  serial: string, apk: string, options: { readonly timeoutMs?: number } = {},
+  serial: string, apk: string, options: { readonly timeoutMs?: number; readonly phone?: boolean } = {},
 ): Promise<void> {
   const deadline = Date.now() + (options.timeoutMs ?? 300_000);
   let last = '';
   for (;;) {
     try {
-      // -r replaces, -t allows a test-only build, -g grants the manifest's
-      // runtime permissions so a run is not stopped by a permission dialog
-      // nobody wrote a workflow step for.
-      await run(adbPath(), ['-s', serial, 'install', '-r', '-t', '-g', apk], { timeout: 180_000 });
+      // -t allows a test-only build. On an emulator -r replaces, and -g grants the
+      // manifest's runtime permissions so a run is not stopped by a permission
+      // dialog nobody wrote a workflow step for. On a phone -R refuses to replace
+      // what is there, and no permission is granted: what an application asks to
+      // reach on somebody's phone is theirs to answer.
+      await run(adbPath(), [
+        '-s', serial, 'install', ...(options.phone ? ['-R', '-t'] : ['-r', '-t', '-g']), apk,
+      ], { timeout: 180_000 });
       return;
     } catch (err) {
       last = err instanceof Error ? err.message : String(err);
@@ -595,8 +822,11 @@ export async function installApk(
  *  the same reason the iOS one does: a recording is evidence about a run, and
  *  a run that produced a verdict must not become a failure because the camera
  *  did not work. */
-async function startRecording(serial: string, path: string): Promise<Recorder | undefined> {
+async function startRecording(
+  serial: string, path: string, keeper: Keeper | undefined,
+): Promise<Recorder | undefined> {
   const remote = `/sdcard/af-${Date.now()}.mp4`;
+  await keeper?.owe({ run: [adbPath(), '-s', serial, 'shell', `${stopOnDevice(remote)}; rm -f ${remote}`] });
   let child;
   try {
     child = spawn(
@@ -625,6 +855,12 @@ async function startRecording(serial: string, path: string): Promise<Recorder | 
   return { stop: () => stopRecording(serial, child, remote, path, startedAt) };
 }
 
+/** stopOnDevice ends this recording and no other: a person can be recording their
+ *  own screen. The brackets keep the pattern from matching the shell it is in. */
+function stopOnDevice(remote: string): string {
+  return `pkill -INT -f '[s]creenrecord.*${remote}'`;
+}
+
 /** The shortest recording worth finalizing, for the reason above. */
 const RECORDER_MINIMUM_MS = 2_500;
 
@@ -651,7 +887,17 @@ async function stopRecording(
     const short = RECORDER_MINIMUM_MS - (Date.now() - startedAt);
     if (short > 0) await new Promise((resolve) => setTimeout(resolve, short));
 
-    await run(adbPath(), ['-s', serial, 'shell', 'pkill', '-INT', '-f', 'screenrecord'])
+    // The recorder writes a frame only when the screen changes, and on a slow
+    // machine it can still be starting when the application opens. A workflow the
+    // first screen was enough for then has a file with nothing in it. Leaving the
+    // application is a change, and the verdict has been reached by now.
+    const written = await adb(serial, ['shell', 'stat', '-c', '%s', remote]).catch(() => '');
+    if (!/[1-9]/.test(written)) {
+      await adb(serial, ['shell', 'input', 'keyevent', 'KEYCODE_HOME']).catch(() => '');
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
+    }
+
+    await run(adbPath(), ['-s', serial, 'shell', stopOnDevice(remote)])
       .catch(() => undefined);
 
     if (child.exitCode === null) {

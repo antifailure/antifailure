@@ -386,6 +386,6 @@ test('an android run with an SDK and no emulator says the emulator is missing', 
   const { out } = await androidRun('#!/bin/sh\necho "List of devices attached"\n');
   assert.deepEqual(out.results.map((r) => r.outcome.verdict), ['blocked', 'blocked']);
   assert.match(out.results[0]!.outcome.detail,
-    /no Android device or emulator is attached, and this machine has no emulator images to boot/);
+    /no Android emulator is running, and this machine has no emulator images to boot/);
   assert.equal(out.passed, 0);
 });

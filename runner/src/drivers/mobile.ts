@@ -18,15 +18,13 @@
 
 import { judgeAll, DeterministicPlanner, freshIdentity, anchored, failureSentence,
   type Action, type Planner, type Snapshot, type Workflow } from '../workflow.ts';
-import { classify, type Cause } from '../verdict.ts';
-import { finalJudgement, stepsExhausted, type WorkflowResult } from '../execute.ts';
+import type { Cause } from '../verdict.ts';
+import { BUDGET_SPENT, budgetDetail, finalJudgement, stepsExhausted, withinBudget, type WorkflowResult } from '../execute.ts';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { nullSink, type LiveSink } from '../live.ts';
-import { clipReported } from '../browser.ts';
-import { credentialsOf, type Persona } from '../login.ts';
-import { scrubReported } from '../observe.ts';
-import { hideCut } from '../ui/inspect.ts';
+import type { Persona } from '../login.ts';
+import { judged, nativeResult, sayer, type Say } from './say.ts';
 import { locate, snapshotFrom, type AxLocation, type AxNode } from './ax.ts';
 import { xpathLiteral } from './axsource.ts';
 import { fingerprint, Patience, SETTLE_QUIET_MS, withSettling, type SettleOptions } from './settle.ts';
@@ -75,16 +73,25 @@ export interface MobilePlatform {
    *  screen, or something else, such as a system dialog or a browser the
    *  application opened. Undefined while the application is showing. */
   away?(source: string): 'home' | 'other' | undefined;
-  /** What the device recorded about the application crashing since restart, as
-   *  a sentence, or undefined when it did not crash. Anything it shortens has to
-   *  go through `say` first, which takes out what must not be reported. */
-  crashed?(say: Say): Promise<string | undefined>;
-  /** Undo whatever restart set up on the device for this run, once, after the
-   *  last workflow. Android maps a loopback port and has to unmap it; iOS has
-   *  nothing to undo and leaves this out. Must never throw: it runs in a
-   *  finally, and a run that produced verdicts must not fail while tidying up. */
+  /** Whether the application crashed since restart, from what the device recorded.
+   *  Anything it shortens has to go through `say` first, which takes out what must
+   *  not be reported. */
+  crashed?(say: Say): Promise<CrashAnswer>;
+  /** Set when only the application may be used, and a screen of any other one ends
+   *  the workflow instead of being read and pressed. */
+  readonly alone?: boolean;
+  /** Undo whatever this run did to the device, once, after the last workflow. Must
+   *  never throw: it runs in a finally, and a run that produced verdicts must not
+   *  fail while tidying up. */
   release?(): Promise<void>;
 }
+
+/** Whether the application crashed. Three answers, because a device that could not
+ *  be asked has not said no. */
+export type CrashAnswer =
+  | { readonly answer: 'crashed'; readonly detail: string }
+  | { readonly answer: 'no' }
+  | { readonly answer: 'unknown'; readonly why: string };
 
 /** A screen recording in progress. */
 export interface Recorder {
@@ -183,29 +190,28 @@ export async function runMobile(job: MobileJob): Promise<WorkflowResult[]> {
   // because our own tooling was not started is the precise mistake that makes
   // a report worthless. The same helper blocks a run whose device or SDK could
   // not be prepared, which main.ts reports with its own detail.
-  const reachable = await ping(job.serverURL);
-  if (!reachable) {
-    return blockedResults({
-      surface,
-      workflows: job.workflows,
-      ...(job.personas ? { personas: job.personas } : {}),
-      sink,
-      detail:
-        `No Appium server is listening at ${job.serverURL}, so the ${surface} ` +
-        `surface could not be driven at all. This is the runner's own tooling missing, not ` +
-        `evidence about the application, so it is blocked rather than failed. Start one with ` +
-        `"appium server --port 4723".`,
-    });
-  }
-
   const results: WorkflowResult[] = [];
   try {
+    const reachable = await ping(job.serverURL);
+    if (!reachable) {
+      return blockedResults({
+        surface,
+        workflows: job.workflows,
+        ...(job.personas ? { personas: job.personas } : {}),
+        sink,
+        detail:
+          `No Appium server is listening at ${job.serverURL}, so the ${surface} ` +
+          `surface could not be driven at all. This is the runner's own tooling missing, not ` +
+          `evidence about the application, so it is blocked rather than failed. Start one with ` +
+          `"appium server --port 4723".`,
+      });
+    }
     for (const workflow of job.workflows) {
       results.push(await runOneMobile(job, workflow, sink));
     }
   } finally {
-    // Once, after the last workflow, and on the way out of a failure too: the
-    // port mapping belongs to this run, not to a workflow.
+    // Once, after the last workflow, and on the way out of a failure too: what
+    // was installed and started belongs to this run, not to a workflow.
     if (job.platform.release) await job.platform.release();
   }
   return results;
@@ -222,59 +228,6 @@ function nothingToDrive(surface: 'ios' | 'android'): Error {
     `nothing to judge. A run that drives nothing is refused rather than reported as passing, ` +
     `because zero failures out of zero workflows is not evidence about the application.`,
   );
-}
-
-/** Say is what every piece of text goes through before it is reported. */
-export type Say = (text: string) => string;
-
-/** sayer cleans a text and then takes out every secret the workflow could have
- *  typed: the people's credentials, the card and password this run makes up, and
- *  an answer the manifest gives for a field that asks for one. Characters nobody
- *  can see go first, because one in the middle of a password hides it from a
- *  search for the password. hideCut is the second line, for a text something
- *  else had already cut. */
-export function sayer(workflow: Workflow, personas: readonly Persona[] = []): Say {
-  const identity = freshIdentity(workflow.name);
-  const secrets = [
-    ...personas.flatMap((persona) => credentialsOf(persona)),
-    identity.password, identity.card,
-    ...Object.entries(workflow.answers ?? {})
-      .filter(([field]) => /pass|secret|token|code|pin\b|card|cvc|cvv|key/i.test(field))
-      .map(([, answer]) => answer),
-  ];
-  return (text) => hideCut(scrubReported(
-    text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u200b\u2060\ufeff]/g, ''), secrets), secrets);
-}
-
-/** judged reaches the verdict on what the screen really says and words it from
- *  what may be reported. The sentences quote the screen and cut it short, and a
- *  cut through a password leaves a piece no search for it can find, so the screen
- *  they quote has had its secrets taken out already. */
-function judged(
-  judge: (snapshot: Snapshot) => { cause: Cause; detail: string }, snapshot: Snapshot, say: Say,
-): { cause: Cause; detail: string } {
-  const real = judge(snapshot);
-  const told = judge({ ...snapshot, text: say(snapshot.text) });
-  return told.cause === real.cause ? told : real;
-}
-
-/** phoneResult is the one place a phone workflow's result is put together, so no
- *  text gets into a report by a way round the redaction. The length is cut here
- *  too, after it. */
-function phoneResult(raw: {
-  readonly workflow: Workflow; readonly cause: Cause; readonly detail: string;
-  readonly steps: readonly string[]; readonly started: number; readonly video?: string | undefined;
-}, say: Say): WorkflowResult {
-  const durationMs = Date.now() - raw.started;
-  return {
-    workflow: raw.workflow.name,
-    outcome: classify([{ cause: raw.cause, detail: clipReported(say(raw.detail)), durationMs }]),
-    steps: raw.steps.map(say),
-    evidence: { console: [], failed: [], ...(raw.video ? { video: raw.video } : {}) },
-    durationMs,
-    startedAt: new Date(raw.started).toISOString(),
-    finishedAt: new Date().toISOString(),
-  };
 }
 
 /** A run that could not be driven at all, and why. */
@@ -303,9 +256,10 @@ export function blockedResults(run: BlockedRun): WorkflowResult[] {
     const started = Date.now();
     const desc = { id: workflow.name, workflow: workflow.name, surface: run.surface };
     sink.agent(desc, 'connecting');
-    const result = phoneResult(
-      { workflow, cause: 'runner-failure', detail: run.detail, steps: [], started },
-      sayer(workflow, run.personas));
+    const result = nativeResult({
+      workflow, steps: [], started,
+      attempts: [{ cause: 'runner-failure', detail: run.detail, durationMs: 0 }],
+    }, sayer(workflow, run.personas));
     sink.agent(desc, 'error', result.outcome.verdict);
     return result;
   });
@@ -331,6 +285,7 @@ async function runOneMobile(
   const limit = workflow.maxSteps ?? job.maxSteps ?? DEFAULT_MAX_STEPS;
 
   let session: WebDriverSession | undefined;
+  let opened = false;
   let recorder: Recorder | undefined;
   let video: string | undefined;
   let outcome: { cause: Cause; detail: string };
@@ -350,185 +305,24 @@ async function runOneMobile(
     // puts an application that crashes as it opens on the recording.
     recorder = await platform.record(`${job.artifacts}/${recordingName(workflow.name)}`);
 
-    // Every workflow starts from the application's launch state. See the
-    // restart docstring on MobilePlatform for what happens without this.
-    await platform.restart(session);
-    record(`Launch the ${platform.surface} application`, 'launch');
-
-    const history: Action[] = [];
-    let stopped: { cause: Cause; detail: string } | undefined;
-
-    // The same patience the desktop loop has, for the same reason: an app
-    // with a loading state was judged on it. On iOS the first end to end run
-    // passed only because the app happened to finish before the first read.
-    // See runner/src/drivers/settle.ts.
-    const opened = session;
-    let tree: AxNode | undefined;
-    let source = '';
-    // What has been scrolled past on this screen. It was shown, so it counts
-    // toward what is expected, until something is pressed.
-    let above = '';
-    let scrolls = 0;
-    let showing = '';
-    const read = async () => {
-      source = await onScreen(platform, opened, say);
-      tree = platform.parse(source);
-      const now = mobileSnapshot(tree, platform.context());
-      showing = fingerprint(now);
-      return above ? { ...now, text: `${above}\n${now.text}` } : now;
-    };
-    const patience = new Patience(job.settle);
-    let snapshot = (await patience.first(read)).snapshot;
-
-    for (let step = 0; step < limit; step += 1) {
-      const action = await planner.next(workflow, snapshot, history);
-      history.push(action);
-
-      if (action.kind === 'done') {
-        // Judged rather than trusted. The planner says done when the words it
-        // was looking for are on the screen, and finalJudgement is what
-        // decides whether that is a pass, so both surfaces reach a verdict
-        // through exactly one function.
-        stopped = judged((seen) => finalJudgement(workflow, seen, action.why, steps), snapshot, say);
-        break;
-      }
-      if (action.kind === 'stuck') {
-        // JUDGED, not reported as our own failure, which is what the web
-        // driver does at exactly this point (see the `stuck` case in
-        // execute.ts) and what this originally got wrong.
-        //
-        // The two readings are worlds apart on the screen that matters most.
-        // "The planner ran out of ideas" and "the planner ran out of ideas in
-        // front of a screen saying Something went wrong" are the same action
-        // and different facts, and only finalJudgement can tell them apart,
-        // because only it reads the words on the screen. Calling stuck a
-        // runner-failure BLOCKS the workflow, and a blocked workflow counts
-        // against nothing: an application that had just broken in front of the
-        // agent would be reported as the agent's own confusion, and the run
-        // would exit zero. finalJudgement returns a failure when the screen
-        // shows one and unverified when it genuinely proved nothing.
-        //
-        // And not judged YET. Nothing to press is also what a screen that has
-        // not finished drawing offers, so given what patience is left, a
-        // screen that becomes something else is decided about afresh, and one
-        // that holds still is judged as it is.
-        const settled = await patience.beforeVerdict(read, snapshot);
-        if (settled.changed && settled.still) {
-          snapshot = settled.snapshot;
-          continue;
-        }
-        // Nothing here moves it forward, and there may be more below. A list
-        // or a long form on Android is only in the tree as far as it shows, so
-        // calling a row missing before scrolling to it would be a false failure.
-        const failing = failureSentence(settled.snapshot.text) !== undefined;
-        if (!failing && scrolls < MAX_SCROLLS && await platform.further?.(session, source)) {
-          await new Promise((resolve) => setTimeout(resolve, SETTLE_QUIET_MS));
-          const was = showing;
-          const seen = above;
-          above = settled.snapshot.text;
-          const next = await read();
-          if (showing !== was) {
-            scrolls += 1;
-            if (scrolls === 1) record('Scroll down');
-            snapshot = next;
-            continue;
-          }
-          above = seen;
-        }
-        stopped = withSettling(judged((seen) => finalJudgement(workflow, seen, action.why, steps), settled.snapshot, say), settled);
-        const hidden = failing ? undefined : platform.unreadable?.(source);
-        if (hidden && stopped.cause === 'expectation-not-met') {
-          stopped = { cause: 'page-unreadable', detail: `${hidden} ${stopped.detail}` };
-        }
-        if (scrolls >= MAX_SCROLLS && !failing && stopped.cause !== 'succeeded') {
-          stopped = {
-            cause: 'budget-exhausted',
-            detail: `The screen was scrolled ${MAX_SCROLLS} times and there may be more below, so what was ` +
-              `expected was neither found nor shown to be missing. ${stopped.detail}`,
-          };
-        }
-        break;
-      }
-
-      const target = action.kind === 'goto' ? undefined : nameFor(action, snapshot);
-      if (action.kind === 'goto') {
-        // The planner only emits goto for a surface with addresses. An app has
-        // none, so this is unreachable with the deterministic planner and is
-        // handled rather than crashed on, because a model planner could emit
-        // one and a thrown TypeError would read as the app failing.
-        stopped = {
-          cause: 'runner-failure',
-          detail:
-            `The planner asked to navigate to ${action.url}, and a ${platform.surface} ` +
-            `application has no addresses to navigate to. Rewrite the workflow to reach ` +
-            `the screen by pressing what a person would press.`,
-        };
-        break;
-      }
-      if (!target) {
-        // The planner named something the screen does not offer. That is the
-        // runner's own confusion rather than an application fault.
-        stopped = {
-          cause: 'runner-failure',
-          detail:
-            `The planner asked for ${describeAction(action)}, and nothing on the screen ` +
-            `carries that accessible name. The screen offers ${offered(snapshot)}.`,
-        };
-        break;
-      }
-
-      const kind = action.kind === 'click' ? 'control' : 'field';
-      const find = async () => {
-        const ref = tree && locate(tree, anchored(target), kind)?.ref;
-        return opened.findElement(ref ? { using: 'xpath', value: ref } : platform.locator(target));
-      };
-      let element = await find();
-      if (!element) {
-        // A list that gained a row, or a keyboard that moved the screen, puts
-        // the same control somewhere else. Looked for once more, on the screen
-        // as it is now, before this is called a screen that changed.
-        await read();
-        element = await find();
-      }
-      if (!element) {
-        // The name was in the snapshot a moment ago and the element is not
-        // there now. That is a screen that changed under us, not a fault.
-        stopped = {
-          cause: 'runner-failure',
-          detail:
-            `"${target}" was on the screen when it was read and could not be found when it ` +
-            `was acted on, so the screen changed underneath this step.`,
-        };
-        break;
-      }
-
-      if (action.kind === 'fill') {
-        // Cleared first: sendKeys appends, so filling a field twice without
-        // clearing produces a value nobody typed and a validation error that
-        // looks like the application rejecting a correct answer.
-        await session.clear(element);
-        await session.sendKeys(element, action.value);
-        await platform.typed?.(session);
-        record(`Type ${JSON.stringify(action.value)} into ${target}`, 'fill');
-      } else {
-        await session.click(element);
-        record(`Press ${target}`, action.kind === 'check' ? 'check' : 'click');
-      }
-      above = '';
-      scrolls = 0;
-      snapshot = await read();
-    }
-
-    if (stopped) {
-      outcome = stopped;
+    opened = true;
+    // The time budget starts here. Before it is the phone's own start, which on a
+    // machine that has never driven one takes minutes and is not the workflow's.
+    const at = Date.now();
+    let over = false;
+    const driving = drive({ job, workflow, session, planner, limit, say, record, steps, going: () => {
+      if (over) throw new Error('the time budget was spent');
+    } });
+    const settled = workflow.maxMs === undefined
+      ? await driving
+      : await withinBudget(driving, workflow.maxMs);
+    if (settled === BUDGET_SPENT) {
+      // Whatever it was in the middle of ends with the session, below.
+      over = true;
+      driving.catch(() => undefined);
+      outcome = { cause: 'budget-exhausted', detail: budgetDetail(workflow.maxMs!, Date.now() - at, 1, steps) };
     } else {
-      // Read once more rather than reusing the snapshot the last action was
-      // decided from: the last thing the agent did is exactly the thing whose
-      // effect has not been looked at yet, and judging without looking would
-      // miss a workflow that succeeded on its final press. The loop's last
-      // read is that read, and it gets the same patience as any verdict.
-      const settled = await patience.beforeVerdict(read, snapshot);
-      outcome = withSettling(judged((seen) => stepsExhausted(workflow, seen, limit, steps), settled.snapshot, say), settled);
+      outcome = settled;
     }
   } catch (err) {
     outcome = err instanceof ApplicationGone
@@ -545,14 +339,218 @@ async function runOneMobile(
   // Asked whatever the verdict was going to be. An application that crashed and
   // was started again by the system can still be showing the right words, and a
   // person watching saw it close.
-  if (session && outcome.cause !== 'application-error') {
-    const crash = await platform.crashed?.(say);
-    if (crash) outcome = { cause: 'application-error', detail: crash };
+  if (opened && outcome.cause !== 'application-error') {
+    const crash = await crashOf(platform, say);
+    if (crash.answer === 'crashed') outcome = { cause: 'application-error', detail: crash.detail };
+    // Not looking is not finding nothing. What was expected was on the screen, and
+    // whether the application stopped on the way there is not known.
+    if (crash.answer === 'unknown' && outcome.cause === 'succeeded') {
+      outcome = {
+        cause: 'page-unreadable',
+        detail: `What was expected was on the screen, and whether the application crashed on the way ` +
+          `is not known, because ${crash.why}.`,
+      };
+    }
   }
 
-  const result = phoneResult({ workflow, ...outcome, steps, started, video }, say);
+  const result = nativeResult({
+    workflow, steps, started, video, attempts: [{ ...outcome, durationMs: Date.now() - started }],
+  }, say);
   sink.agent(desc, 'ended', result.outcome.verdict);
   return result;
+}
+
+/** drive works one workflow through an open session to a verdict. `going` throws
+ *  once the time for it is over, so nothing more is pressed after that. */
+async function drive({ job, workflow, session, planner, limit, say, record, steps, going }: {
+  readonly job: MobileJob; readonly workflow: Workflow; readonly session: WebDriverSession;
+  readonly planner: Planner; readonly limit: number; readonly say: Say;
+  readonly record: (text: string, action?: string) => void; readonly steps: readonly string[];
+  readonly going: () => void;
+}): Promise<{ cause: Cause; detail: string }> {
+  const platform = job.platform;
+  // Every workflow starts from the application's launch state. See the
+  // restart docstring on MobilePlatform for what happens without this.
+  await platform.restart(session);
+  record(`Launch the ${platform.surface} application`, 'launch');
+
+  const history: Action[] = [];
+  let stopped: { cause: Cause; detail: string } | undefined;
+
+  // The same patience the desktop loop has, for the same reason: an app
+  // with a loading state was judged on it. On iOS the first end to end run
+  // passed only because the app happened to finish before the first read.
+  // See runner/src/drivers/settle.ts.
+  let tree: AxNode | undefined;
+  let source = '';
+  // What has been scrolled past on this screen. It was shown, so it counts
+  // toward what is expected, until something is pressed.
+  let above = '';
+  let scrolls = 0;
+  let showing = '';
+  const read = async () => {
+    going();
+    source = await onScreen(platform, session, say);
+    tree = platform.parse(source);
+    const now = mobileSnapshot(tree, platform.context());
+    showing = fingerprint(now);
+    return above ? { ...now, text: `${above}\n${now.text}` } : now;
+  };
+  const patience = new Patience(job.settle);
+  let snapshot = (await patience.first(read)).snapshot;
+
+  for (let step = 0; step < limit; step += 1) {
+    going();
+    const action = await planner.next(workflow, snapshot, history);
+    going();
+    history.push(action);
+
+    if (action.kind === 'done') {
+      // Judged rather than trusted. The planner says done when the words it
+      // was looking for are on the screen, and finalJudgement is what
+      // decides whether that is a pass, so both surfaces reach a verdict
+      // through exactly one function.
+      stopped = judged((seen) => finalJudgement(workflow, seen, action.why, steps), snapshot, say);
+      break;
+    }
+    if (action.kind === 'stuck') {
+      // JUDGED, not reported as our own failure, which is what the web
+      // driver does at exactly this point (see the `stuck` case in
+      // execute.ts) and what this originally got wrong.
+      //
+      // The two readings are worlds apart on the screen that matters most.
+      // "The planner ran out of ideas" and "the planner ran out of ideas in
+      // front of a screen saying Something went wrong" are the same action
+      // and different facts, and only finalJudgement can tell them apart,
+      // because only it reads the words on the screen. Calling stuck a
+      // runner-failure BLOCKS the workflow, and a blocked workflow counts
+      // against nothing: an application that had just broken in front of the
+      // agent would be reported as the agent's own confusion, and the run
+      // would exit zero. finalJudgement returns a failure when the screen
+      // shows one and unverified when it genuinely proved nothing.
+      //
+      // And not judged YET. Nothing to press is also what a screen that has
+      // not finished drawing offers, so given what patience is left, a
+      // screen that becomes something else is decided about afresh, and one
+      // that holds still is judged as it is.
+      const settled = await patience.beforeVerdict(read, snapshot);
+      if (settled.changed && settled.still) {
+        snapshot = settled.snapshot;
+        continue;
+      }
+      // Nothing here moves it forward, and there may be more below. A list
+      // or a long form on Android is only in the tree as far as it shows, so
+      // calling a row missing before scrolling to it would be a false failure.
+      const failing = failureSentence(settled.snapshot.text) !== undefined;
+      if (!failing && scrolls < MAX_SCROLLS && await platform.further?.(session, source)) {
+        await new Promise((resolve) => setTimeout(resolve, SETTLE_QUIET_MS));
+        const was = showing;
+        const seen = above;
+        above = settled.snapshot.text;
+        const next = await read();
+        if (showing !== was) {
+          scrolls += 1;
+          if (scrolls === 1) record('Scroll down');
+          snapshot = next;
+          continue;
+        }
+        above = seen;
+      }
+      stopped = withSettling(judged((seen) => finalJudgement(workflow, seen, action.why, steps), settled.snapshot, say), settled);
+      const hidden = failing ? undefined : platform.unreadable?.(source);
+      if (hidden && stopped.cause === 'expectation-not-met') {
+        stopped = { cause: 'page-unreadable', detail: `${hidden} ${stopped.detail}` };
+      }
+      if (scrolls >= MAX_SCROLLS && !failing && stopped.cause !== 'succeeded') {
+        stopped = {
+          cause: 'budget-exhausted',
+          detail: `The screen was scrolled ${MAX_SCROLLS} times and there may be more below, so what was ` +
+            `expected was neither found nor shown to be missing. ${stopped.detail}`,
+        };
+      }
+      break;
+    }
+
+    const target = action.kind === 'goto' ? undefined : nameFor(action, snapshot);
+    if (action.kind === 'goto') {
+      // The planner only emits goto for a surface with addresses. An app has
+      // none, so this is unreachable with the deterministic planner and is
+      // handled rather than crashed on, because a model planner could emit
+      // one and a thrown TypeError would read as the app failing.
+      stopped = {
+        cause: 'runner-failure',
+        detail:
+          `The planner asked to navigate to ${action.url}, and a ${platform.surface} ` +
+          `application has no addresses to navigate to. Rewrite the workflow to reach ` +
+          `the screen by pressing what a person would press.`,
+      };
+      break;
+    }
+    if (!target) {
+      // The planner named something the screen does not offer. That is the
+      // runner's own confusion rather than an application fault.
+      stopped = {
+        cause: 'runner-failure',
+        detail:
+          `The planner asked for ${describeAction(action)}, and nothing on the screen ` +
+          `carries that accessible name. The screen offers ${offered(snapshot)}.`,
+      };
+      break;
+    }
+
+    const kind = action.kind === 'click' ? 'control' : 'field';
+    const find = async () => {
+      const ref = tree && locate(tree, anchored(target), kind)?.ref;
+      return session.findElement(ref ? { using: 'xpath', value: ref } : platform.locator(target));
+    };
+    let element = await find();
+    if (!element) {
+      // A list that gained a row, or a keyboard that moved the screen, puts
+      // the same control somewhere else. Looked for once more, on the screen
+      // as it is now, before this is called a screen that changed.
+      await read();
+      element = await find();
+    }
+    if (!element) {
+      // The name was in the snapshot a moment ago and the element is not
+      // there now. That is a screen that changed under us, not a fault.
+      stopped = {
+        cause: 'runner-failure',
+        detail:
+          `"${target}" was on the screen when it was read and could not be found when it ` +
+          `was acted on, so the screen changed underneath this step.`,
+      };
+      break;
+    }
+
+    if (action.kind === 'fill') {
+      // Cleared first: sendKeys appends, so filling a field twice without
+      // clearing produces a value nobody typed and a validation error that
+      // looks like the application rejecting a correct answer.
+      await session.clear(element);
+      await session.sendKeys(element, action.value);
+      await platform.typed?.(session);
+      record(`Type ${JSON.stringify(action.value)} into ${target}`, 'fill');
+    } else {
+      await session.click(element);
+      record(`Press ${target}`, action.kind === 'check' ? 'check' : 'click');
+    }
+    above = '';
+    scrolls = 0;
+    snapshot = await read();
+  }
+
+  if (stopped) {
+    return stopped;
+  } else {
+    // Read once more rather than reusing the snapshot the last action was
+    // decided from: the last thing the agent did is exactly the thing whose
+    // effect has not been looked at yet, and judging without looking would
+    // miss a workflow that succeeded on its final press. The loop's last
+    // read is that read, and it gets the same patience as any verdict.
+    const settled = await patience.beforeVerdict(read, snapshot);
+    return withSettling(judged((seen) => stepsExhausted(workflow, seen, limit, steps), settled.snapshot, say), settled);
+  }
 }
 
 /** The application is no longer what the screen shows, so nothing on it may be
@@ -566,6 +564,13 @@ class ApplicationGone extends Error {
   }
 }
 
+/** crashOf asks, and takes a question that failed for an answer that is not known. */
+async function crashOf(platform: MobilePlatform, say: Say): Promise<CrashAnswer> {
+  if (!platform.crashed) return { answer: 'no' };
+  return platform.crashed(say).catch((err: unknown): CrashAnswer =>
+    ({ answer: 'unknown', why: say(err instanceof Error ? err.message : String(err)) }));
+}
+
 /** onScreen reads the screen, and refuses to hand over one the application has
  *  left behind.
  *
@@ -577,17 +582,24 @@ async function onScreen(platform: MobilePlatform, session: WebDriverSession, say
   let source = await session.source();
   let where = platform.away?.(source);
   if (!where) return source;
-  const crash = await platform.crashed?.(say);
-  if (crash) throw new ApplicationGone('application-error', crash);
-  if (where === 'home') {
+  const crash = await crashOf(platform, say);
+  if (crash.answer === 'crashed') throw new ApplicationGone('application-error', crash.detail);
+  if (where === 'home' || platform.alone) {
     // Once more, because one read can land between two screens.
     await new Promise((resolve) => setTimeout(resolve, 1_000));
     source = await session.source();
     where = platform.away?.(source);
     if (where === 'home') {
       throw new ApplicationGone('page-unreadable',
-        'The application closed and the home screen is showing. The device recorded no crash, ' +
-        'so it closed itself, and there is nothing left to compare with what was expected.');
+        'The application closed and the home screen is showing. ' + (crash.answer === 'unknown'
+          ? `Whether it crashed is not known, because ${crash.why}.`
+          : 'The device recorded no crash, so it closed itself, and there is nothing left to compare ' +
+            'with what was expected.'));
+    }
+    if (where === 'other' && platform.alone) {
+      throw new ApplicationGone('environment-incomplete',
+        'Another application or a system question is on the screen. On a phone only the application ' +
+        'under test is used, so it was not answered. Use an emulator for a workflow that needs it.');
     }
   }
   return source;

@@ -34,16 +34,18 @@
 
 import {
   DeterministicPlanner, freshIdentity,
-  type Action, type Planner, type Snapshot, type Workflow,
+  type Action, type Identity, type Planner, type Snapshot, type Workflow,
 } from '../workflow.ts';
 import { finalJudgement, stepsExhausted, type WorkflowResult } from '../execute.ts';
-import { classify, type Attempt, type Cause } from '../verdict.ts';
+import type { Attempt, Cause } from '../verdict.ts';
+import type { Persona } from '../login.ts';
 import { ModelPlanner } from '../model.ts';
 import { nullSink, type LiveSink } from '../live.ts';
 import { childEnvironment } from './childenv.ts';
 import { NotImplementedError, type SurfaceDriver } from './driver.ts';
 import { openElectron, ElectronError, type ElectronTarget } from './electron.ts';
 import { openMac, AxError, type MacTarget } from './macax.ts';
+import { judged, nativeResult, sayer, type Say } from './say.ts';
 import type { AxSurface } from './surface.ts';
 import { Patience, withSettling, type SettleOptions } from './settle.ts';
 
@@ -57,7 +59,7 @@ export type DesktopApp =
 
 /** Everything one desktop run needs.
  *
- * No personas. A desktop application is not signed into over HTTP by a cookie
+ * No personas to sign in as. A desktop application is not signed into over HTTP by a cookie
  * the runner can set, so the sign-in a workflow needs is a workflow: it types
  * into the fields the application shows and presses what it says. Pretending
  * otherwise, by carrying a persona field nothing reads, would be exactly the
@@ -86,6 +88,9 @@ export interface DesktopJob {
   /** learned is told the password an attempt makes up, as Job.learned is. */
   readonly learned?: (secrets: readonly string[]) => void;
   readonly live?: LiveSink;
+  /** The run's people, for one thing only: what the application shows can hold
+   *  their passwords, and those are taken out of what is reported. */
+  readonly personas?: readonly Persona[];
   /** attempts is how many times a workflow is retried before it is called
    *  flaky or failed, the same two as a browser run. */
   readonly attempts?: number;
@@ -184,6 +189,8 @@ async function runOneDesktop(
   const attempts: Attempt[] = [];
   const steps: string[] = [];
   const tries = Math.max(1, job.attempts ?? 1);
+  const identities: Identity[] = [];
+  const say = sayer(workflow, job.personas, identities);
 
   for (let attempt = 1; attempt <= tries; attempt++) {
     const at = Date.now();
@@ -193,8 +200,13 @@ async function runOneDesktop(
       sink.agent(desc, 'connecting');
       surface = await (job.open ?? openFor)(withEnvironmentAddress(job.app, job.baseURL));
       sink.agent(desc, 'live');
-      const result = await attemptOnce(job, workflow, surface, attempt, taken, (text, url, action) =>
-        sink.step(desc.id, { text, ...(url ? { url } : {}), ...(action ? { action } : {}) }));
+      // A fresh identity per attempt, so a retry of a sign up is a sign up rather
+      // than a duplicate the application rightly refuses.
+      const identity = freshIdentity(`${workflow.name}-${attempt}-${Date.now()}`);
+      job.learned?.([identity.password]);
+      identities.push(identity);
+      const result = await attemptOnce(job, workflow, surface, identity, say, taken, (text, url, action) =>
+        sink.step(desc.id, { text, ...(url ? { url: say(url) } : {}), ...(action ? { action } : {}) }));
       attempts.push({ cause: result.cause, detail: result.detail, durationMs: Date.now() - at });
       steps.length = 0;
       steps.push(...taken);
@@ -212,17 +224,9 @@ async function runOneDesktop(
     }
   }
 
-  const outcome = classify(attempts);
-  sink.agent(desc, 'ended', outcome.verdict);
-  return {
-    workflow: workflow.name,
-    outcome,
-    steps,
-    evidence: { console: [], failed: [] },
-    durationMs: Date.now() - started,
-    startedAt: new Date(started).toISOString(),
-    finishedAt: new Date().toISOString(),
-  };
+  const result = nativeResult({ workflow, attempts, steps, started }, say);
+  sink.agent(desc, 'ended', result.outcome.verdict);
+  return result;
 }
 
 /** causeOf charges a thrown failure to the right party.
@@ -253,7 +257,7 @@ type EmitStep = (text: string, url?: string, action?: string) => void;
 
 async function attemptOnce(
   job: DesktopJob, workflow: Workflow, surface: AxSurface,
-  attempt: number, taken: string[], emit: EmitStep,
+  identity: Identity, say: Say, taken: string[], emit: EmitStep,
 ): Promise<AttemptResult> {
   // The first read is watched until it stops moving, and every verdict that
   // is not a pass is preceded by watching for a change. Both draw on one
@@ -262,16 +266,14 @@ async function attemptOnce(
   const patience = new Patience(job.settle);
   const read = () => surface.snapshot();
   let snapshot: Snapshot = (await patience.first(read)).snapshot;
-  const record = (text: string, action?: string) => {
+  const record = (raw: string, action?: string) => {
+    // Before it is kept or streamed, because somebody may be watching.
+    const text = say(raw);
     taken.push(text);
     emit(text, snapshot.url, action);
   };
   record(`Open ${snapshot.title || snapshot.url}`, 'open');
 
-  // A fresh identity per attempt, so a retry of a sign up is a sign up rather
-  // than a duplicate the application rightly refuses.
-  const identity = freshIdentity(`${workflow.name}-${attempt}-${Date.now()}`);
-  job.learned?.([identity.password]);
   const deterministic = new DeterministicPlanner(identity);
   const planner = job.planner
     ?? (job.model ? new ModelPlanner(job.model, job.complete, deterministic) : deterministic);
@@ -296,7 +298,8 @@ async function attemptOnce(
           snapshot = settled.snapshot;
           continue;
         }
-        return withSettling(finalJudgement(workflow, settled.snapshot, action.why, taken), settled);
+        return withSettling(
+          judged((seen) => finalJudgement(workflow, seen, action.why, taken), settled.snapshot, say), settled);
       }
       case 'fill':
         await surface.fill(action.field, action.value);
@@ -329,5 +332,6 @@ async function attemptOnce(
   // The same patience before the budget's verdict: the last press is the one
   // whose effect has had the least time to draw.
   const settled = await patience.beforeVerdict(read, snapshot);
-  return withSettling(stepsExhausted(workflow, settled.snapshot, limit, taken), settled);
+  return withSettling(
+    judged((seen) => stepsExhausted(workflow, seen, limit, taken), settled.snapshot, say), settled);
 }

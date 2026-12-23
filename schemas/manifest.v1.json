@@ -2930,7 +2930,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
-          "description": "Which device to drive: a simulator's identifier, as `xcrun simctl list devices available` prints it, or a device's serial on Android. Leave it out to use the booted one, or the newest one available."
+          "description": "Which device to drive: a simulator's identifier, as `xcrun simctl list devices available` prints it, or an emulator's serial on Android. A person's own phone is refused here: only the person can allow one, where they run `af`. Leave it out to use the booted one, or the newest one available."
         }
       }
     },

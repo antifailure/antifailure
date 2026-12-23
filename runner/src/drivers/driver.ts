@@ -105,7 +105,7 @@ const drivers: Record<Surface, SurfaceDriver> = {
   android: {
     surface: 'android',
     available: true,
-    summary: 'Drives an Android app on an emulator or a connected phone through its view hierarchy, with Appium\'s UiAutomator2 driver. Needs the Android SDK and an Appium server with the uiautomator2 driver installed.',
+    summary: 'Drives an Android app on an emulator through its view hierarchy, with Appium\'s UiAutomator2 driver. Needs the Android SDK and an Appium server with the uiautomator2 driver installed.',
   },
 };
 

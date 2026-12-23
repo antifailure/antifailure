@@ -124,17 +124,15 @@ jobs:
           curl -fsS http://127.0.0.1:4723/status
           python3 tools/androidproof.py verdicts "$RUNNER_TEMP/af"
 
+      - name: A killed runner leaves no emulator behind
+        run: python3 tools/androidproof.py killed "$RUNNER_TEMP/af"
+
       - name: What the device showed
         if: always()
         run: |
           mkdir -p "$RUNNER_TEMP/evidence"
           cp -r examples/mobile-probe/.antifailure/artifacts "$RUNNER_TEMP/evidence/" || true
           cp "$RUNNER_TEMP"/*.log "$RUNNER_TEMP"/*.json "$RUNNER_TEMP/evidence/" 2>/dev/null || true
-          # adb waits for a device that may never have been there.
-          adb="timeout 30 $ANDROID_HOME/platform-tools/adb"
-          $adb exec-out screencap -p > "$RUNNER_TEMP/evidence/last-screen.png" || true
-          $adb logcat -d -t 3000 > "$RUNNER_TEMP/evidence/logcat.txt" || true
-          $adb emu kill || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

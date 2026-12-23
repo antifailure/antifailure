@@ -15,14 +15,15 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseXml, fromIOS, fromAndroid, AxSourceError } from '../src/drivers/axsource.ts';
 import { snapshotFrom, walk, type AxNode } from '../src/drivers/ax.ts';
-import { isPlayable, mobileSnapshot, xpathLiteral, runMobile, recordingName, blockedResults, type MobileJob, type MobilePlatform, type Say } from '../src/drivers/mobile.ts';
+import { isPlayable, mobileSnapshot, xpathLiteral, runMobile, recordingName, blockedResults, type CrashAnswer, type MobileJob, type MobilePlatform } from '../src/drivers/mobile.ts';
+import type { Say } from '../src/drivers/say.ts';
 import { judgeAll, type Workflow } from '../src/workflow.ts';
 import { MAX_LINE_CHARS } from '../src/browser.ts';
 import { nullSink } from '../src/live.ts';
 import { finalJudgement } from '../src/execute.ts';
 import { driverFor, surfaces } from '../src/drivers/driver.ts';
 import {
-  androidPlatform, crashIn, launchArgs, loopbackPort, scrollAreas, shellQuote, sdkRoot, defaultSdkRoot,
+  androidPlatform, crashAnswer, crashIn, launchArgs, loopbackPort, scrollAreas, shellQuote, sdkRoot, defaultSdkRoot,
 } from '../src/drivers/android.ts';
 import { iosPlatform, iosTargetFor } from '../src/drivers/ios.ts';
 import { WebDriverSession as RealSession, type WebDriverSession } from '../src/drivers/webdriver.ts';
@@ -543,8 +544,9 @@ test('main.ts hands the phone run its address', () => {
   const src = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
   assert.ok(src.includes('mobilePlatformFor(surface, doc.mobile, doc.base_url)'),
     'main.ts no longer passes the run address to the phone platform');
-  assert.ok(src.includes('iosTargetFor(udid, doc, baseURL)'),
-    'main.ts no longer builds the iOS target with the run address');
+  // What each does with it is asked in mobile_device.test.ts.
+  assert.ok(src.includes("surface === 'ios' ? prepareIOS(doc, baseURL) : prepareAndroid(doc, baseURL)"),
+    'main.ts no longer hands the address on');
 });
 
 // Loading, on a phone. The desktop loop judged an Electron client on its
@@ -988,36 +990,6 @@ test('a launch that fails while exiting zero is an error, not a launched app', F
   }
 });
 
-test('the port mapping is removed once the run is over, and never throws', FAKE_ADB, async () => {
-  const adb = fakeAdb();
-  try {
-    await androidPlatform(TARGET).release?.();
-    const made = adb.calls();
-    assert.equal(made.length, 1, JSON.stringify(made));
-    assert.deepEqual(made[0]!.slice(2), ['reverse', '--remove', 'tcp:39000']);
-  } finally {
-    adb.restore();
-  }
-
-  // A device already gone has no mapping to remove, and the run that produced
-  // verdicts must not fail while tidying up.
-  const broken = fakeAdb('error: device offline', 1);
-  try {
-    await androidPlatform(TARGET).release?.();
-  } finally {
-    broken.restore();
-  }
-
-  // Nothing was mapped, so nothing is removed.
-  const none = fakeAdb();
-  try {
-    await androidPlatform(TARGET_NO_ADDRESS).release?.();
-    assert.equal(none.calls().length, 0, 'an address was unmapped that was never mapped');
-  } finally {
-    none.restore();
-  }
-});
-
 test('a mobile run releases the device once, after the last workflow', async () => {
   let released = 0;
   const platform = { ...fixturePhone, release: async () => { released += 1; } };
@@ -1260,19 +1232,19 @@ test('an Android screen holding a web page nothing can read says so', () => {
   assert.equal(platform.unreadable!(captured('launch')), undefined);
 });
 
-test('an emulator forgets what this run installed, and a phone is left alone', FAKE_ADB, async () => {
-  const cleared = async (serial: string, app?: string) => {
+test('only what this run installed on an emulator is erased', FAKE_ADB, async () => {
+  const cleared = async (more: { installed?: boolean; phone?: boolean }) => {
     const adb = fakeAdb();
     try {
-      await androidPlatform({ ...TARGET, serial, ...(app ? { app } : {}) }).restart(recordingSession().session);
+      await androidPlatform({ ...TARGET, ...more }).restart(recordingSession().session);
       return adb.calls().some((call) => call.includes('clear'));
     } finally {
       adb.restore();
     }
   };
-  assert.equal(await cleared('emulator-5554', '/tmp/probe.apk'), true);
-  assert.equal(await cleared('emulator-5554'), false, 'an application this run did not install was erased');
-  assert.equal(await cleared('R5CT123', '/tmp/probe.apk'), false, 'an application on a real phone was erased');
+  assert.equal(await cleared({ installed: true }), true);
+  assert.equal(await cleared({}), false, 'an application this run did not install was erased');
+  assert.equal(await cleared({ installed: true, phone: true }), false, 'an application on a phone was erased');
 });
 
 test('with several icons the application is opened by its own, not by a library\'s', FAKE_ADB, async () => {
@@ -1360,27 +1332,27 @@ test('a screen already showing an error is not scrolled away from', async () => 
 
 test('an application that crashed has failed, even with the right words showing', async () => {
   const said = 'The application crashed: boom.';
-  const { result } = await phone([rows('Opening balance')], { crashed: async () => said });
+  const { result } = await phone([rows('Opening balance')], { crashed: async () => ({ answer: 'crashed', detail: said }) });
   assert.equal(result.outcome.verdict, 'fail');
   assert.equal(result.outcome.detail, said);
 });
 
 test('nothing on the home screen is judged or pressed once the application has gone', async () => {
   const home = rows('Opening balance');
-  const gone = await phone([home], { away: () => 'home', crashed: async () => undefined });
+  const gone = await phone([home], { away: () => 'home', crashed: async () => ({ answer: 'no' }) });
   assert.equal(gone.result.outcome.verdict, 'unverified', gone.result.outcome.detail);
   assert.match(gone.result.outcome.detail, /home screen is showing/);
   assert.deepEqual(gone.found, []);
-  const crashed = await phone([home], { away: () => 'home', crashed: async () => 'The application crashed: boom.' });
+  const crashed = await phone([home], { away: () => 'home', crashed: async () => ({ answer: 'crashed', detail: 'The application crashed: boom.' }) });
   assert.equal(crashed.result.outcome.verdict, 'fail');
   // The device's own "keeps stopping" dialog has buttons, and none is pressed.
   const dialog = await phone([
     '<hierarchy><b class="android.widget.Button" text="Continue" clickable="true" enabled="true"/></hierarchy>',
-  ], { away: () => 'other', crashed: async () => 'The application crashed: boom.' });
+  ], { away: () => 'other', crashed: async () => ({ answer: 'crashed', detail: 'The application crashed: boom.' }) });
   assert.equal(dialog.result.outcome.verdict, 'fail');
   assert.deepEqual(dialog.found, []);
   // A dialog or a browser the application opened is still part of using it.
-  const other = await phone([home], { away: () => 'other', crashed: async () => undefined });
+  const other = await phone([home], { away: () => 'other', crashed: async () => ({ answer: 'no' }) });
   assert.equal(other.result.outcome.verdict, 'pass', other.result.outcome.detail);
 });
 
@@ -1428,7 +1400,7 @@ const leaked = (reported: unknown): string[] => {
   return pieces.filter((piece) => text.includes(piece));
 };
 const crashing = (log: string) => ({
-  crashed: async (say: Say) => crashIn(log, 'dev.antifailure.probe', say),
+  crashed: async (say: Say): Promise<CrashAnswer> => crashAnswer(log, 'dev.antifailure.probe', say),
 });
 const thrown = (message: string) => CRASH.replace('the report has no rows', message);
 
