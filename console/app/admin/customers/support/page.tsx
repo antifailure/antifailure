@@ -37,6 +37,7 @@ import {
   type NoteSubject,
   type TenantMember,
 } from "@/lib/admin-customers";
+import { accountName } from "@/lib/account-name";
 import type { ApiError } from "@/lib/api";
 
 /**
@@ -206,8 +207,8 @@ function OneOrganization({
       header: "Person",
       cell: (m) => (
         <>
-          <span className="block truncate font-medium text-ink">{m.name || m.githubLogin}</span>
-          <span className="block truncate font-mono text-[12px] text-muted">{m.githubLogin}</span>
+          <span className="block truncate font-medium text-ink">{m.name || accountName(m)}</span>
+          <span className="block truncate font-mono text-[12px] text-muted">{accountName(m)}</span>
         </>
       ),
     },
@@ -288,11 +289,11 @@ function OneOrganization({
 
       <Drawer
         open={noteFor !== null}
-        title={noteFor ? `Notes about ${noteFor.githubLogin}` : "Notes"}
+        title={noteFor ? `Notes about ${accountName(noteFor)}` : "Notes"}
         onClose={() => setNoteFor(null)}
       >
         {noteFor ? (
-          <Notes subjectType="user" subjectId={noteFor.userId} label={noteFor.githubLogin} />
+          <Notes subjectType="user" subjectId={noteFor.userId} label={accountName(noteFor)} />
         ) : null}
       </Drawer>
 
@@ -504,7 +505,7 @@ function ActAs({
   return (
     <Confirm
       open={member !== null}
-      title={member ? `Act as ${member.githubLogin}?` : "Act as"}
+      title={member ? `Act as ${accountName(member)}?` : "Act as"}
       // The organization's own slug typed out, not the word "confirm". Typing
       // "confirm" proves somebody can read a label; typing the slug proves they
       // know which customer they are about to become.
@@ -546,7 +547,7 @@ function ActAs({
     >
       <p className="text-[13px] leading-6 text-muted">
         <strong className="font-medium text-ink">What this does:</strong> this browser becomes{" "}
-        <span className="font-mono">{member?.githubLogin}</span> in{" "}
+        <span className="font-mono">{member ? accountName(member) : ""}</span> in{" "}
         <span className="font-mono">{org.slug}</span>. The operator portal is closed to this session until you stop acting as them.
       </p>
       <p className="mt-3 text-[13px] leading-6 text-muted">
@@ -611,7 +612,7 @@ function LiveCard({ state }: { state: ImpersonationState }) {
       header: "Account",
       cell: (r) => (
         <>
-          <span className="block truncate font-medium text-ink">{r.githubLogin}</span>
+          <span className="block truncate font-medium text-ink">{accountName(r)}</span>
           <span className="block truncate text-[12px] text-muted">{r.email}</span>
         </>
       ),
