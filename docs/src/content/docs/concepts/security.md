@@ -42,8 +42,12 @@ not reported.
 
 ## Routing, so a check runs where the change is
 
-A docs only or test only change routes no security family, exactly as it routes
-no workflow today, which is what keeps the check fast. A change to a route runs
+One check runs whatever changed: every run reads the files in the repository for
+[leaked keys](/docs/concepts/leaked-keys). It needs no environment, so it also
+reports on a run whose environment did not start.
+
+A docs only or test only change routes none of the other security families,
+exactly as it routes no workflow today, which is what keeps the check fast. A change to a route runs
 the families that read a route; a change to a guard, a policy or a migration
 runs the families that read who may do what.
 
