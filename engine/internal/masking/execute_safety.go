@@ -20,6 +20,11 @@ import (
 //   - a trigger of the application's own on UPDATE (a guard on an append only
 //     audit table refused the rewrite, fourth Posthouse proof P4-4): disabled by
 //     name for the one transaction and put back exactly as it was;
+//   - a rule of the application's own on UPDATE, which is the same guard written
+//     the older way and fails worse: a rule that acts instead of the UPDATE
+//     turns the rewrite into nothing with no error, and one that acts as well
+//     copies the row as production had it into another table. Disabled and put
+//     back with the triggers;
 //   - a foreign key that points at a column being rewritten: it stays ENFORCED.
 //     With ON UPDATE CASCADE the database rewrites the children, in the tables
 //     of the plan and outside it, to the masked value; without it the rewrite is
@@ -215,17 +220,49 @@ func (e *Executor) checkForeignKeys(ctx context.Context, conn *pgx.Conn, plan Pl
 	return nil
 }
 
-// userTrigger is a trigger the application defined on a table, and how it was
-// enabled.
+// userTrigger is a trigger or a rule the application defined on a table, and
+// how it was enabled.
 type userTrigger struct {
 	name    string
-	enabled string // pg_trigger.tgenabled: O origin, A always, D disabled, R replica
+	enabled string // pg_trigger.tgenabled, pg_rewrite.ev_enabled: O origin, A always, D disabled, R replica
+	// rule marks a rewrite rule. Postgres switches a rule on and off the way it
+	// does a trigger, by name and with the same four states, and the replica
+	// role silences both, so the two are suspended and put back together.
+	rule bool
 }
 
-// suspendTriggers stops the application's own UPDATE triggers from firing for
-// the rest of the transaction, and returns what puts them back.
+// kind is the word ALTER TABLE takes for this, which is also what to call it.
+func (t userTrigger) kind() string {
+	if t.rule {
+		return "RULE"
+	}
+	return "TRIGGER"
+}
+
+// describeLive names what is in the way of a rewrite, for a refusal.
+func describeLive(live []userTrigger) string {
+	var triggers, rules []string
+	for _, t := range live {
+		if t.rule {
+			rules = append(rules, t.name)
+			continue
+		}
+		triggers = append(triggers, t.name)
+	}
+	var parts []string
+	if len(triggers) > 0 {
+		parts = append(parts, "triggers that fire on UPDATE ("+strings.Join(triggers, ", ")+")")
+	}
+	if len(rules) > 0 {
+		parts = append(parts, "rules that act on UPDATE ("+strings.Join(rules, ", ")+")")
+	}
+	return strings.Join(parts, " and ")
+}
+
+// suspendTriggers stops the application's own UPDATE triggers and rules from
+// firing for the rest of the transaction, and returns what puts them back.
 //
-// The triggers are disabled by name, and an ALTER TABLE inside the transaction
+// They are disabled by name, and an ALTER TABLE inside the transaction
 // is undone with it on any error, so nothing is left disabled by a failed chunk;
 // on success the returned function re-enables each as it was (enabled, always)
 // and verifyTriggers confirms from pg_trigger afterwards. The foreign key
@@ -275,7 +312,7 @@ func (e *Executor) suspendTriggers(ctx context.Context, tx pgx.Tx, tp TablePlan)
 	}
 	var disableErr error
 	for _, t := range live {
-		if _, err := sp.Exec(ctx, "ALTER TABLE "+qualified+" DISABLE TRIGGER "+quoteIdent(t.name)); err != nil {
+		if _, err := sp.Exec(ctx, "ALTER TABLE "+qualified+" DISABLE "+t.kind()+" "+quoteIdent(t.name)); err != nil {
 			disableErr = err
 			break
 		}
@@ -290,7 +327,7 @@ func (e *Executor) suspendTriggers(ctx context.Context, tx pgx.Tx, tp TablePlan)
 				if t.enabled == "A" {
 					enable = "ENABLE ALWAYS"
 				}
-				if _, err := tx.Exec(ctx, "ALTER TABLE "+qualified+" "+enable+" TRIGGER "+quoteIdent(t.name)); err != nil {
+				if _, err := tx.Exec(ctx, "ALTER TABLE "+qualified+" "+enable+" "+t.kind()+" "+quoteIdent(t.name)); err != nil {
 					return fmt.Errorf("masking: putting the triggers of %s back: %w", tp.Table, err)
 				}
 			}
@@ -299,37 +336,40 @@ func (e *Executor) suspendTriggers(ctx context.Context, tx pgx.Tx, tp TablePlan)
 	}
 	_ = sp.Rollback(ctx)
 
-	names := make([]string, len(live))
-	for i, t := range live {
-		names[i] = t.name
-	}
+	inTheWay := describeLive(live)
 	if grouped {
-		return noop, fmt.Errorf("masking: %s has triggers that fire on UPDATE (%s) and this role may not disable them (%s); "+
+		return noop, fmt.Errorf("masking: %s has %s and this role may not disable them (%s); "+
 			"a table masked with its keys in one transaction is never run under session_replication_role = replica, "+
-			"so run masking as the table's owner", tp.Table, strings.Join(names, ", "), sqlState(disableErr))
+			"so run masking as the table's owner", tp.Table, inTheWay, sqlState(disableErr))
 	}
 	if constraint := e.noReplica[table]; constraint != "" {
-		return noop, fmt.Errorf("masking: %s has triggers that fire on UPDATE (%s), this role may not disable them (%s), and "+
+		return noop, fmt.Errorf("masking: %s has %s, this role may not disable them (%s), and "+
 			"session_replication_role = replica is not used for it because the constraint %s cascades from it and replica mode would stop the cascade; "+
-			"run masking as the table's owner", tp.Table, strings.Join(names, ", "), sqlState(disableErr), constraint)
+			"run masking as the table's owner", tp.Table, inTheWay, sqlState(disableErr), constraint)
 	}
 	if !replica && !grouped && trySetReplica(ctx, tx) {
 		return noop, nil
 	}
-	return noop, fmt.Errorf("masking: %s has triggers that fire on UPDATE (%s) and this role may neither disable them "+
+	return noop, fmt.Errorf("masking: %s has %s and this role may neither disable them "+
 		"(%s) nor set session_replication_role, so the rows cannot be rewritten; run masking as the table's owner or a role that may set it",
-		tp.Table, strings.Join(names, ", "), sqlState(disableErr))
+		tp.Table, inTheWay, sqlState(disableErr))
 }
 
-// readUserTriggers reads the application's UPDATE triggers on a table and how
-// each is enabled.
+// readUserTriggers reads the application's UPDATE triggers and rules on a table
+// and how each is enabled.
+//
+// A rule is in pg_rewrite, where 2 is the event UPDATE. The rule that makes a
+// view a view is on SELECT, so it is never one of these.
 func readUserTriggers(ctx context.Context, q interface {
 	Query(context.Context, string, ...any) (pgx.Rows, error)
 }, qualified string) ([]userTrigger, error) {
 	rows, err := q.Query(ctx, `
-		SELECT tgname, tgenabled::text FROM pg_trigger
+		SELECT tgname::text, tgenabled::text, false FROM pg_trigger
 		WHERE tgrelid = $1::regclass AND NOT tgisinternal AND (tgtype & 16) <> 0
-		ORDER BY tgname`, qualified)
+		UNION ALL
+		SELECT rulename::text, ev_enabled::text, true FROM pg_rewrite
+		WHERE ev_class = $1::regclass AND ev_type = '2'
+		ORDER BY 3, 1`, qualified)
 	if err != nil {
 		return nil, err
 	}
@@ -337,7 +377,7 @@ func readUserTriggers(ctx context.Context, q interface {
 	var out []userTrigger
 	for rows.Next() {
 		var t userTrigger
-		if err := rows.Scan(&t.name, &t.enabled); err != nil {
+		if err := rows.Scan(&t.name, &t.enabled, &t.rule); err != nil {
 			return nil, err
 		}
 		out = append(out, t)
@@ -352,14 +392,15 @@ func (e *Executor) verifyTriggers(ctx context.Context, conn *pgx.Conn, tp TableP
 	if err != nil {
 		return fmt.Errorf("masking: reading the triggers of %s back: %s", tp.Table, sqlState(err))
 	}
-	was := map[string]string{}
+	// By kind as well as by name: a trigger and a rule may share one.
+	was := map[userTrigger]string{}
 	for _, t := range before {
-		was[t.name] = t.enabled
+		was[userTrigger{name: t.name, rule: t.rule}] = t.enabled
 	}
 	for _, t := range after {
-		if was[t.name] != t.enabled {
-			return fmt.Errorf("masking: the trigger %s on %s was left in state %q after masking, and was %q before; it must be put back by hand",
-				t.name, tp.Table, t.enabled, was[t.name])
+		if earlier := was[userTrigger{name: t.name, rule: t.rule}]; earlier != t.enabled {
+			return fmt.Errorf("masking: the %s %s on %s was left in state %q after masking, and was %q before; it must be put back by hand",
+				strings.ToLower(t.kind()), t.name, tp.Table, t.enabled, earlier)
 		}
 	}
 	return nil

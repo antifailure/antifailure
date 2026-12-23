@@ -100,6 +100,10 @@ type Table struct {
 	// them for the chunk it is writing, and that needs more than a write
 	// privilege.
 	UpdateTriggers []string
+	// UpdateRules are the names of the rules that act on UPDATE of this table
+	// and are enabled. The run disables them with the triggers, so they need
+	// the same role.
+	UpdateRules []string
 	// Owner is the role that owns the table.
 	Owner string
 	// TriggersControllable reports whether the role reading the catalog can
@@ -602,8 +606,8 @@ func readReferences(ctx context.Context, conn *pgx.Conn, tables map[string]*Tabl
 	return nil
 }
 
-// readTriggers records, for every table with UPDATE triggers, what they are and
-// whether the role connected can switch them off.
+// readTriggers records, for every table with UPDATE triggers or rules, what
+// they are and whether the role connected can switch them off.
 func readTriggers(ctx context.Context, conn *pgx.Conn, tables map[string]*Table) error {
 	var super bool
 	if err := conn.QueryRow(ctx, `SELECT rolsuper FROM pg_roles WHERE rolname = current_user`).Scan(&super); err != nil {
@@ -619,28 +623,39 @@ func readTriggers(ctx context.Context, conn *pgx.Conn, tables map[string]*Table)
 		}
 	}
 	rows, err := conn.Query(ctx, `
-SELECT ns.nspname, cl.relname, pg_get_userbyid(cl.relowner), tg.tgname,
-       pg_has_role(current_user, cl.relowner, 'USAGE')
+SELECT ns.nspname, cl.relname, pg_get_userbyid(cl.relowner), tg.tgname::text,
+       pg_has_role(current_user, cl.relowner, 'USAGE'), false
 FROM pg_trigger tg
 JOIN pg_class cl ON cl.oid = tg.tgrelid
 JOIN pg_namespace ns ON ns.oid = cl.relnamespace
 WHERE NOT tg.tgisinternal AND (tg.tgtype & 16) <> 0 AND tg.tgenabled IN ('O', 'A')
-ORDER BY ns.nspname, cl.relname, tg.tgname`)
+UNION ALL
+SELECT ns.nspname, cl.relname, pg_get_userbyid(cl.relowner), rw.rulename::text,
+       pg_has_role(current_user, cl.relowner, 'USAGE'), true
+FROM pg_rewrite rw
+JOIN pg_class cl ON cl.oid = rw.ev_class
+JOIN pg_namespace ns ON ns.oid = cl.relnamespace
+WHERE rw.ev_type = '2' AND rw.ev_enabled IN ('O', 'A')
+ORDER BY 1, 2, 6, 4`)
 	if err != nil {
 		return fmt.Errorf("masking: reading the triggers: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var schema, table, owner, trigger string
-		var member bool
-		if err := rows.Scan(&schema, &table, &owner, &trigger, &member); err != nil {
+		var schema, table, owner, name string
+		var member, rule bool
+		if err := rows.Scan(&schema, &table, &owner, &name, &member, &rule); err != nil {
 			return fmt.Errorf("masking: reading the triggers: %w", err)
 		}
 		t, ok := tables[schema+"."+table]
 		if !ok {
 			continue
 		}
-		t.UpdateTriggers = append(t.UpdateTriggers, trigger)
+		if rule {
+			t.UpdateRules = append(t.UpdateRules, name)
+		} else {
+			t.UpdateTriggers = append(t.UpdateTriggers, name)
+		}
 		t.Owner = owner
 		t.TriggersControllable = super || member
 		t.ReplicaAllowed = replica
