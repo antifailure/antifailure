@@ -26,7 +26,7 @@ export const PacketPath = () => (
                     className={cn(
                       'mt-1 w-0 flex-1 border-l',
                       nextBlocked
-                        ? 'border-dashed border-[#d4442f]'
+                        ? 'border-dashed border-[#0c1410]'
                         : 'border-[var(--af-line-strong)]'
                     )}
                   />
@@ -42,7 +42,7 @@ export const PacketPath = () => (
                   <span
                     className={cn(
                       'block truncate font-mono text-[13px] leading-snug',
-                      hop.tone === 'block' && 'text-[#c23a26] line-through decoration-1'
+                      hop.tone === 'block' && 'text-[#0c1410] line-through decoration-1'
                     )}
                   >
                     {hop.host}
@@ -53,7 +53,7 @@ export const PacketPath = () => (
                 </span>
                 <span className="flex flex-col items-end gap-1">
                   <Chip tone={hop.tone}>{hop.mode}</Chip>
-                  <span className={cn('font-mono text-[11px] md:text-xs', TONE_TEXT[hop.tone])}>{hop.ms}</span>
+                  <span className={cn('text-[13px]', TONE_TEXT[hop.tone])}>{hop.ms}</span>
                 </span>
               </span>
             </li>
@@ -108,7 +108,7 @@ export const HostModeMatrix = () => (
                 aria-hidden={!on}
               >
                 {on && (
-                  <span className={cn('font-mono text-[10px] uppercase', TONE_TEXT[MODE_TONE[m]])}>
+                  <span className={cn('text-[13px]', TONE_TEXT[MODE_TONE[m]])}>
                     {m}
                   </span>
                 )}
@@ -151,7 +151,7 @@ export const TwinLiveSplit = () => (
               className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 border-b border-[var(--af-line)] px-4 py-2.5 last:border-b-0 md:px-3"
             >
               <span className="min-w-0">
-                <span className="block font-mono text-[12px] text-gray-new-50">{id}</span>
+                <span className="block font-mono text-[13px] text-gray-new-50">{id}</span>
                 <span className="block truncate text-[13px] tracking-extra-tight">{effect}</span>
               </span>
               <span className="font-mono text-[13px] tabular-nums">{amt}</span>
@@ -164,11 +164,11 @@ export const TwinLiveSplit = () => (
         aria-label="Boundary"
       >
         {'BOUNDARY'.split('').map((ch, i) => (
-          <span key={i} className="font-mono text-[10px] leading-none text-gray-new-40 md:hidden">
+          <span key={i} className="text-[13px] leading-none text-gray-new-40 md:hidden">
             {ch}
           </span>
         ))}
-        <span className="hidden font-mono text-[10px] leading-none text-gray-new-40 uppercase md:block">
+        <span className="hidden text-[13px] leading-none text-gray-new-40 md:block">
           Boundary
         </span>
       </div>
@@ -183,15 +183,15 @@ export const TwinLiveSplit = () => (
               key={host}
               className="flex items-center justify-between gap-3 border-b border-[var(--af-line)] px-4 py-[9px] last:border-b-0 md:px-3"
             >
-              <span className="truncate font-mono text-[12px] text-gray-new-40">{host}</span>
-              <span className="font-mono text-[12px] text-gray-new-50 tabular-nums">0</span>
+              <span className="truncate font-mono text-[13px] text-gray-new-40">{host}</span>
+              <span className="font-mono text-[13px] text-gray-new-50 tabular-nums">0</span>
             </li>
           ))}
         </ul>
       </div>
     </div>
     <p className="border-t border-[var(--af-line)] bg-[var(--af-off)] px-4 py-2.5 text-[13px] leading-snug tracking-extra-tight text-gray-new-40 md:px-3">
-      <span className="font-medium text-[#c23a26]">Real call blocked.</span> Nothing left your test.
+      <span className="font-medium text-[#0c1410]">Real call blocked.</span> Nothing left your test.
     </p>
   </Frame>
 );
@@ -217,12 +217,12 @@ export const ReceiptTape = () => (
           key={row.sku}
           className="grid grid-cols-[28px_minmax(0,1fr)_auto] items-center gap-x-3 border-b border-[var(--af-line)] px-4 py-2.5 last:border-b-0 md:px-3"
         >
-          <span className="font-mono text-[11px] md:text-xs text-gray-new-50 tabular-nums">
+          <span className="text-[13px] text-gray-new-50 tabular-nums">
             {String(i + 1).padStart(2, '0')}
           </span>
           <span className="min-w-0">
             <span className="block text-[13px] font-medium tracking-extra-tight">{row.sku}</span>
-            <span className="block truncate font-mono text-[12px] text-gray-new-50">{row.detail}</span>
+            <span className="block font-mono text-[13px] leading-snug text-gray-new-50">{row.detail}</span>
           </span>
           <Chip tone={row.tone}>{row.mode}</Chip>
         </li>

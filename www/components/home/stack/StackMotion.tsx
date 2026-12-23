@@ -19,13 +19,15 @@ export function StackMotion() {
   const hidden = [...useCms().document.sections.hidden].sort().join(" ");
   useEffect(() => {
     const boxes = new AbortController();
-    void import("./boxes").then(({ mountBoxes }) => {
+    if (document.querySelector(".hm [data-box]")) void import("./boxes").then(({ mountBoxes }) => {
       if (!boxes.signal.aborted) mountBoxes(boxes.signal);
     });
 
     const narrow = window.matchMedia("(max-width: 860px)");
     let stop: (() => void) | undefined;
     let turn = 0;
+    // A page in this style that draws nothing does not load the code that draws.
+    const draws = document.querySelector(".hm [data-pic]") !== null;
     // A phone shows other pictures than a wide screen, so crossing the line starts them anew.
     const start = async () => {
       const mine = ++turn;
@@ -38,8 +40,8 @@ export function StackMotion() {
         document.documentElement.classList.add("hm-failed");
       }
     };
-    void start();
-    narrow.addEventListener("change", start);
+    if (draws) void start();
+    if (draws) narrow.addEventListener("change", start);
     return () => {
       turn += 1;
       boxes.abort();

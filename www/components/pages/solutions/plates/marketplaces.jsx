@@ -1,6 +1,6 @@
 import { cn } from '@/utils/cn';
 
-import { Chip, Frame, HeadRow, Mark, Note, TONE_SOLID, TONE_TEXT } from '@/components/pages/solutions/plates/kit';
+import { Chip, Frame, HeadRow, Mark, Name, Note, TONE_SOLID, TONE_TEXT } from '@/components/pages/solutions/plates/kit';
 
 /* Hero: an order crosses web, queue and worker; the partner hop is denied. */
 const LANES = ['web', 'queue', 'worker', 'partner'];
@@ -24,7 +24,7 @@ export const SequenceDiagram = () => (
         <div className="grid grid-cols-4">
           {LANES.map((lane) => (
             <div key={lane} className="flex justify-center">
-              <span className="border border-[var(--af-line)] bg-[var(--af-off)] px-2 py-1 font-mono text-[11px] md:text-xs leading-none">
+              <span className="border border-[var(--af-line)] bg-[var(--af-off)] px-2 py-1 text-[13px] leading-none">
                 {lane}
               </span>
             </div>
@@ -46,7 +46,7 @@ export const SequenceDiagram = () => (
               <div key={msg.label} className="absolute" style={{ left, width, top: 22 + i * 58 }}>
                 <div
                   className={cn(
-                    'absolute bottom-full left-1/2 mb-1.5 -translate-x-1/2 font-mono text-[11px] md:text-xs leading-none whitespace-nowrap',
+                    'absolute bottom-full left-1/2 mb-1.5 -translate-x-1/2 text-[13px] leading-none whitespace-nowrap',
                     blocked ? TONE_TEXT.block : 'text-[var(--af-ink)]'
                   )}
                 >
@@ -56,7 +56,7 @@ export const SequenceDiagram = () => (
                   <span
                     className={cn(
                       'h-0 flex-1 border-t',
-                      blocked ? 'border-dashed border-[#d4442f]' : 'border-[var(--af-ink)]'
+                      blocked ? 'border-dashed border-[#0c1410]' : 'border-[var(--af-ink)]'
                     )}
                   />
                   {blocked ? (
@@ -104,8 +104,8 @@ export const QueueWaterfall = () => (
             <span
               key={t.label}
               className={cn(
-                'absolute top-1/2 -translate-y-1/2 font-mono text-[10px] leading-none whitespace-nowrap',
-                t.now ? 'font-medium text-[var(--af-deep)] uppercase' : 'text-gray-new-50'
+                'absolute top-1/2 -translate-y-1/2 text-[13px] leading-none whitespace-nowrap',
+                t.now ? 'font-medium text-[var(--af-deep)]' : 'text-gray-new-50'
               )}
               style={{
                 left: `${t.at}%`,
@@ -119,7 +119,7 @@ export const QueueWaterfall = () => (
       </div>
       {JOBS.map((job) => (
         <div key={job.name} className="contents">
-          <div className="flex items-center border-b border-[var(--af-line)] px-4 py-3 font-mono text-[12px] md:border-b-0 md:px-3 md:pt-3 md:pb-1">
+          <div className="flex items-center border-b border-[var(--af-line)] px-4 py-3 font-mono text-[13px] md:border-b-0 md:px-3 md:pt-3 md:pb-1">
             {job.name}
           </div>
           <div className="relative h-11 border-b border-[var(--af-line)] md:h-9">
@@ -133,7 +133,7 @@ export const QueueWaterfall = () => (
                 className={cn(
                   'absolute top-1/2 flex h-5 -translate-y-1/2 items-center',
                   job.tone === 'block'
-                    ? 'border border-dashed border-[#d4442f] bg-[#fbe5e1]'
+                    ? 'border border-dashed border-[#0c1410] bg-[#c2ebcd]'
                     : TONE_SOLID[job.tone],
                   job.tone === 'pass' && 'opacity-80'
                 )}
@@ -141,7 +141,7 @@ export const QueueWaterfall = () => (
               />
               <span
                 className={cn(
-                  'absolute top-1/2 z-10 -translate-y-1/2 bg-[var(--af-paper)] px-1.5 font-mono text-[10px] whitespace-nowrap',
+                  'absolute top-1/2 z-10 -translate-y-1/2 bg-[var(--af-paper)] px-1.5 text-[13px] whitespace-nowrap',
                   TONE_TEXT[job.tone]
                 )}
                 style={
@@ -177,12 +177,12 @@ const Side = ({ id, state, tone }) => (
     className={cn(
       'min-w-0 border px-3 py-2.5 md:px-2',
       tone === 'warn'
-        ? 'border-[#e6d3a3] bg-[#f6ecd2]'
+        ? 'border-[#5d9b74] bg-[#e4f6ea]'
         : 'border-[var(--af-line)] bg-[var(--af-paper)]'
     )}
   >
-    <span className="block truncate font-mono text-[12px] leading-snug">{id}</span>
-    <span className="block truncate text-[12px] leading-snug tracking-extra-tight text-gray-new-50">
+    <span className="block font-mono text-[13px] leading-snug"><Name>{id}</Name></span>
+    <span className="block text-[13px] leading-snug tracking-extra-tight text-gray-new-50">
       {state}
     </span>
   </span>
@@ -199,9 +199,9 @@ export const TwoSidedMarket = () => (
     bodyClassName="bg-[var(--af-off)] p-4 md:p-3"
   >
     <div className="grid grid-cols-[minmax(0,1fr)_96px_minmax(0,1fr)] gap-y-3 md:grid-cols-[minmax(0,1fr)_56px_minmax(0,1fr)]">
-      <span className="font-mono text-[10px] text-gray-new-50 uppercase">Buyers</span>
-      <span className="text-center font-mono text-[10px] text-gray-new-50 uppercase">Match</span>
-      <span className="text-right font-mono text-[10px] text-gray-new-50 uppercase">Sellers</span>
+      <span className="text-[13px] text-gray-new-50">Buyers</span>
+      <span className="text-center text-[13px] text-gray-new-50">Match</span>
+      <span className="text-right text-[13px] text-gray-new-50">Sellers</span>
       {PAIRS.map((p) => (
         <div key={p.buyer} className="contents">
           <Side id={p.buyer} state={p.bState} tone={p.join} />
@@ -209,7 +209,7 @@ export const TwoSidedMarket = () => (
             <span
               className={cn(
                 'absolute inset-x-0 top-1/2 h-0 border-t',
-                p.join === 'warn' ? 'border-dashed border-[#c98a0b]' : 'border-[var(--af-deep)]'
+                p.join === 'warn' ? 'border-dashed border-[#5d9b74]' : 'border-[var(--af-deep)]'
               )}
               aria-hidden
             />
@@ -254,10 +254,10 @@ export const DualWriteBoard = () => (
             key={w.ev}
             className="grid grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)_16px] items-center gap-x-3 border-b border-[var(--af-line)] px-4 py-3 last:border-b-0 md:px-3"
           >
-            <span className="font-mono text-[12px] break-all md:text-[11px] md:text-xs">{w.ev}</span>
-            <span className="font-mono text-[12px] break-all text-gray-new-40 md:text-[11px] md:text-xs">{w.base}</span>
-            <span className={cn('font-mono text-[12px] break-all md:text-[11px] md:text-xs', same ? 'text-gray-new-40' : TONE_TEXT.warn)}>
-              {w.cand}
+            <span className="font-mono text-[13px]"><Name>{w.ev}</Name></span>
+            <span className="font-mono text-[13px] text-gray-new-40"><Name>{w.base}</Name></span>
+            <span className={cn('font-mono text-[13px]', same ? 'text-gray-new-40' : TONE_TEXT.warn)}>
+              <Name>{w.cand}</Name>
             </span>
             <span className={cn('text-center font-mono text-[13px]', same ? TONE_TEXT.pass : TONE_TEXT.warn)}>
               {same ? '=' : '≠'}

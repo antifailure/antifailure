@@ -44,8 +44,8 @@
     --head: 61px;
   }
 }
-/* The SQL box sets its own spacing, and this rule is as strong as its rules, so it leaves the box alone. */
-.hm :where(h1, h2, h3, p, ol, ul, dl, dd, figure, blockquote):where(:not(.bx *)) {
+/* The SQL box sets its own spacing, and this rule is as strong as its rules, so it leaves the box alone. The diagrams of the use cases (.plate) set theirs too. */
+.hm :where(h1, h2, h3, p, ol, ul, dl, dd, figure, blockquote):where(:not(.bx *, .plate *)) {
   margin: 0px;
   padding: 0px;
   font-weight: 400;
