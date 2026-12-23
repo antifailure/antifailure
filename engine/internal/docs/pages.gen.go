@@ -1667,6 +1667,18 @@ A change to an API or a migration names no page and can break any of them, so th
 every place it mapped gets the core checks. Only a change to documents or tests
 keeps to the start page.
 
+**No page is left out without a word.** The report says how many places are
+linked, how many were opened and how many were not, with the reason. A link that
+nobody can see is counted and not followed. A page whose link could not be followed
+counts as not looked at, and then the check is not a pass.
+
+**It blames your application only for what your application did.** Another job on
+the same machine can start a container and make the browser drop a request. The
+request is then made again if it only asked to read, and otherwise the whole check
+is made again. A press that failed is tried once more by itself with much more
+time. A server error that was met once and not again is shown as a warning, and one
+that several checks met decides.
+
 **It holds the answers back.** To see whether a page jumps, what it asked for is
 kept until the page is still, and then let in one answer at a time, in one order
 and then in the other. How quick the server was that day makes no difference.
@@ -1717,7 +1729,8 @@ does not turn on it.
 
 An inspection that could not run, or that was stopped before the work that
 decides was done, is reported as one and never as a clean pass. It names what it
-did not reach, and ` + "`" + `af test` + "`" + ` and ` + "`" + `af ci` + "`" + ` exit ` + "`" + `9` + "`" + `.
+did not reach and what was in the way, which can be the application, its rate limit
+or the network of the machine. ` + "`" + `af test` + "`" + ` and ` + "`" + `af ci` + "`" + ` then exit ` + "`" + `9` + "`" + `.
 
 ## What it did not look at
 
