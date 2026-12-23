@@ -235,3 +235,51 @@ groups:
             memory and written when the database returns, so nothing is lost yet, but the
             Logs page is behind by however long this has been true. Usually the same cause
             as whatever is producing the failures being recorded.
+
+  - name: antifailure-github-deliveries
+    interval: 1m
+    rules:
+      # GitHub sends a webhook once. What failed is asked for again after 5 and 15
+      # minutes, so an hour with something waiting is not one unlucky moment.
+      - alert: GitHubDeliveriesAreNotGettingThrough
+        expr: |
+          max(af_github_deliveries{state="waiting"}) > 0
+        for: 1h
+        labels:
+          severity: ticket
+        annotations:
+          summary: GitHub deliveries keep failing after they were asked for again.
+          runbook: https://antifailure.dev/docs/self-hosting/operations
+          description: >-
+            Each one is an event the control plane could not handle, usually a pull request
+            waiting for its check. Read last_status in github_redeliveries and the log of
+            the handler for that event.
+
+      - alert: GitHubDeliveriesWereLost
+        expr: |
+          max(af_github_deliveries{state="given_up"}) > 0
+        labels:
+          severity: ticket
+        annotations:
+          summary: A GitHub delivery was given up on, and what it asked for was not done.
+          runbook: https://antifailure.dev/docs/self-hosting/operations
+          description: >-
+            GitHub keeps a delivery for three days and it failed every time until then. The
+            rows in github_redeliveries whose state is given_up name the event and the reason.
+            The alert ends seven days after the last one.
+
+      # Zero before the first pass, so a control plane that never managed one fires
+      # as well.
+      - alert: FailedGitHubDeliveriesAreNotBeingRead
+        expr: |
+          time() - max(af_github_redelivery_finished_timestamp_seconds) > 900
+        for: 5m
+        labels:
+          severity: ticket
+        annotations:
+          summary: Nobody has asked GitHub which deliveries failed for fifteen minutes.
+          runbook: https://antifailure.dev/docs/self-hosting/operations
+          description: >-
+            Until this works again, an event that fails is lost without being counted. The
+            log line is github redelivery sweep. A wrong App ID or private key is the usual
+            cause.

@@ -1277,6 +1277,34 @@ export const githubDeliveries = pgTable('github_deliveries', {
   outcome: text('outcome'),
 }, (t) => [index('github_deliveries_org_idx').on(t.orgId, t.receivedAt)])
 
+/** Events GitHub could not deliver, until they are handled or given up on. */
+export const githubRedeliveries = pgTable('github_redeliveries', {
+  deliveryId: text('delivery_id').primaryKey(),
+  attemptId: text('attempt_id').notNull(),
+  event: text('event').notNull(),
+  action: text('action'),
+  firstFailedAt: timestamp('first_failed_at', { withTimezone: true }).notNull(),
+  lastStatus: text('last_status'),
+  asks: integer('asks').notNull().default(0),
+  lastAskedAt: timestamp('last_asked_at', { withTimezone: true }),
+  nextAskAt: timestamp('next_ask_at', { withTimezone: true }).notNull(),
+  state: text('state').notNull().default('waiting'),
+  reason: text('reason'),
+  settledAt: timestamp('settled_at', { withTimezone: true }),
+})
+
+/** One row: which replica is asking GitHub, and how far back it has read. */
+export const githubRedeliverySweep = pgTable('github_redelivery_sweep', {
+  onlyRow: boolean('only_row').primaryKey().default(true),
+  holder: text('holder'),
+  leasedUntil: timestamp('leased_until', { withTimezone: true }),
+  readThrough: timestamp('read_through', { withTimezone: true }),
+  cursor: text('cursor'),
+  readingSince: timestamp('reading_since', { withTimezone: true }),
+  lastFinishedAt: timestamp('last_finished_at', { withTimezone: true }),
+  lastError: text('last_error'),
+})
+
 export const pullRequests = pgTable('pull_requests', {
   id: uuid('id').primaryKey().defaultRandom(),
   orgId: uuid('org_id').notNull(),

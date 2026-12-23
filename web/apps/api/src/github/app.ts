@@ -267,6 +267,37 @@ export class InstallationTokens {
     return { id: json.id, permissions: json.permissions ?? {} }
   }
 
+  /**
+   * Whether an installation exists and may be used, as GitHub has it now.
+   *
+   * Asked for an event that arrived late. An old "created" says the App is
+   * installed, and by the time it is handled the owner may have suspended or
+   * removed it, which is not something an old event may undo.
+   */
+  async now(installationId: number): Promise<'live' | 'suspended' | 'gone'> {
+    const res = await reachGitHub(
+      this.fetchImpl,
+      new URL(`/app/installations/${installationId}`, this.apiBase),
+      {
+        headers: {
+          authorization: `Bearer ${appJwt(this.config, this.clock)}`,
+          accept: 'application/vnd.github+json',
+          'x-github-api-version': '2022-11-28',
+        },
+      },
+    )
+    if (res.status === 404) return 'gone'
+    if (!res.ok) {
+      const body = await res.text().catch(() => '')
+      throw new GitHubAppError(
+        `GitHub refused to say whether installation ${installationId} exists: ${res.status}.`,
+        { cause: gitHubAnswered(res, body) },
+      )
+    }
+    const json = await readGitHub<{ suspended_at?: string | null }>(res)
+    return json.suspended_at ? 'suspended' : 'live'
+  }
+
   /** Drops a cached token, for when GitHub says one is no longer valid. */
   forget(installationId: number): void {
     this.cache.delete(installationId)

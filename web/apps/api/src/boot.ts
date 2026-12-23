@@ -55,6 +55,7 @@ import { appConfigFrom, InstallationTokens } from './github/app.ts'
 import { RealRepositoryApi } from './github/api.ts'
 import { sweepGenerations, sweepTeardowns, type LifecycleDeps } from './github/lifecycle.ts'
 import { sweepSetups } from './github/setup.ts'
+import { RealAppHooks, sweepFailedDeliveries } from './github/redeliver.ts'
 import { pricesFrom } from './providers/pricing.ts'
 import { retentionFromEnv, startMaintenance } from './maintenance.ts'
 import { freshness, recordingStopped } from './analytics/read.ts'
@@ -599,7 +600,7 @@ export async function startControlPlane(hooks: BootHooks = {}): Promise<ControlP
   // two can never disagree about which backends this process can reach.
   const artifactStores = new ArtifactStores(new PostgresArtifactStore())
 
-  const { app, ingestLimiter, authLimiter, failures } = createServer({
+  const { app, ingestLimiter, authLimiter, failures, metrics } = createServer({
     pool,
     adminPool,
     artifactStores,
@@ -810,7 +811,9 @@ export async function startControlPlane(hooks: BootHooks = {}): Promise<ControlP
   // paying for. Both had to be started HERE and not merely written, which is the
   // failure this repository has shipped more than once: a sweeper with a comment
   // saying what it keeps under control, and no caller.
-  if (githubApi) {
+  if (githubApi && appConfig) {
+    const hooks = new RealAppHooks(appConfig, systemClock)
+    let redeliveryFailure: string | null = null
     const lifecycle: LifecycleDeps = {
       pool,
       clock: systemClock,
@@ -831,6 +834,26 @@ export async function startControlPlane(hooks: BootHooks = {}): Promise<ControlP
         // repository. Same deps, same interval, same reason it is started here:
         // a queue nothing sweeps is a table of rows that say "queued" forever.
         void sweepSetups(lifecycle).catch((err) => console.error('setup sweep', err))
+        // GitHub does not send a failed delivery again unless it is asked to, so
+        // this is what brings back an event that arrived while the database was
+        // away or while a deploy was ending the process that had it.
+        void sweepFailedDeliveries({ pool, clock: systemClock, hooks, holder: lifecycle.holder, metrics })
+          .then((run) => {
+            if (run.ran) redeliveryFailure = null
+            if (run.asked || run.recovered || run.givenUp) {
+              console.log(
+                `github redelivery: ${run.asked} asked for again, ${run.recovered} handled since, ${run.givenUp} given up`,
+              )
+            }
+          })
+          .catch((err) => {
+            // Once for each new reason. A network without GitHub, or a wrong key,
+            // fails the same way every minute, and the health page goes on saying
+            // that the pass does not finish.
+            const reason = err instanceof Error ? err.message : String(err)
+            if (reason !== redeliveryFailure) console.error('github redelivery sweep', err)
+            redeliveryFailure = reason
+          })
       },
       60 * 1000,
     )
@@ -841,8 +864,8 @@ export async function startControlPlane(hooks: BootHooks = {}): Promise<ControlP
     )
   } else {
     console.log(
-      'no GitHub App: pull request checks and comments are not published, and no teardown ' +
-        'request can reach a workflow run',
+      'no GitHub App: pull request checks and comments are not published, no teardown ' +
+        'request can reach a workflow run, and no failed delivery is asked for again',
     )
   }
 

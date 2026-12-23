@@ -1,4 +1,8 @@
-// Handling one delivery once, however many times GitHub sends it.
+// Handling one delivery once, however many times it arrives.
+//
+// GitHub does not send a failed delivery again by itself. What brings one back is
+// this control plane asking for it, in redeliver.ts, or a person pressing
+// Redeliver. Either way it carries the same identifier it had the first time.
 //
 // The HMAC over the raw body says a delivery is genuine. It says nothing at all
 // about it being NEW. A delivery captured off the wire, or out of GitHub's own
@@ -52,7 +56,18 @@ import type { Clock } from '../clock.ts'
 export const CLAIM_TAKEOVER_MS = 2 * 60 * 1000
 
 export type DeliveryClaim =
-  | { status: 'claimed'; heldSince: string }
+  | {
+      status: 'claimed'
+      heldSince: string
+      /**
+       * When this event first reached for us, if this is not the first try.
+       *
+       * Null for an ordinary delivery. Set, it says two things a handler has to
+       * know: the payload describes a moment that has passed, and an earlier
+       * attempt may have done half of the work.
+       */
+      late: Date | null
+    }
   | { status: 'replay'; outcome: string | null; handledAt: Date }
   | { status: 'in_flight'; retryAfterSeconds: number }
 
@@ -90,7 +105,10 @@ export async function claimDelivery(
                 ${delivery.event}, ${delivery.action}, ${heldSince})
         ON CONFLICT (delivery_id) DO NOTHING
         RETURNING delivery_id`)
-      if (inserted.length > 0) return { status: 'claimed', heldSince } as const
+      const failures = await db.execute<{ first_failed_at: Date | string }>(sql`
+        SELECT first_failed_at FROM github_redeliveries WHERE delivery_id = ${delivery.deliveryId}`)
+      const failedAt = failures[0] ? new Date(failures[0].first_failed_at) : null
+      if (inserted.length > 0) return { status: 'claimed', heldSince, late: failedAt } as const
 
       const rows = await db.execute<ClaimRow>(sql`
         SELECT handled_at, outcome, received_at, received_at::text AS received_at_text
@@ -144,7 +162,12 @@ export async function claimDelivery(
           retryAfterSeconds: Math.ceil(CLAIM_TAKEOVER_MS / 1000),
         } as const
       }
-      return { status: 'claimed', heldSince } as const
+      const abandonedAt = new Date(row.received_at as string)
+      return {
+        status: 'claimed',
+        heldSince,
+        late: failedAt && failedAt < abandonedAt ? failedAt : abandonedAt,
+      } as const
     },
   )
 }
@@ -161,13 +184,21 @@ export async function closeDelivery(
   await pool.withGitHubDelivery(
     { deliveryId: delivery.deliveryId, login: delivery.login },
     async (db) => {
-      await db.execute(sql`
+      const stamped = await db.execute<{ delivery_id: string }>(sql`
         UPDATE github_deliveries
         SET handled_at = ${clock.now().toISOString()},
             org_id = ${result.orgId}::uuid,
             outcome = ${result.outcome.slice(0, 500)}
         WHERE delivery_id = ${delivery.deliveryId} AND handled_at IS NULL
-          AND received_at = ${delivery.heldSince}`)
+          AND received_at = ${delivery.heldSince}
+        RETURNING delivery_id`)
+      if (stamped.length === 0) {
+        // Not an error, and worth a line: the work was done twice, or is being.
+        console.warn(
+          `github delivery ${delivery.deliveryId}: an attempt finished after its claim was taken over, ` +
+            'so it stamped nothing and the attempt that holds the claim decides',
+        )
+      }
     },
   )
 }
@@ -179,7 +210,8 @@ export async function closeDelivery(
  * "handled" by the next attempt, so one transient database error would turn
  * into a delivery refused forever, and the symptom is silence: GitHub's log
  * says 200, this control plane says nothing, and an installation event nothing
- * else will ever report is simply gone.
+ * else will ever report is simply gone. GitHub's own log keeps the failure, and
+ * redeliver.ts reads it there.
  *
  * Only the claim this attempt holds. One that a retry has taken over is left
  * alone, or a third attempt would find no claim and run beside the retry.

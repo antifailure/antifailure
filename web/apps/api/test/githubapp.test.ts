@@ -349,7 +349,7 @@ describe('what a delivery writes', {
   })
 
   test('the same installation arriving twice is not a second organization', async () => {
-    // GitHub redelivers. An endpoint that created a tenant per delivery would
+    // A delivery can arrive twice. An endpoint that created a tenant per delivery would
     // turn a retry into a duplicate customer.
     await handleDelivery(api.pool, clock, 'installation', {
       action: 'new_permissions_accepted',
@@ -617,7 +617,7 @@ describe('what a delivery writes', {
     // GitHub allows the rename because nobody on GitHub holds the name. This
     // table can: a repository deleted years ago is archived here, not removed.
     // Renaming onto it would violate the unique constraint and answer 500,
-    // which GitHub retries forever. So the delivery is answered, the old row
+    // and the same 500 each time it is asked for. So the delivery is answered, the old row
     // is archived, and the outcome says the record starts over.
     const [org] = await api.admin<{ id: string }[]>`
       SELECT id FROM organizations WHERE github_login = 'delivery-test-org'`
@@ -739,7 +739,7 @@ describe('what a delivery writes', {
   })
 
   test('an event this control plane does not act on is answered, not failed', async () => {
-    // GitHub retries a 5xx. Answering 500 to an event that will be refused
+    // A 5xx is asked for again. Answering 500 to an event that will be refused
     // identically every time is a retry storm.
     for (const event of ['push', 'pull_request', 'member', 'organization', 'star']) {
       const out = await handleDelivery(api.pool, clock, event, { action: 'created' }, { github: api.github, analytics: api.analytics })
@@ -761,7 +761,7 @@ describe('what a delivery writes', {
 
   // -------------------------------------------------------------------------
   // Orderings. GitHub does not promise that deliveries arrive in the order the
-  // events happened: a delivery that answered 5xx is retried for hours, and two
+  // events happened: a delivery that answered 5xx comes back later, and two
   // deliveries in flight at once land in whatever order the network gives them.
   // So every ordering that can reach `suspended_at` gets a case here, because
   // that column is what sign-in reads to decide who may enter a tenant.
@@ -1074,7 +1074,7 @@ describe('the webhook endpoint', {
     assert.equal(res.status, 400)
   })
 
-  test('an event this control plane ignores is 200, so GitHub does not retry it', async () => {
+  test('an event this control plane ignores is 200, so nobody asks for it again', async () => {
     const res = await deliver('star', { action: 'created' })
     assert.equal(res.status, 200)
     assert.match(res.body, /"handled":false/)
@@ -1388,8 +1388,8 @@ describe('the webhook endpoint', {
   test('a pull request payload that names no account is answered, not thrown', async () => {
     // Every statement the lifecycle makes runs on a connection scoped to the
     // account the payload named, and an empty one is refused rather than
-    // silently matching nothing. A 500 here would be a delivery GitHub retries
-    // into the same 500 forever.
+    // silently matching nothing. A 500 here would be a delivery that is asked
+    // for six times and given up on.
     const res = await deliver('pull_request', {
       action: 'opened',
       number: 1,

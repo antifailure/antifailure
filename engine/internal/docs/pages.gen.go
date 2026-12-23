@@ -30499,7 +30499,7 @@ plane records about its own failures](#what-the-control-plane-records-about-its-
 
 ## What the alerts mean
 
-Six of the ten rules in ` + "`" + `observability/alerts/antifailure.rules.yml` + "`" + ` have a
+Nine of the thirteen rules in ` + "`" + `observability/alerts/antifailure.rules.yml` + "`" + ` have a
 section here. ` + "`" + `ControlPlaneAvailabilityBudgetBurningSlowly` + "`" + `, ` + "`" + `ControlPlaneIsSlow` + "`" + `,
 ` + "`" + `TheFailureStoreIsLosingFailures` + "`" + ` and ` + "`" + `TheFailureStoreCannotWrite` + "`" + ` do not; read
 their annotations. They read the counters the control plane keeps itself, so they
@@ -30542,6 +30542,36 @@ The one to act on immediately. An engine treats a rejection as delivery and does
 not send that event again, so every rejected event is permanently lost and the
 environment it described may never advance again in the dashboard. The reason is
 on the ingestion response and in the API log for that batch.
+
+### GitHubDeliveriesAreNotGettingThrough, GitHubDeliveriesWereLost
+
+GitHub sends a webhook delivery once. When this control plane could not take it,
+because the database was away, a handler failed, or a deploy ended the process,
+GitHub writes the failure into its own log and does nothing more. The control
+plane reads that log every minute and asks for each failure again: after 5 and 15
+minutes, then 1, 4 and 12 hours, six times in all and within the three days
+GitHub keeps it. A delivery the ledger has as handled is never asked for.
+
+The first alert means something has been waiting for an hour. The second means a
+delivery was given up on, and what it asked for did not happen, usually a pull
+request's check. The rows say which:
+
+` + "`" + "`" + "`" + `sql
+SELECT event, action, first_failed_at, asks, last_status, state, reason
+FROM github_redeliveries
+WHERE state <> 'recovered' ORDER BY first_failed_at;
+` + "`" + "`" + "`" + `
+
+For a pull request, pushing a commit or pressing **Re-run** on the check brings it
+back. After an outage that lost the event a workflow run was waiting for, the
+control plane starts that run again once, because the first one ended with nobody
+to report to.
+
+### FailedGitHubDeliveriesAreNotBeingRead
+
+No pass has finished for fifteen minutes, so a delivery that fails now is not
+counted anywhere. The log line is ` + "`" + `github redelivery sweep` + "`" + `. A wrong
+` + "`" + `AF_GITHUB_APP_ID` + "`" + ` or ` + "`" + `AF_GITHUB_APP_PRIVATE_KEY` + "`" + ` is the usual cause.
 
 ### IngestionHasStopped
 
@@ -30927,8 +30957,9 @@ own, and would need the engine to report them. ` + "`" + `af logs web` + "`" + `
 outcomes on the same page are what you have for that side.
 
 ` + "`" + `GET /metrics` + "`" + ` on the control plane, in the Prometheus text format. It reads no
-tables: everything exposed is a counter the process kept itself, and several
-replicas each expose their own for Prometheus to sum.
+tables: everything exposed is a number the process kept itself. Several replicas
+each expose their own counters for Prometheus to sum. The two gauges about GitHub
+deliveries are the same number on every replica, so take their maximum.
 
 The dashboard is ` + "`" + `observability/dashboards/control-plane.json` + "`" + `, importable as it
 is. Its panels and the alert rules are both checked against the exporter by a
@@ -31395,12 +31426,16 @@ Nothing has a tenant until an installation exists.
 
 **Installing is not the same as being installed, and the difference is a webhook
 this control plane may have refused.** Installing sends one ` + "`" + `installation` + "`" + `
-delivery, once. GitHub does not retry a webhook. So if the App was installed
+delivery, once. GitHub does not send a failed delivery again by itself, and this
+control plane can ask for it only once it holds the App's private key, and for no
+longer than the three days GitHub keeps it. So if the App was installed
 before step 11, which is the order the App's own setup page encourages, because
 Install App is on the page you are already looking at, then the delivery arrived
 at a control plane whose ` + "`" + `AF_GITHUB_APP_WEBHOOK_SECRET` + "`" + ` was unset, was answered
-**503**, and is gone. ` + "`" + `github_installations` + "`" + ` stays empty, every sign-in
-lands with no organization, and nothing anywhere says why.
+**503**. Once all three App settings are in place, the control plane asks for it
+again within about a minute, if it is not older than three days. After that it is
+gone: ` + "`" + `github_installations` + "`" + ` stays empty and every sign-in lands with no
+organization.
 
 So check it. The App's **Advanced** tab lists every delivery with the status
 code this control plane returned, and each row has a **Redeliver** button. Use
@@ -32690,8 +32725,10 @@ starts.
 a valid signature the endpoint refuses the delivery.
 
 **What breaks.** Every delivery between the change in GitHub and the new
-revision serving. GitHub records each one as a failed delivery and they can be
-redelivered by hand from the App's advanced settings.
+revision serving. GitHub records each one as a failed delivery and does not send
+it again by itself. The control plane asks for each one again, up to six times
+within three days, and you can also redeliver one by hand from the App's advanced
+settings.
 
 **Steps.**
 
@@ -33666,9 +33703,11 @@ behind a traffic shift to the previous revision.
 ` + "`" + `/readyz` + "`" + ` first, because a 503 there names the reason.
 
 **Only ` + "`" + `/webhooks/github` + "`" + ` failing** is the GitHub App. A missing private key or
-webhook secret makes that endpoint refuse every delivery, and GitHub retries,
-which is why one broken credential produces a steady stream rather than a
-spike.
+webhook secret makes that endpoint refuse every delivery. GitHub does not send a
+failed one again by itself. The control plane asks for it again, up to six times
+within three days, so what failed comes back once the cause is gone. **System
+health** in the operator portal counts what is still waiting and what was given up
+on.
 
 Split the Azure metric by status code when the application's own counters
 disagree with it, because a 5xx produced by the ingress never reaches the

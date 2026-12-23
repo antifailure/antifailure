@@ -238,6 +238,8 @@ export interface ControlPlaneMetrics {
   analyticsEvents: Counter
   analyticsRejections: Counter
   controlPlaneFailures: Counter
+  githubDeliveries: Gauge
+  githubRedeliveryFinished: Gauge
 }
 
 export function createMetrics(version = 'dev'): ControlPlaneMetrics {
@@ -360,6 +362,20 @@ export function createMetrics(version = 'dev'): ControlPlaneMetrics {
         'Failures the control plane caught in its own handlers, by what became of them: '
         + 'observed, dropped, capped, or failed. Anything but observed means the grouped '
         + 'store on the Logs page is counting fewer than actually happened.',
+      ),
+    ),
+    githubDeliveries: registry.register(
+      new Gauge(
+        'af_github_deliveries',
+        'GitHub webhook deliveries that failed, by state: waiting were asked for again and are '
+        + 'not handled yet, given_up were lost in the last seven days.',
+      ),
+    ),
+    githubRedeliveryFinished: registry.register(
+      new Gauge(
+        'af_github_redelivery_finished_timestamp_seconds',
+        'When a control plane last finished asking GitHub which deliveries failed, in seconds '
+        + 'since 1970, and 0 if none has.',
       ),
     ),
   }
