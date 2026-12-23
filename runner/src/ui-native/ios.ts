@@ -24,21 +24,29 @@ export async function openIOS(target: IOSTarget, serverURL: string, sessionTimeo
   // A question from the system would stand in front of the application and hide
   // everything behind it.
   await simctl('privacy', id, 'grant', 'all', bundle).catch(() => undefined);
-  const session = await WebDriverSession.create({ serverURL, timeoutMs: 60_000 }, { ...iosPlatform(target).capabilities(), 'appium:autoLaunch': false }, sessionTimeoutMs);
+  let session!: WebDriverSession;
+  /** connect opens a session, and is called again when the driver's agent on the
+   *  device has died. Apple's framework ends it, some of the time, when it is
+   *  told that an application crashed, which is what this is here to find. */
+  const connect = async () => {
+    session = await WebDriverSession.create({ serverURL, timeoutMs: 60_000 }, { ...iosPlatform(target).capabilities(), 'appium:autoLaunch': false }, sessionTimeoutMs);
+    // The driver waits for an application to be idle before it answers, which one
+    // with a spinner never is. Waiting is the inspection's own business.
+    await ask('/appium/settings', { settings: { waitForIdleTimeout: 0, animationCoolOffTimeout: 0 } });
+  };
   const ask = async (path: string, body: unknown) => {
     const r = await fetch(`${serverURL.replace(/\/+$/, '')}/session/${session.id}${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(30_000) });
     if (!r.ok) throw new Error(`${path} answered ${r.status}: ${(await r.text()).slice(0, 200)}`);
   };
-  // The driver waits for an application to be idle before it answers, which one
-  // with a spinner never is. Waiting is the inspection's own business.
-  await ask('/appium/settings', { settings: { waitForIdleTimeout: 0, animationCoolOffTimeout: 0 } });
+  await connect();
   let window = { x: 0, y: 0, width: 0, height: 0 }; let pasted = ''; let look: 'normal' | 'large_text' | 'dark' | 'turned' = 'normal';
   const clipboard = async () => (await simctl('pbpaste', id).catch(() => ({ stdout: '' }))).stdout;
 
   const app: NativeApp = {
     surface: 'ios', place: `ios://${bundle}`,
     async start() {
-      await session.execute('mobile: terminateApp', [{ bundleId: bundle }]).catch(() => undefined);
+      const there = await session.execute('mobile: terminateApp', [{ bundleId: bundle }]).then(() => true, () => session.source().then(() => true, () => false));
+      if (!there) { await session.quit(); await connect(); await session.execute('mobile: terminateApp', [{ bundleId: bundle }]).catch(() => undefined); }
       // Installed anew, because what the last question left in it would answer
       // the next one.
       if (target.app) { await simctl('uninstall', id, bundle); await simctl('install', id, target.app); await simctl('privacy', id, 'grant', 'all', bundle).catch(() => undefined); }
@@ -46,7 +54,12 @@ export async function openIOS(target: IOSTarget, serverURL: string, sessionTimeo
       pasted = await clipboard();
     },
     async life(): Promise<Life> {
-      const state = Number(await session.execute('mobile: queryAppState', [{ bundleId: bundle }]));
+      // The agent can die of the same crash it is asked about, so the simulator
+      // itself is asked when it does not answer.
+      const state = await session.execute('mobile: queryAppState', [{ bundleId: bundle }]).then(Number, async (e: unknown) => {
+        if (!(await simctl('spawn', id, 'launchctl', 'list')).stdout.includes(`UIKitApplication:${bundle}[`)) return 1;
+        throw e;
+      });
       if (state === 4) return 'front';
       if (state <= 1) return 'gone';
       const info = await session.execute('mobile: activeAppInfo') as { bundleId?: string };

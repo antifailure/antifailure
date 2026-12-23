@@ -103,6 +103,7 @@ const cases: readonly (readonly [string, Make, readonly string[], Parameters<typ
   ['a list that says nothing', list({ says: 'Welcome', retry: 'none' }), ['silent_failure', 'silent_failure']],
   ['a list that cannot be tried again', list({ retry: 'dead' }), ['no_recovery Try again', 'no_recovery Try again']],
   ['a list that says it is empty before it knows', list({ early: 'You have no things yet.' }), ['false_empty']],
+  ['a list that says so in words', list({ early: 'Loading...' }), []],
   ['a list that does not say it is loading', list({ early: 'Everything you keep' }), ['no_feedback']],
   ['a list that a failure closes', list({ crash: true }), ['crashed Open the application']],
 ];
