@@ -129,3 +129,43 @@ func TestInitVariables_TheReportCarriesEveryDecision(t *testing.T) {
 	require.Equal(t, "unknown", classes["EXTRA_SETTING_1"])
 	require.GreaterOrEqual(t, unset, 15, "every vendor credential is in the report, not only the twelve shown")
 }
+
+// variableBlock returns a Variables row with the lines its WHY cell wrapped
+// onto, which are the lines after it that start with no name.
+func variableBlock(stdout, name string) string {
+	lines := strings.Split(stdout, "\n")
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if !strings.HasPrefix(trimmed, name+" ") {
+			continue
+		}
+		block := []string{line}
+		for _, next := range lines[i+1:] {
+			if strings.TrimSpace(next) == "" || !strings.HasPrefix(next, "    ") {
+				break
+			}
+			block = append(block, next)
+		}
+		return strings.Join(block, "\n")
+	}
+	return ""
+}
+
+// At the eighty columns every piped and CI run gets, the reason a credential
+// was left unset is shown whole, wrapped inside its column, rather than cut
+// to "Azure credential: environm..." before the part that says what happens
+// to calls to Azure.
+func TestInitVariables_TheReasonIsShownWholeAtEightyColumns(t *testing.T) {
+	got := runCLI(t, variablesFixture(t), nil, "init", "--non-interactive")
+	require.Equal(t, 0, got.code, got.stderr)
+
+	block := variableBlock(got.stdout, "AZURE_TOKEN_01")
+	require.NotEmpty(t, block, "no Variables row for AZURE_TOKEN_01:\n%s", got.stdout)
+	require.NotContains(t, block, "...", "the reason was cut short:\n%s", block)
+	require.Contains(t, prose(block),
+		"Azure credential: environment calls to it are blocked, so the application gets no key",
+		"the reason is not shown whole:\n%s", block)
+	for _, line := range strings.Split(block, "\n") {
+		require.LessOrEqual(t, len(line), 80, "a line overran eighty columns:\n%s", block)
+	}
+}

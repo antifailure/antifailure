@@ -287,3 +287,17 @@ func TestEnvDraft_VendorCredentialNeedsAVendorWordAndACredentialWord(t *testing.
 	}
 	require.Empty(t, draftEntries(t, res.Draft), "nothing a third party issues is declared")
 }
+
+// A catalog credential's reason is a sentence a person would say: calls to
+// Resend are captured into the inbox and calls to Anthropic are answered by the
+// mock, rather than "are capture" and "are mock".
+func TestEnvDraft_TheReasonACredentialIsUnsetSaysWhatHappensToItsCalls(t *testing.T) {
+	t.Parallel()
+	decisions := decisionsByName(run(t, "shop", supabaseFixture()).Env)
+	require.Equal(t,
+		"Resend credential: environment calls to it are captured into the inbox, so the application gets no key",
+		decisions["RESEND_API_KEY"].Why)
+	require.Equal(t,
+		"Anthropic credential: environment calls to it are answered from a mock, so the application gets no key",
+		decisions["ANTHROPIC_API_KEY"].Why)
+}
