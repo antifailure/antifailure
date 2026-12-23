@@ -30,17 +30,17 @@ type observeDecisions func(ctx context.Context, limit int) (decisions []local.De
 func newInspectEgressTool(p *Project, observe observeDecisions) *Tool {
 	return &Tool{
 		Name:     "inspect_egress_firewall",
-		Title:    "Inspect the egress firewall",
+		Title:    "Check what the environment reached outside",
 		ReadOnly: true,
-		Description: "Report what the environment is allowed to reach, what it actually " +
-			"reached, and whether containment held. It answers the question a summary of " +
-			"traffic cannot: for each call to a third party under a sandbox rule, whether " +
-			"the credential was really swapped for a sandbox one on the way out, or " +
-			"whether the application's own credential left the environment. " +
-			"Optionally give it requests to ask about and it will say what the policy " +
-			"would do with each, without needing an environment to be running. " +
-			"The policy itself comes from the project's manifest and cannot be changed " +
-			"from here.",
+		Description: "Report which outside hosts the environment may reach, which ones it did " +
+			"reach, and whether the network rules held. For each call under a sandbox " +
+			"rule, it says whether your app's own key was swapped for a sandbox key " +
+			"or was sent out. Call it after a test run, or when an outside call " +
+			"fails. You can also pass requests in probe to learn what the rules would " +
+			"do with each. That needs no running environment and sends nothing. The " +
+			"rules come from antifailure.yaml and cannot be changed from here. If the " +
+			"log cannot be read, the result is INCONCLUSIVE and the counts are left " +
+			"out. It changes nothing.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id"},
@@ -48,8 +48,8 @@ func newInspectEgressTool(p *Project, observe observeDecisions) *Tool {
 				"project_id": projectIDSchema(),
 				"probe": {
 					Type: "array", MaxItems: 20,
-					Description: "Optional. Requests to ask the policy about, as method and " +
-						"URL. Asking is free and needs no running environment.",
+					Description: "Optional. Requests to check against the rules, each with a method and a " +
+						"URL. Nothing is sent, and no environment is needed.",
 					Items: &Schema{
 						Type:     "object",
 						Required: []string{"method", "url"},
@@ -61,14 +61,14 @@ func newInspectEgressTool(p *Project, observe observeDecisions) *Tool {
 							},
 							"url": {
 								Type: "string", MaxLength: 2048, MinLength: 1,
-								Description: "The URL the environment would request.",
+								Description: "The URL to check.",
 							},
 						},
 					},
 				},
 				"observed_limit": {
 					Type: "integer", HasMin: true, Minimum: 1, HasMax: true, Maximum: 2000,
-					Description: "Optional. How many recent decisions to read. Defaults to 500.",
+					Description: "Optional. How many recent outside calls to read. Default 500.",
 				},
 			},
 		},

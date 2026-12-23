@@ -21,16 +21,17 @@ type rehearseMigrations func(ctx context.Context, runID string) (insights.Full, 
 func newRehearseMigrationTool(p *Project, eng *Engine, run rehearseMigrations) *Tool {
 	return &Tool{
 		Name:  "rehearse_migration_safety",
-		Title: "Rehearse a migration",
-		Description: "Apply this branch's pending migrations to a throwaway branch of a " +
-			"sanitized copy of production, and report what they would do: which statements " +
-			"were slow, which tables Postgres rewrote, which locks were held and for how " +
-			"long, and what the schema linter objected to at production's table sizes. " +
-			"Nothing is applied to a real database and no production credential is used. " +
-			"Thresholds come from the project's manifest and cannot be set from here. " +
-			"This takes minutes, so it returns a run_id immediately: poll it with " +
-			"get_rehearsal_run. A verdict of INCONCLUSIVE means the rehearsal did not " +
-			"finish and says nothing about the migration.",
+		Title: "Test your migrations on masked production data",
+		Description: "Run this branch's pending migrations on a temporary copy of masked " +
+			"production data and report what they would do. Call it when your change " +
+			"adds or edits a migration. It returns which statements were slow, which " +
+			"tables Postgres rewrote, and which locks were held and for how long. It " +
+			"also returns lint warnings based on production's table sizes. It never " +
+			"touches a real database and uses no production credential. The limits " +
+			"come from antifailure.yaml and cannot be set from here. It takes " +
+			"minutes, so it returns a run_id at once. Poll it with get_rehearsal_run. " +
+			"INCONCLUSIVE means the test did not finish, so it says nothing about the " +
+			"migration.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id"},
@@ -39,18 +40,14 @@ func newRehearseMigrationTool(p *Project, eng *Engine, run rehearseMigrations) *
 				"idempotency_key": idempotencyKeySchema(),
 				"repository_file": {
 					Type: "string", MaxLength: 1024, MinLength: 1,
-					Description: "Optional. A migration file in this repository that the " +
-						"rehearsal is about, recorded with the hash of its bytes so the run " +
-						"can be tied to an exact revision. It must resolve to a regular file " +
-						"inside the checkout. It does not select which migrations run: every " +
-						"pending migration is rehearsed, because a migration cannot be judged " +
-						"apart from the ones that run before it.",
+					Description: "Optional. The migration file this run is about. It must be a regular " +
+						"file in this checkout. It is recorded with the hash of its contents. It " +
+						"does not choose what runs: every pending migration is tested, in order.",
 				},
 				"hypothesis": {
 					Type: "string", MaxLength: 2000,
-					Description: "Optional. What you expect this migration to do, in your own " +
-						"words. Recorded with the run so the result can be read against the " +
-						"expectation. It is never executed and never changes what is measured.",
+					Description: "Optional. What you expect this migration to do, in your own words. It is " +
+						"saved with the run. It does not change what is measured.",
 				},
 			},
 		},

@@ -121,41 +121,23 @@ type sendSQLWorkload func(ctx context.Context, req sqlWorkloadRequest) (sqlWorkl
 func newRunSQLWorkloadTool(p *Project, eng *Engine, send sendSQLWorkload) *Tool {
 	return &Tool{
 		Name:  "run_sql_workload",
-		Title: "Run a concurrent SQL workload against the branch's database",
-		Description: "Answer whether this change holds up under production shaped " +
-			"concurrency at the database itself. Clients, each on its own connection, " +
-			"run whole transactions directly against the branch's database rather than " +
-			"through the application, and it reports transactions per second, " +
-			"transaction and per statement latency percentiles, deadlocks, " +
-			"serialization failures, retries and the rows the statements actually " +
-			"touched. " +
-			"Use this rather than run_load_test for a change to an index, a lock, a " +
-			"storage parameter or a query: run_load_test sends HTTP traffic, so what it " +
-			"measures is the application's latency with the database somewhere inside " +
-			"it, reachable only through whatever the application does on a route the " +
-			"manifest names safe. " +
-			"The statements come from the manifest's load.sql block, or from " +
-			"pg_stat_statements on the branch, which is the traffic that really ran " +
-			"weighted by how often it ran. A derived mix cannot recover the parameter " +
-			"values, because the statistics normalise them away, so it asks the server " +
-			"for the parameter types and generates values of those types, and it " +
-			"refuses a write unless the manifest allows one. " +
-			"It reports how many of its own backends the server had inside a " +
-			"transaction at one instant, read from pg_stat_activity while the run was " +
-			"going: N clients are not N concurrent sessions and that number is the " +
-			"evidence rather than the claim. " +
-			"The same connection asks pg_blocking_pids which of those backends were " +
-			"waiting for a lock and which ones were in front of them, so the result " +
-			"carries the contention the run was under and names the blocked statement " +
-			"and the statement that blocked it. Sampled, so the counts are floors " +
-			"rather than totals, and a run nothing watched reports that rather than a " +
-			"zero: no contention and not measured are different answers. " +
-			"Nothing reaches production and no production credential is used. " +
-			"Bring an environment up first with start_environment; without one this " +
-			"reports INCONCLUSIVE rather than a clean result, and so does a project " +
-			"that declares no load.sql block. " +
-			"This takes as long as its duration, so it returns a run_id immediately: " +
-			"poll it with get_rehearsal_run.",
+		Title: "Load test the database with SQL",
+		Description: "Run many clients at once against this branch's database, each sending " +
+			"whole SQL transactions. Use it for a change to an index, a lock, a " +
+			"database setting or a query. Use run_load_test to test the app over " +
+			"HTTP. It returns transactions per second, response times, deadlocks, " +
+			"serialization failures, retries and rows touched. It also returns how " +
+			"many transactions were open at once, and which statement blocked which. " +
+			"Those numbers are sampled, so they are minimums. If nothing was sampled, " +
+			"the result says so and does not report zero. The statements come from " +
+			"load.sql in antifailure.yaml, or from pg_stat_statements, which records " +
+			"queries that ran in this environment. Recorded queries have no values, " +
+			"so it generates values of the right type. Writes are refused unless " +
+			"antifailure.yaml allows them. It never touches production. Needs a " +
+			"running environment and a load.sql block. Without them it reports " +
+			"INCONCLUSIVE, which says nothing about your change. It runs for the " +
+			"duration you choose, so it returns a run_id at once. Poll it with " +
+			"get_rehearsal_run.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id"},
@@ -164,59 +146,40 @@ func newRunSQLWorkloadTool(p *Project, eng *Engine, send sendSQLWorkload) *Tool 
 				"idempotency_key": idempotencyKeySchema(),
 				"concurrency": {
 					Type: "integer", HasMin: true, Minimum: 1, HasMax: true, Maximum: maxSQLClients,
-					Description: "Optional. How many clients run at once, each holding its " +
-						"own connection for the length of the run. Leave it out and the " +
-						"manifest's own load.sql.concurrency decides, falling back to 8. " +
-						"Raising it pushes more concurrent transactions at the database, " +
-						"which is the point of this workload, and it is bounded because " +
-						"every client is a connection the server has to have left.",
+					Description: "Optional. How many clients run at once, each with its own connection. " +
+						"Without it, load.sql.clients in antifailure.yaml decides, or else 8.",
 				},
 				"duration_seconds": {
 					Type: "integer", HasMin: true, Minimum: 1, HasMax: true, Maximum: maxSQLSeconds,
-					Description: "Optional. How long to run for, in seconds. Leave it out " +
-						"and the manifest's own load.sql.duration decides, falling back to " +
-						"60. Sixty seconds is enough to see a p95 and to provoke a " +
-						"deadlock; a longer run costs wall clock time and finds little a " +
-						"minute did not.",
+					Description: "Optional. How many seconds to run. Without it, load.sql.duration in " +
+						"antifailure.yaml decides, or else 60. 60 is enough to see a p95.",
 				},
 				"transactions_per_client": {
 					Type: "integer", HasMin: true, Minimum: 1,
 					HasMax: true, Maximum: maxSQLTransactionsPerClient,
-					Description: "Optional. How many transactions each client runs, INSTEAD " +
-						"of a duration, which is what makes two runs comparable by work " +
-						"done rather than by time. Leave it out and the run is bounded by " +
-						"its duration.",
+					Description: "Optional. How many transactions each client runs. It replaces the " +
+						"duration, so two runs do the same amount of work.",
 				},
 				"think_time_ms": {
 					Type: "integer", HasMin: true, Minimum: 0, HasMax: true, Maximum: maxSQLThinkTimeMS,
-					Description: "Optional. How long a client waits between transactions, in " +
-						"milliseconds. Leave it out and the manifest decides, falling back " +
-						"to none, which is the shape that provokes contention. Think time " +
-						"models a real user and lowers the concurrency actually reached.",
+					Description: "Optional. How many milliseconds a client waits between transactions. " +
+						"Without it, antifailure.yaml decides, or else there is no wait. A longer " +
+						"wait means fewer transactions run at the same time.",
 				},
 				"seed": {
 					Type: "integer", HasMin: true, Minimum: 0, HasMax: true, Maximum: 2147483647,
-					Description: "Optional. Makes two runs execute the same sequence, so a " +
-						"result can be reproduced. Defaults to 1, which is what the command " +
-						"line uses, so a run here and a run there match.",
+					Description: "Optional. Use the same number to run the same sequence again. Default 1.",
 				},
 				"transaction_names": {
 					Type: "array", MaxItems: maxSQLNamedTransactions,
-					Description: "Optional. Run only these transactions, by the name each " +
-						"one gives itself in the manifest's load.sql block, which is what " +
-						"the command line's own selection flag takes. Leave it out to run " +
-						"the whole declared or derived mix, which is the measurement that " +
-						"means anything about production: one transaction run alone " +
-						"proves that transaction is " +
-						"fast, which nobody doubted.",
-					Items: nameSchema("The transaction's declared name, such as \"checkout\"."),
+					Description: "Optional. Run only these transactions, by their names in load.sql. Leave " +
+						"it out to run the whole mix, which is closer to production.",
+					Items: nameSchema("The transaction's name, such as \"checkout\"."),
 				},
 				"hypothesis": {
 					Type: "string", MaxLength: 2000,
-					Description: "Optional. What you expect this workload to show, in your " +
-						"own words. Recorded with the run so the numbers can be read " +
-						"against the expectation. It is never executed and never changes " +
-						"what is run or what is measured.",
+					Description: "Optional. What you expect this run to show, in your own words. It is " +
+						"saved with the run. It does not change what is run or measured.",
 				},
 			},
 		},

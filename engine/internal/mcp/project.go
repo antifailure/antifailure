@@ -118,12 +118,9 @@ func (p *Project) checkAssertion(args map[string]any) *Fault {
 func projectIDSchema() *Schema {
 	return &Schema{
 		Type: "string", MaxLength: 200, MinLength: 1,
-		Description: "Required. The project this server serves, which is named in this " +
-			"server's instructions and at the end of every tool description. Passing it " +
-			"is how a call meant for a different repository is refused here rather than " +
-			"answered against this one, which matters because several of these servers " +
-			"are usually configured at once. It selects nothing and grants nothing: the " +
-			"only two outcomes are that it matches and the call proceeds, or it does not " +
-			"and the call is refused.",
+		Description: "Required. The project this server serves. Its name is in the server " +
+			"instructions and at the end of every tool description. A call that names " +
+			"another project is refused. This matters because you may have one server " +
+			"per repository. It does not select a project or grant access.",
 	}
 }

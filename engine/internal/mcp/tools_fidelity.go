@@ -33,21 +33,18 @@ const maxComponentsPerDimension = 40
 func newFidelityTool(p *Project, observe observeFidelity) *Tool {
 	return &Tool{
 		Name:     "assess_environment_fidelity",
-		Title:    "How close the environment is to production",
+		Title:    "See how closely the environment matches production",
 		ReadOnly: true,
-		Description: "Answer how much of this environment is production's own thing and how " +
-			"much is a stand in, component by component. Call this before trusting any " +
-			"other result about this environment, because a verdict is only worth what " +
-			"the copy it was measured on reproduces. It reports six dimensions " +
-			"separately, which is the part to read: a change to billing depends on the " +
-			"third party hosts and not on traffic, a migration depends on the database " +
-			"and on neither, and one averaged number hides whichever of those is yours. " +
-			"Anything that could not be measured is named and excluded from the score " +
-			"rather than counted as either a pass or a failure. The verdict comes from " +
-			"the manifest's fidelity.require, and a project that requires nothing cannot " +
-			"fail here, which the summary says outright so a PASS is not read as a clean " +
-			"bill of health. This measures the environment, not a change; to find out " +
-			"which checks a diff needs, use plan_checks_for_change.",
+		Description: "Report how much of this environment is the real thing and how much is a " +
+			"stand-in, part by part. Call it before you trust any other result from " +
+			"this environment. It covers six areas: services, database, third_party, " +
+			"auth, runtime and traffic. Read the area your change depends on, because " +
+			"the overall score hides it. For a migration that is database. Anything " +
+			"that could not be measured is listed and left out of the score. The " +
+			"result comes from fidelity.require in antifailure.yaml. A project that " +
+			"requires nothing cannot FAIL here, so its PASS proves little, and the " +
+			"summary says so. This measures the environment and not your change. It " +
+			"changes nothing.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id"},
@@ -56,16 +53,12 @@ func newFidelityTool(p *Project, observe observeFidelity) *Tool {
 				"dimension": {
 					Type: "string", MaxLength: 32,
 					Enum: dimensionNames(),
-					Description: "Optional. Report one dimension instead of all six, when you " +
-						"already know which part of the copy your change depends on. " +
-						"services is the declared processes against the containers that are " +
-						"running; database is which golden the branch came from and whether " +
-						"its attestation still checks out; third_party is what answers for " +
-						"each host the policy names; auth is whether each declared persona " +
-						"exists in the branch; runtime is where the environment runs; " +
-						"traffic is where the endpoint mix came from. The score and the " +
-						"requirements are always reported over all six, because narrowing " +
-						"the reading must not narrow the measurement.",
+					Description: "Optional. Return one area only. services: your services against the " +
+						"running containers. database: which golden the data came from, and " +
+						"whether its scan report is still valid. third_party: what answers for " +
+						"each outside host. auth: whether each test user exists. runtime: where " +
+						"the environment runs. traffic: where the mix of requests came from. The " +
+						"score always covers all six.",
 				},
 			},
 		},

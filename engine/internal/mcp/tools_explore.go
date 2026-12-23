@@ -61,28 +61,21 @@ type driveExploration func(ctx context.Context, opts env.ExploreOptions) (*explo
 func newRunWorkflowsTool(p *Project, eng *Engine, drive driveWorkflows) *Tool {
 	return &Tool{
 		Name:  "run_browser_workflows",
-		Title: "Drive the application the way a person does",
-		Description: "Answer whether the application still does what it is supposed to. " +
-			"Agents drive the running environment through a real browser, using the " +
-			"accessibility tree the way a person uses the screen, and each declared " +
-			"workflow returns a verdict with a video, a trace and steps to reproduce it. " +
-			"The manifest's terminal workflows run in the same pass and are counted in " +
-			"the same verdict: a command line program, including one that draws a full " +
-			"screen, driven on a real pseudo terminal and judged on what it drew. " +
-			"After the workflows, the manifest's invariants are asked of the data the " +
-			"run left behind, so an order that reached a success page and then has no " +
-			"user is a failure rather than a pass. " +
-			"Then the interface is inspected along every flow the change can reach, on a " +
-			"laptop and a phone, with requests failing, and a defect the change can " +
-			"reach is a failure too. Naming workflows leaves that out. " +
-			"Five verdicts, not two: blocked means a browser crashed or a page never " +
-			"loaded, which is a fact about the environment and not evidence about the " +
-			"application, and a run in which nothing reached a verdict is INCONCLUSIVE " +
-			"rather than clean. " +
-			"Bring an environment up first with start_environment; without one this " +
-			"reports INCONCLUSIVE. Nothing touches production. " +
-			"This takes minutes, so it returns a run_id immediately: poll it with " +
-			"get_rehearsal_run.",
+		Title: "Test your app in a real browser",
+		Description: "Run the workflows in antifailure.yaml and report whether your app still " +
+			"works. Agents use your app in a real browser. Workflows for terminal " +
+			"programs run in the same call. Each workflow gives a result, a video, a " +
+			"trace and steps to repeat it. It then runs your invariants on the data. " +
+			"Last, it opens the pages your change can reach, on a laptop and a phone " +
+			"size, and makes their requests fail on purpose. A defect your change can " +
+			"reach is a FAIL. Naming workflows skips that last part. A workflow is " +
+			"blocked when the browser crashed or a page never loaded, which says " +
+			"nothing about your app. If no workflow got a result, the run is " +
+			"INCONCLUSIVE, so it says nothing about your change. Needs a running " +
+			"environment, so call start_environment first. Without one it reports " +
+			"INCONCLUSIVE. It never touches production, but it can change data in the " +
+			"environment. It takes minutes, so it returns a run_id at once. Poll it " +
+			"with get_rehearsal_run.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id"},
@@ -91,34 +84,27 @@ func newRunWorkflowsTool(p *Project, eng *Engine, drive driveWorkflows) *Tool {
 				"idempotency_key": idempotencyKeySchema(),
 				"workflows": {
 					Type: "array", MaxItems: maxNamedWorkflows,
-					Description: "Optional. Run only these workflows, by the name the " +
-						"manifest gives each one. Leave it out to run every declared " +
-						"workflow, which is what a pull request check does. Naming one " +
-						"is how a change to checkout is rechecked without paying for " +
-						"the whole suite.",
+					Description: "Optional. Run only these workflows, by their names in antifailure.yaml. " +
+						"Leave it out to run them all, as a pull request check does. Naming some " +
+						"is a quick way to recheck one change.",
 					Items: nameSchema(
-						"A workflow's declared name, such as \"returning-customer\"."),
+						"A workflow's name, such as \"returning-customer\"."),
 				},
 				"attempts": {
 					Type: "integer", HasMin: true, Minimum: 1, HasMax: true, Maximum: maxAttempts,
-					Description: "Optional. How many times a workflow is tried before " +
-						"being called flaky or failed. Defaults to 2, which is what the " +
-						"command line uses and what makes flaky a verdict at all: one " +
-						"attempt cannot tell an intermittent failure from a real one. " +
-						"Every extra attempt costs another browser run.",
+					Description: "Optional. How many times to try a workflow before it is called flaky or " +
+						"failed. Default 2. With 1, a flaky workflow cannot be told from a broken " +
+						"one. Each extra try is another browser run.",
 				},
 				"hypothesis": {
 					Type: "string", MaxLength: 2000,
-					Description: "Optional. What you expect these workflows to do, in your " +
-						"own words. Recorded with the run so the verdicts can be read " +
-						"against the expectation. It is never executed and never changes " +
-						"what is driven or what is asserted.",
+					Description: "Optional. What you expect these workflows to do, in your own words. It " +
+						"is saved with the run. It does not change what is tested.",
 				},
 				"no_cache": {
 					Type: "boolean",
-					Description: "Optional. Run the manifest's checks again even when an " +
-						"identical run is cached, which is what af test --no-cache does. " +
-						"Leave it out to reuse a passing result for unchanged inputs.",
+					Description: "Optional. Run the project's checks again even when nothing they read has " +
+						"changed. Leave it out to reuse an earlier pass.",
 				},
 			},
 		},
@@ -743,27 +729,19 @@ func workflowSummary(rep *env.TestReport, nothingVerified bool, hypothesis strin
 func newExploreTool(p *Project, eng *Engine, drive driveExploration) *Tool {
 	return &Tool{
 		Name:  "explore_for_friction",
-		Title: "Send agents at a goal with no script",
-		Description: "Answer the question a workflow cannot ask: nothing broke, so why " +
-			"would somebody give up here. Agents are given a goal in words and no " +
-			"script, read each page through the accessibility tree, choose where to go " +
-			"next, and write down every place the application cost them effort: a " +
-			"control that did nothing, a dead end, a loop back to a page they had left, " +
-			"an unnamed control, a slow answer, and a goal never reached. " +
-			"It cannot fail a build and it never produces a merge blocking finding, " +
-			"because nobody declared what should happen on the pages it wanders onto: " +
-			"every finding is an observation. " +
-			"Every choice comes from a seed, so the same seed walks the same path and a " +
-			"finding can be replayed. " +
-			"The goal sentence lives in the manifest; this call can point a goal " +
-			"somewhere else for one run without writing anything: persona, start_path, " +
-			"viewport, budget and focus each override the goal's own value, so the " +
-			"same goal can be explored as a new owner, from onboarding, on a phone. " +
-			"The result records the persona, start path and viewport actually used. " +
-			"It needs a running environment and the goals the manifest declares under " +
-			"explore; without either it reports INCONCLUSIVE. Nothing touches production. " +
-			"This takes minutes, so it returns a run_id immediately: poll it with " +
-			"get_rehearsal_run.",
+		Title: "Find what is confusing in your app",
+		Description: "Give agents a goal with no steps and report what made it hard. Use it to " +
+			"find where a user might give up, even when nothing is broken. The agents " +
+			"use your app in a real browser. They note controls that did nothing, " +
+			"dead ends, loops, controls with no name, slow pages and goals they never " +
+			"reached. These are observations. They never fail a build or block a " +
+			"merge. The goals are in antifailure.yaml under explore. persona, " +
+			"start_path, viewport, budget and focus change a goal for this run only " +
+			"and write nothing. The same seed makes the same choices, so you can " +
+			"repeat a finding. The result says which persona, start path and viewport " +
+			"it used. Needs a running environment and at least one goal. Without them " +
+			"it reports INCONCLUSIVE. It never touches production. It takes minutes, " +
+			"so it returns a run_id at once. Poll it with get_rehearsal_run.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id"},
@@ -772,70 +750,55 @@ func newExploreTool(p *Project, eng *Engine, drive driveExploration) *Tool {
 				"idempotency_key": idempotencyKeySchema(),
 				"goals": {
 					Type: "array", MaxItems: maxNamedGoals,
-					Description: "Optional. Explore only these goals, by the name the " +
-						"manifest gives each one. Leave it out to explore every declared " +
-						"goal. The goal sentences themselves live in antifailure.yaml and " +
-						"cannot be written from here: this selects among them, and the " +
-						"fields below steer the selected ones.",
-					Items: nameSchema("A goal's declared name, such as \"find-the-refund-page\"."),
+					Description: "Optional. Explore only these goals, by their names in antifailure.yaml. " +
+						"Leave it out to explore them all. You cannot write a new goal from here.",
+					Items: nameSchema("A goal's name, such as \"find-the-refund-page\"."),
 				},
 				"seed": {
 					Type: "string", MinLength: 1, MaxLength: 64,
 					Pattern: `[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}`,
-					Description: "Optional. Replay with this seed instead of the one each " +
-						"goal declares, which is how a finding reported earlier is walked " +
-						"again step for step. Every report names the seed that produced " +
-						"it. Leave it out to use the manifest's own seeds.",
+					Description: "Optional. Use this seed in place of each goal's own. Pass the seed from " +
+						"an earlier report to repeat it.",
 				},
 				"persona": {
 					// The manifest's own pattern for a persona name, so a name
 					// that could never be declared is refused as an argument.
 					Type: "string", MinLength: 1, MaxLength: 40,
 					Pattern: `[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?`,
-					Description: "Optional. Explore as this persona instead of the one each " +
-						"goal names. It must be a persona the manifest declares under " +
-						"personas, such as \"owner\" or \"viewer\"; a name it does not " +
-						"declare is refused and the refusal lists the ones it does. Use it " +
-						"to ask whether a path that works for the goal's persona also works " +
-						"for a less privileged one.",
+					Description: "Optional. Explore as this test user, such as \"owner\" or \"viewer\". It " +
+						"must be listed under personas in antifailure.yaml. Any other name is " +
+						"refused, with the valid ones listed. Use it to try a user with fewer " +
+						"permissions.",
 				},
 				"start_path": {
 					Type: "string", MinLength: 1, MaxLength: 512,
 					Pattern: `/[^\s#]{0,511}`,
-					Description: "Optional. Begin on this page instead of the goal's " +
-						"start_path. A path on the running environment, beginning with /, " +
-						"such as \"/onboarding\" or \"/settings/billing?tab=plan\"; never a " +
-						"URL, because the environment under test is the only place an " +
-						"exploration may go. Use it to start next to the thing in question " +
-						"rather than spending the budget getting there.",
+					Description: "Optional. Start on this page in place of the goal's start_path. Give a " +
+						"path that begins with /, such as \"/onboarding\" or " +
+						"\"/settings/billing?tab=plan\". A full URL is refused. Use it to start " +
+						"close to what you changed.",
 				},
 				"viewport": {
 					Type: "string", MinLength: 1, MaxLength: 16,
 					Pattern: `phone|tablet|desktop|[0-9]{3,4}x[0-9]{3,4}`,
-					Description: "Optional. The window to explore in. \"phone\" is 390x844 " +
-						"with a mobile user agent and a touch screen, \"tablet\" is " +
-						"768x1024, \"desktop\" is 1440x900, and WIDTHxHEIGHT such as " +
-						"\"1280x720\" is any size from 320 to 3840 a side. Leave it out for " +
-						"the runner's default window. A layout that hides a control below " +
-						"a breakpoint is found only by asking for the breakpoint.",
+					Description: "Optional. The window size. \"phone\" is 390x844 with touch, \"tablet\" is " +
+						"768x1024 and \"desktop\" is 1440x900. You can also give WIDTHxHEIGHT, such " +
+						"as \"1280x720\", from 320 to 3840 a side. Use it to find problems that " +
+						"only appear at one size.",
 				},
 				"budget": {
 					Type: "string", MinLength: 1, MaxLength: 8,
 					Pattern: `[0-9]{1,4}|[0-9]{1,4}(ms|s|m|h)`,
-					Description: "Optional. The most this run may spend, replacing the " +
-						"goal's budget. A bare number is a step count, such as \"8\"; a " +
-						"number with a unit is a duration, such as \"5m\" or \"90s\", " +
-						"and the run stops at whichever of the goal's steps and that " +
-						"time ends first. Every extra step is another browser action.",
+					Description: "Optional. The most this run may use, in place of the goal's budget. A " +
+						"number is a count of steps, such as \"8\". A number with a unit is a time, " +
+						"such as \"5m\" or \"90s\". With a time, the goal's own step limit still " +
+						"applies.",
 				},
 				"focus": {
 					Type: "string", MinLength: 1, MaxLength: 500,
-					Description: "Optional. One sentence about what to attend to while " +
-						"wandering, such as \"the plan upgrade and the invoices\". Its " +
-						"words decide which controls are pressed first when several are " +
-						"offered. It does not change the goal and it does not change what " +
-						"counts as reaching it, so it cannot make a run pass; it only " +
-						"changes where the run looks. Recorded on the result.",
+					Description: "Optional. One sentence about what to look at, such as \"the plan upgrade " +
+						"and the invoices\". Its words decide which controls the agent tries " +
+						"first. It does not change the goal or what counts as reaching it.",
 				},
 			},
 		},

@@ -79,35 +79,29 @@ type reviewFinding struct {
 func newReviewChangeTool(p *Project, run reviewRunner) *Tool {
 	return &Tool{
 		Name:  "review_change",
-		Title: "Review the change for bugs",
+		Title: "Review your change for bugs",
 		// Read only: it reads the diff and calls a model to read it, and changes
 		// nothing on this machine or in any environment. It is the same class as
 		// plan_checks_for_change, which also reads the change and starts nothing.
 		ReadOnly: true,
-		Description: "Review the current change for concrete correctness defects and get them " +
-			"back as findings, without waiting for a rehearsal. It reads the diff and shows a " +
-			"model the changed files, then reports high-confidence bugs on the lines the change " +
-			"ADDED: an off-by-one, a nil dereference on a new path, a dropped error, a boundary " +
-			"the new code does not hold, a data shape assumed wrong, a new function nothing " +
-			"calls. It reads the diff, NOT a copy of production, so it opens no session, builds " +
-			"no image and needs no environment: run it mid-edit to ask 'is there a bug in what I " +
-			"just wrote'. Each finding carries a rule, a category, a level, a bounded description, " +
-			"a fix and a file:line into your own changed code. An empty review is the common, " +
-			"correct outcome for a small clean change and is never invented into a defect. A " +
-			"docs-only or configuration-only change touches no code and is reported as nothing to " +
-			"review. With code present and no model key configured the review is SKIPPED and said " +
-			"so, which is not a clean bill: describe_model_key says how to set one. The finding's " +
-			"level is the project's own policy, warn unless the project raised it, so this advises " +
-			"and does not block a merge on a model's say-so.",
+		Description: "Have an AI model review your current diff and return the bugs it found " +
+			"in the lines you added. Call it while you edit, because it needs no " +
+			"environment and builds nothing. It uses your AI model key, so each call " +
+			"sends your changed files to that provider. It looks for mistakes such as " +
+			"an off-by-one, a nil value, a dropped error, a missed edge case, or new " +
+			"code that nothing calls. Each finding has a rule, a category, a level, a " +
+			"description, a fix and a file:line. An empty review is normal for a " +
+			"small, correct change. A change to only docs or settings is reported as " +
+			"nothing to review. If no model key is set, the review is SKIPPED, which " +
+			"does not mean the code is clean. describe_model_key says how to set one. " +
+			"Findings are warnings unless the project raised their level.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id"},
 			Properties: map[string]*Schema{
 				"project_id": projectIDSchema(),
-				"branch": gitRefSchema("Optional. The head ref to review, defaulting to the " +
-					"branch currently checked out. It narrows which change is read and reaches " +
-					"nothing else: the repository, the base ref and every safety control are the " +
-					"server's own and no argument here can point them elsewhere."),
+				"branch": gitRefSchema("Optional. The branch or ref to review. Default: the branch checked out " +
+					"here. It cannot select another repository or another base branch."),
 			},
 		},
 		Handler: func(ctx context.Context, _ *Call, args map[string]any) (any, *Fault) {
