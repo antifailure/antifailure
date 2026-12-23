@@ -818,26 +818,9 @@ func (e *Engine) fillMinted(
 // markWholeUnfilled replaces `"{request.x}"`, the whole string literal, with the
 // mark that removeUnfilled deletes the field for.
 func markWholeUnfilled(s string) string {
-	from := 0
-	for {
-		start := strings.Index(s[from:], `"{request.`)
-		if start < 0 {
-			return s
-		}
-		start += from
-		end := strings.Index(s[start:], `}"`)
-		if end < 0 {
-			return s
-		}
-		// A brace before the closing one means the placeholder ends earlier and
-		// the literal carries more text, which is not a field to remove.
-		if strings.Contains(s[start+1:start+end], `}`) {
-			from = start + 1
-			continue
-		}
-		s = s[:start] + unfilledMark + s[start+end+2:]
-		from = start + len(unfilledMark)
-	}
+	// A brace before the closing one means the placeholder ends earlier and the
+	// literal carries more text, which is not a field to remove.
+	return fillEach(s, `"{request.`, `}"`, `}`, func(string) string { return unfilledMark })
 }
 
 // removeUnfilled deletes every field the request said nothing about.
@@ -928,19 +911,9 @@ func scalars(s string, captures, fields map[string]string, unsupplied string) st
 	if unsupplied == "" {
 		unsupplied = "null"
 	}
-	const open = `"{json:`
-	for {
-		start := strings.Index(s, open)
-		if start < 0 {
-			return s
-		}
-		end := strings.Index(s[start:], `}"`)
-		if end < 0 {
-			return s
-		}
-		name := s[start+len(open) : start+end]
-		s = s[:start] + scalarFor(name, captures, fields, unsupplied) + s[start+end+2:]
-	}
+	return fillEach(s, `"{json:`, `}"`, "", func(name string) string {
+		return scalarFor(name, captures, fields, unsupplied)
+	})
 }
 
 func scalarFor(name string, captures, fields map[string]string, unsupplied string) string {
@@ -1096,18 +1069,65 @@ func unescapeForm(s string) string {
 
 // blankUnfilled empties placeholders nothing supplied a value for.
 func blankUnfilled(s, prefix string) string {
-	for {
-		start := strings.Index(s, prefix)
-		if start < 0 {
-			return s
-		}
-		end := strings.Index(s[start:], "}")
-		if end < 0 {
-			return s
-		}
-		s = s[:start] + s[start+end+1:]
-	}
+	return fillEach(s, prefix, "}", "", func(string) string { return "" })
 }
+
+// fillEach gives every name between open and end to fill, and writes what it returns
+// in place of the three. A name that has never in it is no placeholder, and what stands
+// there is left as it is.
+//
+// It goes through the text once and writes it once. Putting the text together again
+// for each placeholder copied all of it each time, and part of the text is what the
+// request sent: a megabyte of "{query.}" was copied a hundred and thirty thousand
+// times over. Reading is held to the same. A request can write a hundred thousand
+// openings before one end, so where the next end and the next never are is remembered,
+// and neither is looked for again before it has been passed.
+func fillEach(s, open, end, never string, fill func(name string) string) string {
+	first := find(s, 0, open)
+	if first == len(s) {
+		return s
+	}
+	var b strings.Builder
+	from, nextEnd, nextNever := 0, -1, -1
+	for at := first; at < len(s); at = find(s, from, open) {
+		name := at + len(open)
+		if nextEnd < name {
+			nextEnd = find(s, name, end)
+		}
+		if nextEnd == len(s) {
+			break
+		}
+		if never != "" && nextNever < name {
+			nextNever = find(s, name, never)
+		}
+		if never != "" && nextNever < nextEnd {
+			b.WriteString(s[from:name])
+			from = name
+			continue
+		}
+		b.WriteString(s[from:at])
+		b.WriteString(fill(s[name:nextEnd]))
+		from = nextEnd + len(end)
+	}
+	b.WriteString(s[from:])
+	return b.String()
+}
+
+// find is where a text next has another one in it, or the end of the text.
+func find(s string, from int, what string) int {
+	i := strings.Index(s[from:], what)
+	if i < 0 {
+		i = len(s) - from
+	}
+	if testHookRead != nil {
+		testHookRead(i)
+	}
+	return from + i
+}
+
+// testHookRead is told how many bytes each search went through. A test counts them,
+// because reading the same text again leaves no trace in the memory that is used.
+var testHookRead func(bytes int)
 
 // A fixed instant rather than the real one. A pack that returned the current
 // time would produce a different response on every run, and two runs of one
@@ -1131,21 +1151,15 @@ func (e *Engine) generateWith(s string, minted map[string]string) string {
 	// that had never been created. Neither could be seen from the pack file,
 	// and the pack's own test asserted only that the url contained
 	// checkout.stripe.com.
-	for strings.Contains(s, "{id:") {
-		start := strings.Index(s, "{id:")
-		end := strings.Index(s[start:], "}")
-		if end < 0 {
-			break
-		}
-		prefix := s[start+4 : start+end]
+	s = fillEach(s, "{id:", "}", "", func(prefix string) string {
 		id, already := minted[prefix]
 		if !already {
 			e.counter++
 			id = prefix + "mock" + pad(e.counter)
 			minted[prefix] = id
 		}
-		s = s[:start] + id + s[start+end+1:]
-	}
+		return id
+	})
 	s = e.mintNumbers(s, minted)
 	if strings.Contains(s, "{now}") {
 		s = strings.ReplaceAll(s, "{now}", fixedNow)
