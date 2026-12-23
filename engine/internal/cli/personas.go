@@ -14,9 +14,10 @@ import (
 func newPersonasCommand(env *Env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "personas",
-		Short: "Persona session operations",
+		Short: "Make signed-in sessions for your test users",
 		Long: strings.TrimSpace(`
-Commands for working with persona sessions.`),
+Test users are listed under personas in antifailure.yaml. The agents sign in to
+your app as them.`),
 	}
 	cmd.AddCommand(newPersonasSessionCommand(env))
 	return cmd
@@ -27,13 +28,13 @@ func newPersonasSessionCommand(env *Env) *cobra.Command {
 	var branch string
 	cmd := &cobra.Command{
 		Use:   "session <name>",
-		Short: "Make a signed in session for a persona",
+		Short: "Make a signed-in session for one test user",
 		Long: strings.TrimSpace(`
-Creates a signed in session for a persona whose login is session.
+Creates a session for a test user whose login is session. The test runner uses
+this command to sign a browser in.
 
-The session is printed in the form the application's auth library keeps it so a
-browser can install it. The output is a credential and is printed only to
-stdout, never logged. The runner calls this command.`),
+Add -o json to print the session. It is a credential, so do not print it in a
+shared log. The text output shows no values.`),
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := args[0]
@@ -49,7 +50,7 @@ stdout, never logged. The runner calls this command.`),
 		},
 	}
 	cmd.Flags().DurationVar(&timeout, "timeout", 90*time.Second, "How long to wait for the session")
-	cmd.Flags().StringVar(&branch, "branch", "", "Branch to read, defaulting to the checked out one")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to use (default: the current branch)")
 	return cmd
 }
 

@@ -44,7 +44,7 @@ func messageJSON(m local.Message) MessageJSON {
 
 // revealHelp is the help text of the reveal flag on every command that can
 // print a single use value. Shared so the three commands cannot drift apart.
-const revealHelp = "Print codes, links and message bodies. Off by default so a log never holds a single use value"
+const revealHelp = "Print codes, links and message bodies. Hidden by default, to keep them out of your logs"
 
 // redactedValue stands in for a single use value in JSON output without the
 // reveal flag. A consumer can still tell that a code or link exists.
@@ -101,14 +101,11 @@ func redactedMessageJSON(doc MessageJSON) MessageJSON {
 func newInboxCommand(env *Env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "inbox",
-		Short: "Read the mail and messages the environment sent",
+		Short: "Read the email and messages your app tried to send",
 		Long: strings.TrimSpace(`
-Every message a captured provider was asked to send is recorded here instead of
-being delivered. Nobody receives anything, and the workflow that was waiting on
-it can carry on.
-
-The link and code are extracted for you, because an agent following a magic
-link should not have to parse HTML to find it.`),
+When your app sends a message through a captured provider, it is saved here and
+never delivered. Links and codes are pulled out for you, so a test can follow a
+sign-in link without parsing the email.`),
 	}
 	cmd.AddCommand(newInboxListCommand(env))
 	cmd.AddCommand(newInboxGetCommand(env))
@@ -122,7 +119,7 @@ func newInboxListCommand(env *Env) *cobra.Command {
 	var reveal bool
 	cmd := &cobra.Command{
 		Use:   "list",
-		Short: "List what the environment sent",
+		Short: "List the messages your app tried to send",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			msgs, err := readMessages(cmd, env, branch, limit)
@@ -158,8 +155,8 @@ func newInboxListCommand(env *Env) *cobra.Command {
 		},
 	}
 	cmd.Flags().IntVar(&limit, "limit", 50, "How many messages to show")
-	cmd.Flags().StringVar(&to, "to", "", "Only messages addressed to this recipient")
-	cmd.Flags().StringVar(&branch, "branch", "", "Branch to read, defaulting to the checked out one")
+	cmd.Flags().StringVar(&to, "to", "", "Only messages sent to this address")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to read (default: the current branch)")
 	cmd.Flags().BoolVar(&reveal, "reveal", false, revealHelp)
 	return cmd
 }
@@ -194,7 +191,7 @@ func newInboxGetCommand(env *Env) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&branch, "branch", "", "Branch to read, defaulting to the checked out one")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to read (default: the current branch)")
 	cmd.Flags().BoolVar(&reveal, "reveal", false, revealHelp)
 	return cmd
 }
@@ -259,18 +256,15 @@ func NewInboxWaitCommand(env *Env) *cobra.Command {
 	var timeout time.Duration
 	cmd := &cobra.Command{
 		Use:   "wait",
-		Short: "Block until a matching message arrives",
+		Short: "Wait until a matching message arrives",
 		Long: strings.TrimSpace(`
-Waits for a message, checking what already arrived first.
+Waits for a message that matches. It looks at messages that already arrived
+first.
 
-That order matters. The message has usually been sent before anybody starts
-waiting for it, and a wait that only looks forward is how a test passes on a
-slow machine and fails on a fast one.
-
-For a persona that signs in by a mailed code or link this command returns the
-newest code issued after the wait began or after since. When none has arrived
-it asks the branch auth for one once and waits out the per address cooldown
-within timeout. af inbox list never makes a code.`),
+Some test users sign in with an emailed code or link. For them, it returns the
+newest one sent after the wait began, or after --since. If there is none, it asks the
+environment's auth service for one. Use --no-mint to stop it asking. Auth
+services limit how often they send to one address, so allow enough --timeout.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := ValidateWaitSelector(to, persona); err != nil {
@@ -303,13 +297,13 @@ within timeout. af inbox list never makes a code.`),
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&to, "to", "", "Wait for a message addressed to this recipient")
-	cmd.Flags().StringVar(&persona, "persona", "", "Wait for a message for this persona by name")
-	cmd.Flags().StringVar(&subject, "subject", "", "Wait for a subject containing this text")
-	cmd.Flags().Uint64Var(&since, "since", 0, "Only messages with sequence greater than this")
-	cmd.Flags().BoolVar(&noMint, "no-mint", false, "Only wait for what already arrived, do not mint a code")
+	cmd.Flags().StringVar(&to, "to", "", "Wait for a message sent to this address")
+	cmd.Flags().StringVar(&persona, "persona", "", "Wait for a message to this test user, by name")
+	cmd.Flags().StringVar(&subject, "subject", "", "Wait for a subject that contains this text")
+	cmd.Flags().Uint64Var(&since, "since", 0, "Only messages with a sequence number above this")
+	cmd.Flags().BoolVar(&noMint, "no-mint", false, "Do not ask for a new code. Only wait for messages your app sends")
 	cmd.Flags().DurationVar(&timeout, "timeout", 60*time.Second, "How long to wait")
-	cmd.Flags().StringVar(&branch, "branch", "", "Branch to read, defaulting to the checked out one")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to read (default: the current branch)")
 	cmd.Flags().BoolVar(&reveal, "reveal", false, revealHelp)
 	return cmd
 }

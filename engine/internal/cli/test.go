@@ -45,37 +45,28 @@ func newTestCommand(e *Env) *cobra.Command {
 	var headed, noCache, ci bool
 	cmd := &cobra.Command{
 		Use:   "test",
-		Short: "Run the manifest's workflows against the environment",
+		Short: "Test your change in the environment",
 		Long: strings.TrimSpace(`
-Agents drive the application the way a person does, through the accessibility
-tree, and return a verdict with a video, a trace, and steps to reproduce it.
+Agents use your app in a real browser and follow the workflows in
+antifailure.yaml. Each workflow gives you a result, a video, a trace and steps
+to repeat it. Workflows for terminal programs run in the same way.
 
-The manifest's terminal workflows run in the same pass and are counted in the
-same verdict. A terminal's rendered cells are its accessibility tree, so a
-program that draws a full screen is driven on a real pseudo terminal and judged
-on what it drew rather than on the bytes it wrote.
+It also opens the pages your change can reach. It checks their layout, submits
+their forms and makes their requests fail on purpose. This needs no setup. A
+defect your change can reach fails the run. --only skips this part.
 
-Five verdicts, not two. The one that matters is blocked: a browser that
-crashed, a page that never loaded, or a persona with no password is not
-evidence about the application, and charging it to the application is how
-people learn to ignore the results. Only a real failure exits non zero.
+Your checks run next. A check is a command that passes or fails by its exit
+code. policy.check_failed decides whether a failed check fails the run, and
+policy.unevaluated decides the same for a check that could not run.
 
-It also maps every flow it can reach from the pages the change touches, and
-inspects the interface along them: each screen is measured, the requests behind
-it are failed, and it keeps walking until its time is spent. There is nothing to
-set up. A defect the change can reach fails the run, and naming workflows with
---only skips it.
+A workflow is blocked when it could not be tested, for example because the
+browser crashed. Blocked does not count as a failure of your app. The command
+exits 8 when a workflow or an invariant fails, and 9 when nothing could be
+tested.
 
-The manifest's checks run after the workflows, each one a plain command judged
-by its exit status. A check that fails fails the run only when policy.check_failed
-is fail; a check that cannot start is blocked, and a blocked check or an invariant that could not be evaluated fails the run unless policy.unevaluated is warn or ignore. A
-manifest with checks and no workflows runs no browser at all, and needs no
-environment, when it declares nothing else that needs one.
-
-A run that reports to a control plane uploads each workflow's video, trace and
-screenshot once it finishes, if the organization has turned on artifact
-storage, and the run's page in the console shows them. AF_ARTIFACTS=local keeps
-them on this machine whatever the organization decided.`),
+If you use a control plane and your organization turned on artifact storage,
+videos, traces and screenshots are uploaded to it. Set AF_ARTIFACTS=local to
+keep them on this machine.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if fork := forkGate(e); fork.Refused {
@@ -225,17 +216,16 @@ them on this machine whatever the organization decided.`),
 		},
 	}
 	cmd.Flags().StringArrayVar(&only, "only", nil,
-		"Run just these workflows, by name, from either list")
-	cmd.Flags().IntVar(&attempts, "attempts", 2, "How many times to try a workflow before deciding")
+		"Run only these workflows, by name")
+	cmd.Flags().IntVar(&attempts, "attempts", 2, "How many times to try a workflow before deciding its result")
 	cmd.Flags().IntVar(&concurrency, "concurrency", 0,
-		"At most this many workflows marked independent run at once. 0 uses the runner's "+
-			"default: the smaller of 4 and the CPU count, or AF_CONCURRENCY when that is set")
-	cmd.Flags().BoolVar(&headed, "headed", false, "Show the browser rather than running it hidden")
+		"The most workflows marked independent to run at once. 0 uses AF_CONCURRENCY when it is set, or else the smaller of 4 and your CPU count")
+	cmd.Flags().BoolVar(&headed, "headed", false, "Show the browser window")
 	cmd.Flags().BoolVar(&noCache, "no-cache", false,
-		"Run every check again, even when nothing it reads has changed since its last run")
-	cmd.Flags().BoolVar(&ci, "ci", false, "Run in CI mode: always use a fresh database branch")
+		"Run every check again, even when nothing it reads has changed")
+	cmd.Flags().BoolVar(&ci, "ci", false, "Run in CI mode, which always uses a new database")
 	cmd.Flags().StringVar(&runner, "runner", "", "Path to the runner's entry point")
-	cmd.Flags().StringVar(&branch, "branch", "", "Branch to run against, defaulting to the checked out one")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to test (default: the current branch)")
 	return cmd
 }
 

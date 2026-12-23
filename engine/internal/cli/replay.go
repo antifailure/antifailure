@@ -54,8 +54,8 @@ func readReplayFile(path string) ([]byte, error) {
 }
 
 func newIncidentCommand(e *Env) *cobra.Command {
-	root := &cobra.Command{Use: "incident", Short: "Inspect captured agent evidence and save an immutable replay scenario"}
-	root.AddCommand(&cobra.Command{Use: "import <capture.json>", Short: "Import an SDK capture into this project's local evidence store", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+	root := &cobra.Command{Use: "incident", Short: "Save a real failure of your AI agent as a test case"}
+	root.AddCommand(&cobra.Command{Use: "import <capture.json>", Short: "Import a failure recorded by the SDK into this project", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		o, err := replayEngine(e)
 		if err != nil {
 			return err
@@ -76,7 +76,7 @@ func newIncidentCommand(e *Env) *cobra.Command {
 		}
 		return printReplayValue(e, map[string]any{"runId": incident.RunID, "missing": incident.Missing()})
 	}})
-	root.AddCommand(&cobra.Command{Use: "list", Short: "List incidents without hiding malformed records", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {
+	root.AddCommand(&cobra.Command{Use: "list", Short: "List the imported failures, including damaged records", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {
 		o, err := replayEngine(e)
 		if err != nil {
 			return err
@@ -87,7 +87,7 @@ func newIncidentCommand(e *Env) *cobra.Command {
 		}
 		return printReplayValue(e, entries)
 	}})
-	root.AddCommand(&cobra.Command{Use: "inspect <id>", Short: "Read retained incident content and missing dependencies", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+	root.AddCommand(&cobra.Command{Use: "inspect <id>", Short: "Show one recorded failure and what is missing from it", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		o, err := replayEngine(e)
 		if err != nil {
 			return err
@@ -104,7 +104,7 @@ func newIncidentCommand(e *Env) *cobra.Command {
 	}})
 	var id, golden, endpoint, pointer, original, expected, owner string
 	var tables []string
-	save := &cobra.Command{Use: "save <id>", Short: "Freeze an incident, a verified golden and distinct failure/fix assertions", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+	save := &cobra.Command{Use: "save <id>", Short: "Save a failure as a test case, with the wrong and the right result", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		o, err := replayEngine(e)
 		if err != nil {
 			return err
@@ -126,14 +126,14 @@ func newIncidentCommand(e *Env) *cobra.Command {
 		}
 		return printReplayValue(e, scenario)
 	}}
-	save.Flags().StringVar(&id, "scenario", "", "Name the immutable scenario")
-	save.Flags().StringVar(&golden, "golden", "", "Pin a verified golden; defaults to the capture reference")
-	save.Flags().StringVar(&endpoint, "endpoint", "/af-replay", "Explicitly enabled application replay endpoint")
-	save.Flags().StringVar(&pointer, "pointer", "", "JSON pointer into the agent outcome")
-	save.Flags().StringVar(&original, "original", "", "JSON value that identifies the original failure")
-	save.Flags().StringVar(&expected, "expected", "", "JSON value the fix must produce")
-	save.Flags().StringSliceVar(&tables, "table", nil, "Relevant database tables to compare")
-	save.Flags().StringVar(&owner, "owner", "local", "Owner of the regression case")
+	save.Flags().StringVar(&id, "scenario", "", "Name for the test case. It cannot be changed later")
+	save.Flags().StringVar(&golden, "golden", "", "Verified masked copy (golden) to use (default: the one named in the recording)")
+	save.Flags().StringVar(&endpoint, "endpoint", "/af-replay", "Path in your app that handles the replay. Your app must turn it on")
+	save.Flags().StringVar(&pointer, "pointer", "", "JSON pointer to the value to check in the agent's result")
+	save.Flags().StringVar(&original, "original", "", "The wrong value, as JSON")
+	save.Flags().StringVar(&expected, "expected", "", "The right value, as JSON. The fix must produce it")
+	save.Flags().StringSliceVar(&tables, "table", nil, "Database tables to compare")
+	save.Flags().StringVar(&owner, "owner", "local", "Who owns this test case")
 	root.AddCommand(save)
 	return root
 }
@@ -180,7 +180,7 @@ func newReplayCommand(e *Env) *cobra.Command {
 	var candidate string
 	var reason string
 	var timeout time.Duration
-	cmd := &cobra.Command{Use: "replay <scenario>", Short: "Reproduce an agent failure, then test a candidate in an independent branch", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+	cmd := &cobra.Command{Use: "replay <scenario>", Short: "Repeat a saved agent failure, then check whether your change fixes it", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		o, err := replayEngine(e)
 		if err != nil {
 			return err
@@ -201,9 +201,9 @@ func newReplayCommand(e *Env) *cobra.Command {
 		}
 		return replayExit(report)
 	}}
-	cmd.Flags().StringVar(&candidate, "candidate", "HEAD", "Candidate Git revision")
-	cmd.Flags().DurationVar(&timeout, "timeout", 20*time.Minute, "Shorten the 20-minute setup/replay cap; cleanup has its own budget")
-	cmd.AddCommand(&cobra.Command{Use: "inspect <attempt>", Short: "Read a replay attempt and its retained evidence", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+	cmd.Flags().StringVar(&candidate, "candidate", "HEAD", "Git revision with your fix")
+	cmd.Flags().DurationVar(&timeout, "timeout", 20*time.Minute, "Time limit for setup and replay. 20 minutes is the most allowed. Cleanup has its own limit")
+	cmd.AddCommand(&cobra.Command{Use: "inspect <attempt>", Short: "Show one replay and the evidence it kept", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		o, err := replayEngine(e)
 		if err != nil {
 			return err
@@ -218,7 +218,7 @@ func newReplayCommand(e *Env) *cobra.Command {
 		}
 		return printReplayValue(e, report)
 	}})
-	cmd.AddCommand(&cobra.Command{Use: "recover <attempt>", Short: "Reconcile an interrupted attempt's two environments", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+	cmd.AddCommand(&cobra.Command{Use: "recover <attempt>", Short: "Clean up the two environments of an interrupted replay", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		o, err := replayEngine(e)
 		if err != nil {
 			return err
@@ -235,7 +235,7 @@ func newReplayCommand(e *Env) *cobra.Command {
 		}
 		return nil
 	}})
-	retire := &cobra.Command{Use: "retire <scenario>", Short: "Delete a scenario's unreferenced content and retain its retirement reason", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+	retire := &cobra.Command{Use: "retire <scenario>", Short: "Delete a test case's content and keep a record of why", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		o, err := replayEngine(e)
 		if err != nil {
 			return err
@@ -250,15 +250,15 @@ func newReplayCommand(e *Env) *cobra.Command {
 		}
 		return printReplayValue(e, summary)
 	}}
-	retire.Flags().StringVar(&reason, "reason", "", "Record why the regression case is retired")
+	retire.Flags().StringVar(&reason, "reason", "", "Why you are retiring this test case")
 	cmd.AddCommand(retire)
 	return cmd
 }
 
 func newEvalCommand(e *Env) *cobra.Command {
 	var candidate string
-	cmd := &cobra.Command{Use: "eval", Short: "Run saved agent incidents as regression cases"}
-	run := &cobra.Command{Use: "run <suite.json>", Short: "Run every named scenario and retain each verdict", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+	cmd := &cobra.Command{Use: "eval", Short: "Run your saved agent failures as regression tests"}
+	run := &cobra.Command{Use: "run <suite.json>", Short: "Run every test case in a suite file and keep each result", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		body, err := readReplayFile(args[0])
 		if err != nil {
 			return replayError(err)
@@ -314,7 +314,7 @@ func newEvalCommand(e *Env) *cobra.Command {
 		}
 		return exit
 	}}
-	run.Flags().StringVar(&candidate, "candidate", "HEAD", "Candidate Git revision for every saved case")
+	run.Flags().StringVar(&candidate, "candidate", "HEAD", "Git revision to test every case against")
 	cmd.AddCommand(run)
 	return cmd
 }

@@ -39,9 +39,9 @@ var commandExamples = map[string]string{
 	"af eval":             "af eval run suite.json",
 	"af eval run":         "af eval run suite.json --candidate HEAD",
 	"af change": "" +
-		"# Against the base branch this job names.\n" +
+		"# Compare with the base branch.\n" +
 		"af change\n" +
-		"# Against a ref you choose, or a diff you already have.\n" +
+		"# Compare with a ref you choose, or read a diff you already have.\n" +
 		"af change --base origin/main\n" +
 		"af change --diff pr.patch",
 	"af ci": "" +
@@ -51,17 +51,14 @@ var commandExamples = map[string]string{
 		"# for a program.\n" +
 		"af ci --report report.md --report-json report.json --keep",
 	"af mcp": "" +
-		"# Started by an MCP client, not typed. It speaks the protocol on\n" +
-		"# standard input and output, so running it in a terminal looks idle.\n" +
+		"# Your MCP client starts this. In a terminal it waits and prints nothing.\n" +
 		"af mcp\n" +
-		"# It serves exactly the checkout it starts in, so the client is\n" +
-		"# configured to run it there. A client without a working directory\n" +
-		"# setting passes -C with the absolute checkout in its configuration.\n" +
-		"af mcp",
+		"# If your client cannot set a working directory, use -C with the full path.\n" +
+		"af mcp -C /path/to/your-project",
 	"af doctor": "af doctor\naf doctor -o json",
-	"af update": "af update\n# Check the latest release without replacing any file.\naf update --check -o json",
+	"af update": "af update\n# See the newest version without changing any file.\naf update --check -o json",
 	"af start": "" +
-		"# Where you are on the first run, and the one command that moves you on.\n" +
+		"# See where you are and what to run next.\n" +
 		"af start\n" +
 		"af start -o json",
 	"af down": "af down\naf down --branch feature/checkout",
@@ -70,48 +67,46 @@ var commandExamples = map[string]string{
 		"af env list\n" +
 		"af env list -o json",
 	"af env prune": "" +
-		"# Lists what is older than a day, on this machine, and removes nothing.\n" +
+		"# List environments older than a day. Removes nothing.\n" +
 		"af env prune\n" +
-		"# Removes exactly what that listed.\n" +
+		"# Remove what was listed.\n" +
 		"af env prune --yes\n" +
-		"# Everything on this machine, whatever its age: look, then remove.\n" +
+		"# List, then remove, every environment on this machine.\n" +
 		"af env prune --older-than 0s\n" +
 		"af env prune --older-than 0s --yes",
 	"af env reap": "" +
-		"# Only environments past the lifetime they were created with. The\n" +
-		"# bare run lists them and removes nothing; a scheduled job passes --yes.\n" +
+		"# List environments past their lifetime, then remove them.\n" +
 		"af env reap\n" +
 		"af env reap --yes",
 	"af env extend": "" +
-		"# The ceiling is measured from when the environment was created, so\n" +
-		"# extending twice does not buy twice the time.\n" +
+		"# Keep it for two more hours from now.\n" +
 		"af env extend af-orders-feature-checkout-05ca6c --for 2h\n" +
 		"af env extend af-orders-feature-checkout-05ca6c --for 2h --reason 'debugging the failing checkout'",
 	"af env pull": "af env pull af-orders-feature-checkout-05ca6c",
 	"af explain":  "af explain\naf explain AF-SEC-001\naf explain -o json",
 	"af explore": "" +
-		"# Agents go at a goal with no workflow written for it.\n" +
+		"# Explore every goal in antifailure.yaml.\n" +
 		"af explore\n" +
-		"# The same goal as the owner, from the billing page, on a phone, in eight steps.\n" +
+		"# One goal, as the owner, from the billing page, on a phone, in eight steps.\n" +
 		"af explore --only upgrade-a-plan --persona owner --start /settings/billing --viewport phone --budget 8\n" +
-		"af explore --emit-workflow checkout.yaml",
+		"# Print a workflow that repeats the exploration.\n" +
+		"af explore --emit-workflow",
 	"af fidelity": "" +
-		"# An inventory of the copy against the thing it is a copy of.\n" +
 		"af fidelity\n" +
 		"af fidelity -o json",
 	"af github": "af github init",
 	"af github init": "" +
-		"# Writes .github/workflows/antifailure.yml and names the optional secrets.\n" +
+		"# Write .github/workflows/antifailure.yml and list the optional secrets.\n" +
 		"af github init\n" +
-		"# Replace a workflow file somebody edited with the template.\n" +
+		"# Replace a workflow file you edited with the template.\n" +
 		"af github init --force",
 	"af golden": "af golden list",
 	"af golden gc": "" +
-		"# Lists which versions would go and which stay, and removes nothing.\n" +
+		"# List which copies would go and which would stay. Removes nothing.\n" +
 		"af golden gc\n" +
 		"af golden gc --yes\n" +
 		"af golden gc --keep 3 --yes\n" +
-		"# With --all, removes every golden including the newest verified one.\n" +
+		"# List, then remove, every copy, including the newest verified one.\n" +
 		"af golden gc --all\n" +
 		"af golden gc --all --yes\n" +
 		"af golden gc --all --yes --with-environments",
@@ -129,7 +124,7 @@ var commandExamples = map[string]string{
 		"af inbox list\n" +
 		"af inbox list --to ada@example.com --limit 5",
 	"af inbox wait": "" +
-		"# Blocks until the message arrives, or the timeout runs out.\n" +
+		"# Wait until the message arrives or the time runs out.\n" +
 		"af inbox wait --to ada@example.com\n" +
 		"af inbox wait --subject 'Verify your email' --timeout 60s",
 	"af personas":         "af personas session owner",
@@ -138,20 +133,20 @@ var commandExamples = map[string]string{
 		"af init\n" +
 		"af init --non-interactive --answer database.present=yes",
 	"af insights": "" +
-		"# Rehearses the migration against a branch of the golden.\n" +
+		"# Test your migrations on a temporary copy of the masked data.\n" +
 		"af insights\n" +
-		"# Save a report on the base branch, compare against it on this one.\n" +
+		"# Save a report on the base branch, then compare with it on yours.\n" +
 		"af insights --save baseline.json\n" +
 		"af insights --baseline baseline.json",
 	"af invariants": "af invariants",
 	"af chaos": "" +
-		"# Inject the manifest's faults and prove what the recovery did.\n" +
+		"# Cause the failures in antifailure.yaml and check the recovery.\n" +
 		"af chaos\n" +
 		"\n" +
-		"# Against a branch other than the checked out one.\n" +
+		"# Use another branch's environment.\n" +
 		"af chaos --branch fix-the-outbox\n" +
 		"\n" +
-		"# The whole result, including the acknowledged commit ledger.\n" +
+		"# Print the full result as JSON.\n" +
 		"af chaos -o json",
 	"af license":         "af license status",
 	"af license install": "af license install AF-LICENSE-KEY",
@@ -159,7 +154,7 @@ var commandExamples = map[string]string{
 	"af license status":  "af license status",
 	"af load":            "af load smoke",
 	"af load run": "" +
-		"# A weighted mix, not one endpoint at a fixed rate.\n" +
+		"# Send the mix of routes from your traffic data.\n" +
 		"af load run\n" +
 		"af load run --duration 60s --scale 2",
 	"af load scenario": "" +
@@ -167,7 +162,7 @@ var commandExamples = map[string]string{
 		"af load scenario --only checkout --concurrency 20",
 	"af load smoke": "af load smoke",
 	"af load sql": "" +
-		"# Clients on their own connections, running transactions against the database.\n" +
+		"# Run transactions straight against the database.\n" +
 		"af load sql\n" +
 		"af load sql --concurrency 16 --duration 2m --think-time 20ms\n" +
 		"af load sql --only 'read one order' --transactions 500",
@@ -180,16 +175,14 @@ var commandExamples = map[string]string{
 		"af logs web --tail 100",
 	"af mask": "af mask plan",
 	"af mask init": "" +
-		"# Reads the schema and writes masking.yaml with a rule for every column\n" +
-		"# that needs one, so af mask plan has nothing left to ask.\n" +
+		"# Write masking.yaml from your database schema.\n" +
 		"af mask init\n" +
 		"af mask init --force",
 	"af mask apply": "" +
-		"# Rewrites this environment's data in place.\n" +
+		"# Overwrite this environment's data. This cannot be undone.\n" +
 		"af mask apply",
 	"af mask crossstore": "" +
-		"# Reads both stores' catalogs and no rows, which is what makes it safe\n" +
-		"# to point at production.\n" +
+		"# Reads table definitions and no rows.\n" +
 		"af mask crossstore\n" +
 		"af mask crossstore --branch main",
 	"af mask plan": "af mask plan",
@@ -200,12 +193,11 @@ var commandExamples = map[string]string{
 	"af model":       "af model show",
 	"af model show":  "af model show\naf model show -o json",
 	"af model test": "" +
-		"# One cheap call, so a broken key is found here and not mid run.\n" +
+		"# Make one cheap call to check the key.\n" +
 		"af model test\n" +
 		"af model test --timeout 10s",
 	"af model set": "" +
-		"# The key is read from the environment or from stdin, so it never\n" +
-		"# reaches the command line or the shell history.\n" +
+		"# Read the key from a variable or a file, never from the command line.\n" +
 		"af model set anthropic --from-env ANTHROPIC_API_KEY\n" +
 		"af model set anthropic --stdin < key.txt",
 	"af model rm": "af model rm anthropic",
@@ -221,16 +213,15 @@ var commandExamples = map[string]string{
 		"af net record --host api.example.com\n" +
 		"af net record --host api.example.com --dry-run",
 	"af oracle": "" +
-		"# Runs this change beside the version it replaces and diffs both.\n" +
+		"# Compare your change with the version it replaces.\n" +
 		"af oracle\n" +
-		"af oracle --baseline origin/main --fail-on any",
+		"af oracle --baseline origin/main --fail-on minor",
 	"af provider":        "af provider list",
 	"af provider budget": "af provider budget anthropic 50",
 	"af provider list":   "af provider list",
 	"af provider rm":     "af provider rm anthropic",
 	"af provider set": "" +
-		"# The key is read from the environment or stdin, never from a flag,\n" +
-		"# so it does not land in shell history.\n" +
+		"# Asks for the key without showing it.\n" +
 		"af provider set anthropic\n" +
 		"af provider set anthropic --stdin\n" +
 		"af provider set anthropic --from-env ANTHROPIC_API_KEY",
@@ -243,13 +234,13 @@ var commandExamples = map[string]string{
 	"af secret list": "af secret list",
 	"af secret rm":   "af secret rm STRIPE_SECRET_KEY",
 	"af secret set": "" +
-		"# Prompts for the value, or reads it from stdin. Never a flag.\n" +
+		"# Asks for the value without showing it.\n" +
 		"af secret set STRIPE_SECRET_KEY\n" +
 		"af secret set STRIPE_SECRET_KEY --stdin",
 	"af status":  "af status\naf status -o json",
 	"af support": "af support bundle",
 	"af support bundle": "" +
-		"# Redacted on the way in, with a list of what it included.\n" +
+		"# Known secrets are removed. It lists every file it included.\n" +
 		"af support bundle\n" +
 		"af support bundle --archive af-support.zip",
 	"af test": "" +
@@ -261,14 +252,13 @@ var commandExamples = map[string]string{
 	"af token":      "af token list",
 	"af token list": "af token list",
 	"af token create": "" +
-		"# Shown once, at creation. There is no command that prints it again.\n" +
+		"# Copy the token now. It is shown only once.\n" +
 		"af token create ci\n" +
 		"af token create ci --control-plane https://app.antifailure.dev",
 	"af token rm": "af token rm afe_1a2b3c4d",
 	"af traffic":  "af traffic show",
 	"af traffic record": "" +
-		"# Counts an OpenTelemetry export or an access log a collector already\n" +
-		"# wrote. Nothing here opens a socket and there is no agent to install.\n" +
+		"# Read a trace export or an access log you already have.\n" +
 		"af traffic record\n" +
 		"af traffic record --from telemetry/traces.json --out .antifailure/traffic.json",
 	"af traffic show": "af traffic show",
@@ -278,13 +268,12 @@ var commandExamples = map[string]string{
 	"af version": "af version\naf version --short",
 	"af volume":  "af volume show",
 	"af volume record": "" +
-		"# Reads pg_class and pg_stats over the connection database.source_url_env\n" +
-		"# names. No row is read, so a read only role on a replica is enough.\n" +
+		"# Connects to the database that database.source_url_env names. Reads no rows.\n" +
 		"af volume record\n" +
 		"af volume record --out .antifailure/volume.json",
 	"af volume show": "af volume show",
 	"af coverage": "" +
-		"# The last run's route coverage, from the stored report.\n" +
+		"# Show the coverage saved by the last run.\n" +
 		"af coverage\n" +
 		"af coverage --refresh",
 	"af cron":      "af cron list",

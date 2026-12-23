@@ -23,26 +23,19 @@ func newOracleCommand(e *Env) *cobra.Command {
 	var keep bool
 	cmd := &cobra.Command{
 		Use:   "oracle",
-		Short: "Run this change beside the version it is replacing and diff what they did",
+		Short: "Compare how your change behaves with the last version",
 		Long: strings.TrimSpace(`
-Brings a second environment up from a baseline revision, branches the same
-golden for both so they start from identical rows, sends both the same requests
-in the same order, and reports every difference in what came back and in what
-ended up in the database.
+Starts a second environment from the version you are replacing. It sends both
+the same requests in the same order, and reports every difference in the
+responses and in the database. Both start from the same masked data. List the
+requests under oracle in antifailure.yaml.
 
-Responses and database contents are compared. Events, outbound effects, traces
-and query plans are not: two comparisons done completely are worth more than six
-done shallowly, because the first one that cries wolf is the last one anybody
-looks at.
+Two UUIDs, two times within an hour of each other, or two very close numbers
+count as the same. The report lists everything it ignored. It does not compare
+events, outside calls, traces or query plans.
 
-Values that no two runs can agree on are normalised before they are compared:
-two timestamps within an hour, two UUIDs, two numbers within a relative
-tolerance. Everything the comparison declined to look at is printed, defaults
-included, because an oracle that silently ignores a field is worse than one that
-reports it.
-
-The candidate environment is left running whether or not this command brought it
-up. The baseline is torn down unless --keep says otherwise.`),
+Exits 8 when a difference is at or above --fail-on. Your environment keeps
+running. The other one is deleted unless you add --keep.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			o, m, err := orchestratorWithManifest(e, branch)
@@ -98,8 +91,8 @@ up. The baseline is torn down unless --keep says otherwise.`),
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&branch, "branch", "", "Branch to compare, defaulting to the checked out one")
-	cmd.Flags().StringVar(&baseRef, "baseline", "", "Revision to compare against, overriding oracle.base_ref")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch to compare (default: the current branch)")
+	cmd.Flags().StringVar(&baseRef, "baseline", "", "Git ref to compare against, overriding oracle.base_ref")
 	// --report rather than --output, and no shorthand.
 	//
 	// This was --output with -o, which are the name and the letter the root's
@@ -114,10 +107,10 @@ up. The baseline is torn down unless --keep says otherwise.`),
 	// Renamed rather than un-shorthanded, because dropping -o alone would leave
 	// `af oracle --output json` still writing a file. The precedent is af ci,
 	// which carried the identical flag and became --report.
-	cmd.Flags().StringVar(&output, "report", "", "Write the report here as well as to the terminal")
+	cmd.Flags().StringVar(&output, "report", "", "Also write the report to this file")
 	cmd.Flags().StringVar(&failOn, "fail-on", "",
 		"Lowest severity that fails the command: none, minor, major, or critical")
-	cmd.Flags().BoolVar(&keep, "keep", false, "Leave the baseline environment up, for looking at a difference")
+	cmd.Flags().BoolVar(&keep, "keep", false, "Keep the other environment running, so you can look into a difference")
 	return cmd
 }
 

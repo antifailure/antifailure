@@ -66,48 +66,42 @@ func newSetupCommand(e *Env) *cobra.Command {
 	var opts setupOptions
 	cmd := &cobra.Command{
 		Use:   "setup",
-		Short: "Take this repository to a passing af test, in one guided run",
+		Short: "Go from a new project to your first test run, step by step",
 		Long: strings.TrimSpace(`
-Setup runs the first run in order: checks this machine, installs the agent
-runner, drafts antifailure.yaml, asks about the database source, makes the
-values the application needs, decides the masking rules, copies and masks the
-golden, brings the environment up and runs the workflows.
+Does the whole first run. It checks this machine, installs the test runner,
+writes antifailure.yaml and asks about your database. It then chooses masking
+rules, makes the masked copy, starts an environment and runs your tests.
 
-Each step looks at the machine before it acts and says "already done" when it
-is, so the command can be run again after any interruption and continues where
-it stopped. Values made for you are random and are never printed. Values only
-you can give, such as a provider key, are asked for with a hidden prompt when
-there is a terminal and stop the run with the name of the variable when there
-is not.
+You can stop and run it again. It skips the steps that are already done. Secrets
+it makes for you are random and never printed. Secrets only you have, such as a
+provider key, are asked for without being shown.
 
---yes accepts the default of every question that has one. A question with no
-default, or a masking decision, stops the run and prints the --answer line that
-settles it. --answers FILE and --answer key=value give those answers for agents
-and CI; a flag wins over the file. A key that holds a secret is refused, because
-secrets come from the environment or a hidden prompt and never from a file.
+--yes accepts the default for every question that has one. If a question has no
+default, or a column needs a masking decision, it stops and prints the --answer
+line to use. You can also put answers in a file with --answers. Secrets are
+refused in answers, so set those as environment variables.
 
-Exit codes: 0 when every step is done and no workflow failed; 3 when a step
-needs something only you can give (the summary lists exactly what); 8 when a
-workflow failed. The summary always prints, including after a stop.`),
+Exits 0 when every step is done and no workflow failed. Exits 3 when it needs
+something from you, and lists what. Exits 8 when a workflow failed.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runSetup(cmd.Context(), e, opts, realSetupDeps(e, opts.branch))
 		},
 	}
 	cmd.Flags().BoolVar(&opts.yes, "yes", false,
-		"Accept the default of every question that has one; a question with no default stops the run")
+		"Accept the default for every question that has one. A question with no default stops the run")
 	cmd.Flags().StringVar(&opts.answersFile, "answers", "",
-		"Read answers from a YAML or JSON file of key to value")
+		"Read answers from a YAML or JSON file")
 	cmd.Flags().StringArrayVar(&opts.answerFlags, "answer", nil,
-		"Answer one question as key=value. Repeatable; wins over --answers")
+		"Answer one question as key=value. Repeatable. Wins over --answers")
 	cmd.Flags().BoolVar(&opts.plan, "plan", false,
-		"Print the steps and what was observed; run nothing and write nothing")
+		"Print the steps and what was found. Runs nothing and writes nothing")
 	cmd.Flags().BoolVar(&opts.skipTest, "skip-test", false,
-		"Stop once the environment is up, without running the workflows")
+		"Stop once the environment is running, without running the tests")
 	cmd.Flags().BoolVar(&opts.down, "down", false,
-		"Tear the environment down at the end (default: leave it up and say how to stop it)")
+		"Delete the environment at the end (default: leave it running)")
 	cmd.Flags().StringVar(&opts.branch, "branch", "",
-		"Branch to set up, defaulting to the checked out one")
+		"Git branch to set up (default: the current branch)")
 	return cmd
 }
 

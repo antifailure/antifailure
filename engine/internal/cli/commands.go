@@ -28,11 +28,11 @@ import (
 func newExplainCommand(env *Env) *cobra.Command {
 	return &cobra.Command{
 		Use:   "explain [code]",
-		Short: "Show the effective configuration, or look up an error code",
+		Short: "Show every setting in use, or look up an error code",
 		Long: strings.TrimSpace(`
-The most common configuration bug is a default nobody knew about. This prints
-the resolved value of every setting, so "why is it blocking that host" has a
-one line answer.`),
+Prints the value of every setting in antifailure.yaml, including the defaults
+you did not set. Give it an error code to see what the error means and what to
+do next.`),
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 1 {

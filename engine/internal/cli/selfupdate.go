@@ -34,9 +34,12 @@ func newUpdateCommand(env *Env) *cobra.Command {
 	var installPrefix string
 	cmd := &cobra.Command{
 		Use:   "update",
-		Short: "Install the newest verified CLI build in place",
-		Long:  "Downloads the newest community build for this platform, verifies the published SHA256 checksum, and replaces this binary and its bundled runner source. It leaves shell profiles and project files alone. Package-managed installations must be upgraded through their package manager; enterprise binaries must use their enterprise distribution. The check option reads the newest build without changing files. For a legacy installer with a separate binary directory, the prefix option names its original installation prefix.",
-		Args:  cobra.NoArgs,
+		Short: "Update af to the newest version",
+		Long: strings.TrimSpace(`
+Downloads the newest community build, checks its SHA256 checksum, and replaces this program and the runner source that ships with it. Your shell profile and project files are not changed.
+
+If you installed af with a package manager, update it there. Enterprise builds are updated through their own distribution. Use --check to see the newest version without changing anything. Use --prefix only for an old install that keeps the program in a separate directory.`),
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			executable, err := os.Executable()
 			if err != nil {
@@ -62,8 +65,8 @@ func newUpdateCommand(env *Env) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&check, "check", false, "Show the newest build without changing files")
-	cmd.Flags().StringVar(&installPrefix, "prefix", "", "Installer prefix for a legacy custom binary directory")
+	cmd.Flags().BoolVar(&check, "check", false, "Show the newest version without changing any files")
+	cmd.Flags().StringVar(&installPrefix, "prefix", "", "Original install prefix, for an old install with a separate program directory")
 	return cmd
 }
 

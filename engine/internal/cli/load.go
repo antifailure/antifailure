@@ -47,16 +47,16 @@ type LoadJSON struct {
 func newLoadCommand(e *Env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "load",
-		Short: "Send traffic shaped like production's at the environment",
+		Short: "Send production-like traffic to the environment",
 		Long: strings.TrimSpace(`
-A weighted mix rather than one endpoint at a fixed rate. Hammering one endpoint
-proves that endpoint is fast, which nobody doubted; what breaks under real
-traffic is the mix, and the page nobody thinks about that is nine percent of
-requests.
+Sends a mix of requests in the proportions your production traffic has, so you
+can see which routes slow down or fail.
 
-Every route is treated as unsafe until the manifest names it safe. A generator
-that finds POST /checkout in an access log and exercises it four hundred times
-is a generator that charges four hundred cards.`),
+A route from your traffic data is only sent when load.safe_routes in
+antifailure.yaml lists it. Leave out routes that charge a card or send email.
+
+Exits 8 when a limit you set is exceeded. Exits 3 when you set a p95 limit and
+there was no production number to compare with.`),
 	}
 	cmd.AddCommand(newLoadRunCommand(e, false))
 	cmd.AddCommand(newLoadRunCommand(e, true))
@@ -67,12 +67,12 @@ is a generator that charges four hundred cards.`),
 }
 
 func newLoadRunCommand(e *Env, smoke bool) *cobra.Command {
-	use, short, long := "run", "Run the full load profile", ""
+	use, short, long := "run", "Send production-like traffic for a minute", ""
 	defaultDuration := 60 * time.Second
 	defaultScale := 1.0
 	if smoke {
-		use, short = "smoke", "Send a short burst, to check the environment answers under any load at all"
-		long = "Every safe route is sent once, so a route you named is checked even when the burst is short."
+		use, short = "smoke", "Send a short burst of requests to check that every route answers"
+		long = "Sends each route in load.safe_routes at least once, even when the burst is short."
 		defaultDuration = 10 * time.Second
 		defaultScale = 0.1
 	}
@@ -211,10 +211,10 @@ func newLoadRunCommand(e *Env, smoke bool) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().DurationVar(&duration, "duration", defaultDuration, "How long to send for")
-	cmd.Flags().Float64Var(&scale, "scale", defaultScale, "Multiplier on production's rate")
-	cmd.Flags().Int64Var(&seed, "seed", 1, "Makes two runs send the same sequence")
-	cmd.Flags().StringVar(&branch, "branch", "", "Branch to send at, defaulting to the checked out one")
+	cmd.Flags().DurationVar(&duration, "duration", defaultDuration, "How long to send traffic")
+	cmd.Flags().Float64Var(&scale, "scale", defaultScale, "Multiplier on production's request rate")
+	cmd.Flags().Int64Var(&seed, "seed", 1, "Use the same number to send the same requests again")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to test (default: the current branch)")
 	return cmd
 }
 

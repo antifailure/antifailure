@@ -26,18 +26,17 @@ func newLoadScenarioCommand(e *Env) *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "scenario",
-		Short: "Run the declared journeys against the environment",
+		Short: "Send your scripted sequences of requests, many at once",
 		Long: strings.TrimSpace(`
-A scenario is an ordered journey rather than a mix: open the billing page, ask
-for the subscription, submit, and submit again three hundred milliseconds later
-because the first one felt slow. Sessions walk it at once, and one scenario can
-start after another so a burst arrives while something else is already running.
+A scenario is a list of HTTP requests sent in order, such as opening the billing
+page and then submitting it twice. Many sessions run it at the same time.
+Scenarios are declared under load in antifailure.yaml.
 
-The requests are HTTP. Clicking a button is 'af test' and the browser agents;
-this is what the load generator can send, at the concurrency load runs at.
+Every route must be listed in load.safe_routes. If one is not, the scenario is
+blocked and nothing is sent. To click through pages in a browser, use 'af test'.
 
-Every step is checked against load.safe_routes before anything is sent, so a
-scenario that names an undeclared route is blocked rather than run.`),
+Exits 8 when a check in a scenario fails. Exits 3 when a scenario was blocked or
+a check could not be measured.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			o, err := orchestrator(e, branch, false)
@@ -80,10 +79,10 @@ scenario that names an undeclared route is blocked rather than run.`),
 			return scenarioExit(results)
 		},
 	}
-	cmd.Flags().StringVar(&branch, "branch", "", "Branch to send at, defaulting to the checked out one")
-	cmd.Flags().Int64Var(&seed, "seed", 1, "Makes two runs send the same schedule")
-	cmd.Flags().IntVar(&concurrency, "concurrency", 20, "Ceiling on requests in flight")
-	cmd.Flags().StringSliceVar(&only, "only", nil, "Run just these scenarios, by name")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to test (default: the current branch)")
+	cmd.Flags().Int64Var(&seed, "seed", 1, "Use the same number to send the same schedule again")
+	cmd.Flags().IntVar(&concurrency, "concurrency", 20, "The most requests to have running at once")
+	cmd.Flags().StringSliceVar(&only, "only", nil, "Run only these scenarios, by name")
 	return cmd
 }
 

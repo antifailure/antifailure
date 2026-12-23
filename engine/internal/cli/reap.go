@@ -53,26 +53,18 @@ func newEnvReapCommand(e *Env) *cobra.Command {
 	var dryRun, yes bool
 	cmd := &cobra.Command{
 		Use:   "reap",
-		Short: "List the environments whose lifetime has ended, and remove them with --yes",
+		Short: "Remove environments past their lifetime. Lists them unless you add --yes",
 		Long: strings.TrimSpace(`
-Finds every environment on this machine that has passed the lifetime it was
-created with, and nothing else. Run bare, it lists them and removes nothing;
---yes removes them, and a scheduled job passes --yes. --dry-run means the same
-as running bare.
+Finds the environments on this machine that have outlived the lifetime they
+were created with. Without --yes it lists them and removes nothing. Use --yes in
+a scheduled job.
 
-The lifetime is read off each environment's own resources, stamped there when
-it was created from that repository's runtime.ttl. It is never taken from the
-manifest this command was run with, so a repository with a two hour lifetime
-cannot remove another project's week long environment on the same machine.
+Each environment's lifetime comes from runtime.ttl in the project that created
+it. Another project's settings never apply to it.
 
-Three things are never removed. An environment whose resources state no
-lifetime, which is everything created before this feature existed: use
-'af env prune --older-than' for those, where a person names the cutoff. An
-environment something is running against, which is deferred to the next sweep
-rather than pulled out from under a command. And anything that is not an
-environment, such as the shared sidecar image.
-
-An environment you are still using can be kept with 'af env extend'.`),
+It skips an environment that a command is using, and one with no recorded
+lifetime. For those, use 'af env prune --older-than'. To keep an environment
+longer, use 'af env extend'.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			o, err := orchestrator(e, "", false)
@@ -83,9 +75,9 @@ An environment you are still using can be kept with 'af env extend'.`),
 		},
 	}
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false,
-		"List what would be removed and stop, which is also what running bare does")
+		"List what would be removed and stop. This is the default")
 	cmd.Flags().BoolVar(&yes, "yes", false,
-		"Remove what the plan lists. Without it nothing is removed")
+		"Remove what was listed. Without it nothing is removed")
 	return cmd
 }
 
@@ -215,17 +207,12 @@ func newEnvExtendCommand(e *Env) *cobra.Command {
 	var reason string
 	cmd := &cobra.Command{
 		Use:   "extend <environment>",
-		Short: "Keep an environment past its lifetime, up to its maximum",
+		Short: "Keep an environment longer, up to its maximum lifetime",
 		Long: strings.TrimSpace(`
-Moves an environment's expiry, so a sweep does not take one you are still
-using.
+Moves the time an environment expires, so 'af env reap' leaves it alone.
 
-There is a bound, and it is the point. No extension may take an environment
-past runtime.max_ttl measured from when it was CREATED, not from now, so
-extending repeatedly cannot walk the limit forward. Asking for more than the
-maximum grants the maximum and says so rather than failing, because being given
-less time than you asked for silently is how you come back to an environment
-that is gone.`),
+The limit is runtime.max_ttl, counted from when the environment was created. If
+you ask for more, you get the maximum and the command tells you.`),
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			o, err := orchestrator(e, "", false)
@@ -264,8 +251,8 @@ that is gone.`),
 		},
 	}
 	cmd.Flags().DurationVar(&forDur, "for", 4*time.Hour,
-		"How long from now the environment should live")
+		"How long to keep it, counted from now")
 	cmd.Flags().StringVar(&reason, "reason", "",
-		"Why, recorded with the extension")
+		"Why, saved with the extension")
 	return cmd
 }

@@ -143,62 +143,33 @@ func newLoadCompareCommand(e *Env) *cobra.Command {
 	var thinkTime time.Duration
 	cmd := &cobra.Command{
 		Use:   "compare",
-		Short: "Run the same traffic against the base branch too, and report what moved",
+		Short: "Compare your change's speed with the base branch",
 		Long: strings.TrimSpace(`
-Brings a second environment up from the base revision, branches the same golden
-for both so they answer queries over identical rows, sends both the same
-weighted mix in the same order under the same seed, and reports every route and
-every run wide number that moved.
+Starts a second environment from your base branch, sends both the same requests
+and reports what got slower. Both start from the same masked data. Use this to
+learn whether your change made a route slower. 'af load run' compares with
+production instead.
 
-This is the base branch comparison. It is a different question from the one
-'af load run' answers: that measures one build against what production serves,
-using the per route p95 in your traffic source, and it is the right question
-when you want to know whether a route is slower than the fleet. This one
-measures this build against the last one, which is the right question when you
-want to know whether your change made it slower.
+Each side gets a short warm-up that is not counted, then the two take turns in
+rounds. Each route's result comes with a margin of error at 90 percent
+confidence across all routes. If your limit falls inside that margin, the result
+is "too close to say". More rounds or a longer --duration makes the margin
+smaller.
 
-Each side is first sent a short warm-up that is thrown away, which takes the
-first request of every route out of the numbers. Then each side is sent the mix
-in rounds, interleaved so that neither side always goes first, with the same
-seed for both sides in each round.
+A difference fails the command only when load.comparison.thresholds sets a
+limit for it. It then exits 8. It exits 3 when none of your limits could be
+measured.
 
-Each route is judged ROUND AGAINST ROUND. Every round is a small comparison of
-its own, and the change is measured from how those comparisons agreed, with an
-interval as wide as the host's own noise between rounds. The intervals hold at
-ninety percent for every route together. A limit inside a route's interval is
-neither a pass nor a fail, and the report prints the smallest change that route
-could have shown on this host, so on a noisy machine the answer is "too close
-to say" rather than a regression that is not there. More rounds or a longer
-duration narrows it.
+With --sql it compares transactions sent straight to each database. This needs
+a load.sql block. It reports p50, p95 and p99 for each transaction and
+statement, and committed transactions a second.
 
-What it still cannot control is printed with every report rather than left
-implied. The rounds are sequential, because two environments sending traffic
-at once on one host would contend with each other and measure that instead.
-A difference is a difference, and a threshold under load.comparison.thresholds
-is what turns one into a verdict.
+With --image and --baseline-image it compares two database images under the same
+app. Each defaults to database.image. Both use one masked copy, so an image that
+cannot open data written by the other is reported as a finding.
 
-With --sql it compares the concurrent SQL workload instead: clients running
-whole transactions against each build's own database rather than requests
-against its application. Same mix, built once on this build so that neither
-side reads its own pg_stat_statements, same client count, same think time and
-the same per round seed. The unit of comparison becomes the transaction and
-the statement inside it, and each one reports p50, p95 and p99 on both sides.
-Throughput becomes committed transactions a second, judged against the same
-load.comparison.thresholds.throughput_drop. It needs a load.sql block and
-refuses without one.
-
-With --image and --baseline-image it compares two builds of the DATABASE rather
-than two builds of the application. Each defaults to the manifest's
-database.image, so naming one varies that side alone. When only the images
-differ the two sides run the same application revision, built from the same
-tree, and the base being the same commit is then allowed rather than refused:
-that is what makes the difference the database's. There is still one golden, so
-one build wrote its data directory and the other opens it, and a build that
-cannot open the other's data directory is reported as that finding rather than
-as an environment that would not start. The report names which axis differed.
-
-The base environment is torn down unless --keep says otherwise. The
-environment for this build is left running whether or not this brought it up.`),
+The base environment is deleted at the end unless you add --keep. Your own
+environment keeps running.`),
 		Example: strings.TrimSpace(`
 af load compare
 af load compare --baseline origin/main --duration 60s
@@ -387,30 +358,29 @@ af load compare --seed 7 --keep`),
 			return loadCompareExit(thresholds, judged, verdict)
 		},
 	}
-	cmd.Flags().StringVar(&branch, "branch", "", "Branch to compare, defaulting to the checked out one")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch to compare (default: the current branch)")
 	cmd.Flags().StringVar(&baseRef, "baseline", "",
-		"Revision to compare against, overriding load.comparison.base_ref")
+		"Git ref to compare against, overriding load.comparison.base_ref")
 	// The other axis, and it is two flags rather than one for the same reason
 	// --baseline is a flag at all: a side of a comparison is a thing you name,
 	// not a knob you tune. Naming one and leaving the other is the ordinary
 	// case, so each defaults to the manifest's database.image and a run that
 	// names neither is exactly the run that existed before these flags did.
 	cmd.Flags().StringVar(&image, "image", "",
-		"Database image this build runs, overriding database.image. The application is unchanged")
+		"Database image for your side, overriding database.image. Your app stays the same")
 	cmd.Flags().StringVar(&baselineImage, "baseline-image", "",
-		"Database image the base side runs, overriding database.image. "+
-			"With --image this compares two database builds over one golden")
+		"Database image for the base side, overriding database.image. With --image this compares two database builds on the same data")
 	cmd.Flags().DurationVar(&duration, "duration", 0,
-		"How long to send for on each side, overriding the manifest")
+		"How long to send traffic to each side, overriding antifailure.yaml")
 	cmd.Flags().Float64Var(&scale, "scale", 0,
-		"Fraction of production's arrival rate to send at each side, overriding the manifest")
+		"Fraction of production's request rate to send to each side, overriding antifailure.yaml")
 	cmd.Flags().Int64Var(&seed, "seed", 0,
-		"Seed for the request sequence. The same seed is used on both sides")
+		"Seed for the order of requests. Both sides use the same one")
 	cmd.Flags().IntVar(&rounds, "rounds", 0, fmt.Sprintf(
-		"Interleaved rounds per side, %d when not set. 1 measures each side once, base first",
+		"Rounds per side, %d when not set. 1 measures each side once, base first",
 		env.DefaultCompareRounds))
 	cmd.Flags().DurationVar(&warmup, "warmup", 0, fmt.Sprintf(
-		"Mix sent at each side and discarded before measuring, %s when not set. 0s sends none",
+		"Warm-up traffic sent to each side and not counted, %s when not set. 0s sends none",
 		env.DefaultCompareWarmup))
 	// An explicit flag, never an inference. The alternative considered and
 	// rejected was comparing the SQL workload whenever load.sql is declared
@@ -419,26 +389,24 @@ af load compare --seed 7 --keep`),
 	// change it in a pipeline rather than in front of somebody. A flag is one
 	// word to type and it can be read in a log six months later.
 	cmd.Flags().BoolVar(&sql, "sql", false,
-		"Compare the SQL workload from load.sql instead of the HTTP mix")
+		"Compare the SQL workload from load.sql in place of HTTP requests")
 	// The three SQL knobs take the same names af load sql gives them, because
 	// a flag that means one thing under one command and is spelled differently
 	// under another is a flag people get wrong. Each one applies to BOTH sides
 	// and there is deliberately no way to set one per side.
 	cmd.Flags().IntVar(&concurrency, "concurrency", 8,
-		"Clients each side runs at once, overriding load.sql.clients. Needs --sql")
+		"How many clients each side runs at once, overriding load.sql.clients. Needs --sql")
 	cmd.Flags().IntVar(&transactions, "transactions", 0,
-		"Transactions each client runs, split across the rounds, overriding "+
-			"load.sql.transactions. Needs --sql")
+		"Transactions each client runs, split across the rounds, overriding load.sql.transactions. Needs --sql")
 	cmd.Flags().DurationVar(&thinkTime, "think-time", 0,
-		"How long a client waits between transactions, overriding load.sql.think_time. "+
-			"Needs --sql")
+		"How long a client waits between transactions, overriding load.sql.think_time. Needs --sql")
 	cmd.Flags().BoolVar(&keep, "keep", false,
-		"Leave the base environment up, for looking at a difference")
+		"Keep the base environment running, so you can look into a difference")
 	// --report rather than --output, for the reason af oracle and af ci both
 	// give: --output and -o are the root's own "text or json" flag, a local
 	// flag silently wins, and the result was a command writing its report to a
 	// file literally named json.
-	cmd.Flags().StringVar(&output, "report", "", "Write the comparison here as well as to the terminal")
+	cmd.Flags().StringVar(&output, "report", "", "Also write the comparison to this file")
 	return cmd
 }
 

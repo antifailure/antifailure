@@ -23,13 +23,10 @@ func newLogsCommand(env *Env) *cobra.Command {
 	var tail int
 	cmd := &cobra.Command{
 		Use:   "logs [service]",
-		Short: "Show what the environment's services have written",
+		Short: "Show the logs of the environment's services",
 		Long: strings.TrimSpace(`
-Output from every service, or from one if you name it.
-
-Everything here goes through the redactor on the way out. A service's own log
-is the second likeliest place for a secret to surface after a build log, and
-this is the command people paste into issues.`),
+Prints the output of every service, or of one if you name it. Known secrets are
+removed from the output. Read it before you share it.`),
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			service := ""
@@ -44,7 +41,7 @@ this is the command people paste into issues.`),
 		},
 	}
 	cmd.Flags().IntVar(&tail, "tail", 200, "How many lines to show per service")
-	cmd.Flags().StringVar(&branch, "branch", "", "Branch to read, defaulting to the checked out one")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to read (default: the current branch)")
 	return cmd
 }
 

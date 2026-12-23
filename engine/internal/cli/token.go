@@ -33,19 +33,15 @@ import (
 func newTokenCommand(e *Env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "token",
-		Short: "Engine tokens, which is what CI and a self-hosted engine present",
+		Short: "Manage the tokens your CI uses to reach the control plane",
 		Long: strings.TrimSpace(`
-An engine token is what goes in AF_CONTROL_PLANE_TOKEN. It belongs to the
-organization rather than to you, so it keeps working after you leave, and it
-carries no identity: it can send events and read an environment back, and it
-cannot reach a key, a member, or another token.
+An engine token lets CI, or an engine you host, report to the control plane. Put
+it in AF_CONTROL_PLANE_TOKEN. It belongs to your organization, so it keeps
+working after you leave. It can send events and read environments. It cannot
+reach keys, members or other tokens.
 
-These commands need a token that asked for the capability:
-
-  af login --scope tokens.manage
-
-A token from a plain af login cannot mint one, which is deliberate. A credential
-that can make more credentials is a credential worth stealing twice.`),
+You need extra permission for these commands. Sign in with the tokens.manage
+scope: 'af login --scope tokens.manage'.`),
 	}
 	cmd.AddCommand(newTokenCreateCommand(e))
 	cmd.AddCommand(newTokenListCommand(e))
@@ -105,14 +101,12 @@ func newTokenCreateCommand(e *Env) *cobra.Command {
 	var baseURL string
 	cmd := &cobra.Command{
 		Use:   "create <name>",
-		Short: "Mint an engine token and show it once",
+		Short: "Create an engine token and show it once",
 		Long: strings.TrimSpace(`
-Mints a token and prints it. Only its hash is stored, so this is the one and
-only time it can be read: there is no command and no screen that will show it
-again. If you lose it, mint another and revoke this one.
+Creates a token and prints it. Copy it now, because it cannot be shown again. If
+you lose it, create another and revoke this one.
 
-The name is a label you will read in a list months from now, so name it after
-where it is going rather than after today.`),
+The name is a label for the list, so name it after where you will use it.`),
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := contextOf(cmd)
@@ -181,14 +175,10 @@ func newTokenListCommand(e *Env) *cobra.Command {
 	var baseURL string
 	cmd := &cobra.Command{
 		Use:   "list",
-		Short: "What engine tokens exist, and when each was last used",
+		Short: "List the engine tokens and when each was last used",
 		Long: strings.TrimSpace(`
-Shows every engine token, revoked ones included. A revoked one is shown rather
-than hidden, because the question this is usually asked is whether the token
-that stopped working is the one you revoked.
-
-It does not show a token and there is no flag that would. The prefix is what
-tells two of them apart, and it is what af token rm accepts.`),
+Shows every engine token, including revoked ones. It shows each token's prefix
+and never the full token. Use the prefix with 'af token rm'.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := contextOf(cmd)
@@ -278,12 +268,9 @@ func newTokenRemoveCommand(e *Env) *cobra.Command {
 		Aliases: []string{"remove", "revoke"},
 		Short:   "Revoke an engine token",
 		Long: strings.TrimSpace(`
-Revokes a token immediately. Anything presenting it stops being accepted on the
-next request rather than at the end of a cache window.
-
-Takes the prefix af token list shows, or the full id. Running it twice is not an
-error: the second run says it was already revoked, because during an incident
-the same command gets run twice and the second must not read as a new problem.`),
+Revokes a token at once, so the next request that uses it is refused. Give the
+prefix that 'af token list' shows, or the full id. Revoking a token twice is not
+an error.`),
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := contextOf(cmd)

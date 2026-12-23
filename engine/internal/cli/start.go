@@ -138,30 +138,17 @@ type stage struct {
 func newStartCommand(e *Env) *cobra.Command {
 	return &cobra.Command{
 		Use:   "start",
-		Short: "Say where you are on the first run, and what to run next",
+		Short: "See where you are in the first setup and what to run next",
 		Long: strings.TrimSpace(`
-The first run is a sequence, and a sequence can be interrupted. This reports
-each step of it as observed on this machine right now, and names the one command
-that moves you forward.
+Checks each step of the first setup on this machine and gives you the one
+command to run next. It runs nothing and writes nothing, so you can use it at
+any time.
 
-It runs nothing and writes nothing. Every answer comes from the machine rather
-than from a record of what this command last did, so closing the laptop,
-switching branches, or tearing an environment down by hand all move the answer
-with you.
+A step it cannot check without changing something is shown as not checked, with
+the command that does check it. A warning does not stop the next command.
 
-A step that cannot be answered without side effects is reported as not checked,
-with the reason and the command that does answer them. That is the point rather
-than a gap: a step reported as fine because nothing looked at it is how a green
-run over nothing happens.
-
-A step reported as a warning is missing and does not stop the next command. The
-variable naming production is the one that earns it: when a verified golden for
-this project already exists, af up branches that golden, and the variable is
-needed by the next refresh rather than by you now.
-
-Exit 0 means every step is either done or simply not reached yet, which is the
-normal state of a first run in progress. Exit 3 means a step is broken and the
-next command cannot work until it is fixed.`),
+Exits 0 when nothing is broken, even if steps are left to do. Exits 3 when a
+step is broken and must be fixed first.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			stages := firstRun(cmd.Context(), e, systemStartProbe(e))

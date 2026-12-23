@@ -32,19 +32,19 @@ func newNetRecordCommand(env *Env) *cobra.Command {
 	var force, dryRun bool
 	cmd := &cobra.Command{
 		Use:   "record",
-		Short: "Build a fixture pack from what a real service answered",
+		Short: "Turn a real API's recorded responses into a mock",
 		Long: strings.TrimSpace(`
-Turns the responses a rule with record: true let through into a fixture pack,
-so the next run answers from the pack instead of the real service.
+Set record: true on a network rule, and the environment saves the responses that
+API sends. This command turns them into a fixture pack, a file of saved
+responses. The next run can then answer from the file and not call the API.
 
-The responses are kept by the egress sidecar while the environment runs, with
-credentials and personal data removed before anything is written. This command
-reads them, merges them into .antifailure/recordings/<host>.jsonl under the
-repository, and writes the pack to fixtures/<host>.json unless --out says
-otherwise. An existing pack is kept unless --force is given.
+It writes fixtures/<host>.json, or the path you give with --out. It also merges
+the responses into .antifailure/recordings/<host>.jsonl. An existing pack is
+kept unless you add --force.
 
-Only method, path, status, the media type and the sanitized body are kept. Query
-strings and request headers and bodies are never read.`),
+Only the method, path, status, media type and response body are kept.
+Credentials and personal data are removed from the body before it is saved. Query
+strings, request headers and request bodies are never recorded.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			name := strings.ToLower(strings.TrimSpace(host))
@@ -123,10 +123,10 @@ strings and request headers and bodies are never read.`),
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&host, "host", "", "The host whose recorded responses become a pack")
+	cmd.Flags().StringVar(&host, "host", "", "Host whose recorded responses to use")
 	cmd.Flags().StringVar(&out, "out", "", "Where to write the pack, relative to the repository root (default fixtures/<host>.json)")
-	cmd.Flags().StringVar(&branch, "branch", "", "Branch to read, defaulting to the checked out one")
-	cmd.Flags().BoolVar(&force, "force", false, "Replace an existing pack at the output path")
-	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Build and report the pack without writing anything")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to read (default: the current branch)")
+	cmd.Flags().BoolVar(&force, "force", false, "Replace an existing pack")
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Show what the pack would contain without writing anything")
 	return cmd
 }

@@ -29,41 +29,19 @@ func newInitCommand(env *Env) *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   "init",
-		Short: "Read the repository and write antifailure.yaml",
+		Short: "Read your repository and write antifailure.yaml",
 		Long: strings.TrimSpace(`
-Detection reads the repository and proposes a manifest: the services it found,
-the port each listens on, the migration command, and, most usefully, a network
-policy derived from the SDKs you depend on.
+Reads your repository and writes a first antifailure.yaml: your services, their
+ports, your migration command, and network rules based on the SDKs you use. It
+never runs your code. Each setting names the file it came from.
 
-It never runs anything from the repository. Everything it reports names the
-file it came from, so you can check the reasoning rather than trust it.
+When it is not sure, it asks. A common question is whether a Dockerfile in a
+subdirectory builds from that directory or from the repository root.
 
-Anything detection is not sure about becomes a question rather than a silent
-guess, because a manifest you have to audit is worth less than one you can
-read.
-
-A service is identified by the directory it is built and run from, not by its
-name, because every source spells the name differently: a Dockerfile and a
-language analyzer use the directory, a compose file uses its own key, a
-Procfile uses the process name, and a package manifest uses the package. One
-application described by several of those is one service, and the name it keeps
-comes from the source that identifies an application best, a package manifest
-ahead of a compose key ahead of a Procfile process ahead of the directory.
-Where one source declares two services in a directory, which is what a compose
-file with a web and an admin container on one build context is, they stay two.
-
-A Dockerfile in a subdirectory is built either from that directory, which is
-what 'docker build <dir>' does, or from the repository root, which is what a
-monorepo image reaching a lockfile at the top of the tree needs. Its COPY lines
-say which: a path that exists beside the Dockerfile and not at the root means
-the directory, and one that exists only at the root means the root. Where they
-do not settle it, this is a question rather than a default, because building
-from the wrong one either fails on a missing path or, with COPY . ., succeeds
-and produces an image assembled from the wrong directory.
-
---answer settles a question, and also overrides a value detection read with
-confidence, such as a port an EXPOSE line named. An id naming nothing is
-refused with the ids that would have worked rather than dropped in silence.`),
+Use --answer id=value to answer a question ahead of time, or to change a value
+it detected, such as a port. An unknown id is refused, with a list of the valid
+ones. Services that share one directory are treated as one service, unless a
+single file such as a compose file declares them separately.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runInit(cmd.Context(), env, initOptions{
@@ -74,11 +52,11 @@ refused with the ids that would have worked rather than dropped in silence.`),
 		},
 	}
 	cmd.Flags().BoolVar(&nonInteractive, "non-interactive", false,
-		"Do not ask questions; accept every default and report what was assumed")
+		"Do not ask questions. Use every default and report what was assumed")
 	cmd.Flags().BoolVar(&force, "force", false,
-		"Replace an existing antifailure.yaml with a fresh detection; nothing is merged and its edits are lost")
+		"Replace an existing antifailure.yaml. Your edits to it are lost")
 	cmd.Flags().StringArrayVar(&answers, "answer", nil,
-		"Answer a question, or override a detected value, as id=value. Repeatable.")
+		"Answer a question, or change a detected value, as id=value. Repeatable")
 	return cmd
 }
 

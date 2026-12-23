@@ -21311,11 +21311,11 @@ These work on every command.
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `-C` + "`" + `, ` + "`" + `--directory` + "`" + ` | - | Run as if started in this directory. |
-| ` + "`" + `--no-color` + "`" + ` | ` + "`" + `false` + "`" + ` | Do not emit colour, regardless of the terminal. |
+| ` + "`" + `-C` + "`" + `, ` + "`" + `--directory` + "`" + ` | - | Run as if you started in this directory. |
+| ` + "`" + `--no-color` + "`" + ` | ` + "`" + `false` + "`" + ` | Do not use color. |
 | ` + "`" + `-o` + "`" + `, ` + "`" + `--output` + "`" + ` | ` + "`" + `text` + "`" + ` | Output format: text or json. |
-| ` + "`" + `-q` + "`" + `, ` + "`" + `--quiet` + "`" + ` | ` + "`" + `false` + "`" + ` | Print only what was asked for. |
-| ` + "`" + `-v` + "`" + `, ` + "`" + `--verbose` + "`" + ` | ` + "`" + `false` + "`" + ` | Print the underlying cause of an error. |
+| ` + "`" + `-q` + "`" + `, ` + "`" + `--quiet` + "`" + ` | ` + "`" + `false` + "`" + ` | Print only the result. |
+| ` + "`" + `-v` + "`" + `, ` + "`" + `--verbose` + "`" + ` | ` + "`" + `false` + "`" + ` | Also print the cause of an error. |
 
 ## Flags on ` + "`" + `af` + "`" + ` itself
 
@@ -21353,95 +21353,75 @@ treated the same way.
 
 ### ` + "`" + `af change` + "`" + `
 
-Read the diff and say which checks will exercise what it touched.
+See which tests your change needs, from its diff.
 
-What this change touches, and which checks cover it.
+Lists what your diff touches and which checks cover it. A check that is
+selected but unavailable means something changed and nothing will test it.
 
-Every changed path is classified by a rule that names it, and every check is
-reported as selected or not, together with whether the manifest configures it
-at all. A check that is selected and unavailable is the line worth reading:
-something changed and nothing is going to look at it.
-
-Two things it will not do. It never says a change is safe or risky; it says
-which checks exercise which files, and what it cannot see. And a path no rule
-recognises selects every check rather than none, because the cost of the two
-mistakes is not the same.
+It does not say whether a change is safe. A file it does not recognize selects
+every check. Without antifailure.yaml, it uses a draft made from your
+repository and does not save the draft.
 
 In a GitHub Actions job it writes one output per check, so a later step can
 skip work this change does not need.
-
-This is the one command that does not need antifailure.yaml. Without one it
-still says what the diff touches, and reports every check as unavailable
-because nothing is configured to run it.
 
 ` + "`" + "`" + "`" + `
 af change [flags]
 ` + "`" + "`" + "`" + `
 
 ` + "`" + "`" + "`" + `
-# Against the base branch this job names.
+# Compare with the base branch.
 af change
-# Against a ref you choose, or a diff you already have.
+# Compare with a ref you choose, or read a diff you already have.
 af change --base origin/main
 af change --diff pr.patch
 ` + "`" + "`" + "`" + `
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--base` + "`" + ` | - | Ref to measure against, defaulting to this job's base branch. |
-| ` + "`" + `--branch` + "`" + ` | - | Branch to read the manifest for, defaulting to the checked out one. |
-| ` + "`" + `--diff` + "`" + ` | - | Read a unified diff from this file instead of asking git. |
-| ` + "`" + `--head` + "`" + ` | - | Ref to measure, defaulting to HEAD. |
-| ` + "`" + `-w` + "`" + `, ` + "`" + `--write` + "`" + ` | - | Write the report section here as markdown. |
+| ` + "`" + `--base` + "`" + ` | - | Git ref to compare against (default: this job's base branch). |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch to read antifailure.yaml for (default: the current branch). |
+| ` + "`" + `--diff` + "`" + ` | - | Read a unified diff from this file, without running git. |
+| ` + "`" + `--head` + "`" + ` | - | Git ref with your change (default: HEAD). |
+| ` + "`" + `-w` + "`" + `, ` + "`" + `--write` + "`" + ` | - | Also write the result to this file as Markdown. |
 
 ### ` + "`" + `af chaos` + "`" + `
 
-Break this environment on purpose and prove the recovery.
+Break the environment on purpose and check that it recovers.
 
-Injects the faults the manifest's chaos block declares into the running
-environment, one at a time, and reads what the system did about each one.
+Causes the failures listed under chaos in antifailure.yaml, one at a time, and
+reports how the environment recovered. Examples are killing a process, stopping
+or freezing a container, and cutting a container off from the network.
 
-The faults are real. A process is killed with SIGKILL, a container is stopped,
-a container is frozen, a container is detached from the network, a data
-directory is made read only. Nothing is simulated, and nothing is aimed
-anywhere but at the containers this environment created: a target is resolved
-from the labels the runtime stamped at create time, the ownership is proved
-again from the daemon at the instant of the act, and the egress sidecar is
-refused whatever a fault asks for, because a fault that can stop the thing
-deciding where the environment may connect is a way out rather than an outage.
+The failures are real, but they only reach containers this environment created.
+The network proxy that blocks outside calls is never a target.
 
-Around a fault aimed at the database, the durability proof runs. Concurrent
-writers commit into a schema of the engine's own while the fault lands, and
-afterwards every commit the client was told was committed must still be there
-and nothing may be there that no client ever wrote. That needs a record the
-database cannot provide, because the claim is about what the database SAID,
-and the write ahead log is then read for the evidence that it actually
-replayed: the position recovery started from, against the one the control file
-named before the crash, and the position it reached, against the last flush a
-writer saw.
+When a failure hits the database, writers keep committing rows during it.
+Afterwards the command checks that every confirmed commit is still there and
+that no unknown row appeared.
 
-Anything that could not be established is reported as unverified rather than as
-a pass. A fault that was applied and changed nothing is refused, because every
-assertion after it would be measuring a system that never broke.
+Anything it could not check is reported as unverified. A failure that changed
+nothing is refused. The command exits non-zero when a finding is set to fail
+under policy in antifailure.yaml.
 
 ` + "`" + "`" + "`" + `
 af chaos [flags]
 ` + "`" + "`" + "`" + `
 
 ` + "`" + "`" + "`" + `
-# Inject the manifest's faults and prove what the recovery did.
+# Cause the failures in antifailure.yaml and check the recovery.
 af chaos
 
-# Against a branch other than the checked out one.
+# Use another branch's environment.
 af chaos --branch fix-the-outbox
 
-# The whole result, including the acknowledged commit ledger.
+# Print the full result as JSON.
 af chaos -o json
 ` + "`" + "`" + "`" + `
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Branch to break, defaulting to the checked out one. |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to break (default: the current branch). |
 
 ### ` + "`" + `af ci` + "`" + `
 
@@ -21510,54 +21490,51 @@ af ci --report report.md --report-json report.json --keep
 
 ### ` + "`" + `af coverage` + "`" + `
 
-Print how many of the application's routes the last run reached.
+Show how many of your app's routes the last run reached.
 
-Prints the route coverage the last af ci or af test stored. The routes are the
-ones found in the source: pages, API handlers and manifest crons. A route counts
-as exercised when a workflow's browser reached it, an exploration visited or
-requested it, a load run sent it a request, or a platform cron fired it. A
-workflow's start path only targets a route and does not count as exercising it.
+Shows the route coverage saved by the last 'af ci' or 'af test'. It finds the
+routes in your source code: pages, API handlers and scheduled routes. A route
+counts when a browser test, an exploration, a load run or a scheduled call
+reached it. Being a workflow's start path is not enough.
 
-This counts routes the last run reached out of the routes found in the source.
-It does not say the routes were tested well, and a framework with no detector
-is not counted at all, so the total is only as complete as the detectors are.
+Reaching a route does not mean it was tested well. Routes from a framework
+Antifailure does not recognize are missing from the total.
 
---refresh recomputes the report against the source tree and manifest as they
-are now, and includes any cron fires recorded since the report was made. Use it
-after editing code, or after af cron run, without running the workflows again.
+Use --refresh after you edit code or run 'af cron run'. It recounts against
+your current code without running the tests again.
 
---draft drafts a workflow stub for each group of page routes no run has
-reached, and prints them as YAML under a DRAFT header. The stubs are written to
-.antifailure/coverage-drafts.yaml as well, and antifailure.yaml is never
-changed. A stub is tagged draft and has no expect: write one before relying on
-it, then copy the stub into the workflows list. --limit caps how many stubs are
-drafted; the groups past the cap are counted in the output.
+Use --draft to get a starter workflow for each group of pages no run has
+reached. The drafts are printed and written to
+.antifailure/coverage-drafts.yaml. Your antifailure.yaml is never changed. Each
+draft needs an expect before you rely on it. --limit caps how many are drafted.
 
 ` + "`" + "`" + "`" + `
 af coverage [flags]
 ` + "`" + "`" + "`" + `
 
 ` + "`" + "`" + "`" + `
-# The last run's route coverage, from the stored report.
+# Show the coverage saved by the last run.
 af coverage
 af coverage --refresh
 ` + "`" + "`" + "`" + `
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--draft` + "`" + ` | ` + "`" + `false` + "`" + ` | Draft a workflow stub for each group of page routes no run has reached, printed as YAML and written to .antifailure/coverage-drafts.yaml. |
-| ` + "`" + `--limit` + "`" + ` | ` + "`" + `0` + "`" + ` | With --draft, the most stubs to draft; 0 drafts every group. |
-| ` + "`" + `--max` + "`" + ` | ` + "`" + `25` + "`" + ` | How many routes of each kind the text report lists. |
-| ` + "`" + `--refresh` + "`" + ` | ` + "`" + `false` + "`" + ` | Recompute from the current source and manifest, with cron fires recorded since the report was made. |
+| ` + "`" + `--draft` + "`" + ` | ` + "`" + `false` + "`" + ` | Draft a workflow for each group of pages no run has reached. Prints YAML and writes .antifailure/coverage-drafts.yaml. |
+| ` + "`" + `--limit` + "`" + ` | ` + "`" + `0` + "`" + ` | With --draft, the most workflows to draft. 0 drafts one for every group. |
+| ` + "`" + `--max` + "`" + ` | ` + "`" + `25` + "`" + ` | How many routes of each kind to list. |
+| ` + "`" + `--refresh` + "`" + ` | ` + "`" + `false` + "`" + ` | Recount from the current code and antifailure.yaml, including scheduled calls made since the report. |
 
 ### ` + "`" + `af cron` + "`" + `
 
-Fire the scheduled routes the platform would call.
+Call the routes your hosting platform runs on a schedule.
 
-A scheduled route is an HTTP path the hosting platform calls on a schedule, such
-as the crons in vercel.json. An environment has no clock to call it, so af cron
-fires one now, with the bearer header the platform sends. The secret is made for
-the environment and is never the value production holds.
+A scheduled route is a URL your hosting platform calls on a timer, such as the
+crons in vercel.json. Nothing calls them on a timer in an environment, so use
+these commands to call one yourself.
+
+The call carries the bearer header your platform would send. The secret in it
+is made for the environment. It is never your production secret.
 
 ` + "`" + "`" + "`" + `
 af cron
@@ -21569,12 +21546,12 @@ af cron list
 
 Subcommands:
 
-- [` + "`" + `af cron list` + "`" + `](#af-cron-list) List the scheduled routes and what each calls.
-- [` + "`" + `af cron run` + "`" + `](#af-cron-run) Fire one scheduled route now.
+- [` + "`" + `af cron list` + "`" + `](#af-cron-list) List the scheduled routes and what each one calls.
+- [` + "`" + `af cron run` + "`" + `](#af-cron-run) Call one scheduled route now.
 
 ### ` + "`" + `af cron list` + "`" + `
 
-List the scheduled routes and what each calls.
+List the scheduled routes and what each one calls.
 
 ` + "`" + "`" + "`" + `
 af cron list [flags]
@@ -21586,18 +21563,18 @@ af cron list
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Branch to read, defaulting to the checked out one. |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch to use (default: the current branch). |
 
 ### ` + "`" + `af cron run` + "`" + `
 
-Fire one scheduled route now.
+Call one scheduled route now.
 
-Calls the route on the web service it belongs to, with the method and the
-bearer header the platform sends. The answer is printed as it came back. With no
-flags a 2xx is a pass and anything else exits with the response shown, so a
-route that rejects the secret fails here the way it would fail in production.
---expect-status asserts one exact status, and --expect-body asserts that the
-start of the response contains a string.
+Calls the route on its web service, with the method and bearer header your
+platform sends, and prints the response status.
+
+Any 2xx response passes. Use --expect-status to require one exact status, and
+--expect-body to require some text near the start of the response. Anything else
+prints the end of the response and exits 8.
 
 ` + "`" + "`" + "`" + `
 af cron run <name> [flags]
@@ -21610,18 +21587,17 @@ af cron run tick --expect-status 200 --expect-body ok
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Branch to fire in, defaulting to the checked out one. |
-| ` + "`" + `--expect-body` + "`" + ` | - | Assert that the start of the response contains this text. |
-| ` + "`" + `--expect-status` + "`" + ` | ` + "`" + `0` + "`" + ` | Assert this exact status instead of any 2xx. |
-| ` + "`" + `--timeout` + "`" + ` | ` + "`" + `0s` + "`" + ` | How long to wait for the route to answer, defaulting to the cron's health_timeout, or 5 minutes. |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to call (default: the current branch). |
+| ` + "`" + `--expect-body` + "`" + ` | - | Require this text near the start of the response. |
+| ` + "`" + `--expect-status` + "`" + ` | ` + "`" + `0` + "`" + ` | Require this exact status. Without it, any 2xx passes. |
+| ` + "`" + `--timeout` + "`" + ` | ` + "`" + `0s` + "`" + ` | How long to wait for a response (default: the route's health_timeout, or 5 minutes). |
 
 ### ` + "`" + `af doctor` + "`" + `
 
-Check that this machine can run Antifailure, and say how to fix what cannot.
+Check that this machine can run Antifailure.
 
-Every check names what to do about a failure. A diagnostic that tells you
-something is wrong and stops is worse than no diagnostic, because it costs the
-same attention and yields nothing.
+Checks this machine and tells you how to fix each problem it finds. Exits 1
+when a check fails. Warnings do not change the exit code.
 
 ` + "`" + "`" + "`" + `
 af doctor [flags]
@@ -21634,26 +21610,18 @@ af doctor -o json
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--probe-checkout-runner` + "`" + ` | ` + "`" + `false` + "`" + ` | Also launch the browser from a runner inside this checkout. That runs code from the checkout, so only use it on a checkout you trust. |
+| ` + "`" + `--probe-checkout-runner` + "`" + ` | ` + "`" + `false` + "`" + ` | Also open the browser from a runner inside this checkout. This runs code from the checkout, so only use it on code you trust. |
 
 ### ` + "`" + `af down` + "`" + `
 
-Remove the environment and everything it created.
+Delete the environment and everything it created.
 
-Replay the journal in reverse and delete what this environment recorded
-creating. Every resource is journaled before it is made, so what teardown
-removes is what was actually created rather than what a list somebody
-maintained remembers to look for.
+Deletes the containers, networks and database this environment created. Each
+one was written to a cleanup log before it was made, so nothing is missed after
+a crash. To see what is running first, use 'af status'.
 
-Teardown never stops at the first failure. A provider that is unreachable must
-not strand the other resources, so each is attempted, and two things survive
-the run: anything that could not be removed, and anything this build has no way
-to delete, which is left recorded rather than forgotten. Both are named
-individually in the output, and exit code 10 means resources are still pending.
-
-So the answer to what this is about to remove is not a sentence here. It is
-'af status' for what is running and the pending list this prints for whatever
-it could not reach.
+If one thing cannot be deleted, it still tries the rest. It then lists what is
+left and exits 10. Run it again to retry.
 
 ` + "`" + "`" + "`" + `
 af down [flags]
@@ -21666,15 +21634,15 @@ af down --branch feature/checkout
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Branch to tear down, defaulting to the checked out one. |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to delete (default: the current branch). |
 
 ### ` + "`" + `af env` + "`" + `
 
-See and clean up the environments on this machine.
+List and clean up the environments on this machine.
 
-Reads the daemon rather than a registry, because the daemon is the thing that
-actually has them. A registry can be wrong; a container either exists or it
-does not, and a list that disagrees with reality is worse than no list.
+An environment is a temporary copy of your app. These commands work on every
+environment on this machine, whichever project created it. They read the
+containers that exist now, so the list is always current.
 
 ` + "`" + "`" + "`" + `
 af env
@@ -21686,45 +21654,39 @@ af env list
 
 Subcommands:
 
-- [` + "`" + `af env extend` + "`" + `](#af-env-extend) Keep an environment past its lifetime, up to its maximum.
-- [` + "`" + `af env list` + "`" + `](#af-env-list) List the environments this machine is holding.
-- [` + "`" + `af env prune` + "`" + `](#af-env-prune) List the environments older than a cutoff, and remove them with --yes.
-- [` + "`" + `af env pull` + "`" + `](#af-env-pull) Read an environment's record from the control plane.
-- [` + "`" + `af env reap` + "`" + `](#af-env-reap) List the environments whose lifetime has ended, and remove them with --yes.
+- [` + "`" + `af env extend` + "`" + `](#af-env-extend) Keep an environment longer, up to its maximum lifetime.
+- [` + "`" + `af env list` + "`" + `](#af-env-list) List the environments on this machine.
+- [` + "`" + `af env prune` + "`" + `](#af-env-prune) Remove environments older than a cutoff. Lists them unless you add --yes.
+- [` + "`" + `af env pull` + "`" + `](#af-env-pull) Show what the control plane has recorded about an environment.
+- [` + "`" + `af env reap` + "`" + `](#af-env-reap) Remove environments past their lifetime. Lists them unless you add --yes.
 
 ### ` + "`" + `af env extend` + "`" + `
 
-Keep an environment past its lifetime, up to its maximum.
+Keep an environment longer, up to its maximum lifetime.
 
-Moves an environment's expiry, so a sweep does not take one you are still
-using.
+Moves the time an environment expires, so 'af env reap' leaves it alone.
 
-There is a bound, and it is the point. No extension may take an environment
-past runtime.max_ttl measured from when it was CREATED, not from now, so
-extending repeatedly cannot walk the limit forward. Asking for more than the
-maximum grants the maximum and says so rather than failing, because being given
-less time than you asked for silently is how you come back to an environment
-that is gone.
+The limit is runtime.max_ttl, counted from when the environment was created. If
+you ask for more, you get the maximum and the command tells you.
 
 ` + "`" + "`" + "`" + `
 af env extend <environment> [flags]
 ` + "`" + "`" + "`" + `
 
 ` + "`" + "`" + "`" + `
-# The ceiling is measured from when the environment was created, so
-# extending twice does not buy twice the time.
+# Keep it for two more hours from now.
 af env extend af-orders-feature-checkout-05ca6c --for 2h
 af env extend af-orders-feature-checkout-05ca6c --for 2h --reason 'debugging the failing checkout'
 ` + "`" + "`" + "`" + `
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--for` + "`" + ` | ` + "`" + `4h0m0s` + "`" + ` | How long from now the environment should live. |
-| ` + "`" + `--reason` + "`" + ` | - | Why, recorded with the extension. |
+| ` + "`" + `--for` + "`" + ` | ` + "`" + `4h0m0s` + "`" + ` | How long to keep it, counted from now. |
+| ` + "`" + `--reason` + "`" + ` | - | Why, saved with the extension. |
 
 ### ` + "`" + `af env list` + "`" + `
 
-List the environments this machine is holding.
+List the environments on this machine.
 
 ` + "`" + "`" + "`" + `
 af env list
@@ -21737,70 +21699,51 @@ af env list -o json
 
 ### ` + "`" + `af env prune` + "`" + `
 
-List the environments older than a cutoff, and remove them with --yes.
+Remove environments older than a cutoff. Lists them unless you add --yes.
 
-An environment nobody tore down holds a database branch, a network, and a
-container per service, and the machine that accumulates a dozen of them is a
-machine somebody reboots to fix.
+Lists the environments on this machine that are older than a day. Without --yes
+it removes nothing. Add --yes to remove what it listed. Use --older-than to
+change the cutoff.
 
-Run bare, it removes nothing. It lists every environment on this machine that
-is older than the cutoff, whichever repository created it, and stops with the
-command that would remove them. Removal needs --yes, and what --yes removes is
-exactly what the bare run listed. --dry-run means the same as running bare and
-is kept so that a script which passes it keeps working.
+This covers every project on the machine, not only the current one. To remove
+only environments past their own lifetime, use 'af env reap'.
 
-The cutoff is --older-than, a day when not given, and the plan prints it, so
-the default is never something a reader has to remember. The scope is the
-whole machine on purpose: this is the command for a laptop that is full, and
-the daemon does not record which repository made what, so a cutoff from here
-reaches every project's environments. For a sweep that reads each
-environment's own lifetime instead, see af env reap.
-
---orphaned narrows it to environments that hold networks with nothing attached
-and nothing running, which is what a run killed before its teardown leaves.
-Each such network still holds one of the thirty or so address ranges Docker's
-default pools can hand out, and when they run out no environment can be
-created at all. With --orphaned the cutoff is an hour unless --older-than says
-otherwise, measured from the environment's newest resource, so one that is
-being brought up right now is never taken. Networks without the Antifailure
-label are never considered.
+Use --orphaned to find what a killed run left behind: environments with
+networks and nothing running. Docker has about thirty address ranges for
+networks, and no environment can start when they run out. With --orphaned the
+cutoff is one hour. Networks that Antifailure did not label are never touched.
 
 ` + "`" + "`" + "`" + `
 af env prune [flags]
 ` + "`" + "`" + "`" + `
 
 ` + "`" + "`" + "`" + `
-# Lists what is older than a day, on this machine, and removes nothing.
+# List environments older than a day. Removes nothing.
 af env prune
-# Removes exactly what that listed.
+# Remove what was listed.
 af env prune --yes
-# Everything on this machine, whatever its age: look, then remove.
+# List, then remove, every environment on this machine.
 af env prune --older-than 0s
 af env prune --older-than 0s --yes
 ` + "`" + "`" + "`" + `
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--dry-run` + "`" + ` | ` + "`" + `false` + "`" + ` | List what would be removed and stop, which is also what running bare does. |
-| ` + "`" + `--older-than` + "`" + ` | ` + "`" + `24h0m0s` + "`" + ` | Only consider environments older than this. |
-| ` + "`" + `--orphaned` + "`" + ` | ` + "`" + `false` + "`" + ` | Only environments holding networks with nothing attached and nothing running. |
-| ` + "`" + `--yes` + "`" + ` | ` + "`" + `false` + "`" + ` | Remove what the plan lists. Without it nothing is removed. |
+| ` + "`" + `--dry-run` + "`" + ` | ` + "`" + `false` + "`" + ` | List what would be removed and stop. This is the default. |
+| ` + "`" + `--older-than` + "`" + ` | ` + "`" + `24h0m0s` + "`" + ` | Only environments older than this. |
+| ` + "`" + `--orphaned` + "`" + ` | ` + "`" + `false` + "`" + ` | Only environments that have networks and nothing attached or running. |
+| ` + "`" + `--yes` + "`" + ` | ` + "`" + `false` + "`" + ` | Remove what was listed. Without it nothing is removed. |
 
 ### ` + "`" + `af env pull` + "`" + `
 
-Read an environment's record from the control plane.
+Show what the control plane has recorded about an environment.
 
-Reads what the control plane holds for one environment: its branch, its state,
-its preview URL, and the golden version it was built from.
+Prints an environment's branch, state, preview URL and masked copy version, as
+recorded by the control plane. The control plane is the hosted or self-hosted
+server behind the Antifailure console.
 
-This never changes anything locally. The control plane is a record of what
-happened, not a source of configuration: what an environment does comes from
-the manifest in the repository, on the machine the environment is on. A control
-plane that could change what an environment runs would be a control plane that
-could change what it masks.
-
-Needs a credential. Run af login, or set AF_CONTROL_PLANE_TOKEN to an engine
-token, which is what a build machine with nobody sitting at it uses.
+It changes nothing on this machine. You need to be signed in: run 'af login',
+or set AF_CONTROL_PLANE_TOKEN to an engine token on a build machine.
 
 ` + "`" + "`" + "`" + `
 af env pull <environment> [flags]
@@ -21812,50 +21755,41 @@ af env pull af-orders-feature-checkout-05ca6c
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--control-plane` + "`" + ` | - | The control plane to read from (default: AF_CONTROL_PLANE_URL, or the hosted instance). |
+| ` + "`" + `--control-plane` + "`" + ` | - | Address of the control plane (default: AF_CONTROL_PLANE_URL, or the hosted one). |
 
 ### ` + "`" + `af env reap` + "`" + `
 
-List the environments whose lifetime has ended, and remove them with --yes.
+Remove environments past their lifetime. Lists them unless you add --yes.
 
-Finds every environment on this machine that has passed the lifetime it was
-created with, and nothing else. Run bare, it lists them and removes nothing;
---yes removes them, and a scheduled job passes --yes. --dry-run means the same
-as running bare.
+Finds the environments on this machine that have outlived the lifetime they
+were created with. Without --yes it lists them and removes nothing. Use --yes in
+a scheduled job.
 
-The lifetime is read off each environment's own resources, stamped there when
-it was created from that repository's runtime.ttl. It is never taken from the
-manifest this command was run with, so a repository with a two hour lifetime
-cannot remove another project's week long environment on the same machine.
+Each environment's lifetime comes from runtime.ttl in the project that created
+it. Another project's settings never apply to it.
 
-Three things are never removed. An environment whose resources state no
-lifetime, which is everything created before this feature existed: use
-'af env prune --older-than' for those, where a person names the cutoff. An
-environment something is running against, which is deferred to the next sweep
-rather than pulled out from under a command. And anything that is not an
-environment, such as the shared sidecar image.
-
-An environment you are still using can be kept with 'af env extend'.
+It skips an environment that a command is using, and one with no recorded
+lifetime. For those, use 'af env prune --older-than'. To keep an environment
+longer, use 'af env extend'.
 
 ` + "`" + "`" + "`" + `
 af env reap [flags]
 ` + "`" + "`" + "`" + `
 
 ` + "`" + "`" + "`" + `
-# Only environments past the lifetime they were created with. The
-# bare run lists them and removes nothing; a scheduled job passes --yes.
+# List environments past their lifetime, then remove them.
 af env reap
 af env reap --yes
 ` + "`" + "`" + "`" + `
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--dry-run` + "`" + ` | ` + "`" + `false` + "`" + ` | List what would be removed and stop, which is also what running bare does. |
-| ` + "`" + `--yes` + "`" + ` | ` + "`" + `false` + "`" + ` | Remove what the plan lists. Without it nothing is removed. |
+| ` + "`" + `--dry-run` + "`" + ` | ` + "`" + `false` + "`" + ` | List what would be removed and stop. This is the default. |
+| ` + "`" + `--yes` + "`" + ` | ` + "`" + `false` + "`" + ` | Remove what was listed. Without it nothing is removed. |
 
 ### ` + "`" + `af eval` + "`" + `
 
-Run saved agent incidents as regression cases.
+Run your saved agent failures as regression tests.
 
 ` + "`" + "`" + "`" + `
 af eval
@@ -21867,11 +21801,11 @@ af eval run suite.json
 
 Subcommands:
 
-- [` + "`" + `af eval run` + "`" + `](#af-eval-run) Run every named scenario and retain each verdict.
+- [` + "`" + `af eval run` + "`" + `](#af-eval-run) Run every test case in a suite file and keep each result.
 
 ### ` + "`" + `af eval run` + "`" + `
 
-Run every named scenario and retain each verdict.
+Run every test case in a suite file and keep each result.
 
 ` + "`" + "`" + "`" + `
 af eval run <suite.json> [flags]
@@ -21883,15 +21817,15 @@ af eval run suite.json --candidate HEAD
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--candidate` + "`" + ` | ` + "`" + `HEAD` + "`" + ` | Candidate Git revision for every saved case. |
+| ` + "`" + `--candidate` + "`" + ` | ` + "`" + `HEAD` + "`" + ` | Git revision to test every case against. |
 
 ### ` + "`" + `af explain` + "`" + `
 
-Show the effective configuration, or look up an error code.
+Show every setting in use, or look up an error code.
 
-The most common configuration bug is a default nobody knew about. This prints
-the resolved value of every setting, so "why is it blocking that host" has a
-one line answer.
+Prints the value of every setting in antifailure.yaml, including the defaults
+you did not set. Give it an error code to see what the error means and what to
+do next.
 
 ` + "`" + "`" + "`" + `
 af explain [code]
@@ -21905,104 +21839,83 @@ af explain -o json
 
 ### ` + "`" + `af explore` + "`" + `
 
-Send agents at a goal with no declared workflow.
+Send an AI agent to use your app and note what is confusing.
 
-An exploration is a goal without a script. The agent reads each page through
-the accessibility tree, chooses somewhere to go, and writes down every place
-the application cost it effort. It answers the question a workflow cannot ask:
-nothing broke, so why would somebody give up here.
+You give a goal, such as "upgrade to a paid plan", with no steps. An agent
+works toward it in a real browser and writes down each place your app made
+that hard. Goals are listed under explore in antifailure.yaml.
 
-It cannot fail your build. Nobody declared what should happen on the pages it
-wanders onto, so a finding is an observation and never a red mark. Only a run
-that could not start is reported as blocked.
+Findings are observations and never fail the command. A run that could not
+start is reported as blocked. Each finding comes with the command that repeats
+it, because the same seed makes the same choices.
 
-Every choice comes from the goal's seed, so the same seed takes the same path
-and every finding arrives with the command that replays it.
-
-The manifest's goal is the default and the flags below override it for one run,
-without writing anything: explore as a different persona, from a different
-page, in a different window, for a different budget. A viewport of phone is
-390x844 with a mobile user agent and a touch screen, tablet is 768x1024,
-desktop is 1440x900, and WIDTHxHEIGHT is any size between 320 and 3840 a side.
-A budget is a step count such as 8 or a duration such as 5m. A persona the
-manifest does not declare is refused, and the refusal names the ones it does.
-The report and the artifacts record the persona, the start path and the
-viewport that were actually used.
+Flags change the goal for one run and write nothing. --viewport takes phone
+(390x844 with touch), tablet (768x1024), desktop (1440x900), or a size such as
+1024x600, from 320 to 3840 a side. --budget takes a number of steps such as 8,
+or a time such as 5m. --persona takes a test user from antifailure.yaml.
 
 ` + "`" + "`" + "`" + `
 af explore [flags]
 ` + "`" + "`" + "`" + `
 
 ` + "`" + "`" + "`" + `
-# Agents go at a goal with no workflow written for it.
+# Explore every goal in antifailure.yaml.
 af explore
-# The same goal as the owner, from the billing page, on a phone, in eight steps.
+# One goal, as the owner, from the billing page, on a phone, in eight steps.
 af explore --only upgrade-a-plan --persona owner --start /settings/billing --viewport phone --budget 8
-af explore --emit-workflow checkout.yaml
+# Print a workflow that repeats the exploration.
+af explore --emit-workflow
 ` + "`" + "`" + "`" + `
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Branch to run against, defaulting to the checked out one. |
-| ` + "`" + `--budget` + "`" + ` | - | Most this run may spend: a step count such as 8, or a duration such as 5m. |
-| ` + "`" + `--emit-workflow` + "`" + ` | ` + "`" + `false` + "`" + ` | Print the workflow block that replays what was explored, instead of the report. |
-| ` + "`" + `--focus` + "`" + ` | - | A sentence about what to attend to; its words decide which controls are pressed first. |
-| ` + "`" + `--headed` + "`" + ` | ` + "`" + `false` + "`" + ` | Show the browser rather than running it hidden. |
-| ` + "`" + `--only` + "`" + ` | - | Explore just these goals, by name. |
-| ` + "`" + `--persona` + "`" + ` | - | Explore as this declared persona rather than the goal's. |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to use (default: the current branch). |
+| ` + "`" + `--budget` + "`" + ` | - | The most this run may use: a number of steps such as 8, or a time such as 5m. |
+| ` + "`" + `--emit-workflow` + "`" + ` | ` + "`" + `false` + "`" + ` | Print a workflow that repeats what was explored, in place of the report. |
+| ` + "`" + `--focus` + "`" + ` | - | A sentence about what to look at. Its words decide which controls the agent tries first. |
+| ` + "`" + `--headed` + "`" + ` | ` + "`" + `false` + "`" + ` | Show the browser window. |
+| ` + "`" + `--only` + "`" + ` | - | Explore only these goals, by name. |
+| ` + "`" + `--persona` + "`" + ` | - | Explore as this test user from antifailure.yaml. |
 | ` + "`" + `--runner` + "`" + ` | - | Path to the runner's entry point. |
-| ` + "`" + `--seed` + "`" + ` | - | Replay with this seed rather than the one the manifest declares. |
-| ` + "`" + `--start` + "`" + ` | - | Begin at this path rather than the goal's start_path, such as /settings/billing. |
-| ` + "`" + `--viewport` + "`" + ` | - | Window to explore in: phone (390x844, mobile), tablet (768x1024), desktop (1440x900), or WIDTHxHEIGHT. |
+| ` + "`" + `--seed` + "`" + ` | - | Repeat a run with this seed, overriding the one in antifailure.yaml. |
+| ` + "`" + `--start` + "`" + ` | - | Start at this path, such as /settings/billing. |
+| ` + "`" + `--viewport` + "`" + ` | - | Window size: phone (390x844, mobile), tablet (768x1024), desktop (1440x900), or WIDTHxHEIGHT. |
 
 ### ` + "`" + `af fidelity` + "`" + `
 
-What this environment reproduces, component by component, and what it does not.
+Show how closely this environment matches production.
 
-An inventory of the copy against the thing it is a copy of.
+Lists each part of the environment and says whether it is the real thing, a
+stand-in, blocked or missing. The parts include your services, the data, the
+test users and the outside APIs.
 
-Every line comes from something the engine already knew: the runtime says what
-is running, the database provider says which golden the branch came from and
-whether its attestation still checks out, the branch says how much it holds and
-whether the personas exist in it, and the manifest says which third party hosts
-the policy names and what answers for each.
+The percentage at the top counts the parts that match production. Parts that
+could not be measured are left out of it and listed by name. Read the section
+for the area you are changing, because the percentage covers everything.
 
-There is a headline number and it is defined on the page it prints: how many of
-the measured components are production's own thing rather than a substitution,
-a refusal or an absence. What could not be measured is excluded from it and
-named, never counted as either a pass or a failure, because a percentage that
-quietly absorbs an unknown is worth less than no percentage at all.
-
-The per dimension verdict is the part to read. A change to billing cares about
-the third party hosts and not about traffic; a migration cares about the data
-and about neither. One averaged number hides whichever of those is yours.
-
-Set fidelity.require in the manifest to fail this command when a dimension is
-not fully reproduced.
+To make this command fail when an area does not fully match, list the area
+under fidelity.require in antifailure.yaml. It then exits 6, or 1 if the area
+could not be measured.
 
 ` + "`" + "`" + "`" + `
 af fidelity [flags]
 ` + "`" + "`" + "`" + `
 
 ` + "`" + "`" + "`" + `
-# An inventory of the copy against the thing it is a copy of.
 af fidelity
 af fidelity -o json
 ` + "`" + "`" + "`" + `
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Branch to inventory, defaulting to the checked out one. |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to check (default: the current branch). |
 
 ### ` + "`" + `af github` + "`" + `
 
-Connect this repository's pull requests to Antifailure.
+Run Antifailure on this repository's pull requests.
 
-The pull request integration runs in the repository's own GitHub Actions,
-because an environment needs Docker, Postgres and a browser beside the code
-under test, and the masked data stays inside the customer's own runner.
-
-One workflow file makes that happen, and these commands write it.
+Pull request checks run in your own GitHub Actions, so the masked data stays on
+your runner. They need one workflow file, and 'af github init' writes it.
 
 ` + "`" + "`" + "`" + `
 af github
@@ -22014,36 +21927,30 @@ af github init
 
 Subcommands:
 
-- [` + "`" + `af github init` + "`" + `](#af-github-init) Write the workflow that checks every pull request.
+- [` + "`" + `af github init` + "`" + `](#af-github-init) Write the GitHub Actions workflow that checks every pull request.
 
 ### ` + "`" + `af github init` + "`" + `
 
-Write the workflow that checks every pull request.
+Write the GitHub Actions workflow that checks every pull request.
 
-Writes .github/workflows/antifailure.yml, the same file af init writes when
-the checkout has a github.com remote, into a repository that already has a
-manifest. The file calls a reusable workflow in the antifailure repository, so
-it is short and rarely needs to change.
+Writes .github/workflows/antifailure.yml. You need an antifailure.yaml first.
+'af init' writes the same file when the repository has a github.com remote.
 
-It is safe to run twice. A file identical to the template is left as it is and
-said to be. A file that differs is left alone unless --force replaces it,
-because a workflow somebody edited is theirs.
+You can run it twice. It leaves a workflow file you edited alone unless you add
+--force. If antifailure.yaml has no github block, it adds one with three
+settings: the mode, whether to leave a comment, and the policy for forks.
 
-The manifest gains a github block when it has none, naming the three settings
-the file depends on: the mode, whether a comment is left, and the fork policy.
-
-Every secret the check can use is optional and is printed here by name, never
-by value. The one repository variable a hosted control plane needs is printed
-the same way.
+It then prints the names of the secrets and the variable the check can use.
+Every secret is optional, and values are never printed.
 
 ` + "`" + "`" + "`" + `
 af github init [flags]
 ` + "`" + "`" + "`" + `
 
 ` + "`" + "`" + "`" + `
-# Writes .github/workflows/antifailure.yml and names the optional secrets.
+# Write .github/workflows/antifailure.yml and list the optional secrets.
 af github init
-# Replace a workflow file somebody edited with the template.
+# Replace a workflow file you edited with the template.
 af github init --force
 ` + "`" + "`" + "`" + `
 
@@ -22053,14 +21960,14 @@ af github init --force
 
 ### ` + "`" + `af golden` + "`" + `
 
-Manage the masked copies branches are made from.
+Manage the masked copies of your production database.
 
-A refresh copies production, masks it, reads it back to check the masking, and
-publishes it only if that check passes.
+A golden is a masked copy of your production database. Each environment gets
+its own database, branched from a golden.
 
-A golden that fails verification is never published, so it cannot be branched,
-so no environment can ever hold it. That is enforced by the provider rather
-than by remembering to check.
+'af golden refresh' copies production, masks the data, then scans a sample for
+personal data. If the scan finds any, the copy is not published and no
+environment can use it.
 
 ` + "`" + "`" + "`" + `
 af golden
@@ -22072,48 +21979,39 @@ af golden list
 
 Subcommands:
 
-- [` + "`" + `af golden gc` + "`" + `](#af-golden-gc) List the goldens past the retention count, and remove them with --yes.
-- [` + "`" + `af golden list` + "`" + `](#af-golden-list) List the goldens that exist.
-- [` + "`" + `af golden pull` + "`" + `](#af-golden-pull) Bring a published golden onto this machine.
-- [` + "`" + `af golden refresh` + "`" + `](#af-golden-refresh) Copy production, mask it, verify it, and publish it.
-- [` + "`" + `af golden verify` + "`" + `](#af-golden-verify) Re-check a published golden.
+- [` + "`" + `af golden gc` + "`" + `](#af-golden-gc) Remove old masked copies. Lists them unless you add --yes.
+- [` + "`" + `af golden list` + "`" + `](#af-golden-list) List the masked copies that exist.
+- [` + "`" + `af golden pull` + "`" + `](#af-golden-pull) Download a published masked copy to this machine.
+- [` + "`" + `af golden refresh` + "`" + `](#af-golden-refresh) Copy production, mask it, check it and publish the masked copy.
+- [` + "`" + `af golden verify` + "`" + `](#af-golden-verify) Scan a masked copy for personal data again.
 
 ### ` + "`" + `af golden gc` + "`" + `
 
-List the goldens past the retention count, and remove them with --yes.
+Remove old masked copies. Lists them unless you add --yes.
 
-How many to keep comes from database.golden.retain in the manifest, so that
-every machine and every runner collects the same way. --keep overrides it for
-one run.
+Lists which masked copies would be removed and which would stay. Without --yes
+it removes nothing. Every branch of this project on this machine shares these
+copies, so read the list first.
 
-Run bare, it lists which versions it would remove and which it would keep, and
-removes nothing. --yes removes what the bare run listed. A golden is shared by
-every branch of this project on the machine, so the list is worth a look
-before it goes.
+It keeps the newest ones, as many as database.golden.retain says. --keep
+changes that number for one run. It never removes the newest verified copy, or a
+copy that an environment or a saved replay test case is using.
 
-Two versions are never removed. One is any version an environment is still
-branched from: taking away the copy something is running on breaks the
-environment rather than tidying it, and that refusal comes from the provider,
-which is the only thing that knows. The other is the newest verified golden,
-whatever the count says, because a project with nothing left to branch cannot
-bring an environment up at all, which is worse than the disk it saved.
-
-With --all, the command removes every golden of this project, including the
-newest verified one. The retention count is ignored. Without --yes it lists them
-and removes nothing. With --with-environments, it also removes the databases of
-environments still branched from a golden, so those goldens can go. The
-environments' own containers are not touched; run af down for them.
+--all removes every copy of this project, including the newest verified one, and
+ignores the number to keep. If an environment still uses a copy, --all --yes
+stops and removes nothing. Add --with-environments to delete those environments'
+databases too. Their containers stay, so run 'af down' for them.
 
 ` + "`" + "`" + "`" + `
 af golden gc [flags]
 ` + "`" + "`" + "`" + `
 
 ` + "`" + "`" + "`" + `
-# Lists which versions would go and which stay, and removes nothing.
+# List which copies would go and which would stay. Removes nothing.
 af golden gc
 af golden gc --yes
 af golden gc --keep 3 --yes
-# With --all, removes every golden including the newest verified one.
+# List, then remove, every copy, including the newest verified one.
 af golden gc --all
 af golden gc --all --yes
 af golden gc --all --yes --with-environments
@@ -22121,15 +22019,15 @@ af golden gc --all --yes --with-environments
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--all` + "`" + ` | ` + "`" + `false` + "`" + ` | Remove every golden of this project, the newest verified one included. Without --yes it lists them and removes nothing. |
-| ` + "`" + `--branch` + "`" + ` | - | Branch context to use, defaulting to the checked out one. |
-| ` + "`" + `--keep` + "`" + ` | ` + "`" + `0` + "`" + ` | How many of the newest goldens to keep, overriding database.golden.retain. |
-| ` + "`" + `--with-environments` + "`" + ` | ` + "`" + `false` + "`" + ` | With --all: also remove the database of every environment still branched from a golden, so those goldens can go. The environments' own containers are not touched; run af down for them. |
-| ` + "`" + `--yes` + "`" + ` | ` + "`" + `false` + "`" + ` | Remove what the plan lists. Without it nothing is removed. |
+| ` + "`" + `--all` + "`" + ` | ` + "`" + `false` + "`" + ` | Remove every masked copy of this project, including the newest verified one. Without --yes it lists them and removes nothing. |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch to use (default: the current branch). |
+| ` + "`" + `--keep` + "`" + ` | ` + "`" + `0` + "`" + ` | How many of the newest masked copies to keep, overriding database.golden.retain. |
+| ` + "`" + `--with-environments` + "`" + ` | ` + "`" + `false` + "`" + ` | With --all, also delete the database of every environment that uses a masked copy. The containers stay, so run af down for them. |
+| ` + "`" + `--yes` + "`" + ` | ` + "`" + `false` + "`" + ` | Remove what was listed. Without it nothing is removed. |
 
 ### ` + "`" + `af golden list` + "`" + `
 
-List the goldens that exist.
+List the masked copies that exist.
 
 ` + "`" + "`" + "`" + `
 af golden list [flags]
@@ -22141,24 +22039,19 @@ af golden list
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Branch context to use, defaulting to the checked out one. |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch to use (default: the current branch). |
 
 ### ` + "`" + `af golden pull` + "`" + `
 
-Bring a published golden onto this machine.
+Download a published masked copy to this machine.
 
-One machine holds the production credential and refreshes; every other machine
-pulls what it published and never reads production at all. That is what
-database.golden.storage and storage_url are for.
+Lets one machine read production and share the masked copy with the others. A
+machine that pulls never needs access to production. Set the shared store with
+database.golden.storage and storage_url in antifailure.yaml.
 
-With no version, the newest complete one is taken. A version is complete when
-its attestation is in the store: the dump is written first and the attestation
-second, so a version with only a dump is a publish that did not finish, and it
-is invisible here rather than offered.
-
-A pulled golden is NOT trusted because it came from the store. The verification
-scan runs again, here, against the database that actually arrived. A pull that
-skipped it would make the store a way to get an unverified database branched.
+Without a version it takes the newest complete one. After the download it scans
+the data for personal data again on this machine. If the scan fails, the copy
+cannot be used.
 
 ` + "`" + "`" + "`" + `
 af golden pull [version] [flags]
@@ -22171,11 +22064,11 @@ af golden pull gv_20260830044013_74234e98
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Branch context to use, defaulting to the checked out one. |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch to use (default: the current branch). |
 
 ### ` + "`" + `af golden refresh` + "`" + `
 
-Copy production, mask it, verify it, and publish it.
+Copy production, mask it, check it and publish the masked copy.
 
 ` + "`" + "`" + "`" + `
 af golden refresh [flags]
@@ -22187,18 +22080,15 @@ af golden refresh
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Branch context to use, defaulting to the checked out one. |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch to use (default: the current branch). |
 
 ### ` + "`" + `af golden verify` + "`" + `
 
-Re-check a published golden.
+Scan a masked copy for personal data again.
 
-Branches the golden, reads it back with the detectors, and removes the branch
-whether or not the check passed.
-
-Worth doing because a golden published under one set of rules is not verified
-under another, and because a golden that arrives by import was never checked
-here at all.
+Makes a temporary database from the masked copy, scans it for personal data,
+then deletes the temporary database. Run it after you change your masking
+rules. Exits 7 when the scan finds personal data.
 
 ` + "`" + "`" + "`" + `
 af golden verify <version> [flags]
@@ -22210,18 +22100,15 @@ af golden verify gv_20260830044013_74234e98
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Branch context to use, defaulting to the checked out one. |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch to use (default: the current branch). |
 
 ### ` + "`" + `af inbox` + "`" + `
 
-Read the mail and messages the environment sent.
+Read the email and messages your app tried to send.
 
-Every message a captured provider was asked to send is recorded here instead of
-being delivered. Nobody receives anything, and the workflow that was waiting on
-it can carry on.
-
-The link and code are extracted for you, because an agent following a magic
-link should not have to parse HTML to find it.
+When your app sends a message through a captured provider, it is saved here and
+never delivered. Links and codes are pulled out for you, so a test can follow a
+sign-in link without parsing the email.
 
 ` + "`" + "`" + "`" + `
 af inbox
@@ -22234,8 +22121,8 @@ af inbox list
 Subcommands:
 
 - [` + "`" + `af inbox get` + "`" + `](#af-inbox-get) Show one message in full.
-- [` + "`" + `af inbox list` + "`" + `](#af-inbox-list) List what the environment sent.
-- [` + "`" + `af inbox wait` + "`" + `](#af-inbox-wait) Block until a matching message arrives.
+- [` + "`" + `af inbox list` + "`" + `](#af-inbox-list) List the messages your app tried to send.
+- [` + "`" + `af inbox wait` + "`" + `](#af-inbox-wait) Wait until a matching message arrives.
 
 ### ` + "`" + `af inbox get` + "`" + `
 
@@ -22251,12 +22138,12 @@ af inbox get 1
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Branch to read, defaulting to the checked out one. |
-| ` + "`" + `--reveal` + "`" + ` | ` + "`" + `false` + "`" + ` | Print codes, links and message bodies. Off by default so a log never holds a single use value. |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to read (default: the current branch). |
+| ` + "`" + `--reveal` + "`" + ` | ` + "`" + `false` + "`" + ` | Print codes, links and message bodies. Hidden by default, to keep them out of your logs. |
 
 ### ` + "`" + `af inbox list` + "`" + `
 
-List what the environment sent.
+List the messages your app tried to send.
 
 ` + "`" + "`" + "`" + `
 af inbox list [flags]
@@ -22269,50 +22156,47 @@ af inbox list --to ada@example.com --limit 5
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Branch to read, defaulting to the checked out one. |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to read (default: the current branch). |
 | ` + "`" + `--limit` + "`" + ` | ` + "`" + `50` + "`" + ` | How many messages to show. |
-| ` + "`" + `--reveal` + "`" + ` | ` + "`" + `false` + "`" + ` | Print codes, links and message bodies. Off by default so a log never holds a single use value. |
-| ` + "`" + `--to` + "`" + ` | - | Only messages addressed to this recipient. |
+| ` + "`" + `--reveal` + "`" + ` | ` + "`" + `false` + "`" + ` | Print codes, links and message bodies. Hidden by default, to keep them out of your logs. |
+| ` + "`" + `--to` + "`" + ` | - | Only messages sent to this address. |
 
 ### ` + "`" + `af inbox wait` + "`" + `
 
-Block until a matching message arrives.
+Wait until a matching message arrives.
 
-Waits for a message, checking what already arrived first.
+Waits for a message that matches. It looks at messages that already arrived
+first.
 
-That order matters. The message has usually been sent before anybody starts
-waiting for it, and a wait that only looks forward is how a test passes on a
-slow machine and fails on a fast one.
-
-For a persona that signs in by a mailed code or link this command returns the
-newest code issued after the wait began or after since. When none has arrived
-it asks the branch auth for one once and waits out the per address cooldown
-within timeout. af inbox list never makes a code.
+Some test users sign in with an emailed code or link. For them, it returns the
+newest one sent after the wait began, or after --since. If there is none, it asks the
+environment's auth service for one. Use --no-mint to stop it asking. Auth
+services limit how often they send to one address, so allow enough --timeout.
 
 ` + "`" + "`" + "`" + `
 af inbox wait [flags]
 ` + "`" + "`" + "`" + `
 
 ` + "`" + "`" + "`" + `
-# Blocks until the message arrives, or the timeout runs out.
+# Wait until the message arrives or the time runs out.
 af inbox wait --to ada@example.com
 af inbox wait --subject 'Verify your email' --timeout 60s
 ` + "`" + "`" + "`" + `
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Branch to read, defaulting to the checked out one. |
-| ` + "`" + `--no-mint` + "`" + ` | ` + "`" + `false` + "`" + ` | Only wait for what already arrived, do not mint a code. |
-| ` + "`" + `--persona` + "`" + ` | - | Wait for a message for this persona by name. |
-| ` + "`" + `--reveal` + "`" + ` | ` + "`" + `false` + "`" + ` | Print codes, links and message bodies. Off by default so a log never holds a single use value. |
-| ` + "`" + `--since` + "`" + ` | ` + "`" + `0` + "`" + ` | Only messages with sequence greater than this. |
-| ` + "`" + `--subject` + "`" + ` | - | Wait for a subject containing this text. |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to read (default: the current branch). |
+| ` + "`" + `--no-mint` + "`" + ` | ` + "`" + `false` + "`" + ` | Do not ask for a new code. Only wait for messages your app sends. |
+| ` + "`" + `--persona` + "`" + ` | - | Wait for a message to this test user, by name. |
+| ` + "`" + `--reveal` + "`" + ` | ` + "`" + `false` + "`" + ` | Print codes, links and message bodies. Hidden by default, to keep them out of your logs. |
+| ` + "`" + `--since` + "`" + ` | ` + "`" + `0` + "`" + ` | Only messages with a sequence number above this. |
+| ` + "`" + `--subject` + "`" + ` | - | Wait for a subject that contains this text. |
 | ` + "`" + `--timeout` + "`" + ` | ` + "`" + `1m0s` + "`" + ` | How long to wait. |
-| ` + "`" + `--to` + "`" + ` | - | Wait for a message addressed to this recipient. |
+| ` + "`" + `--to` + "`" + ` | - | Wait for a message sent to this address. |
 
 ### ` + "`" + `af incident` + "`" + `
 
-Inspect captured agent evidence and save an immutable replay scenario.
+Save a real failure of your AI agent as a test case.
 
 ` + "`" + "`" + "`" + `
 af incident
@@ -22325,14 +22209,14 @@ af incident inspect billing-failure
 
 Subcommands:
 
-- [` + "`" + `af incident import` + "`" + `](#af-incident-import) Import an SDK capture into this project's local evidence store.
-- [` + "`" + `af incident inspect` + "`" + `](#af-incident-inspect) Read retained incident content and missing dependencies.
-- [` + "`" + `af incident list` + "`" + `](#af-incident-list) List incidents without hiding malformed records.
-- [` + "`" + `af incident save` + "`" + `](#af-incident-save) Freeze an incident, a verified golden and distinct failure/fix assertions.
+- [` + "`" + `af incident import` + "`" + `](#af-incident-import) Import a failure recorded by the SDK into this project.
+- [` + "`" + `af incident inspect` + "`" + `](#af-incident-inspect) Show one recorded failure and what is missing from it.
+- [` + "`" + `af incident list` + "`" + `](#af-incident-list) List the imported failures, including damaged records.
+- [` + "`" + `af incident save` + "`" + `](#af-incident-save) Save a failure as a test case, with the wrong and the right result.
 
 ### ` + "`" + `af incident import` + "`" + `
 
-Import an SDK capture into this project's local evidence store.
+Import a failure recorded by the SDK into this project.
 
 ` + "`" + "`" + "`" + `
 af incident import <capture.json>
@@ -22344,7 +22228,7 @@ af incident import capture.json
 
 ### ` + "`" + `af incident inspect` + "`" + `
 
-Read retained incident content and missing dependencies.
+Show one recorded failure and what is missing from it.
 
 ` + "`" + "`" + "`" + `
 af incident inspect <id>
@@ -22356,7 +22240,7 @@ af incident inspect billing-failure
 
 ### ` + "`" + `af incident list` + "`" + `
 
-List incidents without hiding malformed records.
+List the imported failures, including damaged records.
 
 ` + "`" + "`" + "`" + `
 af incident list
@@ -22368,7 +22252,7 @@ af incident list
 
 ### ` + "`" + `af incident save` + "`" + `
 
-Freeze an incident, a verified golden and distinct failure/fix assertions.
+Save a failure as a test case, with the wrong and the right result.
 
 ` + "`" + "`" + "`" + `
 af incident save <id> [flags]
@@ -22380,52 +22264,30 @@ af incident save billing-failure --scenario billing --pointer /recommendation --
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--endpoint` + "`" + ` | ` + "`" + `/af-replay` + "`" + ` | Explicitly enabled application replay endpoint. |
-| ` + "`" + `--expected` + "`" + ` | - | JSON value the fix must produce. |
-| ` + "`" + `--golden` + "`" + ` | - | Pin a verified golden; defaults to the capture reference. |
-| ` + "`" + `--original` + "`" + ` | - | JSON value that identifies the original failure. |
-| ` + "`" + `--owner` + "`" + ` | ` + "`" + `local` + "`" + ` | Owner of the regression case. |
-| ` + "`" + `--pointer` + "`" + ` | - | JSON pointer into the agent outcome. |
-| ` + "`" + `--scenario` + "`" + ` | - | Name the immutable scenario. |
-| ` + "`" + `--table` + "`" + ` | - | Relevant database tables to compare. |
+| ` + "`" + `--endpoint` + "`" + ` | ` + "`" + `/af-replay` + "`" + ` | Path in your app that handles the replay. Your app must turn it on. |
+| ` + "`" + `--expected` + "`" + ` | - | The right value, as JSON. The fix must produce it. |
+| ` + "`" + `--golden` + "`" + ` | - | Verified masked copy (golden) to use (default: the one named in the recording). |
+| ` + "`" + `--original` + "`" + ` | - | The wrong value, as JSON. |
+| ` + "`" + `--owner` + "`" + ` | ` + "`" + `local` + "`" + ` | Who owns this test case. |
+| ` + "`" + `--pointer` + "`" + ` | - | JSON pointer to the value to check in the agent's result. |
+| ` + "`" + `--scenario` + "`" + ` | - | Name for the test case. It cannot be changed later. |
+| ` + "`" + `--table` + "`" + ` | - | Database tables to compare. |
 
 ### ` + "`" + `af init` + "`" + `
 
-Read the repository and write antifailure.yaml.
+Read your repository and write antifailure.yaml.
 
-Detection reads the repository and proposes a manifest: the services it found,
-the port each listens on, the migration command, and, most usefully, a network
-policy derived from the SDKs you depend on.
+Reads your repository and writes a first antifailure.yaml: your services, their
+ports, your migration command, and network rules based on the SDKs you use. It
+never runs your code. Each setting names the file it came from.
 
-It never runs anything from the repository. Everything it reports names the
-file it came from, so you can check the reasoning rather than trust it.
+When it is not sure, it asks. A common question is whether a Dockerfile in a
+subdirectory builds from that directory or from the repository root.
 
-Anything detection is not sure about becomes a question rather than a silent
-guess, because a manifest you have to audit is worth less than one you can
-read.
-
-A service is identified by the directory it is built and run from, not by its
-name, because every source spells the name differently: a Dockerfile and a
-language analyzer use the directory, a compose file uses its own key, a
-Procfile uses the process name, and a package manifest uses the package. One
-application described by several of those is one service, and the name it keeps
-comes from the source that identifies an application best, a package manifest
-ahead of a compose key ahead of a Procfile process ahead of the directory.
-Where one source declares two services in a directory, which is what a compose
-file with a web and an admin container on one build context is, they stay two.
-
-A Dockerfile in a subdirectory is built either from that directory, which is
-what 'docker build <dir>' does, or from the repository root, which is what a
-monorepo image reaching a lockfile at the top of the tree needs. Its COPY lines
-say which: a path that exists beside the Dockerfile and not at the root means
-the directory, and one that exists only at the root means the root. Where they
-do not settle it, this is a question rather than a default, because building
-from the wrong one either fails on a missing path or, with COPY . ., succeeds
-and produces an image assembled from the wrong directory.
-
---answer settles a question, and also overrides a value detection read with
-confidence, such as a port an EXPOSE line named. An id naming nothing is
-refused with the ids that would have worked rather than dropped in silence.
+Use --answer id=value to answer a question ahead of time, or to change a value
+it detected, such as a port. An unknown id is refused, with a list of the valid
+ones. Services that share one directory are treated as one service, unless a
+single file such as a compose file declares them separately.
 
 ` + "`" + "`" + "`" + `
 af init [flags]
@@ -22438,74 +22300,62 @@ af init --non-interactive --answer database.present=yes
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--answer` + "`" + ` | - | Answer a question, or override a detected value, as id=value. Repeatable. |
-| ` + "`" + `--force` + "`" + ` | ` + "`" + `false` + "`" + ` | Replace an existing antifailure.yaml with a fresh detection; nothing is merged and its edits are lost. |
-| ` + "`" + `--non-interactive` + "`" + ` | ` + "`" + `false` + "`" + ` | Do not ask questions; accept every default and report what was assumed. |
+| ` + "`" + `--answer` + "`" + ` | - | Answer a question, or change a detected value, as id=value. Repeatable. |
+| ` + "`" + `--force` + "`" + ` | ` + "`" + `false` + "`" + ` | Replace an existing antifailure.yaml. Your edits to it are lost. |
+| ` + "`" + `--non-interactive` + "`" + ` | ` + "`" + `false` + "`" + ` | Do not ask questions. Use every default and report what was assumed. |
 
 ### ` + "`" + `af insights` + "`" + `
 
-What Postgres can tell you about this change before anybody clicks anything.
+Check your migrations and queries against production-like data.
 
-A branch is a real database with production's shape in it, which makes some
-questions answerable without running the application at all.
+Runs your migrations on a temporary copy of the masked database and times each
+statement, so you see a slow migration before you deploy. It also compares query
+plans before and after, and compares this environment's queries with a report
+you saved from your base branch.
 
-The migrations are rehearsed against a throwaway branch and every statement is
-timed, so a migration that takes four seconds on an empty test database and
-ninety on production row counts is visible before the deploy window rather than
-during it. The plans on that branch are compared before and after, which is how
-a sequential scan appearing where an index scan was gets found. And the queries
-this environment ran are compared against a report saved on the base branch.
+If a migration removes something, it also runs your previous release against the
+migrated database. During a rolling deploy, both releases use that database.
 
-Where the migrations take something away, the previous release is built and run
-against the migrated branch as well, because a rolling deploy leaves both
-releases talking to the same database for the length of the window and nothing
-else here checks that. It exits non zero only when a workflow passes without
-the migrations and fails with them.
-
-It says what it could not measure, and it names any check the manifest turned
-off. A report that silently omits a check reads exactly like a check that found
-nothing.
+Exits 5 when a migration fails and 8 when the previous release breaks. Exits 7
+when your migrations could not be tested. Checks you turned off are listed by
+name.
 
 ` + "`" + "`" + "`" + `
 af insights [flags]
 ` + "`" + "`" + "`" + `
 
 ` + "`" + "`" + "`" + `
-# Rehearses the migration against a branch of the golden.
+# Test your migrations on a temporary copy of the masked data.
 af insights
-# Save a report on the base branch, compare against it on this one.
+# Save a report on the base branch, then compare with it on yours.
 af insights --save baseline.json
 af insights --baseline baseline.json
 ` + "`" + "`" + "`" + `
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--against` + "`" + ` | - | Which commit the previous release is, overriding the manifest. |
-| ` + "`" + `--baseline` + "`" + ` | - | Compare against a report saved earlier. |
-| ` + "`" + `--branch` + "`" + ` | - | Branch to read, defaulting to the checked out one. |
+| ` + "`" + `--against` + "`" + ` | - | Commit of the previous release, overriding antifailure.yaml. |
+| ` + "`" + `--baseline` + "`" + ` | - | Compare with a report you saved earlier. |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to read (default: the current branch). |
 | ` + "`" + `--limit` + "`" + ` | ` + "`" + `20` + "`" + ` | How many queries to show. |
-| ` + "`" + `--no-rehearsal` + "`" + ` | ` + "`" + `false` + "`" + ` | Skip the migration rehearsal, which is the only check that makes a second branch. |
+| ` + "`" + `--no-rehearsal` + "`" + ` | ` + "`" + `false` + "`" + ` | Skip running the migrations. No temporary database is made. |
 | ` + "`" + `--runner` + "`" + ` | - | Path to the runner's entry point. |
-| ` + "`" + `--save` + "`" + ` | - | Save this report to compare against later. |
+| ` + "`" + `--save` + "`" + ` | - | Save this report to compare with later. |
 
 ### ` + "`" + `af invariants` + "`" + `
 
-Ask the data the questions the manifest declares.
+Run your data checks against this environment's database.
 
-An invariant is a read only statement that must return no rows, asked of the
-branch, so that a flow which appears to succeed while corrupting data is caught
-by the data rather than by the screen.
+An invariant is a SQL query that must return no rows, such as "orders with no
+customer". It catches a flow that looks fine on screen and saves bad data. List
+them under invariants in antifailure.yaml.
 
-They are asked automatically after the workflows in 'af test' and 'af ci'. This
-runs them on their own, which is what you want while writing one, or after a
-migration, or when a run failed and you want to know whether the data is the
-reason.
+'af test' and 'af ci' run them after your workflows. Use this command to run
+them on their own. Each query runs in a read-only transaction with its own time
+limit, so it cannot change data.
 
-Every statement runs inside a transaction opened READ ONLY, so a write is
-refused by Postgres rather than trusted not to happen, and each one has its own
-timeout. Rows returned means the invariant is violated, and the rows are the
-evidence: they are printed, because a check that tells you something is wrong
-without telling you which rows has told you to go and do the work yourself.
+If a query returns rows, the rows are printed and the command exits 8. If a
+query could not run, policy.unevaluated decides whether the command fails.
 
 ` + "`" + "`" + "`" + `
 af invariants [flags]
@@ -22517,22 +22367,20 @@ af invariants
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Branch to ask, defaulting to the checked out one. |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to check (default: the current branch). |
 
 ### ` + "`" + `af license` + "`" + `
 
 Show the license status of this installation.
 
-This is the community edition. It has no license and needs none.
+The community edition has no license and needs none. It includes masked
+environments, blocked outside calls, captured email, agents, load tests,
+insights and cleanup. None of it expires.
 
-Everything the engine does is here and stays here: masked environments, sealed
-egress, captured mail, agents, load, insights, and teardown. None of it expires
-and none of it phones home.
-
-A license adds the enterprise edition, which is a separate binary built from
-the ee directory of the same repository: single sign on, SCIM, custom roles,
-SIEM streaming, organization wide policy enforcement, customer owned runtime
-clusters, enterprise secret managers, and billing.
+The enterprise edition is a separate program, built from the ee directory of
+the same repository. It adds single sign on, SCIM, custom roles, SIEM streaming,
+organization wide policy, customer owned runtime clusters, enterprise secret
+managers and billing.
 
 ` + "`" + "`" + "`" + `
 af license
@@ -22544,13 +22392,13 @@ af license status
 
 Subcommands:
 
-- [` + "`" + `af license install` + "`" + `](#af-license-install) Install an enterprise license key.
-- [` + "`" + `af license remove` + "`" + `](#af-license-remove) Remove the installed license key.
-- [` + "`" + `af license status` + "`" + `](#af-license-status) What this installation is licensed for.
+- [` + "`" + `af license install` + "`" + `](#af-license-install) Show how to set an enterprise license key. Stores nothing.
+- [` + "`" + `af license remove` + "`" + `](#af-license-remove) Show how to stop using an enterprise license key.
+- [` + "`" + `af license status` + "`" + `](#af-license-status) Show what this installation is licensed for.
 
 ### ` + "`" + `af license install` + "`" + `
 
-Install an enterprise license key.
+Show how to set an enterprise license key. Stores nothing.
 
 ` + "`" + "`" + "`" + `
 af license install <key>
@@ -22562,7 +22410,7 @@ af license install AF-LICENSE-KEY
 
 ### ` + "`" + `af license remove` + "`" + `
 
-Remove the installed license key.
+Show how to stop using an enterprise license key.
 
 ` + "`" + "`" + "`" + `
 af license remove
@@ -22574,7 +22422,7 @@ af license remove
 
 ### ` + "`" + `af license status` + "`" + `
 
-What this installation is licensed for.
+Show what this installation is licensed for.
 
 ` + "`" + "`" + "`" + `
 af license status
@@ -22586,16 +22434,16 @@ af license status
 
 ### ` + "`" + `af load` + "`" + `
 
-Send traffic shaped like production's at the environment.
+Send production-like traffic to the environment.
 
-A weighted mix rather than one endpoint at a fixed rate. Hammering one endpoint
-proves that endpoint is fast, which nobody doubted; what breaks under real
-traffic is the mix, and the page nobody thinks about that is nine percent of
-requests.
+Sends a mix of requests in the proportions your production traffic has, so you
+can see which routes slow down or fail.
 
-Every route is treated as unsafe until the manifest names it safe. A generator
-that finds POST /checkout in an access log and exercises it four hundred times
-is a generator that charges four hundred cards.
+A route from your traffic data is only sent when load.safe_routes in
+antifailure.yaml lists it. Leave out routes that charge a card or send email.
+
+Exits 8 when a limit you set is exceeded. Exits 3 when you set a p95 limit and
+there was no production number to compare with.
 
 ` + "`" + "`" + "`" + `
 af load
@@ -22607,70 +22455,41 @@ af load smoke
 
 Subcommands:
 
-- [` + "`" + `af load compare` + "`" + `](#af-load-compare) Run the same traffic against the base branch too, and report what moved.
-- [` + "`" + `af load run` + "`" + `](#af-load-run) Run the full load profile.
-- [` + "`" + `af load scenario` + "`" + `](#af-load-scenario) Run the declared journeys against the environment.
-- [` + "`" + `af load smoke` + "`" + `](#af-load-smoke) Send a short burst, to check the environment answers under any load at all.
-- [` + "`" + `af load sql` + "`" + `](#af-load-sql) Run a concurrent SQL workload against the branch's database.
+- [` + "`" + `af load compare` + "`" + `](#af-load-compare) Compare your change's speed with the base branch.
+- [` + "`" + `af load run` + "`" + `](#af-load-run) Send production-like traffic for a minute.
+- [` + "`" + `af load scenario` + "`" + `](#af-load-scenario) Send your scripted sequences of requests, many at once.
+- [` + "`" + `af load smoke` + "`" + `](#af-load-smoke) Send a short burst of requests to check that every route answers.
+- [` + "`" + `af load sql` + "`" + `](#af-load-sql) Load test the environment's database directly with SQL.
 
 ### ` + "`" + `af load compare` + "`" + `
 
-Run the same traffic against the base branch too, and report what moved.
+Compare your change's speed with the base branch.
 
-Brings a second environment up from the base revision, branches the same golden
-for both so they answer queries over identical rows, sends both the same
-weighted mix in the same order under the same seed, and reports every route and
-every run wide number that moved.
+Starts a second environment from your base branch, sends both the same requests
+and reports what got slower. Both start from the same masked data. Use this to
+learn whether your change made a route slower. 'af load run' compares with
+production instead.
 
-This is the base branch comparison. It is a different question from the one
-'af load run' answers: that measures one build against what production serves,
-using the per route p95 in your traffic source, and it is the right question
-when you want to know whether a route is slower than the fleet. This one
-measures this build against the last one, which is the right question when you
-want to know whether your change made it slower.
+Each side gets a short warm-up that is not counted, then the two take turns in
+rounds. Each route's result comes with a margin of error at 90 percent
+confidence across all routes. If your limit falls inside that margin, the result
+is "too close to say". More rounds or a longer --duration makes the margin
+smaller.
 
-Each side is first sent a short warm-up that is thrown away, which takes the
-first request of every route out of the numbers. Then each side is sent the mix
-in rounds, interleaved so that neither side always goes first, with the same
-seed for both sides in each round.
+A difference fails the command only when load.comparison.thresholds sets a
+limit for it. It then exits 8. It exits 3 when none of your limits could be
+measured.
 
-Each route is judged ROUND AGAINST ROUND. Every round is a small comparison of
-its own, and the change is measured from how those comparisons agreed, with an
-interval as wide as the host's own noise between rounds. The intervals hold at
-ninety percent for every route together. A limit inside a route's interval is
-neither a pass nor a fail, and the report prints the smallest change that route
-could have shown on this host, so on a noisy machine the answer is "too close
-to say" rather than a regression that is not there. More rounds or a longer
-duration narrows it.
+With --sql it compares transactions sent straight to each database. This needs
+a load.sql block. It reports p50, p95 and p99 for each transaction and
+statement, and committed transactions a second.
 
-What it still cannot control is printed with every report rather than left
-implied. The rounds are sequential, because two environments sending traffic
-at once on one host would contend with each other and measure that instead.
-A difference is a difference, and a threshold under load.comparison.thresholds
-is what turns one into a verdict.
+With --image and --baseline-image it compares two database images under the same
+app. Each defaults to database.image. Both use one masked copy, so an image that
+cannot open data written by the other is reported as a finding.
 
-With --sql it compares the concurrent SQL workload instead: clients running
-whole transactions against each build's own database rather than requests
-against its application. Same mix, built once on this build so that neither
-side reads its own pg_stat_statements, same client count, same think time and
-the same per round seed. The unit of comparison becomes the transaction and
-the statement inside it, and each one reports p50, p95 and p99 on both sides.
-Throughput becomes committed transactions a second, judged against the same
-load.comparison.thresholds.throughput_drop. It needs a load.sql block and
-refuses without one.
-
-With --image and --baseline-image it compares two builds of the DATABASE rather
-than two builds of the application. Each defaults to the manifest's
-database.image, so naming one varies that side alone. When only the images
-differ the two sides run the same application revision, built from the same
-tree, and the base being the same commit is then allowed rather than refused:
-that is what makes the difference the database's. There is still one golden, so
-one build wrote its data directory and the other opens it, and a build that
-cannot open the other's data directory is reported as that finding rather than
-as an environment that would not start. The report names which axis differed.
-
-The base environment is torn down unless --keep says otherwise. The
-environment for this build is left running whether or not this brought it up.
+The base environment is deleted at the end unless you add --keep. Your own
+environment keeps running.
 
 ` + "`" + "`" + "`" + `
 af load compare [flags]
@@ -22686,57 +22505,56 @@ af load compare --seed 7 --keep
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--baseline` + "`" + ` | - | Revision to compare against, overriding load.comparison.base_ref. |
-| ` + "`" + `--baseline-image` + "`" + ` | - | Database image the base side runs, overriding database.image. With --image this compares two database builds over one golden. |
-| ` + "`" + `--branch` + "`" + ` | - | Branch to compare, defaulting to the checked out one. |
-| ` + "`" + `--concurrency` + "`" + ` | ` + "`" + `8` + "`" + ` | Clients each side runs at once, overriding load.sql.clients. Needs --sql. |
-| ` + "`" + `--duration` + "`" + ` | ` + "`" + `0s` + "`" + ` | How long to send for on each side, overriding the manifest. |
-| ` + "`" + `--image` + "`" + ` | - | Database image this build runs, overriding database.image. The application is unchanged. |
-| ` + "`" + `--keep` + "`" + ` | ` + "`" + `false` + "`" + ` | Leave the base environment up, for looking at a difference. |
-| ` + "`" + `--report` + "`" + ` | - | Write the comparison here as well as to the terminal. |
-| ` + "`" + `--rounds` + "`" + ` | ` + "`" + `0` + "`" + ` | Interleaved rounds per side, 16 when not set. 1 measures each side once, base first. |
-| ` + "`" + `--scale` + "`" + ` | ` + "`" + `0` + "`" + ` | Fraction of production's arrival rate to send at each side, overriding the manifest. |
-| ` + "`" + `--seed` + "`" + ` | ` + "`" + `0` + "`" + ` | Seed for the request sequence. The same seed is used on both sides. |
-| ` + "`" + `--sql` + "`" + ` | ` + "`" + `false` + "`" + ` | Compare the SQL workload from load.sql instead of the HTTP mix. |
+| ` + "`" + `--baseline` + "`" + ` | - | Git ref to compare against, overriding load.comparison.base_ref. |
+| ` + "`" + `--baseline-image` + "`" + ` | - | Database image for the base side, overriding database.image. With --image this compares two database builds on the same data. |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch to compare (default: the current branch). |
+| ` + "`" + `--concurrency` + "`" + ` | ` + "`" + `8` + "`" + ` | How many clients each side runs at once, overriding load.sql.clients. Needs --sql. |
+| ` + "`" + `--duration` + "`" + ` | ` + "`" + `0s` + "`" + ` | How long to send traffic to each side, overriding antifailure.yaml. |
+| ` + "`" + `--image` + "`" + ` | - | Database image for your side, overriding database.image. Your app stays the same. |
+| ` + "`" + `--keep` + "`" + ` | ` + "`" + `false` + "`" + ` | Keep the base environment running, so you can look into a difference. |
+| ` + "`" + `--report` + "`" + ` | - | Also write the comparison to this file. |
+| ` + "`" + `--rounds` + "`" + ` | ` + "`" + `0` + "`" + ` | Rounds per side, 16 when not set. 1 measures each side once, base first. |
+| ` + "`" + `--scale` + "`" + ` | ` + "`" + `0` + "`" + ` | Fraction of production's request rate to send to each side, overriding antifailure.yaml. |
+| ` + "`" + `--seed` + "`" + ` | ` + "`" + `0` + "`" + ` | Seed for the order of requests. Both sides use the same one. |
+| ` + "`" + `--sql` + "`" + ` | ` + "`" + `false` + "`" + ` | Compare the SQL workload from load.sql in place of HTTP requests. |
 | ` + "`" + `--think-time` + "`" + ` | ` + "`" + `0s` + "`" + ` | How long a client waits between transactions, overriding load.sql.think_time. Needs --sql. |
 | ` + "`" + `--transactions` + "`" + ` | ` + "`" + `0` + "`" + ` | Transactions each client runs, split across the rounds, overriding load.sql.transactions. Needs --sql. |
-| ` + "`" + `--warmup` + "`" + ` | ` + "`" + `0s` + "`" + ` | Mix sent at each side and discarded before measuring, 5s when not set. 0s sends none. |
+| ` + "`" + `--warmup` + "`" + ` | ` + "`" + `0s` + "`" + ` | Warm-up traffic sent to each side and not counted, 5s when not set. 0s sends none. |
 
 ### ` + "`" + `af load run` + "`" + `
 
-Run the full load profile.
+Send production-like traffic for a minute.
 
 ` + "`" + "`" + "`" + `
 af load run [flags]
 ` + "`" + "`" + "`" + `
 
 ` + "`" + "`" + "`" + `
-# A weighted mix, not one endpoint at a fixed rate.
+# Send the mix of routes from your traffic data.
 af load run
 af load run --duration 60s --scale 2
 ` + "`" + "`" + "`" + `
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Branch to send at, defaulting to the checked out one. |
-| ` + "`" + `--duration` + "`" + ` | ` + "`" + `1m0s` + "`" + ` | How long to send for. |
-| ` + "`" + `--scale` + "`" + ` | ` + "`" + `1` + "`" + ` | Multiplier on production's rate. |
-| ` + "`" + `--seed` + "`" + ` | ` + "`" + `1` + "`" + ` | Makes two runs send the same sequence. |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to test (default: the current branch). |
+| ` + "`" + `--duration` + "`" + ` | ` + "`" + `1m0s` + "`" + ` | How long to send traffic. |
+| ` + "`" + `--scale` + "`" + ` | ` + "`" + `1` + "`" + ` | Multiplier on production's request rate. |
+| ` + "`" + `--seed` + "`" + ` | ` + "`" + `1` + "`" + ` | Use the same number to send the same requests again. |
 
 ### ` + "`" + `af load scenario` + "`" + `
 
-Run the declared journeys against the environment.
+Send your scripted sequences of requests, many at once.
 
-A scenario is an ordered journey rather than a mix: open the billing page, ask
-for the subscription, submit, and submit again three hundred milliseconds later
-because the first one felt slow. Sessions walk it at once, and one scenario can
-start after another so a burst arrives while something else is already running.
+A scenario is a list of HTTP requests sent in order, such as opening the billing
+page and then submitting it twice. Many sessions run it at the same time.
+Scenarios are declared under load in antifailure.yaml.
 
-The requests are HTTP. Clicking a button is 'af test' and the browser agents;
-this is what the load generator can send, at the concurrency load runs at.
+Every route must be listed in load.safe_routes. If one is not, the scenario is
+blocked and nothing is sent. To click through pages in a browser, use 'af test'.
 
-Every step is checked against load.safe_routes before anything is sent, so a
-scenario that names an undeclared route is blocked rather than run.
+Exits 8 when a check in a scenario fails. Exits 3 when a scenario was blocked or
+a check could not be measured.
 
 ` + "`" + "`" + "`" + `
 af load scenario [flags]
@@ -22749,16 +22567,16 @@ af load scenario --only checkout --concurrency 20
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Branch to send at, defaulting to the checked out one. |
-| ` + "`" + `--concurrency` + "`" + ` | ` + "`" + `20` + "`" + ` | Ceiling on requests in flight. |
-| ` + "`" + `--only` + "`" + ` | - | Run just these scenarios, by name. |
-| ` + "`" + `--seed` + "`" + ` | ` + "`" + `1` + "`" + ` | Makes two runs send the same schedule. |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to test (default: the current branch). |
+| ` + "`" + `--concurrency` + "`" + ` | ` + "`" + `20` + "`" + ` | The most requests to have running at once. |
+| ` + "`" + `--only` + "`" + ` | - | Run only these scenarios, by name. |
+| ` + "`" + `--seed` + "`" + ` | ` + "`" + `1` + "`" + ` | Use the same number to send the same schedule again. |
 
 ### ` + "`" + `af load smoke` + "`" + `
 
-Send a short burst, to check the environment answers under any load at all.
+Send a short burst of requests to check that every route answers.
 
-Every safe route is sent once, so a route you named is checked even when the burst is short.
+Sends each route in load.safe_routes at least once, even when the burst is short.
 
 ` + "`" + "`" + "`" + `
 af load smoke [flags]
@@ -22770,50 +22588,37 @@ af load smoke
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Branch to send at, defaulting to the checked out one. |
-| ` + "`" + `--duration` + "`" + ` | ` + "`" + `10s` + "`" + ` | How long to send for. |
-| ` + "`" + `--scale` + "`" + ` | ` + "`" + `0.1` + "`" + ` | Multiplier on production's rate. |
-| ` + "`" + `--seed` + "`" + ` | ` + "`" + `1` + "`" + ` | Makes two runs send the same sequence. |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to test (default: the current branch). |
+| ` + "`" + `--duration` + "`" + ` | ` + "`" + `10s` + "`" + ` | How long to send traffic. |
+| ` + "`" + `--scale` + "`" + ` | ` + "`" + `0.1` + "`" + ` | Multiplier on production's request rate. |
+| ` + "`" + `--seed` + "`" + ` | ` + "`" + `1` + "`" + ` | Use the same number to send the same requests again. |
 
 ### ` + "`" + `af load sql` + "`" + `
 
-Run a concurrent SQL workload against the branch's database.
+Load test the environment's database directly with SQL.
 
-Clients, each on its own connection, running whole transactions against the
-database directly rather than through the application.
+Runs many clients at once, each sending whole transactions straight to the
+database. Use it to test a change to an index, a query or a database setting. To
+test your app, use 'af load run'.
 
-Everything else this engine sends goes over HTTP, so the number it reports is
-the application's latency with the database somewhere inside it. That is the
-right measurement for an application change and the wrong one for a database
-change. Somebody changing an index, a lock, a storage parameter or a query
-wants transactions per second and statement latency, and can only reach them
-through whatever the application happens to do on a route they can reach.
+The statements come from a file in your repository, or from pg_stat_statements,
+which records the queries that ran in this environment. Those records do not
+include the original values, so it generates values of the right type. It
+refuses to write unless antifailure.yaml allows it.
 
-The statements come from a document in the repository, or from
-pg_stat_statements on the branch, which is the traffic that really ran weighted
-by how often it ran. A derived mix cannot recover the values, because the
-statistics normalise them away, so it asks the server for the parameter types
-and generates values of those types. It refuses a write unless the manifest
-allows one, and every run reports the rows its statements actually touched, so
-a reader can tell a fast query from a query that found nothing.
+It reports transactions a second, statement times and how many rows were
+touched. It also samples how many clients were in a transaction at once and
+which ones waited for a lock. Short waits can be missed, so those counts are
+minimums.
 
-The run reports how many of its own backends the server had inside a
-transaction at one instant, read from pg_stat_activity while it was going. N
-clients are not N concurrent sessions and that number is the evidence rather
-than the claim.
-
-The same connection asks pg_blocking_pids which of those backends were waiting
-for a lock and which ones were in front of them, so a run reports the
-contention it was under rather than only the deadlocks loud enough to end a
-transaction. Sampled, so the counts are floors rather than totals, and a run
-nobody watched reports nothing rather than zero.
+Exits 8 when a limit you set is exceeded, and 3 when the run proved nothing.
 
 ` + "`" + "`" + "`" + `
 af load sql [flags]
 ` + "`" + "`" + "`" + `
 
 ` + "`" + "`" + "`" + `
-# Clients on their own connections, running transactions against the database.
+# Run transactions straight against the database.
 af load sql
 af load sql --concurrency 16 --duration 2m --think-time 20ms
 af load sql --only 'read one order' --transactions 500
@@ -22821,37 +22626,30 @@ af load sql --only 'read one order' --transactions 500
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Branch to run against, defaulting to the checked out one. |
-| ` + "`" + `--concurrency` + "`" + ` | ` + "`" + `8` + "`" + ` | How many clients run at once, each on its own connection. |
-| ` + "`" + `--duration` + "`" + ` | ` + "`" + `1m0s` + "`" + ` | How long to run for. |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to test (default: the current branch). |
+| ` + "`" + `--concurrency` + "`" + ` | ` + "`" + `8` + "`" + ` | How many clients run at once, each with its own connection. |
+| ` + "`" + `--duration` + "`" + ` | ` + "`" + `1m0s` + "`" + ` | How long to run. |
 | ` + "`" + `--only` + "`" + ` | - | Run only these transactions, by name. Repeat the flag for several. |
-| ` + "`" + `--seed` + "`" + ` | ` + "`" + `1` + "`" + ` | Makes two runs execute the same sequence. |
+| ` + "`" + `--seed` + "`" + ` | ` + "`" + `1` + "`" + ` | Use the same number to run the same sequence again. |
 | ` + "`" + `--think-time` + "`" + ` | ` + "`" + `0s` + "`" + ` | How long a client waits between transactions. |
-| ` + "`" + `--transactions` + "`" + ` | ` + "`" + `0` + "`" + ` | How many transactions each client runs, instead of a duration. |
+| ` + "`" + `--transactions` + "`" + ` | ` + "`" + `0` + "`" + ` | How many transactions each client runs. Replaces --duration. |
 
 ### ` + "`" + `af login` + "`" + `
 
 Sign in to a control plane from this terminal.
 
-Signs this machine in to a control plane using the device authorization grant.
+Connects this machine to a control plane, the hosted or self-hosted server
+behind the Antifailure console. It prints a short code and opens a browser.
+Approve the code there to finish.
 
-af login prints a short code and opens a browser. Approve it there, and the
-token arrives here over TLS and goes straight into the operating system's
-credential store. The credential is never shown, never copied through a
-clipboard, and never written to a shell history file.
+The token is saved in your operating system's credential store and is never
+printed. By default it can read environments and runs, and write events. It
+cannot manage members, change policy or use a provider key.
 
-By default the token can read environments and runs and write events, and
-nothing else: it cannot manage members, change policy, or touch a provider key.
+Use --scope to ask for more, such as providers.write or tokens.manage. The
+approval page shows what you asked for. No scope can read a stored key back.
 
---scope asks for more. The scope is shown on the screen where the login is
-approved, so nobody grants a capability without seeing the words:
-
-  af login --scope providers.write
-
-Nothing reads a key back. There is no scope for it, because storing a secret and
-retrieving one are different capabilities and a terminal needs only the first.
-
-Run af logout to remove it from this machine and revoke it everywhere.
+Run 'af logout' to remove the token and revoke it.
 
 ` + "`" + "`" + "`" + `
 af login [flags]
@@ -22864,23 +22662,19 @@ af login --control-plane https://app.antifailure.dev --no-browser
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--control-plane` + "`" + ` | - | The control plane to sign in to (default: AF_CONTROL_PLANE_URL, or the hosted instance). |
-| ` + "`" + `--no-browser` + "`" + ` | ` + "`" + `false` + "`" + ` | Do not try to open a browser; print the address instead. |
-| ` + "`" + `--scope` + "`" + ` | - | Ask for a capability beyond the default, e.g. providers.write. Repeatable. |
+| ` + "`" + `--control-plane` + "`" + ` | - | Address of the control plane to sign in to (default: AF_CONTROL_PLANE_URL, or the hosted one). |
+| ` + "`" + `--no-browser` + "`" + ` | ` + "`" + `false` + "`" + ` | Print the address without opening a browser. |
+| ` + "`" + `--scope` + "`" + ` | - | Ask for an extra permission, such as providers.write. Repeatable. |
 
 ### ` + "`" + `af logout` + "`" + `
 
-Remove this machine's credential and revoke it.
+Sign out and revoke this machine's token.
 
-Removes the stored token and tells the control plane to revoke it.
+Deletes the saved token from this machine and tells the control plane to revoke
+it, so a copy of the token stops working too.
 
-Both halves matter. Removing it locally stops this machine using it; revoking
-it stops anybody who copied it. A logout that only deleted the local copy would
-leave a working credential in whatever backup or screen recording captured it.
-
-If the control plane cannot be reached, the local credential is still removed
-and the command says the revocation did not happen, so nobody is left believing
-a token is dead when it is not.
+If the control plane cannot be reached, the token is still deleted here. The
+command then tells you it was not revoked.
 
 ` + "`" + "`" + "`" + `
 af logout [flags]
@@ -22892,17 +22686,14 @@ af logout
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--control-plane` + "`" + ` | - | The control plane to sign out of (default: AF_CONTROL_PLANE_URL, or the hosted instance). |
+| ` + "`" + `--control-plane` + "`" + ` | - | Address of the control plane to sign out of (default: AF_CONTROL_PLANE_URL, or the hosted one). |
 
 ### ` + "`" + `af logs` + "`" + `
 
-Show what the environment's services have written.
+Show the logs of the environment's services.
 
-Output from every service, or from one if you name it.
-
-Everything here goes through the redactor on the way out. A service's own log
-is the second likeliest place for a secret to surface after a build log, and
-this is the command people paste into issues.
+Prints the output of every service, or of one if you name it. Known secrets are
+removed from the output. Read it before you share it.
 
 ` + "`" + "`" + "`" + `
 af logs [service] [flags]
@@ -22915,19 +22706,19 @@ af logs web --tail 100
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Branch to read, defaulting to the checked out one. |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to read (default: the current branch). |
 | ` + "`" + `--tail` + "`" + ` | ` + "`" + `200` + "`" + ` | How many lines to show per service. |
 
 ### ` + "`" + `af mask` + "`" + `
 
-Plan, apply, and check the masking of this environment's data.
+Replace personal data in the environment with fake values.
 
-Masking is compiled from the live schema rather than from a list, because a
-list of columns goes stale the moment somebody adds one and the failure mode is
-silent: the new column holds real addresses and nothing says so.
+Masking replaces personal data, such as names and email addresses, with fake
+values. It reads your current database schema each time, so it sees columns you
+added since the last run. A column no rule covers is reported to you.
 
-A column no rule covers is reported rather than left alone. Left alone, for a
-column called customer_notes, means the notes ship.
+Start with 'af mask init' to write the rules and 'af mask plan' to see what they
+do.
 
 ` + "`" + "`" + "`" + `
 af mask
@@ -22939,90 +22730,77 @@ af mask plan
 
 Subcommands:
 
-- [` + "`" + `af mask apply` + "`" + `](#af-mask-apply) Rewrite this environment's data according to the plan.
-- [` + "`" + `af mask crossstore` + "`" + `](#af-mask-crossstore) Check that one person masks to the same person in every store.
-- [` + "`" + `af mask decide` + "`" + `](#af-mask-decide) Record one masking decision as a rule in the masking file.
-- [` + "`" + `af mask init` + "`" + `](#af-mask-init) Read the schema and write masking.yaml with a rule for every column.
-- [` + "`" + `af mask plan` + "`" + `](#af-mask-plan) Show what masking would do, column by column.
+- [` + "`" + `af mask apply` + "`" + `](#af-mask-apply) Mask the data in this environment's database.
+- [` + "`" + `af mask crossstore` + "`" + `](#af-mask-crossstore) Check that a person gets the same fake identity in every database.
+- [` + "`" + `af mask decide` + "`" + `](#af-mask-decide) Choose how to mask one column, and save it as a rule.
+- [` + "`" + `af mask init` + "`" + `](#af-mask-init) Write masking.yaml with a rule for every column that needs one.
+- [` + "`" + `af mask plan` + "`" + `](#af-mask-plan) Show what masking would do to each column.
 - [` + "`" + `af mask preview` + "`" + `](#af-mask-preview) Show what a few rows would look like after masking.
-- [` + "`" + `af mask verify` + "`" + `](#af-mask-verify) Read the data back and report anything that still looks real.
+- [` + "`" + `af mask verify` + "`" + `](#af-mask-verify) Scan the masked data for anything that still looks real.
 
 ### ` + "`" + `af mask apply` + "`" + `
 
-Rewrite this environment's data according to the plan.
+Mask the data in this environment's database.
 
-Applies the plan to the branch this environment is using.
-
-This is irreversible: once a column is overwritten the original is gone. It is
-safe here because the branch is a copy, and it is exactly how a golden is
-produced, so trying it on a branch first is the way to iterate on rules.
+Overwrites the data in this environment's database with masked values. This
+cannot be undone. It only changes the environment's copy, so it is a good place
+to try your rules. Use 'af mask preview' to see the result without writing.
 
 ` + "`" + "`" + "`" + `
 af mask apply [flags]
 ` + "`" + "`" + "`" + `
 
 ` + "`" + "`" + "`" + `
-# Rewrites this environment's data in place.
+# Overwrite this environment's data. This cannot be undone.
 af mask apply
 ` + "`" + "`" + "`" + `
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Branch to mask, defaulting to the checked out one. |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to mask (default: the current branch). |
 
 ### ` + "`" + `af mask crossstore` + "`" + `
 
-Check that one person masks to the same person in every store.
+Check that a person gets the same fake identity in every database.
 
-Determinism inside one store has been enforced since the beginning, by the key
-derivation. Across two stores it was a property of the construction that
-nothing checked, and a property nothing checks is a property you have somebody's
-word for.
+If you use more than one database, the same person must get the same fake
+values in all of them. If they do not, joins between the databases return
+nothing or the wrong person. This command checks that.
 
-The failure it exists to catch is silent. An empty ClickHouse beside a masked
-Postgres is a twin that is visibly incomplete and somebody notices within a
-minute of opening a chart. One identity masked into two different fake people
-is a twin that is confidently wrong: every join across the two stores returns
-nothing or returns the wrong person, every report built on it is plausible, and
-nothing anywhere says so.
+It reads table definitions and no rows, so you can point it at production. It
+runs its own test values through each database's masking rules and compares the
+results.
 
-It reads schemas and no rows. The check masks its own probe values through both
-stores' rules and compares the outputs, so what it needs from a store is the
-catalog, which is why it is safe to point at production. Every store it reads
-is named, every store it could not read is named with the reason, and a run
-that reached one store reports that it proved nothing rather than reporting a
-hundred percent of one.
+Set source_url_env on each datastore in antifailure.yaml to the name of the
+variable that holds its connection string. The main database uses
+database.source_url_env.
 
-Each datastore says where its schema is read from with source_url_env, which
-names an environment variable and never the connection string. The primary
-takes that from database.source_url_env and does not repeat it.
+Exits 7 when the values do not match. Exits 1 when a database could not be
+read, or when there were not two to compare.
 
 ` + "`" + "`" + "`" + `
 af mask crossstore [flags]
 ` + "`" + "`" + "`" + `
 
 ` + "`" + "`" + "`" + `
-# Reads both stores' catalogs and no rows, which is what makes it safe
-# to point at production.
+# Reads table definitions and no rows.
 af mask crossstore
 af mask crossstore --branch main
 ` + "`" + "`" + "`" + `
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Branch context to use, defaulting to the checked out one. |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch to use (default: the current branch). |
 
 ### ` + "`" + `af mask decide` + "`" + `
 
-Record one masking decision as a rule in the masking file.
+Choose how to mask one column, and save it as a rule.
 
-Answers one column by writing its rule into the masking file. The rule replaces
-the existing rule for the same table and column, in the same place, or is added
-at the end. Every other rule is left as it was.
+Writes the rule for one column to your masking file. It replaces the column's
+existing rule or adds a new one, and leaves every other rule alone.
 
-The column is schema.table.column, the way the plan prints it. The reason is
-required, because the file is read by the next person who has to decide the
-same thing.
+Write the column as schema.table.column, the way 'af mask plan' prints it. You
+must give a reason with --why. It is saved in the file for the next reader.
 
 ` + "`" + "`" + "`" + `
 af mask decide <table.column> <transform> [flags]
@@ -23034,47 +22812,43 @@ af mask decide public.maker_accounts.id preserve --why 'an operator account id, 
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Branch whose masking file to write, defaulting to the checked out one. |
-| ` + "`" + `--link` + "`" + ` | - | Make this column mask identically to every other column with the same link. |
-| ` + "`" + `--satisfies-checks` + "`" + ` | ` + "`" + `false` + "`" + ` | Confirm this transform's output passes every CHECK constraint on the column. |
-| ` + "`" + `--why` + "`" + ` | - | Why this transform, kept in the file for the next person (required). |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose masking file to write (default: the current branch). |
+| ` + "`" + `--link` + "`" + ` | - | A name to share between columns. Columns with the same link mask to the same values. |
+| ` + "`" + `--satisfies-checks` + "`" + ` | ` + "`" + `false` + "`" + ` | Confirm that the masked values pass every CHECK constraint on the column. |
+| ` + "`" + `--why` + "`" + ` | - | Why you chose this, saved in the file (required). |
 
 ### ` + "`" + `af mask init` + "`" + `
 
-Read the schema and write masking.yaml with a rule for every column.
+Write masking.yaml with a rule for every column that needs one.
 
-Reads the schema of the database source, or of this environment's branch when
-one is up, decides every column the way the built in rules would, and writes
-the result to masking.yaml as one explicit rule per column.
+Reads your database schema and writes masking.yaml, with one rule per column. It
+uses this environment's database when one is running, and your source database
+otherwise.
 
-The file it writes leaves the plan with nothing to ask. A column a built in
-rule recognises gets that rule restated with its reason. A column nothing
-recognises gets a rule that empties it, with a reason saying it was
-unrecognised and is emptied until somebody says otherwise. Numbers, times and
-identifiers get no rule, because nothing is done to them.
+A column it recognizes, such as an email address, gets a matching rule. A column
+it does not recognize gets a rule that empties it, until you choose something
+else. Numbers, times and identifiers get no rule and are copied unchanged.
 
-It refuses to replace a file that is already there unless --force is passed,
-because the rules somebody edited are the most valuable thing in it.
+It does not replace an existing masking.yaml unless you add --force.
 
 ` + "`" + "`" + "`" + `
 af mask init [flags]
 ` + "`" + "`" + "`" + `
 
 ` + "`" + "`" + "`" + `
-# Reads the schema and writes masking.yaml with a rule for every column
-# that needs one, so af mask plan has nothing left to ask.
+# Write masking.yaml from your database schema.
 af mask init
 af mask init --force
 ` + "`" + "`" + "`" + `
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Branch whose environment to read, defaulting to the checked out one. |
-| ` + "`" + `--force` + "`" + ` | ` + "`" + `false` + "`" + ` | Replace a masking file that is already there. |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to read (default: the current branch). |
+| ` + "`" + `--force` + "`" + ` | ` + "`" + `false` + "`" + ` | Replace an existing masking file. Your edits to it are lost. |
 
 ### ` + "`" + `af mask plan` + "`" + `
 
-Show what masking would do, column by column.
+Show what masking would do to each column.
 
 ` + "`" + "`" + "`" + `
 af mask plan [flags]
@@ -23086,17 +22860,13 @@ af mask plan
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Branch to plan against, defaulting to the checked out one. |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to read (default: the current branch). |
 
 ### ` + "`" + `af mask preview` + "`" + `
 
 Show what a few rows would look like after masking.
 
-Reads a few rows, transforms them in memory, and writes nothing.
-
-Somebody iterating on rules has to see the output before committing to it, and
-the alternative, applying and then looking, is irreversible on a branch they may
-want to keep.
+Reads a few rows, masks them in memory and prints them. It writes nothing.
 
 ` + "`" + "`" + "`" + `
 af mask preview [flags]
@@ -23109,27 +22879,20 @@ af mask preview --table users --rows 5
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Branch to read, defaulting to the checked out one. |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to read (default: the current branch). |
 | ` + "`" + `--rows` + "`" + ` | ` + "`" + `3` + "`" + ` | How many rows to show. |
-| ` + "`" + `--table` + "`" + ` | - | Preview one table, defaulting to the first being masked. |
+| ` + "`" + `--table` + "`" + ` | - | Table to preview (default: the first one being masked). |
 
 ### ` + "`" + `af mask verify` + "`" + `
 
-Read the data back and report anything that still looks real.
+Scan the masked data for anything that still looks real.
 
-Reads a sample of every column it can read as text and runs the same detectors
-that would find the data if it leaked. Strings, JSON, arrays and enums are read
-through their text form; a bytea column is decoded as UTF-8 where it decodes.
-A column of a type the scanner cannot read is listed as not readable rather
-than passed over, and when no masking rule covers such a column and its name
-says it holds a secret, the check fails.
+Reads a sample of every column it can read as text and looks for personal data.
+Exits 7 when it finds any.
 
-The count of columns masking copied unchanged because no rule covered them is
-printed beside the verdict, whichever way the verdict went.
-
-Masking that is not checked is masking somebody believes in. A rule that missed
-a column, a transform that failed on a null, a table added last week: each
-produces data that looks masked and is not, and none of them announces itself.
+Columns it cannot read are listed. If such a column has no masking rule and its
+name suggests a secret, the check fails. It also prints how many columns were
+copied unchanged because no rule covered them.
 
 ` + "`" + "`" + "`" + `
 af mask verify [flags]
@@ -23141,69 +22904,49 @@ af mask verify
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Branch to check, defaulting to the checked out one. |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to check (default: the current branch). |
 
 ### ` + "`" + `af mcp` + "`" + `
 
-Serve the rehearsal tools to a model over the Model Context Protocol.
+Let your coding agent test its own changes, over MCP.
 
-Serve this repository's rehearsal tools to an MCP client on standard input and
-output.
+Starts an MCP server for this repository on standard input and output. Your
+coding agent starts it. You do not run it yourself.
 
-The agent on the other end chooses what to rehearse. It does not choose how
-safely the rehearsal runs: there is no argument on any tool that can disable
-sanitization, widen the egress policy, lower a threshold or name a database.
-Thresholds come from this project's manifest, and the verdict is decided by the
-same evaluator af ci uses, so a tool call and a pull request check cannot
-disagree about the same change.
+The agent picks what to test. It cannot turn off masking, open the network,
+lower a limit or choose a database. Results use the same rules as 'af ci'.
 
-The server serves exactly this checkout. A tool call may state which project it
-believes it is talking to, and a call naming a different one is refused rather
-than followed.
+The server only works on the checkout it starts in. A call that names another
+project is refused. Progress, warnings and errors go to standard error.
 
-Standard output carries the protocol and nothing else. Progress, warnings and
-errors go to standard error, where the client's log will show them.
-
-Client setup differs by host. https://antifailure.dev/docs/reference/mcp has
-the current command or configuration for each supported local client. This
-release provides no hosted MCP URL. A browser client requires a separately
-operated and authenticated Streamable HTTP bridge.
+https://antifailure.dev/docs/reference/mcp shows how to set up each client.
+There is no hosted MCP URL. A browser client needs an authenticated Streamable
+HTTP bridge that you run yourself.
 
 ` + "`" + "`" + "`" + `
 af mcp
 ` + "`" + "`" + "`" + `
 
 ` + "`" + "`" + "`" + `
-# Started by an MCP client, not typed. It speaks the protocol on
-# standard input and output, so running it in a terminal looks idle.
+# Your MCP client starts this. In a terminal it waits and prints nothing.
 af mcp
-# It serves exactly the checkout it starts in, so the client is
-# configured to run it there. A client without a working directory
-# setting passes -C with the absolute checkout in its configuration.
-af mcp
+# If your client cannot set a working directory, use -C with the full path.
+af mcp -C /path/to/your-project
 ` + "`" + "`" + "`" + `
 
 ### ` + "`" + `af model` + "`" + `
 
-The model key the agents use on this machine.
+Manage the AI model key the agents use on this machine.
 
-The agents can read a page and decide what a person would do next, which takes a
-model. The key is yours: it is stored on this machine, the call goes straight to
-the provider, and nothing hosted is involved.
+The agents use an AI model to decide what to do on a page. You bring your own
+key. It is stored on this machine, and calls go straight to the provider.
 
-With no key the deterministic planner runs instead. That is a supported mode,
-not a broken one: workflows still run, still drive a real browser and still
-produce a verdict. The model is what turns a workflow written as a sentence into
-one the runner follows without being told every field.
+Without a key, the agents follow fixed rules. Workflows still run in a real
+browser and still pass or fail. With a key, an agent can follow a workflow you
+wrote as a plain sentence.
 
-  af model show     what is configured, and what a run will use
-  af model test     prove the key works, with one cheap call
-  af model set      store a key, without it touching the command line
-  af model rm       remove a stored key
-
-If you have a control plane, 'af provider' is the better place for a key: it
-seals it, caps what may be spent on it per month, and checks that cap before the
-key is ever decrypted. This command is the one that needs nothing but a terminal.
+If you use a control plane, store the key there with 'af provider'. It encrypts
+the key and limits what you spend on it each month.
 
 ` + "`" + "`" + "`" + `
 af model
@@ -23216,30 +22959,20 @@ af model show
 Subcommands:
 
 - [` + "`" + `af model rm` + "`" + `](#af-model-rm) Remove a stored key.
-- [` + "`" + `af model set` + "`" + `](#af-model-set) Store a key, without it touching the command line.
-- [` + "`" + `af model show` + "`" + `](#af-model-show) What is configured, and what a run will use.
-- [` + "`" + `af model test` + "`" + `](#af-model-test) Prove the key works, with one cheap call.
+- [` + "`" + `af model set` + "`" + `](#af-model-set) Store a key without putting it on the command line.
+- [` + "`" + `af model show` + "`" + `](#af-model-show) Show which model and key a run will use.
+- [` + "`" + `af model test` + "`" + `](#af-model-test) Check that the key works, with one cheap call.
 
 ### ` + "`" + `af model rm` + "`" + `
 
 Remove a stored key.
 
-Removes the key from every place this command can write it, not from the first
-one that answers. A key left in the encrypted store after the keyring entry was
-removed is a key the next run silently uses, which is the exact failure somebody
-is trying to prevent when they type this.
+Removes the key from the keyring and from the encrypted local store. It cannot
+remove a key set in your shell or in a .env file, and tells you when one is
+still there. Removing a key that does not exist is not an error.
 
-It cannot remove a key from a shell you exported it in or from a .env file, and
-it says so when one is still there rather than reporting a removal that changed
-nothing.
-
-Removing a key that is not there is not an error. This is a command people run
-in a hurry, and a retry after a timeout must not report failure for reaching the
-state you asked for.
-
-This does not reach the provider. If the key leaked, revoke it at Anthropic or
-OpenAI as well: removing it here stops this machine using it and stops nobody
-else.
+This does not revoke the key. If it leaked, revoke it at Anthropic or OpenAI
+too.
 
 ` + "`" + "`" + "`" + `
 af model rm <provider>
@@ -23251,60 +22984,40 @@ af model rm anthropic
 
 ### ` + "`" + `af model set` + "`" + `
 
-Store a key, without it touching the command line.
+Store a key without putting it on the command line.
 
-Stores a key in the system keyring where this platform has one, and in the
-encrypted local store where it does not.
+Saves a key in your system keyring. If there is no keyring, it uses the
+encrypted local store, which is only as strong as its passphrase. It tells you
+which one it used.
 
-The key is never an argument. There is no --key flag, deliberately: a secret on
-a command line is written to your shell's history file, is visible in ps to
-every other user on the machine, and is captured by any recording of the
-terminal. So there are three ways to give it, and none of them put it in the
-argument vector:
+There is no --key flag, because a key on the command line ends up in your shell
+history and in ps. The command asks for the key without showing it. You can also
+use --stdin or --from-env.
 
-  af model set anthropic                      asks, without echoing
-  af model set anthropic --stdin < key.txt    reads one line
-  af model set anthropic --from-env NAME      reads that environment variable
-
-Where it lands is reported rather than assumed, because the two places are not
-equivalent. macOS gates the keychain on the login keychain, Linux on the session
-keyring daemon, and Windows on the user's credentials. The encrypted local store
-is a file, and it is only as strong as the passphrase protecting it.
-
-This does not reach the provider. Storing a key here does not create one and
-removing it does not revoke one.
+This only stores the key. It does not create one at the provider.
 
 ` + "`" + "`" + "`" + `
 af model set <provider> [flags]
 ` + "`" + "`" + "`" + `
 
 ` + "`" + "`" + "`" + `
-# The key is read from the environment or from stdin, so it never
-# reaches the command line or the shell history.
+# Read the key from a variable or a file, never from the command line.
 af model set anthropic --from-env ANTHROPIC_API_KEY
 af model set anthropic --stdin < key.txt
 ` + "`" + "`" + "`" + `
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--from-env` + "`" + ` | - | Read the key from this environment variable instead of asking. |
+| ` + "`" + `--from-env` + "`" + ` | - | Read the key from this environment variable, without asking. |
 | ` + "`" + `--stdin` + "`" + ` | ` + "`" + `false` + "`" + ` | Read the key from standard input, one line. |
 
 ### ` + "`" + `af model show` + "`" + `
 
-What is configured, and what a run will use.
+Show which model and key a run will use.
 
-Reports the provider, the model, the endpoint, where the key was found and when
-it was last proven to work.
-
-It does not show the key and there is no flag that would. The fingerprint
-answers the question this is usually asked to answer, which is whether the key
-here is the one you think it is, and it answers it without either person having
-to read a secret out loud.
-
-"Where it came from" is worth as much as the rest together. A key exported in
-one shell and a key in the keyring look identical from a run's point of view
-until they disagree, and then the only useful sentence is which one won.
+Prints the provider, the model, the address, where the key was found and when it
+last worked. The key itself is never shown. Compare the fingerprint to check
+that it is the key you expect.
 
 ` + "`" + "`" + "`" + `
 af model show
@@ -23317,45 +23030,37 @@ af model show -o json
 
 ### ` + "`" + `af model test` + "`" + `
 
-Prove the key works, with one cheap call.
+Check that the key works, with one cheap call.
 
-Sends one completion of a single token and reports what came back.
+Sends one real request for a single token, which costs a fraction of a cent. If
+it fails, it tells you why: a revoked key, an empty balance, an unknown model, a
+rate limit, or a provider that is down or unreachable.
 
-A real call rather than a check of the key's shape, because a well formed key
-that was revoked this morning passes every shape check there is. It costs a
-fraction of a cent, which is the point: this is meant to be run whenever you are
-unsure, and a check people avoid because of the price is a check nobody runs.
-
-What it can tell apart matters more than that it runs. A revoked key, an empty
-balance, a model name that does not exist, a throttle, a provider outage and an
-endpoint nothing answers on all fail, they all have different fixes, and being
-told only that the call failed sends you to the wrong one first.
-
-On success it writes down that this exact key worked, and 'af model show'
-reports it. Rotating the key discards that, because a previous key's success
-says nothing about the new one.
+Exits 5 when the provider is down, unreachable, too slow or limiting requests,
+and 4 for other failures. With no key stored it says so and exits 0. 'af model
+show' remembers a success until you change the key.
 
 ` + "`" + "`" + "`" + `
 af model test [flags]
 ` + "`" + "`" + "`" + `
 
 ` + "`" + "`" + "`" + `
-# One cheap call, so a broken key is found here and not mid run.
+# Make one cheap call to check the key.
 af model test
 af model test --timeout 10s
 ` + "`" + "`" + "`" + `
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--timeout` + "`" + ` | ` + "`" + `30s` + "`" + ` | How long to wait for the endpoint, which a local model may need more of. |
+| ` + "`" + `--timeout` + "`" + ` | ` + "`" + `30s` + "`" + ` | How long to wait for a response. A local model may need longer. |
 
 ### ` + "`" + `af net` + "`" + `
 
-Inspect and explain the environment's network policy.
+See which outside hosts the environment can reach, and why.
 
-An environment reaches nothing on the network except the hosts in the manifest,
-each in the mode named there. These commands say what that adds up to, without
-needing an environment to be running.
+Outside calls are blocked by default. The egress block in antifailure.yaml
+chooses what happens to each host. 'af net policy' and 'af net explain' show
+those rules, and work without a running environment.
 
 ` + "`" + "`" + "`" + `
 af net
@@ -23367,17 +23072,17 @@ af net policy
 
 Subcommands:
 
-- [` + "`" + `af net explain` + "`" + `](#af-net-explain) Say what would happen to one request, and which rule decides it.
-- [` + "`" + `af net log` + "`" + `](#af-net-log) Show what the environment tried to reach, and what happened.
-- [` + "`" + `af net policy` + "`" + `](#af-net-policy) Show the effective policy, in the order that decides.
-- [` + "`" + `af net record` + "`" + `](#af-net-record) Build a fixture pack from what a real service answered.
+- [` + "`" + `af net explain` + "`" + `](#af-net-explain) Show what would happen to one request, and which rule decides.
+- [` + "`" + `af net log` + "`" + `](#af-net-log) Show every outside call the environment tried to make.
+- [` + "`" + `af net policy` + "`" + `](#af-net-policy) Show the network rules, in the order they apply.
+- [` + "`" + `af net record` + "`" + `](#af-net-record) Turn a real API's recorded responses into a mock.
 
 ### ` + "`" + `af net explain` + "`" + `
 
-Say what would happen to one request, and which rule decides it.
+Show what would happen to one request, and which rule decides.
 
-Prints the decision, the rule that made it, and every other rule that also
-matched, so a surprising answer is diagnosable rather than mysterious.
+Prints the result, the rule that decided it, and every other rule that matched.
+It does not send the request.
 
 ` + "`" + "`" + "`" + `
 af net explain <method> <url>
@@ -23390,14 +23095,10 @@ af net explain POST https://api.resend.com/emails
 
 ### ` + "`" + `af net log` + "`" + `
 
-Show what the environment tried to reach, and what happened.
+Show every outside call the environment tried to make.
 
-Every outbound request the environment made, allowed or refused, with the rule
-that decided it.
-
-The allowed ones are the point. A log of refusals answers "why was this
-blocked"; a log of everything answers "did anything reach Stripe", which is the
-question somebody asks after an incident.
+Lists each outgoing request, allowed or blocked, with the rule that decided it.
+Use it to check whether anything reached a service such as Stripe.
 
 ` + "`" + "`" + "`" + `
 af net log [flags]
@@ -23410,18 +23111,17 @@ af net log --blocked --limit 20
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--blocked` + "`" + ` | ` + "`" + `false` + "`" + ` | Show only requests that were refused. |
-| ` + "`" + `--branch` + "`" + ` | - | Branch to read, defaulting to the checked out one. |
-| ` + "`" + `--limit` + "`" + ` | ` + "`" + `200` + "`" + ` | How many decisions to show, most recent last. |
+| ` + "`" + `--blocked` + "`" + ` | ` + "`" + `false` + "`" + ` | Show only blocked requests. |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to read (default: the current branch). |
+| ` + "`" + `--limit` + "`" + ` | ` + "`" + `200` + "`" + ` | How many requests to show, most recent last. |
 
 ### ` + "`" + `af net policy` + "`" + `
 
-Show the effective policy, in the order that decides.
+Show the network rules, in the order they apply.
 
-Rules are printed most specific first, which is the order they are evaluated
-in. An exact host beats a wildcard, a longer path beats a shorter one, and an
-explicit method beats any, so where a rule sits in this list is where it sits
-in the decision, no matter where it sits in the file.
+Prints the most specific rule first. An exact host beats a wildcard, a longer
+path beats a shorter one, and a named method beats any method. The order in
+antifailure.yaml does not matter.
 
 ` + "`" + "`" + "`" + `
 af net policy
@@ -23433,19 +23133,19 @@ af net policy
 
 ### ` + "`" + `af net record` + "`" + `
 
-Build a fixture pack from what a real service answered.
+Turn a real API's recorded responses into a mock.
 
-Turns the responses a rule with record: true let through into a fixture pack,
-so the next run answers from the pack instead of the real service.
+Set record: true on a network rule, and the environment saves the responses that
+API sends. This command turns them into a fixture pack, a file of saved
+responses. The next run can then answer from the file and not call the API.
 
-The responses are kept by the egress sidecar while the environment runs, with
-credentials and personal data removed before anything is written. This command
-reads them, merges them into .antifailure/recordings/<host>.jsonl under the
-repository, and writes the pack to fixtures/<host>.json unless --out says
-otherwise. An existing pack is kept unless --force is given.
+It writes fixtures/<host>.json, or the path you give with --out. It also merges
+the responses into .antifailure/recordings/<host>.jsonl. An existing pack is
+kept unless you add --force.
 
-Only method, path, status, the media type and the sanitized body are kept. Query
-strings and request headers and bodies are never read.
+Only the method, path, status, media type and response body are kept.
+Credentials and personal data are removed from the body before it is saved. Query
+strings, request headers and request bodies are never recorded.
 
 ` + "`" + "`" + "`" + `
 af net record [flags]
@@ -23458,58 +23158,52 @@ af net record --host api.example.com --dry-run
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Branch to read, defaulting to the checked out one. |
-| ` + "`" + `--dry-run` + "`" + ` | ` + "`" + `false` + "`" + ` | Build and report the pack without writing anything. |
-| ` + "`" + `--force` + "`" + ` | ` + "`" + `false` + "`" + ` | Replace an existing pack at the output path. |
-| ` + "`" + `--host` + "`" + ` | - | The host whose recorded responses become a pack. |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to read (default: the current branch). |
+| ` + "`" + `--dry-run` + "`" + ` | ` + "`" + `false` + "`" + ` | Show what the pack would contain without writing anything. |
+| ` + "`" + `--force` + "`" + ` | ` + "`" + `false` + "`" + ` | Replace an existing pack. |
+| ` + "`" + `--host` + "`" + ` | - | Host whose recorded responses to use. |
 | ` + "`" + `--out` + "`" + ` | - | Where to write the pack, relative to the repository root (default fixtures/<host>.json). |
 
 ### ` + "`" + `af oracle` + "`" + `
 
-Run this change beside the version it is replacing and diff what they did.
+Compare how your change behaves with the last version.
 
-Brings a second environment up from a baseline revision, branches the same
-golden for both so they start from identical rows, sends both the same requests
-in the same order, and reports every difference in what came back and in what
-ended up in the database.
+Starts a second environment from the version you are replacing. It sends both
+the same requests in the same order, and reports every difference in the
+responses and in the database. Both start from the same masked data. List the
+requests under oracle in antifailure.yaml.
 
-Responses and database contents are compared. Events, outbound effects, traces
-and query plans are not: two comparisons done completely are worth more than six
-done shallowly, because the first one that cries wolf is the last one anybody
-looks at.
+Two UUIDs, two times within an hour of each other, or two very close numbers
+count as the same. The report lists everything it ignored. It does not compare
+events, outside calls, traces or query plans.
 
-Values that no two runs can agree on are normalised before they are compared:
-two timestamps within an hour, two UUIDs, two numbers within a relative
-tolerance. Everything the comparison declined to look at is printed, defaults
-included, because an oracle that silently ignores a field is worse than one that
-reports it.
-
-The candidate environment is left running whether or not this command brought it
-up. The baseline is torn down unless --keep says otherwise.
+Exits 8 when a difference is at or above --fail-on. Your environment keeps
+running. The other one is deleted unless you add --keep.
 
 ` + "`" + "`" + "`" + `
 af oracle [flags]
 ` + "`" + "`" + "`" + `
 
 ` + "`" + "`" + "`" + `
-# Runs this change beside the version it replaces and diffs both.
+# Compare your change with the version it replaces.
 af oracle
-af oracle --baseline origin/main --fail-on any
+af oracle --baseline origin/main --fail-on minor
 ` + "`" + "`" + "`" + `
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--baseline` + "`" + ` | - | Revision to compare against, overriding oracle.base_ref. |
-| ` + "`" + `--branch` + "`" + ` | - | Branch to compare, defaulting to the checked out one. |
+| ` + "`" + `--baseline` + "`" + ` | - | Git ref to compare against, overriding oracle.base_ref. |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch to compare (default: the current branch). |
 | ` + "`" + `--fail-on` + "`" + ` | - | Lowest severity that fails the command: none, minor, major, or critical. |
-| ` + "`" + `--keep` + "`" + ` | ` + "`" + `false` + "`" + ` | Leave the baseline environment up, for looking at a difference. |
-| ` + "`" + `--report` + "`" + ` | - | Write the report here as well as to the terminal. |
+| ` + "`" + `--keep` + "`" + ` | ` + "`" + `false` + "`" + ` | Keep the other environment running, so you can look into a difference. |
+| ` + "`" + `--report` + "`" + ` | - | Also write the report to this file. |
 
 ### ` + "`" + `af personas` + "`" + `
 
-Persona session operations.
+Make signed-in sessions for your test users.
 
-Commands for working with persona sessions.
+Test users are listed under personas in antifailure.yaml. The agents sign in to
+your app as them.
 
 ` + "`" + "`" + "`" + `
 af personas
@@ -23521,17 +23215,17 @@ af personas session owner
 
 Subcommands:
 
-- [` + "`" + `af personas session` + "`" + `](#af-personas-session) Make a signed in session for a persona.
+- [` + "`" + `af personas session` + "`" + `](#af-personas-session) Make a signed-in session for one test user.
 
 ### ` + "`" + `af personas session` + "`" + `
 
-Make a signed in session for a persona.
+Make a signed-in session for one test user.
 
-Creates a signed in session for a persona whose login is session.
+Creates a session for a test user whose login is session. The test runner uses
+this command to sign a browser in.
 
-The session is printed in the form the application's auth library keeps it so a
-browser can install it. The output is a credential and is printed only to
-stdout, never logged. The runner calls this command.
+Add -o json to print the session. It is a credential, so do not print it in a
+shared log. The text output shows no values.
 
 ` + "`" + "`" + "`" + `
 af personas session <name> [flags]
@@ -23543,26 +23237,19 @@ af personas session owner -o json
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Branch to read, defaulting to the checked out one. |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to use (default: the current branch). |
 | ` + "`" + `--timeout` + "`" + ` | ` + "`" + `1m30s` + "`" + ` | How long to wait for the session. |
 
 ### ` + "`" + `af provider` + "`" + `
 
-Your own model provider keys and their monthly caps.
+Manage the AI provider keys stored on your control plane.
 
-Stores your Anthropic and OpenAI keys on the control plane, sealed with a secret
-that is not in its database, and caps what may be spent on each one per month.
+Stores your Anthropic and OpenAI keys on the control plane, encrypted, and
+limits what you spend on each one per month. Runs use your key. After you save a
+key, you can only see its last four characters and a fingerprint.
 
-Runs use your key. We never see it after you save it: what any screen or any
-command here can read is the last four characters and a fingerprint.
-
-These commands need a token that asked for the capability:
-
-  af login --scope providers.write
-
-A token from a plain af login cannot reach a key, which is deliberate. The scope
-appears on the screen where the login is approved, so nobody grants this without
-seeing the words.
+You need extra permission for these commands. Sign in with the providers.write
+scope: 'af login --scope providers.write'.
 
 ` + "`" + "`" + "`" + `
 af provider
@@ -23574,25 +23261,17 @@ af provider list
 
 Subcommands:
 
-- [` + "`" + `af provider budget` + "`" + `](#af-provider-budget) Cap what may be spent on a provider this month.
-- [` + "`" + `af provider list` + "`" + `](#af-provider-list) What is stored, and what it may spend this month.
+- [` + "`" + `af provider budget` + "`" + `](#af-provider-budget) Limit what you spend on a provider each month.
+- [` + "`" + `af provider list` + "`" + `](#af-provider-list) List the stored keys and what each one may spend this month.
 - [` + "`" + `af provider rm` + "`" + `](#af-provider-rm) Remove a stored key.
-- [` + "`" + `af provider set` + "`" + `](#af-provider-set) Store or rotate a key, without it touching the command line.
+- [` + "`" + `af provider set` + "`" + `](#af-provider-set) Store or replace a key without putting it on the command line.
 
 ### ` + "`" + `af provider budget` + "`" + `
 
-Cap what may be spent on a provider this month.
+Limit what you spend on a provider each month.
 
-Sets the monthly cap in US dollars. The cap is checked BEFORE the key is
-decrypted, so a run with no allowance never causes the key to exist in the
-control plane's memory at all. That ordering is the difference between a cap and
-a suggestion.
-
-A provider with no cap cannot spend anything. A missing cap reads as zero rather
-than as unlimited, because the alternative on somebody else's key is an
-unbounded bill.
-
-A cap of zero is allowed and means exactly that: spend nothing on this provider.
+Sets the monthly limit in US dollars. A provider with no limit cannot spend
+anything, so set one before your first run. 0 also means spend nothing.
 
 ` + "`" + "`" + "`" + `
 af provider budget <provider> <usd> [flags]
@@ -23604,18 +23283,14 @@ af provider budget anthropic 50
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--control-plane` + "`" + ` | - | The control plane to use (default: AF_CONTROL_PLANE_URL, or the hosted instance). |
+| ` + "`" + `--control-plane` + "`" + ` | - | Address of the control plane (default: AF_CONTROL_PLANE_URL, or the hosted one). |
 
 ### ` + "`" + `af provider list` + "`" + `
 
-What is stored, and what it may spend this month.
+List the stored keys and what each one may spend this month.
 
-Shows which providers have a key, the last four characters of each, and the
-monthly cap against what has been spent.
-
-It does not show a key, and there is no flag that would. The last four and the
-fingerprint are enough to answer the question this is usually asked to answer:
-whether the key here is the one you think it is.
+Shows each provider's last four key characters, its monthly limit and what you
+have spent. The full key is never shown.
 
 ` + "`" + "`" + "`" + `
 af provider list [flags]
@@ -23627,21 +23302,17 @@ af provider list
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--control-plane` + "`" + ` | - | The control plane to use (default: AF_CONTROL_PLANE_URL, or the hosted instance). |
+| ` + "`" + `--control-plane` + "`" + ` | - | Address of the control plane (default: AF_CONTROL_PLANE_URL, or the hosted one). |
 
 ### ` + "`" + `af provider rm` + "`" + `
 
 Remove a stored key.
 
-Removes the stored key. Runs that need this provider are refused afterwards,
-with a message saying why, rather than falling back to a key of ours.
+Removes the key from the control plane. Runs that need this provider are then
+refused with a message that says why. Removing a key that does not exist is not
+an error.
 
-This does not reach the provider. If the key leaked, revoke it there as well:
-removing it here stops us using it and stops nobody else.
-
-Removing a key that is not there is not an error. This is the command somebody
-runs in a hurry, and a retry after a timeout must not report failure for
-reaching the state they asked for.
+This does not revoke the key at the provider. If it leaked, revoke it there too.
 
 ` + "`" + "`" + "`" + `
 af provider rm <provider> [flags]
@@ -23653,33 +23324,26 @@ af provider rm anthropic
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--control-plane` + "`" + ` | - | The control plane to use (default: AF_CONTROL_PLANE_URL, or the hosted instance). |
+| ` + "`" + `--control-plane` + "`" + ` | - | Address of the control plane (default: AF_CONTROL_PLANE_URL, or the hosted one). |
 
 ### ` + "`" + `af provider set` + "`" + `
 
-Store or rotate a key, without it touching the command line.
+Store or replace a key without putting it on the command line.
 
-Stores a key for anthropic or openai, replacing whatever was there.
+Stores a key for anthropic or openai. If one is already stored, the new key
+replaces it and the old one is revoked on the control plane. It tells you when
+the new key is the same as the stored one.
 
-The key is never an argument. There is no --key flag, deliberately: a secret on
-a command line is in the shell's history file, is visible in ps to everybody
-else on the machine, and is in any recording of the terminal. So there are three
-ways to give it, and none of them put it in the argument vector: it is asked
-for without echoing, read as one line from stdin, or read from an environment
-variable this process already has.
-
-Rotating stores the new key and revokes the old one together. If the key given
-is the one already stored, that is reported rather than accepted quietly: it is
-the mistake people make at the moment they believe they have replaced a leaked
-key.
+There is no --key flag, because a key on the command line ends up in your shell
+history and in ps. The command asks for the key without showing it. You can also
+use --stdin or --from-env.
 
 ` + "`" + "`" + "`" + `
 af provider set <provider> [flags]
 ` + "`" + "`" + "`" + `
 
 ` + "`" + "`" + "`" + `
-# The key is read from the environment or stdin, never from a flag,
-# so it does not land in shell history.
+# Asks for the key without showing it.
 af provider set anthropic
 af provider set anthropic --stdin
 af provider set anthropic --from-env ANTHROPIC_API_KEY
@@ -23687,13 +23351,13 @@ af provider set anthropic --from-env ANTHROPIC_API_KEY
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--control-plane` + "`" + ` | - | The control plane to use (default: AF_CONTROL_PLANE_URL, or the hosted instance). |
-| ` + "`" + `--from-env` + "`" + ` | - | Read the key from this environment variable instead of asking. |
+| ` + "`" + `--control-plane` + "`" + ` | - | Address of the control plane (default: AF_CONTROL_PLANE_URL, or the hosted one). |
+| ` + "`" + `--from-env` + "`" + ` | - | Read the key from this environment variable, without asking. |
 | ` + "`" + `--stdin` + "`" + ` | ` + "`" + `false` + "`" + ` | Read the key from standard input, one line. |
 
 ### ` + "`" + `af replay` + "`" + `
 
-Reproduce an agent failure, then test a candidate in an independent branch.
+Repeat a saved agent failure, then check whether your change fixes it.
 
 ` + "`" + "`" + "`" + `
 af replay <scenario> [flags]
@@ -23705,18 +23369,18 @@ af replay billing --candidate HEAD
 
 Subcommands:
 
-- [` + "`" + `af replay inspect` + "`" + `](#af-replay-inspect) Read a replay attempt and its retained evidence.
-- [` + "`" + `af replay recover` + "`" + `](#af-replay-recover) Reconcile an interrupted attempt's two environments.
-- [` + "`" + `af replay retire` + "`" + `](#af-replay-retire) Delete a scenario's unreferenced content and retain its retirement reason.
+- [` + "`" + `af replay inspect` + "`" + `](#af-replay-inspect) Show one replay and the evidence it kept.
+- [` + "`" + `af replay recover` + "`" + `](#af-replay-recover) Clean up the two environments of an interrupted replay.
+- [` + "`" + `af replay retire` + "`" + `](#af-replay-retire) Delete a test case's content and keep a record of why.
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--candidate` + "`" + ` | ` + "`" + `HEAD` + "`" + ` | Candidate Git revision. |
-| ` + "`" + `--timeout` + "`" + ` | ` + "`" + `20m0s` + "`" + ` | Shorten the 20-minute setup/replay cap; cleanup has its own budget. |
+| ` + "`" + `--candidate` + "`" + ` | ` + "`" + `HEAD` + "`" + ` | Git revision with your fix. |
+| ` + "`" + `--timeout` + "`" + ` | ` + "`" + `20m0s` + "`" + ` | Time limit for setup and replay. 20 minutes is the most allowed. Cleanup has its own limit. |
 
 ### ` + "`" + `af replay inspect` + "`" + `
 
-Read a replay attempt and its retained evidence.
+Show one replay and the evidence it kept.
 
 ` + "`" + "`" + "`" + `
 af replay inspect <attempt>
@@ -23728,7 +23392,7 @@ af replay inspect rpl_example
 
 ### ` + "`" + `af replay recover` + "`" + `
 
-Reconcile an interrupted attempt's two environments.
+Clean up the two environments of an interrupted replay.
 
 ` + "`" + "`" + "`" + `
 af replay recover <attempt>
@@ -23740,7 +23404,7 @@ af replay recover rpl_example
 
 ### ` + "`" + `af replay retire` + "`" + `
 
-Delete a scenario's unreferenced content and retain its retirement reason.
+Delete a test case's content and keep a record of why.
 
 ` + "`" + "`" + "`" + `
 af replay retire <scenario> [flags]
@@ -23752,16 +23416,15 @@ af replay retire billing --reason 'The billing workflow was removed'
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--reason` + "`" + ` | - | Record why the regression case is retired. |
+| ` + "`" + `--reason` + "`" + ` | - | Why you are retiring this test case. |
 
 ### ` + "`" + `af runner` + "`" + `
 
-Install and check the agent runner.
+Install and check the program that runs the browser tests.
 
-The runner drives a real browser, so it is a separate program in a separate
-language. It is installed from a copy that ships with this engine rather than
-downloaded, because the source a release was tested with is the source that
-release should run.
+The runner is a separate program that drives a real browser for 'af test'. It
+needs Node. Its source ships with af. 'af runner install' copies it into place,
+then downloads its dependencies and a browser.
 
 ` + "`" + "`" + "`" + `
 af runner
@@ -23773,38 +23436,20 @@ af runner check
 
 Subcommands:
 
-- [` + "`" + `af runner check` + "`" + `](#af-runner-check) Say whether the runner can run.
-- [` + "`" + `af runner install` + "`" + `](#af-runner-install) Put the runner where af test will find it.
+- [` + "`" + `af runner check` + "`" + `](#af-runner-check) Check that the runner is ready to use.
+- [` + "`" + `af runner install` + "`" + `](#af-runner-install) Install the runner and its browser.
 
 ### ` + "`" + `af runner check` + "`" + `
 
-Say whether the runner can run.
+Check that the runner is ready to use.
 
-Reports each thing af test needs from the runner separately: the source, the
-dependencies it declares, a node new enough to run it, and the browser.
+Checks the runner that 'af test' would use from this directory: its source, its
+dependencies, your version of Node and the browser. Anything it could not check
+is reported as not checked. If it skipped a broken runner on the way, it names
+that one too.
 
-It reports on the runner af test would actually use from here, which is the
-nearest one that can run rather than the nearest one that exists. Any runner it
-went past is named, with what is wrong with it, because a report about a
-directory the reader did not mean is how this command came to say a runner was
-ready while the run took a different copy and died on a module it could not
-resolve.
-
-It does not claim the runner executes. Knowing that means starting node and
-launching a browser, which is what af test is. Anything this cannot determine
-is reported as not checked rather than as ok, because a check that answers ok
-about something it never examined is worse than one that admits the gap: this
-command used to report "ok runner" whenever src/main.ts existed, which was true
-of an install with no dependencies at all, and the real failure surfaced much
-later inside af test as a node error about a module it could not resolve.
-
-The verdict has three values and not two, for the same reason. Ready means
-every question that decides whether af test can run was asked and answered ok,
-and exits 0. Blocked means one of them was answered no, and exits 3. Undetermined
-means one of them could not be answered at all, which is neither, and exits 9,
-the code reference/errors.md publishes as "nothing was measured".
-A runner whose package.json cannot be parsed used to land in the first of those
-and report itself complete.
+Exits 0 when the runner is ready, 3 when something is missing or broken, and 9
+when it could not tell.
 
 ` + "`" + "`" + "`" + `
 af runner check [flags]
@@ -23816,11 +23461,11 @@ af runner check
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--probe-checkout-runner` + "`" + ` | ` + "`" + `false` + "`" + ` | Also launch the browser from a runner inside this checkout. That runs code from the checkout, so only use it on a checkout you trust. |
+| ` + "`" + `--probe-checkout-runner` + "`" + ` | ` + "`" + `false` + "`" + ` | Also open the browser from a runner inside this checkout. This runs code from the checkout, so only use it on code you trust. |
 
 ### ` + "`" + `af runner install` + "`" + `
 
-Put the runner where af test will find it.
+Install the runner and its browser.
 
 ` + "`" + "`" + "`" + `
 af runner install [flags]
@@ -23833,24 +23478,20 @@ af runner install --skip-browser
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--from` + "`" + ` | - | Copy from this directory rather than the one beside the engine. |
+| ` + "`" + `--from` + "`" + ` | - | Copy the runner from this directory. |
 | ` + "`" + `--skip-browser` + "`" + ` | ` + "`" + `false` + "`" + ` | Do not download the browser. |
 
 ### ` + "`" + `af secret` + "`" + `
 
-Store values in the encrypted local store.
+Store secrets for your environments in an encrypted file.
 
-The last place the engine looks for a declared variable, after this shell's
-environment and after .env.
+Stores values your services need, such as API keys, in an encrypted file under
+.antifailure. A run looks for a variable in your shell first, then in .env, then
+here. 'af init' adds .antifailure to .gitignore.
 
-The file is encrypted with a key derived from a passphrase, and it lives under
-.antifailure, which 'af init' adds to .gitignore. It is a convenience for a
-workstation and it is not a secret manager for a team: a value here is as safe
-as the passphrase and the disk it is on.
-
-Set AF_SECRET_PASSPHRASE before using it. There is deliberately no default:
-a store encrypted with a passphrase everybody knows is a store that only looks
-encrypted.
+Set AF_SECRET_PASSPHRASE before you use it. There is no default passphrase. The
+file is only as safe as the passphrase and your disk. It is meant for one
+machine and does not replace a secret manager for your team.
 
 ` + "`" + "`" + "`" + `
 af secret
@@ -23864,14 +23505,13 @@ Subcommands:
 
 - [` + "`" + `af secret list` + "`" + `](#af-secret-list) List the names in the store.
 - [` + "`" + `af secret rm` + "`" + `](#af-secret-rm) Remove a value from the store.
-- [` + "`" + `af secret set` + "`" + `](#af-secret-set) Store a value, read without echo.
+- [` + "`" + `af secret set` + "`" + `](#af-secret-set) Store a value without showing it.
 
 ### ` + "`" + `af secret list` + "`" + `
 
 List the names in the store.
 
-Names only. There is no command that prints a stored value: a store that can
-print its contents is one screenshot away from not being a store.
+Prints names only. No command prints a stored value.
 
 ` + "`" + "`" + "`" + `
 af secret list
@@ -23895,53 +23535,45 @@ af secret rm STRIPE_SECRET_KEY
 
 ### ` + "`" + `af secret set` + "`" + `
 
-Store a value, read without echo.
+Store a value without showing it.
 
-Reads the value from the terminal without echoing it, or from stdin when there
-is no terminal.
-
-It is never taken as an argument. An argument is in the shell history, in the
-process list, and in the CI log of whatever ran it.
+Asks for the value without showing it, or reads it from standard input when
+there is no terminal. You cannot pass the value as an argument, because it would
+end up in your shell history and in CI logs.
 
 ` + "`" + "`" + "`" + `
 af secret set <name> [flags]
 ` + "`" + "`" + "`" + `
 
 ` + "`" + "`" + "`" + `
-# Prompts for the value, or reads it from stdin. Never a flag.
+# Asks for the value without showing it.
 af secret set STRIPE_SECRET_KEY
 af secret set STRIPE_SECRET_KEY --stdin
 ` + "`" + "`" + "`" + `
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--stdin` + "`" + ` | ` + "`" + `false` + "`" + ` | Read the value from stdin rather than prompting. |
+| ` + "`" + `--stdin` + "`" + ` | ` + "`" + `false` + "`" + ` | Read the value from standard input, without asking. |
 
 ### ` + "`" + `af setup` + "`" + `
 
-Take this repository to a passing af test, in one guided run.
+Go from a new project to your first test run, step by step.
 
-Setup runs the first run in order: checks this machine, installs the agent
-runner, drafts antifailure.yaml, asks about the database source, makes the
-values the application needs, decides the masking rules, copies and masks the
-golden, brings the environment up and runs the workflows.
+Does the whole first run. It checks this machine, installs the test runner,
+writes antifailure.yaml and asks about your database. It then chooses masking
+rules, makes the masked copy, starts an environment and runs your tests.
 
-Each step looks at the machine before it acts and says "already done" when it
-is, so the command can be run again after any interruption and continues where
-it stopped. Values made for you are random and are never printed. Values only
-you can give, such as a provider key, are asked for with a hidden prompt when
-there is a terminal and stop the run with the name of the variable when there
-is not.
+You can stop and run it again. It skips the steps that are already done. Secrets
+it makes for you are random and never printed. Secrets only you have, such as a
+provider key, are asked for without being shown.
 
---yes accepts the default of every question that has one. A question with no
-default, or a masking decision, stops the run and prints the --answer line that
-settles it. --answers FILE and --answer key=value give those answers for agents
-and CI; a flag wins over the file. A key that holds a secret is refused, because
-secrets come from the environment or a hidden prompt and never from a file.
+--yes accepts the default for every question that has one. If a question has no
+default, or a column needs a masking decision, it stops and prints the --answer
+line to use. You can also put answers in a file with --answers. Secrets are
+refused in answers, so set those as environment variables.
 
-Exit codes: 0 when every step is done and no workflow failed; 3 when a step
-needs something only you can give (the summary lists exactly what); 8 when a
-workflow failed. The summary always prints, including after a stop.
+Exits 0 when every step is done and no workflow failed. Exits 3 when it needs
+something from you, and lists what. Exits 8 when a workflow failed.
 
 ` + "`" + "`" + "`" + `
 af setup [flags]
@@ -23954,47 +23586,34 @@ af setup --yes --answers answers.yaml
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--answer` + "`" + ` | - | Answer one question as key=value. Repeatable; wins over --answers. |
-| ` + "`" + `--answers` + "`" + ` | - | Read answers from a YAML or JSON file of key to value. |
-| ` + "`" + `--branch` + "`" + ` | - | Branch to set up, defaulting to the checked out one. |
-| ` + "`" + `--down` + "`" + ` | ` + "`" + `false` + "`" + ` | Tear the environment down at the end (default: leave it up and say how to stop it). |
-| ` + "`" + `--plan` + "`" + ` | ` + "`" + `false` + "`" + ` | Print the steps and what was observed; run nothing and write nothing. |
-| ` + "`" + `--skip-test` + "`" + ` | ` + "`" + `false` + "`" + ` | Stop once the environment is up, without running the workflows. |
-| ` + "`" + `--yes` + "`" + ` | ` + "`" + `false` + "`" + ` | Accept the default of every question that has one; a question with no default stops the run. |
+| ` + "`" + `--answer` + "`" + ` | - | Answer one question as key=value. Repeatable. Wins over --answers. |
+| ` + "`" + `--answers` + "`" + ` | - | Read answers from a YAML or JSON file. |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch to set up (default: the current branch). |
+| ` + "`" + `--down` + "`" + ` | ` + "`" + `false` + "`" + ` | Delete the environment at the end (default: leave it running). |
+| ` + "`" + `--plan` + "`" + ` | ` + "`" + `false` + "`" + ` | Print the steps and what was found. Runs nothing and writes nothing. |
+| ` + "`" + `--skip-test` + "`" + ` | ` + "`" + `false` + "`" + ` | Stop once the environment is running, without running the tests. |
+| ` + "`" + `--yes` + "`" + ` | ` + "`" + `false` + "`" + ` | Accept the default for every question that has one. A question with no default stops the run. |
 
 ### ` + "`" + `af start` + "`" + `
 
-Say where you are on the first run, and what to run next.
+See where you are in the first setup and what to run next.
 
-The first run is a sequence, and a sequence can be interrupted. This reports
-each step of it as observed on this machine right now, and names the one command
-that moves you forward.
+Checks each step of the first setup on this machine and gives you the one
+command to run next. It runs nothing and writes nothing, so you can use it at
+any time.
 
-It runs nothing and writes nothing. Every answer comes from the machine rather
-than from a record of what this command last did, so closing the laptop,
-switching branches, or tearing an environment down by hand all move the answer
-with you.
+A step it cannot check without changing something is shown as not checked, with
+the command that does check it. A warning does not stop the next command.
 
-A step that cannot be answered without side effects is reported as not checked,
-with the reason and the command that does answer them. That is the point rather
-than a gap: a step reported as fine because nothing looked at it is how a green
-run over nothing happens.
-
-A step reported as a warning is missing and does not stop the next command. The
-variable naming production is the one that earns it: when a verified golden for
-this project already exists, af up branches that golden, and the variable is
-needed by the next refresh rather than by you now.
-
-Exit 0 means every step is either done or simply not reached yet, which is the
-normal state of a first run in progress. Exit 3 means a step is broken and the
-next command cannot work until it is fixed.
+Exits 0 when nothing is broken, even if steps are left to do. Exits 3 when a
+step is broken and must be fixed first.
 
 ` + "`" + "`" + "`" + `
 af start
 ` + "`" + "`" + "`" + `
 
 ` + "`" + "`" + "`" + `
-# Where you are on the first run, and the one command that moves you on.
+# See where you are and what to run next.
 af start
 af start -o json
 ` + "`" + "`" + "`" + `
@@ -24014,11 +23633,11 @@ af status -o json
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Branch to report on, defaulting to the checked out one. |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to show (default: the current branch). |
 
 ### ` + "`" + `af support` + "`" + `
 
-Collect a redacted diagnostic bundle.
+Collect information for a bug report.
 
 ` + "`" + "`" + "`" + `
 af support
@@ -24030,67 +23649,58 @@ af support bundle
 
 Subcommands:
 
-- [` + "`" + `af support bundle` + "`" + `](#af-support-bundle) Write logs, decisions, the manifest, and doctor output, redacted.
+- [` + "`" + `af support bundle` + "`" + `](#af-support-bundle) Write a zip of logs, settings and machine checks, with secrets removed.
 
 ### ` + "`" + `af support bundle` + "`" + `
 
-Write logs, decisions, the manifest, and doctor output, redacted.
+Write a zip of logs, settings and machine checks, with secrets removed.
 
-Everything in the bundle goes through the redactor on the way in, and the
-bundle lists exactly what it included so you can see what you are about to
-send before you send it.
+Writes a zip to attach to a bug report. It holds your settings, the 'af doctor'
+result, the state of the environment, recent service logs and recent outside
+calls. Known secrets are removed first.
 
-A bundle you have to trust is a bundle nobody sends, and a report nobody sends
-is a bug nobody fixes.
+It lists every file it included, here and in contents.json inside the zip. Open
+the zip and read it before you send it.
 
 ` + "`" + "`" + "`" + `
 af support bundle [flags]
 ` + "`" + "`" + "`" + `
 
 ` + "`" + "`" + "`" + `
-# Redacted on the way in, with a list of what it included.
+# Known secrets are removed. It lists every file it included.
 af support bundle
 af support bundle --archive af-support.zip
 ` + "`" + "`" + "`" + `
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--archive` + "`" + ` | - | Where to write the bundle. |
-| ` + "`" + `--branch` + "`" + ` | - | Branch to collect, defaulting to the checked out one. |
+| ` + "`" + `--archive` + "`" + ` | - | Where to write the zip (default: af-support-<time>.zip in this directory). |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to collect from (default: the current branch). |
 
 ### ` + "`" + `af test` + "`" + `
 
-Run the manifest's workflows against the environment.
+Test your change in the environment.
 
-Agents drive the application the way a person does, through the accessibility
-tree, and return a verdict with a video, a trace, and steps to reproduce it.
+Agents use your app in a real browser and follow the workflows in
+antifailure.yaml. Each workflow gives you a result, a video, a trace and steps
+to repeat it. Workflows for terminal programs run in the same way.
 
-The manifest's terminal workflows run in the same pass and are counted in the
-same verdict. A terminal's rendered cells are its accessibility tree, so a
-program that draws a full screen is driven on a real pseudo terminal and judged
-on what it drew rather than on the bytes it wrote.
+It also opens the pages your change can reach. It checks their layout, submits
+their forms and makes their requests fail on purpose. This needs no setup. A
+defect your change can reach fails the run. --only skips this part.
 
-Five verdicts, not two. The one that matters is blocked: a browser that
-crashed, a page that never loaded, or a persona with no password is not
-evidence about the application, and charging it to the application is how
-people learn to ignore the results. Only a real failure exits non zero.
+Your checks run next. A check is a command that passes or fails by its exit
+code. policy.check_failed decides whether a failed check fails the run, and
+policy.unevaluated decides the same for a check that could not run.
 
-It also maps every flow it can reach from the pages the change touches, and
-inspects the interface along them: each screen is measured, the requests behind
-it are failed, and it keeps walking until its time is spent. There is nothing to
-set up. A defect the change can reach fails the run, and naming workflows with
---only skips it.
+A workflow is blocked when it could not be tested, for example because the
+browser crashed. Blocked does not count as a failure of your app. The command
+exits 8 when a workflow or an invariant fails, and 9 when nothing could be
+tested.
 
-The manifest's checks run after the workflows, each one a plain command judged
-by its exit status. A check that fails fails the run only when policy.check_failed
-is fail; a check that cannot start is blocked, and a blocked check or an invariant that could not be evaluated fails the run unless policy.unevaluated is warn or ignore. A
-manifest with checks and no workflows runs no browser at all, and needs no
-environment, when it declares nothing else that needs one.
-
-A run that reports to a control plane uploads each workflow's video, trace and
-screenshot once it finishes, if the organization has turned on artifact
-storage, and the run's page in the console shows them. AF_ARTIFACTS=local keeps
-them on this machine whatever the organization decided.
+If you use a control plane and your organization turned on artifact storage,
+videos, traces and screenshots are uploaded to it. Set AF_ARTIFACTS=local to
+keep them on this machine.
 
 ` + "`" + "`" + "`" + `
 af test [flags]
@@ -24103,30 +23713,26 @@ af test --only checkout --headed
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--attempts` + "`" + ` | ` + "`" + `2` + "`" + ` | How many times to try a workflow before deciding. |
-| ` + "`" + `--branch` + "`" + ` | - | Branch to run against, defaulting to the checked out one. |
-| ` + "`" + `--ci` + "`" + ` | ` + "`" + `false` + "`" + ` | Run in CI mode: always use a fresh database branch. |
-| ` + "`" + `--concurrency` + "`" + ` | ` + "`" + `0` + "`" + ` | At most this many workflows marked independent run at once. 0 uses the runner's default: the smaller of 4 and the CPU count, or AF_CONCURRENCY when that is set. |
-| ` + "`" + `--headed` + "`" + ` | ` + "`" + `false` + "`" + ` | Show the browser rather than running it hidden. |
-| ` + "`" + `--no-cache` + "`" + ` | ` + "`" + `false` + "`" + ` | Run every check again, even when nothing it reads has changed since its last run. |
-| ` + "`" + `--only` + "`" + ` | - | Run just these workflows, by name, from either list. |
+| ` + "`" + `--attempts` + "`" + ` | ` + "`" + `2` + "`" + ` | How many times to try a workflow before deciding its result. |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to test (default: the current branch). |
+| ` + "`" + `--ci` + "`" + ` | ` + "`" + `false` + "`" + ` | Run in CI mode, which always uses a new database. |
+| ` + "`" + `--concurrency` + "`" + ` | ` + "`" + `0` + "`" + ` | The most workflows marked independent to run at once. 0 uses AF_CONCURRENCY when it is set, or else the smaller of 4 and your CPU count. |
+| ` + "`" + `--headed` + "`" + ` | ` + "`" + `false` + "`" + ` | Show the browser window. |
+| ` + "`" + `--no-cache` + "`" + ` | ` + "`" + `false` + "`" + ` | Run every check again, even when nothing it reads has changed. |
+| ` + "`" + `--only` + "`" + ` | - | Run only these workflows, by name. |
 | ` + "`" + `--runner` + "`" + ` | - | Path to the runner's entry point. |
 
 ### ` + "`" + `af token` + "`" + `
 
-Engine tokens, which is what CI and a self-hosted engine present.
+Manage the tokens your CI uses to reach the control plane.
 
-An engine token is what goes in AF_CONTROL_PLANE_TOKEN. It belongs to the
-organization rather than to you, so it keeps working after you leave, and it
-carries no identity: it can send events and read an environment back, and it
-cannot reach a key, a member, or another token.
+An engine token lets CI, or an engine you host, report to the control plane. Put
+it in AF_CONTROL_PLANE_TOKEN. It belongs to your organization, so it keeps
+working after you leave. It can send events and read environments. It cannot
+reach keys, members or other tokens.
 
-These commands need a token that asked for the capability:
-
-  af login --scope tokens.manage
-
-A token from a plain af login cannot mint one, which is deliberate. A credential
-that can make more credentials is a credential worth stealing twice.
+You need extra permission for these commands. Sign in with the tokens.manage
+scope: 'af login --scope tokens.manage'.
 
 ` + "`" + "`" + "`" + `
 af token
@@ -24138,45 +23744,39 @@ af token list
 
 Subcommands:
 
-- [` + "`" + `af token create` + "`" + `](#af-token-create) Mint an engine token and show it once.
-- [` + "`" + `af token list` + "`" + `](#af-token-list) What engine tokens exist, and when each was last used.
+- [` + "`" + `af token create` + "`" + `](#af-token-create) Create an engine token and show it once.
+- [` + "`" + `af token list` + "`" + `](#af-token-list) List the engine tokens and when each was last used.
 - [` + "`" + `af token rm` + "`" + `](#af-token-rm) Revoke an engine token.
 
 ### ` + "`" + `af token create` + "`" + `
 
-Mint an engine token and show it once.
+Create an engine token and show it once.
 
-Mints a token and prints it. Only its hash is stored, so this is the one and
-only time it can be read: there is no command and no screen that will show it
-again. If you lose it, mint another and revoke this one.
+Creates a token and prints it. Copy it now, because it cannot be shown again. If
+you lose it, create another and revoke this one.
 
-The name is a label you will read in a list months from now, so name it after
-where it is going rather than after today.
+The name is a label for the list, so name it after where you will use it.
 
 ` + "`" + "`" + "`" + `
 af token create <name> [flags]
 ` + "`" + "`" + "`" + `
 
 ` + "`" + "`" + "`" + `
-# Shown once, at creation. There is no command that prints it again.
+# Copy the token now. It is shown only once.
 af token create ci
 af token create ci --control-plane https://app.antifailure.dev
 ` + "`" + "`" + "`" + `
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--control-plane` + "`" + ` | - | The control plane to use (default: AF_CONTROL_PLANE_URL, or the hosted instance). |
+| ` + "`" + `--control-plane` + "`" + ` | - | Address of the control plane (default: AF_CONTROL_PLANE_URL, or the hosted one). |
 
 ### ` + "`" + `af token list` + "`" + `
 
-What engine tokens exist, and when each was last used.
+List the engine tokens and when each was last used.
 
-Shows every engine token, revoked ones included. A revoked one is shown rather
-than hidden, because the question this is usually asked is whether the token
-that stopped working is the one you revoked.
-
-It does not show a token and there is no flag that would. The prefix is what
-tells two of them apart, and it is what af token rm accepts.
+Shows every engine token, including revoked ones. It shows each token's prefix
+and never the full token. Use the prefix with 'af token rm'.
 
 ` + "`" + "`" + "`" + `
 af token list [flags]
@@ -24188,18 +23788,15 @@ af token list
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--control-plane` + "`" + ` | - | The control plane to use (default: AF_CONTROL_PLANE_URL, or the hosted instance). |
+| ` + "`" + `--control-plane` + "`" + ` | - | Address of the control plane (default: AF_CONTROL_PLANE_URL, or the hosted one). |
 
 ### ` + "`" + `af token rm` + "`" + `
 
 Revoke an engine token.
 
-Revokes a token immediately. Anything presenting it stops being accepted on the
-next request rather than at the end of a cache window.
-
-Takes the prefix af token list shows, or the full id. Running it twice is not an
-error: the second run says it was already revoked, because during an incident
-the same command gets run twice and the second must not read as a new problem.
+Revokes a token at once, so the next request that uses it is refused. Give the
+prefix that 'af token list' shows, or the full id. Revoking a token twice is not
+an error.
 
 ` + "`" + "`" + "`" + `
 af token rm <id or prefix> [flags]
@@ -24211,31 +23808,22 @@ af token rm afe_1a2b3c4d
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--control-plane` + "`" + ` | - | The control plane to use (default: AF_CONTROL_PLANE_URL, or the hosted instance). |
+| ` + "`" + `--control-plane` + "`" + ` | - | Address of the control plane (default: AF_CONTROL_PLANE_URL, or the hosted one). |
 
 ### ` + "`" + `af traffic` + "`" + `
 
-What production serves, and how much of it a load run actually sends.
+See how much of your production traffic a load test covers.
 
-A load run sends the routes safe_routes names. Without a traffic profile
-nothing says how much of production that is, so four routes written by hand
-report in the same words and with the same verdict as a mix read from a week of
-production telemetry.
+A traffic profile counts what production serves: which routes, how often, how
+many requests at once, and the p95 time of each route. Load tests use it to send
+a realistic mix. It also shows which busy routes your load test misses.
 
-That is not a cosmetic gap. Measured on this repository on 2026-09-06: a
-migration held an exclusive lock on nine relations for thirty seconds and the
-load run over four hand written routes reported 0.0 percent failed, because
-none of the four reads the locked table. A hand written route list cannot know
-which routes touch which tables.
+A profile holds only counts and times for each route. It has no request bodies,
+headers, query strings or identifiers, so you can commit it. Pull request checks
+need it committed, because they cannot reach production.
 
-A profile is the endpoint mix, the arrival rate, the peak concurrency and the
-per route p95, counted from telemetry a team already has. It carries no request
-body, no header, no query string and no identifier. It is a count per route,
-which is what makes it safe to commit beside the manifest, and committing it is
-the point: the check running on a pull request cannot reach production.
-
-Declare where it lives under load.traffic.profile, and how old it may be under
-load.traffic.max_age. A profile past that age is refused rather than quoted.
+Set its path in load.traffic.profile. Set the oldest age you accept in
+load.traffic.max_age. An older profile is refused.
 
 ` + "`" + "`" + "`" + `
 af traffic
@@ -24247,59 +23835,47 @@ af traffic show
 
 Subcommands:
 
-- [` + "`" + `af traffic record` + "`" + `](#af-traffic-record) Count what production served from a trace export or an access log.
-- [` + "`" + `af traffic show` + "`" + `](#af-traffic-show) Print what production serves and which of it this run sends.
+- [` + "`" + `af traffic record` + "`" + `](#af-traffic-record) Make a traffic profile from a trace export or an access log.
+- [` + "`" + `af traffic show` + "`" + `](#af-traffic-show) Show what production serves and which routes a load test sends.
 
 ### ` + "`" + `af traffic record` + "`" + `
 
-Count what production served from a trace export or an access log.
+Make a traffic profile from a trace export or an access log.
 
-Reads the file load.source_config.path names, which --from overrides, and
-writes the profile to the path load.traffic.profile names, which --out
-overrides.
+Reads a file you already have and writes the profile. It opens no network
+connection. The input is load.source_config.path, or --from. The output is
+load.traffic.profile, or --out.
 
-Two sources, both of them a file. An OpenTelemetry trace export in OTLP/JSON
-answers every question the profile asks, because a span carries a start and an
-end: the mix, the rate, the per route p95 a threshold compares against, and the
-peak concurrency. A combined format access log answers the mix and the rate,
-and says in the profile that it could answer neither of the others.
-
-Nothing here opens a socket, and there is no agent to install. The file is one
-a collector or a reverse proxy already wrote.
+An OpenTelemetry trace export (OTLP/JSON) gives the routes, the rate, the p95
+times and the most requests at once. An access log in combined format gives only
+the routes and the rate, and the profile says so.
 
 ` + "`" + "`" + "`" + `
 af traffic record [flags]
 ` + "`" + "`" + "`" + `
 
 ` + "`" + "`" + "`" + `
-# Counts an OpenTelemetry export or an access log a collector already
-# wrote. Nothing here opens a socket and there is no agent to install.
+# Read a trace export or an access log you already have.
 af traffic record
 af traffic record --from telemetry/traces.json --out .antifailure/traffic.json
 ` + "`" + "`" + "`" + `
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Branch context to use, defaulting to the checked out one. |
-| ` + "`" + `--from` + "`" + ` | - | Read this file instead of the one load.source_config.path names. |
-| ` + "`" + `--out` + "`" + ` | - | Write the profile here instead of where the manifest says. |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch to use (default: the current branch). |
+| ` + "`" + `--from` + "`" + ` | - | Read this file, overriding load.source_config.path. |
+| ` + "`" + `--out` + "`" + ` | - | Write the profile here, overriding load.traffic.profile. |
 
 ### ` + "`" + `af traffic show` + "`" + `
 
-Print what production serves and which of it this run sends.
+Show what production serves and which routes a load test sends.
 
-Reads the profile the manifest names and prints it, busiest route first, with a
-mark against every route a load run would actually send.
+Prints the traffic profile, busiest route first, and marks each route a load
+test would send. A route with no mark is one your load test does not cover.
 
-The routes with no mark are the finding. They are what production serves and
-this run never touches, so they are what a green run says nothing about, and
-the safe_routes lines that would cover them are printed at the end for somebody
-to read and paste. Nothing is written for you: this measures and states, and
-the manifest confirms it.
-
-A profile older than load.traffic.max_age is REFUSED rather than printed with a
-warning beside it. A stale denominator is not a smaller number, it is an
-unknown one.
+At the end it prints the safe_routes lines that would cover the rest. Copy the
+ones that are safe to call into antifailure.yaml. A profile older than
+load.traffic.max_age is refused.
 
 ` + "`" + "`" + "`" + `
 af traffic show [flags]
@@ -24311,26 +23887,21 @@ af traffic show
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Branch context to use, defaulting to the checked out one. |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch to use (default: the current branch). |
 
 ### ` + "`" + `af up` + "`" + `
 
-Create an environment for the current branch.
+Start an environment for the current branch.
 
-Build every service, branch the database from its masked golden, seal the
-network, and bring the environment up.
+Starts a temporary copy of your app. It builds your services, makes a database
+from the masked copy (the 'af golden' commands manage it), closes the network
+and starts everything. If it is interrupted, 'af down' cleans up what it made.
 
-The environment is created under a lock for this branch, so two invocations
-cannot fight over it, and every resource is journaled before it is made, so an
-interrupt at any point leaves something af down can clean up.
+An environment can start with a problem, such as a test user that could not be
+created. The command still exits 0. The text output prints a Degraded line for
+each problem and the JSON output lists them under degraded, so check there too.
 
-An environment that came up but has something wrong with it, such as personas
-that could not be created so nobody can sign in, still exits 0 because it can be
-browsed. The text form prints a Degraded line for each and the JSON form lists
-them under degraded, so check that list rather than the exit code alone.
-
-The run ends with a table of where the time went, one line per phase, and the
-JSON form lists the same phases under phases.
+It ends with a table of how long each phase took.
 
 ` + "`" + "`" + "`" + `
 af up [flags]
@@ -24343,17 +23914,19 @@ af up --rebuild --hud
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Branch to create the environment for, defaulting to the checked out one. |
-| ` + "`" + `--fresh` + "`" + ` | ` + "`" + `false` + "`" + ` | Start with a fresh database branch, discarding any existing one. |
-| ` + "`" + `--hud` + "`" + ` | ` + "`" + `false` + "`" + ` | Watch the run on a live dashboard, or a line per event where there is no terminal. |
-| ` + "`" + `--only` + "`" + ` | - | Bring up only these services and what they depend on, by name, comma separated or repeated. |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch to start an environment for (default: the current branch). |
+| ` + "`" + `--fresh` + "`" + ` | ` + "`" + `false` + "`" + ` | Start with a new database and delete this environment's existing one. |
+| ` + "`" + `--hud` + "`" + ` | ` + "`" + `false` + "`" + ` | Show a live dashboard, or one line per event when there is no terminal. |
+| ` + "`" + `--only` + "`" + ` | - | Start only these services and what they depend on. Separate names with commas or repeat the flag. |
 | ` + "`" + `--rebuild` + "`" + ` | ` + "`" + `false` + "`" + ` | Build every image again, even when an identical one exists. |
 
 ### ` + "`" + `af update` + "`" + `
 
-Install the newest verified CLI build in place.
+Update af to the newest version.
 
-Downloads the newest community build for this platform, verifies the published SHA256 checksum, and replaces this binary and its bundled runner source. It leaves shell profiles and project files alone. Package-managed installations must be upgraded through their package manager; enterprise binaries must use their enterprise distribution. The check option reads the newest build without changing files. For a legacy installer with a separate binary directory, the prefix option names its original installation prefix.
+Downloads the newest community build, checks its SHA256 checksum, and replaces this program and the runner source that ships with it. Your shell profile and project files are not changed.
+
+If you installed af with a package manager, update it there. Enterprise builds are updated through their own distribution. Use --check to see the newest version without changing anything. Use --prefix only for an old install that keeps the program in a separate directory.
 
 ` + "`" + "`" + "`" + `
 af update [flags]
@@ -24361,14 +23934,14 @@ af update [flags]
 
 ` + "`" + "`" + "`" + `
 af update
-# Check the latest release without replacing any file.
+# See the newest version without changing any file.
 af update --check -o json
 ` + "`" + "`" + "`" + `
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--check` + "`" + ` | ` + "`" + `false` + "`" + ` | Show the newest build without changing files. |
-| ` + "`" + `--prefix` + "`" + ` | - | Installer prefix for a legacy custom binary directory. |
+| ` + "`" + `--check` + "`" + ` | ` + "`" + `false` + "`" + ` | Show the newest version without changing any files. |
+| ` + "`" + `--prefix` + "`" + ` | - | Original install prefix, for an old install with a separate program directory. |
 
 ### ` + "`" + `af version` + "`" + `
 
@@ -24389,24 +23962,18 @@ af version --short
 
 ### ` + "`" + `af volume` + "`" + `
 
-What production holds, and what fraction of it this twin has.
+See how much of your production data an environment has.
 
-A fidelity report can say a branch holds twelve tables over a hundred thousand
-rows. Without a volume profile it has nothing to compare that against, so a
-golden built from a staging database with two hundred rows in it reports as
-reproducing a production holding four billion, in the same words and with the
-same verdict as a full copy.
+A volume profile records the size of your production database: row counts, table
+and index sizes, partitions, and how many distinct values the join columns have.
+'af fidelity' uses it to tell you how much of that an environment holds.
 
-A profile is row counts, table and index sizes, partition counts and skew, and
-the cardinality of every column anything joins on. It carries no data: every
-figure comes from a catalog the planner already maintains, and no row is read.
-That is what makes it safe to run against production itself and safe to commit
-beside the manifest, which is where the check running on a pull request has to
-read it from.
+It holds no data. The numbers come from Postgres statistics, so no row is read.
+You can run it against production and commit the result. Pull request checks need
+it committed.
 
-Declare where it lives under database.volume.profile, and how old it may be
-under database.volume.max_age. A profile past that age is refused rather than
-quoted, the same way a stale golden is refused rather than branched.
+Set its path in database.volume.profile. Set the oldest age you accept in
+database.volume.max_age. An older profile is refused.
 
 ` + "`" + "`" + "`" + `
 af volume
@@ -24418,46 +23985,38 @@ af volume show
 
 Subcommands:
 
-- [` + "`" + `af volume record` + "`" + `](#af-volume-record) Read production's shape over a read only connection and write the profile.
-- [` + "`" + `af volume show` + "`" + `](#af-volume-show) Print the committed profile, or say why there is none to print.
+- [` + "`" + `af volume record` + "`" + `](#af-volume-record) Measure the size of your production database and save it.
+- [` + "`" + `af volume show` + "`" + `](#af-volume-show) Show the saved size of your production database.
 
 ### ` + "`" + `af volume record` + "`" + `
 
-Read production's shape over a read only connection and write the profile.
+Measure the size of your production database and save it.
 
-Reads the database named by database.source_url_env and writes the profile to
-the path database.volume.profile names, which --out overrides.
-
-Nothing here reads a row. It is pg_class, pg_stats and the partition catalogs,
-which is why a read only role on a replica is enough and why the result is a
-file somebody can read before committing it.
+Connects to the database that database.source_url_env names and writes the
+profile to database.volume.profile, or to --out. It reads only Postgres
+statistics and never a row. A read-only role on a replica is enough.
 
 ` + "`" + "`" + "`" + `
 af volume record [flags]
 ` + "`" + "`" + "`" + `
 
 ` + "`" + "`" + "`" + `
-# Reads pg_class and pg_stats over the connection database.source_url_env
-# names. No row is read, so a read only role on a replica is enough.
+# Connects to the database that database.source_url_env names. Reads no rows.
 af volume record
 af volume record --out .antifailure/volume.json
 ` + "`" + "`" + "`" + `
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Branch context to use, defaulting to the checked out one. |
-| ` + "`" + `--out` + "`" + ` | - | Write the profile here instead of where the manifest says. |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch to use (default: the current branch). |
+| ` + "`" + `--out` + "`" + ` | - | Write the profile here, overriding database.volume.profile. |
 
 ### ` + "`" + `af volume show` + "`" + `
 
-Print the committed profile, or say why there is none to print.
+Show the saved size of your production database.
 
-Reads the profile the manifest names and prints it, largest table first.
-
-A profile older than database.volume.max_age is REFUSED rather than printed
-with a warning beside it. A stale denominator is not a smaller number, it is an
-unknown one, and the one thing a number in a report must never be is a figure
-somebody quotes without knowing how old it is.
+Prints the saved profile, largest table first. A profile older than
+database.volume.max_age is refused.
 
 ` + "`" + "`" + "`" + `
 af volume show [flags]
@@ -24469,30 +24028,24 @@ af volume show
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Branch context to use, defaulting to the checked out one. |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch to use (default: the current branch). |
 
 ### ` + "`" + `af watch` + "`" + `
 
-Watch the manifest's workflows run live in the terminal.
+Watch the agents test your app live in the terminal.
 
-Runs the workflows and streams them as they happen, every agent on screen at
-once, so you can see the swarm rather than read what it did afterwards.
+Runs your workflows and shows every agent on one screen. Each pane shows the
+agent's workflow, its test user, its current step and a picture of its browser,
+updated about once a second. It prints the result at the end. It does not run
+the extra checks of your pages that 'af test' runs.
 
-Each pane names the personality driving that agent, the workflow it is running,
-the account it signed in as, its state and its current step, and shows the
-agent's most recent frame as a real picture in the terminal, about once a
-second. Focus a pane with the number keys, the arrows or tab, press f to give
-one agent the whole screen, and quit with q.
+Move between panes with the number keys, the arrows or tab. Press f to make one
+fill the screen and q to quit.
 
-The picture needs a terminal that draws inline images, and the terminal is asked
-rather than guessed at: iTerm2, kitty and anything that reports sixel graphics
-all draw. A terminal that draws none of them gets the same panes with the
-frame's own detail in place of the picture, and the footer says which terminal
-you have. Set AF_IMAGES to iterm2, kitty, sixel or off when the question cannot
-reach your terminal, which is what a multiplexer or a forwarded connection can
-do to it. The frames never leave this machine for the control plane.
-
-The verdict is the same one a plain run produces, printed when it finishes.
+Pictures need a terminal that can draw them, such as iTerm2, kitty or one with
+sixel graphics. Other terminals show text. If detection fails, for example
+inside tmux, set AF_IMAGES to iterm2, kitty, sixel or off. The pictures are not
+sent to the control plane.
 
 ` + "`" + "`" + "`" + `
 af watch [flags]
@@ -24505,23 +24058,19 @@ af watch --only checkout
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--attempts` + "`" + ` | ` + "`" + `0` + "`" + ` | how many times to try a workflow. |
-| ` + "`" + `--branch` + "`" + ` | - | the branch to watch, defaulting to the checkout's. |
-| ` + "`" + `--headed` + "`" + ` | ` + "`" + `false` + "`" + ` | show the browser window as well. |
-| ` + "`" + `--no-images` + "`" + ` | ` + "`" + `false` + "`" + ` | draw no pictures even on a terminal that would show them. |
-| ` + "`" + `--only` + "`" + ` | - | watch just these workflows. |
-| ` + "`" + `--runner` + "`" + ` | - | override where the runner lives. |
+| ` + "`" + `--attempts` + "`" + ` | ` + "`" + `0` + "`" + ` | How many times to try a workflow. |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to test (default: the current branch). |
+| ` + "`" + `--headed` + "`" + ` | ` + "`" + `false` + "`" + ` | Show the browser window as well. |
+| ` + "`" + `--no-images` + "`" + ` | ` + "`" + `false` + "`" + ` | Do not draw pictures. |
+| ` + "`" + `--only` + "`" + ` | - | Run only these workflows, by name. |
+| ` + "`" + `--runner` + "`" + ` | - | Path to the runner's entry point. |
 
 ### ` + "`" + `af webhook` + "`" + `
 
-Send the inbound events a flow is waiting on.
+Send a test webhook, such as a Stripe event, to your app.
 
-Sends a provider's callback into the environment, signed the way that provider
-signs it.
-
-The signature is the point. An application that verifies signatures, which is
-every application that should, will reject an unsigned event, and a simulator
-that cannot get past the application's own verification simulates nothing.
+Sends your app the webhook a provider would send, signed the way that provider
+signs it. Your app's own signature check runs as it does in production.
 
 ` + "`" + "`" + "`" + `
 af webhook
@@ -24533,12 +24082,12 @@ af webhook list
 
 Subcommands:
 
-- [` + "`" + `af webhook list` + "`" + `](#af-webhook-list) List the providers and events that can be sent.
-- [` + "`" + `af webhook trigger` + "`" + `](#af-webhook-trigger) Send one signed event into the environment.
+- [` + "`" + `af webhook list` + "`" + `](#af-webhook-list) List the providers and events you can send.
+- [` + "`" + `af webhook trigger` + "`" + `](#af-webhook-trigger) Send one signed webhook to your app.
 
 ### ` + "`" + `af webhook list` + "`" + `
 
-List the providers and events that can be sent.
+List the providers and events you can send.
 
 ` + "`" + "`" + "`" + `
 af webhook list
@@ -24551,11 +24100,11 @@ af webhook list stripe
 
 ### ` + "`" + `af webhook trigger` + "`" + `
 
-Send one signed event into the environment.
+Send one signed webhook to your app.
 
-The path is taken from the manifest's webhook_path for that provider unless
---path says otherwise, and the signing secret from the same variable the
-application reads, so both sides agree without anybody configuring twice.
+Sends the event to the provider's webhook_path in antifailure.yaml, or to
+--path. It is signed with the same secret your app received. Exits non-zero when
+your app answers with a status of 400 or above.
 
 ` + "`" + "`" + "`" + `
 af webhook trigger <provider> <event> [flags]
@@ -24568,24 +24117,19 @@ af webhook trigger stripe invoice.paid --set id=in_123 --set amount_paid=4900
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Branch to deliver to, defaulting to the checked out one. |
-| ` + "`" + `--path` + "`" + ` | - | Path to deliver to, defaulting to the manifest's webhook_path. |
-| ` + "`" + `--secret` + "`" + ` | - | Signing secret, defaulting to the provider's variable in this shell. |
-| ` + "`" + `--service` + "`" + ` | - | Service to deliver to, defaulting to the first reachable one. |
-| ` + "`" + `--set` + "`" + ` | - | Set a field on the event payload, as key=value. |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to use (default: the current branch). |
+| ` + "`" + `--path` + "`" + ` | - | Path to send to (default: the provider's webhook_path). |
+| ` + "`" + `--secret` + "`" + ` | - | Signing secret (default: the one your app received). |
+| ` + "`" + `--service` + "`" + ` | - | Service to send to (default: the first reachable one). |
+| ` + "`" + `--set` + "`" + ` | - | Set a field in the event, as key=value. |
 
 ### ` + "`" + `af whoami` + "`" + `
 
-Who this machine is signed in as.
+Show who this machine is signed in as.
 
-Asks the control plane who the stored token belongs to.
-
-It asks rather than reading the stored copy, because the stored copy is what
-this machine believed at login time and the control plane is what is true now.
-A token whose membership has been removed still looks perfectly good on disk,
-and reporting it would tell somebody they have access they do not have.
-
---offline reports the stored copy without a network call, and says so.
+Asks the control plane who the saved token belongs to, so you see whether it
+still works. Use --offline to read the saved details without a network call.
+Those can be out of date.
 
 ` + "`" + "`" + "`" + `
 af whoami [flags]
@@ -24598,8 +24142,8 @@ af whoami --offline
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--control-plane` + "`" + ` | - | The control plane to ask (default: AF_CONTROL_PLANE_URL, or the hosted instance). |
-| ` + "`" + `--offline` + "`" + ` | ` + "`" + `false` + "`" + ` | Report the stored credential without asking the control plane. |
+| ` + "`" + `--control-plane` + "`" + ` | - | Address of the control plane to ask (default: AF_CONTROL_PLANE_URL, or the hosted one). |
+| ` + "`" + `--offline` + "`" + ` | ` + "`" + `false` + "`" + ` | Show the saved details without asking the control plane. |
 
 `,
 	"reference/control-plane.md": `---

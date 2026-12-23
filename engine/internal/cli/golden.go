@@ -67,14 +67,14 @@ type RefreshJSON struct {
 func newGoldenCommand(env *Env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "golden",
-		Short: "Manage the masked copies branches are made from",
+		Short: "Manage the masked copies of your production database",
 		Long: strings.TrimSpace(`
-A refresh copies production, masks it, reads it back to check the masking, and
-publishes it only if that check passes.
+A golden is a masked copy of your production database. Each environment gets
+its own database, branched from a golden.
 
-A golden that fails verification is never published, so it cannot be branched,
-so no environment can ever hold it. That is enforced by the provider rather
-than by remembering to check.`),
+'af golden refresh' copies production, masks the data, then scans a sample for
+personal data. If the scan finds any, the copy is not published and no
+environment can use it.`),
 	}
 	cmd.AddCommand(newGoldenRefreshCommand(env))
 	cmd.AddCommand(newGoldenListCommand(env))
@@ -88,7 +88,7 @@ func newGoldenRefreshCommand(env *Env) *cobra.Command {
 	var branch string
 	cmd := &cobra.Command{
 		Use:   "refresh",
-		Short: "Copy production, mask it, verify it, and publish it",
+		Short: "Copy production, mask it, check it and publish the masked copy",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			o, err := orchestrator(env, branch, false)
@@ -142,7 +142,7 @@ func newGoldenRefreshCommand(env *Env) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&branch, "branch", "", "Branch context to use, defaulting to the checked out one")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch to use (default: the current branch)")
 	return cmd
 }
 
@@ -150,7 +150,7 @@ func newGoldenListCommand(env *Env) *cobra.Command {
 	var branch string
 	cmd := &cobra.Command{
 		Use:   "list",
-		Short: "List the goldens that exist",
+		Short: "List the masked copies that exist",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			o, err := orchestrator(env, branch, false)
@@ -280,7 +280,7 @@ func newGoldenListCommand(env *Env) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&branch, "branch", "", "Branch context to use, defaulting to the checked out one")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch to use (default: the current branch)")
 	return cmd
 }
 
@@ -400,29 +400,20 @@ func newGoldenGCCommand(env *Env) *cobra.Command {
 	var withEnvironments bool
 	cmd := &cobra.Command{
 		Use:   "gc",
-		Short: "List the goldens past the retention count, and remove them with --yes",
+		Short: "Remove old masked copies. Lists them unless you add --yes",
 		Long: strings.TrimSpace(`
-How many to keep comes from database.golden.retain in the manifest, so that
-every machine and every runner collects the same way. --keep overrides it for
-one run.
+Lists which masked copies would be removed and which would stay. Without --yes
+it removes nothing. Every branch of this project on this machine shares these
+copies, so read the list first.
 
-Run bare, it lists which versions it would remove and which it would keep, and
-removes nothing. --yes removes what the bare run listed. A golden is shared by
-every branch of this project on the machine, so the list is worth a look
-before it goes.
+It keeps the newest ones, as many as database.golden.retain says. --keep
+changes that number for one run. It never removes the newest verified copy, or a
+copy that an environment or a saved replay test case is using.
 
-Two versions are never removed. One is any version an environment is still
-branched from: taking away the copy something is running on breaks the
-environment rather than tidying it, and that refusal comes from the provider,
-which is the only thing that knows. The other is the newest verified golden,
-whatever the count says, because a project with nothing left to branch cannot
-bring an environment up at all, which is worse than the disk it saved.
-
-With --all, the command removes every golden of this project, including the
-newest verified one. The retention count is ignored. Without --yes it lists them
-and removes nothing. With --with-environments, it also removes the databases of
-environments still branched from a golden, so those goldens can go. The
-environments' own containers are not touched; run af down for them.`),
+--all removes every copy of this project, including the newest verified one, and
+ignores the number to keep. If an environment still uses a copy, --all --yes
+stops and removes nothing. Add --with-environments to delete those environments'
+databases too. Their containers stay, so run 'af down' for them.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			// Usage error: --all and --keep are mutually exclusive
@@ -481,14 +472,14 @@ environments' own containers are not touched; run af down for them.`),
 		},
 	}
 	cmd.Flags().IntVar(&keep, "keep", 0,
-		"How many of the newest goldens to keep, overriding database.golden.retain")
+		"How many of the newest masked copies to keep, overriding database.golden.retain")
 	cmd.Flags().BoolVar(&all, "all", false,
-		"Remove every golden of this project, the newest verified one included. Without --yes it lists them and removes nothing")
+		"Remove every masked copy of this project, including the newest verified one. Without --yes it lists them and removes nothing")
 	cmd.Flags().BoolVar(&withEnvironments, "with-environments", false,
-		"With --all: also remove the database of every environment still branched from a golden, so those goldens can go. The environments' own containers are not touched; run af down for them")
-	cmd.Flags().StringVar(&branch, "branch", "", "Branch context to use, defaulting to the checked out one")
+		"With --all, also delete the database of every environment that uses a masked copy. The containers stay, so run af down for them")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch to use (default: the current branch)")
 	cmd.Flags().BoolVar(&yes, "yes", false,
-		"Remove what the plan lists. Without it nothing is removed")
+		"Remove what was listed. Without it nothing is removed")
 	return cmd
 }
 
@@ -669,20 +660,15 @@ func newGoldenPullCommand(env *Env) *cobra.Command {
 	var branch string
 	cmd := &cobra.Command{
 		Use:   "pull [version]",
-		Short: "Bring a published golden onto this machine",
+		Short: "Download a published masked copy to this machine",
 		Long: strings.TrimSpace(`
-One machine holds the production credential and refreshes; every other machine
-pulls what it published and never reads production at all. That is what
-database.golden.storage and storage_url are for.
+Lets one machine read production and share the masked copy with the others. A
+machine that pulls never needs access to production. Set the shared store with
+database.golden.storage and storage_url in antifailure.yaml.
 
-With no version, the newest complete one is taken. A version is complete when
-its attestation is in the store: the dump is written first and the attestation
-second, so a version with only a dump is a publish that did not finish, and it
-is invisible here rather than offered.
-
-A pulled golden is NOT trusted because it came from the store. The verification
-scan runs again, here, against the database that actually arrived. A pull that
-skipped it would make the store a way to get an unverified database branched.`),
+Without a version it takes the newest complete one. After the download it scans
+the data for personal data again on this machine. If the scan fails, the copy
+cannot be used.`),
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			o, err := orchestrator(env, branch, false)
@@ -725,7 +711,7 @@ skipped it would make the store a way to get an unverified database branched.`),
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&branch, "branch", "", "Branch context to use, defaulting to the checked out one")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch to use (default: the current branch)")
 	return cmd
 }
 
@@ -733,14 +719,11 @@ func newGoldenVerifyCommand(env *Env) *cobra.Command {
 	var branch string
 	cmd := &cobra.Command{
 		Use:   "verify <version>",
-		Short: "Re-check a published golden",
+		Short: "Scan a masked copy for personal data again",
 		Long: strings.TrimSpace(`
-Branches the golden, reads it back with the detectors, and removes the branch
-whether or not the check passed.
-
-Worth doing because a golden published under one set of rules is not verified
-under another, and because a golden that arrives by import was never checked
-here at all.`),
+Makes a temporary database from the masked copy, scans it for personal data,
+then deletes the temporary database. Run it after you change your masking
+rules. Exits 7 when the scan finds personal data.`),
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			o, err := orchestrator(env, branch, false)
@@ -772,6 +755,6 @@ here at all.`),
 			return verifyFailure(report)
 		},
 	}
-	cmd.Flags().StringVar(&branch, "branch", "", "Branch context to use, defaulting to the checked out one")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch to use (default: the current branch)")
 	return cmd
 }

@@ -31,26 +31,20 @@ func newWatchCommand(e *Env) *cobra.Command {
 	var headed, noImages bool
 	cmd := &cobra.Command{
 		Use:   "watch",
-		Short: "Watch the manifest's workflows run live in the terminal",
+		Short: "Watch the agents test your app live in the terminal",
 		Long: strings.TrimSpace(`
-Runs the workflows and streams them as they happen, every agent on screen at
-once, so you can see the swarm rather than read what it did afterwards.
+Runs your workflows and shows every agent on one screen. Each pane shows the
+agent's workflow, its test user, its current step and a picture of its browser,
+updated about once a second. It prints the result at the end. It does not run
+the extra checks of your pages that 'af test' runs.
 
-Each pane names the personality driving that agent, the workflow it is running,
-the account it signed in as, its state and its current step, and shows the
-agent's most recent frame as a real picture in the terminal, about once a
-second. Focus a pane with the number keys, the arrows or tab, press f to give
-one agent the whole screen, and quit with q.
+Move between panes with the number keys, the arrows or tab. Press f to make one
+fill the screen and q to quit.
 
-The picture needs a terminal that draws inline images, and the terminal is asked
-rather than guessed at: iTerm2, kitty and anything that reports sixel graphics
-all draw. A terminal that draws none of them gets the same panes with the
-frame's own detail in place of the picture, and the footer says which terminal
-you have. Set AF_IMAGES to iterm2, kitty, sixel or off when the question cannot
-reach your terminal, which is what a multiplexer or a forwarded connection can
-do to it. The frames never leave this machine for the control plane.
-
-The verdict is the same one a plain run produces, printed when it finishes.`),
+Pictures need a terminal that can draw them, such as iTerm2, kitty or one with
+sixel graphics. Other terminals show text. If detection fails, for example
+inside tmux, set AF_IMAGES to iterm2, kitty, sixel or off. The pictures are not
+sent to the control plane.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if fork := forkGate(e); fork.Refused {
@@ -65,13 +59,13 @@ The verdict is the same one a plain run produces, printed when it finishes.`),
 			})
 		},
 	}
-	cmd.Flags().StringVar(&branch, "branch", "", "the branch to watch, defaulting to the checkout's")
-	cmd.Flags().StringSliceVar(&only, "only", nil, "watch just these workflows")
-	cmd.Flags().IntVar(&attempts, "attempts", 0, "how many times to try a workflow")
-	cmd.Flags().BoolVar(&headed, "headed", false, "show the browser window as well")
-	cmd.Flags().StringVar(&runner, "runner", "", "override where the runner lives")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to test (default: the current branch)")
+	cmd.Flags().StringSliceVar(&only, "only", nil, "Run only these workflows, by name")
+	cmd.Flags().IntVar(&attempts, "attempts", 0, "How many times to try a workflow")
+	cmd.Flags().BoolVar(&headed, "headed", false, "Show the browser window as well")
+	cmd.Flags().StringVar(&runner, "runner", "", "Path to the runner's entry point")
 	cmd.Flags().BoolVar(&noImages, "no-images", false,
-		"draw no pictures even on a terminal that would show them")
+		"Do not draw pictures")
 	return cmd
 }
 

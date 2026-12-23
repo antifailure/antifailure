@@ -209,11 +209,10 @@ func newDoctorCommand(env *Env) *cobra.Command {
 	var probeCheckout bool
 	cmd := &cobra.Command{
 		Use:   "doctor",
-		Short: "Check that this machine can run Antifailure, and say how to fix what cannot",
+		Short: "Check that this machine can run Antifailure",
 		Long: strings.TrimSpace(`
-Every check names what to do about a failure. A diagnostic that tells you
-something is wrong and stops is worse than no diagnostic, because it costs the
-same attention and yields nothing.`),
+Checks this machine and tells you how to fix each problem it finds. Exits 1
+when a check fails. Warnings do not change the exit code.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
@@ -228,7 +227,7 @@ same attention and yields nothing.`),
 		},
 	}
 	cmd.Flags().BoolVar(&probeCheckout, "probe-checkout-runner", false,
-		"Also launch the browser from a runner inside this checkout. That runs code from the checkout, so only use it on a checkout you trust")
+		"Also open the browser from a runner inside this checkout. This runs code from the checkout, so only use it on code you trust")
 	return cmd
 }
 

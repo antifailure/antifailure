@@ -26,29 +26,20 @@ import (
 func newMCPCommand(env *Env) *cobra.Command {
 	return &cobra.Command{
 		Use:   "mcp",
-		Short: "Serve the rehearsal tools to a model over the Model Context Protocol",
+		Short: "Let your coding agent test its own changes, over MCP",
 		Long: strings.TrimSpace(`
-Serve this repository's rehearsal tools to an MCP client on standard input and
-output.
+Starts an MCP server for this repository on standard input and output. Your
+coding agent starts it. You do not run it yourself.
 
-The agent on the other end chooses what to rehearse. It does not choose how
-safely the rehearsal runs: there is no argument on any tool that can disable
-sanitization, widen the egress policy, lower a threshold or name a database.
-Thresholds come from this project's manifest, and the verdict is decided by the
-same evaluator af ci uses, so a tool call and a pull request check cannot
-disagree about the same change.
+The agent picks what to test. It cannot turn off masking, open the network,
+lower a limit or choose a database. Results use the same rules as 'af ci'.
 
-The server serves exactly this checkout. A tool call may state which project it
-believes it is talking to, and a call naming a different one is refused rather
-than followed.
+The server only works on the checkout it starts in. A call that names another
+project is refused. Progress, warnings and errors go to standard error.
 
-Standard output carries the protocol and nothing else. Progress, warnings and
-errors go to standard error, where the client's log will show them.
-
-Client setup differs by host. https://antifailure.dev/docs/reference/mcp has
-the current command or configuration for each supported local client. This
-release provides no hosted MCP URL. A browser client requires a separately
-operated and authenticated Streamable HTTP bridge.`),
+https://antifailure.dev/docs/reference/mcp shows how to set up each client.
+There is no hosted MCP URL. A browser client needs an authenticated Streamable
+HTTP bridge that you run yourself.`),
 		Args: cobra.NoArgs,
 		// The protocol owns standard output, so cobra must not write a usage
 		// block onto it when something fails. Errors reach standard error
