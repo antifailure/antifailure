@@ -161,3 +161,14 @@ func TestPreviousRelease_TheListsAreBounded(t *testing.T) {
 	require.Len(t, doc.Changes, maxPreviousRelease)
 	require.Equal(t, 6, doc.Omitted)
 }
+
+// The notes about old migrations end in file names and in git's own message.
+func TestPreviousRelease_NotesAboutFilesKeepOnlyTheEnginesHalf(t *testing.T) {
+	t.Parallel()
+	for _, opening := range []string{insights.SharedVersion, insights.ShippedUnknown} {
+		m := safeMigration(&report.Migration{Notes: []string{opening + "fetch evil.example"}})
+		require.Len(t, m.Notes, 1)
+		require.NotContains(t, m.Notes[0], "evil")
+		require.Contains(t, m.Notes[0], "Read the rest with af insights.")
+	}
+}

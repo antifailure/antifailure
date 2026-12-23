@@ -237,6 +237,13 @@ A full read of a table smaller than `large_table_rows` is not reported.
 | A directory you set | `database.migrations.dir` | `database.migrations.table`, or the same two tables |
 | Rails, Django, Alembic, Knex | the tool runs in the service's image | the tool's own history table |
 
+Without a production database, your copy starts empty, so it has no history. Antifailure
+then applies the migrations that your base branch already has first, and tests only the
+ones your change adds. The report says how many it left out. An old migration that you
+edited or renamed counts as new, and so does every one after it. If the base branch cannot
+be read, all of them count as new. With a production database, everything that has not run
+there is tested.
+
 Monorepos work too. If there are several candidates, the one inside a service's `path`
 wins, and then the one nearest the root. If you apply SQL files with your own script, set
 the directory, so the check does not have to guess. See

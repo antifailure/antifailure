@@ -109,6 +109,8 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 		{"the base and this change are the same commit, so the side-effect comparison", "../cli/security.go", "the base and this change are the same commit"},
 		{"every lock timing here was measured against this branch's own row counts, and", "../insights/volume.go", "every lock timing here was measured against this branch's own row counts"},
 		{"the AccessExclusiveLock held on public.orders for 3.1s could not be put against production's row count, because", "../insights/volume.go", "the %s held on %s for %s could not be put against production's "},
+		{"27 old migrations were left out: the base branch", "../insights/shipped.go", "%d old %s left out: "},
+		{"every migration counts as new on this empty copy, because the base branch could not be read: git", "../insights/shipped.go", "every migration counts as new on this empty copy, because the base branch could not be read: "},
 		{"no ledger table was found on the branch under a or b, so", "../insights/rehearsal.go", "no ledger table was found on the branch under "},
 		{"Rails migrations are Ruby and only", "../insights/migrations.go", "Rails migrations are Ruby"},
 		{"Django migrations are Python and only", "../insights/migrations.go", "Django migrations are Python"},
@@ -155,6 +157,7 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 
 	for _, note := range []string{
 		"a note nobody has sorted",
+		"two migrations have the same version: V5__a.sql and V5__b.sql are both 5",
 		"the previous release was not run on the migrated database: the image would not build",
 		"the security access probe could not run, so the authenticated authorization differential was not exercised: x",
 		"the security router could not read the change, so no security check ran: x",

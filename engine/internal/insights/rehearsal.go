@@ -122,7 +122,7 @@ func Rehearse(
 		r.Missing = append(r.Missing,
 			"the migration tool's history table could not be read, so every migration on "+
 				"disk is treated as pending: "+short(err))
-	} else if applied == nil && set.Tool == ToolSQLDir {
+	} else if applied == nil && set.Tool == ToolSQLDir && set.shipped == nil {
 		// Said out loud, because a rehearsal of forty files that production
 		// applied months ago would fail on the first CREATE TABLE and read
 		// as a broken migration rather than as a ledger nobody named.
@@ -132,6 +132,9 @@ func Rehearse(
 				"project's runner writes under database.migrations.table")
 	}
 	r.Pending = set.Pending(applied)
+	if clash := set.clashNote(applied); clash != "" {
+		r.Missing = append(r.Missing, clash)
+	}
 
 	// The schema is captured before anything runs, because that is the state
 	// the migrations will meet. Capturing it afterwards would lint the new

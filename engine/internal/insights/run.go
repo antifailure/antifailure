@@ -3,6 +3,7 @@ package insights
 import (
 	"context"
 	"fmt"
+	"io/fs"
 
 	"github.com/jackc/pgx/v5"
 
@@ -212,6 +213,10 @@ type Target struct {
 	Set MigrationSet
 	// Applier runs them.
 	Applier Applier
+	// Base is what the base branch ships, and Files is the project it is
+	// compared with. Without a Base everything pending is new.
+	Base  *Base
+	Files fs.FS
 }
 
 // Options is everything Run needs.
@@ -365,6 +370,15 @@ func Run(ctx context.Context, opts Options) (Full, error) {
 	// the plan after is the migrations. Nothing else has to be held equal.
 	if opts.Rehearsal != nil && (opts.Config.MigrationRehearsal || opts.Config.PlanDiff) {
 		t := opts.Rehearsal
+		// Before the first plan, because an empty copy has no table to plan for.
+		var shippedErr error
+		if opts.Config.MigrationRehearsal {
+			t.findClashes()
+			var note string
+			if note, shippedErr = applyShipped(ctx, t); note != "" {
+				f.Missing = append(f.Missing, note)
+			}
+		}
 		var basePlans []Plan
 		if opts.Config.PlanDiff && len(toExplain) > 0 {
 			progress("explaining on the branch before the migrations")
@@ -374,7 +388,12 @@ func Run(ctx context.Context, opts Options) (Full, error) {
 			}
 		}
 
-		if opts.Config.MigrationRehearsal {
+		if opts.Config.MigrationRehearsal && shippedErr != nil {
+			f.Rehearsal = &Rehearsal{
+				Tool: t.Set.Tool, Applier: t.Applier.Name(), Pending: t.Set.Pending(nil),
+				Failed: true, Error: short(shippedErr),
+			}
+		} else if opts.Config.MigrationRehearsal {
 			progress("rehearsing the migrations")
 			r, err := Rehearse(ctx, t.Conn, t.Watch, t.URL, t.Set, t.Applier,
 				opts.Config.LargeTableRows)

@@ -372,7 +372,44 @@ func (o *Orchestrator) rehearsalBranch(
 	}
 	return &insights.Target{
 		Conn: conn, Watch: watch, URL: url, Set: set, Applier: applier,
+		Base: o.baseMigrations(ctx, set), Files: os.DirFS(o.opts.Root),
 	}, release, "", nil
+}
+
+// baseMigrations is what the base branch has in the migration directory.
+//
+// A setting that could not be read counts as a production database, because then
+// nothing is left out.
+func (o *Orchestrator) baseMigrations(ctx context.Context, set insights.MigrationSet) *insights.Base {
+	if !set.SQLAvailable() {
+		return nil
+	}
+	source, err := o.sourceURL(ctx)
+	production := err != nil || !source.IsZero()
+	unreadable := func(why string) *insights.Base {
+		return &insights.Base{Production: production, Unreadable: o.opts.Redactor.String(why)}
+	}
+	ref := o.previousRef(insights.DefaultRollingAgainst)
+	if ref == "" {
+		return unreadable("no commit is shared with a base branch here. In GitHub Actions, " +
+			"set fetch-depth: 0 on actions/checkout")
+	}
+	listed, err := o.git("ls-tree", "-r", "-z", "--name-only", ref, "--", "./"+set.Dir)
+	if err != nil {
+		return unreadable(err.Error())
+	}
+	base := &insights.Base{SQL: map[string]string{}, Production: production}
+	for _, name := range strings.Split(listed, "\x00") {
+		if !strings.HasSuffix(name, ".sql") {
+			continue
+		}
+		body, err := o.git("show", ref+":./"+name)
+		if err != nil {
+			return unreadable(err.Error())
+		}
+		base.SQL[name] = body
+	}
+	return base
 }
 
 // applierFor decides how the pending migrations get applied.
