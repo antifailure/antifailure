@@ -2,12 +2,12 @@
 // each rule is tested on both sides of its line.
 
 import { placeholderIn, rawErrorIn } from '../ui/leak.ts';
-import { saysEmpty, saysFailure, saysRefused, saysSuccess } from '../ui/words.ts';
+import { saysEmpty, saysFailure, saysLoading, saysRefused, saysSuccess } from '../ui/words.ts';
 import type { Condition, Severity } from '../ui/types.ts';
 import type { Call } from './backend.ts';
 import { UI_KINDS } from '../ui/types.ts';
 import { NATIVE_KINDS, type NativeKind, type Node, type Screen } from './types.ts';
-import { again, BARS, controls, content, every, fields, front, inside, key, placed, roleOf, words, type Control } from './tree.ts';
+import { again, BARS, controls, content, every, fields, front, inside, key, placed, roleOf, spinning, words, type Control } from './tree.ts';
 
 export interface Seen {
   readonly kind: NativeKind; readonly severity: Severity; readonly control?: string; readonly detail: string; readonly fix: string;
@@ -90,6 +90,16 @@ export function loadedBadly(healthy: Screen, now: Screen, seenLines: readonly st
   if (has.length === 0) return seen('blank_page', `When ${how}, the screen is blank.`, 'Say what happened and offer to try again.');
   if (gone.length >= Math.max(1, had.length / 2)) return seen('silent_failure', `When ${how}, ${gone.length} of ${had.length} texts are missing, ${quote(gone[0]!)} among them, and nothing says why.`, 'Say that it could not be loaded and offer to try again.');
   return undefined;
+}
+
+/** whileWaiting is what a screen says before its answer has come. */
+export function whileWaiting(healthy: Screen, now: Screen): Seen[] {
+  const had = content(healthy); const has = content(now); const fresh = has.filter((l) => !had.includes(l));
+  const gone = had.filter((l) => !has.includes(l));
+  if (gone.length === 0 || saysLoading(words(now)) || saysFailure(fresh.join('\n')) || spinning(now)) return [];
+  const empty = fresh.find((l) => saysEmpty(l));
+  if (empty) return [seen('false_empty', `While the answer is still on its way, the screen says ${quote(empty)}, as if there were nothing. There is.`, 'Say that it is loading until the answer has come.')];
+  return gone.length >= Math.max(1, had.length / 2) ? [seen('no_feedback', `While the answer is still on its way, nothing says that ${quote(gone[0]!)} and the rest are loading.`, 'Say that it is loading.')] : [];
 }
 
 export function sentBadly(o: { readonly name: string; readonly lines: string; readonly loading: boolean; readonly after: Screen; readonly how: string }): Seen | undefined {

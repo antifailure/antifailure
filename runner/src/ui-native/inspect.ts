@@ -16,7 +16,7 @@ import { newLines, saysFailure, saysSuccess } from '../ui/words.ts';
 import type { Condition } from '../ui/types.ts';
 import type { Backend, Call } from './backend.ts';
 import { Bench, Fallen, Lost, OutOfTime, said, Silent, type Clock, type Limits, type Settled, type Step } from './bench.ts';
-import { isBad, isWrite, leaks, legible, loadedBadly, lost, MAY_DO_NOTHING, quote, samePlace, seen, sender, sentBadly, SENDS, SIGNS_IN, trouble, unnamed, unreachable, type Seen } from './judge.ts';
+import { isBad, isWrite, leaks, legible, loadedBadly, lost, MAY_DO_NOTHING, quote, samePlace, seen, sender, sentBadly, SENDS, SIGNS_IN, trouble, unnamed, unreachable, whileWaiting, type Seen } from './judge.ts';
 import { changed, contrast } from './pixels.ts';
 import { leaveAlone } from './safe.ts';
 import { again, all, content, controls, fields, inside, key, kin, placeName, words, type Control } from './tree.ts';
@@ -297,6 +297,18 @@ export async function inspectNative(job: NativeJob): Promise<NativeReport> {
       });
       for (const w of waited) found.push({ s: w, at: name, path: steps(path, said(s)) });
     }
+
+    // The backend taking its time.
+    if (backend && state.loads) await ask(`${name} while the backend takes its time`, name, steps(path, 'with this last step taken while the backend is slow'), async () => {
+      const last = path.at(-1); const how = last ? said(last) : 'Open the application'; const calls = bench.since();
+      if (last) { const before = await bench.go(path.slice(0, -1)); const n = calls().length; backend.mode('held'); await bench.take(before.screen, last); await bench.alive(how); if (calls().length === n) await bench.clock.sleep(1_000); }
+      else { backend.mode('held'); await app.start(); await bench.alive(how); }
+      for (let n = 0; n < 25 && backend.waiting() === 0; n++) await bench.clock.sleep(200);
+      if (backend.waiting() === 0) return [];
+      await bench.clock.sleep(1_500); const now = await bench.look(how);
+      // Judged only if nobody had answered when it was looked at.
+      return backend.waiting() === 0 ? [] : whileWaiting(state.screen, now);
+    }, 'api_hang');
 
     // The backend not being well.
     for (const mode of backend ? (['error', 'cut'] as const) : []) {

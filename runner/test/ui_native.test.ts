@@ -38,11 +38,11 @@ const form = (w: Wrong = {}): Make => (h) => {
   };
 };
 /** list loads something, and says so when it could not. */
-const list = (o: { readonly says?: string; readonly spins?: boolean; readonly retry?: 'works' | 'dead' | 'none'; readonly crash?: boolean; readonly throws?: string } = {}): Make => (h) => {
+const list = (o: { readonly says?: string; readonly spins?: boolean; readonly retry?: 'works' | 'dead' | 'none'; readonly crash?: boolean; readonly early?: string } = {}): Make => (h) => {
   let rows: string[] = []; let state = 'loading';
   const load = async () => { state = 'loading'; try { const r = await h.world.ask('GET', '/things'); if (!r.ok) throw new Error('no'); rows = ['Ferns', 'Books', 'Plumber']; state = 'ready'; } catch { if (o.crash) h.crash(); state = 'failed'; } };
   void load();
-  return { view: () => [title('Things'), ...(state === 'loading' || (state === 'failed' && o.spins) ? [spinner(), text('Loading...')] : []), ...(state === 'failed' && !o.spins ? [text(o.says ?? 'Things could not be loaded.'), ...(o.retry === 'none' ? [] : [button('Try again', () => { if (o.retry === 'dead') { state = 'failed'; void h.world.ask('GET', '/nothing'); } else void load(); })])] : []), ...rows.map((r) => text(r))] };
+  return { view: () => [title('Things'), ...(state === 'loading' || (state === 'failed' && o.spins) ? (state === 'loading' && o.early !== undefined ? [text(o.early)] : [spinner(), text('Loading...')]) : []), ...(state === 'failed' && !o.spins ? [text(o.says ?? 'Things could not be loaded.'), ...(o.retry === 'none' ? [] : [button('Try again', () => { if (o.retry === 'dead') { state = 'failed'; void h.world.ask('GET', '/nothing'); } else void load(); })])] : []), ...rows.map((r) => text(r))] };
 };
 
 const cases: readonly (readonly [string, Make, readonly string[], Parameters<typeof inspectFake>[1]?])[] = [
@@ -102,6 +102,8 @@ const cases: readonly (readonly [string, Make, readonly string[], Parameters<typ
   ['a list that spins for ever', list({ spins: true }), ['stuck_loading', 'stuck_loading']],
   ['a list that says nothing', list({ says: 'Welcome', retry: 'none' }), ['silent_failure', 'silent_failure']],
   ['a list that cannot be tried again', list({ retry: 'dead' }), ['no_recovery Try again', 'no_recovery Try again']],
+  ['a list that says it is empty before it knows', list({ early: 'You have no things yet.' }), ['false_empty']],
+  ['a list that does not say it is loading', list({ early: 'Everything you keep' }), ['no_feedback']],
   ['a list that a failure closes', list({ crash: true }), ['crashed Open the application']],
 ];
 for (const [name, make, want, o] of cases) test(`${want.length > 0 ? 'found' : 'left alone'}: ${name}`, async () => { assert.deepEqual(await kinds(make, o), [...want].sort()); });
