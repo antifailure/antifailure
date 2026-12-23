@@ -545,6 +545,11 @@ describe('the operations routes', { skip: hasDb ? false : 'no Postgres at AF_TES
     // instant as everything else here, so the window filter below is being
     // asked the question it is for.
     const { createFailureStore } = await import('../src/failures.ts')
+    // This group is removed before it is written. The store adds to a group it
+    // already holds, and nothing in this file empties the table, so a second
+    // run against the same database read four occurrences where this run
+    // wrote two and failed on a number that was right about the database.
+    await h.admin`DELETE FROM control_plane_failures WHERE route = 'POST /v1/events'`
     const store = createFailureStore({ pool: h.pool, clock: h.clock, version: 'v-test' })
     store.record({
       source: 'http',

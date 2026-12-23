@@ -140,7 +140,6 @@ describe('the administration routes', { skip: hasDb ? false : 'no Postgres at AF
 
     test('a deletion that stopped part way is surfaced, and a finished one is not', async () => {
       const caller = await callerFor('owner')
-      const before = await caller.admin.administration.standing()
 
       // Three deletions, one of each shape. Only the first is waiting for a
       // person: the second was abandoned deliberately and the third finished.
@@ -162,10 +161,19 @@ describe('the administration routes', { skip: hasDb ? false : 'no Postgres at AF
         VALUES (${umbrella.orgId}::uuid, 'purged-one', 'Purged', 'operator', now(), 'purge',
                 now(), now(), now(), now(), now())`
 
+      // By name and not by how many the list holds. The list shows the six
+      // most recent, and the suites that exercise deletion leave failed ones
+      // behind, so on a database this had run against a few times the list was
+      // already full: one more failed deletion replaced a row instead of
+      // adding one, and a count of before plus one failed on a query that was
+      // right. These three are the newest rows in the table, so a query that
+      // forgot either predicate would put its row in the six.
       const after = await caller.admin.administration.standing()
-      assert.equal(
-        after.stuckDeletions.length,
-        before.stuckDeletions.length + 1,
+      assert.deepEqual(
+        after.stuckDeletions
+          .map((d) => d.slug)
+          .filter((slug) => [umbrella.slug, 'cancelled-one', 'purged-one'].includes(slug)),
+        [umbrella.slug],
         'exactly one of the three deletions is waiting for a person',
       )
       const stuck = after.stuckDeletions.find((d) => d.slug === umbrella.slug)
