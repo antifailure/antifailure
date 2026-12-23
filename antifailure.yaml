@@ -1251,5 +1251,12 @@ infrastructure:
 github:
   mode: actions
   comment: true
-  fork_policy: label
+  # `always` is right for this repository and not for most. GitHub starts no run
+  # for an outside contributor until a maintainer approves it (the setting
+  # all_external_contributors, checked 2026-12-23), such a run has a read only
+  # token and no secrets, and ci.yml keeps it on GitHub's machines. Whoever
+  # approves has to read the fork's workflow files first: a fork can change those,
+  # and no label would stop it. If that setting is ever loosened, this goes back
+  # to `label`.
+  fork_policy: always
   teardown_on: [close, merge, ttl]

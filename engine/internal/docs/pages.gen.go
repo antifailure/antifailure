@@ -411,16 +411,37 @@ change.rules[0].path: The change rule pattern "**" matches every path.
 
 ## In a pull request check
 
-Inside a GitHub Actions job, ` + "`" + `af change` + "`" + ` writes one output per check, so a
-later step can skip work this change does not need:
+Run ` + "`" + `af ci` + "`" + ` on every pull request, without a condition. It answers one kind of
+change without starting an environment: a change to plain prose. Then it reports
+that the change is ready to merge, says why nothing ran, and exits ` + "`" + `0` + "`" + `. It does
+not use the table above for that. Every file in the change has to end in ` + "`" + `.md` + "`" + `,
+` + "`" + `.rst` + "`" + ` or ` + "`" + `.adoc` + "`" + `, or be named ` + "`" + `LICENSE` + "`" + `, ` + "`" + `NOTICE` + "`" + `, ` + "`" + `CODE_OF_CONDUCT` + "`" + `,
+` + "`" + `CONTRIBUTING` + "`" + `, ` + "`" + `SECURITY` + "`" + ` or ` + "`" + `CHANGELOG` + "`" + ` with no ending. Anything else runs the
+full check: tests, CI files, images, ` + "`" + `.txt` + "`" + ` and ` + "`" + `.mdx` + "`" + ` files, links, a changed
+file mode, and a change ` + "`" + `af ci` + "`" + ` cannot read.
+
+Such a change still runs the full check when something may read it:
+
+- The pull request is not into the repository's default branch.
+- The repository holds a symbolic link, so a file can be read under another name.
+- There is no ` + "`" + `antifailure.yaml` + "`" + `, and ` + "`" + `af ci` + "`" + ` could not work one out.
+- A [check](/docs/guides/cli-or-library) in your manifest has no ` + "`" + `inputs` + "`" + `, or has
+  ` + "`" + `inputs` + "`" + ` that match one of the files.
+- The file is in a folder that is a service's ` + "`" + `path` + "`" + ` or build ` + "`" + `context` + "`" + `, because
+  the application may serve it. A service with no ` + "`" + `context` + "`" + ` is built from the
+  folder that holds the manifest. When that is the root of the repository, only a
+  change to files at the top level, such as the README, starts nothing.
+
+Inside a GitHub Actions job, ` + "`" + `af change` + "`" + ` also writes one output per check, for a
+step of your own that not every change needs:
 
 ` + "`" + "`" + "`" + `yaml
 - id: change
   run: af change
 
-- name: The full check
-  if: steps.change.outputs.environment == 'true'
-  run: af ci
+- name: Seed the search index
+  if: steps.change.outputs.workflows == 'true'
+  run: ./scripts/seed-search.sh
 ` + "`" + "`" + "`" + `
 
 The value is the check being both selected by the change and configured in the
@@ -3582,6 +3603,13 @@ number can tell "your change broke something" from "nothing was tested", and the
 two want opposite responses: the first is evidence, the second means the setup
 needs fixing before there is any.
 
+A run that was stopped before it started exits ` + "`" + `9` + "`" + ` too: a pull request from a
+fork that still needs the ` + "`" + `antifailure:allow` + "`" + ` label, a pull request event that
+could not be read, and a repository with no ` + "`" + `antifailure.yaml` + "`" + ` that one could
+not be drafted for. The one exception is ` + "`" + `fork_policy: never` + "`" + `, which exits ` + "`" + `0` + "`" + `
+because the owner chose not to check forks. Such a pull request is
+[not protected](/docs/guides/github#where-it-is-enforced).
+
 Individual verdicts are untouched by this. One blocked workflow beside one that
 passed is still a passing run, because the run did test the application.
 
@@ -3660,7 +3688,7 @@ workflow reached a verdict. When it does exit non zero, the code names why:
 | ` + "`" + `6` + "`" + ` | An unknown destination, with ` + "`" + `egress_surprise` + "`" + ` at ` + "`" + `fail` + "`" + `. |
 | ` + "`" + `7` + "`" + ` | The branch read back with data that still parses as real. |
 | ` + "`" + `8` + "`" + ` | A workflow, an invariant, a migration finding, or a load threshold. |
-| ` + "`" + `9` + "`" + ` | No workflow reached a verdict, so nothing about the application was tested. |
+| ` + "`" + `9` + "`" + ` | Nothing about the application was tested: no workflow reached a verdict, or the run was stopped before it started. |
 | ` + "`" + `10` + "`" + ` | Teardown left resources behind. The journal remembers them; ` + "`" + `af down` + "`" + ` finishes the job. |
 
 The full list of exit codes is in the [error reference](/docs/reference/errors).
@@ -7252,7 +7280,10 @@ It edits that comment in place on the next push rather than adding another.
 ## Pull requests from forks
 
 ` + "`" + `fork_policy: label` + "`" + ` is the default. Nothing runs on a pull request from a fork
-until a maintainer adds the ` + "`" + `antifailure:allow` + "`" + ` label. The file subscribes to
+until a maintainer adds the ` + "`" + `antifailure:allow` + "`" + ` label, and the check is red until
+then, because nothing was tested. With ` + "`" + `fork_policy: never` + "`" + ` the check is green
+for a fork and nothing was tested either, so such a pull request is not
+protected. The file subscribes to
 ` + "`" + `labeled` + "`" + ` and ` + "`" + `unlabeled` + "`" + ` so that the approval, and a withdrawn approval, reach
 the check without waiting for the next push.
 
@@ -10618,14 +10649,50 @@ the ` + "`" + `antifailure:allow` + "`" + ` label, which is a person deciding. `
 whatever anybody labels. ` + "`" + `always` + "`" + ` runs everything, and is only reasonable for a
 repository where every contributor already has write access.
 
+### What an approved run can reach
+
+With GitHub's defaults, a ` + "`" + `pull_request` + "`" + ` run from a fork has a read only token,
+none of your secrets and no workflow identity, on a machine GitHub throws away.
+Three setups give it more:
+
+- **A self-hosted runner.** The code can reach whatever that machine can: its
+  Docker daemon, its network, and files that earlier jobs left behind. Use a
+  machine that is thrown away after each job, or keep forks on GitHub's.
+- **A private repository that sends secrets or write tokens to forks.** Both are
+  settings under Actions. The code then has them, and that includes the address
+  of your production database if it is a secret.
+- **` + "`" + `pull_request_target` + "`" + `.** The run has the base repository's secrets and token.
+
+**Read the fork's workflow files before you approve its run in GitHub.** On
+` + "`" + `pull_request` + "`" + `, GitHub uses the workflow files in the pull request, so a fork can
+change the machine a job runs on or remove this check. The label cannot stop
+that. GitHub's own approval of a fork's run can: under Settings, Actions,
+require it for all external contributors.
+
 ### Where it is enforced
 
 ` + "`" + `af ci` + "`" + `, ` + "`" + `af up` + "`" + `, ` + "`" + `af test` + "`" + ` and ` + "`" + `af load run` + "`" + ` all refuse, before an environment
 is named and before the Docker daemon is touched. The refusal is ` + "`" + `AF-GH-003` + "`" + `,
-and ` + "`" + `af ci` + "`" + ` writes a report saying the check did not run rather than exiting
-non zero, because a fork waiting on a maintainer is not a finding about the
-change and ` + "`" + `never` + "`" + ` would otherwise leave every fork pull request permanently
-red.
+and ` + "`" + `af ci` + "`" + ` also writes a report saying the check did not run.
+
+What the check shows depends on the policy:
+
+| Policy | A fork without the label | ` + "`" + `af ci` + "`" + ` exits |
+| --- | --- | --- |
+| ` + "`" + `label` + "`" + ` | Red until a maintainer adds ` + "`" + `antifailure:allow` + "`" + ` | ` + "`" + `9` + "`" + `, nothing was verified |
+| ` + "`" + `never` + "`" + ` | Green, and **nothing was tested** | ` + "`" + `0` + "`" + ` |
+| ` + "`" + `always` + "`" + ` | Checked like any other pull request | the result of the check |
+
+A pull request event whose payload cannot be read is red under every policy,
+because nobody can tell whose code it is.
+
+**` + "`" + `never` + "`" + ` does not protect you from a fork's pull request.** It keeps the fork's
+code off your runner and it leaves the job green, because no label could ever
+turn a red one green. If this job is the check your branch requires, a fork's
+pull request can be merged untested. Use ` + "`" + `label` + "`" + ` if a fork must be checked
+before it is merged. With a control plane, the ` + "`" + `Antifailure` + "`" + ` check it posts
+stays blocked until a maintainer approves that exact commit with the label,
+whatever this setting says.
 
 It applies to ` + "`" + `pull_request` + "`" + ` and to ` + "`" + `pull_request_target` + "`" + `. The second one
 matters most: it hands the base repository's secrets to a job checking out a
@@ -10646,7 +10713,7 @@ a contributor cannot edit.
 
 Two consequences worth knowing before they surprise you. Changing the policy
 takes effect when the change lands on the base branch, not when it is proposed.
-And a checkout that does not carry the base branch cannot be read, so the gate
+And a checkout that does not carry the base commit cannot be read, so the gate
 falls back to ` + "`" + `label` + "`" + ` and says so in the report; the workflow template checks out
 with ` + "`" + `fetch-depth: 0` + "`" + `, which is also what ` + "`" + `af change` + "`" + ` needs.
 
@@ -18529,6 +18596,12 @@ workflow. To keep the engine on one build, set ` + "`" + `version` + "`" + `.
 Every input reaches a script through ` + "`" + `env:` + "`" + ` rather than through an expression
 inside a ` + "`" + `run:` + "`" + ` block, so an input carrying a quote cannot become a command.
 
+The action runs ` + "`" + `af ci` + "`" + ` on every pull request. When the change is
+[only plain prose](/docs/concepts/change-analysis#in-a-pull-request-check),
+` + "`" + `af ci` + "`" + ` starts no environment and the report says that the change is ready to
+merge and why nothing ran. A fork that still needs the ` + "`" + `antifailure:allow` + "`" + ` label
+is red whatever it changed.
+
 Secrets reach the action through ` + "`" + `env:` + "`" + `. A job that uses the action directly
 names each one there. The reusable workflow instead passes pairs,
 ` + "`" + `AF_SECRET_<n>_NAME` + "`" + ` and ` + "`" + `AF_SECRET_<n>` + "`" + ` for ` + "`" + `n` + "`" + ` from 1 to 12, one per variable
@@ -19056,8 +19129,9 @@ interrupt, because an environment that outlives its pull request is the leak
 this product exists to prevent. It happens before the report is written, so a
 teardown that left something behind is in the report rather than after it.
 
-Only a real finding exits non zero. A blocked run says what was missing and
-exits zero, so an incomplete environment is not indistinguishable from a broken
+A real finding exits non zero, and so does a run that verified nothing, with a
+code of its own. One blocked workflow beside one that passed says what was
+missing and exits zero, so a gap in the environment does not read as a broken
 change.
 
 ` + "`" + "`" + "`" + `
@@ -26224,7 +26298,9 @@ before the Docker daemon is touched, on ` + "`" + `pull_request` + "`" + ` and o
 ` + "`" + `pull_request_target` + "`" + `. The policy is read from the base branch rather than from
 the checked out tree, because the manifest is a file in your repository and a
 fork's pull request carries its own copy of it: reading the setting from there
-would let anybody lift their own restriction. A checkout that does not carry
+would let anybody lift their own restriction. With ` + "`" + `label` + "`" + `, ` + "`" + `af ci` + "`" + ` exits ` + "`" + `9` + "`" + `
+until the label is there. With ` + "`" + `never` + "`" + ` it exits ` + "`" + `0` + "`" + ` having tested nothing, so a
+fork's pull request is not protected by the check. A checkout that does not carry
 the base branch falls back to ` + "`" + `label` + "`" + ` and says so. See
 [Forks](/docs/guides/github#forks).
 

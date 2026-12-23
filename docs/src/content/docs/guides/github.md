@@ -262,14 +262,50 @@ the `antifailure:allow` label, which is a person deciding. `never` refuses forks
 whatever anybody labels. `always` runs everything, and is only reasonable for a
 repository where every contributor already has write access.
 
+### What an approved run can reach
+
+With GitHub's defaults, a `pull_request` run from a fork has a read only token,
+none of your secrets and no workflow identity, on a machine GitHub throws away.
+Three setups give it more:
+
+- **A self-hosted runner.** The code can reach whatever that machine can: its
+  Docker daemon, its network, and files that earlier jobs left behind. Use a
+  machine that is thrown away after each job, or keep forks on GitHub's.
+- **A private repository that sends secrets or write tokens to forks.** Both are
+  settings under Actions. The code then has them, and that includes the address
+  of your production database if it is a secret.
+- **`pull_request_target`.** The run has the base repository's secrets and token.
+
+**Read the fork's workflow files before you approve its run in GitHub.** On
+`pull_request`, GitHub uses the workflow files in the pull request, so a fork can
+change the machine a job runs on or remove this check. The label cannot stop
+that. GitHub's own approval of a fork's run can: under Settings, Actions,
+require it for all external contributors.
+
 ### Where it is enforced
 
 `af ci`, `af up`, `af test` and `af load run` all refuse, before an environment
 is named and before the Docker daemon is touched. The refusal is `AF-GH-003`,
-and `af ci` writes a report saying the check did not run rather than exiting
-non zero, because a fork waiting on a maintainer is not a finding about the
-change and `never` would otherwise leave every fork pull request permanently
-red.
+and `af ci` also writes a report saying the check did not run.
+
+What the check shows depends on the policy:
+
+| Policy | A fork without the label | `af ci` exits |
+| --- | --- | --- |
+| `label` | Red until a maintainer adds `antifailure:allow` | `9`, nothing was verified |
+| `never` | Green, and **nothing was tested** | `0` |
+| `always` | Checked like any other pull request | the result of the check |
+
+A pull request event whose payload cannot be read is red under every policy,
+because nobody can tell whose code it is.
+
+**`never` does not protect you from a fork's pull request.** It keeps the fork's
+code off your runner and it leaves the job green, because no label could ever
+turn a red one green. If this job is the check your branch requires, a fork's
+pull request can be merged untested. Use `label` if a fork must be checked
+before it is merged. With a control plane, the `Antifailure` check it posts
+stays blocked until a maintainer approves that exact commit with the label,
+whatever this setting says.
 
 It applies to `pull_request` and to `pull_request_target`. The second one
 matters most: it hands the base repository's secrets to a job checking out a
@@ -290,7 +326,7 @@ a contributor cannot edit.
 
 Two consequences worth knowing before they surprise you. Changing the policy
 takes effect when the change lands on the base branch, not when it is proposed.
-And a checkout that does not carry the base branch cannot be read, so the gate
+And a checkout that does not carry the base commit cannot be read, so the gate
 falls back to `label` and says so in the report; the workflow template checks out
 with `fetch-depth: 0`, which is also what `af change` needs.
 

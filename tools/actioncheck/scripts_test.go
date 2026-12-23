@@ -364,6 +364,34 @@ func TestTheActionsPublishStepCannotSwallowARefusal(t *testing.T) {
 	}
 }
 
+// af ci decides by itself what a change needs, and its exit code is worth nothing
+// on a pull request where a condition keeps it from running.
+func TestTheActionRunsTheCheckWithNoCondition(t *testing.T) {
+	if step := stepCalling(t, actionSteps(t), "af ci --report"); step.If != "" {
+		t.Errorf("the step that runs af ci has a condition, so a job can be green with "+
+			"nothing checked: %q", step.If)
+	}
+}
+
+// When af ci says it could not judge, the step is red.
+func TestTheActionsCheckStepFailsWithTheCodeAfCiExitedWith(t *testing.T) {
+	step := stepCalling(t, actionSteps(t), "af ci --report")
+	bin := t.TempDir()
+	stub := "#!/usr/bin/env bash\n[ \"$1\" = ci ] || exit 1\nexit \"$STUB_EXIT\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "af"), []byte(stub), 0o755); err != nil { //nolint:gosec // a stub to run
+		t.Fatal(err)
+	}
+	for _, want := range []int{0, 9} {
+		code, log, _, _ := runActionScript(t, step.Run, map[string]string{
+			"PATH":       bin + string(os.PathListSeparator) + os.Getenv("PATH"),
+			"AF_COMMAND": "ci", "AF_REPORT": "report.md", "STUB_EXIT": fmt.Sprint(want),
+		})
+		if code != want {
+			t.Errorf("af ci exited %d and the step exited %d: %s", want, code, log)
+		}
+	}
+}
+
 // The steps are wired to each other, which neither test above can see.
 func TestTheActionsReportingStepsAreWiredToEachOther(t *testing.T) {
 	steps := actionSteps(t)

@@ -225,6 +225,14 @@ jobs:
           # green.
           git update-ref "refs/remotes/origin/${GITHUB_BASE_REF:-main}" "$sha"
           echo "merged into $sha; the base GitHub recorded for this pull request is $RECORDED_BASE"
+          # af reads the fork policy from the recorded base and from nowhere else,
+          # because a fork can choose the parents of its own merge commit. When that
+          # base has gone stale it is not in this clone, and af then refuses the
+          # fork as if the policy were `label`.
+          if [ -n "$RECORDED_BASE" ] && ! git cat-file -e "$RECORDED_BASE^{commit}" 2>/dev/null; then
+            git fetch --quiet --no-tags --depth=1 origin "$RECORDED_BASE" ||
+              echo "::warning::the recorded base $RECORDED_BASE could not be fetched, so af will ask for a label on a fork"
+          fi
 
       # BEFORE THE WORK, NOT AFTER IT, AND THE ORDER IS THE POINT.
       #

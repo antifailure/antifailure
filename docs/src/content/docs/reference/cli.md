@@ -161,8 +161,9 @@ interrupt, because an environment that outlives its pull request is the leak
 this product exists to prevent. It happens before the report is written, so a
 teardown that left something behind is in the report rather than after it.
 
-Only a real finding exits non zero. A blocked run says what was missing and
-exits zero, so an incomplete environment is not indistinguishable from a broken
+A real finding exits non zero, and so does a run that verified nothing, with a
+code of its own. One blocked workflow beside one that passed says what was
+missing and exits zero, so a gap in the environment does not read as a broken
 change.
 
 ```

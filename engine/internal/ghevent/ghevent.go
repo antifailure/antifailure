@@ -46,6 +46,11 @@ type PullRequest struct {
 	HeadRepository string
 	// HeadSHA is the commit under test.
 	HeadSHA string
+	// BaseSHA is the commit the pull request merges into, as GitHub named it.
+	BaseSHA string
+	// BaseRef is the branch that commit was the tip of, and DefaultBranch is the
+	// repository's default branch.
+	BaseRef, DefaultBranch string
 	// Labels are the label names on the pull request at the moment the event
 	// fired.
 	Labels []string
@@ -133,12 +138,17 @@ type payload struct {
 				FullName string `json:"full_name"`
 			} `json:"repo"`
 		} `json:"head"`
+		Base *struct {
+			SHA string `json:"sha"`
+			Ref string `json:"ref"`
+		} `json:"base"`
 		Labels []struct {
 			Name string `json:"name"`
 		} `json:"labels"`
 	} `json:"pull_request"`
 	Repository *struct {
-		FullName string `json:"full_name"`
+		FullName      string `json:"full_name"`
+		DefaultBranch string `json:"default_branch"`
 	} `json:"repository"`
 }
 
@@ -163,10 +173,15 @@ func Parse(body []byte) (*PullRequest, error) {
 	pr := &PullRequest{
 		Number:         p.PullRequest.Number,
 		BaseRepository: strings.TrimSpace(p.Repository.FullName),
+		DefaultBranch:  p.Repository.DefaultBranch,
 		Action:         p.Action,
 	}
 	if pr.Number == 0 {
 		pr.Number = p.Number
+	}
+	if p.PullRequest.Base != nil {
+		pr.BaseSHA = p.PullRequest.Base.SHA
+		pr.BaseRef = p.PullRequest.Base.Ref
 	}
 	if p.PullRequest.Head != nil {
 		pr.HeadSHA = p.PullRequest.Head.SHA

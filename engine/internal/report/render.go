@@ -122,7 +122,7 @@ func (r Run) gapSection(answer readiness) string {
 		fmt.Fprintf(&b, "**The environment did not start.**\n\n%s\n%s\n%s\n\n", fence, body, fence)
 	}
 	var lines, findings strings.Builder
-	for _, g := range r.gaps() {
+	for _, g := range r.openGaps() {
 		if g.expected() {
 			continue
 		}
@@ -151,7 +151,7 @@ func (r Run) gapSection(answer readiness) string {
 // because it is no reason to stop, and it is still said.
 func (r Run) expectedSection() string {
 	var b strings.Builder
-	for _, g := range r.gaps() {
+	for _, g := range r.openGaps() {
 		if g.expected() && g.finding == nil && g.line != "" {
 			b.WriteString("- " + g.line + "\n")
 		}
@@ -233,7 +233,7 @@ func (r Run) warningSection(docs string) string {
 // that found something, and the ones that could not look and are expected.
 func (r Run) warnings() []Finding {
 	out := r.findingsAt(LevelWarn, false)
-	for _, g := range r.gaps() {
+	for _, g := range r.openGaps() {
 		if g.expected() && g.finding != nil && g.finding.Level == LevelWarn {
 			out = append(out, *g.finding)
 		}

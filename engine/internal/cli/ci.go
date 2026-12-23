@@ -89,8 +89,9 @@ interrupt, because an environment that outlives its pull request is the leak
 this product exists to prevent. It happens before the report is written, so a
 teardown that left something behind is in the report rather than after it.
 
-Only a real finding exits non zero. A blocked run says what was missing and
-exits zero, so an incomplete environment is not indistinguishable from a broken
+A real finding exits non zero, and so does a run that verified nothing, with a
+code of its own. One blocked workflow beside one that passed says what was
+missing and exits zero, so a gap in the environment does not read as a broken
 change.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -111,6 +112,12 @@ change.`),
 				announceComment(e)
 				return skippedRun(e, forkRun(e, branch, docsBase, fork), output, jsonOutput)
 			}
+			if why := nothingToCheck(ctx, e); why != "" {
+				announceComment(e)
+				run := report.Run{Branch: branchName(e, branch), Commit: commitSHA(e), DocsBase: docsBase, NothingToCheck: why}
+				writeReport(e, run, output, jsonOutput)
+				return ciExit(run)
+			}
 
 			o, m, err := orchestratorWithManifest(e, branch)
 			var drafted *draft
@@ -118,9 +125,9 @@ change.`),
 				// No manifest is not the end of the check. The repository
 				// has the workflow file, which is the one thing that could
 				// not be drafted for it, and everything else can be. A
-				// draft that cannot be made is a skipped run and not a red
-				// one, for the reason every skipped run exits zero: nothing
-				// was learned about the change.
+				// draft that cannot be made is a skipped run, which exits as
+				// not judged and never as a pass: nothing was learned about
+				// the change.
 				drafted, err = draftManifest(ctx, e, gitRoot(e.WorkDir))
 				if err != nil {
 					announceComment(e)

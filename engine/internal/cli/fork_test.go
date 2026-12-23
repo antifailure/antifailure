@@ -3,15 +3,19 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/antifailure/antifailure/engine/internal/clock"
+	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -98,13 +102,144 @@ func forkEvent(t *testing.T, dir, headRepo string, labels ...string) string {
 	if headRepo != "" {
 		head = `{"full_name":"` + headRepo + `"}`
 	}
-	body := `{"action":"opened","number":7,"repository":{"full_name":"acme/shop"},
+	base := gitOut(t, dir, "rev-parse", "main")
+	body := `{"action":"opened","number":7,"repository":{"full_name":"acme/shop","default_branch":"main"},
 	  "pull_request":{"number":7,"labels":[` + strings.Join(quoted, ",") + `],
 	    "head":{"sha":"c0ffee","ref":"attack","repo":` + head + `},
-	    "base":{"ref":"main","repo":{"full_name":"acme/shop"}}}}`
+	    "base":{"ref":"main","sha":"` + base + `","repo":{"full_name":"acme/shop"}}}}`
 	path := filepath.Join(dir, "event.json")
 	require.NoError(t, os.WriteFile(path, []byte(body), 0o644))
 	return path
+}
+
+func gitOut(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c",
+		"user.email=t@example.test", "-c", "gc.auto=0"}, args...)...)
+	out, err := cmd.Output()
+	require.NoError(t, err, "git %s", strings.Join(args, " "))
+	return strings.TrimSpace(string(out))
+}
+
+// The checkout is what runs, so an answer about the change holds only when it is
+// the head the event names, or GitHub's own merge of it.
+func TestCheckedOut_IsTheHeadOrGitHubsMergeOfIt(t *testing.T) {
+	dir := forkRepo(t, "label", "label")
+	base := gitOut(t, dir, "rev-parse", "HEAD")
+	commit := func(parents ...string) string {
+		args := []string{"commit-tree", "HEAD^{tree}", "-m", "x"}
+		for _, p := range parents {
+			args = append(args, "-p", p)
+		}
+		return gitOut(t, dir, args...)
+	}
+	head := commit(base)
+	later := commit(head)
+	merge, mergeOfLater := commit(base, head), commit(base, later)
+
+	for name, c := range map[string]struct {
+		event, at, githubSHA string
+		want                 bool
+	}{
+		"the head":                       {"pull_request", head, "", true},
+		"GitHub's merge of it":           {"pull_request", merge, merge, true},
+		"GitHub's merge of a later push": {"pull_request", mergeOfLater, mergeOfLater, false},
+		"a commit pushed later":          {"pull_request", later, merge, false},
+		"somebody's own merge":           {"pull_request", merge, base, false},
+		"that merge under target":        {"pull_request_target", merge, merge, false},
+		"the base":                       {"pull_request_target", base, base, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			gitOut(t, dir, "update-ref", "--no-deref", "HEAD", c.at)
+			env := map[string]string{"GITHUB_EVENT_NAME": c.event, "GITHUB_SHA": c.githubSHA}
+			require.Equal(t, c.want, checkedOut(&Env{WorkDir: dir, Getenv: func(k string) string { return env[k] }}, head))
+		})
+	}
+}
+
+// withBase points the event at another base commit.
+func withBase(t *testing.T, env map[string]string, sha string) {
+	t.Helper()
+	file := env["GITHUB_EVENT_PATH"]
+	body, err := os.ReadFile(file)
+	require.NoError(t, err)
+	changed := regexp.MustCompile(`"ref":"main","sha":"[^"]*"`).ReplaceAll(body, []byte(`"ref":"main","sha":"`+sha+`"`))
+	require.NotEqual(t, string(body), string(changed))
+	require.NoError(t, os.WriteFile(file, changed, 0o644))
+}
+
+// A fork can push a merge commit of its own and choose its first parent, and can
+// be checked out where a branch or a tag is named like the base. Only the commit
+// in the event says what the policy is.
+func TestForkGate_AForksOwnMergeCommitDoesNotChooseThePolicy(t *testing.T) {
+	for _, theirs := range []string{"never", "always"} {
+		t.Run(theirs, func(t *testing.T) {
+			dir := changedRepo(t, map[string]string{"antifailure.yaml": forkManifest("label"),
+				"Dockerfile": "FROM alpine\n"}, map[string]*string{"antifailure.yaml": to(forkManifest(theirs))})
+			real, planted := gitOut(t, dir, "rev-parse", "main"), gitOut(t, dir, "rev-parse", "HEAD")
+			merge := gitOut(t, dir, "commit-tree", "HEAD^{tree}", "-p", planted, "-p", real, "-m", "merge")
+			gitOut(t, dir, "update-ref", "--no-deref", "HEAD", merge)
+			require.Equal(t, planted, gitOut(t, dir, "rev-parse", "HEAD^1"))
+			env := prEnv(forkEvent(t, dir, "stranger/shop"))
+			gate := func() forkDecision {
+				return forkGate(&Env{WorkDir: dir, Getenv: func(k string) string { return env[k] }})
+			}
+
+			// The branch, the tag and the remote branch all say what the fork wants.
+			gitOut(t, dir, "tag", "origin/main", planted)
+			gitOut(t, dir, "update-ref", "refs/remotes/origin/main", planted)
+			gitOut(t, dir, "update-ref", "refs/heads/main", planted)
+			d := gate()
+			require.True(t, d.Refused)
+			require.Equal(t, schema.ForkLabel, d.Policy, d.Source)
+			require.Equal(t, "the base commit "+real[:12], d.Source)
+
+			for name, sha := range map[string]string{"not in the checkout": strings.Repeat("a", 40),
+				"none": "", "a name": "main"} {
+				withBase(t, env, sha)
+				d = gate()
+				require.True(t, d.Refused, name)
+				require.Equal(t, schema.ForkLabel, d.Policy, name)
+				require.Equal(t, "the safe default", d.Source, name)
+				require.NotEmpty(t, d.Notes, name)
+			}
+		})
+	}
+
+	// A base commit with no manifest at all.
+	dir := changedRepo(t, map[string]string{"README.md": "# r\n"},
+		map[string]*string{"antifailure.yaml": to(forkManifest("always")), "Dockerfile": to("FROM alpine\n")})
+	env := prEnv(forkEvent(t, dir, "stranger/shop"))
+	d := forkGate(&Env{WorkDir: dir, Getenv: func(k string) string { return env[k] }})
+	require.True(t, d.Refused)
+	require.Equal(t, schema.ForkLabel, d.Policy)
+}
+
+// This repository lets a fork's run start, because GitHub asks a maintainer
+// first. That is a line in our own manifest and not the default: the same
+// manifest without the key refuses.
+func TestForkGate_OurOwnManifestLetsAForkRunAndTheDefaultDoesNot(t *testing.T) {
+	body, err := os.ReadFile(filepath.Join("..", "..", "..", "antifailure.yaml"))
+	require.NoError(t, err)
+	_, ours, found := strings.Cut(string(body), "\ngithub:\n")
+	require.True(t, found)
+	require.Contains(t, ours, "  fork_policy: ")
+	without := regexp.MustCompile(`(?m)^  fork_policy: .*$`).ReplaceAllString(ours, "")
+
+	for name, c := range map[string]struct {
+		block   string
+		refused bool
+	}{"ours": {ours, false}, "without the key": {without, true}} {
+		t.Run(name, func(t *testing.T) {
+			web, _, _ := strings.Cut(forkManifest("label"), "github:\n")
+			dir := changedRepo(t, map[string]string{"antifailure.yaml": web + "github:\n" + c.block,
+				"Dockerfile": "FROM alpine\n"}, nil)
+			env := prEnv(forkEvent(t, dir, "stranger/shop"))
+			d := forkGate(&Env{WorkDir: dir, Getenv: func(k string) string { return env[k] }})
+			require.Equal(t, c.refused, d.Refused, "%s %v", d.Reason, d.Notes)
+			require.Contains(t, d.Source, "the base commit ", "the manifest was read, and not a default: %v", d.Notes)
+		})
+	}
 }
 
 // runUp runs af up with a substituted environment and returns everything it
@@ -273,7 +408,7 @@ func TestForkGate_CoversPullRequestTarget(t *testing.T) {
 func TestForkGate_FallsBackToLabelWhenTheBaseBranchIsNotInTheCheckout(t *testing.T) {
 	dir := forkRepo(t, "always", "always")
 	env := prEnv(forkEvent(t, dir, "stranger/shop"))
-	delete(env, "GITHUB_BASE_REF")
+	withBase(t, env, strings.Repeat("a", 40))
 
 	code, said := runUp(t, dir, env)
 	require.Equal(t, 6, code,
@@ -283,31 +418,108 @@ func TestForkGate_FallsBackToLabelWhenTheBaseBranchIsNotInTheCheckout(t *testing
 		"the fallback has to say what to do about it, or it is a mystery refusal")
 }
 
-// af ci does not exit non zero, and that is deliberate, so it is pinned. What
-// it does instead is write a report that cannot be read as a pass.
-func TestForkGate_CIWritesAReportSayingNothingRan(t *testing.T) {
-	dir := forkRepo(t, "label", "label")
-	out := filepath.Join(dir, "report.md")
-
+// runCIReport runs af ci the way the action does and returns its exit code, the
+// report as one line of prose, and the JSON a control plane is sent.
+func runCIReport(t *testing.T, dir string, env map[string]string) (int, string, report.Run) {
+	t.Helper()
+	files := t.TempDir()
+	md, js := filepath.Join(files, "report.md"), filepath.Join(files, "report.json")
 	var stdout, stderr bytes.Buffer
-	env := prEnv(forkEvent(t, dir, "stranger/shop"))
-	code := Execute(context.Background(), []string{"ci", "--report", out}, Options{
+	code := Execute(context.Background(), []string{"ci", "--report", md, "--report-json", js}, Options{
 		Stdout: &stdout, Stderr: &stderr, Stdin: strings.NewReader(""),
 		Getenv: func(k string) string { return env[k] },
 		Clock:  clock.New(), WorkDir: dir,
 	})
-	require.Zero(t, code,
-		"a fork awaiting a maintainer is not a finding about the change, and "+
-			"fork_policy: never would otherwise paint every fork pull request permanently red")
+	body, err := os.ReadFile(md)
+	require.NoError(t, err, "the comment is how this speaks on a pull request: %s", stderr.String())
+	encoded, err := os.ReadFile(js)
+	require.NoError(t, err, "the control plane hears about a refused run from this file")
+	var run report.Run
+	require.NoError(t, json.Unmarshal(encoded, &run))
+	require.NotContains(t, stdout.String()+stderr.String(), "Bringing up")
+	return code, strings.Join(strings.Fields(string(body)), " "), run
+}
 
-	body, err := os.ReadFile(out)
-	require.NoError(t, err, "the comment is how this speaks on a pull request")
-	said := strings.Join(strings.Fields(string(body)), " ")
-	require.Contains(t, said, "Nothing ran.")
-	require.Contains(t, said, "**This check did not run.**")
-	require.Contains(t, said, "antifailure:allow")
-	require.NotContains(t, said, "passed",
-		"an exit code of zero is only safe while the comment cannot be read as a pass")
+// A run that checked nothing is not a pass. An unlabelled fork used to exit
+// zero, so a repository requiring this check merged the pull request untested.
+func TestForkGate_CIIsNotAPassForAnUnlabelledFork(t *testing.T) {
+	dir := forkRepo(t, "label", "label")
+	code, said, run := runCIReport(t, dir, prEnv(forkEvent(t, dir, "stranger/shop")))
+
+	require.Equal(t, 9, code, "nothing was checked, so this is the code for a run that could not judge")
+	require.True(t, strings.HasPrefix(run.Skipped,
+		"To have this pull request checked, a maintainer adds the `antifailure:allow` label."),
+		"the first line says what to do, and it said: %s", run.Skipped)
+	require.Contains(t, said, "Could not tell if this is ready to merge")
+	require.Contains(t, said, "Nothing ran. This is not a pass.")
+	require.Contains(t, said,
+		"**This check did not run.** To have this pull request checked, a maintainer adds the `antifailure:allow` label.")
+	require.NotContains(t, said, "passed")
+	require.Empty(t, run.Workflows, "a control plane reads no workflows as unverified, never as passed")
+}
+
+// never is a choice the owner made about every fork, so it does not turn each
+// one red for good. The report says the green means nothing was tested.
+func TestForkGate_CIStaysGreenWhenTheOwnerChoseNeverAndSaysNothingWasTested(t *testing.T) {
+	dir := forkRepo(t, "never", "never")
+	code, said, run := runCIReport(t, dir, prEnv(forkEvent(t, dir, "stranger/shop")))
+
+	require.Zero(t, code)
+	require.Contains(t, run.Skipped, "Nothing in this pull request was tested.")
+	require.Contains(t, said, run.Skipped)
+	require.NotContains(t, run.Skipped, "To have this pull request checked",
+		"the label lifts nothing under never, so naming it as the next step would be false")
+}
+
+// The zero for never belongs to the base branch. A fork that writes never into
+// its own manifest would otherwise turn its own unchecked pull request green.
+func TestForkGate_CIDoesNotTakeNeverFromTheForksOwnManifest(t *testing.T) {
+	dir := forkRepo(t, "label", "never")
+	code, _, run := runCIReport(t, dir, prEnv(forkEvent(t, dir, "stranger/shop")))
+	require.Equal(t, 9, code, "said: %s", run.Skipped)
+
+	// And with no base branch in the checkout, where the policy is unknown.
+	dir = forkRepo(t, "never", "never")
+	env := prEnv(forkEvent(t, dir, "stranger/shop"))
+	withBase(t, env, strings.Repeat("a", 40))
+	code, _, run = runCIReport(t, dir, env)
+	require.Equal(t, 9, code, "said: %s", run.Skipped)
+}
+
+// A payload nobody could read says nothing about whose code this is, so it
+// passes under no policy, never included.
+func TestForkGate_CIIsNotAPassWhenTheEventCannotBeRead(t *testing.T) {
+	for _, policy := range []string{"never", "label", "always"} {
+		t.Run(policy, func(t *testing.T) {
+			dir := forkRepo(t, policy, policy)
+			code, _, run := runCIReport(t, dir, prEnv(filepath.Join(dir, "nothing.json")))
+			require.Equal(t, 9, code)
+			require.Contains(t, run.Skipped, "could not be read")
+			require.NotContains(t, run.Skipped, "read from",
+				"no policy was read, so naming a place it came from would be false")
+			require.NotContains(t, run.Skipped, "To have this pull request checked",
+				"a label cannot repair a payload that did not arrive")
+		})
+	}
+}
+
+// A real finding wins over both answers a skipped run has. Something that looks
+// at the change before the fork is refused, a leaked key for one, must not be
+// reported as "could not judge", and must not be excused by never.
+func TestSkippedRun_AFindingThatFailsWinsOverNotJudged(t *testing.T) {
+	for _, policy := range []string{"never", "label"} {
+		t.Run(policy, func(t *testing.T) {
+			dir := forkRepo(t, policy, policy)
+			env := prEnv(forkEvent(t, dir, "stranger/shop"))
+			var stdout bytes.Buffer
+			e := &Env{WorkDir: dir, Getenv: func(k string) string { return env[k] },
+				Out: NewOutput(&stdout, &stdout)}
+			run := forkRun(e, "", "", forkGate(e))
+			run.Findings = []report.Finding{{Rule: ruleCheckFailed, Level: report.LevelFail,
+				Where: "x", Title: "A real problem.", Detail: "x"}}
+			require.Equal(t, aferrors.ExitTestFailure, exitCodeOfSilent(t, skippedRun(e, run, "", "")))
+		})
+	}
 }
 
 // Every door, not just the one in the workflow template.
