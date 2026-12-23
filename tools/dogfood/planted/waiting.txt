@@ -4,5 +4,4 @@ www-marketplaces-page-is-gone C3, until dogfood runs the control plane and websi
 www-opt-out-is-forgotten C3, until dogfood runs the control plane and website tests
 engine-shared-host-is-reached C2, until dogfood runs the engine, enterprise and edition checks
 engine-dead-run-passes C2, until dogfood runs the engine, enterprise and edition checks
-enterprise-one-masked-column-is-enough C2, until the enterprise Go tests pass on a machine that is busy
 enterprise-old-approval-still-counts C2, until dogfood runs the engine, enterprise and edition checks

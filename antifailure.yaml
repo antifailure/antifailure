@@ -1172,6 +1172,11 @@ checks:
     beside: true
     timeout: 10m
 
+  - name: enterprise-go
+    description: The enterprise module's own tests pass, against a real Postgres.
+    command: tools/dogfood/suites/enterprise.sh
+    timeout: 20m
+
 policy:
   # This is an availability smoke with no timing baseline. An observed error
   # rate breach must fail dogfood rather than leave a warning beside success.

@@ -51,6 +51,7 @@ jobs:
           - runner-crash-hides-a-failure
           - engine-golden-is-cut-short
           - engine-audit-reaches-no-sink
+          - enterprise-one-masked-column-is-enough
           - edition-community-binary-has-paid-code
           - edition-tools-need-the-paid-folder
     uses: ./.github/workflows/dogfood.yml

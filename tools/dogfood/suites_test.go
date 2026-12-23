@@ -21,7 +21,7 @@ func TestTheSuitesRunWhatCIRuns(t *testing.T) {
 		return string(raw)
 	}
 	ci, manifest := read("../../.github/workflows/ci.yml"), read("../../antifailure.yaml")
-	lint, edition := read("suites/lint.sh"), read("suites/edition.sh")
+	lint, enterprise, edition := read("suites/lint.sh"), read("suites/enterprise.sh"), read("suites/edition.sh")
 
 	want := regexp.MustCompile(`(?m)^version=(v[0-9.]+)$`).FindStringSubmatch(lint)
 	require.NotNil(t, want, "lint.sh names the linter's version")
@@ -34,6 +34,9 @@ func TestTheSuitesRunWhatCIRuns(t *testing.T) {
 	// In two parts, because the search below reads this file too.
 	paid := "antifailure/antifailure" + "/ee"
 	for _, both := range []struct{ line, script string }{
+		{"go test ./... -race -count=1 -timeout 15m", enterprise},
+		{"for f in soc2.md soc2.json hipaa.md hipaa.json coverage.md; do", enterprise},
+		{"AF_REQUIRE_DATABASE", enterprise},
 		{"grep -rn --include='*.go' '" + paid + "' engine tools", edition},
 		{"grep -E 'antifailure/(antifailure/)?ee/'", edition},
 		{"gofmt -l engine tools", lint},
