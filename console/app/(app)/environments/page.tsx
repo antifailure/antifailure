@@ -85,9 +85,7 @@ function TearDown({ children }: { children: ReactNode }) {
   return (
     <div className="border-t border-rule px-4 py-3">
       <p className="text-[12.5px] leading-5 text-muted">
-        Tearing down marks the environment. The engine holding the
-        containers reads that and does the removing, so this asks
-        rather than reaches.
+        This asks for the environment to be deleted. The machine running it does the deleting.
       </p>
       {children}
     </div>
@@ -106,7 +104,7 @@ function DetailSkeleton({ teardown }: { teardown: boolean }) {
   return (
     <Placeholder>
       <dl className={FACTS}>
-        {["Repository", "Branch", "Pull request", "Runtime", "Golden", "Created", "Updated", "Expires", "State", "Preview"].map((name) => (
+        {["Repository", "Branch", "Pull request", "Runtime", "Masked copy", "Created", "Updated", "Expires", "State", "Preview"].map((name) => (
           <Fact key={name} name={name}>
             <span className="flex h-[1lh] items-center">
               <Bar className="h-3 w-[46%]" />
@@ -119,7 +117,7 @@ function DetailSkeleton({ teardown }: { teardown: boolean }) {
           <div className="invisible">
             <TearDown>
               <div className="mt-3">
-                <Button variant="danger">Request teardown</Button>
+                <Button variant="danger">Request deletion</Button>
               </div>
             </TearDown>
           </div>
@@ -162,7 +160,7 @@ function Detail({ envId, onClose }: { envId: string; onClose: () => void }) {
   return (
     <Card
       title={envId}
-      note="One environment, as the control plane last heard about it."
+      note="The latest details for this environment."
       actions={<Button onClick={onClose}>Close</Button>}
     >
       <Loaded state={state} skeleton={<DetailSkeleton teardown={mayTearDown} />}>
@@ -174,7 +172,7 @@ function Detail({ envId, onClose }: { envId: string; onClose: () => void }) {
                 ["Branch", env.branch],
                 ["Pull request", env.pull_request ? `#${env.pull_request}` : "none"],
                 ["Runtime", env.runtime ?? "not reported"],
-                ["Golden", env.golden_version ?? "none"],
+                ["Masked copy", env.golden_version ?? "none"],
                 ["Created", `${when(env.created_at)} (${ago(env.created_at)})`],
                 ["Updated", `${when(env.updated_at)} (${ago(env.updated_at)})`],
                 ["Expires", env.expires_at ? when(env.expires_at) : "no expiry set"],
@@ -206,15 +204,15 @@ function Detail({ envId, onClose }: { envId: string; onClose: () => void }) {
                 ) : null}
                 <div className="mt-3">
                   <Button variant="danger" busy={busy} onClick={() => setConfirming(true)}>
-                    {busy ? "Requesting" : "Request teardown"}
+                    {busy ? "Requesting" : "Request deletion"}
                   </Button>
                 </div>
               </TearDown>
             ) : null}
             <Confirm
               open={confirming}
-              title="Tear down this environment?"
-              confirmLabel="Tear it down"
+              title="Delete this environment?"
+              confirmLabel="Delete it"
               busy={busy}
               error={error}
               onCancel={() => {
@@ -225,13 +223,13 @@ function Detail({ envId, onClose }: { envId: string; onClose: () => void }) {
               onConfirm={() => void teardown()}
             >
               <p>
-                <span className="font-mono text-ink">{envId}</span> is marked for removal. The
-                engine that built it removes the containers and the copied data the next time it
-                reads that mark, and any workflow still running against it stops.
+                <span className="font-mono text-ink">{envId}</span> will be deleted, with
+                its containers and copied data, the next time the machine running it checks in. Any
+                workflow still running on it stops.
               </p>
               <p>
-                A new environment for <span className="font-medium text-ink">{env.branch}</span>{" "}
-                can be created afterwards. This one does not come back.
+                You cannot undo this. You can create a new environment for{" "}
+                <span className="font-medium text-ink">{env.branch}</span> afterwards.
               </p>
             </Confirm>
           </>
@@ -280,7 +278,7 @@ function Connecting() {
     <div className="mb-6">
       <Card
         title="Getting connected"
-        note="The App opens a pull request that adds its workflow to each repository. Merging it is what turns a connected repository into a checked one."
+        note="The App opens a pull request in each repository. Merge it to start the checks."
       >
         <ul className="divide-y divide-rule">
           {state.data.map((row) => {
@@ -376,8 +374,8 @@ function Create({ onRequested }: { onRequested: () => void }) {
 
   return (
     <Card
-      title="Ask for an environment"
-      note="Dispatches your workflow in your repository. Nothing runs on this control plane."
+      title="Start an environment"
+      note="Starts the GitHub workflow in your repository."
     >
       <Loaded state={repositories} skeleton={<TableSkeleton rows={1} cols={3} />}>
         {(repos) =>
@@ -397,10 +395,8 @@ function Create({ onRequested }: { onRequested: () => void }) {
                 </div>
               }
             >
-              For checks in GitHub, install the App on your repository. It
-              opens a pull request that adds the Antifailure workflow, and
-              merging that is what starts the checks. For a first local check,
-              use the application checkout you already have.
+              Install the GitHub App on a repository, then merge the pull request it opens. To
+              try Antifailure on your machine first, start from your terminal.
             </Empty>
           ) : (
             <form
@@ -452,7 +448,7 @@ function Create({ onRequested }: { onRequested: () => void }) {
                   />
                 </Field>
                 <Button type="submit" variant="primary" busy={busy}>
-                  {busy ? "Asking" : "Ask for one"}
+                  {busy ? "Starting" : "Start"}
                 </Button>
               </div>
               {error ? (
@@ -462,7 +458,7 @@ function Create({ onRequested }: { onRequested: () => void }) {
               ) : (
                 <>
                   <p role={asked ? "status" : undefined} className="mt-2.5 text-[12px] leading-5 text-dim">
-                    {asked ?? "Empty uses the repository's default branch. The environment appears below when the engine reports it."}
+                    {asked ?? "Leave empty to use the default branch. The environment appears below when it starts."}
                   </p>
                   <Blocked repository={repository || repos[0]!.full_name} />
                 </>
@@ -515,7 +511,7 @@ function Runtimes() {
   return (
     <Card
       title="Runtimes"
-      note="Where this organization has agreed its environments run, beside where they are actually running."
+      note="The places your environments should run, and where they run now."
       actions={
         error ? (
           <span role="alert" className="min-w-0 max-w-[46ch] break-words text-left text-[12px] leading-4 text-fail sm:text-right">
@@ -561,9 +557,8 @@ function Runtimes() {
             </Button>
           </div>
           <p className="mt-2.5 text-[12px] leading-5 text-dim">
-            Lower case letters, digits and hyphens. Registering a name records
-            where environments are meant to run and changes nothing about where
-            they do: the manifest in the repository decides that.
+            Lower case letters, digits and hyphens. This only records a name.
+            antifailure.yaml decides where environments run.
           </p>
         </form>
       ) : null}
@@ -572,8 +567,7 @@ function Runtimes() {
         {(rows) =>
           rows.length === 0 ? (
             <Empty title="No runtimes">
-              Nothing is registered and no environment has reported where it
-              ran. This fills itself the first time one does.
+              A runtime appears here after an environment reports where it ran.
             </Empty>
           ) : (
             <TableWrap>
@@ -601,7 +595,7 @@ function Runtimes() {
                         {r.registered ? (
                           <Badge tone="pass">registered</Badge>
                         ) : (
-                          <Badge tone="warn">nobody registered this</Badge>
+                          <Badge tone="warn">not registered</Badge>
                         )}
                       </Td>
                       {mayManage ? (
@@ -654,11 +648,11 @@ function Runtimes() {
         }}
       >
         <p>
-          The registration for <span className="font-mono text-ink">{removing?.name}</span> is
-          withdrawn. Nothing running is stopped: environments already on it keep going, and the
-          name stays in this list as long as one of them reports from there.
+          This removes the registration for{" "}
+          <span className="font-mono text-ink">{removing?.name}</span>. Environments already
+          running there keep running, and the name stays here while they do.
         </p>
-        <p>It can be registered again under the same name.</p>
+        <p>You can register the same name again.</p>
       </Confirm>
     </Card>
   );
@@ -683,7 +677,7 @@ function Environments() {
   return (
     <Page
       title="Environments"
-      lede="An environment is an isolated copy of your app where workflows can run safely. This list shows what the engine last reported, newest first."
+      lede="An environment is a temporary copy of your app, made for testing a change. Newest first."
     >
       {selected ? (
         <div className="mb-6">
@@ -711,9 +705,8 @@ function Environments() {
                   </LinkButton>
                 }
               >
-                Create a copy of your app, execute a workflow against it, then
-                inspect the result under Runs. The command-line guide walks
-                through setup, execution and cleanup.
+                Your environments appear here. Follow the command line guide to start the first
+                one.
               </Empty>
             ) : (
               <>

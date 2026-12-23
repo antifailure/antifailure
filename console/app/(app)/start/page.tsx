@@ -382,7 +382,7 @@ function TierStep({
           className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-rule bg-[rgba(138,90,0,0.12)] px-4 py-3"
         >
           <p className="min-w-0 flex-1 text-[13px] leading-5 text-ink">
-            Could not read whether this control plane takes payment. {billingError.message}
+            Could not check whether this installation takes payment. {billingError.message}
           </p>
           <Button onClick={retryBilling}>Try again</Button>
         </div>
@@ -435,7 +435,7 @@ function ConnectionLine() {
   return (
     <div className="space-y-2">
       <p role="status" className="text-[13px] leading-5 text-ink">
-        {summary ?? "No repository connected yet. Installing the App on one lists it here."}
+        {summary ?? "No repository connected yet. Install the App on one, and it appears here."}
       </p>
       {pending.length > 0 ? (
         <ul className="space-y-1">
@@ -673,10 +673,10 @@ function BenefitsStep() {
  * ---------------------------------------------------------------------- */
 
 const LEDES: Record<Step, string> = {
-  uses: "Tick every one that applies. Each gets its own setup card two steps from here, and Settings keeps this changeable.",
-  tier: "Free is what the organization already has. A paid plan is bought after setup, not before it, so nothing is charged until something is connected.",
-  setup: "One card for each place you named. Mark a card done when it is, or come back to it from Settings. Nothing here blocks.",
-  benefits: "The engine works without it. This is what changes once it reports here.",
+  uses: "Tick every one that applies. You set up each one later, and can change this in Settings.",
+  tier: "You already have the Free plan. You buy a paid plan after setup, and nothing is charged before then.",
+  setup: "One card for each place you chose. Mark each one done, or skip it and come back from Settings.",
+  benefits: "Antifailure runs without an account. Reporting here adds these.",
 };
 
 export default function StartPage() {
