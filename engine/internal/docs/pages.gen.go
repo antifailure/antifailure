@@ -34,10 +34,9 @@ workflows:
     description: >
       Sign up for a new account with a fresh email address. Complete every
       required field, submit, and confirm you land on a signed in page, not back
-      on the form with an error. Then confirm a welcome email arrives.
+      on the form with an error.
     expect:
       - The account is created and the session is signed in.
-      - A welcome message arrives in the inbox.
 ` + "`" + "`" + "`" + `
 
 ` + "`" + "`" + "`" + `sh
@@ -63,7 +62,8 @@ page's visible text. So:
 - Do not name placeholder text inside an empty field. It does not count as visible.
   Name a heading, a label or a value.
 
-With a model key, the model reads the page and judges the sentence.
+With a model key, the same word check runs first. If it does not pass, the model reads
+the page and decides when the task is done.
 
 ## Set limits
 
@@ -119,11 +119,13 @@ and replay them. Replays give the same answers, use no network and cost nothing.
 
 ` + "`" + "`" + "`" + `sh
 # Once, with a key set, to make the recording.
-AF_MODEL_CASSETTE=.antifailure/cassette AF_MODEL_CASSETTE_MODE=record af test
+AF_MODEL_CASSETTE=af-cassette AF_MODEL_CASSETTE_MODE=record af test
 
 # Afterwards, and in CI, with no key at all.
-AF_MODEL_CASSETTE=.antifailure/cassette af test
+AF_MODEL_CASSETTE=af-cassette af test
 ` + "`" + "`" + "`" + `
+
+Commit the ` + "`" + `af-cassette` + "`" + ` folder so that CI has it.
 
 | Variable | Default | What it does |
 | --- | --- | --- |
@@ -132,8 +134,9 @@ AF_MODEL_CASSETTE=.antifailure/cassette af test
 | ` + "`" + `AF_MODEL_PROVIDER` + "`" + ` | ` + "`" + `anthropic` + "`" + ` | The provider to replay when there is no key. |
 | ` + "`" + `AF_MODEL` + "`" + ` | the provider's default | The model to replay. |
 
-If a page or workflow changed, its recording no longer matches. The workflow ends as
-` + "`" + `blocked` + "`" + ` and tells you to record again.
+If a page or workflow changed, its recording no longer matches. The workflow stops
+there and the message tells you to record again. It usually ends as ` + "`" + `unverified` + "`" + `. It
+fails if a quoted line is missing or the page shows an error.
 
 **Recordings contain page content.** Do not commit them if your app shows real data.
 
@@ -1219,6 +1222,9 @@ starts an environment, in two cases:
 - The newest copy is older than ` + "`" + `max_age` + "`" + `.
 - The ` + "`" + `schedule` + "`" + ` came due since the last refresh.
 
+With the Docker provider, a newer copy that another project made on the same machine
+counts too. It can delay the ` + "`" + `max_age` + "`" + ` refresh of yours.
+
 No background process runs the schedule. The next command that needs a copy
 checks it and tells you why it is refreshing:
 
@@ -1412,7 +1418,7 @@ insights:
 ` + "`" + "`" + "`" + `
 
 These are the defaults. Set one check to ` + "`" + `false` + "`" + ` to turn off that check only. The
-report names each check that is off, and anything it could not measure.
+report names each check that is off.
 
 What a finding does to your pull request is set in your
 [policy](/docs/concepts/verdicts). By default, a failed migration or a lock held for
@@ -1434,7 +1440,8 @@ It also reports each table that Postgres rewrote, which copies every row while
 nothing can read the table. This needs a superuser. Many hosted databases do not
 allow that, and the report then says so.
 
-Locks are sampled every 250 milliseconds, so each time is a minimum:
+Locks are sampled every 250 milliseconds, so each time can be off by about that much,
+and a short lock can be missed:
 
 ` + "`" + "`" + "`" + `
 Locks held while the migrations ran:
@@ -1486,8 +1493,9 @@ Each finding shows the table's row count. It also has a fixed identifier such as
 | **Table dropped** | The rows are gone, and instances of the old release may still read the table. | Deploy code that stops reading it. Then rename the table, and drop it a release later. |
 | **Table truncated** | Removes every row at once under an ` + "`" + `ACCESS EXCLUSIVE` + "`" + ` lock. | Check that you want this in production. To reload a table, truncate and load in one transaction. |
 
-` + "`" + `large_table_rows` + "`" + ` decides which findings are marked urgent. A rule still fires on a
-small table. Safe changes, such as ` + "`" + `varchar` + "`" + ` to ` + "`" + `text` + "`" + `, are not reported.
+**The check runs each file in a transaction**, so a migration that uses ` + "`" + `CONCURRENTLY` + "`" + `
+fails here today. Use ` + "`" + `--no-rehearsal` + "`" + ` for that change. A rule fires on a table of any
+size. Safe changes, such as ` + "`" + `varchar` + "`" + ` to ` + "`" + `text` + "`" + `, are not reported.
 
 The ` + "`" + `lock_timeout` + "`" + ` rule fires once per migration run. A timeout set on the role or
 database also counts. A ` + "`" + `SET` + "`" + ` counts only if it is still in effect when the lock is
@@ -1497,7 +1505,9 @@ taken. ` + "`" + `ALTER ROLE` + "`" + ` and ` + "`" + `ALTER DATABASE` + "`" + `
 
 During a deploy, your previous release runs against the new schema for a while. If it
 still reads a column you dropped, those requests fail. Antifailure builds the previous
-release, runs it on the migrated branch, and runs its workflows:
+release, runs it on the migrated branch, and runs its workflows. This works for SQL
+migrations. For Rails, Django, Alembic and Knex the new migrations are not applied, so do
+not rely on the result:
 
 ` + "`" + "`" + "`" + `
 Rolling deploy compatibility:
@@ -1560,13 +1570,15 @@ list them. Compared with the saved report, it names:
 - a query the base branch did not run
 
 ` + "`" + `regression_min_ms` + "`" + ` does not apply to how often a query runs, so an N+1 of fast queries
-is still reported. The ` + "`" + `pg_stat_statements` + "`" + ` extension must be available. If it is not,
+can still be reported. Only the 20 queries that took the most time in total are compared.
+` + "`" + `af insights --limit 50` + "`" + ` compares 50. The ` + "`" + `pg_stat_statements` + "`" + ` extension must be available. If it is not,
 the report says so.
 
 ## Changed query plans
 
 Antifailure runs ` + "`" + `EXPLAIN` + "`" + ` for the same queries before and after your migrations, on the
-same rows. It reports a table that is now read from end to end, an index that is no
+same rows. It compares queries of up to 160 characters, and queries with parameters need
+Postgres 16. The report does not list the queries it skipped. It reports a table that is now read from end to end, an index that is no
 longer used, and a cost estimate that grew by more than ` + "`" + `regression_factor` + "`" + `:
 
 ` + "`" + "`" + "`" + `
@@ -1585,7 +1597,7 @@ A full read of a table smaller than ` + "`" + `large_table_rows` + "`" + ` is no
 | --- | --- | --- |
 | Prisma | ` + "`" + `prisma/migrations/<name>/migration.sql` + "`" + ` | ` + "`" + `_prisma_migrations.migration_name` + "`" + ` |
 | Supabase CLI | ` + "`" + `supabase/migrations/*.sql` + "`" + ` | ` + "`" + `supabase_migrations.schema_migrations.version` + "`" + ` |
-| Drizzle | the directory beside ` + "`" + `meta/_journal.json` + "`" + ` | the file name without its extension |
+| Drizzle | the directory beside ` + "`" + `meta/_journal.json` + "`" + ` | not matched yet, so every migration is treated as new |
 | Flyway | ` + "`" + `db/migration` + "`" + `, ` + "`" + `sql` + "`" + `, or ` + "`" + `src/main/resources/db/migration` + "`" + ` | ` + "`" + `flyway_schema_history.version` + "`" + ` |
 | A plain SQL directory | ` + "`" + `migrations` + "`" + `, ` + "`" + `db/migrations` + "`" + `, ` + "`" + `sql/migrations` + "`" + `, or any directory of numbered files such as ` + "`" + `0042_add_index.sql` + "`" + ` | ` + "`" + `schema_migrations` + "`" + ` or ` + "`" + `migrations` + "`" + ` |
 | A directory you set | ` + "`" + `database.migrations.dir` + "`" + ` | ` + "`" + `database.migrations.table` + "`" + `, or the same two tables |
@@ -1602,9 +1614,10 @@ These directories are never searched: ` + "`" + `node_modules` + "`" + `, ` + "`
 
 For Rails, Django, Alembic and Knex, Antifailure runs the service's ` + "`" + `migrate` + "`" + ` command
 inside the service's image. The connection string is in the variable that
-` + "`" + `database.url_env` + "`" + ` names. That container can reach the database and nothing else, so a
-migration that calls the internet fails. Timing each statement here needs a superuser,
-and the report says when it is missing.
+` + "`" + `database.url_env` + "`" + ` names. With the Docker provider, that container can reach only the
+database. With a hosted database it can also reach the internet. Statement times for these
+tools are only in ` + "`" + `af insights -o json` + "`" + `, only for schema changes, and need a superuser. The
+text report says that nothing is pending.
 
 Related: [verdicts](/docs/concepts/verdicts),
 [masked copies](/docs/concepts/goldens), [load testing](/docs/concepts/load),
@@ -2042,8 +2055,11 @@ creates it. ` + "`" + `af down` + "`" + ` uses the log to remove them all, even 
 af down                            # remove this branch's environment
 af env list                        # what is running, read from Docker
 af env prune --older-than 0s       # list every environment; nothing is removed
-af env prune --older-than 0s --yes # remove exactly what that listed
+af env prune --older-than 0s --yes # remove what that listed
 ` + "`" + "`" + "`" + `
+
+**` + "`" + `af env prune` + "`" + ` does not remove databases.** It removes containers and networks. Use
+` + "`" + `af down` + "`" + ` in the project to remove the database too.
 
 **` + "`" + `af env prune` + "`" + ` covers every project on this machine**, so read the list before you
 add ` + "`" + `--yes` + "`" + `. Without ` + "`" + `--older-than` + "`" + `, it only covers environments older than a day.
@@ -2075,7 +2091,7 @@ Start Docker and run the command it prints.
 
 ## When another run holds the lock
 
-Only one ` + "`" + `af` + "`" + ` command can change a branch's environment at a time on one machine:
+Only one ` + "`" + `af` + "`" + ` command can change a branch's environment at a time in one checkout:
 
 ` + "`" + "`" + "`" + `
 AF-RUN-003 Another Antifailure process holds the lock for this branch (process
@@ -2092,7 +2108,7 @@ does for you. The file holds no secrets.
 If the file is damaged, Antifailure moves it to ` + "`" + `state.db.corrupt.<time>` + "`" + ` in the same
 folder and starts an empty one. **It does not print a message, and the new log does
 not know about environments that are already running.** Use ` + "`" + `af env list` + "`" + ` to find them and
-` + "`" + `af env prune` + "`" + ` to remove them.
+` + "`" + `af env prune` + "`" + ` to remove their containers and networks. Their databases stay.
 
 Related: [the local runtime](/docs/guides/local-runtime), [providers](/docs/providers/overview).
 `,
@@ -2105,7 +2121,8 @@ sidebar:
 
 A preview with one person clicking through it hides slow routes. Load testing sends
 your change the same mix of requests that production gets, at a rate you choose. It
-then reports each route's speed and errors, and fails if they pass your limits.
+then reports each route's speed and errors. ` + "`" + `af load run` + "`" + ` fails if they pass your limits.
+` + "`" + `af ci` + "`" + ` only warns, unless you set ` + "`" + `policy.load_regression: fail` + "`" + `.
 
 ` + "`" + "`" + "`" + `sh
 af load smoke     # a 10 second burst, to check that the app answers
@@ -2141,7 +2158,7 @@ load:
 | ` + "`" + `source` + "`" + ` | ` + "`" + `none` + "`" + ` | Where the mix of requests comes from. |
 | ` + "`" + `scale` + "`" + ` | ` + "`" + `0.05` + "`" + ` | The fraction of production's request rate to send, from 0.001 to 1. |
 | ` + "`" + `duration` + "`" + ` | ` + "`" + `2m` + "`" + ` | How long to run, up to 15 minutes. |
-| ` + "`" + `safe_routes` + "`" + ` | none | The routes that may be called. |
+| ` + "`" + `safe_routes` + "`" + ` | every ` + "`" + `GET` + "`" + ` route | The routes that may be called. |
 | ` + "`" + `unsafe_routes` + "`" + ` | none | Routes that are never called, even if they also match ` + "`" + `safe_routes` + "`" + `. |
 | ` + "`" + `during_agents` + "`" + ` | ` + "`" + `false` + "`" + ` | Run load while the agents test the app. |
 | ` + "`" + `thresholds.p95_increase` + "`" + ` | ` + "`" + `0.25` + "`" + ` with ` + "`" + `otel` + "`" + ` | How much slower than production a route may be. |
@@ -2152,7 +2169,13 @@ Requests arrive in clumps, as real traffic does. Redirects are not followed.
 ## Choose which routes may be called
 
 **Only routes that match ` + "`" + `safe_routes` + "`" + ` are sent.** Everything else is refused, so a
-test does not submit a payment or delete a record by surprise.
+test does not submit a payment or delete a record by surprise. If you set none, every
+` + "`" + `GET` + "`" + ` route may be sent, so set the list if a ` + "`" + `GET` + "`" + ` in your app changes data.
+
+**A route with an id in its path is requested with the placeholder.** Traffic from
+` + "`" + `/users/42` + "`" + ` becomes a request for ` + "`" + `/users/{id}` + "`" + `, which your app will usually answer with a
+404. With real traffic a 404 does not count as an error. To test such a route, write a
+scenario with a real path.
 
 ` + "`" + `*` + "`" + ` matches one part of a path and ` + "`" + `**` + "`" + ` matches the rest. This matters most in
 ` + "`" + `unsafe_routes` + "`" + `: ` + "`" + `DELETE /*` + "`" + ` blocks ` + "`" + `DELETE /orders` + "`" + ` but not ` + "`" + `DELETE /orders/42` + "`" + `. Use
@@ -2178,8 +2201,8 @@ has no p95.
 described below. The request rate comes from the timestamps. If none can be read, the
 report says the rate was assumed.
 
-**None.** This is a smoke test at five requests a second, before ` + "`" + `scale` + "`" + `. It sends every
-route at least once, can run up to 30 seconds past its duration to do that, and sends at
+**None.** This sends five requests a second, before ` + "`" + `scale` + "`" + `. ` + "`" + `af load run` + "`" + ` and ` + "`" + `af ci` + "`" + ` pick
+routes at random and can miss some. ` + "`" + `af load smoke` + "`" + ` sends every route at least once, can run up to 30 seconds past its duration to do that, and sends at
 most 200 of these extra requests. Any route it did not reach is listed. Here a 4xx answer
 counts as an error. With real traffic it does not.
 
@@ -2240,7 +2263,9 @@ These limits compare with production. To compare with your base branch, use
 
 ## Write a scenario
 
-A scenario is a journey with an order, such as opening a page and submitting twice:
+A scenario is a list of requests, such as opening a page and submitting twice. Each one
+starts after the ` + "`" + `think_ms` + "`" + ` of the one before it and does not wait for its answer. Requests
+with no ` + "`" + `think_ms` + "`" + ` between them start together:
 
 ` + "`" + "`" + "`" + `yaml
 scenario: impatient_upgrade
@@ -2286,7 +2311,7 @@ load:
 | ` + "`" + `start_after` + "`" + ` | none | How long to wait before it starts. |
 
 Each assertion uses one of these, for the whole scenario or for the request named in
-` + "`" + `step` + "`" + `:
+` + "`" + `step` + "`" + `. ` + "`" + `status_in` + "`" + ` always needs a ` + "`" + `step` + "`" + `:
 
 | Assertion | Holds when |
 | --- | --- |
@@ -2302,7 +2327,9 @@ Each assertion uses one of these, for the whole scenario or for the request name
 | ` + "`" + `blocked` + "`" + ` | It did not run, because a route is not in ` + "`" + `safe_routes` + "`" + ` (` + "`" + `AF-LOD-015` + "`" + `). |
 | ` + "`" + `unverified` + "`" + ` | It ran, but nothing could be measured or it has no assertions. |
 
-If any route in a scenario is not safe, none of it runs. Only ` + "`" + `fail` + "`" + ` fails ` + "`" + `af ci` + "`" + `.
+If any route in a scenario is not safe, none of it runs. ` + "`" + `af ci` + "`" + ` does not run scenarios.
+` + "`" + `af load scenario` + "`" + ` exits with an error for ` + "`" + `fail` + "`" + `, for ` + "`" + `blocked` + "`" + `, and for an assertion that
+could not be measured.
 
 ## Compare two builds
 
@@ -2341,16 +2368,18 @@ reads ` + "`" + `too close to say` + "`" + `.
 | ` + "`" + `throughput_drop` + "`" + ` | A build that serves this much less. ` + "`" + `0.1` + "`" + ` is a tenth fewer requests per second. |
 | ` + "`" + `error_rate_increase` + "`" + ` | A rise in the error rate, in points. ` + "`" + `0.01` + "`" + ` is from one percent to two. |
 
-A limit is only judged when the run can tell. If it cannot, the result is unverified and
-the command exits with an error. A route served by one side only cannot be compared. If
+` + "`" + `p95_increase` + "`" + ` is only judged when the run can tell. If it cannot, the result is
+unverified and the command exits with an error. The other two limits are always judged, so
+set them well above your noise. A route served by one side only cannot be compared. If
 nothing could be judged, you get ` + "`" + `AF-LOD-024` + "`" + `.
 
 Each side gets a 5 second warm up that is thrown away, then 16 rounds in turn. Change
 these with ` + "`" + `--warmup` + "`" + ` and ` + "`" + `--rounds` + "`" + `. The base environment is deleted afterwards unless
 you pass ` + "`" + `--keep` + "`" + `.
 
-` + "`" + `baseline: ref` + "`" + ` with ` + "`" + `base_ref` + "`" + ` compares with a branch, tag or commit. ` + "`" + `--baseline` + "`" + ` does
-that for one run.
+` + "`" + `baseline: ref` + "`" + ` with ` + "`" + `base_ref` + "`" + ` compares with a branch, tag or commit. ` + "`" + `--baseline` + "`" + ` replaces
+` + "`" + `base_ref` + "`" + ` for one run. With the default ` + "`" + `merge_base` + "`" + `, it compares with the commit where your
+branch left that revision.
 
 ### Measure your noise first
 
@@ -2360,6 +2389,7 @@ over 30 seconds. Find your own number with a branch that changes nothing:
 
 ` + "`" + "`" + "`" + `
 git switch -c noise-floor origin/main
+git commit --allow-empty -m "measure noise"
 af load compare --baseline origin/main --duration 30s
 ` + "`" + "`" + "`" + `
 
@@ -2411,9 +2441,11 @@ those.
 ` + "`" + "`" + "`" + `sh
 af mask init      # read the source database, write masking.yaml
 af mask plan      # every column, the rule that matched, and why
-af mask preview   # before and after on a sample, values redacted
 af golden refresh # make a masked copy with the rules
 ` + "`" + "`" + "`" + `
+
+To see your rules at work, start an environment and run ` + "`" + `af mask preview` + "`" + `. It shows a
+few rows before and after. **The values are printed as they are.**
 
 ` + "`" + `af mask init` + "`" + ` drafts a rule for each column that looks personal, and for each
 column it does not recognize. Read the draft before you use it. Columns it cannot
@@ -2457,7 +2489,7 @@ rules:
 The most specific rule wins, and the order in the file does not matter. Your rules
 always win over the built in ones.
 
-` + "`" + `af mask decide <table.column> <transform> --why <reason>` + "`" + ` writes one rule for you.
+` + "`" + `af mask decide <schema.table.column> <transform> --why <reason>` + "`" + ` writes one rule for you.
 
 **A rule that matches no column is ignored without a message.** After you edit the
 file, run ` + "`" + `af mask plan` + "`" + ` and check that the column shows your transform. A typo
@@ -2584,7 +2616,7 @@ A column that other tables reference can be masked in two cases:
 ` + "`" + `RESTRICT` + "`" + `, ` + "`" + `SET NULL` + "`" + `, keys over several columns, and children with a different
 rule are refused. You can make the constraint cascade, leave the rows out, or write
 a ` + "`" + `preserve` + "`" + ` rule. An integer or UUID key that nothing recognizes as personal is
-kept and listed as copied unchanged.
+kept.
 
 After masking, Antifailure checks every affected foreign key for rows that lost
 their parent.
@@ -2643,7 +2675,7 @@ af mask crossstore
 ` + "`" + "`" + "`" + `
 
 ` + "`" + "`" + "`" + `
-join keys verified identical across primary and events: 4 of 4 (100.0%)
+identical  4 of 4 join keys across primary and events
 ` + "`" + "`" + "`" + `
 
 This reads table definitions and no rows, so you can point it at production. It
@@ -2689,7 +2721,7 @@ sidebar:
 ---
 
 ` + "`" + `af oracle` + "`" + ` runs your change beside the version it replaces. Both start from the
-same data and get the same requests. You then see every difference in what they
+same masked copy and get the same requests. You then see every difference in what they
 returned and what they wrote to the database. Use it to catch a field that
 disappeared or a row that is no longer written, even when no test covers it.
 
@@ -2699,9 +2731,12 @@ af oracle --baseline v2.4.0
 af oracle --keep --report oracle.md
 ` + "`" + "`" + "`" + `
 
+If your environment is already running, run ` + "`" + `af down` + "`" + ` first. It keeps the rows that
+earlier tests wrote, and those show up as differences.
+
 | Flag | What it does |
 | --- | --- |
-| ` + "`" + `--baseline` + "`" + ` | The version to compare with. |
+| ` + "`" + `--baseline` + "`" + ` | Replaces ` + "`" + `base_ref` + "`" + ` for one run. |
 | ` + "`" + `--fail-on` + "`" + ` | The lowest severity that fails the command: ` + "`" + `none` + "`" + `, ` + "`" + `minor` + "`" + `, ` + "`" + `major` + "`" + ` or ` + "`" + `critical` + "`" + `. |
 | ` + "`" + `--keep` + "`" + ` | Leave the old version's environment running. |
 | ` + "`" + `--report` + "`" + ` | Also write the report to this file. |
@@ -2762,8 +2797,9 @@ With ` + "`" + `enabled: false` + "`" + `, ` + "`" + `af oracle` + "`" + ` says 
 | ` + "`" + `ref` + "`" + ` | The branch, tag or commit in ` + "`" + `base_ref` + "`" + `. | What changes when this ships? |
 
 With no ` + "`" + `base_ref` + "`" + `, it tries ` + "`" + `origin/HEAD` + "`" + `, ` + "`" + `origin/main` + "`" + `, ` + "`" + `origin/master` + "`" + `, ` + "`" + `main` + "`" + `
-and ` + "`" + `master` + "`" + `, and the report says which it used. To compare with what is deployed,
-pass the commit from your pipeline:
+and ` + "`" + `master` + "`" + `, and the report says which it used. To compare with what is deployed, set
+` + "`" + `baseline: ref` + "`" + ` and pass the commit from your pipeline. With ` + "`" + `merge_base` + "`" + `, the flag only
+changes which commit your branch is measured from:
 
 ` + "`" + "`" + "`" + `
 af oracle --baseline "$DEPLOYED_SHA"
@@ -3056,7 +3092,8 @@ These go under ` + "`" + `load.sql` + "`" + `:
 | ` + "`" + `thresholds.error_rate` + "`" + ` | ` + "`" + `0.01` + "`" + ` | The share of transactions that may fail. |
 
 ` + "`" + `--concurrency` + "`" + `, ` + "`" + `--duration` + "`" + `, ` + "`" + `--transactions` + "`" + ` and ` + "`" + `--think-time` + "`" + ` change these for one
-run. ` + "`" + `--only` + "`" + ` runs the transactions you name. Two runs with the same ` + "`" + `--seed` + "`" + ` run the
+run. With ` + "`" + `--transactions` + "`" + ` the run still stops at ` + "`" + `duration` + "`" + `. ` + "`" + `--only` + "`" + ` runs the
+transactions you name. Two runs with the same ` + "`" + `--seed` + "`" + ` run the
 same sequence.
 
 ## Write the transactions yourself
@@ -3134,12 +3171,13 @@ Values can be generated for ` + "`" + `smallint` + "`" + `, ` + "`" + `integer` 
 ` + "`" + `double precision` + "`" + `, ` + "`" + `text` + "`" + `, ` + "`" + `character varying` + "`" + `, ` + "`" + `name` + "`" + `, ` + "`" + `boolean` + "`" + `, ` + "`" + `uuid` + "`" + `,
 ` + "`" + `date` + "`" + ` and the two timestamp types.
 
-Any other type, such as ` + "`" + `jsonb` + "`" + `, is refused by name. Integers are from one to a million,
-strings are twelve lowercase letters, and timestamps fall in the five years after the
+Any other type, such as ` + "`" + `jsonb` + "`" + `, is refused by name in the output of
+` + "`" + `af load sql -o json` + "`" + `. Integers are from one to a million, or to 32,000 for ` + "`" + `smallint` + "`" + `.
+Strings are twelve lowercase letters, and timestamps fall in the five years after the
 start of 2020.
 
 A statement that no longer works on your schema, for example because you renamed a
-column, is refused with Postgres's message before the run starts.
+column, is refused before the run starts. Postgres's message is in ` + "`" + `-o json` + "`" + `.
 
 ## Read the result
 
@@ -3262,8 +3300,9 @@ the masked copy gv_20260927070738148927_rebase20. The server said: 2026-09-27
 PostgreSQL version 17, which is not compatible with this version 16.15.
 ` + "`" + "`" + "`" + `
 
-The example shows two major versions because that is the easiest way to cause the error.
-Your build may give another reason, such as a different block size or catalog version.
+Your build gives its own reason, such as a different block size or catalog version. The
+example shows the form of the message. Two official images with different major versions are
+refused earlier, as above.
 
 Related: [load testing](/docs/concepts/load),
 [compare with the last version](/docs/concepts/oracle),
@@ -3661,7 +3700,9 @@ af golden verify <ver>  # scan an existing masked copy again
 
 The scan reads up to 2,000 rows from each column and looks for:
 
-- email addresses, phone numbers and routable IP addresses
+- email addresses and routable IP addresses
+- phone numbers with a ` + "`" + `+` + "`" + ` and a country code. Another format is only found when the
+  same value also has a word such as ` + "`" + `phone` + "`" + ` in it
 - payment card numbers, IBANs and United States social security numbers
 - private keys, JSON Web Tokens, and credentials with a known provider prefix
 - Stripe identifiers such as ` + "`" + `cus_` + "`" + `, ` + "`" + `sub_` + "`" + `, ` + "`" + `in_` + "`" + `, ` + "`" + `pm_` + "`" + ` and ` + "`" + `price_` + "`" + `
@@ -3750,7 +3791,7 @@ is used from then on.
 ## The scan report
 
 The report is stored with the copy. It records the
-version, the masking rules, the detectors that ran, the rows and columns scanned,
+version of the scanner, a hash of the masking rules, the rows and columns scanned,
 the columns it could not read, the columns copied with no rule, and what it found.
 
 With the Neon provider you can read it in the branch:
@@ -8369,7 +8410,8 @@ services:
       context: .
 ` + "`" + "`" + "`" + `
 
-` + "`" + `auto` + "`" + ` is usually right. Use ` + "`" + `dockerfile` + "`" + ` or ` + "`" + `buildpack` + "`" + ` to force one.
+Antifailure uses your Dockerfile if there is one, and writes one if not. ` + "`" + `dockerfile` + "`" + ` and
+` + "`" + `buildpack` + "`" + ` do not change that today.
 
 ` + "`" + `af init` + "`" + ` prints what it found and why. If it is wrong, correct ` + "`" + `antifailure.yaml` + "`" + `:
 
@@ -8426,7 +8468,7 @@ A generated image has your language and your dependencies. It has no database to
 stops with ` + "`" + `AF-BLD-013` + "`" + ` if it needs one. You can do one of these:
 
 - Write a Dockerfile that installs the program.
-- Set ` + "`" + `build.image` + "`" + ` to an image that has it.
+- Set ` + "`" + `build.strategy: image` + "`" + `, and ` + "`" + `build.image` + "`" + ` to an image that has it.
 - Remove ` + "`" + `migrate` + "`" + `, and use the tables in your [masked copy](/docs/concepts/goldens).
 
 If your project lists the ` + "`" + `supabase` + "`" + ` package as a dependency, ` + "`" + `supabase` + "`" + ` commands work.
@@ -12485,7 +12527,8 @@ Run ` + "`" + `af model set` + "`" + ` again to replace a key, then ` + "`" + `a
 af model rm anthropic
 ` + "`" + "`" + "`" + `
 
-This removes the key from the keyring and from the encrypted file. It cannot remove one from
+This removes the key from the keyring and from the encrypted file. Set
+` + "`" + `AF_SECRET_PASSPHRASE` + "`" + ` first, or the file is skipped without a message. It cannot remove one from
 your shell or ` + "`" + `.env` + "`" + `, and tells you if one is still there.
 
 **Neither command revokes a key.** If a key leaked, revoke it at Anthropic or OpenAI too.

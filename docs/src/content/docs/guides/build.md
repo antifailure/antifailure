@@ -22,7 +22,8 @@ services:
       context: .
 ```
 
-`auto` is usually right. Use `dockerfile` or `buildpack` to force one.
+Antifailure uses your Dockerfile if there is one, and writes one if not. `dockerfile` and
+`buildpack` do not change that today.
 
 `af init` prints what it found and why. If it is wrong, correct `antifailure.yaml`:
 
@@ -79,7 +80,7 @@ A generated image has your language and your dependencies. It has no database to
 stops with `AF-BLD-013` if it needs one. You can do one of these:
 
 - Write a Dockerfile that installs the program.
-- Set `build.image` to an image that has it.
+- Set `build.strategy: image`, and `build.image` to an image that has it.
 - Remove `migrate`, and use the tables in your [masked copy](/docs/concepts/goldens).
 
 If your project lists the `supabase` package as a dependency, `supabase` commands work.

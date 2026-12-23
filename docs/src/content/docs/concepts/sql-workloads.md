@@ -44,7 +44,8 @@ These go under `load.sql`:
 | `thresholds.error_rate` | `0.01` | The share of transactions that may fail. |
 
 `--concurrency`, `--duration`, `--transactions` and `--think-time` change these for one
-run. `--only` runs the transactions you name. Two runs with the same `--seed` run the
+run. With `--transactions` the run still stops at `duration`. `--only` runs the
+transactions you name. Two runs with the same `--seed` run the
 same sequence.
 
 ## Write the transactions yourself
@@ -122,12 +123,13 @@ Values can be generated for `smallint`, `integer`, `bigint`, `numeric`, `real`,
 `double precision`, `text`, `character varying`, `name`, `boolean`, `uuid`,
 `date` and the two timestamp types.
 
-Any other type, such as `jsonb`, is refused by name. Integers are from one to a million,
-strings are twelve lowercase letters, and timestamps fall in the five years after the
+Any other type, such as `jsonb`, is refused by name in the output of
+`af load sql -o json`. Integers are from one to a million, or to 32,000 for `smallint`.
+Strings are twelve lowercase letters, and timestamps fall in the five years after the
 start of 2020.
 
 A statement that no longer works on your schema, for example because you renamed a
-column, is refused with Postgres's message before the run starts.
+column, is refused before the run starts. Postgres's message is in `-o json`.
 
 ## Read the result
 
@@ -250,8 +252,9 @@ the masked copy gv_20260927070738148927_rebase20. The server said: 2026-09-27
 PostgreSQL version 17, which is not compatible with this version 16.15.
 ```
 
-The example shows two major versions because that is the easiest way to cause the error.
-Your build may give another reason, such as a different block size or catalog version.
+Your build gives its own reason, such as a different block size or catalog version. The
+example shows the form of the message. Two official images with different major versions are
+refused earlier, as above.
 
 Related: [load testing](/docs/concepts/load),
 [compare with the last version](/docs/concepts/oracle),

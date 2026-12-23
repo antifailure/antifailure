@@ -23,10 +23,9 @@ workflows:
     description: >
       Sign up for a new account with a fresh email address. Complete every
       required field, submit, and confirm you land on a signed in page, not back
-      on the form with an error. Then confirm a welcome email arrives.
+      on the form with an error.
     expect:
       - The account is created and the session is signed in.
-      - A welcome message arrives in the inbox.
 ```
 
 ```sh
@@ -52,7 +51,8 @@ page's visible text. So:
 - Do not name placeholder text inside an empty field. It does not count as visible.
   Name a heading, a label or a value.
 
-With a model key, the model reads the page and judges the sentence.
+With a model key, the same word check runs first. If it does not pass, the model reads
+the page and decides when the task is done.
 
 ## Set limits
 
@@ -108,11 +108,13 @@ and replay them. Replays give the same answers, use no network and cost nothing.
 
 ```sh
 # Once, with a key set, to make the recording.
-AF_MODEL_CASSETTE=.antifailure/cassette AF_MODEL_CASSETTE_MODE=record af test
+AF_MODEL_CASSETTE=af-cassette AF_MODEL_CASSETTE_MODE=record af test
 
 # Afterwards, and in CI, with no key at all.
-AF_MODEL_CASSETTE=.antifailure/cassette af test
+AF_MODEL_CASSETTE=af-cassette af test
 ```
+
+Commit the `af-cassette` folder so that CI has it.
 
 | Variable | Default | What it does |
 | --- | --- | --- |
@@ -121,8 +123,9 @@ AF_MODEL_CASSETTE=.antifailure/cassette af test
 | `AF_MODEL_PROVIDER` | `anthropic` | The provider to replay when there is no key. |
 | `AF_MODEL` | the provider's default | The model to replay. |
 
-If a page or workflow changed, its recording no longer matches. The workflow ends as
-`blocked` and tells you to record again.
+If a page or workflow changed, its recording no longer matches. The workflow stops
+there and the message tells you to record again. It usually ends as `unverified`. It
+fails if a quoted line is missing or the page shows an error.
 
 **Recordings contain page content.** Do not commit them if your app shows real data.
 

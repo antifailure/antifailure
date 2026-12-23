@@ -6,7 +6,7 @@ sidebar:
 ---
 
 `af oracle` runs your change beside the version it replaces. Both start from the
-same data and get the same requests. You then see every difference in what they
+same masked copy and get the same requests. You then see every difference in what they
 returned and what they wrote to the database. Use it to catch a field that
 disappeared or a row that is no longer written, even when no test covers it.
 
@@ -16,9 +16,12 @@ af oracle --baseline v2.4.0
 af oracle --keep --report oracle.md
 ```
 
+If your environment is already running, run `af down` first. It keeps the rows that
+earlier tests wrote, and those show up as differences.
+
 | Flag | What it does |
 | --- | --- |
-| `--baseline` | The version to compare with. |
+| `--baseline` | Replaces `base_ref` for one run. |
 | `--fail-on` | The lowest severity that fails the command: `none`, `minor`, `major` or `critical`. |
 | `--keep` | Leave the old version's environment running. |
 | `--report` | Also write the report to this file. |
@@ -79,8 +82,9 @@ With `enabled: false`, `af oracle` says it is off and exits with code 0.
 | `ref` | The branch, tag or commit in `base_ref`. | What changes when this ships? |
 
 With no `base_ref`, it tries `origin/HEAD`, `origin/main`, `origin/master`, `main`
-and `master`, and the report says which it used. To compare with what is deployed,
-pass the commit from your pipeline:
+and `master`, and the report says which it used. To compare with what is deployed, set
+`baseline: ref` and pass the commit from your pipeline. With `merge_base`, the flag only
+changes which commit your branch is measured from:
 
 ```
 af oracle --baseline "$DEPLOYED_SHA"
