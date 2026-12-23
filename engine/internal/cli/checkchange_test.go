@@ -1,0 +1,1179 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/antifailure/antifailure/engine/internal/change"
+	"github.com/antifailure/antifailure/engine/internal/check"
+	"github.com/antifailure/antifailure/engine/internal/clock"
+	"github.com/antifailure/antifailure/engine/internal/env"
+	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/explore"
+	"github.com/antifailure/antifailure/engine/internal/insights"
+	"github.com/antifailure/antifailure/engine/internal/lastrun"
+	"github.com/antifailure/antifailure/engine/internal/phasetime"
+	"github.com/antifailure/antifailure/engine/internal/redact"
+	"github.com/antifailure/antifailure/engine/internal/report"
+	"github.com/antifailure/antifailure/engine/internal/runtime/local"
+	"github.com/antifailure/antifailure/engine/internal/security/sideeffect"
+	"github.com/antifailure/antifailure/engine/internal/uiinspect"
+	"github.com/antifailure/antifailure/engine/pkg/provider"
+	"github.com/antifailure/antifailure/engine/pkg/schema"
+)
+
+// fakeCopy is a copy of an application that keeps no containers. It writes down
+// what was asked of it, in order, and answers for one change.
+type fakeCopy struct {
+	m     *schema.Manifest
+	files []change.File
+	// up is whether a copy is running, as Up and Down leave it.
+	up    bool
+	mu    sync.Mutex
+	calls []string
+
+	changeErr, statusErr, upErr, testErr, checksErr error
+	// during is called when the workflows run, for a test that interrupts them.
+	during func()
+	// stopping is called while the copy is removed.
+	stopping func()
+	// last is called in the last step that measures anything.
+	last func()
+	// starting is called while the copy is brought up to date.
+	starting func()
+
+	results   []env.WorkflowResult
+	migration []report.Finding
+	decisions []local.Decision
+	messages  []local.Message
+	copied    env.RunningCopy
+	// copies, when set, are the answers to RunningCopy in turn.
+	copies  []env.RunningCopy
+	copyErr error
+	// seen is what each question was asked with.
+	seenOnly   []string
+	seenGolden string
+	seenChecks []string
+	fresh      bool
+	ephemeral  time.Duration
+	phases     []string
+	// reads are the questions that change nothing, kept apart from calls because
+	// they are asked more than once.
+	reads []string
+	// changeRead is how the change was read and how many steps came before.
+	changeRead []string
+	// containers names what each service runs as, before and after Up.
+	before, after string
+	// secret is in every error this copy can return, when it is set.
+	secret string
+	// checkSays, when set, is why every check fails.
+	checkSays string
+}
+
+// fails is an error that quotes a secret, or nil when the copy keeps none.
+func (f *fakeCopy) fails(what string) error {
+	if f.secret == "" {
+		return nil
+	}
+	return errors.New(what + " " + f.secret)
+}
+
+func (f *fakeCopy) did(what string) {
+	// Load runs beside the workflows.
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, what)
+}
+
+func (f *fakeCopy) EnvID() string                   { return "shop-1" }
+func (f *fakeCopy) MarkEphemeral(ttl time.Duration) { f.ephemeral = ttl }
+func (f *fakeCopy) MarkNoCache()                    {}
+func (f *fakeCopy) MarkFreshDatabase()              { f.fresh = true }
+func (f *fakeCopy) ReadChange(_ context.Context, onDisk bool) {
+	what := "committed"
+	if onDisk {
+		what = "on disk"
+	}
+	f.changeRead = append(f.changeRead, fmt.Sprintf("%s, after %d steps", what, len(f.calls)))
+}
+
+func (f *fakeCopy) Thresholds() (float64, float64) { return 0, 0 }
+
+func (f *fakeCopy) result() *env.Result {
+	if !f.up {
+		return &env.Result{EnvID: "shop-1"}
+	}
+	return &env.Result{EnvID: "shop-1", URL: "http://127.0.0.1:1", Golden: "gv_newest",
+		Services: []provider.RunningService{{Name: "web", Ready: true, ContainerID: f.before}}}
+}
+
+func (f *fakeCopy) Status(context.Context) (*env.Result, error) {
+	f.did("status")
+	return f.result(), f.statusErr
+}
+
+func (f *fakeCopy) Up(ctx context.Context) (*env.Result, error) {
+	f.did("up")
+	if f.upErr != nil {
+		return nil, f.upErr
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	f.up = true
+	if f.starting != nil {
+		f.starting()
+	}
+	res := f.result()
+	res.Services[0].ContainerID = f.after
+	return res, nil
+}
+
+func (f *fakeCopy) Down(ctx context.Context) (*env.Teardown, error) {
+	f.did("down")
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	f.up = false
+	if f.stopping != nil {
+		f.stopping()
+	}
+	return &env.Teardown{Removed: 3}, nil
+}
+
+func (f *fakeCopy) RunningCopy(context.Context) (env.RunningCopy, error) {
+	f.did("running copy")
+	if f.copyErr != nil {
+		return env.RunningCopy{}, f.copyErr
+	}
+	if len(f.copies) > 0 {
+		c := f.copies[0]
+		f.copies = f.copies[1:]
+		return c, nil
+	}
+	return f.copied, f.fails("running copy")
+}
+
+func (f *fakeCopy) Test(ctx context.Context, opts env.TestOptions) (*env.TestReport, error) {
+	f.did("workflows")
+	f.seenOnly = opts.Only
+	if f.during != nil {
+		f.during()
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if f.testErr != nil {
+		return nil, f.testErr
+	}
+	rep := &env.TestReport{Results: f.results, Phases: []phasetime.Timing{{Phase: "status"}, {Phase: "agents"}}}
+	for _, r := range f.results {
+		switch r.Outcome.Verdict {
+		case report.VerdictPass:
+			rep.Passed++
+		case report.VerdictFail:
+			rep.Failed++
+		case report.VerdictBlocked:
+			rep.Blocked++
+		}
+	}
+	return rep, nil
+}
+
+func (f *fakeCopy) RunChecks(_ context.Context, only []string) ([]check.Result, error) {
+	f.seenChecks = only
+	if f.checksErr != nil {
+		return nil, f.checksErr
+	}
+	if err := f.fails("checks"); err != nil {
+		return nil, err
+	}
+	var out []check.Result
+	for _, c := range f.m.Checks {
+		if only == nil || slices.Contains(only, c.Name) {
+			f.did("check " + c.Name)
+			one := check.Result{Name: c.Name, Verdict: check.VerdictPass}
+			if f.checkSays != "" {
+				one.Verdict, one.Detail = check.VerdictFail, f.checkSays
+			}
+			out = append(out, one)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeCopy) RunChaos(context.Context, report.Policy) (*env.ChaosRun, error) {
+	f.did("faults")
+	return nil, f.fails("faults")
+}
+
+func (f *fakeCopy) Decisions(context.Context, int) ([]local.Decision, error) {
+	f.reads = append(f.reads, "network log")
+	return append([]local.Decision{}, f.decisions...), f.fails("decisions")
+}
+
+func (f *fakeCopy) Messages(context.Context, int) ([]local.Message, error) { return f.messages, nil }
+
+func (f *fakeCopy) ReportPhases(_ context.Context, _ string, ts []phasetime.Timing) {
+	for _, t := range ts {
+		f.phases = append(f.phases, t.Phase)
+	}
+}
+
+func (f *fakeCopy) Change(context.Context, env.ChangeOptions) (*change.Profile, error) {
+	if f.changeErr != nil {
+		return nil, f.changeErr
+	}
+	return change.Analyze(change.Options{Manifest: f.m, Base: "main", Files: f.files}), nil
+}
+
+func (f *fakeCopy) CodeFiles(context.Context, env.ChangeOptions) ([]change.File, error) {
+	return nil, nil
+}
+
+func (f *fakeCopy) DependencyFiles(context.Context, env.ChangeOptions) ([]change.File, error) {
+	return nil, nil
+}
+
+func (f *fakeCopy) FileContent(context.Context, string, string) (string, bool, error) {
+	return "", false, nil
+}
+
+func (f *fakeCopy) BaselineTwin(_ context.Context, opts env.BaselineTwinOptions) (*env.BaselineTwin, error) {
+	f.seenGolden = opts.Golden
+	return &env.BaselineTwin{TornDown: true, Workflows: f.results,
+		Decisions: []local.Decision{}, Messages: []local.Message{}}, nil
+}
+
+func (f *fakeCopy) InterfaceTwin(context.Context, env.InterfaceTwinOptions) (*env.InterfaceTwin, error) {
+	return nil, errors.New("one copy at a time")
+}
+
+func (f *fakeCopy) InspectInterface(context.Context, env.TestOptions) (*uiinspect.Report, []report.Finding, error) {
+	f.did("interface")
+	if f.last != nil {
+		f.last()
+	}
+	return nil, nil, nil
+}
+
+func (f *fakeCopy) Explore(context.Context, env.ExploreOptions) (*explore.Report, error) {
+	return nil, f.fails("explore")
+}
+
+func (f *fakeCopy) AccessProbe(context.Context, env.AccessProbeOptions) (*explore.Report, error) {
+	f.reads = append(f.reads, "access")
+	return nil, f.fails("access")
+}
+
+func (f *fakeCopy) verifyMasking(context.Context, *Env, report.Policy, *report.Run) *report.Verification {
+	f.did("masking")
+	if err := f.fails("masking"); err != nil {
+		return &report.Verification{Unavailable: err.Error()}
+	}
+	return &report.Verification{Clean: true}
+}
+
+func (f *fakeCopy) readDatabase(
+	_ context.Context, _ *Env, _ report.Policy, _ insights.Config, run *report.Run, _, _ string,
+) []report.Finding {
+	f.did("migrations")
+	if err := f.fails("migrations"); err != nil {
+		run.Notes = append(run.Notes, "the database checks did not run: "+err.Error())
+	}
+	return f.migration
+}
+
+func (f *fakeCopy) runLoad(context.Context, float64, float64) loadOutcome {
+	f.did("load")
+	if err := f.fails("load"); err != nil {
+		return loadOutcome{report: incompleteLoadReport(nil, nil, err), notes: []string{err.Error()}, warn: err.Error()}
+	}
+	return loadOutcome{report: &report.Load{Sent: 1}}
+}
+
+func (f *fakeCopy) didIt(what string) bool { return slices.Contains(f.calls, what) }
+
+// count is how often something was asked.
+func (f *fakeCopy) count(what string) int {
+	n := 0
+	for _, c := range f.calls {
+		if c == what {
+			n++
+		}
+	}
+	return n
+}
+
+func newFakeCopy(paths ...string) *fakeCopy {
+	m := &schema.Manifest{
+		Services:   []schema.Service{{Name: "web", Kind: schema.ServiceWeb, Path: "app"}},
+		Workflows:  []schema.Workflow{{Name: "sign-in"}, {Name: "pay"}},
+		Invariants: []schema.Invariant{{Name: "paid"}},
+		Database:   &schema.Database{MaskingRules: "masking.yaml"},
+	}
+	f := &fakeCopy{m: m, results: []env.WorkflowResult{passing("sign-in"), passing("pay")}}
+	for _, p := range paths {
+		f.files = append(f.files, change.File{Path: p, Status: change.StatusModified})
+	}
+	return f
+}
+
+func passing(name string) env.WorkflowResult {
+	r := env.WorkflowResult{Workflow: name}
+	r.Outcome.Verdict = report.VerdictPass
+	return r
+}
+
+// checkEnv is an Env that prints into out and reaches nothing of this machine.
+func checkEnv(t *testing.T, out *bytes.Buffer) *Env {
+	t.Helper()
+	o := NewOutput(out, out)
+	o.Width = 400
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "one.txt"), []byte("one\n"), 0o600))
+	gitOut(t, dir, "init", "-q", "-b", "main")
+	gitOut(t, dir, "add", "-A")
+	gitOut(t, dir, "commit", "-qm", "one")
+	return &Env{Out: o, Clock: clock.New(), Redactor: redact.New(), WorkDir: dir,
+		Getenv: func(string) string { return "" }, Ring: noRing{}}
+}
+
+// afTest is af test against the fake: what it printed, what it asked and how it
+// ended.
+func afTest(t *testing.T, ctx context.Context, f *fakeCopy, opts CheckOptions) (string, *checked, error) {
+	t.Helper()
+	var printed bytes.Buffer
+	e := checkEnv(t, &printed)
+	out, err := testCopy(ctx, e, f, f.m, e.WorkDir, opts)
+	if err != nil {
+		return printed.String(), nil, err
+	}
+	err = finishTest(e, f.m, out)
+	return unwrapped(printed.String()), out, err
+}
+
+// unwrapped is the output with the line breaks a narrow terminal adds taken out.
+func unwrapped(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+// afCI is af ci against the same fake.
+func afCI(t *testing.T, ctx context.Context, f *fakeCopy) (*checked, error) {
+	t.Helper()
+	e := checkEnv(t, &bytes.Buffer{})
+	out := runChangeCheck(ctx, e, f, f.m, checkOptions{
+		command: "af ci", plan: everything(f.m, false), throwaway: true, fresh: true, oneAtATime: true,
+		attempts: defaultAttempts,
+	})
+	return out, ciEnd(e, out)
+}
+
+// exitOf is the exit status a command that returned err ends with.
+func exitOf(err error) aferrors.ExitCode {
+	var quiet *silentError
+	if errors.As(err, &quiet) {
+		return quiet.ExitCode()
+	}
+	return aferrors.ExitCodeOf(err)
+}
+
+func lock() []report.Finding {
+	return []report.Finding{{Rule: ruleMigrationLock, Level: report.LevelFail, Where: "orders",
+		Title: "orders is locked for 2.0s", Detail: "nobody can read it", Fix: "add it in two steps"}}
+}
+
+// The orders a copy and a run can come in. Each one says what was asked and what
+// is up afterwards.
+
+func TestAfTest_WithNoCopyUpStartsOneAndLeavesIt(t *testing.T) {
+	f := newFakeCopy("app/main.go")
+	printed, out, err := afTest(t, context.Background(), f, CheckOptions{})
+	require.NoError(t, err)
+	require.Equal(t, 1, f.count("up"))
+	require.False(t, f.didIt("down"))
+	require.True(t, f.up)
+	require.True(t, out.Started)
+	require.False(t, f.fresh)
+	require.Zero(t, f.ephemeral, "a copy somebody keeps has the lifetime the manifest gives it")
+	require.Contains(t, printed, "No copy is up, so starting one")
+}
+
+func TestAfTest_UsesTheCopyThatIsUpWithTheCodeAsItIs(t *testing.T) {
+	f := newFakeCopy("app/main.go")
+	f.up = true
+	f.copied = env.RunningCopy{Golden: "gv_branched_from"}
+	_, out, err := afTest(t, context.Background(), f, CheckOptions{})
+	require.NoError(t, err)
+	require.Equal(t, []string{"status", "running copy", "up", "running copy"}, f.calls[:4])
+	require.False(t, f.didIt("down"))
+	require.False(t, out.Started)
+	require.Equal(t, "gv_branched_from", f.seenGolden,
+		"the base version gets the masked copy this database came from, and not the newest one")
+}
+
+func TestAfTest_ASecondRunIsTheSameAsTheFirst(t *testing.T) {
+	f := newFakeCopy("app/main.go", "migrations/0002.sql")
+	f.migration = lock()
+	_, first, err1 := afTest(t, context.Background(), f, CheckOptions{})
+	_, second, err2 := afTest(t, context.Background(), f, CheckOptions{})
+	require.Error(t, err1)
+	require.Equal(t, exitOf(err1), exitOf(err2))
+	require.Equal(t, first.Run.Findings, second.Run.Findings)
+	require.True(t, first.Started)
+	require.False(t, second.Started)
+	require.Equal(t, 2, f.count("migrations"))
+	require.False(t, f.didIt("down"))
+}
+
+func TestAfTest_ACopyThatDoesNotStartIsTheError(t *testing.T) {
+	f := newFakeCopy("app/main.go")
+	f.upErr = aferrors.Coded(aferrors.AFRUN040, "detail", "no image")
+	printed, out, err := afTest(t, context.Background(), f, CheckOptions{})
+	require.ErrorIs(t, err, f.upErr)
+	require.False(t, f.didIt("workflows"))
+	require.False(t, f.didIt("down"), "it stays for somebody to look at, as it does after af up")
+	require.NotEmpty(t, out.Run.Stopped)
+	require.NotContains(t, printed, "eady to merge")
+}
+
+func TestAfTest_InterruptedWhileTheCopyStarts(t *testing.T) {
+	f := newFakeCopy("app/main.go")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, out, err := afTest(t, ctx, f, CheckOptions{})
+	require.ErrorIs(t, err, context.Canceled)
+	require.NotEmpty(t, out.Run.Stopped)
+	require.False(t, f.didIt("workflows"))
+	require.False(t, f.didIt("down"), "what was made is in the journal, and af down finds it")
+}
+
+func TestAfTest_InterruptedDuringTheWorkflows(t *testing.T) {
+	f := newFakeCopy("app/main.go")
+	ctx, cancel := context.WithCancel(context.Background())
+	f.during = cancel
+	var printed bytes.Buffer
+	e := checkEnv(t, &printed)
+	out, err := testCopy(ctx, e, f, f.m, e.WorkDir, CheckOptions{})
+	require.NoError(t, err)
+	require.ErrorIs(t, finishTest(e, f.m, out), context.Canceled)
+	require.NotContains(t, printed.String(), "eady to merge", "a run cut short has no answer")
+	require.Contains(t, unwrapped(printed.String()), "The copy is still up at http://127.0.0.1:1. af down removes it.")
+}
+
+// An interrupt that lands after every workflow passed is still an interrupt, and
+// the report says so as well as the exit.
+func TestInterruptedInTheLastStepIsNotAPassInEitherCommand(t *testing.T) {
+	for name, run := range map[string]func(*testing.T, context.Context, *fakeCopy) (*checked, error){
+		"af ci": afCI,
+		"af test": func(t *testing.T, ctx context.Context, f *fakeCopy) (*checked, error) {
+			printed, out, err := afTest(t, ctx, f, CheckOptions{})
+			require.NotContains(t, printed, "eady to merge")
+			return out, err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			f := newFakeCopy("app/main.go")
+			f.last = cancel
+			out, err := run(t, ctx, f)
+			require.ErrorIs(t, err, context.Canceled)
+			require.Equal(t, "could_not_tell", out.Run.Conclusion.Answer)
+			require.Contains(t, out.Run.Comment(), "The run was stopped before it finished")
+		})
+	}
+}
+
+// A limit that passes while the copy is removed cut nothing short.
+func TestAfCI_ALimitThatPassesInTheTeardownChangesNothing(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	f := newFakeCopy("app/main.go")
+	f.stopping = cancel
+	out, err := afCI(t, ctx, f)
+	require.NoError(t, err)
+	require.Error(t, ctx.Err())
+	still, err := afCI(t, context.Background(), newFakeCopy("app/main.go"))
+	require.NoError(t, err)
+	require.Equal(t, still.Run.Conclusion, out.Run.Conclusion)
+	require.NotContains(t, out.Run.Comment(), "was stopped")
+}
+
+func TestAfCI_RemovesItsCopyWhateverHappened(t *testing.T) {
+	for name, arrange := range map[string]func(*fakeCopy, context.CancelFunc){
+		"a pass":             func(*fakeCopy, context.CancelFunc) {},
+		"a copy that was up": func(f *fakeCopy, _ context.CancelFunc) { f.up = true },
+		"a failed start":     func(f *fakeCopy, _ context.CancelFunc) { f.upErr = errors.New("no image") },
+		"a broken runner":    func(f *fakeCopy, _ context.CancelFunc) { f.testErr = errors.New("no runner") },
+		"an interrupt":       func(f *fakeCopy, stop context.CancelFunc) { f.during = stop },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeCopy("app/main.go")
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			arrange(f, cancel)
+			out, _ := afCI(t, ctx, f)
+			require.Equal(t, 1, f.count("down"))
+			require.False(t, f.up)
+			require.True(t, f.fresh)
+			require.NotZero(t, f.ephemeral)
+			require.NotNil(t, out.Run.Cleanup)
+			require.False(t, out.Up)
+		})
+	}
+}
+
+func TestAfCI_RemovesItsCopyWhenAPhasePanics(t *testing.T) {
+	f := newFakeCopy("app/main.go")
+	f.during = func() { panic("the runner went away") }
+	require.Panics(t, func() { _, _ = afCI(t, context.Background(), f) })
+	require.Equal(t, 1, f.count("down"))
+}
+
+// One path, one answer.
+
+func TestALockingMigrationFailsBothCommandsWithTheSameFinding(t *testing.T) {
+	forTest, forCI := newFakeCopy("migrations/0002.sql"), newFakeCopy("migrations/0002.sql")
+	forTest.migration, forCI.migration = lock(), lock()
+	var printed bytes.Buffer
+	e := checkEnv(t, &printed)
+	out, err := testCopy(context.Background(), e, forTest, forTest.m, e.WorkDir, CheckOptions{})
+	require.NoError(t, err)
+	testExit := finishTest(e, forTest.m, out)
+	ci, ciErr := afCI(t, context.Background(), forCI)
+
+	require.Error(t, testExit)
+	require.Equal(t, exitOf(ciErr), exitOf(testExit))
+	require.Contains(t, out.Run.Findings, lock()[0])
+	require.Contains(t, ci.Run.Findings, lock()[0])
+	require.Contains(t, printed.String(), "orders is locked for 2.0s")
+	require.Contains(t, printed.String(), "Not ready to merge")
+}
+
+func TestAfCI_LooksAtEverythingWhateverTheChangeIs(t *testing.T) {
+	f := newFakeCopy("README.md")
+	f.m.Load = &schema.Load{Enabled: true}
+	_, err := afCI(t, context.Background(), f)
+	require.NoError(t, err)
+	for _, part := range []string{"masking", "workflows", "migrations", "load", "interface", "faults"} {
+		require.True(t, f.didIt(part), part)
+	}
+}
+
+// The order the phases were in, which each comment in runChangeCheck explains.
+func TestRunChangeCheck_KeepsTheOrderThePhasesWereIn(t *testing.T) {
+	f := newFakeCopy("app/main.go")
+	f.m.Load = &schema.Load{Enabled: true}
+	f.m.Checks = []schema.Check{{Name: "lint"}}
+	_, err := afCI(t, context.Background(), f)
+	require.NoError(t, err)
+	require.Equal(t, []string{"up", "masking", "workflows", "check lint", "migrations", "load", "interface", "faults", "down"}, f.calls)
+}
+
+// What a change does not call for.
+
+func TestAfTest_AChangeItCannotReadRunsEverything(t *testing.T) {
+	f := newFakeCopy()
+	f.changeErr = errors.New("no base ref")
+	printed, _, err := afTest(t, context.Background(), f, CheckOptions{})
+	require.NoError(t, err)
+	for _, part := range []string{"up", "masking", "workflows", "migrations", "interface"} {
+		require.True(t, f.didIt(part), part)
+	}
+	require.Contains(t, printed, "no base ref")
+}
+
+func TestAfTest_CodeWithNoMigrationSkipsTheRehearsalAndSaysSo(t *testing.T) {
+	f := newFakeCopy("app/main.go")
+	printed, _, err := afTest(t, context.Background(), f, CheckOptions{})
+	require.NoError(t, err)
+	require.True(t, f.didIt("workflows"))
+	require.False(t, f.didIt("migrations"))
+	require.Contains(t, printed, "the migration rehearsal, because this change has no migration")
+}
+
+// The quick path.
+
+func TestAfTest_OnlyIsTheQuickPath(t *testing.T) {
+	f := newFakeCopy("migrations/0002.sql")
+	f.up = true
+	f.results = []env.WorkflowResult{passing("pay")}
+	printed, out, err := afTest(t, context.Background(), f, CheckOptions{Only: []string{"pay"}})
+	require.NoError(t, err)
+	require.Equal(t, []string{"status", "workflows"}, f.calls, "the copy is driven as it is")
+	require.Equal(t, []string{"pay"}, f.seenOnly)
+	require.Equal(t, 1, out.Run.Declared)
+	require.NotContains(t, printed, "eady to merge", "one workflow does not answer for the change")
+}
+
+func TestAfTest_OnlyStartsACopyWhenNoneIsUp(t *testing.T) {
+	f := newFakeCopy("app/main.go")
+	f.results = []env.WorkflowResult{passing("pay")}
+	_, _, err := afTest(t, context.Background(), f, CheckOptions{Only: []string{"pay"}})
+	require.NoError(t, err)
+	require.Equal(t, []string{"status", "up", "workflows"}, f.calls)
+}
+
+func TestAfTest_AMisspelledNameStartsNothing(t *testing.T) {
+	f := newFakeCopy("app/main.go")
+	_, _, err := afTest(t, context.Background(), f, CheckOptions{Only: []string{"pya"}})
+	require.ErrorContains(t, err, "pya")
+	require.Empty(t, f.calls)
+}
+
+func TestAfTest_AProjectWithOnlyChecksNeedsNoCopy(t *testing.T) {
+	f := newFakeCopy("app/main.go")
+	f.m = &schema.Manifest{Checks: []schema.Check{{Name: "lint"}, {Name: "unit"}}}
+	require.True(t, f.m.ChecksOnly())
+	_, _, err := afTest(t, context.Background(), f, CheckOptions{})
+	require.NoError(t, err)
+	require.Equal(t, []string{"check lint", "check unit"}, f.calls)
+
+	f.calls = nil
+	_, _, err = afTest(t, context.Background(), f, CheckOptions{Only: []string{"unit"}})
+	require.NoError(t, err)
+	require.Equal(t, []string{"check unit"}, f.calls)
+}
+
+func TestAfTest_FreshResetsTheDatabaseOfACopyThatIsUp(t *testing.T) {
+	f := newFakeCopy("app/main.go")
+	f.up = true
+	_, _, err := afTest(t, context.Background(), f, CheckOptions{Fresh: true, Only: []string{"pay"}})
+	require.NoError(t, err)
+	require.True(t, f.fresh)
+	require.True(t, f.didIt("up"))
+}
+
+// How it ends.
+
+func TestAfTest_KeepsTheErrorOfARunnerThatDidNotStart(t *testing.T) {
+	f := newFakeCopy("migrations/0002.sql")
+	f.migration = lock()
+	f.testErr = aferrors.Coded(aferrors.AFAGT004, "detail", "gone")
+	var printed bytes.Buffer
+	e := checkEnv(t, &printed)
+	out, err := testCopy(context.Background(), e, f, f.m, e.WorkDir, CheckOptions{})
+	require.NoError(t, err)
+	require.ErrorIs(t, finishTest(e, f.m, out), f.testErr)
+	require.Contains(t, printed.String(), "orders is locked", "what was found is not lost with it")
+}
+
+func TestAfTest_AFailingWorkflowExitsAsItAlwaysDid(t *testing.T) {
+	f := newFakeCopy("app/main.go")
+	f.results[1].Outcome.Verdict = report.VerdictFail
+	_, _, err := afTest(t, context.Background(), f, CheckOptions{})
+	require.Equal(t, aferrors.ExitCodeOf(aferrors.Coded(aferrors.AFAGT002)), exitOf(err))
+}
+
+// policy.workflows_unverified lets af ci through. af test never read it.
+func TestAfTest_NothingVerifiedStillFails(t *testing.T) {
+	f := newFakeCopy("app/main.go")
+	f.m.Policy = &schema.Policy{WorkflowsUnverified: schema.PolicyWarn}
+	for i := range f.results {
+		f.results[i].Outcome.Verdict = report.VerdictBlocked
+	}
+	_, _, err := afTest(t, context.Background(), f, CheckOptions{})
+	require.Equal(t, aferrors.ExitCodeOf(aferrors.Coded(aferrors.AFAGT007)), exitOf(err))
+}
+
+func TestAfTest_JSONKeepsEveryFieldItHadAndAddsTheRest(t *testing.T) {
+	f := newFakeCopy("migrations/0002.sql")
+	f.migration = lock()
+	var printed bytes.Buffer
+	e := checkEnv(t, &printed)
+	e.Out.Format = FormatJSON
+	out, err := testCopy(context.Background(), e, f, f.m, e.WorkDir, CheckOptions{})
+	require.NoError(t, err)
+	require.Error(t, finishTest(e, f.m, out))
+
+	var got map[string]any
+	require.NoError(t, json.Unmarshal(printed.Bytes(), &got), printed.String())
+	for _, field := range []string{"passed", "failed", "flaky", "blocked", "unverified", "duration", "results", "phases"} {
+		require.Contains(t, got, field)
+	}
+	require.Equal(t, float64(2), got["passed"])
+	require.Equal(t, "Not ready to merge", got["answer"])
+	require.Equal(t, true, got["started"])
+	finding := got["findings"].([]any)[0].(map[string]any)
+	require.Equal(t, ruleMigrationLock, finding["rule"])
+	require.Equal(t, "orders", finding["where"])
+	require.NotEmpty(t, got["skipped"])
+	phases := map[string]int{}
+	for _, p := range got["phases"].([]any) {
+		phases[p.(map[string]any)["phase"].(string)]++
+	}
+	require.Equal(t, 1, phases["agents"], "%v", phases)
+	require.Equal(t, 1, phases["status"], "%v", phases)
+	require.Equal(t, 1, phases["db-insights"], "%v", phases)
+}
+
+// What a copy did before this run.
+
+func TestCopyLog(t *testing.T) {
+	at := func(min int) time.Time { return time.Date(2026, 1, 1, 0, min, 0, 0, time.UTC) }
+	f := &fakeCopy{
+		decisions: []local.Decision{{Host: "gone", At: at(1)}, {Host: "earlier-run", At: at(11)}, {Host: "no-time"}, {Host: "this-run", At: at(21)}},
+		messages: []local.Message{{Subject: "earlier", AtRaw: at(11).Format(time.RFC3339Nano)},
+			{Subject: "no time"}, {Subject: "now", AtRaw: at(21).Format(time.RFC3339Nano)}},
+	}
+	hosts := func(ds []local.Decision) []string {
+		var out []string
+		for _, d := range ds {
+			out = append(out, d.Host)
+		}
+		return out
+	}
+	l := copyLog{changeReader: f, o: f, current: at(10), began: at(20)}
+	ds, left, err := l.decisions(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, []string{"earlier-run", "no-time", "this-run"}, hosts(ds))
+	require.Equal(t, 1, left)
+	require.Equal(t, []string{"no-time", "this-run"}, hosts(l.thisRun(ds)),
+		"what the change adds is counted in one run, as it is for the base version")
+	ms, err := l.Messages(context.Background(), 10)
+	require.NoError(t, err)
+	require.Len(t, ms, 2)
+
+	whole := copyLog{changeReader: f, o: f}
+	ds, left, _ = whole.decisions(context.Background())
+	require.Zero(t, left)
+	require.Len(t, whole.thisRun(ds), 4, "with nothing known, nothing is left out")
+	require.Nil(t, since(nil, at(1)), "a log nobody could read stays unread")
+	require.NotNil(t, since([]local.Decision{{At: at(1)}}, at(5)), "a log that was read and holds nothing is not an unread one")
+}
+
+// Every call in the log is judged, or counted as left out with its reason, and
+// one is left out only when every container that could have made it is gone.
+func TestAfTest_NoCallInTheLogVanishes(t *testing.T) {
+	ids := []string{"web-1", "worker-1"}
+	for name, c := range map[string]struct {
+		after   []string
+		unknown bool
+		leftOut bool
+	}{
+		"nothing replaced":           {after: ids},
+		"one of two replaced":        {after: []string{"web-2", "worker-1"}},
+		"every one replaced":         {after: []string{"web-2", "worker-2"}, leftOut: true},
+		"containers nobody can name": {after: nil},
+		"the copy cannot be read":    {after: []string{"web-2", "worker-2"}, unknown: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeCopy("app/main.go")
+			f.up = true
+			f.copies = []env.RunningCopy{{Database: env.Same, Containers: ids}, {Database: env.Same, Containers: c.after}}
+			if c.unknown {
+				f.copyErr = errors.New("no answer")
+			}
+			now := time.Now()
+			// The second is what new code does while it starts.
+			f.decisions = []local.Decision{
+				{Host: "old.example.net", At: now.Add(-time.Hour), Mode: "block"},
+				{Host: "startup.example.net", At: now, Mode: "block"},
+			}
+			printed, out, err := afTest(t, context.Background(), f, CheckOptions{})
+			require.Error(t, err, "both are hosts that antifailure.yaml does not name")
+			body, _ := json.Marshal(out.Run.Egress)
+			require.Contains(t, string(body), "startup.example.net")
+			if c.leftOut {
+				require.NotContains(t, string(body), "old.example.net")
+				require.Contains(t, printed, "Not judged: 1 earlier outside call, because every service was restarted with new code since.")
+			} else {
+				require.Contains(t, string(body), "old.example.net")
+				require.Empty(t, out.LeftOut)
+			}
+			if c.unknown {
+				require.Contains(t, strings.Join(out.Run.Notes, " "), "with what earlier runs did")
+			}
+		})
+	}
+}
+
+// New code can call out while it starts, before anything drives it. A call of an
+// earlier run is not this change's.
+func TestAfTest_ACallMadeWhileNewCodeStartsReachesTheSecurityChecks(t *testing.T) {
+	f := newFakeCopy("app/main.go")
+	f.up = true
+	f.copied = env.RunningCopy{Database: env.Same, Golden: "gv", Containers: []string{"web-1"}}
+	at := clock.NewFake(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+	charge := local.Decision{Host: "api.stripe.com", Method: "POST", Path: "/v1/charges", Allowed: true, Mode: "mock", Rule: "api.stripe.com"}
+	charge.At = at.Now().Add(-time.Hour)
+	f.decisions = []local.Decision{charge}
+	f.starting = func() {
+		at.Advance(time.Minute)
+		charge.At = at.Now()
+		f.decisions = append(f.decisions, charge)
+		at.Advance(time.Minute)
+	}
+	e := checkEnv(t, &bytes.Buffer{})
+	e.Clock = at
+	out, err := testCopy(context.Background(), e, f, f.m, e.WorkDir, CheckOptions{})
+	require.NoError(t, err)
+	var added []report.Finding
+	for _, one := range out.Run.Findings {
+		if one.Rule == string(sideeffect.RuleExternalCall) {
+			added = append(added, one)
+		}
+	}
+	require.Len(t, added, 1, "%+v", out.Run.Findings)
+	require.Equal(t, 1, added[0].Count, "the one from an hour ago belongs to another run")
+}
+
+// The next run finds the same containers and still knows that the old calls were
+// made by code that is gone.
+func TestAfTest_ACallOfCodeThatIsGoneStaysLeftOut(t *testing.T) {
+	var quiet bytes.Buffer
+	e := checkEnv(t, &quiet)
+	f := newFakeCopy("app/main.go")
+	f.up = true
+	f.decisions = []local.Decision{{Host: "old.example.net", At: time.Now().Add(-time.Hour), Mode: "block"}}
+	made := time.Now()
+	copyOf := func(ids ...string) env.RunningCopy {
+		return env.RunningCopy{Database: env.Same, Containers: ids, Oldest: made}
+	}
+	for i, seen := range [][]env.RunningCopy{
+		{copyOf("web-1", "worker-1"), copyOf("web-2", "worker-2")},
+		{copyOf("web-2", "worker-2"), copyOf("web-2", "worker-2")},
+		{copyOf("web-2", "worker-2"), copyOf("web-3", "worker-2")},
+		{copyOf("web-3", "worker-2"), copyOf("web-3", "worker-2")},
+	} {
+		f.copies = seen
+		out, err := testCopy(context.Background(), e, f, f.m, e.WorkDir, CheckOptions{})
+		require.NoError(t, err)
+		require.NoError(t, finishTest(e, f.m, out), "run %d", i+1)
+		require.Len(t, out.LeftOut, 1)
+	}
+}
+
+// A pull request can commit files where af keeps its state in a checkout. None of
+// them is a result, and none of them hides a call.
+func TestAfTest_BelievesNoRecordThatTheAuthorCommitted(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	var quiet bytes.Buffer
+	e := checkEnv(t, &quiet)
+	git := func(args ...string) {
+		out, err := exec.Command("git", append([]string{"-C", e.WorkDir, "-c", "user.name=t", "-c", "user.email=t@example.test"}, args...)...).CombinedOutput()
+		require.NoError(t, err, string(out))
+	}
+	state := filepath.Join(e.WorkDir, ".antifailure")
+	require.NoError(t, os.Mkdir(state, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(state, "log-start-shop-1.json"),
+		[]byte(`{"from":"2099-01-01T00:00:00Z","containers":["web-1"]}`), 0o600))
+	git("init", "-q")
+	git("add", "-Af")
+	git("commit", "-qm", "one")
+	code, err := change.Fingerprint(context.Background(), e.WorkDir)
+	require.NoError(t, err)
+	forged, err := json.Marshal(lastrun.Record{Format: 1, Command: "af test", Finished: time.Now(), Code: code, Up: true,
+		Run: report.Run{Environment: "shop-1", Workflows: []report.Workflow{{Name: "pay", Verdict: report.VerdictPass}}}})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(state, "last-run-shop-1.json"), forged, 0o600))
+	git("add", "-Af")
+	git("commit", "-qm", "two")
+
+	_, err = lastrun.Load(e.WorkDir, "shop-1")
+	require.ErrorIs(t, err, fs.ErrNotExist, "nothing was checked on this machine")
+
+	f := newFakeCopy("app/main.go")
+	f.up = true
+	f.copied = env.RunningCopy{Database: env.Same, Containers: []string{"web-1"}, Oldest: time.Now().Add(-2 * time.Hour)}
+	f.decisions = []local.Decision{{Host: "old.example.net", At: time.Now().Add(-time.Hour), Mode: "block"}}
+	out, err := testCopy(context.Background(), e, f, f.m, e.WorkDir, CheckOptions{})
+	require.NoError(t, err)
+	require.Error(t, finishTest(e, f.m, out))
+	require.Empty(t, out.LeftOut)
+	body, _ := json.Marshal(out.Run.Egress)
+	require.Contains(t, string(body), "old.example.net")
+}
+
+// A moment later than the run itself is wrong, whoever wrote it.
+func TestAfTest_AMomentAfterThisRunLeavesNothingOut(t *testing.T) {
+	e := checkEnv(t, &bytes.Buffer{})
+	later := time.Now().Add(time.Hour)
+	require.NoError(t, lastrun.SaveLogStart(e.WorkDir, "shop-1", later, []string{"web-1"}))
+	f := newFakeCopy("app/main.go")
+	f.up = true
+	f.copied = env.RunningCopy{Database: env.Same, Containers: []string{"web-1"}, Oldest: later.Add(time.Hour)}
+	f.decisions = []local.Decision{{Host: "old.example.net", At: time.Now().Add(-time.Hour), Mode: "block"}}
+	out, err := testCopy(context.Background(), e, f, f.m, e.WorkDir, CheckOptions{})
+	require.NoError(t, err)
+	require.Empty(t, out.LeftOut)
+}
+
+// Without a place for the result there is still an answer.
+func TestAfTest_AnswersWhenNoResultCanBeKept(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	require.NoError(t, os.WriteFile(filepath.Join(home, ".antifailure"), nil, 0o600))
+	printed, out, err := afTest(t, context.Background(), newFakeCopy("app/main.go"), CheckOptions{})
+	require.NoError(t, err)
+	require.Equal(t, report.VerdictPass, out.Run.Verdict())
+	require.Contains(t, printed, "af status cannot show this result later: no result was kept:")
+	require.Contains(t, printed, out.Run.Answer().Says)
+}
+
+// The database of a copy that is up is kept only on proof.
+func TestAfTest_KeepsADatabaseOnlyWhenItIsKnownToBeTheRightOne(t *testing.T) {
+	for _, c := range []struct {
+		name, path string
+		database   env.Sameness
+		fresh      bool
+	}{
+		{"code, made the same way", "app/main.go", env.Same, false},
+		{"code, nobody knows", "app/main.go", env.Unknown, false},
+		{"code, made another way", "app/main.go", env.Different, true},
+		{"masking rules, already used", "masking.yaml", env.Same, false},
+		{"masking rules, nobody knows", "masking.yaml", env.Unknown, true},
+		{"a file no rule knows, nobody knows", "x.zzz", env.Unknown, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFakeCopy(c.path)
+			f.up, f.copied = true, env.RunningCopy{Database: c.database}
+			_, _, err := afTest(t, context.Background(), f, CheckOptions{})
+			require.NoError(t, err)
+			require.Equal(t, c.fresh, f.fresh)
+		})
+	}
+}
+
+func TestCheckChange_ReturnsTheReportOfAFailedChangeWithoutAnError(t *testing.T) {
+	f := newFakeCopy("migrations/0002.sql")
+	f.migration = lock()
+	e := checkEnv(t, &bytes.Buffer{})
+	out, err := testCopy(context.Background(), e, f, f.m, e.WorkDir, CheckOptions{})
+	require.NoError(t, err)
+	require.NoError(t, couldNotCheck(out))
+	require.Equal(t, report.VerdictFail, out.Run.Verdict())
+}
+
+// What stopped a run is printed and handed to an agent, and a database, a build
+// or a container chose part of the words.
+func TestNoErrorOfEitherCommandCarriesASecret(t *testing.T) {
+	const secret = "hunter2-hunter2-hunter2"
+	coded := func() error {
+		return aferrors.Wrap(fmt.Errorf("dial with %s: %w", secret, os.ErrPermission), aferrors.AFRUN040, "detail", "the build said "+secret)
+	}
+	for name, arrange := range map[string]func(*fakeCopy, context.CancelCauseFunc){
+		"the copy does not start": func(f *fakeCopy, _ context.CancelCauseFunc) { f.upErr = coded() },
+		"the runner breaks":       func(f *fakeCopy, _ context.CancelCauseFunc) { f.testErr = coded() },
+		"the checks do not run":   func(f *fakeCopy, _ context.CancelCauseFunc) { f.checksErr = coded() },
+		"it is stopped": func(f *fakeCopy, stop context.CancelCauseFunc) {
+			f.during = func() { stop(coded()) }
+		},
+	} {
+		for _, command := range []string{"af test", "af ci"} {
+			for _, format := range []Format{FormatText, FormatJSON} {
+				t.Run(name+", "+command+", "+string(format), func(t *testing.T) {
+					ctx, stop := context.WithCancelCause(context.Background())
+					defer stop(nil)
+					f := newFakeCopy("app/main.go")
+					f.m.Checks = []schema.Check{{Name: "lint"}}
+					arrange(f, stop)
+					var printed bytes.Buffer
+					e := checkEnv(t, &printed)
+					e.Out.Format, e.Out.Verbose = format, true
+					e.Redactor.Register(secret)
+					var err error
+					if command == "af ci" {
+						out := runChangeCheck(ctx, e, f, f.m, checkOptions{command: command, plan: everything(f.m, false),
+							throwaway: true, fresh: true, oneAtATime: true, report: func(r report.Run) { writeReport(e, r, "", "") }})
+						err = ciEnd(e, out)
+					} else {
+						out, tErr := testCopy(ctx, e, f, f.m, e.WorkDir, CheckOptions{})
+						require.NoError(t, tErr)
+						err = finishTest(e, f.m, out)
+						// What CheckChange hands to an agent.
+						body, jErr := json.Marshal(reportFor(out))
+						require.NoError(t, jErr)
+						require.NotContains(t, string(body), secret)
+						stopped := couldNotCheck(out)
+						require.Error(t, stopped)
+						require.NotContains(t, stopped.Error(), secret)
+						require.ErrorIs(t, stopped, os.ErrPermission, "what kind it is can still be asked")
+						require.Equal(t, aferrors.ExitCodeOf(coded()), aferrors.ExitCodeOf(stopped))
+					}
+					// What the command line prints for it.
+					if err != nil {
+						e.Out.Error(err)
+						require.NoError(t, e.Out.JSON(ErrorDocument(err)))
+					}
+					require.NotContains(t, printed.String(), secret)
+				})
+			}
+		}
+	}
+}
+
+// What is said, kept and never shown.
+
+func TestAfTest_SaysWhichServicesGotNewCode(t *testing.T) {
+	f := newFakeCopy("app/main.go")
+	f.up, f.before, f.after = true, "old", "new"
+	printed, out, err := afTest(t, context.Background(), f, CheckOptions{})
+	require.NoError(t, err)
+	require.Equal(t, []string{"web"}, out.Replaced)
+	require.Contains(t, printed, "Restarted web, because the code or its settings changed.")
+
+	f.after = "old"
+	printed, out, err = afTest(t, context.Background(), f, CheckOptions{})
+	require.NoError(t, err)
+	require.Empty(t, out.Replaced)
+	require.NotContains(t, printed, "Restarted")
+
+	f.up, f.after = false, "new"
+	printed, _, err = afTest(t, context.Background(), f, CheckOptions{})
+	require.NoError(t, err)
+	require.NotContains(t, printed, "Restarted", "a copy that was not up has nothing to restart")
+}
+
+func TestReportFor_NamesTheCopyThatIsStillUp(t *testing.T) {
+	f := newFakeCopy("app/main.go")
+	_, out, err := afTest(t, context.Background(), f, CheckOptions{})
+	require.NoError(t, err)
+	run := reportFor(out)
+	require.Equal(t, "shop-1", run.Environment)
+	require.Nil(t, run.Cleanup)
+	require.Empty(t, run.Skipped)
+}
+
+// Every step fails, and every error quotes a password the run knows.
+func TestRunChangeCheck_NoErrorCarriesASecretIntoTheReport(t *testing.T) {
+	const secret = "hunter2-hunter2-hunter2"
+	for name, during := range map[string]bool{"load after the workflows": false, "load with them": true} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeCopy("antifailure.yaml")
+			f.up, f.secret, f.testErr = true, secret, errors.New("runner "+secret)
+			f.m.Checks = []schema.Check{{Name: "lint"}}
+			f.m.Load = &schema.Load{Enabled: true, DuringAgents: during}
+			f.m.Chaos = &schema.Chaos{Enabled: true}
+			f.m.Explore = &schema.Explore{Enabled: true, Goals: []schema.Goal{{Name: "look"}}}
+			f.m.Security = &schema.Security{Access: &schema.SecurityAccess{Objects: []schema.AccessObject{{}}}}
+			var printed bytes.Buffer
+			e := checkEnv(t, &printed)
+			e.Redactor.Register(secret)
+			out, err := testCopy(context.Background(), e, f, f.m, e.WorkDir, CheckOptions{})
+			require.NoError(t, err)
+			for _, asked := range []string{"running copy", "masking", "workflows", "migrations", "load", "faults"} {
+				require.True(t, f.didIt(asked), asked)
+			}
+			body, err := json.Marshal(out.Run)
+			require.NoError(t, err)
+			require.NotContains(t, string(body), secret)
+			require.NotContains(t, printed.String(), secret)
+			// Each of them is still said, without the secret.
+			for _, said := range []string{"running copy", "checks", "masking", "migrations", "load", "faults", "decisions", "access", "explore"} {
+				require.Contains(t, string(body), said+" [", said)
+			}
+		})
+	}
+}
+
+// What a page, a command and a database said is printed too.
+func TestAfTest_PrintsNoSecret(t *testing.T) {
+	const secret = "hunter2-hunter2-hunter2"
+	for _, format := range []Format{FormatText, FormatJSON} {
+		f := newFakeCopy("app/main.go")
+		f.results[1].Outcome.Verdict = report.VerdictFail
+		f.results[1].Outcome.Detail = "the page said " + secret
+		f.m.Checks = []schema.Check{{Name: "lint"}}
+		f.checkSays = "exited 1: " + secret
+		var printed bytes.Buffer
+		e := checkEnv(t, &printed)
+		e.Out.Format = format
+		e.Redactor.Register(secret)
+		out, err := testCopy(context.Background(), e, f, f.m, e.WorkDir, CheckOptions{})
+		require.NoError(t, err)
+		require.Error(t, finishTest(e, f.m, out))
+		require.NotContains(t, printed.String(), secret)
+		require.Contains(t, printed.String(), "the page said [")
+		require.Contains(t, printed.String(), "exited 1: [")
+		require.Contains(t, printed.String(), "pay", "the row is still there")
+		kept, err := lastrun.Load(e.WorkDir, "shop-1")
+		require.NoError(t, err)
+		require.Equal(t, out.Run.Workflows, kept.Run.Workflows)
+		require.NotContains(t, fmt.Sprintf("%+v", kept), secret)
+	}
+}
+
+func TestTheLastFinishedCheckIsKept(t *testing.T) {
+	kept := func(t *testing.T, e *Env) (lastrun.Record, error) {
+		t.Helper()
+		return lastrun.Load(projectRoot(e), "shop-1")
+	}
+	var quiet bytes.Buffer
+	e := checkEnv(t, &quiet)
+	ctx := context.Background()
+	run := func(ctx context.Context, f *fakeCopy, opts CheckOptions) {
+		t.Helper()
+		out, err := testCopy(ctx, e, f, f.m, e.WorkDir, opts)
+		require.NoError(t, err)
+		_ = finishTest(e, f.m, out)
+	}
+	f := newFakeCopy("migrations/0002.sql")
+	f.migration = lock()
+	run(ctx, f, CheckOptions{})
+	first, err := kept(t, e)
+	require.NoError(t, err)
+	require.Equal(t, "af test", first.Command)
+	require.True(t, first.Up)
+	require.Equal(t, lock()[0].Rule, first.Run.Findings[0].Rule)
+	require.NotEmpty(t, first.NotNeeded)
+
+	unchanged := func(why string) {
+		t.Helper()
+		now, err := kept(t, e)
+		require.NoError(t, err)
+		require.Equal(t, first, now, why)
+	}
+	run(ctx, newFakeCopy("app/main.go"), CheckOptions{Only: []string{"pay"}})
+	unchanged("one workflow does not answer for the change")
+	broken := newFakeCopy("app/main.go")
+	broken.upErr = errors.New("no image")
+	run(ctx, broken, CheckOptions{})
+	unchanged("a copy that did not start answers nothing")
+	stopped, cancel := context.WithCancel(ctx)
+	cut := newFakeCopy("app/main.go")
+	cut.during = cancel
+	run(stopped, cut, CheckOptions{})
+	unchanged("a run cut short answers nothing")
+
+	ci := newFakeCopy("app/main.go")
+	runChangeCheck(ctx, e, ci, ci.m, checkOptions{command: "af ci", plan: everything(ci.m, false), throwaway: true, oneAtATime: true})
+	now, err := kept(t, e)
+	require.NoError(t, err)
+	require.Equal(t, "af ci", now.Command)
+	require.False(t, now.Up, "af ci removed it")
+}
+
+// The help says what the check looks at. Each line is asked for the step behind
+// it, in a run of everything.
+func TestCheckedParts_EveryLineOfTheHelpIsAStepThatRuns(t *testing.T) {
+	f := newFakeCopy("antifailure.yaml")
+	f.m.Security = &schema.Security{Access: &schema.SecurityAccess{Objects: []schema.AccessObject{{}}}}
+	_, _, err := afTest(t, context.Background(), f, CheckOptions{})
+	require.NoError(t, err)
+	var families []string
+	for _, one := range securityFamilies().Families() {
+		families = append(families, one.Name())
+	}
+	steps := append(slices.Clone(f.calls), f.reads...)
+	require.NotEmpty(t, checkedParts)
+	for _, p := range checkedParts {
+		require.True(t, p.ran(steps, families), "the help promises %q and no step does it", p.says)
+		require.Contains(t, checkedList(), "- "+p.says)
+		require.False(t, p.ran(nil, nil), "%q has to be able to say no", p.says)
+	}
+}
