@@ -70,7 +70,7 @@ function sourcesFor(routePath: string): string[] {
       "app/solutions/[slug]/page.tsx",
     );
   } else if (routePath === "/solutions") {
-    candidates.push("app/solutions/page.tsx", "components/pages/solutions/hub.jsx");
+    candidates.push("app/solutions/page.tsx", "components/pages/solutions/solutions-page.jsx", "components/pages/solutions/data.js");
   } else if (routePath === "/case-studies/agentrail") {
     candidates.push(
       "app/case-studies/agentrail/page.tsx",
@@ -82,8 +82,7 @@ function sourcesFor(routePath: string): string[] {
     // Legal.tsx, a file neither page renders.
     candidates.push(
       "app/case-studies/page.tsx",
-      "components/pages/case-studies/hero.jsx",
-      "components/pages/case-studies/testimonials.jsx",
+      "components/pages/case-studies/case-studies-page.jsx",
       "components/pages/case-studies/agentrail-facts.ts",
     );
   } else if (routePath.startsWith("/blog/")) {

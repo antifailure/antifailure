@@ -125,11 +125,11 @@ describe('the home page', () => {
     assert.doesNotMatch(stacked ?? '', /display/, 'the phone and the wide version would both show')
   })
 
-  it('keeps the SQL box out of the rules that broke its menu and its text', () => {
+  it('keeps the SQL box and the diagrams out of the rules that put their text on the border', () => {
     const css = source(`${STACK}stack.css`)
     // the menu, the code and the command use this radius, so a pill here turns them into blobs
     for (const [, value] of css.matchAll(/--bx-radius(?:-small)?:\s*([^;]+);/g)) assert.equal(value, '0px')
-    assert.match(css, /\.hm :where\(h1, h2, h3, p[^)]*\):where\(:not\(\.bx \*\)\)/)
+    assert.match(css, /\.hm :where\(h1, h2, h3, p[^)]*\):where\(:not\(\.bx \*, \.plate \*\)\)/)
   })
 
   it('shows files that exist', () => {

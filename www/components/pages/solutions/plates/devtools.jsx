@@ -8,16 +8,16 @@ const PlanNode = ({ title, rel = null, time, cost, rows = null, tone, child = fa
   <div
     className={cn(
       'relative border bg-[var(--af-paper)] px-3 py-2.5',
-      tone === 'block' ? 'border-[#eab8af]' : 'border-[var(--af-line)]',
+      tone === 'block' ? 'border-[#0c1410]' : 'border-[var(--af-line)]',
       child && 'ml-5'
     )}
   >
     <div className="flex items-center justify-between gap-2">
-      <span className="truncate text-[13px] font-medium tracking-extra-tight">{title}</span>
-      <span className={cn('shrink-0 font-mono text-[12px] tabular-nums', TONE_TEXT[tone])}>{time}</span>
+      <span className="min-w-0 text-[13px] font-medium tracking-extra-tight">{title}</span>
+      <span className={cn('shrink-0 font-mono text-[13px] tabular-nums', TONE_TEXT[tone])}>{time}</span>
     </div>
-    {rel && <div className="mt-0.5 font-mono text-[11px] md:text-xs break-all text-gray-new-50">on {rel}</div>}
-    <div className="mt-1.5 flex flex-wrap gap-x-3 font-mono text-[10px] text-gray-new-50">
+    {rel && <div className="mt-0.5 text-[13px] break-all text-gray-new-50">on {rel}</div>}
+    <div className="mt-1.5 flex flex-wrap gap-x-3 text-[13px] text-gray-new-50">
       <span>cost {cost}</span>
       {rows && <span>rows {rows}</span>}
     </div>
@@ -28,7 +28,7 @@ const PlanColumn = ({ label, tone, children }) => (
   <div className="min-w-0">
     <div className="mb-2.5 flex items-center gap-2">
       <Mark tone={tone} />
-      <span className={cn('font-mono text-[11px] md:text-xs uppercase', TONE_TEXT[tone])}>{label}</span>
+      <span className={cn('text-[13px]', TONE_TEXT[tone])}>{label}</span>
     </div>
     <div className="relative flex flex-col gap-2 before:absolute before:top-10 before:bottom-6 before:left-2.5 before:border-l before:border-[var(--af-line-strong)]">
       {children}
@@ -74,11 +74,11 @@ export const LockWaitChain = () => (
             <span
               className={cn(
                 'h-7 border-l',
-                node.tone === 'warn' ? 'border-dashed border-[#c98a0b]' : 'border-[#d4442f]'
+                node.tone === 'warn' ? 'border-dashed border-[#5d9b74]' : 'border-[#0c1410]'
               )}
               aria-hidden
             />
-            <span className={cn('font-mono text-[10px] uppercase', TONE_TEXT[node.tone])}>
+            <span className={cn('text-[13px]', TONE_TEXT[node.tone])}>
               {node.join}
             </span>
           </li>
@@ -87,13 +87,13 @@ export const LockWaitChain = () => (
             key={i}
             className={cn(
               'flex items-center justify-between gap-3 border bg-[var(--af-paper)] px-3 py-2.5',
-              node.tone === 'block' ? 'border-[#eab8af]' : 'border-[#e6d3a3]'
+              node.tone === 'block' ? 'border-[#0c1410]' : 'border-[#5d9b74]'
             )}
           >
             <span className="min-w-0">
-              <span className="block font-mono text-[11px] md:text-xs text-gray-new-50">{node.who}</span>
-              <span className="block truncate text-[14px] font-medium tracking-extra-tight">{node.title}</span>
-              <span className="block font-mono text-[10px] text-gray-new-50 uppercase">{node.mode}</span>
+              <span className="block text-[13px] text-gray-new-50">{node.who}</span>
+              <span className="block text-[14px] font-medium tracking-extra-tight">{node.title}</span>
+              <span className="block text-[13px] text-gray-new-50">{node.mode}</span>
             </span>
             <Chip tone={node.tone}>{node.wait}</Chip>
           </li>
@@ -123,7 +123,7 @@ export const ExpandContract = () => (
           )}
         >
           <div className="flex items-baseline gap-2">
-            <span className="font-mono text-[11px] md:text-xs text-gray-new-50">{stage.n}</span>
+            <span className="text-[13px] text-gray-new-50">{stage.n}</span>
             <span className="text-[15px] font-medium tracking-extra-tight">{stage.title}</span>
           </div>
           <dl className="mt-3 flex flex-col gap-1.5">
@@ -131,7 +131,7 @@ export const ExpandContract = () => (
               const warn = v === 'not yet';
               const live = v === 'on' || v === 'live';
               return (
-                <div key={k} className="flex justify-between gap-3 font-mono text-[12px]">
+                <div key={k} className="flex justify-between gap-3 font-mono text-[13px]">
                   <dt className="text-gray-new-50">{k}</dt>
                   <dd className={cn(warn && TONE_TEXT.warn, live && TONE_TEXT.pass)}>{v}</dd>
                 </div>
@@ -172,22 +172,22 @@ const STATS = [
 export const LockHoldStrip = () => (
   <Frame title="ALTER subscriptions · lock hold" meta="0 to 32s">
     <div className="px-4 pt-4 md:px-3">
-      <div className="mb-2 flex gap-4 font-mono text-[10px] text-gray-new-50 uppercase">
+      <div className="mb-2 flex gap-4 text-[13px] text-gray-new-50">
         <span className="flex items-center gap-1.5">
-          <span className="size-2 bg-[#d4442f]" aria-hidden /> lock held
+          <span className="size-2 bg-[#0c1410]" aria-hidden /> lock held
         </span>
         <span className="flex items-center gap-1.5">
-          <span className="size-2 bg-[#c98a0b]" aria-hidden /> events p99
+          <span className="size-2 bg-[#5d9b74]" aria-hidden /> events p99
         </span>
       </div>
       <svg className="block h-auto w-full" viewBox={`0 0 ${W} 176`} preserveAspectRatio="none" aria-hidden>
         {[1, 2, 3, 4, 5, 6, 7].map((c) => (
           <line key={c} x1={(W / 8) * c} x2={(W / 8) * c} y1="0" y2="176" stroke="var(--af-line)" strokeWidth="1" />
         ))}
-        <path d={`${HOLD} L0,96 Z`} fill="#d4442f" fillOpacity="0.12" />
-        <path d={HOLD} fill="none" stroke="#d4442f" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
-        <path d={`${P99} L${X_REL},168 Z`} fill="#c98a0b" fillOpacity="0.14" />
-        <path d={P99} fill="none" stroke="#c98a0b" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
+        <path d={`${HOLD} L0,96 Z`} fill="#0c1410" fillOpacity="0.12" />
+        <path d={HOLD} fill="none" stroke="#0c1410" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
+        <path d={`${P99} L${X_REL},168 Z`} fill="#5d9b74" fillOpacity="0.14" />
+        <path d={P99} fill="none" stroke="#5d9b74" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
         <line x1="0" x2={W} y1="175.5" y2="175.5" stroke="var(--af-line-strong)" strokeWidth="1" />
       </svg>
       <div className="relative mt-1.5 h-4">
@@ -195,7 +195,7 @@ export const LockHoldStrip = () => (
           <span
             key={tick.label}
             className={cn(
-              'absolute font-mono text-[10px] text-gray-new-50 tabular-nums',
+              'absolute text-[13px] text-gray-new-50 tabular-nums',
               tick.wide && 'md:hidden'
             )}
             style={{
@@ -211,8 +211,8 @@ export const LockHoldStrip = () => (
     <dl className="mt-3 grid grid-cols-3 border-t border-[var(--af-line)]">
       {STATS.map((s, i) => (
         <div key={s.k} className={cn('min-w-0 px-4 py-3 md:px-3', i > 0 && 'border-l border-[var(--af-line)]')}>
-          <dt className="font-mono text-[10px] text-gray-new-50 uppercase">{s.k}</dt>
-          <dd className={cn('mt-1 font-mono text-[13px] font-medium tabular-nums sm:text-[11px] md:text-xs', TONE_TEXT[s.tone], s.tone === 'plain' && 'text-[var(--af-ink)]')}>
+          <dt className="text-[13px] text-gray-new-50">{s.k}</dt>
+          <dd className={cn('mt-1 font-mono text-[13px] font-medium tabular-nums sm:text-[13px]', TONE_TEXT[s.tone], s.tone === 'plain' && 'text-[var(--af-ink)]')}>
             {s.v}
           </dd>
         </div>

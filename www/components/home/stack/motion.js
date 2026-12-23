@@ -58,6 +58,16 @@ const WIDE = {
     fix: lockUp,
     notes: () => notesAt(1.96, true),
   },
+  copy: {
+    from: 3.07,
+    to: 3.215,
+    sec: 3.2,
+    see: "both",
+    az: 24,
+    el: 25,
+    pad: [8, 12, 60, 18],
+    notes: (g) => notesAt(g, true),
+  },
   lock: {
     from: 3.47,
     to: 3.57,

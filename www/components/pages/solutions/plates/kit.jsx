@@ -1,4 +1,6 @@
 
+import { Fragment } from 'react';
+
 import { cn } from '@/utils/cn';
 
 /*
@@ -11,22 +13,22 @@ import { cn } from '@/utils/cn';
 
 export const TONE_TEXT = {
   pass: 'text-[var(--af-deep)]',
-  warn: 'text-[#8a5a00]',
-  block: 'text-[#c23a26]',
+  warn: 'text-[#1c5c37]',
+  block: 'text-[#0c1410]',
   plain: 'text-gray-new-40',
 };
 
 export const TONE_FILL = {
   pass: 'bg-[var(--af-mint)]',
-  warn: 'bg-[#f6ecd2]',
-  block: 'bg-[#fbe5e1]',
+  warn: 'bg-[#e4f6ea]',
+  block: 'bg-[#c2ebcd]',
   plain: 'bg-[var(--af-off)]',
 };
 
 export const TONE_SOLID = {
   pass: 'bg-[var(--af-green)]',
-  warn: 'bg-[#c98a0b]',
-  block: 'bg-[#d4442f]',
+  warn: 'bg-[#5d9b74]',
+  block: 'bg-[#0c1410]',
   plain: 'bg-[var(--af-line-strong)]',
 };
 
@@ -41,11 +43,11 @@ export const Frame = ({ title, meta = null, children, className = null, bodyClas
   >
     {title && (
       <div className="flex min-h-10 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-[var(--af-line)] px-4 py-2 md:px-3">
-        <span className="min-w-0 font-mono text-[11px] md:text-xs leading-tight font-medium text-[var(--af-ink)] uppercase">
+        <span className="min-w-0 text-[13px] leading-tight font-medium text-[var(--af-ink)]">
           {title}
         </span>
         {meta && (
-          <span className="shrink-0 font-mono text-[11px] md:text-xs leading-none text-gray-new-40">
+          <span className="shrink-0 text-[13px] leading-none text-gray-new-40">
             {meta}
           </span>
         )}
@@ -58,7 +60,7 @@ export const Frame = ({ title, meta = null, children, className = null, bodyClas
 export const Chip = ({ tone = 'plain', children, className = null }) => (
   <span
     className={cn(
-      'inline-flex h-5 shrink-0 items-center rounded-[2px] px-1.5 font-mono text-[10px] leading-none font-medium uppercase',
+      'inline-flex h-5 shrink-0 items-center px-1.5 text-[13px] leading-none font-medium',
       TONE_FILL[tone],
       TONE_TEXT[tone],
       className
@@ -73,7 +75,7 @@ export const Mark = ({ tone = 'pass', className = null }) => {
   if (tone === 'block') {
     return (
       <svg className={cn('size-3 shrink-0', className)} viewBox="0 0 12 12" aria-hidden>
-        <rect width="12" height="12" fill="#d4442f" />
+        <rect width="12" height="12" fill="#0c1410" />
         <path d="M3.5 3.5l5 5M8.5 3.5l-5 5" stroke="#fff" strokeWidth="1.4" />
       </svg>
     );
@@ -87,7 +89,7 @@ export const Mark = ({ tone = 'pass', className = null }) => {
   }
   return (
     <svg className={cn('size-3 shrink-0', className)} viewBox="0 0 12 12" aria-hidden>
-      <rect width="12" height="12" fill={tone === 'warn' ? '#c98a0b' : 'var(--af-green)'} />
+      <rect width="12" height="12" fill={tone === 'warn' ? '#5d9b74' : 'var(--af-green)'} />
       {tone === 'warn' ? (
         <path d="M6 3v3.6M6 8.2v.9" stroke="#fff" strokeWidth="1.4" />
       ) : (
@@ -108,7 +110,7 @@ export const Note = ({ tone = 'pass', kicker = null, title, children = null, cla
     <Mark tone={tone} className="mt-[3px]" />
     <div className="min-w-0">
       {kicker && (
-        <div className={cn('font-mono text-[10px] leading-none uppercase', TONE_TEXT[tone])}>
+        <div className={cn('text-[13px] leading-none', TONE_TEXT[tone])}>
           {kicker}
         </div>
       )}
@@ -129,11 +131,20 @@ export const Note = ({ tone = 'pass', kicker = null, title, children = null, cla
   </div>
 );
 
+/* A name with a dot or an underscore in it breaks after that mark, and never in the middle of a word. */
+export const Name = ({ children }) =>
+  children.split(/(?<=[._])/).map((part, i) => (
+    <Fragment key={i}>
+      {i > 0 && <wbr />}
+      {part}
+    </Fragment>
+  ));
+
 /* Column headings for the small data tables inside a plate. */
 export const HeadRow = ({ className, children }) => (
   <div
     className={cn(
-      'grid items-center gap-x-3 border-b border-[var(--af-line)] bg-[var(--af-off)] px-4 py-2 font-mono text-[10px] leading-none text-gray-new-40 uppercase md:px-3 md:text-xs',
+      'grid items-center gap-x-3 border-b border-[var(--af-line)] bg-[var(--af-off)] px-4 py-2 text-[13px] leading-none text-gray-new-40 md:px-3',
       className
     )}
   >

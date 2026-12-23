@@ -1,5 +1,5 @@
 import { SiteLayout } from "@/components/layout/SiteLayout";
-import { HubHero, UseCaseCards } from "@/components/pages/solutions/hub";
+import SolutionsPage from "@/components/pages/solutions/solutions-page";
 import { PageJsonLd } from "@/lib/jsonld";
 import { pageMetadata } from "@/lib/seo";
 
@@ -9,10 +9,7 @@ export default function Page() {
   return (
     <SiteLayout overlay={false}>
       <PageJsonLd path="/solutions" />
-      <div className="bg-[var(--af-paper)] text-[var(--af-ink)]">
-        <HubHero />
-        <UseCaseCards />
-      </div>
+      <SolutionsPage />
     </SiteLayout>
   );
 }

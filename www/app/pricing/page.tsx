@@ -1,11 +1,7 @@
 import { pageMetadata } from "@/lib/seo";
 import { FaqJsonLd, PageJsonLd } from "@/lib/jsonld";
 import { SiteLayout } from "@/components/layout/SiteLayout";
-import Cta from "@/components/home/cta";
-import Faq from "@/components/pages/pricing/faq";
-import { FreePlan, Usage } from "@/components/pages/pricing/features";
-import Hero from "@/components/pages/pricing/hero";
-import Plans from "@/components/pages/pricing/table";
+import PricingPage from "@/components/pages/pricing/pricing-page";
 import { FAQ } from "@/components/pages/pricing/data";
 
 export const metadata = pageMetadata("/pricing");
@@ -34,14 +30,7 @@ export default function Page() {
         path="/pricing"
         entries={FAQ.map(({ question, answer }) => ({ question, answer: htmlToText(answer) }))}
       />
-      <Hero />
-      <Plans className="mt-[200px] scroll-mt-5 xl:mt-[184px] lg:mt-40 md:mt-[120px]" />
-      <FreePlan />
-      <Usage />
-      <Faq />
-      <div className="mt-[183px] xl:mt-[168px] lg:mt-[145px] md:mt-[90px]">
-        <Cta />
-      </div>
+      <PricingPage />
     </SiteLayout>
   );
 }
