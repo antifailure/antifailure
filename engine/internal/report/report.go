@@ -99,8 +99,13 @@ type Run struct {
 	// fork gate is what fills this: a pull request from a fork that no
 	// maintainer has approved gets a report saying so, rather than a green
 	// tick over an environment that was never created.
-	Skipped  string
-	Duration string
+	Skipped string
+	// NothingToCheck is why no check was needed, in one sentence, when the
+	// change touches only plain prose. It is not Skipped: that run
+	// was refused and nobody can tell what the change does. This one looked at
+	// the change and is ready to merge, unless a finding says otherwise.
+	NothingToCheck string `json:"nothing_to_check,omitempty"`
+	Duration       string
 	// Phases is where the time went during af ci, one entry per phase, in
 	// the order they started. The JSON report carries it; Comment and
 	// Markdown leave it out so the pull request comment does not change.
@@ -521,6 +526,8 @@ func (r Run) Verdict() string {
 		return VerdictBlocked
 	case counts[VerdictUnverified] > 0:
 		return VerdictUnverified
+	case r.nothingNeeded():
+		return VerdictPass
 	case len(r.Workflows) == 0 && !r.checksStandIn():
 		return VerdictBlocked
 	default:
@@ -671,6 +678,9 @@ func (r Run) Headline() string {
 // exactly as it always did, because the clauses it has are the ones it always
 // had.
 func (r Run) passHeadline() string {
+	if r.nothingNeeded() {
+		return r.NothingToCheck
+	}
 	passed := r.checksWith(VerdictPass)
 	cached := r.cachedPasses()
 	var lead string

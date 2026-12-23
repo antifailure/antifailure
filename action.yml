@@ -260,8 +260,11 @@ runs:
         AF_REPORT: ${{ inputs.report }}
       run: af change --write "$AF_REPORT"
 
+    # No condition, on purpose. `af ci` decides by itself whether the change needs
+    # an environment, and answers in seconds when it does not. A condition here
+    # was a second place that decided, and it said no for a repository with no
+    # manifest, so the job was green and nothing had been checked.
     - name: Run the check
-      if: steps.plan.outputs.command != 'ci' || github.event_name != 'pull_request' || steps.change.outputs.environment == 'true'
       shell: bash
       env:
         AF_COMMAND: ${{ steps.plan.outputs.command }}
@@ -475,10 +478,10 @@ runs:
               echo "The control plane has this run's verdict on ${HEAD_SHA}."
               exit 0
             fi
-            # Two innocent ways to get here and one that is not, and this step
+            # One innocent way to get here and two that are not, and this step
             # cannot tell them apart: a command other than `af ci`, which owes no
-            # verdict, a change the manifest says needs no environment, so the
-            # check never ran, or a report that was never produced. Said as a
+            # verdict, a run that stopped before it wrote its report, or a report
+            # that was never produced. Said as a
             # warning rather than guessed at, because whether a verdict was owed
             # is the manifest's business and not this file's. The check on the
             # commit says nothing came back either way, which is true.

@@ -1336,6 +1336,11 @@ export function decodeReport(value: unknown): DecodedReport {
   }
 
   countPolicyAndLoad(run, counts)
+  // Not on a run that was refused, or that stopped: those checked nothing for a
+  // reason that is not the change.
+  if (text(run.nothing_to_check) && !text(run.Skipped) && !text(run.Stopped)) {
+    counts.nothingToCheck = true
+  }
   return {
     counts,
     environment: text(run.Environment),
@@ -1346,6 +1351,9 @@ export function decodeReport(value: unknown): DecodedReport {
 }
 
 function headlineFor(counts: ReportCounts): string {
+  if (counts.nothingToCheck && stateFromReport(counts) === 'passed' && counts.passed === 0) {
+    return 'Nothing in this change is read by a check.'
+  }
   const parts = [
     `${counts.passed} passed`,
     `${counts.failed} failed`,

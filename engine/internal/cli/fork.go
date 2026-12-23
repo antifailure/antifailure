@@ -90,7 +90,7 @@ func forkGate(e *Env) forkDecision {
 		return forkDecision{}
 	}
 
-	policy, source, notes := baseForkPolicy(e)
+	policy, source, notes := baseForkPolicy(e, pr.BaseSHA)
 	d := forkDecision{
 		Decision: ghevent.Decide(policy, pr),
 		Policy:   policy, Source: source, Notes: notes,
@@ -98,12 +98,55 @@ func forkGate(e *Env) forkDecision {
 	return d
 }
 
-// baseForkPolicy reads github.fork_policy from the base branch.
+// checkedOut reports whether the code in this checkout is the head of the pull
+// request the event names: that commit itself, or the merge GitHub made of it.
+//
+// A workflow that checks out a branch by name gets whatever was pushed last,
+// which need not be what the event is about. The merge counts only when it is the
+// commit GitHub started this run for, because anybody can push a merge of their
+// own whose second parent is that head.
+func checkedOut(e *Env, sha string) bool {
+	out, err := exec.Command("git", "-C", e.WorkDir, "rev-parse", "--verify", "HEAD^{commit}").Output()
+	if err != nil || sha == "" {
+		return false
+	}
+	head := strings.TrimSpace(string(out))
+	if head == sha {
+		return true
+	}
+	if e.Getenv("GITHUB_EVENT_NAME") != "pull_request" || head != e.Getenv("GITHUB_SHA") {
+		return false
+	}
+	// The commit object, and not rev-list: a checkout one commit deep hides the
+	// parents from rev-list and still has them in the object.
+	body, err := exec.Command("git", "-C", e.WorkDir, "cat-file", "-p", "HEAD").Output()
+	if err != nil {
+		return false
+	}
+	var parents []string
+	for _, line := range strings.Split(string(body), "\n") {
+		if line == "" {
+			break
+		}
+		if p, ok := strings.CutPrefix(line, "parent "); ok {
+			parents = append(parents, p)
+		}
+	}
+	return len(parents) == 2 && parents[1] == sha
+}
+
+// baseForkPolicy reads github.fork_policy from the commit GitHub named as the base
+// of the pull request, and from nowhere else.
+//
+// It used to try the base branch by name and then the first parent of HEAD. A
+// fork can push a merge commit of its own and choose both parents, and a name can
+// belong to something else in a checkout. The hash is in the event, which the
+// runner writes and no pull request can edit.
 //
 // The returned policy is never empty: every failure lands on label, because
 // label is the answer that asks a person and every other answer decides on
 // their behalf with less information than they have.
-func baseForkPolicy(e *Env) (schema.ForkPolicy, string, []string) {
+func baseForkPolicy(e *Env, base string) (schema.ForkPolicy, string, []string) {
 	path, err := manifest.Find(e.WorkDir)
 	if err != nil {
 		return schema.ForkLabel, "the safe default",
@@ -123,65 +166,33 @@ func baseForkPolicy(e *Env) (schema.ForkPolicy, string, []string) {
 		rel = filepath.ToSlash(r)
 	}
 
-	for _, ref := range baseRefs(e, root) {
-		body, gitErr := exec.Command("git", "-C", root, "show", ref.rev+":./"+rel).Output()
-		if gitErr != nil {
-			continue
-		}
-		m, parseErr := manifest.Parse(body, ref.rev+":"+rel, root)
-		if parseErr != nil {
-			// A base manifest this build cannot parse is not a licence to use
-			// the fork's. Said, and then the default.
-			return schema.ForkLabel, "the safe default", []string{
-				"the manifest on " + ref.name + " could not be read (" + parseErr.Error() +
-					"), so the fork policy is the default, `label`"}
-		}
-		if m.GitHub == nil {
-			return schema.ForkLabel, ref.name, nil
-		}
-		return m.GitHub.ForkPolicy, ref.name, nil
+	unread := func(why string) (schema.ForkPolicy, string, []string) {
+		return schema.ForkLabel, "the safe default",
+			[]string{why + ", so the fork policy is the default, `label`"}
 	}
-
-	// Nothing in this checkout carries the base branch. The usual cause is a
-	// shallow clone, which is why the workflow template sets fetch-depth: 0,
-	// and the usual symptom until now was nothing at all.
-	return schema.ForkLabel, "the safe default", []string{
-		"the base branch is not in this checkout, so the fork policy could not be read from it " +
-			"and is the default, `label`. Check out with `fetch-depth: 0`"}
-}
-
-// baseRef is one place the base branch's manifest might be.
-type baseRef struct {
-	// rev is what git is asked for.
-	rev string
-	// name is how it is described to a person.
-	name string
-}
-
-// baseRefs are the revisions that hold the base branch, best first.
-//
-// Every one of them is written by GitHub or by the checkout action, and none
-// of them is reachable from the pull request's own content. That property is
-// the point: a ref a fork could move is a ref that defeats the gate.
-func baseRefs(e *Env, root string) []baseRef {
-	var refs []baseRef
-	if base := strings.TrimSpace(e.Getenv("GITHUB_BASE_REF")); base != "" {
-		refs = append(refs,
-			baseRef{"refs/remotes/origin/" + base, "the base branch " + base},
-			baseRef{"origin/" + base, "the base branch " + base},
-			baseRef{base, "the base branch " + base},
-		)
+	if !fullHash.MatchString(base) {
+		return unread("the event names no base commit")
 	}
-	// The first parent of the merge commit, which is the base tip GitHub
-	// merged into. Only when HEAD really has two parents: on a checkout of the
-	// head commit rather than the merge ref, HEAD^1 is the previous commit on
-	// the CONTRIBUTOR'S branch, which is exactly the content this gate refuses
-	// to trust. The parent count is what tells the two apart.
-	out, err := exec.Command("git", "-C", root, "rev-list", "--parents", "-n", "1", "HEAD").Output()
-	if err == nil && len(strings.Fields(string(out))) == 3 {
-		refs = append(refs, baseRef{"HEAD^1", "the commit this pull request merges into"})
+	name := "the base commit " + base[:12]
+	if exec.Command("git", "-C", root, "cat-file", "-e", base+"^{commit}").Run() != nil {
+		// The usual cause is a shallow clone, which is why the workflow template
+		// sets fetch-depth: 0.
+		return unread(name + " is not in this checkout, which `fetch-depth: 0` brings in")
 	}
-	return refs
+	body, err := exec.Command("git", "-C", root, "show", base+":./"+rel).Output()
+	if err != nil {
+		return unread("there is no " + rel + " in " + name)
+	}
+	m, err := manifest.Parse(body, base+":"+rel, root)
+	if err != nil {
+		// A base manifest this build cannot parse is not a licence to use the
+		// fork's.
+		return unread("the manifest in " + name + " could not be read (" + err.Error() + ")")
+	}
+	if m.GitHub == nil {
+		return schema.ForkLabel, name, nil
+	}
+	return m.GitHub.ForkPolicy, name, nil
 }
 
 // refuseFork turns a refusal into the error a command that has no report exits
@@ -203,7 +214,17 @@ func refuseFork(d forkDecision) error {
 // last one is the same shape as the one it replaces.
 func forkRun(e *Env, branch, docsBase string, d forkDecision) report.Run {
 	skipped := d.Reason
-	if d.Source != "" && d.Source != "the safe default" {
+	switch {
+	case d.Policy == schema.ForkNever:
+		skipped += " Nothing in this pull request was tested. The check does not fail for that, " +
+			"because this policy is the owner's choice for every fork."
+	case d.Source != "not read":
+		// First, because it is the one thing the reader can do. Not when the
+		// event could not be read, where a label repairs nothing.
+		skipped = fmt.Sprintf("To have this pull request checked, a maintainer adds the `%s` label. ",
+			ghevent.ApprovalLabel) + skipped
+	}
+	if d.Source != "" && d.Source != "the safe default" && d.Source != "not read" {
 		skipped += fmt.Sprintf(" The policy is `%s`, read from %s.", d.Policy, d.Source)
 	} else {
 		skipped += fmt.Sprintf(" The policy applied is `%s`.", d.Policy)
@@ -214,18 +235,24 @@ func forkRun(e *Env, branch, docsBase string, d forkDecision) report.Run {
 	}
 }
 
-// skippedRun writes the report for a run that did not happen and exits zero.
+// skippedRun writes the report for a run that did not happen, and returns the
+// error for a run that could not judge the change.
 //
-// Zero on purpose, and it is the decision most worth arguing with, so the
-// argument is here. `af ci` exits non zero only for a real finding about the
-// change; a blocked run exits zero so that a gap on our side is never
-// indistinguishable from broken code. A fork awaiting a maintainer is the same
-// shape: nothing was learned about the change, so there is nothing to fail it
-// for, and `fork_policy: never` would otherwise paint every fork pull request
-// permanently red, which teaches a maintainer to stop reading the check.
+// It used to return nil, on the argument that nothing was learned about the
+// change, so there was nothing to fail it for. The first half is right and is
+// the reason this is not a pass: a repository that requires this check would
+// merge the pull request untested, and the sentence in the report stops nobody
+// once the check is green. So it exits with AF-AGT-007, the code a run whose
+// workflows all reached no verdict already has. That code is not the one a
+// real failure has, so a gap on our side still does not read as broken code.
 //
-// What stops that being a silent pass is the report: the headline is "Nothing
-// ran." and the first line under it is bold and says the check did not run.
+// The other half of the argument was that `fork_policy: never` would paint
+// every fork's pull request red for good, which teaches a maintainer to stop
+// reading the check. That one holds, because no label or push could ever turn
+// it green, so never stays at zero. See forksAreNotChecked.
+//
+// A finding that fails wins over both. Whatever looked at the change before it
+// was refused did learn something, and its own exit code says what.
 //
 // Both report files, not just the Markdown one. main's `--report-json` landed
 // after this was written, and the workflow's publish step runs only when
@@ -234,7 +261,24 @@ func forkRun(e *Env, branch, docsBase string, d forkDecision) report.Run {
 // most needs in order to say what label to add.
 func skippedRun(e *Env, run report.Run, output, jsonOutput string) error {
 	writeReport(e, run, output, jsonOutput)
-	return nil
+	if run.Verdict() == report.VerdictFail {
+		return ciExit(run)
+	}
+	if forksAreNotChecked(e) {
+		return nil
+	}
+	return silent(aferrors.Coded(aferrors.AFAGT007, "detail", run.Skipped))
+}
+
+// forksAreNotChecked reports whether this run was refused because the owner
+// chose `fork_policy: never`.
+//
+// It asks the gate rather than the report, so the zero this answer turns into
+// rests on the same reading of the base branch as the refusal. Every state the
+// gate could not establish comes back as label, and so never as this.
+func forksAreNotChecked(e *Env) bool {
+	fork := forkGate(e)
+	return fork.Refused && fork.Policy == schema.ForkNever
 }
 
 // commentEnabled reports whether a comment should be left on the pull request.

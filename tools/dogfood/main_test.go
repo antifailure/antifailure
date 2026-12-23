@@ -1094,3 +1094,49 @@ func TestThePullRequestJobSendsTheScenariosAndRunsTheOracle(t *testing.T) {
 		t.Fatal("no job runs the pull request check, so nothing here was checked")
 	}
 }
+
+// A documentation change brings nothing up, so asking it for load, scenarios and
+// a teardown event would fail the pull request for what it did not need. Only a
+// green af ci that said so is excused.
+func TestAChangeThatNeedsNoCheckIsNotAskedForLoad(t *testing.T) {
+	for name, tc := range map[string]struct {
+		report string
+		code   int
+		green  bool
+	}{
+		"nothing to check":          {`{"nothing_to_check":"Only documentation."}`, 0, true},
+		"an ordinary report":        {`{"Workflows":null}`, 0, false},
+		"no report":                 {"", 0, false},
+		"nothing to check, and red": {`{"nothing_to_check":"Only documentation."}`, 8, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.WriteFile(filepath.Join(root, "antifailure.yaml"), []byte("version: 1\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			said := filepath.Join(root, "report.json")
+			if tc.report != "" {
+				if err := os.WriteFile(said, []byte(tc.report), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			binary, calls := fakeAF(t, map[string]int{"ci": tc.code})
+			r := &runner{root: root, af: binary, mode: "pr", scale: 1,
+				scenarios: true, requireLoad: true, reportJSONPath: said}
+			run := r.do()
+			if run.Green != tc.green {
+				t.Errorf("green is %v and should be %v: %v", run.Green, tc.green, run.Findings)
+			}
+			body, err := os.ReadFile(calls)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if excused := len(run.Findings) == 0; excused != tc.green {
+				t.Errorf("excused from everything is %v and should be %v: %v", excused, tc.green, run.Findings)
+			}
+			if tc.green && strings.Contains(string(body), "load") {
+				t.Errorf("load was sent for a change that needs no check:\n%s", body)
+			}
+		})
+	}
+}

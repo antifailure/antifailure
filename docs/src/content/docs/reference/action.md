@@ -32,6 +32,12 @@ workflow. To keep the engine on one build, set `version`.
 Every input reaches a script through `env:` rather than through an expression
 inside a `run:` block, so an input carrying a quote cannot become a command.
 
+The action runs `af ci` on every pull request. When the change is
+[only plain prose](/docs/concepts/change-analysis#in-a-pull-request-check),
+`af ci` starts no environment and the report says that the change is ready to
+merge and why nothing ran. A fork that still needs the `antifailure:allow` label
+is red whatever it changed.
+
 Secrets reach the action through `env:`. A job that uses the action directly
 names each one there. The reusable workflow instead passes pairs,
 `AF_SECRET_<n>_NAME` and `AF_SECRET_<n>` for `n` from 1 to 12, one per variable

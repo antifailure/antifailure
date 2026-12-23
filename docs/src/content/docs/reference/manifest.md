@@ -930,7 +930,9 @@ before the Docker daemon is touched, on `pull_request` and on
 `pull_request_target`. The policy is read from the base branch rather than from
 the checked out tree, because the manifest is a file in your repository and a
 fork's pull request carries its own copy of it: reading the setting from there
-would let anybody lift their own restriction. A checkout that does not carry
+would let anybody lift their own restriction. With `label`, `af ci` exits `9`
+until the label is there. With `never` it exits `0` having tested nothing, so a
+fork's pull request is not protected by the check. A checkout that does not carry
 the base branch falls back to `label` and says so. See
 [Forks](/docs/guides/github#forks).
 

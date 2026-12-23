@@ -312,11 +312,16 @@ func (r *runner) do() *Run {
 	}
 	ci := r.step(run, "ci", append([]string{r.af}, args...)...)
 
-	r.readVerdicts(run)
-	r.readLoadEvidence(run)
-	r.readExplorationEvidence(run)
+	// A change no check reads brings nothing up, so there is no load, no
+	// scenario, no event and no teardown to ask for.
+	nothing := ci.ExitCode == 0 && r.nothingToCheck()
+	if !nothing {
+		r.readVerdicts(run)
+		r.readLoadEvidence(run)
+		r.readExplorationEvidence(run)
+	}
 
-	if afterCI {
+	if afterCI && !nothing {
 		r.afterCI(run, ci)
 	}
 
@@ -324,11 +329,11 @@ func (r *runner) do() *Run {
 	// environment. `af ci` refusing a directory with no manifest produces no
 	// events, correctly, and reporting that as a defect to classify is the
 	// same false positive as blaming a run for another terminal's containers.
-	if ci.ExitCode == 0 || ci.Seconds > 5 {
+	if !nothing && (ci.ExitCode == 0 || ci.Seconds > 5) {
 		r.readEvents(run)
 	}
 
-	if !r.keep {
+	if !r.keep && !nothing {
 		r.sweep(run)
 	}
 
@@ -351,6 +356,19 @@ func (r *runner) do() *Run {
 		}
 	}
 	return run
+}
+
+// nothingToCheck reports whether af ci said that the change needs no check. A
+// report that is missing or cannot be read says no such thing.
+func (r *runner) nothingToCheck() bool {
+	body, err := os.ReadFile(r.reportJSONPath)
+	if err != nil {
+		return false
+	}
+	var said struct {
+		Why string `json:"nothing_to_check"`
+	}
+	return json.Unmarshal(body, &said) == nil && said.Why != ""
 }
 
 // step runs one command, times it, and judges it against its budget.

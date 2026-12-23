@@ -28,7 +28,7 @@ import type { AddressInfo } from 'node:net'
 import { GitHubApiError, GitHubPermissionError, RealRepositoryApi } from '../src/github/api.ts'
 import { COMMENT_MARKER, reachable, shaOfComment, commentBody } from '../src/github/render.ts'
 import { decodeReport } from '../src/github/lifecycle.ts'
-import { stateFromReport } from '../src/github/states.ts'
+import { checkShapeFor, stateFromReport } from '../src/github/states.ts'
 
 interface Recorded {
   method: string
@@ -571,6 +571,38 @@ describe('reading an engine report', () => {
     assert.equal(decoded.counts.failed, 0)
     assert.equal(decoded.counts.unverified, 1)
     assert.equal(stateFromReport(decoded.counts), 'unverified')
+  })
+
+  it('a change no check reads passes, and only while nothing else was recorded', () => {
+    // What af ci writes for a pull request that changes only a README, captured
+    // from the engine. TestCI_ADocumentationChangeIsReadyToMerge holds its shape.
+    const report = {
+      Environment: '',
+      URL: '',
+      Branch: 'attack',
+      Workflows: null,
+      Checks: null,
+      Exploration: null,
+      Declared: 0,
+      Findings: null,
+      Invariants: null,
+      Notes: null,
+      Skipped: '',
+      nothing_to_check:
+        'Nothing was run, because this change touches only documentation, which no check reads.',
+    }
+    const state = (more: object) => stateFromReport(decodeReport({ ...report, ...more }).counts)
+    assert.equal(state({}), 'passed')
+    assert.equal(checkShapeFor(state({})).passes, true)
+    assert.equal(decodeReport(report).headline, 'Nothing in this change is read by a check.')
+
+    assert.equal(state({ Findings: [{ Rule: 'leaked_key', Level: 'fail' }] }), 'failed')
+    assert.equal(state({ Findings: [{ Rule: 'x', Level: 'warn' }] }), 'passed')
+    assert.equal(state({ Workflows: [{ Name: 'a', Verdict: 'blocked' }] }), 'blocked')
+    assert.equal(state({ Skipped: 'a fork without the label' }), 'unverified')
+    assert.equal(state({ Stopped: 'no golden' }), 'unverified')
+    assert.equal(state({ nothing_to_check: '' }), 'unverified')
+    assert.equal(state({ nothing_to_check: true }), 'unverified')
   })
 
   it('a run that reached no workflow at all verified nothing', () => {

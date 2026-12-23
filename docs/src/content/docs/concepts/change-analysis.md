@@ -222,16 +222,35 @@ change.rules[0].path: The change rule pattern "**" matches every path.
 
 ## In a pull request check
 
-Inside a GitHub Actions job, `af change` writes one output per check, so a
-later step can skip work this change does not need:
+Run `af ci` on every pull request, without a condition. It answers one kind of
+change without starting an environment: a change to plain prose. Then it reports
+that the change is ready to merge, says why nothing ran, and exits `0`. It does
+not use the table above for that. Every file in the change has to end in `.md`,
+`.rst` or `.adoc`, or be named `LICENSE`, `NOTICE`, `CODE_OF_CONDUCT`,
+`CONTRIBUTING`, `SECURITY` or `CHANGELOG` with no ending. Anything else runs the
+full check: tests, CI files, images, `.txt` and `.mdx` files, links, a changed
+file mode, and a change `af ci` cannot read.
+
+Such a change still runs the full check when something may read it:
+
+- The pull request is not into the repository's default branch.
+- A [check](/docs/guides/cli-or-library) in your manifest has no `inputs`, or has
+  `inputs` that match one of the files.
+- The file is in a folder that is a service's `path` or build `context`, because
+  the application may serve it. A service with no `context` is built from the
+  folder that holds the manifest. When that is the root of the repository, only a
+  change to files at the top level, such as the README, starts nothing.
+
+Inside a GitHub Actions job, `af change` also writes one output per check, for a
+step of your own that not every change needs:
 
 ```yaml
 - id: change
   run: af change
 
-- name: The full check
-  if: steps.change.outputs.environment == 'true'
-  run: af ci
+- name: Seed the search index
+  if: steps.change.outputs.workflows == 'true'
+  run: ./scripts/seed-search.sh
 ```
 
 The value is the check being both selected by the change and configured in the

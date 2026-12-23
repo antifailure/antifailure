@@ -139,6 +139,9 @@ export function stateFromReport(report: ReportCounts): GenerationState {
   if (report.blocked > 0) return 'blocked'
   if (report.unverified > 0) return 'unverified'
   if (report.passed > 0) return 'passed'
+  // The engine looked at the change and found only files that no check reads, such
+  // as documentation. Below everything else, so any result it did record decides.
+  if (report.nothingToCheck) return 'passed'
   // Zero of everything. A run that executed no workflow at all verified
   // nothing, and this is the exact case that made a whole nightly corpus green:
   // two examples declared no workflows, the report headline was literally
@@ -153,4 +156,6 @@ export interface ReportCounts {
   flaky: number
   blocked: number
   unverified: number
+  /** The change needed no check, and the report says why. */
+  nothingToCheck?: boolean
 }

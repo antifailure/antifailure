@@ -417,6 +417,17 @@ func matchSegments(pat, p []string) bool {
 	return len(p) == 0
 }
 
+// InputMatches reports whether a file, by its path from the directory that holds
+// the manifest, is one an inputs pattern names. The file need not exist, so a
+// deleted one can be asked about.
+func InputMatches(pattern, file string) (bool, error) {
+	segs, err := splitPattern(pattern)
+	if err != nil {
+		return false, err
+	}
+	return matchSegments(segs, strings.Split(path.Clean(file), "/")), nil
+}
+
 // cacheEntry is what one file holds: the last passing run of one check. The
 // name is in the file as well as in the file's own name, so a file that was
 // moved or written for another check is recognized and treated as tampered.

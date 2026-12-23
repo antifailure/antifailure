@@ -31,10 +31,26 @@ func (r Run) readiness() readiness {
 		return couldNotTell
 	case r.blockers() > 0:
 		return notReady
-	case slices.ContainsFunc(r.gaps(), func(g gap) bool { return !g.expected() }):
+	case slices.ContainsFunc(r.openGaps(), func(g gap) bool { return !g.expected() }):
 		return couldNotTell
 	}
 	return ready
+}
+
+// nothingNeeded reports a run that needed no check. A run that was refused, that
+// stopped, or that has a result of its own is judged by that instead, whatever
+// the field says.
+func (r Run) nothingNeeded() bool {
+	return r.NothingToCheck != "" && r.Skipped == "" && r.Stopped == "" &&
+		r.Declared == 0 && len(r.Workflows)+len(r.Checks) == 0
+}
+
+// openGaps is gaps without the one that says no workflow ran, on a run that
+// needed none. Every other gap still counts.
+func (r Run) openGaps() []gap {
+	return slices.DeleteFunc(r.gaps(), func(g gap) bool {
+		return g.kind == gapNoWorkflow && r.nothingNeeded()
+	})
 }
 
 // blockers counts what was looked at and found wrong, and stops the merge.
@@ -128,7 +144,7 @@ func (r Run) tally() string {
 	many := map[string]string{}
 	var order []string
 	routes, limits := "", 0
-	for _, g := range r.gaps() {
+	for _, g := range r.openGaps() {
 		if g.kind == gapRoutes {
 			routes = g.one
 			continue
@@ -154,6 +170,9 @@ func (r Run) tally() string {
 		count(&not, total[one], one, many[one])
 	}
 
+	if r.nothingNeeded() && len(did)+len(not) == 0 {
+		return "**Checked:** which files changed. No environment was started."
+	}
 	line := "**Checked:** nothing."
 	if len(did) > 0 {
 		line = "**Checked:** " + strings.Join(did, ", ") + "."

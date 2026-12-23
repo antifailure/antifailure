@@ -41,8 +41,8 @@ func TestCI_NoManifestDraftsOneAndSaysSoInTheReport(t *testing.T) {
 		"the sentence belongs right under the headline")
 }
 
-// Nothing to draft from is a skipped run: exit zero, a report saying nothing
-// ran, and af init named as the next command.
+// Nothing to draft from is a skipped run: the code for a run that could not
+// judge, a report saying nothing ran, and af init named as the next command.
 func TestCI_NothingToDraftFromIsASkippedRunNamingAfInit(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -53,12 +53,13 @@ func TestCI_NothingToDraftFromIsASkippedRunNamingAfInit(t *testing.T) {
 
 	got := runCLI(t, dir, map[string]string{"GITHUB_OUTPUT": outputs},
 		"ci", "--report", out, "--report-json", outJSON)
-	require.Zero(t, got.code, "nothing was learned about the change, so there is nothing to fail it for: %s", got.stderr)
+	require.Equal(t, 9, got.code, "nothing was checked, so the check must not be green: %s", got.stderr)
 
 	body, err := os.ReadFile(out)
 	require.NoError(t, err)
 	said := prose(string(body))
-	require.Contains(t, said, "Nothing ran.")
+	require.Contains(t, said, "Could not tell if this is ready to merge")
+	require.Contains(t, said, "Nothing ran. This is not a pass.")
 	require.Contains(t, said, "**This check did not run.**")
 	require.Contains(t, said, "could not be drafted")
 	require.Contains(t, said, "`af init`")
