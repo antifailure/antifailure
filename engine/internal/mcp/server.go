@@ -80,6 +80,23 @@ type Call struct {
 	// Project is the repository this server was started against. Fixed at
 	// startup, identical for every call, and never taken from arguments.
 	Project string
+
+	// log is the server's diagnostic stream, standard error, so that a
+	// handler that has something for the operator writes it where every other
+	// diagnostic goes and never onto the protocol stream.
+	log io.Writer
+}
+
+// Logf writes one diagnostic line to the server log.
+//
+// Nothing written here reaches a caller. A handler that logs text a caller
+// supplied bounds and neutralises it first, because the log is read by a
+// person at a terminal and a newline in an argument would forge a line.
+func (c *Call) Logf(format string, args ...any) {
+	if c == nil || c.log == nil {
+		return
+	}
+	_, _ = fmt.Fprintf(c.log, "af mcp: "+format+"\n", args...)
 }
 
 // Server serves the Model Context Protocol over a pair of streams.
@@ -370,7 +387,7 @@ func (s *Server) handleToolsCall(ctx context.Context, req request) {
 		return
 	}
 
-	call := &Call{Caller: caller, Project: s.project}
+	call := &Call{Caller: caller, Project: s.project, log: s.log}
 	result, fault := tool.Handler(ctx, call, args)
 	if fault != nil {
 		fault = refineLockFault(fault)
