@@ -299,7 +299,7 @@ function mount(el, signal, o = {}) {
       .map((s, i) => statement(s, i, firstFix, r.statements.length === 1))
       .join(
         "",
-      )}${r.statements.length > cap ? `<button class="bx-more" type="button">Show the other ${r.statements.length - cap}</button>` : ""}${r.statements.length > r.unread ? `<p class="bx-rules">Read against 17 lint rules. This box cannot see your rows, views, column types or row security. <a class="bx-link" href="${RULES}">See the rules</a></p>` : ""}</div>${opt.side ? beside(r) : ""}`;
+      )}${r.statements.length > cap ? `<button class="bx-more" type="button">Show the other ${r.statements.length - cap}</button>` : ""}${r.statements.length > r.unread ? `<p class="bx-rules">Checked against 17 rules. This box cannot see your rows, views, column types or row security. <a class="bx-link" href="${RULES}">See the rules</a></p>` : ""}</div>${opt.side ? beside(r) : ""}`;
     out.classList.toggle("bx-one", !opt.side);
     $$("pre", out).forEach((p) => {
       if (p.scrollHeight > p.clientHeight + 1 || p.scrollWidth > p.clientWidth + 1) p.tabIndex = 0;

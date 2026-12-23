@@ -142,18 +142,19 @@
   left: 0;
   top: calc(100% + 8px);
   z-index: 12;
-  width: 316px;
+  width: min(340px, calc(100vw - 72px));
   padding: 4px;
   border-radius: var(--_rs);
   background: var(--_paper);
-  border: 1px solid var(--_line);
-  box-shadow: 0 16px 40px oklch(0% 0 0 / 0.28);
+  border: 1px solid var(--_ink);
 }
 .bx-menu button {
   display: flex;
   width: 100%;
+  align-items: center;
+  min-height: 40px;
   padding: 7px 12px;
-  border-radius: 6px;
+  border-radius: var(--_rs);
   font-size: 14px;
   text-align: left;
 }
