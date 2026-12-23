@@ -83,21 +83,14 @@ type ProviderRemoveJSON struct {
 func newProviderCommand(e *Env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "provider",
-		Short: "Your own model provider keys and their monthly caps",
+		Short: "Manage the AI provider keys stored on your control plane",
 		Long: strings.TrimSpace(`
-Stores your Anthropic and OpenAI keys on the control plane, sealed with a secret
-that is not in its database, and caps what may be spent on each one per month.
+Stores your Anthropic and OpenAI keys on the control plane, encrypted, and
+limits what you spend on each one per month. Runs use your key. After you save a
+key, you can only see its last four characters and a fingerprint.
 
-Runs use your key. We never see it after you save it: what any screen or any
-command here can read is the last four characters and a fingerprint.
-
-These commands need a token that asked for the capability:
-
-  af login --scope providers.write
-
-A token from a plain af login cannot reach a key, which is deliberate. The scope
-appears on the screen where the login is approved, so nobody grants this without
-seeing the words.`),
+You need extra permission for these commands. Sign in with the providers.write
+scope: 'af login --scope providers.write'.`),
 	}
 	cmd.AddCommand(newProviderListCommand(e))
 	cmd.AddCommand(newProviderSetCommand(e))
@@ -193,14 +186,10 @@ func newProviderListCommand(e *Env) *cobra.Command {
 	var baseURL string
 	cmd := &cobra.Command{
 		Use:   "list",
-		Short: "What is stored, and what it may spend this month",
+		Short: "List the stored keys and what each one may spend this month",
 		Long: strings.TrimSpace(`
-Shows which providers have a key, the last four characters of each, and the
-monthly cap against what has been spent.
-
-It does not show a key, and there is no flag that would. The last four and the
-fingerprint are enough to answer the question this is usually asked to answer:
-whether the key here is the one you think it is.`),
+Shows each provider's last four key characters, its monthly limit and what you
+have spent. The full key is never shown.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := contextOf(cmd)
@@ -305,21 +294,15 @@ func newProviderSetCommand(e *Env) *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "set <provider>",
-		Short: "Store or rotate a key, without it touching the command line",
+		Short: "Store or replace a key without putting it on the command line",
 		Long: strings.TrimSpace(`
-Stores a key for anthropic or openai, replacing whatever was there.
+Stores a key for anthropic or openai. If one is already stored, the new key
+replaces it and the old one is revoked on the control plane. It tells you when
+the new key is the same as the stored one.
 
-The key is never an argument. There is no --key flag, deliberately: a secret on
-a command line is in the shell's history file, is visible in ps to everybody
-else on the machine, and is in any recording of the terminal. So there are three
-ways to give it, and none of them put it in the argument vector: it is asked
-for without echoing, read as one line from stdin, or read from an environment
-variable this process already has.
-
-Rotating stores the new key and revokes the old one together. If the key given
-is the one already stored, that is reported rather than accepted quietly: it is
-the mistake people make at the moment they believe they have replaced a leaked
-key.`),
+There is no --key flag, because a key on the command line ends up in your shell
+history and in ps. The command asks for the key without showing it. You can also
+use --stdin or --from-env.`),
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := contextOf(cmd)
@@ -373,7 +356,7 @@ key.`),
 	}
 	cmd.Flags().StringVar(&baseURL, "control-plane", "", controlPlaneFlagHelp)
 	cmd.Flags().StringVar(&fromEnv, "from-env", "",
-		"Read the key from this environment variable instead of asking")
+		"Read the key from this environment variable, without asking")
 	cmd.Flags().BoolVar(&fromStdin, "stdin", false,
 		"Read the key from standard input, one line")
 	return cmd
@@ -424,15 +407,11 @@ func newProviderRemoveCommand(e *Env) *cobra.Command {
 		Aliases: []string{"remove", "revoke"},
 		Short:   "Remove a stored key",
 		Long: strings.TrimSpace(`
-Removes the stored key. Runs that need this provider are refused afterwards,
-with a message saying why, rather than falling back to a key of ours.
+Removes the key from the control plane. Runs that need this provider are then
+refused with a message that says why. Removing a key that does not exist is not
+an error.
 
-This does not reach the provider. If the key leaked, revoke it there as well:
-removing it here stops us using it and stops nobody else.
-
-Removing a key that is not there is not an error. This is the command somebody
-runs in a hurry, and a retry after a timeout must not report failure for
-reaching the state they asked for.`),
+This does not revoke the key at the provider. If it leaked, revoke it there too.`),
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := contextOf(cmd)
@@ -475,18 +454,10 @@ func newProviderBudgetCommand(e *Env) *cobra.Command {
 	var baseURL string
 	cmd := &cobra.Command{
 		Use:   "budget <provider> <usd>",
-		Short: "Cap what may be spent on a provider this month",
+		Short: "Limit what you spend on a provider each month",
 		Long: strings.TrimSpace(`
-Sets the monthly cap in US dollars. The cap is checked BEFORE the key is
-decrypted, so a run with no allowance never causes the key to exist in the
-control plane's memory at all. That ordering is the difference between a cap and
-a suggestion.
-
-A provider with no cap cannot spend anything. A missing cap reads as zero rather
-than as unlimited, because the alternative on somebody else's key is an
-unbounded bill.
-
-A cap of zero is allowed and means exactly that: spend nothing on this provider.`),
+Sets the monthly limit in US dollars. A provider with no limit cannot spend
+anything, so set one before your first run. 0 also means spend nothing.`),
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := contextOf(cmd)
@@ -533,7 +504,7 @@ A cap of zero is allowed and means exactly that: spend nothing on this provider.
 	return cmd
 }
 
-const controlPlaneFlagHelp = "The control plane to use (default: AF_CONTROL_PLANE_URL, or the hosted instance)"
+const controlPlaneFlagHelp = "Address of the control plane (default: AF_CONTROL_PLANE_URL, or the hosted one)"
 
 // contextOf returns the command's context, or a background one.
 //

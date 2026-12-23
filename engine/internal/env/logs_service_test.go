@@ -88,7 +88,7 @@ func TestLogsRefusesAnUndeclaredNameAndListsTheDeclaredOnes(t *testing.T) {
 	require.ErrorAs(t, err, &coded)
 	require.Equal(t, aferrors.AFRUN050, coded.Entry.Code)
 	require.Contains(t, err.Error(), "no service called ledgr")
-	require.Contains(t, err.Error(), "The services it declares are ledger and web.")
+	require.Contains(t, err.Error(), "Its services are ledger and web.")
 	require.Empty(t, rt.asked, "the runtime was asked for a name the manifest does not declare")
 }
 

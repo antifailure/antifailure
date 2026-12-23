@@ -289,13 +289,15 @@ func (s *Server) handleInitialize(req request) {
 // runs. Saying so plainly costs nothing and heads off a class of calls that
 // would only be refused.
 func (s *Server) instructions() string {
-	return fmt.Sprintf(`Antifailure rehearses a change against a sanitized copy of production before it merges.
+	return fmt.Sprintf(`Antifailure tests a code change in a temporary copy of the app, called an environment, before it merges. The data in it is a masked copy of production.
 
-THIS SERVER SERVES THE PROJECT %q. Every tool requires project_id, and this is the value. Pass it on every call. Several of these servers are usually configured at once, one per repository, and requiring the name is what turns a call routed to the wrong one into a refusal instead of a confident answer about the wrong code.
+THIS SERVER SERVES THE PROJECT %q. Pass that as project_id on every call. There is usually one server per repository. A call that names another project is refused, so you never get an answer about the wrong code.
 
-You choose what to rehearse. Antifailure chooses the safety controls, and they are not adjustable from here: there is no way to disable sanitization, widen the network policy, lower a threshold, or point a run at a real database. A verdict is decided by the project's own policy, which lives in its manifest.
+You choose what to test. You cannot turn off masking, open the network, lower a limit or run a test on a real database. The limits that decide a result are in the project's antifailure.yaml.
 
-Submitting a rehearsal returns a run id immediately. Poll it with get_rehearsal_run. A verdict of INCONCLUSIVE means the experiment did not finish, so it says nothing about the change; it is never a weaker PASS.`, s.project)
+Start with check_prerequisites and plan_checks_for_change. Most tests need a running environment, so call start_environment first and teardown_environment when you finish.
+
+A tool that takes minutes returns a run_id at once. Poll it with get_rehearsal_run. The result is PASS, FAIL or INCONCLUSIVE. INCONCLUSIVE means the test did not finish, so it says nothing about the change. Never treat it as a PASS.`, s.project)
 }
 
 func (s *Server) handleToolsList(req request) {

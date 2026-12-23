@@ -88,12 +88,11 @@ type RunnerInstallJSON struct {
 func newRunnerCommand(e *Env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "runner",
-		Short: "Install and check the agent runner",
+		Short: "Install and check the program that runs the browser tests",
 		Long: strings.TrimSpace(`
-The runner drives a real browser, so it is a separate program in a separate
-language. It is installed from a copy that ships with this engine rather than
-downloaded, because the source a release was tested with is the source that
-release should run.`),
+The runner is a separate program that drives a real browser for 'af test'. It
+needs Node. Its source ships with af. 'af runner install' copies it into place,
+then downloads its dependencies and a browser.`),
 	}
 	cmd.AddCommand(newRunnerInstallCommand(e))
 	cmd.AddCommand(newRunnerCheckCommand(e))
@@ -105,7 +104,7 @@ func newRunnerInstallCommand(e *Env) *cobra.Command {
 	var skipBrowser bool
 	cmd := &cobra.Command{
 		Use:   "install",
-		Short: "Put the runner where af test will find it",
+		Short: "Install the runner and its browser",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			source, err := runnerSource(e, from)
@@ -178,7 +177,7 @@ func newRunnerInstallCommand(e *Env) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&from, "from", "", "Copy from this directory rather than the one beside the engine")
+	cmd.Flags().StringVar(&from, "from", "", "Copy the runner from this directory")
 	cmd.Flags().BoolVar(&skipBrowser, "skip-browser", false, "Do not download the browser")
 	return cmd
 }
@@ -676,33 +675,15 @@ func newRunnerCheckCommand(e *Env) *cobra.Command {
 	var probeCheckout bool
 	cmd := &cobra.Command{
 		Use:   "check",
-		Short: "Say whether the runner can run",
+		Short: "Check that the runner is ready to use",
 		Long: strings.TrimSpace(`
-Reports each thing af test needs from the runner separately: the source, the
-dependencies it declares, a node new enough to run it, and the browser.
+Checks the runner that 'af test' would use from this directory: its source, its
+dependencies, your version of Node and the browser. Anything it could not check
+is reported as not checked. If it skipped a broken runner on the way, it names
+that one too.
 
-It reports on the runner af test would actually use from here, which is the
-nearest one that can run rather than the nearest one that exists. Any runner it
-went past is named, with what is wrong with it, because a report about a
-directory the reader did not mean is how this command came to say a runner was
-ready while the run took a different copy and died on a module it could not
-resolve.
-
-It does not claim the runner executes. Knowing that means starting node and
-launching a browser, which is what af test is. Anything this cannot determine
-is reported as not checked rather than as ok, because a check that answers ok
-about something it never examined is worse than one that admits the gap: this
-command used to report "ok runner" whenever src/main.ts existed, which was true
-of an install with no dependencies at all, and the real failure surfaced much
-later inside af test as a node error about a module it could not resolve.
-
-The verdict has three values and not two, for the same reason. Ready means
-every question that decides whether af test can run was asked and answered ok,
-and exits 0. Blocked means one of them was answered no, and exits 3. Undetermined
-means one of them could not be answered at all, which is neither, and exits 9,
-the code reference/errors.md publishes as "nothing was measured".
-A runner whose package.json cannot be parsed used to land in the first of those
-and report itself complete.`),
+Exits 0 when the runner is ready, 3 when something is missing or broken, and 9
+when it could not tell.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			target, passedOver, err := runnerToCheck(e.WorkDir)
@@ -774,7 +755,7 @@ and report itself complete.`),
 		},
 	}
 	cmd.Flags().BoolVar(&probeCheckout, "probe-checkout-runner", false,
-		"Also launch the browser from a runner inside this checkout. That runs code from the checkout, so only use it on a checkout you trust")
+		"Also open the browser from a runner inside this checkout. This runs code from the checkout, so only use it on code you trust")
 	return cmd
 }
 

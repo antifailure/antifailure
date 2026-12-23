@@ -51,8 +51,8 @@ use `-o json --reveal`, and keep that output out of logs.
 
 ```
 AF-NET-011 No message matching to=owner@example.test within 60s.
-  Next: Check the egress rules; a host in block mode sends nothing, and a host
-  with no rule at all is blocked by default.
+  Next: Check 'af net log' to see whether the request was refused, and
+  'af inbox list' for what did arrive.
 ```
 
 In order of how often it is the cause:

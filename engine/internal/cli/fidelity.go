@@ -25,28 +25,19 @@ func newFidelityCommand(e *Env) *cobra.Command {
 	var branch string
 	cmd := &cobra.Command{
 		Use:   "fidelity",
-		Short: "What this environment reproduces, component by component, and what it does not",
+		Short: "Show how closely this environment matches production",
 		Long: strings.TrimSpace(`
-An inventory of the copy against the thing it is a copy of.
+Lists each part of the environment and says whether it is the real thing, a
+stand-in, blocked or missing. The parts include your services, the data, the
+test users and the outside APIs.
 
-Every line comes from something the engine already knew: the runtime says what
-is running, the database provider says which golden the branch came from and
-whether its attestation still checks out, the branch says how much it holds and
-whether the personas exist in it, and the manifest says which third party hosts
-the policy names and what answers for each.
+The percentage at the top counts the parts that match production. Parts that
+could not be measured are left out of it and listed by name. Read the section
+for the area you are changing, because the percentage covers everything.
 
-There is a headline number and it is defined on the page it prints: how many of
-the measured components are production's own thing rather than a substitution,
-a refusal or an absence. What could not be measured is excluded from it and
-named, never counted as either a pass or a failure, because a percentage that
-quietly absorbs an unknown is worth less than no percentage at all.
-
-The per dimension verdict is the part to read. A change to billing cares about
-the third party hosts and not about traffic; a migration cares about the data
-and about neither. One averaged number hides whichever of those is yours.
-
-Set fidelity.require in the manifest to fail this command when a dimension is
-not fully reproduced.`),
+To make this command fail when an area does not fully match, list the area
+under fidelity.require in antifailure.yaml. It then exits 6, or 1 if the area
+could not be measured.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			o, m, err := orchestratorWithManifest(e, branch)
@@ -93,7 +84,7 @@ not fully reproduced.`),
 		},
 	}
 	cmd.Flags().StringVar(&branch, "branch", "",
-		"Branch to inventory, defaulting to the checked out one")
+		"Git branch whose environment to check (default: the current branch)")
 	return cmd
 }
 

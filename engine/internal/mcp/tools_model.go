@@ -130,17 +130,15 @@ const modelKeyNote = "No tool on this server reads, returns or stores a model ke
 func newDescribeModelKeyTool(p *Project, read readModelKey) *Tool {
 	return &Tool{
 		Name:     "describe_model_key",
-		Title:    "See the model key configuration",
+		Title:    "See which AI model key is set",
 		ReadOnly: true,
-		Description: "Report whether a model key is configured for the agents that drive a " +
-			"browser, which provider and model a run would use, which endpoint it would " +
-			"call, where the key was found, and whether a monthly spending cap actually " +
-			"applies to it. Call this before a long run rather than discovering the answer " +
-			"partway through one. No key is configured is a supported answer and not a " +
-			"failure: runs fall back to a deterministic planner, which still drives a real " +
-			"browser and still produces a verdict. This never reveals the key and there is " +
-			"no argument that would; what it gives instead is a fingerprint, which answers " +
-			"whether the key here is the one you think it is.",
+		Description: "Report whether an AI model key is set for the browser agents. It returns " +
+			"the provider, the model, the address, where the key was found, and " +
+			"whether a monthly spending limit applies. Call it before a long run. " +
+			"Having no key is not a failure: the agents then follow fixed rules and " +
+			"still test in a real browser. It never returns the key, only a " +
+			"fingerprint you can compare. It calls no provider and changes nothing. " +
+			"To check that the key works, use verify_model_key.",
 		Input: &Schema{
 			Type:       "object",
 			Required:   []string{"project_id"},
@@ -258,25 +256,20 @@ const maxProbeSeconds = 120
 func newVerifyModelKeyTool(p *Project, probe probeModelKey) *Tool {
 	return &Tool{
 		Name:  "verify_model_key",
-		Title: "Prove the model key works",
+		Title: "Check that the AI model key works",
 		// Not read only. It makes a real call to the provider, which costs a
 		// fraction of a cent and counts against the account's limits, and it
 		// records the result on this machine. Not destructive: it removes
 		// nothing.
 		ReadOnly: false,
-		Description: "Prove the configured model key actually works, by sending one real " +
-			"completion of a single token to the provider. IT SPENDS MONEY: a fraction of a " +
-			"cent, billed to whoever owns the configured key, and the call counts against " +
-			"that account's rate limits. That is why it is not marked read only, and it is " +
-			"why timeout_seconds has a ceiling rather than being open ended. Use it before " +
-			"a long run, or when a run failed in a way that might " +
-			"be the key. A real call rather than a check of the key's shape, because a well " +
-			"formed key that was revoked this morning passes every shape check there is. It " +
-			"tells the failures apart: a rejected key, an empty balance, a model name the " +
-			"endpoint does not serve, a throttle, a provider outage and an endpoint nothing " +
-			"answers on are reported as different outcomes because they have different " +
-			"fixes. No key is configured is reported plainly and is not a failure. The key " +
-			"itself is never revealed.",
+		Description: "Check that the AI model key works by sending the provider one real " +
+			"request for a single token. IT SPENDS MONEY: a fraction of a cent, " +
+			"billed to the owner of the key. It also counts toward that account's " +
+			"rate limits. Call it before a long run, or when a run failed and the key " +
+			"may be the cause. It tells you what is wrong: a rejected key, an empty " +
+			"balance, an unknown model, a rate limit, or a provider that is down or " +
+			"unreachable. Having no key is reported and is not a failure. It never " +
+			"returns the key.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id"},
@@ -284,8 +277,7 @@ func newVerifyModelKeyTool(p *Project, probe probeModelKey) *Tool {
 				"project_id": projectIDSchema(),
 				"timeout_seconds": {
 					Type: "integer", HasMin: true, Minimum: 1, HasMax: true, Maximum: maxProbeSeconds,
-					Description: "Optional. How long to wait for the endpoint, in seconds. " +
-						"Thirty is the default and is ample for a hosted provider; a model " +
+					Description: "Optional. How many seconds to wait for the provider. Default 30. A model " +
 						"running on this machine may need more.",
 				},
 			},

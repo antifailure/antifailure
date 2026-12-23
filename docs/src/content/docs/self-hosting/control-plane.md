@@ -15,15 +15,17 @@ wants to open one, scheduling across a queue, quotas, and history.
 ## Everything degrades to local
 
 ```
-AF-CP-001 The control plane at https://cp.example.com could not be reached.
-  Next: Antifailure works without it. Unset control_plane.url to run fully
-  locally.
+AF-CP-001 The Antifailure control plane at https://cp.example.com could not
+be reached.
+  Next: To work without it, run af logout or unset AF_CONTROL_PLANE_URL.
+  Antifailure still runs locally.
 ```
 
 ```
-AF-CPL-003 The control plane could not be reached: dial tcp: i/o timeout
-  Next: Environments keep working without it; events are buffered and sent when
-  it returns.
+AF-CPL-003 The Antifailure control plane could not be reached: dial tcp: i/o
+timeout
+  Next: Check AF_CONTROL_PLANE_URL and your network. Environments keep working.
+  Events are held and sent when the control plane returns.
 ```
 
 Environments keep running and teardown still works, because teardown reads the
@@ -260,24 +262,26 @@ the question it is usually asked is whether the token that stopped working is
 the one you revoked.
 
 ```
-AF-CPL-001 No control plane token is configured.
-  Next: Create an engine token in the control plane, then set
-  AF_CONTROL_PLANE_TOKEN. Everything except this command works without one.
+AF-CPL-001 No token for the Antifailure control plane is configured.
+  Next: Run 'af login' then 'af token create ci', and set
+  AF_CONTROL_PLANE_TOKEN to what it prints. Everything except this command
+  works without one.
 ```
 
 ```
-AF-CP-002 The control plane rejected this engine's token.
-  Next: Create a new engine token in the control plane and set
-  AF_CONTROL_PLANE_TOKEN to it. The old one was revoked, expired, or belongs to
-  a different control plane.
+AF-CP-002 The Antifailure control plane rejected this machine's token.
+  Next: Run 'af token create ci' and set AF_CONTROL_PLANE_TOKEN to what it
+  prints. The old token was revoked, has expired, or belongs to a different
+  control plane.
 ```
 
 ## Reading an environment
 
 ```
-AF-CPL-002 The control plane has no environment called env-pr-41.
-  Next: Check the identifier with 'af env list', or confirm the engine that
-  created it was sending events to this control plane.
+AF-CPL-002 The Antifailure control plane has no environment called
+env-pr-41.
+  Next: Check the name with 'af env list'. If it is right, check that the
+  machine that created it was sending events to this control plane.
 ```
 
 The second half is usually the answer: an engine with no token, or one pointed

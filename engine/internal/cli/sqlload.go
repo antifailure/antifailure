@@ -81,36 +81,23 @@ func newLoadSQLCommand(e *Env) *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "sql",
-		Short: "Run a concurrent SQL workload against the branch's database",
+		Short: "Load test the environment's database directly with SQL",
 		Long: strings.TrimSpace(`
-Clients, each on its own connection, running whole transactions against the
-database directly rather than through the application.
+Runs many clients at once, each sending whole transactions straight to the
+database. Use it to test a change to an index, a query or a database setting. To
+test your app, use 'af load run'.
 
-Everything else this engine sends goes over HTTP, so the number it reports is
-the application's latency with the database somewhere inside it. That is the
-right measurement for an application change and the wrong one for a database
-change. Somebody changing an index, a lock, a storage parameter or a query
-wants transactions per second and statement latency, and can only reach them
-through whatever the application happens to do on a route they can reach.
+The statements come from a file in your repository, or from pg_stat_statements,
+which records the queries that ran in this environment. Those records do not
+include the original values, so it generates values of the right type. It
+refuses to write unless antifailure.yaml allows it.
 
-The statements come from a document in the repository, or from
-pg_stat_statements on the branch, which is the traffic that really ran weighted
-by how often it ran. A derived mix cannot recover the values, because the
-statistics normalise them away, so it asks the server for the parameter types
-and generates values of those types. It refuses a write unless the manifest
-allows one, and every run reports the rows its statements actually touched, so
-a reader can tell a fast query from a query that found nothing.
+It reports transactions a second, statement times and how many rows were
+touched. It also samples how many clients were in a transaction at once and
+which ones waited for a lock. Short waits can be missed, so those counts are
+minimums.
 
-The run reports how many of its own backends the server had inside a
-transaction at one instant, read from pg_stat_activity while it was going. N
-clients are not N concurrent sessions and that number is the evidence rather
-than the claim.
-
-The same connection asks pg_blocking_pids which of those backends were waiting
-for a lock and which ones were in front of them, so a run reports the
-contention it was under rather than only the deadlocks loud enough to end a
-transaction. Sampled, so the counts are floors rather than totals, and a run
-nobody watched reports nothing rather than zero.`),
+Exits 8 when a limit you set is exceeded, and 3 when the run proved nothing.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			// The same defence in depth af load run takes. A workload is sent
@@ -199,15 +186,15 @@ nobody watched reports nothing rather than zero.`),
 	// called concurrency, and a third spelling here would have meant a hosted
 	// SQL workload could never set how many clients it runs.
 	cmd.Flags().IntVar(&concurrency, "concurrency", 8,
-		"How many clients run at once, each on its own connection")
-	cmd.Flags().DurationVar(&duration, "duration", 60*time.Second, "How long to run for")
+		"How many clients run at once, each with its own connection")
+	cmd.Flags().DurationVar(&duration, "duration", 60*time.Second, "How long to run")
 	cmd.Flags().IntVar(&transactions, "transactions", 0,
-		"How many transactions each client runs, instead of a duration")
+		"How many transactions each client runs. Replaces --duration")
 	cmd.Flags().DurationVar(&thinkTime, "think-time", 0, "How long a client waits between transactions")
-	cmd.Flags().Int64Var(&seed, "seed", 1, "Makes two runs execute the same sequence")
+	cmd.Flags().Int64Var(&seed, "seed", 1, "Use the same number to run the same sequence again")
 	cmd.Flags().StringArrayVar(&only, "only", nil,
 		"Run only these transactions, by name. Repeat the flag for several")
-	cmd.Flags().StringVar(&branch, "branch", "", "Branch to run against, defaulting to the checked out one")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to test (default: the current branch)")
 	return cmd
 }
 

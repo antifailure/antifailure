@@ -43,9 +43,10 @@ generated rather than recorded.
 ## When it produces nothing usable
 
 ```
-AF-NET-030 The synthesis model returned no usable response for GET
+AF-NET-030 The AI model did not return a usable response for GET
 /v1/enrich?domain=example.com.
-  Next: Add a fixture for this request, or set the host to block.
+  Next: Write a mock response for this endpoint. SYNTH answers are made up
+        by a model, so do not rely on them as a pass.
 ```
 
 Usually a response shape the model could not infer from the request alone.

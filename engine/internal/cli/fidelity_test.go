@@ -38,7 +38,7 @@ func TestRequirementError_TellsTheTwoFailuresApart(t *testing.T) {
 		{Dimension: schema.FidelityTraffic, Because: "the manifest does not ask for traffic"},
 	}))
 	require.Equal(t, aferrors.AFFID002, unmeasurable.Code())
-	require.Contains(t, unmeasurable.Error(), "neither met nor broken")
+	require.Contains(t, unmeasurable.Error(), "could not be measured")
 }
 
 // An unmeasurable requirement outranks an unmet one. Somebody whose gate

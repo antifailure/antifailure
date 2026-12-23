@@ -78,27 +78,18 @@ type TrafficCoverageJSON struct {
 func newTrafficCommand(env *Env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "traffic",
-		Short: "What production serves, and how much of it a load run actually sends",
+		Short: "See how much of your production traffic a load test covers",
 		Long: strings.TrimSpace(`
-A load run sends the routes safe_routes names. Without a traffic profile
-nothing says how much of production that is, so four routes written by hand
-report in the same words and with the same verdict as a mix read from a week of
-production telemetry.
+A traffic profile counts what production serves: which routes, how often, how
+many requests at once, and the p95 time of each route. Load tests use it to send
+a realistic mix. It also shows which busy routes your load test misses.
 
-That is not a cosmetic gap. Measured on this repository on 2026-09-06: a
-migration held an exclusive lock on nine relations for thirty seconds and the
-load run over four hand written routes reported 0.0 percent failed, because
-none of the four reads the locked table. A hand written route list cannot know
-which routes touch which tables.
+A profile holds only counts and times for each route. It has no request bodies,
+headers, query strings or identifiers, so you can commit it. Pull request checks
+need it committed, because they cannot reach production.
 
-A profile is the endpoint mix, the arrival rate, the peak concurrency and the
-per route p95, counted from telemetry a team already has. It carries no request
-body, no header, no query string and no identifier. It is a count per route,
-which is what makes it safe to commit beside the manifest, and committing it is
-the point: the check running on a pull request cannot reach production.
-
-Declare where it lives under load.traffic.profile, and how old it may be under
-load.traffic.max_age. A profile past that age is refused rather than quoted.`),
+Set its path in load.traffic.profile. Set the oldest age you accept in
+load.traffic.max_age. An older profile is refused.`),
 	}
 	cmd.AddCommand(newTrafficRecordCommand(env))
 	cmd.AddCommand(newTrafficShowCommand(env))
@@ -109,20 +100,15 @@ func newTrafficRecordCommand(env *Env) *cobra.Command {
 	var branch, from, out string
 	cmd := &cobra.Command{
 		Use:   "record",
-		Short: "Count what production served from a trace export or an access log",
+		Short: "Make a traffic profile from a trace export or an access log",
 		Long: strings.TrimSpace(`
-Reads the file load.source_config.path names, which --from overrides, and
-writes the profile to the path load.traffic.profile names, which --out
-overrides.
+Reads a file you already have and writes the profile. It opens no network
+connection. The input is load.source_config.path, or --from. The output is
+load.traffic.profile, or --out.
 
-Two sources, both of them a file. An OpenTelemetry trace export in OTLP/JSON
-answers every question the profile asks, because a span carries a start and an
-end: the mix, the rate, the per route p95 a threshold compares against, and the
-peak concurrency. A combined format access log answers the mix and the rate,
-and says in the profile that it could answer neither of the others.
-
-Nothing here opens a socket, and there is no agent to install. The file is one
-a collector or a reverse proxy already wrote.`),
+An OpenTelemetry trace export (OTLP/JSON) gives the routes, the rate, the p95
+times and the most requests at once. An access log in combined format gives only
+the routes and the rate, and the profile says so.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			o, err := orchestrator(env, branch, false)
@@ -167,11 +153,11 @@ a collector or a reverse proxy already wrote.`),
 		},
 	}
 	cmd.Flags().StringVar(&branch, "branch", "",
-		"Branch context to use, defaulting to the checked out one")
+		"Git branch to use (default: the current branch)")
 	cmd.Flags().StringVar(&from, "from", "",
-		"Read this file instead of the one load.source_config.path names")
+		"Read this file, overriding load.source_config.path")
 	cmd.Flags().StringVar(&out, "out", "",
-		"Write the profile here instead of where the manifest says")
+		"Write the profile here, overriding load.traffic.profile")
 	return cmd
 }
 
@@ -179,20 +165,14 @@ func newTrafficShowCommand(env *Env) *cobra.Command {
 	var branch string
 	cmd := &cobra.Command{
 		Use:   "show",
-		Short: "Print what production serves and which of it this run sends",
+		Short: "Show what production serves and which routes a load test sends",
 		Long: strings.TrimSpace(`
-Reads the profile the manifest names and prints it, busiest route first, with a
-mark against every route a load run would actually send.
+Prints the traffic profile, busiest route first, and marks each route a load
+test would send. A route with no mark is one your load test does not cover.
 
-The routes with no mark are the finding. They are what production serves and
-this run never touches, so they are what a green run says nothing about, and
-the safe_routes lines that would cover them are printed at the end for somebody
-to read and paste. Nothing is written for you: this measures and states, and
-the manifest confirms it.
-
-A profile older than load.traffic.max_age is REFUSED rather than printed with a
-warning beside it. A stale denominator is not a smaller number, it is an
-unknown one.`),
+At the end it prints the safe_routes lines that would cover the rest. Copy the
+ones that are safe to call into antifailure.yaml. A profile older than
+load.traffic.max_age is refused.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			o, err := orchestrator(env, branch, false)
@@ -264,7 +244,7 @@ unknown one.`),
 		},
 	}
 	cmd.Flags().StringVar(&branch, "branch", "",
-		"Branch context to use, defaulting to the checked out one")
+		"Git branch to use (default: the current branch)")
 	return cmd
 }
 

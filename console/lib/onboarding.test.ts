@@ -324,15 +324,12 @@ test("four benefits, each read from the documentation it describes", () => {
   assert.equal(BENEFITS.length, 4);
   const hostedDoc = repo("docs/src/content/docs/getting-started/hosted.md");
   const selfHosting = repo("docs/src/content/docs/self-hosting/control-plane.md");
-  // hosted.md: "environments that outlive a CI job, a reviewer who can open
-  // one, scheduling across a queue, quotas, and history."
-  assert.ok(hostedDoc.includes("outlive a CI job"));
-  assert.ok(hostedDoc.includes("a reviewer who"));
-  assert.ok(hostedDoc.includes("scheduling across a queue, quotas, and history"));
-  // hosted.md, "Nothing breaks without it": events are buffered and delivered
-  // when it returns; teardown reads the local journal.
-  assert.ok(hostedDoc.includes("Events are buffered"));
-  assert.ok(hostedDoc.includes("teardown reads the local journal"));
+  // hosted.md, the list of what the server adds.
+  assert.ok(hostedDoc.includes("stay up after a CI job ends, which reviewers can open"));
+  assert.ok(hostedDoc.includes("A queue, limits and history"));
+  // hosted.md, what happens when the server is down.
+  assert.ok(hostedDoc.includes("saves its updates and sends them"));
+  assert.ok(/You can still delete environments, because the cleanup\s+log is on your machine/.test(hostedDoc));
   // self-hosting/control-plane.md, "The audit log": append only, enforced by
   // the grants, hash chained.
   assert.ok(selfHosting.includes("Append only, enforced by the grants"));

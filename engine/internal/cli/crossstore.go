@@ -64,30 +64,22 @@ func newMaskCrossStoreCommand(e *Env) *cobra.Command {
 	var branch string
 	cmd := &cobra.Command{
 		Use:   "crossstore",
-		Short: "Check that one person masks to the same person in every store",
+		Short: "Check that a person gets the same fake identity in every database",
 		Long: strings.TrimSpace(`
-Determinism inside one store has been enforced since the beginning, by the key
-derivation. Across two stores it was a property of the construction that
-nothing checked, and a property nothing checks is a property you have somebody's
-word for.
+If you use more than one database, the same person must get the same fake
+values in all of them. If they do not, joins between the databases return
+nothing or the wrong person. This command checks that.
 
-The failure it exists to catch is silent. An empty ClickHouse beside a masked
-Postgres is a twin that is visibly incomplete and somebody notices within a
-minute of opening a chart. One identity masked into two different fake people
-is a twin that is confidently wrong: every join across the two stores returns
-nothing or returns the wrong person, every report built on it is plausible, and
-nothing anywhere says so.
+It reads table definitions and no rows, so you can point it at production. It
+runs its own test values through each database's masking rules and compares the
+results.
 
-It reads schemas and no rows. The check masks its own probe values through both
-stores' rules and compares the outputs, so what it needs from a store is the
-catalog, which is why it is safe to point at production. Every store it reads
-is named, every store it could not read is named with the reason, and a run
-that reached one store reports that it proved nothing rather than reporting a
-hundred percent of one.
+Set source_url_env on each datastore in antifailure.yaml to the name of the
+variable that holds its connection string. The main database uses
+database.source_url_env.
 
-Each datastore says where its schema is read from with source_url_env, which
-names an environment variable and never the connection string. The primary
-takes that from database.source_url_env and does not repeat it.`),
+Exits 7 when the values do not match. Exits 1 when a database could not be
+read, or when there were not two to compare.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			o, err := orchestrator(e, branch, false)
@@ -102,7 +94,7 @@ takes that from database.source_url_env and does not repeat it.`),
 		},
 	}
 	cmd.Flags().StringVar(&branch, "branch", "",
-		"Branch context to use, defaulting to the checked out one")
+		"Git branch to use (default: the current branch)")
 	return cmd
 }
 

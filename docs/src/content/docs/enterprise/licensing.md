@@ -46,8 +46,8 @@ working.
 
 ```
 AF-EE-001 The enterprise license could not be verified.
-  Next: Reinstall the license with 'af license install'; the token may have been
-  truncated in transit.
+  Next: Install the license again with 'af license install'. The token may have
+  been cut off when it was copied.
 ```
 
 Almost always truncation.
@@ -80,7 +80,7 @@ nothing has to be reinstalled.
 ## Seats
 
 ```
-AF-EE-004 The license covers 25 seats and they are all in use.
+AF-EE-004 All 25 seats on your license are in use.
   Next: Remove an inactive member, or ask for more seats at
   https://antifailure.dev/contact. No existing member was removed.
 ```

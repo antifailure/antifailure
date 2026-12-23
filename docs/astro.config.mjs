@@ -59,7 +59,7 @@ export default defineConfig({
     starlight({
       title: "Antifailure",
       description:
-        "A disposable copy of your production stack for every pull request: masked Postgres branches, contained third-party APIs, agents that use the app like people, and load shaped like your real traffic.",
+        "A temporary copy of your app for every pull request. Test changes with masked production data, mocked APIs and simulated users before you merge.",
       favicon: "/favicon.svg",
       // This site ships its own 404 at src/pages/404.astro, and Starlight
       // injects one at the same pattern unless told not to. Both were declared,
@@ -182,7 +182,7 @@ export default defineConfig({
           attrs: {
             property: "og:image:alt",
             content:
-              "Antifailure, a disposable copy of your production stack for every pull request",
+              "Antifailure: a temporary copy of your app for every pull request",
           },
         },
         {

@@ -18,27 +18,19 @@ func newInsightsCommand(e *Env) *cobra.Command {
 	var skipRehearsal bool
 	cmd := &cobra.Command{
 		Use:   "insights",
-		Short: "What Postgres can tell you about this change before anybody clicks anything",
+		Short: "Check your migrations and queries against production-like data",
 		Long: strings.TrimSpace(`
-A branch is a real database with production's shape in it, which makes some
-questions answerable without running the application at all.
+Runs your migrations on a temporary copy of the masked database and times each
+statement, so you see a slow migration before you deploy. It also compares query
+plans before and after, and compares this environment's queries with a report
+you saved from your base branch.
 
-The migrations are rehearsed against a throwaway branch and every statement is
-timed, so a migration that takes four seconds on an empty test database and
-ninety on production row counts is visible before the deploy window rather than
-during it. The plans on that branch are compared before and after, which is how
-a sequential scan appearing where an index scan was gets found. And the queries
-this environment ran are compared against a report saved on the base branch.
+If a migration removes something, it also runs your previous release against the
+migrated database. During a rolling deploy, both releases use that database.
 
-Where the migrations take something away, the previous release is built and run
-against the migrated branch as well, because a rolling deploy leaves both
-releases talking to the same database for the length of the window and nothing
-else here checks that. It exits non zero only when a workflow passes without
-the migrations and fails with them.
-
-It says what it could not measure, and it names any check the manifest turned
-off. A report that silently omits a check reads exactly like a check that found
-nothing.`),
+Exits 5 when a migration fails and 8 when the previous release breaks. Exits 7
+when your migrations could not be tested. Checks you turned off are listed by
+name.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			o, err := orchestrator(e, branch, false)
@@ -105,13 +97,13 @@ nothing.`),
 		},
 	}
 	cmd.Flags().IntVar(&limit, "limit", 20, "How many queries to show")
-	cmd.Flags().StringVar(&baseline, "baseline", "", "Compare against a report saved earlier")
-	cmd.Flags().StringVar(&save, "save", "", "Save this report to compare against later")
-	cmd.Flags().StringVar(&branch, "branch", "", "Branch to read, defaulting to the checked out one")
+	cmd.Flags().StringVar(&baseline, "baseline", "", "Compare with a report you saved earlier")
+	cmd.Flags().StringVar(&save, "save", "", "Save this report to compare with later")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to read (default: the current branch)")
 	cmd.Flags().BoolVar(&skipRehearsal, "no-rehearsal", false,
-		"Skip the migration rehearsal, which is the only check that makes a second branch")
+		"Skip running the migrations. No temporary database is made")
 	cmd.Flags().StringVar(&against, "against", "",
-		"Which commit the previous release is, overriding the manifest")
+		"Commit of the previous release, overriding antifailure.yaml")
 	cmd.Flags().StringVar(&runner, "runner", "", "Path to the runner's entry point")
 	return cmd
 }

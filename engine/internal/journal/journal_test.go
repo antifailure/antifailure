@@ -516,7 +516,7 @@ func TestReplayResult_PendingErrorAndSummary(t *testing.T) {
 	dirty := journal.ReplayResult{Compensated: 1, Failed: 2}
 	err := dirty.PendingError()
 	require.ErrorIs(t, err, aferrors.Coded(aferrors.AFRUN030))
-	require.Contains(t, err.Error(), "2 resources")
+	require.Contains(t, err.Error(), "Resources left: 2")
 	require.Contains(t, dirty.Summary(), "2 failed")
 }
 

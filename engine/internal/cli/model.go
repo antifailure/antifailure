@@ -121,25 +121,17 @@ type ModelRemoveJSON struct {
 func newModelCommand(e *Env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "model",
-		Short: "The model key the agents use on this machine",
+		Short: "Manage the AI model key the agents use on this machine",
 		Long: strings.TrimSpace(`
-The agents can read a page and decide what a person would do next, which takes a
-model. The key is yours: it is stored on this machine, the call goes straight to
-the provider, and nothing hosted is involved.
+The agents use an AI model to decide what to do on a page. You bring your own
+key. It is stored on this machine, and calls go straight to the provider.
 
-With no key the deterministic planner runs instead. That is a supported mode,
-not a broken one: workflows still run, still drive a real browser and still
-produce a verdict. The model is what turns a workflow written as a sentence into
-one the runner follows without being told every field.
+Without a key, the agents follow fixed rules. Workflows still run in a real
+browser and still pass or fail. With a key, an agent can follow a workflow you
+wrote as a plain sentence.
 
-  af model show     what is configured, and what a run will use
-  af model test     prove the key works, with one cheap call
-  af model set      store a key, without it touching the command line
-  af model rm       remove a stored key
-
-If you have a control plane, 'af provider' is the better place for a key: it
-seals it, caps what may be spent on it per month, and checks that cap before the
-key is ever decrypted. This command is the one that needs nothing but a terminal.`),
+If you use a control plane, store the key there with 'af provider'. It encrypts
+the key and limits what you spend on it each month.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return cmd.Help()
@@ -172,19 +164,11 @@ func modelChain(e *Env) *secrets.Chain {
 func newModelShowCommand(e *Env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "show",
-		Short: "What is configured, and what a run will use",
+		Short: "Show which model and key a run will use",
 		Long: strings.TrimSpace(`
-Reports the provider, the model, the endpoint, where the key was found and when
-it was last proven to work.
-
-It does not show the key and there is no flag that would. The fingerprint
-answers the question this is usually asked to answer, which is whether the key
-here is the one you think it is, and it answers it without either person having
-to read a secret out loud.
-
-"Where it came from" is worth as much as the rest together. A key exported in
-one shell and a key in the keyring look identical from a run's point of view
-until they disagree, and then the only useful sentence is which one won.`),
+Prints the provider, the model, the address, where the key was found and when it
+last worked. The key itself is never shown. Compare the fingerprint to check
+that it is the key you expect.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := contextOf(cmd)
@@ -379,23 +363,15 @@ func newModelTestCommand(e *Env) *cobra.Command {
 	var timeout time.Duration
 	cmd := &cobra.Command{
 		Use:   "test",
-		Short: "Prove the key works, with one cheap call",
+		Short: "Check that the key works, with one cheap call",
 		Long: strings.TrimSpace(`
-Sends one completion of a single token and reports what came back.
+Sends one real request for a single token, which costs a fraction of a cent. If
+it fails, it tells you why: a revoked key, an empty balance, an unknown model, a
+rate limit, or a provider that is down or unreachable.
 
-A real call rather than a check of the key's shape, because a well formed key
-that was revoked this morning passes every shape check there is. It costs a
-fraction of a cent, which is the point: this is meant to be run whenever you are
-unsure, and a check people avoid because of the price is a check nobody runs.
-
-What it can tell apart matters more than that it runs. A revoked key, an empty
-balance, a model name that does not exist, a throttle, a provider outage and an
-endpoint nothing answers on all fail, they all have different fixes, and being
-told only that the call failed sends you to the wrong one first.
-
-On success it writes down that this exact key worked, and 'af model show'
-reports it. Rotating the key discards that, because a previous key's success
-says nothing about the new one.`),
+Exits 5 when the provider is down, unreachable, too slow or limiting requests,
+and 4 for other failures. With no key stored it says so and exits 0. 'af model
+show' remembers a success until you change the key.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := contextOf(cmd)
@@ -469,7 +445,7 @@ says nothing about the new one.`),
 		},
 	}
 	cmd.Flags().DurationVar(&timeout, "timeout", 30*time.Second,
-		"How long to wait for the endpoint, which a local model may need more of")
+		"How long to wait for a response. A local model may need longer")
 	return cmd
 }
 
@@ -503,28 +479,17 @@ func newModelSetCommand(e *Env) *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "set <provider>",
-		Short: "Store a key, without it touching the command line",
+		Short: "Store a key without putting it on the command line",
 		Long: strings.TrimSpace(`
-Stores a key in the system keyring where this platform has one, and in the
-encrypted local store where it does not.
+Saves a key in your system keyring. If there is no keyring, it uses the
+encrypted local store, which is only as strong as its passphrase. It tells you
+which one it used.
 
-The key is never an argument. There is no --key flag, deliberately: a secret on
-a command line is written to your shell's history file, is visible in ps to
-every other user on the machine, and is captured by any recording of the
-terminal. So there are three ways to give it, and none of them put it in the
-argument vector:
+There is no --key flag, because a key on the command line ends up in your shell
+history and in ps. The command asks for the key without showing it. You can also
+use --stdin or --from-env.
 
-  af model set anthropic                      asks, without echoing
-  af model set anthropic --stdin < key.txt    reads one line
-  af model set anthropic --from-env NAME      reads that environment variable
-
-Where it lands is reported rather than assumed, because the two places are not
-equivalent. macOS gates the keychain on the login keychain, Linux on the session
-keyring daemon, and Windows on the user's credentials. The encrypted local store
-is a file, and it is only as strong as the passphrase protecting it.
-
-This does not reach the provider. Storing a key here does not create one and
-removing it does not revoke one.`),
+This only stores the key. It does not create one at the provider.`),
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := contextOf(cmd)
@@ -584,7 +549,7 @@ removing it does not revoke one.`),
 		},
 	}
 	cmd.Flags().StringVar(&fromEnv, "from-env", "",
-		"Read the key from this environment variable instead of asking")
+		"Read the key from this environment variable, without asking")
 	cmd.Flags().BoolVar(&fromStdin, "stdin", false,
 		"Read the key from standard input, one line")
 	return cmd
@@ -600,22 +565,12 @@ func newModelRemoveCommand(e *Env) *cobra.Command {
 		Aliases: []string{"remove"},
 		Short:   "Remove a stored key",
 		Long: strings.TrimSpace(`
-Removes the key from every place this command can write it, not from the first
-one that answers. A key left in the encrypted store after the keyring entry was
-removed is a key the next run silently uses, which is the exact failure somebody
-is trying to prevent when they type this.
+Removes the key from the keyring and from the encrypted local store. It cannot
+remove a key set in your shell or in a .env file, and tells you when one is
+still there. Removing a key that does not exist is not an error.
 
-It cannot remove a key from a shell you exported it in or from a .env file, and
-it says so when one is still there rather than reporting a removal that changed
-nothing.
-
-Removing a key that is not there is not an error. This is a command people run
-in a hurry, and a retry after a timeout must not report failure for reaching the
-state you asked for.
-
-This does not reach the provider. If the key leaked, revoke it at Anthropic or
-OpenAI as well: removing it here stops this machine using it and stops nobody
-else.`),
+This does not revoke the key. If it leaked, revoke it at Anthropic or OpenAI
+too.`),
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := contextOf(cmd)

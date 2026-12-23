@@ -59,24 +59,18 @@ type VolumeTableJSON struct {
 func newVolumeCommand(env *Env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "volume",
-		Short: "What production holds, and what fraction of it this twin has",
+		Short: "See how much of your production data an environment has",
 		Long: strings.TrimSpace(`
-A fidelity report can say a branch holds twelve tables over a hundred thousand
-rows. Without a volume profile it has nothing to compare that against, so a
-golden built from a staging database with two hundred rows in it reports as
-reproducing a production holding four billion, in the same words and with the
-same verdict as a full copy.
+A volume profile records the size of your production database: row counts, table
+and index sizes, partitions, and how many distinct values the join columns have.
+'af fidelity' uses it to tell you how much of that an environment holds.
 
-A profile is row counts, table and index sizes, partition counts and skew, and
-the cardinality of every column anything joins on. It carries no data: every
-figure comes from a catalog the planner already maintains, and no row is read.
-That is what makes it safe to run against production itself and safe to commit
-beside the manifest, which is where the check running on a pull request has to
-read it from.
+It holds no data. The numbers come from Postgres statistics, so no row is read.
+You can run it against production and commit the result. Pull request checks need
+it committed.
 
-Declare where it lives under database.volume.profile, and how old it may be
-under database.volume.max_age. A profile past that age is refused rather than
-quoted, the same way a stale golden is refused rather than branched.`),
+Set its path in database.volume.profile. Set the oldest age you accept in
+database.volume.max_age. An older profile is refused.`),
 	}
 	cmd.AddCommand(newVolumeRecordCommand(env))
 	cmd.AddCommand(newVolumeShowCommand(env))
@@ -87,14 +81,11 @@ func newVolumeRecordCommand(env *Env) *cobra.Command {
 	var branch, out string
 	cmd := &cobra.Command{
 		Use:   "record",
-		Short: "Read production's shape over a read only connection and write the profile",
+		Short: "Measure the size of your production database and save it",
 		Long: strings.TrimSpace(`
-Reads the database named by database.source_url_env and writes the profile to
-the path database.volume.profile names, which --out overrides.
-
-Nothing here reads a row. It is pg_class, pg_stats and the partition catalogs,
-which is why a read only role on a replica is enough and why the result is a
-file somebody can read before committing it.`),
+Connects to the database that database.source_url_env names and writes the
+profile to database.volume.profile, or to --out. It reads only Postgres
+statistics and never a row. A read-only role on a replica is enough.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			o, err := orchestrator(env, branch, false)
@@ -140,9 +131,9 @@ file somebody can read before committing it.`),
 		},
 	}
 	cmd.Flags().StringVar(&branch, "branch", "",
-		"Branch context to use, defaulting to the checked out one")
+		"Git branch to use (default: the current branch)")
 	cmd.Flags().StringVar(&out, "out", "",
-		"Write the profile here instead of where the manifest says")
+		"Write the profile here, overriding database.volume.profile")
 	return cmd
 }
 
@@ -150,14 +141,10 @@ func newVolumeShowCommand(env *Env) *cobra.Command {
 	var branch string
 	cmd := &cobra.Command{
 		Use:   "show",
-		Short: "Print the committed profile, or say why there is none to print",
+		Short: "Show the saved size of your production database",
 		Long: strings.TrimSpace(`
-Reads the profile the manifest names and prints it, largest table first.
-
-A profile older than database.volume.max_age is REFUSED rather than printed
-with a warning beside it. A stale denominator is not a smaller number, it is an
-unknown one, and the one thing a number in a report must never be is a figure
-somebody quotes without knowing how old it is.`),
+Prints the saved profile, largest table first. A profile older than
+database.volume.max_age is refused.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			o, err := orchestrator(env, branch, false)
@@ -210,7 +197,7 @@ somebody quotes without knowing how old it is.`),
 		},
 	}
 	cmd.Flags().StringVar(&branch, "branch", "",
-		"Branch context to use, defaulting to the checked out one")
+		"Git branch to use (default: the current branch)")
 	return cmd
 }
 

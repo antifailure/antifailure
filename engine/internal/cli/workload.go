@@ -35,7 +35,7 @@ import (
 func newWorkloadCommand(e *Env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "workload",
-		Short: "The hosted control plane's entry point. Not a command you type",
+		Short: "Used by the hosted control plane. You do not run this yourself",
 		// Hidden, and the reason is a naming decision rather than a technical
 		// one. The commands a person runs are af load, af test and af explore,
 		// and the product surface is called Load everywhere else: the console,
@@ -50,19 +50,12 @@ func newWorkloadCommand(e *Env) *cobra.Command {
 		// is wiring a control plane to it.
 		Hidden: true,
 		Long: strings.TrimSpace(`
-What the hosted control plane calls when somebody presses a button in the
-console. A person runs 'af load run', 'af load scenario', 'af test' or
-'af explore'; this runs one of those on their behalf and writes down what it
-measured, along with the plain command that reproduces it.
+The control plane calls this when someone starts a run in the console. It runs
+the same thing as 'af load run', 'af load scenario', 'af test' or 'af explore'.
+It records the result with the command that repeats it.
 
-A workload is a selection out of your manifest plus the knobs the command that
-runs it actually has. There are four kinds and they are not four flavours of
-one thing: a mix compiled from production telemetry, a declared HTTP journey, a
-declared browser workflow, and a seeded exploration. They measure materially
-different things and this keeps them apart.
-
-Everything it runs is already declared in antifailure.yaml. Nothing here can
-send traffic your manifest does not name as safe.`),
+A workload picks from what antifailure.yaml already declares. It cannot send
+traffic to a route you did not list as safe.`),
 	}
 	cmd.AddCommand(newWorkloadRunCommand(e))
 	cmd.AddCommand(newWorkloadTeardownCommand(e))
@@ -80,19 +73,13 @@ func newWorkloadRunCommand(e *Env) *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   "run",
-		Short: "Run one workload and write what it measured",
+		Short: "Run one workload and write the result",
 		Long: strings.TrimSpace(`
-Reads a workload definition, runs it through the command that kind names, and
-writes a result document.
+Reads a workload definition, runs it and writes a result document. The result
+includes the command to repeat the run yourself.
 
-The result carries the plain command that reproduces the run. That is the point
-of it: a hosted measurement nobody can reproduce is a number you have to
-believe. Paste the command, get the same run.
-
-A knob this workload's command has no flag for is refused rather than ignored.
-A definition that sets concurrency on an observed_load fails before anything is
-sent, because af load run has no concurrency flag and honouring it would be a
-promise the run cannot keep.`),
+A setting that kind of workload does not support is refused before anything is
+sent. For example, observed_load does not accept a concurrency.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			plan, parseErr := workload.Parse(workload.Request{
@@ -187,25 +174,25 @@ promise the run cannot keep.`),
 	cmd.Flags().StringVar(&kind, "kind", "",
 		"Which kind of workload: "+workload.KindNames())
 	cmd.Flags().StringVar(&selection, "select", "",
-		"Comma separated names from the manifest this workload runs")
+		"Names from antifailure.yaml to run, separated by commas")
 	cmd.Flags().StringVar(&duration, "duration", "",
-		"How long to send load for, as a Go duration. observed_load only")
+		"How long to send traffic, such as 60s. observed_load only")
 	cmd.Flags().StringVar(&scale, "scale", "",
-		"Multiplier on production's rate. observed_load only")
+		"Multiplier on production's request rate. observed_load only")
 	cmd.Flags().StringVar(&seed, "seed", "",
-		"Makes two runs do the same thing. A number for load, free text for exploration")
+		"Use the same value to repeat a run. A number for load, any text for exploration")
 	cmd.Flags().StringVar(&concurrency, "concurrency", "",
-		"Ceiling on requests in flight. http_scenario only")
+		"The most requests to have running at once. http_scenario only")
 	cmd.Flags().StringVar(&runID, "run-id", "",
-		"Report against this hosted run rather than claiming the next one waiting")
+		"Report to this hosted run. Without it, the next waiting run is used")
 	cmd.Flags().StringVar(&branch, "branch", "",
-		"Branch to run against, defaulting to the checked out one")
+		"Git branch whose environment to use (default: the current branch)")
 	cmd.Flags().StringVar(&result, "result", "",
-		"Write the result document here as well as to the terminal")
+		"Also write the result to this file")
 	cmd.Flags().DurationVar(&timeout, "timeout", 0,
-		"Give up after this long and report a timeout rather than hanging")
+		"Stop after this long and report a timeout")
 	cmd.Flags().BoolVar(&teardown, "teardown", false,
-		"Remove the environment when the work ends, however it ends")
+		"Delete the environment at the end, whatever the result")
 	return cmd
 }
 
@@ -428,16 +415,11 @@ func newWorkloadTeardownCommand(e *Env) *cobra.Command {
 	var branch, result string
 	cmd := &cobra.Command{
 		Use:   "teardown",
-		Short: "Remove the environment and report what was actually removed",
+		Short: "Delete the environment and report what was removed",
 		Long: strings.TrimSpace(`
-The same teardown 'af down' performs, with a machine readable acknowledgement.
-
-It exists because a hosted teardown used to be a row marked torn down and a
-comment saying the engine reads the row. Nothing read the row, so containers
-kept running while the console said the environment was gone and the bill kept
-growing. This reaches the runtime and says what it found: how many resources
-were removed, and every one that is still standing with the reason it could
-not be.`),
+Does the same as 'af down' and writes the result in a form a program can read.
+It says how many things were removed and lists anything left, with the reason.
+Exits 10 when something is left.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			o, err := orchestrator(e, branch, false)
@@ -477,8 +459,8 @@ not be.`),
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&branch, "branch", "", "Branch whose environment to remove")
-	cmd.Flags().StringVar(&result, "result", "", "Write the acknowledgement here as well")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to delete (default: the current branch)")
+	cmd.Flags().StringVar(&result, "result", "", "Also write the result to this file")
 	return cmd
 }
 
@@ -490,20 +472,13 @@ func newWorkloadPromoteCommand(e *Env) *cobra.Command {
 	var name, persona, seed, against string
 	cmd := &cobra.Command{
 		Use:   "promote [report.json]",
-		Short: "Turn an exploration into a versioned workflow definition",
+		Short: "Turn an exploration into a workflow you can run again",
 		Long: strings.TrimSpace(`
-Reads an exploration report, produced by 'af explore -o json', and compiles one
-exploration into the workflow definition a hosted workload runs.
+Reads a report from 'af explore -o json' and turns one exploration into a
+workflow. An exploration that did not reach its goal is refused.
 
-What it will not pretend: the compiled workflow is planned again from the start
-path on every run rather than replayed, so it can take a different route to the
-same goal. Every promotion lists what the compilation could not carry over, one
-sentence each, and records a digest of the journey the exploration walked so a
-later exploration from the same seed can be compared against it.
-
-An exploration that did not reach its goal is refused. The expectation a
-compiled workflow asserts is the goal sentence, and a wander that never got
-there is no evidence the goal is reachable.`),
+The workflow checks for the goal and does not repeat the exact steps, so it can
+take a different path. The output lists what could not be carried over.`),
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			report, err := readExplorationReport(e, args)
@@ -529,13 +504,13 @@ there is no evidence the goal is reachable.`),
 		},
 	}
 	cmd.Flags().StringVar(&name, "only", "",
-		"Which exploration to promote, when the report holds more than one")
+		"Which exploration to use, when the report has more than one")
 	cmd.Flags().StringVar(&persona, "persona", "",
-		"Persona the compiled workflow runs as")
+		"Test user the workflow runs as")
 	cmd.Flags().StringVar(&seed, "seed", "",
-		"Seed to quote in the replay command, defaulting to the exploration's own")
+		"Seed for the command that repeats it (default: the exploration's own)")
 	cmd.Flags().StringVar(&against, "against", "",
-		"A previous promotion document. Reports whether the route has moved since, instead of promoting")
+		"An earlier output of this command. Reports whether the path has changed since, and writes no new workflow")
 	return cmd
 }
 
@@ -643,18 +618,14 @@ func renderPromotion(e *Env, p *workload.Promotion) {
 func newWorkloadCompareCommand(e *Env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "compare <baseline.json> <candidate.json>",
-		Short: "Difference two workload results of the same kind",
+		Short: "Compare two workload results of the same kind",
 		Long: strings.TrimSpace(`
-Reads two result documents and reports what moved: the run wide numbers, every
-route on either side, and every threshold whose verdict changed.
+Reads two result files and shows what changed: the totals, each route, and each
+limit whose result changed.
 
-It is not the differential oracle. 'af oracle' brings a second environment up
-from a baseline revision, branches one golden for both so they start from
-identical rows, and diffs the responses and the database. That is a far
-stronger claim. This differences two runs that already happened, which is
-cheaper, works over history, and is honest about what it cannot control: two
-runs against two environments are not a controlled experiment, and every
-comparison says so in its notes.`),
+The two runs used different environments, so some differences may not come from
+your change. For a stricter comparison, use 'af oracle'. It runs both versions
+on the same data.`),
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			baseline, err := readWorkloadResult(args[0])

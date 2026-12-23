@@ -45,11 +45,11 @@ type EnvJSON struct {
 func newEnvCommand(e *Env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "env",
-		Short: "See and clean up the environments on this machine",
+		Short: "List and clean up the environments on this machine",
 		Long: strings.TrimSpace(`
-Reads the daemon rather than a registry, because the daemon is the thing that
-actually has them. A registry can be wrong; a container either exists or it
-does not, and a list that disagrees with reality is worse than no list.`),
+An environment is a temporary copy of your app. These commands work on every
+environment on this machine, whichever project created it. They read the
+containers that exist now, so the list is always current.`),
 	}
 	cmd.AddCommand(newEnvListCommand(e))
 	cmd.AddCommand(newEnvPruneCommand(e))
@@ -66,19 +66,14 @@ func newEnvPullCommand(e *Env) *cobra.Command {
 	var baseURL string
 	cmd := &cobra.Command{
 		Use:   "pull <environment>",
-		Short: "Read an environment's record from the control plane",
+		Short: "Show what the control plane has recorded about an environment",
 		Long: strings.TrimSpace(`
-Reads what the control plane holds for one environment: its branch, its state,
-its preview URL, and the golden version it was built from.
+Prints an environment's branch, state, preview URL and masked copy version, as
+recorded by the control plane. The control plane is the hosted or self-hosted
+server behind the Antifailure console.
 
-This never changes anything locally. The control plane is a record of what
-happened, not a source of configuration: what an environment does comes from
-the manifest in the repository, on the machine the environment is on. A control
-plane that could change what an environment runs would be a control plane that
-could change what it masks.
-
-Needs a credential. Run af login, or set AF_CONTROL_PLANE_TOKEN to an engine
-token, which is what a build machine with nobody sitting at it uses.`),
+It changes nothing on this machine. You need to be signed in: run 'af login',
+or set AF_CONTROL_PLANE_TOKEN to an engine token on a build machine.`),
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, err := controlPlaneClient(e, baseURL)
@@ -119,7 +114,7 @@ token, which is what a build machine with nobody sitting at it uses.`),
 		},
 	}
 	cmd.Flags().StringVar(&baseURL, "control-plane", "",
-		"The control plane to read from (default: AF_CONTROL_PLANE_URL, or the hosted instance)")
+		"Address of the control plane (default: AF_CONTROL_PLANE_URL, or the hosted one)")
 	return cmd
 }
 
@@ -275,7 +270,7 @@ func groupEnvironments(items []provider.Resource) []environment {
 func newEnvListCommand(e *Env) *cobra.Command {
 	return &cobra.Command{
 		Use:   "list",
-		Short: "List the environments this machine is holding",
+		Short: "List the environments on this machine",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			envs, err := listEnvironments(cmd.Context(), e)
@@ -408,33 +403,19 @@ func newEnvPruneCommand(e *Env) *cobra.Command {
 	var dryRun, yes, orphaned bool
 	cmd := &cobra.Command{
 		Use:   "prune",
-		Short: "List the environments older than a cutoff, and remove them with --yes",
+		Short: "Remove environments older than a cutoff. Lists them unless you add --yes",
 		Long: strings.TrimSpace(`
-An environment nobody tore down holds a database branch, a network, and a
-container per service, and the machine that accumulates a dozen of them is a
-machine somebody reboots to fix.
+Lists the environments on this machine that are older than a day. Without --yes
+it removes nothing. Add --yes to remove what it listed. Use --older-than to
+change the cutoff.
 
-Run bare, it removes nothing. It lists every environment on this machine that
-is older than the cutoff, whichever repository created it, and stops with the
-command that would remove them. Removal needs --yes, and what --yes removes is
-exactly what the bare run listed. --dry-run means the same as running bare and
-is kept so that a script which passes it keeps working.
+This covers every project on the machine, not only the current one. To remove
+only environments past their own lifetime, use 'af env reap'.
 
-The cutoff is --older-than, a day when not given, and the plan prints it, so
-the default is never something a reader has to remember. The scope is the
-whole machine on purpose: this is the command for a laptop that is full, and
-the daemon does not record which repository made what, so a cutoff from here
-reaches every project's environments. For a sweep that reads each
-environment's own lifetime instead, see af env reap.
-
---orphaned narrows it to environments that hold networks with nothing attached
-and nothing running, which is what a run killed before its teardown leaves.
-Each such network still holds one of the thirty or so address ranges Docker's
-default pools can hand out, and when they run out no environment can be
-created at all. With --orphaned the cutoff is an hour unless --older-than says
-otherwise, measured from the environment's newest resource, so one that is
-being brought up right now is never taken. Networks without the Antifailure
-label are never considered.`),
+Use --orphaned to find what a killed run left behind: environments with
+networks and nothing running. Docker has about thirty address ranges for
+networks, and no environment can start when they run out. With --orphaned the
+cutoff is one hour. Networks that Antifailure did not label are never touched.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			rt, err := inventoryRuntime(cmd.Context(), e)
@@ -448,13 +429,13 @@ label are never considered.`),
 		},
 	}
 	cmd.Flags().BoolVar(&orphaned, "orphaned", false,
-		"Only environments holding networks with nothing attached and nothing running")
+		"Only environments that have networks and nothing attached or running")
 	cmd.Flags().DurationVar(&olderThan, "older-than", pruneCutoff,
-		"Only consider environments older than this")
+		"Only environments older than this")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false,
-		"List what would be removed and stop, which is also what running bare does")
+		"List what would be removed and stop. This is the default")
 	cmd.Flags().BoolVar(&yes, "yes", false,
-		"Remove what the plan lists. Without it nothing is removed")
+		"Remove what was listed. Without it nothing is removed")
 	return cmd
 }
 

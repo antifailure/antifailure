@@ -245,18 +245,15 @@ func newCheckPrerequisitesTool(
 ) *Tool {
 	return &Tool{
 		Name:     "check_prerequisites",
-		Title:    "Can this machine run anything",
+		Title:    "Check that this machine is ready",
 		ReadOnly: true,
-		Description: "Answer whether this machine can actually run Antifailure, and " +
-			"whether the browser driving agents can run, before anything expensive is " +
-			"attempted. Call this first in a session, and call it again the moment " +
-			"something fails for a reason that might be the machine rather than the code: " +
-			"no container daemon, no disk, no route out, no browser, a node too old. Every " +
-			"failing check carries what to do about it. The verdict has three values and " +
-			"not two: ready means every deciding question was asked and answered yes, " +
-			"blocked means one was answered no, and undetermined means one could not be " +
-			"answered at all, which is neither and is never reported as ready. This runs " +
-			"local probes only and changes nothing.",
+		Description: "Check whether this machine can run Antifailure and its browser agents. " +
+			"Call it first in a session. Call it again when a failure may come from " +
+			"the machine, such as Docker, disk space, the network, the browser or " +
+			"Node. Each failed check says how to fix it. ready means every needed " +
+			"check passed. blocked means one failed. undetermined means one could not " +
+			"be checked, so do not treat it as ready. It runs local checks only and " +
+			"changes nothing.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id"},
@@ -265,11 +262,9 @@ func newCheckPrerequisitesTool(
 				"scope": {
 					Type: "string",
 					Enum: []string{"machine", "browser_agents", "both"},
-					Description: "What to check. Defaults to both. machine is what every " +
-						"command needs: a container daemon, disk, ports, name resolution, a " +
-						"route out, git and a Postgres client. browser_agents is what driving " +
-						"a real browser needs: the runner, its dependencies, a new enough " +
-						"node, and the browser itself.",
+					Description: "What to check. Default both. machine: Docker, disk, ports, name lookup, " +
+						"internet access, git and a Postgres client. browser_agents: the runner, " +
+						"its dependencies, the Node version and the browser.",
 				},
 			},
 		},
@@ -574,19 +569,16 @@ const credentialNote = "No tool on this server reads, returns, creates or remove
 func newDescribeAccountTool(p *Project, read readAccount) *Tool {
 	return &Tool{
 		Name:     "describe_control_plane_account",
-		Title:    "Who this machine is signed in as",
+		Title:    "See who this machine is signed in as",
 		ReadOnly: true,
-		Description: "Report who this machine is signed in to a control plane as, which " +
-			"organization, what the credential is allowed to do, and when it expires. Call " +
-			"it when something is refused and the reason might be a missing capability or a " +
-			"lapsed sign in, rather than guessing which. It ASKS the control plane rather " +
-			"than reading the copy on disk, because a credential whose membership was " +
-			"revoked still looks perfectly good locally and reporting it would say somebody " +
-			"has access they do not have. Not signed in is a normal answer: most of this " +
-			"product works with no control plane at all. It can also report the model " +
-			"provider keys stored there and what each may still spend this month, which is " +
-			"the cap a run is refused against. It never reveals a credential or a key, and " +
-			"nothing here can sign in, sign out, store a key or change a spending cap.",
+		Description: "Report which control plane account this machine is signed in to, its " +
+			"organization, what it may do and when the sign-in expires. Call it when " +
+			"something is refused and the cause may be a missing permission or an " +
+			"expired sign-in. It asks the control plane, so the answer is current. " +
+			"Not being signed in is normal, because most tools work without a control " +
+			"plane. It can also list the AI provider keys stored there and what each " +
+			"may still spend this month. It never returns a token or a key, and it " +
+			"changes nothing.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id"},
@@ -594,10 +586,10 @@ func newDescribeAccountTool(p *Project, read readAccount) *Tool {
 				"project_id": projectIDSchema(),
 				"include_model_providers": {
 					Type: "boolean",
-					Description: "Optional, false by default. Also report the model provider " +
-						"keys stored on the control plane and their monthly caps. It is a " +
-						"second request and needs a credential carrying the capability to " +
-						"read them, so ask for it when a spending cap is the question.",
+					Description: "Optional, default false. Also list the AI provider keys stored on the " +
+						"control plane and their monthly limits. This needs a sign-in with " +
+						"permission to read them. Ask for it when a spending limit is the " +
+						"question.",
 				},
 			},
 		},

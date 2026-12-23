@@ -35,10 +35,10 @@ export STRIPE_SECRET_KEY_SANDBOX=sk_test_...
 ## A live key is refused
 
 ```
-AF-SEC-003 The value supplied for STRIPE_SECRET_KEY carries a live credential
-prefix, and STRIPE_SECRET_KEY is configured for sandbox use.
-  Next: Point STRIPE_SECRET_KEY at a sandbox credential; the environment must
-  never hold a live key.
+AF-SEC-003 The value of STRIPE_SECRET_KEY looks like a live credential, but
+STRIPE_SECRET_KEY is set up for sandbox use.
+  Next: Set STRIPE_SECRET_KEY to a sandbox credential. Never put a live key
+  in an environment.
 ```
 
 Checked before anything starts, by prefix, so a live key cannot be handed to a

@@ -52,8 +52,8 @@ before anything runs.
 A transform has to satisfy the constraints the column already has.
 
 ```
-AF-MSK-004 Masking would violate the check constraint orders_total_positive on
-orders.total.
+AF-MSK-004 Masking orders.total would break the check constraint
+orders_total_positive.
   Next: Choose a format preserving transform for orders.total that satisfies
   orders_total_positive.
 ```
@@ -87,9 +87,9 @@ column for the same reason `nullify` is the default for unclassified text.
 ## Uniqueness
 
 ```
-AF-MSK-007 The transform on users.email produced duplicate values under the
-unique constraint users_email_key.
-  Next: Use a transform that preserves uniqueness, such as email or uuid_remap,
+AF-MSK-007 Masking users.email produced duplicate values, which the unique
+constraint users_email_key does not allow.
+  Next: Use a transform that keeps values unique, such as email or uuid_remap,
   for users.email.
 ```
 

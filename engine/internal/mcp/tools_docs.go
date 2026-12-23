@@ -109,10 +109,9 @@ func docPathSchema(required string) *Schema {
 	return &Schema{
 		Type: "string", MaxLength: 256, MinLength: 1,
 		Pattern: `/?[A-Za-z0-9][A-Za-z0-9._/-]{0,254}`,
-		Description: required + " A page's path under docs/src/content/docs, as " +
-			"search_documentation and list_documentation report it, such as " +
-			"concepts/goldens.md. The .md is optional and a leading docs/ is ignored. " +
-			"A path this build does not ship is refused and the nearest paths are named.",
+		Description: required + " A page path from search_documentation or list_documentation, such as " +
+			"concepts/goldens.md. The .md is optional. An unknown path is refused, " +
+			"with the closest paths.",
 	}
 }
 
@@ -191,17 +190,14 @@ func newSearchDocsTool(p *Project) *Tool {
 		Name:     "search_documentation",
 		Title:    "Search the Antifailure documentation",
 		ReadOnly: true,
-		Description: "Search this build's own documentation and get back the few lines that " +
-			"answer the question, never a whole page. Reach for this before assuming " +
-			"anything about how Antifailure works: it is a new product, so what you " +
-			"believe about a manifest field, a stance, a verdict or a golden is a guess " +
-			"unless you read it here. Each hit is a page path, the heading it came from, " +
-			"the anchor to read that section on its own, and the lines around the match. " +
-			"You state the budget with max_chars and max_results and this tool honours it " +
-			"by shortening and then dropping excerpts, and every response says how many " +
-			"pages matched, how many were shown and which were not, so a short answer is " +
-			"never mistaken for a complete one. The pages are compiled into this binary, " +
-			"so they describe the version you are talking to and no network is used.",
+		Description: "Search the Antifailure documentation and get the few lines that answer a " +
+			"question. Call it before you assume how Antifailure works. Antifailure " +
+			"is new, so what you already believe about a setting or a result may be " +
+			"wrong. Each match has a page path, its heading, an anchor for " +
+			"read_documentation_page and the lines around the match. It stays within " +
+			"max_chars and max_results. It always says how many pages matched and " +
+			"which ones it left out. The pages match this version of af, and no " +
+			"network is used. It changes nothing.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id", "query"},
@@ -209,26 +205,22 @@ func newSearchDocsTool(p *Project) *Tool {
 				"project_id": projectIDSchema(),
 				"query": {
 					Type: "string", MaxLength: 300, MinLength: 2,
-					Description: "What you want to know, in your own words or as keywords. " +
-						"A rare word decides the ranking and a common one costs almost " +
-						"nothing, so a whole question works as well as a keyword.",
+					Description: "What you want to know, as a question or as keywords. Rare words count " +
+						"the most.",
 				},
-				"section": docSectionSchema("Optional. Search only one part of the " +
-					"documentation. Leave it out to search all of it."),
+				"section": docSectionSchema("Optional. Search only this section. Leave it out to search everything."),
 				"max_results": {
 					Type: "integer", HasMin: true, Minimum: 1, HasMax: true,
 					Maximum: maxSearchResults,
-					Description: "Optional. How many pages to return an excerpt from, " +
-						"one per page, best first. The default is 5.",
+					Description: "Optional. How many pages to return, best match first, with one excerpt " +
+						"per page. Default 5.",
 				},
 				"max_chars": {
 					Type: "integer", HasMin: true, Minimum: minBudgetChars,
 					HasMax: true, Maximum: maxSearchChars,
-					Description: "Optional. The total characters of excerpt you are " +
-						"willing to spend, roughly four characters per token. The default " +
-						"is 4000. It is enforced rather than advertised: excerpts are " +
-						"shortened and then dropped to stay inside it, and everything " +
-						"dropped is named in the response.",
+					Description: "Optional. The most characters of excerpt to return. Four characters are " +
+						"about one token. Default 4000. Excerpts are shortened, then dropped, to " +
+						"fit. The response names everything it dropped.",
 				},
 			},
 		},
@@ -421,25 +413,21 @@ type docHeadingRow struct {
 func newListDocsTool(p *Project) *Tool {
 	return &Tool{
 		Name:     "list_documentation",
-		Title:    "What the Antifailure documentation covers",
+		Title:    "List the Antifailure documentation",
 		ReadOnly: true,
-		Description: "See what documentation this build ships without reading any of it. " +
-			"With no arguments it returns every page path and title grouped by section, " +
-			"which is a few hundred tokens and is the cheapest way to orient before " +
-			"asking anything. Pass section to get that section's pages with a one line " +
-			"description each. Pass path to get one page's table of contents: its " +
-			"headings, the anchor for each, and how large each section is, so the next " +
-			"call can fetch exactly the part you need. This is the call to make when you " +
-			"do not yet know what to search for.",
+		Description: "List the documentation pages without reading them. Call it when you do " +
+			"not know what to search for. With no arguments it returns every page " +
+			"path and title, grouped by section. Pass section to get that section's " +
+			"pages with a short description of each. Pass path to get one page's " +
+			"headings, with the anchor and size of each. Then call " +
+			"read_documentation_page for the part you need. It changes nothing.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id"},
 			Properties: map[string]*Schema{
 				"project_id": projectIDSchema(),
-				"section": docSectionSchema("Optional. List one section's pages with a " +
-					"description each, rather than every page's path and title."),
-				"path": docPathSchema("Optional. List one page's headings and anchors " +
-					"rather than listing pages."),
+				"section":    docSectionSchema("Optional. List this section's pages, with a short description of each."),
+				"path":       docPathSchema("Optional. List one page's headings and anchors."),
 			},
 		},
 		Handler: func(_ context.Context, _ *Call, args map[string]any) (any, *Fault) {
@@ -583,17 +571,14 @@ type docReadWithheld struct {
 func newReadDocsPageTool(p *Project) *Tool {
 	return &Tool{
 		Name:     "read_documentation_page",
-		Title:    "Read one documentation page",
+		Title:    "Read a documentation page",
 		ReadOnly: true,
-		Description: "Read one page of this build's documentation, or one section of it. " +
-			"Pass section with an anchor from search_documentation or list_documentation " +
-			"to get that heading and nothing else, which is almost always what you want: " +
-			"a whole page here averages twelve thousand characters and the largest is " +
-			"seventy six thousand. The read is bounded by max_chars and a page longer " +
-			"than the budget is cut at a line boundary, marked as cut, and reported with " +
-			"the exact characters withheld and the anchors of every section past the " +
-			"cut, so nothing is dropped silently. A path this build does not ship is " +
-			"refused with the nearest paths named, rather than answered with nothing.",
+		Description: "Read one documentation page, or one section of it. Pass section with an " +
+			"anchor from search_documentation or list_documentation to read only that " +
+			"part. Do this when you can, because whole pages are long. It returns at " +
+			"most max_chars. A longer page is cut at the end of a line, and the " +
+			"response says how much is missing and lists the remaining anchors. An " +
+			"unknown path is refused, with the closest paths. It changes nothing.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id", "path"},
@@ -602,15 +587,15 @@ func newReadDocsPageTool(p *Project) *Tool {
 				"path":       docPathSchema("Required."),
 				"section": {
 					Type: "string", MaxLength: 200, MinLength: 1,
-					Description: "Optional. One heading anchor from this page, such as " +
-						"versions-are-immutable. The heading's own text works too. Leave " +
-						"it out to read from the top of the page.",
+					Description: "Optional. One heading's anchor on this page, such as " +
+						"versions-are-immutable. The heading text also works. Leave it out to " +
+						"read from the top.",
 				},
 				"max_chars": {
 					Type: "integer", HasMin: true, Minimum: minBudgetChars,
 					HasMax: true, Maximum: maxReadChars,
-					Description: "Optional. The most characters to return, roughly four " +
-						"characters per token. The default is 8000.",
+					Description: "Optional. The most characters to return. Four characters are about one " +
+						"token. Default 8000.",
 				},
 			},
 		},

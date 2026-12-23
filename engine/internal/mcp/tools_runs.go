@@ -13,9 +13,8 @@ import (
 func runIDSchema() *Schema {
 	return &Schema{
 		Type: "string", MaxLength: 64, MinLength: 8, Pattern: `run_[0-9a-f]{32}`,
-		Description: "The run_id returned when the rehearsal was submitted. " +
-			"It identifies a run and authorises nothing: a run belonging to another " +
-			"project or client reads as not found.",
+		Description: "The run_id you got when you started the run. A run from another project " +
+			"or client is reported as not found.",
 	}
 }
 
@@ -23,10 +22,9 @@ func runIDSchema() *Schema {
 func idempotencyKeySchema() *Schema {
 	return &Schema{
 		Type: "string", MaxLength: 200, MinLength: 1,
-		Description: "Optional. Repeat a submission safely: the same key with the same " +
-			"arguments returns the run already started rather than starting a second " +
-			"one. The same key with different arguments is refused, so use a new key " +
-			"for a new experiment.",
+		Description: "Optional. A key of your choice that makes a retry safe. The same key " +
+			"with the same arguments returns the run that already started. The same " +
+			"key with different arguments is refused, so use a new key for a new run.",
 	}
 }
 
@@ -34,14 +32,15 @@ func idempotencyKeySchema() *Schema {
 func newGetRunTool(p *Project, store *Store) *Tool {
 	return &Tool{
 		Name:     "get_rehearsal_run",
-		Title:    "Read a rehearsal",
+		Title:    "Get the status and result of a run",
 		ReadOnly: true,
-		Description: "Read the status and, once it has finished, the verdict of a rehearsal " +
-			"submitted earlier. Poll this after submitting one. " +
-			"The verdict is PASS, FAIL or INCONCLUSIVE, and INCONCLUSIVE means the " +
-			"experiment did not finish, so it says nothing about the change: it is never " +
-			"a weaker PASS. Evidence references are paginated; pass the next_cursor from " +
-			"one response as evidence_cursor to read the next page.",
+		Description: "Get the status of a run you started and, when it has finished, its " +
+			"result. Call it with the run_id another tool returned, and repeat until " +
+			"the run has finished. The result is PASS, FAIL or INCONCLUSIVE. " +
+			"INCONCLUSIVE means the test did not finish, so it says nothing about " +
+			"your change. Never treat it as a PASS. Evidence comes in pages. Pass " +
+			"next_cursor from one response as evidence_cursor to get the next. It " +
+			"changes nothing.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id", "run_id"},
@@ -50,8 +49,8 @@ func newGetRunTool(p *Project, store *Store) *Tool {
 				"project_id": projectIDSchema(),
 				"evidence_cursor": {
 					Type: "string", MaxLength: 256,
-					Description: "Optional. The next_cursor from a previous response, to read " +
-						"the next page of evidence references.",
+					Description: "Optional. The next_cursor from the last response, to get the next page " +
+						"of evidence.",
 				},
 			},
 		},
@@ -75,17 +74,16 @@ func newGetRunTool(p *Project, store *Store) *Tool {
 func newCancelRunTool(p *Project, store *Store) *Tool {
 	return &Tool{
 		Name:  "cancel_rehearsal_run",
-		Title: "Cancel a rehearsal",
+		Title: "Stop a run",
 		// Not read only: it changes what the server is doing. It is not
 		// destructive either, because stopping an experiment removes the
 		// environment it made and touches nothing the caller owns.
 		ReadOnly: false,
-		Description: "Ask a running rehearsal to stop. The experiment stops at the next " +
-			"point it can do so safely and tears down the environment it created, so " +
-			"cancelling is a request rather than an immediate kill. A cancelled run is " +
-			"reported INCONCLUSIVE, because an experiment that did not finish says " +
-			"nothing about the change. A run that has already finished cannot be " +
-			"cancelled and keeps the verdict it reached.",
+		Description: "Ask a running test to stop. It stops at the next safe point and deletes " +
+			"the environment it created, so it may not stop at once. A cancelled run " +
+			"is INCONCLUSIVE, because a test that did not finish says nothing about " +
+			"your change. A run that has already finished cannot be cancelled and " +
+			"keeps its result.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id", "run_id"},
@@ -94,7 +92,7 @@ func newCancelRunTool(p *Project, store *Store) *Tool {
 				"project_id": projectIDSchema(),
 				"reason": {
 					Type: "string", MaxLength: 500,
-					Description: "Optional. Why the run is being cancelled, for the server log.",
+					Description: "Optional. Why you are cancelling the run, for the server log.",
 				},
 			},
 		},

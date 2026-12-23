@@ -25,12 +25,14 @@ type CronListJSON struct {
 func newCronCommand(e *Env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "cron",
-		Short: "Fire the scheduled routes the platform would call",
+		Short: "Call the routes your hosting platform runs on a schedule",
 		Long: strings.TrimSpace(`
-A scheduled route is an HTTP path the hosting platform calls on a schedule, such
-as the crons in vercel.json. An environment has no clock to call it, so af cron
-fires one now, with the bearer header the platform sends. The secret is made for
-the environment and is never the value production holds.`),
+A scheduled route is a URL your hosting platform calls on a timer, such as the
+crons in vercel.json. Nothing calls them on a timer in an environment, so use
+these commands to call one yourself.
+
+The call carries the bearer header your platform would send. The secret in it
+is made for the environment. It is never your production secret.`),
 	}
 	cmd.AddCommand(newCronListCommand(e), newCronRunCommand(e))
 	return cmd
@@ -40,7 +42,7 @@ func newCronListCommand(e *Env) *cobra.Command {
 	var branch string
 	cmd := &cobra.Command{
 		Use:   "list",
-		Short: "List the scheduled routes and what each calls",
+		Short: "List the scheduled routes and what each one calls",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			o, _, err := orchestratorWithManifest(e, branch)
@@ -74,7 +76,7 @@ func newCronListCommand(e *Env) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&branch, "branch", "", "Branch to read, defaulting to the checked out one")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch to use (default: the current branch)")
 	return cmd
 }
 
@@ -84,14 +86,14 @@ func newCronRunCommand(e *Env) *cobra.Command {
 	var timeout time.Duration
 	cmd := &cobra.Command{
 		Use:   "run <name>",
-		Short: "Fire one scheduled route now",
+		Short: "Call one scheduled route now",
 		Long: strings.TrimSpace(`
-Calls the route on the web service it belongs to, with the method and the
-bearer header the platform sends. The answer is printed as it came back. With no
-flags a 2xx is a pass and anything else exits with the response shown, so a
-route that rejects the secret fails here the way it would fail in production.
---expect-status asserts one exact status, and --expect-body asserts that the
-start of the response contains a string.`),
+Calls the route on its web service, with the method and bearer header your
+platform sends, and prints the response status.
+
+Any 2xx response passes. Use --expect-status to require one exact status, and
+--expect-body to require some text near the start of the response. Anything else
+prints the end of the response and exits 8.`),
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			o, _, err := orchestratorWithManifest(e, branch)
@@ -128,10 +130,10 @@ start of the response contains a string.`),
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&branch, "branch", "", "Branch to fire in, defaulting to the checked out one")
-	cmd.Flags().IntVar(&expectStatus, "expect-status", 0, "Assert this exact status instead of any 2xx")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to call (default: the current branch)")
+	cmd.Flags().IntVar(&expectStatus, "expect-status", 0, "Require this exact status. Without it, any 2xx passes")
 	cmd.Flags().DurationVar(&timeout, "timeout", 0,
-		"How long to wait for the route to answer, defaulting to the cron's health_timeout, or 5 minutes")
-	cmd.Flags().StringVar(&expectBody, "expect-body", "", "Assert that the start of the response contains this text")
+		"How long to wait for a response (default: the route's health_timeout, or 5 minutes)")
+	cmd.Flags().StringVar(&expectBody, "expect-body", "", "Require this text near the start of the response")
 	return cmd
 }

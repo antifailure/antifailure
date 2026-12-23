@@ -22,22 +22,18 @@ func newInvariantsCommand(e *Env) *cobra.Command {
 	var branch string
 	cmd := &cobra.Command{
 		Use:   "invariants",
-		Short: "Ask the data the questions the manifest declares",
+		Short: "Run your data checks against this environment's database",
 		Long: strings.TrimSpace(`
-An invariant is a read only statement that must return no rows, asked of the
-branch, so that a flow which appears to succeed while corrupting data is caught
-by the data rather than by the screen.
+An invariant is a SQL query that must return no rows, such as "orders with no
+customer". It catches a flow that looks fine on screen and saves bad data. List
+them under invariants in antifailure.yaml.
 
-They are asked automatically after the workflows in 'af test' and 'af ci'. This
-runs them on their own, which is what you want while writing one, or after a
-migration, or when a run failed and you want to know whether the data is the
-reason.
+'af test' and 'af ci' run them after your workflows. Use this command to run
+them on their own. Each query runs in a read-only transaction with its own time
+limit, so it cannot change data.
 
-Every statement runs inside a transaction opened READ ONLY, so a write is
-refused by Postgres rather than trusted not to happen, and each one has its own
-timeout. Rows returned means the invariant is violated, and the rows are the
-evidence: they are printed, because a check that tells you something is wrong
-without telling you which rows has told you to go and do the work yourself.`),
+If a query returns rows, the rows are printed and the command exits 8. If a
+query could not run, policy.unevaluated decides whether the command fails.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			o, m, err := orchestratorWithManifest(e, branch)
@@ -93,7 +89,7 @@ without telling you which rows has told you to go and do the work yourself.`),
 			return exit
 		},
 	}
-	cmd.Flags().StringVar(&branch, "branch", "", "Branch to ask, defaulting to the checked out one")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to check (default: the current branch)")
 	return cmd
 }
 

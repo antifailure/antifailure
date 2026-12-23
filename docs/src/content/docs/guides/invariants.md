@@ -155,7 +155,8 @@ query somebody can run again by hand.
 
 ```
 AF-AGT-011 Invariant no-orphan-orders is not read only.
-  Next: Use a SELECT; an invariant observes the database and never changes it.
+  Next: Rewrite it as a single SELECT; invariants run inside a read only
+        transaction.
 ```
 
 Enforced rather than trusted. Every statement runs inside a transaction opened

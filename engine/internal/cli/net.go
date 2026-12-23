@@ -125,11 +125,11 @@ func loadPolicy(env *Env) (*schema.Manifest, *policy.Engine, error) {
 func newNetCommand(env *Env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "net",
-		Short: "Inspect and explain the environment's network policy",
+		Short: "See which outside hosts the environment can reach, and why",
 		Long: strings.TrimSpace(`
-An environment reaches nothing on the network except the hosts in the manifest,
-each in the mode named there. These commands say what that adds up to, without
-needing an environment to be running.`),
+Outside calls are blocked by default. The egress block in antifailure.yaml
+chooses what happens to each host. 'af net policy' and 'af net explain' show
+those rules, and work without a running environment.`),
 	}
 	cmd.AddCommand(newNetPolicyCommand(env))
 	cmd.AddCommand(newNetExplainCommand(env))
@@ -141,12 +141,11 @@ needing an environment to be running.`),
 func newNetPolicyCommand(env *Env) *cobra.Command {
 	return &cobra.Command{
 		Use:   "policy",
-		Short: "Show the effective policy, in the order that decides",
+		Short: "Show the network rules, in the order they apply",
 		Long: strings.TrimSpace(`
-Rules are printed most specific first, which is the order they are evaluated
-in. An exact host beats a wildcard, a longer path beats a shorter one, and an
-explicit method beats any, so where a rule sits in this list is where it sits
-in the decision, no matter where it sits in the file.`),
+Prints the most specific rule first. An exact host beats a wildcard, a longer
+path beats a shorter one, and a named method beats any method. The order in
+antifailure.yaml does not matter.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			m, eng, err := loadPolicy(env)
@@ -345,10 +344,10 @@ func styleForMode(m schema.Mode) Style {
 func newNetExplainCommand(env *Env) *cobra.Command {
 	return &cobra.Command{
 		Use:   "explain <method> <url>",
-		Short: "Say what would happen to one request, and which rule decides it",
+		Short: "Show what would happen to one request, and which rule decides",
 		Long: strings.TrimSpace(`
-Prints the decision, the rule that made it, and every other rule that also
-matched, so a surprising answer is diagnosable rather than mysterious.`),
+Prints the result, the rule that decided it, and every other rule that matched.
+It does not send the request.`),
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			req, err := parseRequest(args[0], args[1])
@@ -595,14 +594,10 @@ func newNetLogCommand(env *Env) *cobra.Command {
 	var branch string
 	cmd := &cobra.Command{
 		Use:   "log",
-		Short: "Show what the environment tried to reach, and what happened",
+		Short: "Show every outside call the environment tried to make",
 		Long: strings.TrimSpace(`
-Every outbound request the environment made, allowed or refused, with the rule
-that decided it.
-
-The allowed ones are the point. A log of refusals answers "why was this
-blocked"; a log of everything answers "did anything reach Stripe", which is the
-question somebody asks after an incident.`),
+Lists each outgoing request, allowed or blocked, with the rule that decided it.
+Use it to check whether anything reached a service such as Stripe.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			o, err := orchestrator(env, branch, false)
@@ -659,9 +654,9 @@ question somebody asks after an incident.`),
 			return nil
 		},
 	}
-	cmd.Flags().IntVar(&limit, "limit", 200, "How many decisions to show, most recent last")
-	cmd.Flags().BoolVar(&blockedOnly, "blocked", false, "Show only requests that were refused")
-	cmd.Flags().StringVar(&branch, "branch", "", "Branch to read, defaulting to the checked out one")
+	cmd.Flags().IntVar(&limit, "limit", 200, "How many requests to show, most recent last")
+	cmd.Flags().BoolVar(&blockedOnly, "blocked", false, "Show only blocked requests")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to read (default: the current branch)")
 	return cmd
 }
 

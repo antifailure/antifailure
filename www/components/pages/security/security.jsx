@@ -83,7 +83,7 @@ const Hero = () => (
 const INCLUDE = [
   {
     title: 'The component',
-    description: 'Engine, sidecar proxy, masking, runner, control plane, infrastructure.',
+    description: 'Engine, network proxy, masking, test runner, hosted service, infrastructure.',
     icon: CircuitIcon,
   },
   { title: 'The version', description: <>From <Code>af version</Code>.</>, icon: TodoIcon },
@@ -104,23 +104,13 @@ const Reporting = () => (
               <a href={REPORT_URL} target="_blank" rel="noopener noreferrer">
                 <strong>private vulnerability report</strong>
               </a>
-              . It goes to the maintainers and is not a public issue. Please do not open a public
-              issue for a security problem. Blank issues are disabled and the issue chooser offers
-              a security link that points here instead of a form.
+              . Only you and the maintainers can see it. Please do not open a public issue for a security problem.
             </p>
             <p>
-              There is no security mailbox, and that is stated rather than left to be discovered.
-              The antifailure.dev domain does now accept mail, so this is a choice rather than a
-              limitation: no address on it is monitored for security reports, nothing routes one to
-              the maintainers, and a report sent to a person there would miss every commitment made
-              below. The domain also authorises no sender from its root, <Code>v=spf1 -all</Code>{' '}
-              with DMARC <Code>p=reject</Code>, so mail that claims to come from it is refused
-              rather than merely suspected.
+              Please do not send reports by email. No address here is watched for security reports,
+              so the deadlines below would not apply.
             </p>
-            <p>
-              A private vulnerability report is already confidential between you and the
-              maintainers, so there is no key to exchange and nothing to encrypt.
-            </p>
+            
           </div>
         </div>
         <div className="mt-3 grow md:mt-0">
@@ -198,35 +188,28 @@ const Commitments = () => (
           advisory unless you prefer otherwise, and tell you before we publish.
         </p>
         <p>
-          These are the numbers a small team can hold, and it is worth being exact about what that
-          means. Nobody here is on call for these reports. The 72 hours is a working commitment and
-          not a pager, so a report sent on a Friday evening is most likely read on Monday. Business
-          days are Monday to Friday, London time.
+          We are a small team and nobody is on call for reports. A report sent on a Friday evening
+          will most likely be read on Monday. Business days are Monday to Friday, London time.
         </p>
       </div>
       <div className="mt-11 grid grid-cols-2 gap-5 lg:mt-8 lg:gap-4 md:mt-6 sm:grid-cols-1">
         <Card title="Findings below high.">
-          They get the same acknowledgement and the same assessment, and no fix deadline. We will
-          tell you which release we expect to carry the fix, and tell you again if that changes.
+          We acknowledge and assess them on the same schedule, but there is no deadline for the fix.
+          We will tell you which release should have it, and tell you if that changes.
         </Card>
         <Card title="If we miss a target.">
-          Reply on the same thread and say so. If a week passes with no answer at all, open a public
-          issue saying only that you filed a private report on a date and have had no reply. Do not
-          put the finding in it. Silence is a failure of ours and you should not have to sit on a
-          finding because of it.
+          Reply on the same report. If you hear nothing for a week, open a public issue that says only
+          when you filed a private report and that you have had no reply. Leave the finding out of it.
         </Card>
         <Card title="If you want to publish.">
-          Our default is 90 days from your first message, whether or not a fix has shipped, and we
-          would rather agree a date with you than have one imposed. Tell us if you need it sooner.
-          If a finding is already being exploited, publish whenever you judge is right and tell us
-          you are doing it; none of the above outranks people being attacked.
+          Our default is 90 days from your first message, whether or not a fix has shipped. Tell us if
+          you need it sooner and we will agree a date. If people are already being attacked, publish
+          when you think it is right and let us know.
         </Card>
         <Card title="Safe harbour.">
           We will not pursue or support legal action against anybody reporting in good faith under
           this policy, as long as you stay inside the scope below, stop at the point you have shown
-          impact, and do not access, change or keep another person&rsquo;s data. There is no bug
-          bounty. We can offer credit and a real answer, and it is worth saying that plainly rather
-          than letting a reporter find out after the work.
+          impact, and do not access, change or keep another person&rsquo;s data. There is no bug bounty. We offer credit and a real answer.
         </Card>
       </div>
     </Container>
@@ -241,9 +224,7 @@ const Scope = () => (
           <h2 className={h2Class}>Supported versions</h2>
           <div className={cn('mt-5 flex flex-col gap-3', bodyClass)}>
             <p>
-              The latest minor release of the current major line receives security fixes. The
-              current major line is 1.x, so that is the latest 1.x release. Releases before v1.0.0
-              receive no fixes.
+              The latest 1.x release gets security fixes. Releases before v1.0.0 get none.
             </p>
           </div>
         </div>
@@ -251,10 +232,9 @@ const Scope = () => (
           <h2 className={h2Class}>Scope</h2>
           <div className={cn('mt-5 flex flex-col gap-3', bodyClass)}>
             <p>
-              <strong>In scope:</strong> the engine and CLI, the sidecar proxy and policy engine,
-              the masking and verification pipeline, the agent runner, the control plane, the
-              published container images, the release artifacts and installer, and the Terraform
-              and Helm assets in this repository.
+              <strong>In scope:</strong> the engine and command line tool, the network proxy, masking, the test runner,
+              the hosted service, our container images, releases and installer, and the Terraform
+              and Helm files in this repository.
             </p>
             <p>
               <strong>Out of scope:</strong> findings that require a compromised workstation or an
@@ -297,159 +277,61 @@ const Controls = () => (
     <Container className="relative z-10" size="960">
       <GroupTitle>Our own controls</GroupTitle>
       <p className="max-w-[714px] text-lg leading-snug tracking-extra-tight text-pretty text-gray-new-30 lg:text-base">
-        Each of these names something you can go and look at. A security policy that lists controls
-        it does not have is worse than one that lists fewer, because it tells a researcher not to
-        bother checking.
+        This is what we do to keep Antifailure safe. You can check each one in the{' '}
+        <a href={LINKS.github} target="_blank" rel="noopener noreferrer">
+          <strong>source code</strong>
+        </a>
+        .
       </p>
       <ul className="mt-12 lg:mt-10 md:mt-8">
-        <Row title="Credential scanning.">
+        <Row title="We scan for leaked passwords and keys.">
           <p>
-            Every pull request, and every push to <Code>main</Code>, runs <Code>tools/scanrepo</Code>{' '}
-            over the working tree. It uses the engine&rsquo;s own live-credential detector, so the
-            thing that refuses a secret at runtime and the thing that refuses one at review time
-            cannot drift apart. Two limits, said rather than implied: it scans the tree and not the
-            full history, and a push to a topic branch with no pull request open runs nothing,
-            because there is no pre-push hook.
+            Every pull request and every push to <Code>main</Code> is scanned. The scan covers the
+            current files. It does not cover old commits, or a branch with no pull request.
           </p>
         </Row>
-        <Row title="A customer's provider key is sealed, and the key that seals it can be rotated.">
+        <Row title="Your AI provider keys are encrypted.">
           <p>
-            Anthropic and OpenAI keys are stored as ciphertext under AES-256-GCM, with the sealing
-            key supplied by the environment and never written to Postgres, so a database dump on its
-            own decrypts nothing. The associated data binds each ciphertext to the organization, the
-            provider and the sealing key version it was sealed for, so a row copied between tenants
-            does not open.
+            Anthropic and OpenAI keys are encrypted with AES-256-GCM. The encryption key is kept
+            outside the database, so a stolen database copy cannot be used to read them. A key saved
+            for one organization cannot be opened by another.
           </p>
           <p>
-            The control plane holds a SET of sealing keys addressed by version rather than one, and{' '}
-            <Code>af-control-plane-backup reseal</Code> moves every stored credential from an old
-            key to a new one while the application serves. That is a gap this file used to carry:
-            replacing the sealing secret made every stored key stop opening, permanently, and
-            silently, because a value that will not decrypt looks exactly like one somebody altered.
-            A row whose version is not held now raises a distinct error naming the missing version
-            and no key material. The procedure is in{' '}
-            <Code>docs/src/content/docs/self-hosting/rotating-secrets.md</Code> and it ends by
-            removing the old key, which is what distinguishes a completed rotation from one that only
-            appears complete. It has not been rehearsed against the live deployment.
+            The encryption key can be changed while the service runs. We have not yet practiced this
+            on our live service.
           </p>
         </Row>
-        <Row title="Dependency pinning.">
+        <Row title="Dependencies cannot change without review.">
           <p>
-            Go dependencies are pinned by <Code>go.sum</Code>. Every third-party GitHub Action the
-            workflows use is pinned to a commit rather than a tag, because a tag is mutable and <Code>@v4</Code> is a promise the
-            publisher can change after it was reviewed.
+            Go packages are pinned by <Code>go.sum</Code>. GitHub Actions are pinned to an exact
+            commit.
           </p>
         </Row>
-        <Row title="Known vulnerabilities, Go.">
+        <Row title="We check for known vulnerabilities every day.">
           <p>
-            <Code>tools/vulncheck</Code> runs govulncheck on every pull request and again every
-            morning, and holds the result to <Code>.govulncheck.yaml</Code>: anything reachable from
-            our code must be matched by an entry saying why it cannot hurt us and when that judgement
-            expires. An expired entry fails the build, and so does an entry that no longer matches a
-            real finding. The file is short and it is meant to be read.
+            Go and npm packages are checked on every pull request and every morning. If we accept a
+            finding, we write down the reason and an end date in <Code>.govulncheck.yaml</Code> or{' '}
+            <Code>.npmaudit.yaml</Code>. The build fails when the date passes.
+          </p>
+          <p>
+            We cannot update Docker on your machine. Please keep Docker Engine current. Antifailure
+            needs version 19.03 or newer, and <Code>af doctor</Code> checks it.
           </p>
         </Row>
-        <Row title="What govulncheck does not answer.">
+        <Row title="You can rebuild our releases.">
           <p>
-            It asks whether a vulnerable symbol is reachable from our code. GitHub&rsquo;s Dependabot
-            asks whether a vulnerable version is in the module graph at all. Those are different
-            questions, and they can give different answers.
+            Two builds of the same commit give identical files. We test this every night. The{' '}
+            <a href="/docs/security/releases">
+              <strong>releases page</strong>
+            </a>{' '}
+            shows how to check it yourself.
           </p>
         </Row>
-        <Row title="Neither manifest requires github.com/docker/docker any more.">
+        <Row title="Every release is signed and lists its contents.">
           <p>
-            Moby split its API client and its API types into modules of their own,{' '}
-            <Code>github.com/moby/moby/client</Code> and <Code>github.com/moby/moby/api</Code>. The
-            engine moved to them, and <Code>github.com/docker/docker</Code> left{' '}
-            <Code>engine/go.mod</Code> and <Code>ee/engine/go.mod</Code> and their{' '}
-            <Code>go.sum</Code> files, which is the path the Moby advisories against it matched.{' '}
-            <Code>.govulncheck.yaml</Code> is empty as a result.
-          </p>
-        </Row>
-        <Row title="That changed the module graph and not the daemon.">
-          <p>
-            Those advisories are bugs in <Code>dockerd</Code>, which whoever runs it installs and
-            upgrades, and its version is not decided by our module graph. Keep Docker Engine
-            current; nothing in this repository can do that for you. Moby&rsquo;s daemon package is
-            not linked into this engine.
-          </p>
-          <p>
-            The move has one consequence a user can see. The new client negotiates no lower than
-            Docker API 1.40, which is Docker Engine 19.03, where the old one fell back as far as
-            1.24. <Code>af doctor</Code> reads the daemon&rsquo;s API version and fails its Docker
-            check below that floor, naming the version it found, so a daemon that old is told so
-            before anything is created rather than partway through an environment.
-          </p>
-          <p>
-            The call sites, and the one residual exposure worth naming, are written out in{' '}
-            <Code>docs/security/pentest-readiness.md</Code>. The residual is real and the module
-            move did not touch it.
-          </p>
-        </Row>
-        <Row title="Known vulnerabilities, npm.">
-          <p>
-            <Code>tools/npmaudit</Code> runs <Code>npm audit</Code> over every lockfile in the
-            repository, in the same workflow and on the same schedule, and holds the result to{' '}
-            <Code>.npmaudit.yaml</Code> under the same three rules. It exists because govulncheck
-            reads Go modules and stops there, and every <Code>npm ci</Code> in CI passes{' '}
-            <Code>--no-audit</Code>, so the half of this repository that faces the internet had no
-            advisory check at all. One caveat that is not true of the Go scanner: npm audit has no
-            reachability analysis, so an entry in <Code>.npmaudit.yaml</Code> argues from how a
-            package is used rather than from a call graph. Every lockfile is covered, including the
-            runner&rsquo;s.
-          </p>
-          <p>
-            Four workers audit independent lockfiles concurrently. Each npm process has five minutes
-            and the scan has eleven minutes, leaving time for setup and diagnostics inside the
-            fifteen minute CI job. Results print as they arrive, with the project and elapsed time. A
-            deadline or registry refusal is an inconclusive scan that fails the gate, never a clean
-            dependency tree. Queued projects that miss the overall deadline are named as not
-            started. Policy decisions run only after every lockfile returns an audit report.
-          </p>
-        </Row>
-        <Row title="Release artifacts.">
-          <p>
-            Built with <Code>-trimpath</Code> and CGO disabled from the tagged commit, by{' '}
-            <Code>tools/release/build.sh</Code>, which is the one copy of the build that both the
-            release workflow and <Code>just build-release</Code> call.
-          </p>
-        </Row>
-        <Row title="Reproducible archives.">
-          <p>
-            Two builds of one commit produce the same release archive, byte for byte, and{' '}
-            <Code>tools/release/reproducible.sh</Code> proves it every night by building twice in two
-            directories with two caches. This used to compare the binary only. The
-            binaries always matched and all four archives always differed, because <Code>tar</Code>{' '}
-            takes each entry&rsquo;s timestamp from the filesystem and <Code>gzip</Code> writes
-            another into its own header. <Code>tools/reltar</Code> writes the archive now. You can
-            rebuild a release and compare hashes yourself, and the instructions are on the releases
-            page.
-          </p>
-        </Row>
-        <Row title="Bill of materials.">
-          <p>
-            Each release carries an SPDX document read out of the built binaries, so it describes
-            what shipped rather than what was requested. <Code>tools/sbomcheck</Code> validates it
-            against the SPDX 2.3 schema and then requires it to record the SHA256 of every binary in
-            the release. That second half is not decoration: the document this pipeline produced
-            before the check existed was valid SPDX listing one package, because the generator was
-            pointed at a directory of archives it does not open.
-          </p>
-        </Row>
-        <Row title="Signing, and checking the signature.">
-          <p>
-            <Code>checksums.txt</Code> and the bill of materials are both signed with cosign keyless
-            signing. There is no signing key to steal: cosign proves to Sigstore that this workflow
-            in this repository produced the files and the certificate expires immediately. The
-            release workflow then verifies both signatures, and separately requires that a copy of{' '}
-            <Code>checksums.txt</Code> with one byte appended is REJECTED. A release does not publish unless both happen.
-            Verification instructions are in the release notes and on the releases page.
-          </p>
-        </Row>
-        <Row title="Attribution.">
-          <p>
-            <Code>THIRD_PARTY_NOTICES.md</Code> is generated at release time from what is actually
-            linked, not maintained by hand.
+            Releases are signed with cosign, and we check the signature before publishing. Each one
+            includes a list of the packages inside it, in <Code>sbom.spdx.json</Code>. Releases
+            before v1.0.0 may not have these files.
           </p>
         </Row>
       </ul>
@@ -460,53 +342,19 @@ const Controls = () => (
 const Expectations = () => (
   <section className="relative bg-white pt-24 safe-paddings lg:pt-20 md:pt-16">
     <Container className="relative z-10" size="960">
-      <p className="max-w-[714px] text-lg leading-snug font-medium tracking-extra-tight text-pretty text-[#0c0d0d] lg:text-base">
-        Two things people reasonably expect, said plainly rather than left to be discovered.
-      </p>
-      <div className="mt-8 grid grid-cols-2 items-start gap-5 lg:mt-7 lg:gap-4 md:grid-cols-1">
-        <div className="rounded-xl border border-gray-new-90 bg-[#f7f7f5] p-6 lg:p-5 md:p-[18px]">
-          <div className={cn('flex flex-col gap-3', bodyClass)}>
-            <p>
-              Whether the SPDX bill of materials and the cosign signing above have run against a
-              real release is a question you can settle yourself rather than take on trust: a
-              release that carries <Code>checksums.txt.sigstore.json</Code> and{' '}
-              <Code>sbom.spdx.json</Code> ran them, and a release that carries neither did not. It
-              is a check you can repeat against any release.
-            </p>
-          </div>
-        </div>
-        <div className="rounded-xl border border-gray-new-90 bg-[#f7f7f5] p-6 lg:p-5 md:p-[18px]">
-          <div className={cn('flex flex-col gap-3', bodyClass)}>
-            <p>
-              Two adversarial suites try to get out, and every attack in them asserts that it
-              failed. <Code>engine/internal/runtime/local/containment_test.go</Code> runs against a
-              real Docker daemon: an escape script from inside a live environment, with a control
-              that must reach an allowed host through the sidecar in the same container, so a
-              container that can reach nothing fails the suite rather than passing it; the
-              identical script on a network built without containment, where it must get out,
-              which is what shows the script attacks anything; a live credential over plain HTTP;
-              the metadata endpoint under a default allow policy; and an inspection of every
-              container for a path to the daemon or the host.{' '}
-              <Code>engine/cmd/af-proxy/adversarial_test.go</Code> attacks the sidecar directly,
-              with redirects, confusable hosts, a <Code>Host</Code> header choosing the port, a DNS
-              tunnel, a name that resolves to the metadata address, and a TLS connection with no
-              server name.
-            </p>
-            <p>
-              Neither suite reaches the Kubernetes runtime, which has a gate of its own. A
-              NetworkPolicy is programmed some time after the API server accepts a pod, and a run
-              once caught a service reaching out inside that window. Each customer pod now starts
-              with a trusted init container, built from the engine&rsquo;s own proxy image rather
-              than the application&rsquo;s, that holds customer code until it has observed its own
-              escape routes denied three times over. An isolated single node k3s run measured 37 of
-              38 runtime conformance behaviours and the immediate startup proof with zero skipped;
-              the behaviour added last came after that run. What that does not settle is in{' '}
-              <Code>docs/security/pentest-readiness.md</Code>: one cluster and one policy
-              controller, nothing about other CNIs or managed Kubernetes, and no response based
-              probe can prove the absence of a one way packet to a receiver that never answers.
-            </p>
-          </div>
-        </div>
+      <GroupTitle>How we test the network block</GroupTitle>
+      <div className={cn('flex max-w-[714px] flex-col gap-3', bodyClass)}>
+        <p>
+          We run code inside a test environment that tries to reach the internet. The test passes
+          only if every attempt fails. The same code also runs on an open network, where it must
+          succeed, so we know the attempts are real.
+        </p>
+        <p>
+          <strong>Known limits on Kubernetes.</strong> We have tested this on one single node k3s
+          cluster with one network policy controller. We have not tested other network plugins or
+          managed Kubernetes. Our tests also cannot rule out a one way message that never gets a
+          reply. The details are in <Code>docs/security/pentest-readiness.md</Code>.
+        </p>
       </div>
     </Container>
   </section>
@@ -526,8 +374,7 @@ const Incidents = () => (
         >
           <code className="font-mono text-[0.88em]">docs/security/incidents/</code>
         </a>
-        . One file per incident; a directory holding only its README means there has not been
-        one.
+        . Each incident has its own file. If the folder has only a README, there have been none.
       </p>
       <div className="mt-8 flex justify-center lg:mt-7 sm:self-stretch">
         <Button

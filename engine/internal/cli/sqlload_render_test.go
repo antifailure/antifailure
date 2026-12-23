@@ -187,7 +187,7 @@ func TestWhatTheSQLWorkloadCommandPrintsAboutLockContention(t *testing.T) {
 	// docexamples checks that commands in the documentation exist and
 	// figurecheck checks that figures have a source; neither reads a fenced
 	// block of program output.
-	requireDocumentedBlock(t, "The contention it was under", printed)
+	requireDocumentedBlock(t, "Lock waits", printed)
 }
 
 // requireDocumentedBlock asserts every line of the first fenced block under a

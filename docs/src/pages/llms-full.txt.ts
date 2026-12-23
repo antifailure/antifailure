@@ -65,8 +65,8 @@ export const GET: APIRoute = async () => {
   const out: string[] = [
     "# Antifailure documentation",
     "",
-    "> A disposable copy of your production stack for every pull request: masked",
-    "> Postgres, contained third-party APIs, and agents that use your app like people.",
+    "> A temporary copy of your app for every pull request. Test changes with masked",
+    "> production data, mocked APIs and simulated users before you merge.",
     "",
     "This file is the complete documentation as plain text, generated at build time",
     "from the same markdown that renders at https://antifailure.dev/docs. Each section",

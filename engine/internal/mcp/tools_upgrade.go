@@ -66,25 +66,22 @@ type upgradeRunner func(ctx context.Context, check bool) (UpgradeOutcome, error)
 func newUpgradeTool(p *Project, run upgradeRunner) *Tool {
 	return &Tool{
 		Name:  "upgrade",
-		Title: "Upgrade to the latest release",
+		Title: "Update Antifailure",
 		// NOT read only: applying replaces the installed binary and its runner
 		// source on disk. The check option changes nothing, but a tool declares
 		// one nature and the default action here writes, so the honest
 		// declaration is that it writes.
 		ReadOnly: false,
-		Description: "Install the newest verified community build of the Antifailure CLI and its " +
-			"bundled runner in place, so a project keeps rehearsing against the newest engine " +
-			"without leaving the session to run an installer. It downloads the release for this " +
-			"platform, verifies its published SHA256 checksum, and replaces the binary and the " +
-			"runner source atomically; it leaves shell profiles and project files alone. Pass the " +
-			"check option to read the latest release and compare it to the installed version " +
-			"without changing anything. Applying does not disturb this running server, which keeps " +
-			"the code it started with, so the new version takes effect only once the MCP server is " +
-			"restarted; the result says so and reports the versions before and after. A binary the " +
-			"installer does not own, an enterprise build, a platform with no release, a checksum " +
-			"mismatch or a failed download is reported as a refusal that changed nothing, with the " +
-			"reason and the next step, never as an upgrade that found nothing to do. When the " +
-			"installed version already is the latest, nothing is downloaded and nothing changes.",
+		Description: "Update the af command line tool and its bundled runner to the newest " +
+			"community release. It downloads the release, checks its SHA256 checksum, " +
+			"and replaces the installed files. It does not touch your shell profile " +
+			"or project files. Set check to true to compare versions without changing " +
+			"anything. This server keeps running the old version until you restart " +
+			"it, and the result says so. If the update is refused, nothing was " +
+			"changed, and the result gives the reason and the next step. That happens " +
+			"for an enterprise build, an install made another way, an unsupported " +
+			"platform, a wrong checksum or a failed download. If you already have the " +
+			"newest version, nothing changes.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id"},
@@ -92,9 +89,8 @@ func newUpgradeTool(p *Project, run upgradeRunner) *Tool {
 				"project_id": projectIDSchema(),
 				"check": {
 					Type: "boolean",
-					Description: "Optional. When true, report the latest release and the installed " +
-						"version and change nothing. When absent or false, install the latest " +
-						"release if it is newer than the installed one.",
+					Description: "Optional. true: report the newest and installed versions and change " +
+						"nothing. false or left out: install the newest version if it is newer.",
 				},
 			},
 		},

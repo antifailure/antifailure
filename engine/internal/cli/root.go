@@ -447,22 +447,21 @@ func newRootCommand(env *Env) *cobra.Command {
 
 	root := &cobra.Command{
 		Use:   "af",
-		Short: "A disposable copy of your production stack for every pull request",
+		Short: "A temporary copy of your app for every pull request",
 		Long: strings.TrimSpace(`
-Antifailure builds an environment from the shape of production: the real schema
-and real data volume with every identifier masked and the masking proved, your
-services running in a sandbox that cannot reach the internet except where you
-say it can, and inbound webhooks simulated so flows actually finish.
+Antifailure makes a temporary copy of your app, called an environment, so you
+can test a change before you merge it. It has your services and a copy of your
+database with personal data masked. Outside calls are blocked by default, and
+you choose which APIs to allow or mock.
 
-  af start    say where you are on the first run, and what to run next
-  af init     read the repository and write antifailure.yaml
-  af up       create an environment
-  af test     run the agent workflows against it
-  af down     remove everything it created
+  af setup    do the whole first run, step by step
+  af start    see where you are and what to run next
+  af init     read your repository and write antifailure.yaml
+  af up       start an environment
+  af test     test your change in it
+  af down     delete it
 
-Nothing it creates outlives the environment. Every resource is journaled before
-it is made and compensated on teardown, so a crash at any instant is
-recoverable by replay.`),
+New here? Run 'af setup' in your project.`),
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		// A command with no subcommand prints help rather than an error,
@@ -516,13 +515,13 @@ recoverable by replay.`),
 	root.PersistentFlags().StringVarP(&formatFlag, "output", "o", "text",
 		"Output format: text or json")
 	root.PersistentFlags().BoolVarP(&quiet, "quiet", "q", false,
-		"Print only what was asked for")
+		"Print only the result")
 	root.PersistentFlags().BoolVarP(&verbose, "verbose", "v", false,
-		"Print the underlying cause of an error")
+		"Also print the cause of an error")
 	root.PersistentFlags().StringVarP(&workDirFlag, "directory", "C", "",
-		"Run as if started in this directory")
+		"Run as if you started in this directory")
 	root.PersistentFlags().BoolVar(&noColor, "no-color", false,
-		"Do not emit colour, regardless of the terminal")
+		"Do not use color")
 
 	// Local to the root rather than persistent, so no subcommand inherits a
 	// --version or a --short it does not implement.

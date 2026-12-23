@@ -9,9 +9,10 @@ A busy repository asks for more environments than there is capacity for. The
 scheduler decides what runs now and what waits.
 
 ```
-AF-SCH-002 The organization is at its concurrent environment limit (10); this
-run is queued at position 3.
-  Next: Wait, or tear down an environment nobody is using.
+AF-SCH-002 Your organization is at its limit of 10 environments at once. This
+run is number 3 in the queue.
+  Next: It will start by itself. To start sooner, remove an environment you
+        no longer need.
 ```
 
 Position 3 is the useful part. A queue with no position is indistinguishable

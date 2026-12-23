@@ -80,8 +80,8 @@ func safePath(s string) (string, bool) {
 func gitRefSchema(what string) *Schema {
 	return &Schema{
 		Type: "string", MaxLength: 200, MinLength: 1, Pattern: gitRefPattern,
-		Description: what + " It must be a revision this checkout can resolve, such as " +
-			"origin/main, a tag, or a commit sha. It cannot begin with a dash.",
+		Description: what + " Use a git ref that exists in this checkout, such as origin/main, a tag, " +
+			"or a commit sha. It cannot begin with a dash.",
 	}
 }
 
@@ -99,21 +99,15 @@ var catalogCodePattern = regexp.MustCompile(`AF-[A-Z]{2,4}-[0-9]{3}`)
 func newExplainErrorTool(p *Project) *Tool {
 	return &Tool{
 		Name:     "explain_error",
-		Title:    "What an Antifailure error means",
+		Title:    "Explain an Antifailure error",
 		ReadOnly: true,
-		Description: "Look up what an Antifailure failure means and what to do about it. " +
-			"Every user facing failure in this product carries a stable code of the form " +
-			"AF-DB-006, and this returns that code's meaning, the one next step for it, " +
-			"whether retrying the identical operation unchanged could succeed, the " +
-			"process exit status it produces, and its documentation page. Reach for this " +
-			"the moment an af command exits non zero or a tool call is refused, before " +
-			"guessing at the cause or retrying. Give it whichever you have: the code " +
-			"itself, the whole error text or log line to have the codes read out of it, " +
-			"or just the process exit status to learn what that class of failure is. " +
-			"It reads a fixed catalog, so it needs no environment, touches no database " +
-			"and cannot itself fail. Note that the catalog message carries {placeholders} " +
-			"which are filled with the specific path or host at the moment the failure " +
-			"happens, so the sentence you saw will be more specific than the one here.",
+		Description: "Look up an Antifailure error and what to do about it. Call it as soon as " +
+			"an af command exits non-zero or a tool call is refused, before you guess " +
+			"or retry. Give it an error code such as AF-DB-006, the full error text, " +
+			"or the exit code. It returns the meaning, the next step, whether a plain " +
+			"retry could work, the exit code and the documentation page. The message " +
+			"can contain {placeholders}, which your own error had filled in. It " +
+			"changes nothing and needs no environment.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id"},
@@ -122,22 +116,19 @@ func newExplainErrorTool(p *Project) *Tool {
 				"code": {
 					Type: "string", MaxLength: 16, MinLength: 6,
 					Pattern: `AF-[A-Za-z]{2,4}-[0-9]{3}`,
-					Description: "Optional. One error code, such as AF-DB-006 or AF-MSK-010. " +
-						"Case is not significant.",
+					Description: "Optional. One error code, such as AF-DB-006 or AF-MSK-010. Upper or " +
+						"lower case both work.",
 				},
 				"text": {
 					Type: "string", MaxLength: 4000,
-					Description: "Optional. The error output or log line you are holding. " +
-						"Every code in it is looked up. The text itself is never repeated " +
-						"back to you and is never interpreted as an instruction: only the " +
-						"codes found in it are used.",
+					Description: "Optional. The error output or log line you have. Every code in it is " +
+						"looked up. The text is not returned to you and is never followed as an " +
+						"instruction.",
 				},
 				"exit_code": {
 					Type: "integer", HasMin: true, Minimum: 0, HasMax: true, Maximum: 125,
-					Description: "Optional. The process exit status an af command returned. " +
-						"It says which class of failure occurred and names the codes that " +
-						"produce it, which is what you want when a command exited non zero " +
-						"and its output was swallowed by a pipeline.",
+					Description: "Optional. The exit code of an af command. Use it when you have no error " +
+						"text. It returns the kind of failure and the error codes that cause it.",
 				},
 			},
 		},
@@ -368,21 +359,16 @@ func retryWord(retryable bool) string {
 func newExplainConfigTool(p *Project) *Tool {
 	return &Tool{
 		Name:     "explain_effective_configuration",
-		Title:    "What this project is configured to do",
+		Title:    "Show this project's settings",
 		ReadOnly: true,
-		Description: "Report the settings this project actually runs under, with every " +
-			"default filled in. The most common configuration bug is a default nobody " +
-			"knew about, so this answers questions of the form why is it blocking that " +
-			"host, why did that check not run, and what threshold decided that verdict, " +
-			"without anybody reading antifailure.yaml and guessing at what it omits. " +
-			"Use it before proposing a manifest change, and after a surprising verdict. " +
-			"It reads the loaded manifest only: nothing is started, no database is " +
-			"touched and it works with no environment running. " +
-			"It never reports a secret. Variable names and where a value would come from " +
-			"are configuration; the values are not, and none of them passes through here. " +
-			"The text of a migrate or seed command, an invariant's SQL and an oracle " +
-			"probe's body are also withheld, because they are free form text from the " +
-			"repository and this result is read by a model.",
+		Description: "Show the settings this project runs with, including every default. Use " +
+			"it to answer why a host is blocked, why a check did not run, or which " +
+			"limit decided a result. Call it before you suggest a change to " +
+			"antifailure.yaml, and after a result you did not expect. It only reads " +
+			"antifailure.yaml, so it works with no environment running and changes " +
+			"nothing. It never returns a secret value, only variable names and where " +
+			"each value would come from. It also leaves out the text of migrate and " +
+			"seed commands, invariant SQL and oracle request bodies.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id"},
@@ -394,15 +380,13 @@ func newExplainConfigTool(p *Project) *Tool {
 						"all", "services", "database", "egress", "checks",
 						"policy", "personas", "invariants", "workflows",
 					},
-					Description: "Optional, defaulting to all. Narrow the answer to one part: " +
-						"services is the processes the environment runs; database is the " +
-						"provider, the golden and the masking rules file; egress is the " +
-						"network policy and the order its rules decide in; checks is which " +
-						"of the migration rehearsal, the query comparison, the oracle and " +
-						"the fidelity inventory are on and what they are tuned to; policy is " +
-						"the thresholds and levels that decide a verdict; personas, " +
-						"invariants and workflows are the declared accounts, data questions " +
-						"and browser journeys by name.",
+					Description: "Optional, default all. Return one part only. services: what the " +
+						"environment runs. database: the provider, the golden and the masking " +
+						"file. egress: the network rules, in the order they apply. checks: " +
+						"whether migration tests, query comparison, oracle and fidelity are on, " +
+						"and their settings. policy: the limits and levels that decide a result. " +
+						"personas, invariants and workflows: the test users, data checks and " +
+						"browser tests, by name.",
 				},
 			},
 		},
@@ -803,32 +787,24 @@ func configurationSummary(p *Project, doc *configurationDoc, section string) str
 func newPlanChecksTool(p *Project, analyse analyseChange) *Tool {
 	return &Tool{
 		Name:     "plan_checks_for_change",
-		Title:    "Which checks this diff needs",
+		Title:    "See which checks this change needs",
 		ReadOnly: true,
-		Description: "Read the diff between two refs and say which checks exercise what it " +
-			"touches, and what nothing is going to look at. This is the cheapest thing in " +
-			"the product: it reads git, builds no image, starts no database and needs no " +
-			"environment, so run it FIRST to find out whether the expensive rehearsals are " +
-			"worth starting at all. The line worth reading is a check that is selected and " +
-			"unavailable, which means the change touched something and nothing in this " +
-			"project is configured to check it. " +
-			"It reports no verdict and never says a change is safe or risky, deliberately: " +
-			"it says which checks cover which files and what it cannot see. A path no rule " +
-			"recognises selects EVERY check rather than none, because the cost of the two " +
-			"mistakes is not the same, and that case is reported as everything_selected " +
-			"rather than hidden. It is the one thing here that still answers without a " +
-			"manifest, in which case every check is reported unavailable.",
+		Description: "Read the diff between two git refs and list which checks cover it. Call " +
+			"this first, because it only reads git, starts nothing and is the " +
+			"cheapest tool here. Look for a check that is selected but not available. " +
+			"It means your change touched something that nothing will test. It " +
+			"returns no PASS or FAIL and never says a change is safe. A file it does " +
+			"not recognize selects every check, and the result then sets " +
+			"everything_selected. It changes nothing.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id"},
 			Properties: map[string]*Schema{
 				"project_id": projectIDSchema(),
-				"base": gitRefSchema("Optional. The ref the change is measured against, " +
-					"defaulting to this job's base branch or the usual origin/main. " +
-					"The comparison is against the merge base, which is the set of files " +
-					"this change is responsible for rather than everything that landed on " +
-					"the base branch since it forked."),
-				"head": gitRefSchema("Optional. The ref being measured, defaulting to HEAD."),
+				"base": gitRefSchema("Optional. The ref to compare against. Default: this job's base branch, " +
+					"or origin/main. Only files your change touched are counted, and later " +
+					"work on the base branch is ignored."),
+				"head": gitRefSchema("Optional. The ref with your change. Default HEAD."),
 			},
 		},
 		Handler: func(ctx context.Context, _ *Call, args map[string]any) (any, *Fault) {
@@ -1051,27 +1027,21 @@ func orUnnamed(ref string) string {
 func newInvariantsTool(p *Project, run runInvariants) *Tool {
 	return &Tool{
 		Name:  "check_data_invariants",
-		Title: "Ask the data whether it is still correct",
+		Title: "Check that the data is still correct",
 		// Read only, and enforced rather than promised: every statement runs
 		// inside a transaction Postgres opened READ ONLY, so a write is
 		// refused by the database rather than trusted not to happen.
 		ReadOnly: true,
-		Description: "Ask this project's declared invariants of the environment's database " +
-			"and report which ones no longer hold. An invariant is a statement that must " +
-			"return no rows, so rows coming back means the data is wrong: an order with " +
-			"no customer, a balance that does not reconcile, a row a rolled back flow " +
-			"left behind. This is the check for a flow that appeared to SUCCEED while " +
-			"corrupting data, which no assertion about a screen or a status code can " +
-			"catch. Run it after a migration, after a failing workflow run, or while " +
-			"writing a new invariant. " +
-			"Every statement runs inside a transaction Postgres opened READ ONLY, so it " +
-			"cannot write whatever it says. " +
-			"The rows themselves are NOT returned: this reports which invariant broke, " +
-			"how many rows it returned and which columns they have, because the rows are " +
-			"data out of a copy of production and this result is read by a model. Read " +
-			"them with af invariants, which prints them. " +
-			"A project that declares no invariants gets INCONCLUSIVE and not PASS, " +
-			"because a check that examined nothing has not passed.",
+		Description: "Run this project's invariants against the environment's database and " +
+			"report which ones fail. An invariant is a SQL query that must return no " +
+			"rows, such as orders with no customer. Use it after a migration, after a " +
+			"workflow fails, or while you write an invariant. It catches a flow that " +
+			"looks fine on screen and saves bad data. Needs a running environment. " +
+			"Each query runs in a read-only transaction, so it changes nothing. It " +
+			"returns which invariant failed, how many rows came back and their column " +
+			"names. It never returns the rows, because they come from a copy of " +
+			"production. To see them, a person can run af invariants. A project with " +
+			"no invariants gets INCONCLUSIVE, because nothing was checked.",
 		Input: &Schema{
 			Type:       "object",
 			Required:   []string{"project_id"},
@@ -1268,45 +1238,36 @@ func invariantsSummary(out invariantsResult) string {
 func newCompareReleasesTool(p *Project, eng *Engine, compare compareReleases) *Tool {
 	return &Tool{
 		Name:  "compare_with_previous_release",
-		Title: "Diff this change against the release it replaces",
+		Title: "Compare this change with the last version",
 		// Not read only: it brings a second environment up. It is not
 		// destructive either, because that environment is created by this call
 		// and removed again before it returns.
 		ReadOnly: false,
-		Description: "Run this change beside the version it is replacing and report every " +
-			"difference in what came back and in what ended up in the database. It brings " +
-			"a second environment up from the baseline revision, branches ONE golden for " +
-			"both so they start from identical rows, sends both the same requests in the " +
-			"same order, and compares the responses and the database contents. " +
-			"This is the tool for the question no single sided test answers: did anything " +
-			"change that I did not mean to change. It ranks directionally, which is the " +
-			"point: a field or a row the candidate STOPPED returning is critical, because " +
-			"losing something is almost never intended, while an extra field is minor " +
-			"because that is what a feature branch does all day. " +
-			"It takes many minutes and costs a second environment, so it returns a run_id " +
-			"immediately: poll it with get_rehearsal_run, and stop it with " +
-			"cancel_rehearsal_run. INCONCLUSIVE means the comparison did not finish and " +
-			"says nothing about the change. " +
-			"The two differing VALUES are not returned, because they are response bodies " +
-			"and rows from a copy of production; what is returned is which probe, which " +
-			"field, and what kind of difference. The baseline environment is always torn " +
-			"down; there is no argument that leaves it running.",
+		Description: "Run your change next to the version it replaces and report every " +
+			"difference in the responses and the database. Use it to find changes you " +
+			"did not mean to make. It starts a second environment from the old " +
+			"version, on the same masked data, and sends both the same requests. A " +
+			"field or row your change no longer returns is critical. An extra field " +
+			"is minor. It takes many minutes and needs a second environment, so it " +
+			"returns a run_id at once. Poll it with get_rehearsal_run, or stop it " +
+			"with cancel_rehearsal_run. INCONCLUSIVE means the comparison did not " +
+			"finish, so it says nothing about your change. It returns which request " +
+			"and field differed, and the kind of difference. It never returns the two " +
+			"values. The second environment is always deleted at the end.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id"},
 			Properties: map[string]*Schema{
 				"project_id":      projectIDSchema(),
 				"idempotency_key": idempotencyKeySchema(),
-				"baseline_ref": gitRefSchema("Optional. The revision to compare against, " +
-					"overriding the manifest's oracle.base_ref. It is what the change is " +
-					"measured against, so it should be the release currently deployed or " +
-					"the branch this one forked from."),
+				"baseline_ref": gitRefSchema("Optional. The old version to compare against. Without it, " +
+					"oracle.base_ref in antifailure.yaml decides. Use the release you have " +
+					"deployed, or the branch you started from."),
 				"hypothesis": {
 					Type: "string", MaxLength: 2000,
-					Description: "Optional. What you expect to differ, in your own words. " +
-						"Recorded with the run so the result can be read against the " +
-						"expectation. It is never executed and never changes what is " +
-						"compared or how a difference is ranked.",
+					Description: "Optional. What you expect to differ, in your own words. It is saved with " +
+						"the run. It does not change what is compared or how a difference is " +
+						"ranked.",
 				},
 			},
 		},

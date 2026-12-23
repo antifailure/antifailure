@@ -27,8 +27,7 @@ can never touch another's.
 ## The daemon
 
 ```
-AF-RUN-002 The Docker daemon at unix:///var/run/docker.sock could not be
-reached.
+AF-RUN-002 Docker could not be reached at unix:///var/run/docker.sock.
 ```
 
 `af doctor` checks this and everything else about the machine before you need
@@ -117,7 +116,7 @@ services:
 ## An emulator that never starts listening
 
 ```
-AF-RUN-049 The probe emulator started but never accepted a connection at af-emu-probe:8080 within 3m0s, so the environment was torn down.
+AF-RUN-049 The probe emulator started but did not accept connections at af-emu-probe:8080 within 3m0s, so the environment was removed.
 ```
 
 An emulator is a third party container, and starting one is not the same thing
@@ -193,9 +192,9 @@ the same answer.
 
 ```
 AF-RUN-052 The environment's network could not be created, because Docker has
-no address range left to give it: Docker has handed out every address range it
-is allowed to. The daemon holds 30 networks, and 14 of them are Antifailure
-networks with no container attached
+no free address range: Docker has handed out every address range it is allowed
+to. The daemon holds 30 networks, and 14 of them are Antifailure networks with
+no container attached
 ```
 
 Every environment gets two networks, and every network takes one address range
@@ -218,9 +217,10 @@ Docker's daemon settings makes room for more.
 ## Size
 
 ```
-AF-RUN-047 This runtime cannot place the sizes the manifest asks for: service
-"clickhouse" asks for 32Gi of memory per instance and the roomiest node has
-7Gi free, so one instance of it cannot be placed at all
+AF-RUN-047 There is not enough room for the CPU or memory that
+antifailure.yaml asks for: service "clickhouse" asks for 32Gi of memory per
+instance and the roomiest node has 7Gi free, so one instance of it cannot be
+placed at all
 ```
 
 `resources.cpu` and `resources.memory` become the daemon's own cpu and memory

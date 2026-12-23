@@ -196,13 +196,13 @@ const Agents = ({ t }) => {
 const Masking = ({ t }) => {
   const total = 48;
   const done = Math.floor(span(t, 0.4, 3.4) * total);
-  const sealed = t > 4.1;
+  const scanned = t > 4.1;
   return (
     <>
-      <rect x={30} y={26} width={sealed ? 104 : 96} height={26} style={{ fill: sealed ? C.mint : C.off }} />
-      <rect x={40} y={35} width={8} height={8} style={{ fill: sealed ? C.green : C.ink }} />
-      <Text x={56} y={44} size={15} color={sealed ? C.deep : C.ink}>
-        {sealed ? 'Verified' : 'Masking'}
+      <rect x={30} y={26} width={scanned ? 104 : 96} height={26} style={{ fill: scanned ? C.mint : C.off }} />
+      <rect x={40} y={35} width={8} height={8} style={{ fill: scanned ? C.green : C.ink }} />
+      <Text x={56} y={44} size={15} color={scanned ? C.deep : C.ink}>
+        {scanned ? 'Verified' : 'Masking'}
       </Text>
       <Text x={560} y={44} size={15} color={C.mute} textAnchor="end">
         {`${done}/${total} chunks`}
@@ -247,7 +247,7 @@ const PARTS = [
   ['postgres', 'masked copy'],
   ['api', 'built from the PR'],
   ['worker', 'built from the PR'],
-  ['network', 'sealed, no route out'],
+  ['network', 'blocked by default'],
 ];
 const Pill = ({ x, y, label, active = true, icon = true }) => (
   <g transform={`translate(${x} ${y})`}>

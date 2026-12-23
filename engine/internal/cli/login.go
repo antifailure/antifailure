@@ -140,25 +140,18 @@ func newLoginCommand(e *Env) *cobra.Command {
 		Use:   "login",
 		Short: "Sign in to a control plane from this terminal",
 		Long: strings.TrimSpace(`
-Signs this machine in to a control plane using the device authorization grant.
+Connects this machine to a control plane, the hosted or self-hosted server
+behind the Antifailure console. It prints a short code and opens a browser.
+Approve the code there to finish.
 
-af login prints a short code and opens a browser. Approve it there, and the
-token arrives here over TLS and goes straight into the operating system's
-credential store. The credential is never shown, never copied through a
-clipboard, and never written to a shell history file.
+The token is saved in your operating system's credential store and is never
+printed. By default it can read environments and runs, and write events. It
+cannot manage members, change policy or use a provider key.
 
-By default the token can read environments and runs and write events, and
-nothing else: it cannot manage members, change policy, or touch a provider key.
+Use --scope to ask for more, such as providers.write or tokens.manage. The
+approval page shows what you asked for. No scope can read a stored key back.
 
---scope asks for more. The scope is shown on the screen where the login is
-approved, so nobody grants a capability without seeing the words:
-
-  af login --scope providers.write
-
-Nothing reads a key back. There is no scope for it, because storing a secret and
-retrieving one are different capabilities and a terminal needs only the first.
-
-Run af logout to remove it from this machine and revoke it everywhere.`),
+Run 'af logout' to remove the token and revoke it.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
@@ -307,11 +300,11 @@ Run af logout to remove it from this machine and revoke it everywhere.`),
 		},
 	}
 	cmd.Flags().StringVar(&baseURL, "control-plane", "",
-		"The control plane to sign in to (default: AF_CONTROL_PLANE_URL, or the hosted instance)")
+		"Address of the control plane to sign in to (default: AF_CONTROL_PLANE_URL, or the hosted one)")
 	cmd.Flags().BoolVar(&noBrowser, "no-browser", false,
-		"Do not try to open a browser; print the address instead")
+		"Print the address without opening a browser")
 	cmd.Flags().StringSliceVar(&scopes, "scope", nil,
-		"Ask for a capability beyond the default, e.g. providers.write. Repeatable.")
+		"Ask for an extra permission, such as providers.write. Repeatable")
 	return cmd
 }
 
@@ -352,17 +345,13 @@ func newLogoutCommand(e *Env) *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "logout",
-		Short: "Remove this machine's credential and revoke it",
+		Short: "Sign out and revoke this machine's token",
 		Long: strings.TrimSpace(`
-Removes the stored token and tells the control plane to revoke it.
+Deletes the saved token from this machine and tells the control plane to revoke
+it, so a copy of the token stops working too.
 
-Both halves matter. Removing it locally stops this machine using it; revoking
-it stops anybody who copied it. A logout that only deleted the local copy would
-leave a working credential in whatever backup or screen recording captured it.
-
-If the control plane cannot be reached, the local credential is still removed
-and the command says the revocation did not happen, so nobody is left believing
-a token is dead when it is not.`),
+If the control plane cannot be reached, the token is still deleted here. The
+command then tells you it was not revoked.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
@@ -421,7 +410,7 @@ a token is dead when it is not.`),
 		},
 	}
 	cmd.Flags().StringVar(&baseURL, "control-plane", "",
-		"The control plane to sign out of (default: AF_CONTROL_PLANE_URL, or the hosted instance)")
+		"Address of the control plane to sign out of (default: AF_CONTROL_PLANE_URL, or the hosted one)")
 	return cmd
 }
 
@@ -431,16 +420,11 @@ func newWhoamiCommand(e *Env) *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "whoami",
-		Short: "Who this machine is signed in as",
+		Short: "Show who this machine is signed in as",
 		Long: strings.TrimSpace(`
-Asks the control plane who the stored token belongs to.
-
-It asks rather than reading the stored copy, because the stored copy is what
-this machine believed at login time and the control plane is what is true now.
-A token whose membership has been removed still looks perfectly good on disk,
-and reporting it would tell somebody they have access they do not have.
-
---offline reports the stored copy without a network call, and says so.`),
+Asks the control plane who the saved token belongs to, so you see whether it
+still works. Use --offline to read the saved details without a network call.
+Those can be out of date.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
@@ -519,9 +503,9 @@ and reporting it would tell somebody they have access they do not have.
 		},
 	}
 	cmd.Flags().StringVar(&baseURL, "control-plane", "",
-		"The control plane to ask (default: AF_CONTROL_PLANE_URL, or the hosted instance)")
+		"Address of the control plane to ask (default: AF_CONTROL_PLANE_URL, or the hosted one)")
 	cmd.Flags().BoolVar(&offline, "offline", false,
-		"Report the stored credential without asking the control plane")
+		"Show the saved details without asking the control plane")
 	return cmd
 }
 

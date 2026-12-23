@@ -285,8 +285,8 @@ func TestEnvPrune_FlagsExistAndDryRunBeatsYes(t *testing.T) {
 func TestEnvPrune_HelpSaysABareRunRemovesNothing(t *testing.T) {
 	t.Parallel()
 	long := prose(newEnvPruneCommand(&Env{}).Long)
-	require.Contains(t, long, "Run bare, it removes nothing.")
-	require.Contains(t, long, "Removal needs --yes")
+	require.Contains(t, long, "Without --yes it removes nothing.")
+	require.Contains(t, long, "Add --yes to remove what it listed.")
 	require.NotContains(t, long, "prints what it would do before doing it")
 }
 
@@ -381,7 +381,7 @@ func TestEnvReap_FlagsExist(t *testing.T) {
 	cmd := newEnvReapCommand(&Env{})
 	require.NotNil(t, cmd.Flags().Lookup("yes"))
 	require.NotNil(t, cmd.Flags().Lookup("dry-run"))
-	require.Contains(t, prose(cmd.Long), "Run bare, it lists them and removes nothing")
+	require.Contains(t, prose(cmd.Long), "Without --yes it lists them and removes nothing")
 }
 
 // ---------------------------------------------------------------------------

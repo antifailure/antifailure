@@ -75,37 +75,26 @@ export function GET() {
   );
   lines.push("");
 
-  lines.push("## The whole thing in four commands, five with a production database");
+  lines.push("## Get started");
+  lines.push("");
+  lines.push("You need Docker. You do not need an account.");
   lines.push("");
   lines.push("```bash");
   lines.push("curl -fsSL https://antifailure.dev/install.sh | sh");
-  lines.push("af init            # reads your repo, writes antifailure.yaml");
-  lines.push("af golden refresh  # only if the manifest names a production database: set");
-  lines.push("                   # that variable first, and this makes the masked copy once");
-  lines.push("af up              # database branch from the golden, built services, sealed network");
-  lines.push("af test            # agents run your workflows and return verdicts with evidence");
-  lines.push("af down            # every resource it created, gone");
+  lines.push("cd your-project");
+  lines.push("af setup   # writes antifailure.yaml, starts a twin, runs your tests");
   lines.push("```");
   lines.push("");
-  lines.push(
-    "On Windows, install from PowerShell with `irm https://antifailure.dev/install.ps1 | iex`;",
-    "the commands after it are the same.",
-  );
+  lines.push("On Windows, install with `irm https://antifailure.dev/install.ps1 | iex` in PowerShell.");
+  lines.push("After that, `af up` starts a twin, `af test` tests your change, and `af down` deletes");
+  lines.push("the twin. To test with a masked copy of your production database, set the variable");
+  lines.push("named in `database.source_url_env`, then run `af golden refresh` before `af up`.");
+  lines.push("If you are unsure what to run next, `af start` tells you.");
   lines.push("");
   lines.push(
-    "af init writes database.source_url_env only when the repository already names its",
-    "production variable. With no source, or once a verified golden for the project exists",
-    "on the machine, af up is the next command. af start reports every step as observed on",
-    "the machine and names the next one.",
-  );
-  lines.push("");
-  lines.push(
-    "The installer puts af under ~/.antifailure and puts that on your PATH by appending",
-    "one line to the startup file the login shell reads, printing the line and naming",
-    "the file. AF_NO_MODIFY_PATH=1 declines it. The terminal that ran the installer",
-    "needs the one line it prints, because a running shell cannot see a file written a",
-    "second ago. In GitHub Actions it writes GITHUB_PATH instead and touches no",
-    "profile, so a later step finds af without a flag.",
+    "The installer puts af in ~/.antifailure and adds one line to your shell's startup file",
+    "so new terminals find it. Set AF_NO_MODIFY_PATH=1 to skip that. In GitHub Actions it",
+    "writes to GITHUB_PATH.",
   );
   lines.push("");
 

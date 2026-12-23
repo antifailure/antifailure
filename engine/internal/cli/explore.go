@@ -62,29 +62,20 @@ func newExploreCommand(e *Env) *cobra.Command {
 	var steer exploreFlags
 	cmd := &cobra.Command{
 		Use:   "explore",
-		Short: "Send agents at a goal with no declared workflow",
+		Short: "Send an AI agent to use your app and note what is confusing",
 		Long: strings.TrimSpace(`
-An exploration is a goal without a script. The agent reads each page through
-the accessibility tree, chooses somewhere to go, and writes down every place
-the application cost it effort. It answers the question a workflow cannot ask:
-nothing broke, so why would somebody give up here.
+You give a goal, such as "upgrade to a paid plan", with no steps. An agent
+works toward it in a real browser and writes down each place your app made
+that hard. Goals are listed under explore in antifailure.yaml.
 
-It cannot fail your build. Nobody declared what should happen on the pages it
-wanders onto, so a finding is an observation and never a red mark. Only a run
-that could not start is reported as blocked.
+Findings are observations and never fail the command. A run that could not
+start is reported as blocked. Each finding comes with the command that repeats
+it, because the same seed makes the same choices.
 
-Every choice comes from the goal's seed, so the same seed takes the same path
-and every finding arrives with the command that replays it.
-
-The manifest's goal is the default and the flags below override it for one run,
-without writing anything: explore as a different persona, from a different
-page, in a different window, for a different budget. A viewport of phone is
-390x844 with a mobile user agent and a touch screen, tablet is 768x1024,
-desktop is 1440x900, and WIDTHxHEIGHT is any size between 320 and 3840 a side.
-A budget is a step count such as 8 or a duration such as 5m. A persona the
-manifest does not declare is refused, and the refusal names the ones it does.
-The report and the artifacts record the persona, the start path and the
-viewport that were actually used.`),
+Flags change the goal for one run and write nothing. --viewport takes phone
+(390x844 with touch), tablet (768x1024), desktop (1440x900), or a size such as
+1024x600, from 320 to 3840 a side. --budget takes a number of steps such as 8,
+or a time such as 5m. --persona takes a test user from antifailure.yaml.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			steering, err := steer.options()
@@ -120,24 +111,24 @@ viewport that were actually used.`),
 			return nil
 		},
 	}
-	cmd.Flags().StringArrayVar(&only, "only", nil, "Explore just these goals, by name")
+	cmd.Flags().StringArrayVar(&only, "only", nil, "Explore only these goals, by name")
 	cmd.Flags().StringVar(&seed, "seed", "",
-		"Replay with this seed rather than the one the manifest declares")
-	cmd.Flags().BoolVar(&headed, "headed", false, "Show the browser rather than running it hidden")
+		"Repeat a run with this seed, overriding the one in antifailure.yaml")
+	cmd.Flags().BoolVar(&headed, "headed", false, "Show the browser window")
 	cmd.Flags().BoolVar(&emit, "emit-workflow", false,
-		"Print the workflow block that replays what was explored, instead of the report")
+		"Print a workflow that repeats what was explored, in place of the report")
 	cmd.Flags().StringVar(&runner, "runner", "", "Path to the runner's entry point")
-	cmd.Flags().StringVar(&branch, "branch", "", "Branch to run against, defaulting to the checked out one")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to use (default: the current branch)")
 	cmd.Flags().StringVar(&steer.persona, "persona", "",
-		"Explore as this declared persona rather than the goal's")
+		"Explore as this test user from antifailure.yaml")
 	cmd.Flags().StringVar(&steer.start, "start", "",
-		"Begin at this path rather than the goal's start_path, such as /settings/billing")
+		"Start at this path, such as /settings/billing")
 	cmd.Flags().StringVar(&steer.viewport, "viewport", "",
-		"Window to explore in: phone (390x844, mobile), tablet (768x1024), desktop (1440x900), or WIDTHxHEIGHT")
+		"Window size: phone (390x844, mobile), tablet (768x1024), desktop (1440x900), or WIDTHxHEIGHT")
 	cmd.Flags().StringVar(&steer.budget, "budget", "",
-		"Most this run may spend: a step count such as 8, or a duration such as 5m")
+		"The most this run may use: a number of steps such as 8, or a time such as 5m")
 	cmd.Flags().StringVar(&steer.focus, "focus", "",
-		"A sentence about what to attend to; its words decide which controls are pressed first")
+		"A sentence about what to look at. Its words decide which controls the agent tries first")
 	return cmd
 }
 

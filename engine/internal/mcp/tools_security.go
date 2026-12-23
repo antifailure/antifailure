@@ -23,15 +23,15 @@ import (
 func newReadSecurityFindingsTool(p *Project, store *Store) *Tool {
 	return &Tool{
 		Name:     "read_security_findings",
-		Title:    "Read security findings",
+		Title:    "Read the security findings of a run",
 		ReadOnly: true,
-		Description: "Read the security findings a rehearsal produced, grouped by family " +
-			"and filterable by family, level and location. Each finding carries a rule, a " +
-			"level, a title, a bounded description, a fix and a location, and NEVER the " +
-			"offending request body, response or row: those stay in the copy of production " +
-			"the run drove. Give a run_id, or omit it for the latest finished run. The loop " +
-			"is: read a finding's rule, fix and where, change the code, re-run the rehearsal, " +
-			"and read again, rather than scraping the pull request comment.",
+		Description: "Read the security findings of a finished run, grouped by family. Use it " +
+			"to fix them: read a finding, change the code, run the test again, then " +
+			"read again. Give a run_id, or leave it out for your latest finished run. " +
+			"You can filter by family, level and location. Each finding has a rule, a " +
+			"level, a title, a description, a fix and a location. It NEVER returns " +
+			"the request body, the response or the database row. It starts no new run " +
+			"and changes nothing.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id"},
@@ -39,9 +39,9 @@ func newReadSecurityFindingsTool(p *Project, store *Store) *Tool {
 				"project_id": projectIDSchema(),
 				"run_id": {
 					Type: "string", MaxLength: 64, MinLength: 8, Pattern: `run_[0-9a-f]{32}`,
-					Description: "Optional. The run to read. Omit it for the latest finished " +
-						"run this client submitted for this project. A run belonging to another " +
-						"project or client reads as not found.",
+					Description: "Optional. The run to read. Leave it out for the latest finished run you " +
+						"started for this project. A run from another project or client is " +
+						"reported as not found.",
 				},
 				"family": {
 					Type: "string", MaxLength: 40,
@@ -49,24 +49,23 @@ func newReadSecurityFindingsTool(p *Project, store *Store) *Tool {
 						"authz", "injection", "ssrf", "side_effect", "canary_leak",
 						"db_security", "headers", "supply_chain", "secret_exposure",
 					},
-					Description: "Optional. Return only findings from this security family, " +
-						"which is the segment after security. in a rule: security.authz.idor " +
-						"is the authz family.",
+					Description: "Optional. Only findings from this family. The family is the middle part " +
+						"of a rule: security.authz.idor is in the authz family.",
 				},
 				"level": {
 					Type: "string", MaxLength: 8, Enum: []string{"fail", "warn"},
-					Description: "Optional. Return only findings at this level. Findings at " +
-						"ignore are never returned, so the two values are fail and warn.",
+					Description: "Optional. Only findings at this level, fail or warn. Findings set to " +
+						"ignore are never returned.",
 				},
 				"target_ref": {
 					Type: "string", MaxLength: 400,
-					Description: "Optional. Return only findings at this location, matched " +
-						"against the finding's where: a route, a table or a header name.",
+					Description: "Optional. Only findings at this location, such as a route, a table or a " +
+						"header name. It is matched against the finding's where field.",
 				},
 				"cursor": {
 					Type: "string", MaxLength: 256,
-					Description: "Optional. The cursor from a previous response, to read the " +
-						"next page of findings.",
+					Description: "Optional. The cursor from the last response, to get the next page of " +
+						"findings.",
 				},
 			},
 		},
