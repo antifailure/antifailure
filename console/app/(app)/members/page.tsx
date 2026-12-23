@@ -209,7 +209,7 @@ function Invitations({ csrf, mayManage }: { csrf: string; mayManage: boolean }) 
   return (
     <Card
       title="Invitations"
-      note="People who have been asked to join and have not yet. A link expires after fourteen days."
+      note="People who were invited and have not joined yet. A link expires after fourteen days."
       actions={mayManage ? undefined : null}
     >
       {mayManage ? (
@@ -225,9 +225,8 @@ function Invitations({ csrf, mayManage }: { csrf: string; mayManage: boolean }) 
           if (open.length === 0 && closed.length === 0) {
             return (
               <Empty title="No invitations">
-                Somebody who is not in your GitHub organization joins through an invitation. A
-                finance person who needs the billing page, or a contractor, never appears on the
-                Sync from GitHub list.
+                Invite anybody who is not in your GitHub organization, such as a contractor.
+                They appear here until they join.
               </Empty>
             );
           }
@@ -356,7 +355,7 @@ function Invitations({ csrf, mayManage }: { csrf: string; mayManage: boolean }) 
       >
         <p>
           The link sent to <span className="font-medium text-ink">{revoking?.email}</span> stops
-          working. Nobody is removed: they were never here.
+          working. They have not joined, so nobody loses access.
         </p>
       </Confirm>
     </Card>
@@ -546,8 +545,8 @@ function Members() {
               const live = withoutRemoved(rows, removed);
               return live.length === 0 ? (
                 <Empty title="No members">
-                  Membership follows a GitHub App installation, so this fills when the app reports
-                  who belongs to the organization. Anybody else joins by invitation.
+                  Members appear here when you install the GitHub App. You can also invite
+                  people by email.
                 </Empty>
               ) : (
                 <TableWrap>
@@ -667,8 +666,7 @@ function Members() {
         }}
       >
         <p>
-          They lose access to this organization now, and every session they have signed in with
-          stops working on its next request.
+          They lose access now. Every session they have stops working on its next request.
         </p>
         <p>
           Their account is not deleted and nothing they built is removed. If they are still in your

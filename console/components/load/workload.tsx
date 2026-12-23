@@ -127,7 +127,7 @@ function Start({
                     className="inline-flex h-11 items-center justify-center rounded-md bg-ink px-4 text-[14px] font-medium text-white transition-colors hover:bg-[#2b2b2b]"
                     href="/environments"
                   >
-                    Ask for an environment
+                    Start an environment
                   </a>
                 }
               >

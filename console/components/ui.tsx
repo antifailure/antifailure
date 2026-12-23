@@ -1033,7 +1033,7 @@ export function Loaded<T>({
       className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-rule bg-[rgba(138,90,0,0.12)] px-4 py-3"
     >
       <p className="text-[12.5px] leading-5 text-ink">
-        Could not refresh. Showing the last answer. {state.refreshError.message}
+        Could not refresh. This may be out of date. {state.refreshError.message}
       </p>
       <Button onClick={state.reload}>Try again</Button>
     </div>

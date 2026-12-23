@@ -66,13 +66,13 @@ function Integrity() {
     <Loaded state={state} line skeleton={<Bar className="h-5 w-56" />}>
       {(chain) => (
         <div className="flex flex-wrap items-center gap-3">
-          <Badge tone={chain.ok ? "pass" : "fail"}>{chain.ok ? "chain intact" : "chain broken"}</Badge>
+          <Badge tone={chain.ok ? "pass" : "fail"}>{chain.ok ? "log verified" : "log altered"}</Badge>
           <span className="text-[12.5px] text-muted">
             {chain.entries.toLocaleString()} entries
             {chain.head ? (
               <>
                 {" "}
-                &middot; head <span className="font-mono">{chain.head.slice(0, 12)}</span>
+                &middot; latest <span className="font-mono">{chain.head.slice(0, 12)}</span>
               </>
             ) : null}
           </span>
@@ -175,7 +175,7 @@ function Audit() {
   return (
     <Page
       title="Audit"
-      lede="Every action this organization has taken, hash-chained so a later edit to an earlier entry is detectable."
+      lede="Every action this organization has taken, in a log that shows if an entry was changed."
       actions={mayExport ? <Exporter /> : null}
     >
       {mayExport ? <div className="mb-5">{<Integrity />}</div> : null}
@@ -207,8 +207,8 @@ function Audit() {
                 action={action ? <Button onClick={clearFilter}>Clear the filter</Button> : undefined}
               >
                 {action
-                  ? "Clear the filter to see everything the log holds."
-                  : "The log fills as people and machines act on this organization."}
+                  ? "Clear the filter to see every entry."
+                  : "Actions by people and machines in this organization appear here."}
               </Empty>
             ) : (
               <>
