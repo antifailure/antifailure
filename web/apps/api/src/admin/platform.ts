@@ -48,12 +48,11 @@
 // the replacement themselves with `af token create`. The console says exactly
 // that rather than offering a button that would have to lie.
 //
-// There is no outbound webhook anything. This product has no outbound webhook
-// subscription table, no delivery attempt table for one, and no signing secret
-// store. What it has is two INBOUND delivery ledgers, github_deliveries and
-// billing_events, which record what arrived here and whether it was handled. A
-// delivery log is what an operator opens this page for; drawing an outbound one
-// over an inbound table would answer the wrong question confidently.
+// The outbound webhooks of 0053 are not on this page. alert_messages records what
+// was sent to a customer's own address, and the customer reads it on their Alerts
+// page. What an operator opens this page for is the two INBOUND delivery ledgers,
+// github_deliveries and billing_events, which record what arrived here and
+// whether it was handled.
 //
 // SCIM tokens are not listed. scim_tokens has existed since 0014 and nothing
 // under src/ reads it, so a SCIM token authenticates nothing today. Listing one

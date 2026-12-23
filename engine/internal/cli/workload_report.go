@@ -113,6 +113,11 @@ type hostedReporter struct {
 	wg      sync.WaitGroup
 }
 
+// scheduledRun reports whether the control plane's timer asked for this run. The
+// timer passes the identifier through the dispatch, and nothing else has this
+// prefix. web/apps/api/src/alerts/scheduled.ts writes it.
+func scheduledRun(runID string) bool { return strings.HasPrefix(runID, "scheduled-") }
+
 // newHostedReporter builds the reporter, or returns nil when this engine has no
 // control plane to report to.
 //
@@ -120,7 +125,7 @@ type hostedReporter struct {
 // telemetry makes: a run on a laptop reports to nobody and is not broken. An
 // error here is a control plane that is configured and unusable, which is worth
 // saying out loud.
-func newHostedReporter(e *Env, stateDir, envID string) (*hostedReporter, error) {
+func newHostedReporter(e *Env, stateDir, envID, runID string) (*hostedReporter, error) {
 	origin := controlPlaneFor(e, "")
 	token := controlplane.TokenFromEnvironment(func(k string) (string, bool) {
 		v := e.Getenv(k)
@@ -132,12 +137,27 @@ func newHostedReporter(e *Env, stateDir, envID string) (*hostedReporter, error) 
 		// which is the same gap telemetry had.
 		token = storedToken(e, origin)
 	}
-	if token == "" {
+	// A run of the timer may prove itself with the job's own GitHub identity, so
+	// that a repository needs no secret for it. Only a run of the timer: another
+	// run is held under a lease by the token that claimed it, and an identity is
+	// traded for a new token every few minutes, which would lose the lease and
+	// stop the work.
+	var renew func(context.Context) (string, error)
+	lookup := func(k string) (string, bool) { v := e.Getenv(k); return v, v != "" }
+	if token == "" && scheduledRun(runID) && controlplane.WorkflowIdentityAvailable(lookup) {
+		renew = func(ctx context.Context) (string, error) {
+			return controlplane.TokenFromWorkflowIdentity(ctx, controlplane.WorkflowIdentityOptions{
+				Lookup: lookup, BaseURL: origin,
+			})
+		}
+	}
+	if token == "" && renew == nil {
 		return nil, nil
 	}
 	client, err := controlplane.New(controlplane.Options{
 		BaseURL:  origin,
 		Token:    token,
+		Renew:    renew,
 		Clock:    e.Clock,
 		Redactor: e.Redactor,
 	})

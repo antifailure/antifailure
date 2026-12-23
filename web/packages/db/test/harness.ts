@@ -471,6 +471,27 @@ export async function seedTenant(admin: postgres.Sql, label: string): Promise<Fi
     INSERT INTO github_deliveries (delivery_id, org_id, account_login, event, action)
     VALUES (${`delivery-${slug}`}, ${orgId}, ${slug}, 'pull_request', 'opened')`
 
+  // A timer, one run of it, a place to send results, what it was told and one
+  // message (0053).
+  const [schedule] = await admin<{ id: string }[]>`
+    INSERT INTO check_schedules (org_id, repository_id, at_minute, time_zone, next_fire_at)
+    VALUES (${orgId}, ${repoId}, 150, 'Europe/Berlin', now() + interval '1 day') RETURNING id`
+  await admin`
+    INSERT INTO scheduled_check_runs
+      (org_id, repository_id, schedule_id, due_at, branch, workflow_file, state, look_at)
+    VALUES (${orgId}, ${repoId}, ${schedule!.id}, now(), 'main', 'antifailure.yml', 'finished', now())`
+  const [channel] = await admin<{ id: string }[]>`
+    INSERT INTO alert_channels
+      (org_id, repository_id, kind, host, last4, ciphertext, nonce, key_version, fingerprint)
+    VALUES (${orgId}, ${repoId}, 'webhook', 'receiver.example', 'hook', ${randomBytes(48)},
+            ${randomBytes(12)}, 'v1', ${`fp-${slug}`}) RETURNING id`
+  await admin`
+    INSERT INTO alert_states (org_id, channel_id, branch, subject, failing, since)
+    VALUES (${orgId}, ${channel!.id}, 'main', 'workflow:sign-up', true, now())`
+  await admin`
+    INSERT INTO alert_messages (org_id, channel_id, body, look_at, created_at)
+    VALUES (${orgId}, ${channel!.id}, '{"type":"test"}'::jsonb, now(), now())`
+
   await admin`SELECT roll_up_environment_usage(clock_timestamp())`
 
   return {

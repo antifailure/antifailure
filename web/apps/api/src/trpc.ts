@@ -22,6 +22,7 @@ import type { Billing } from './billing/index.ts'
 import type { Analytics } from './analytics/record.ts'
 import { CATALOG } from './analytics/catalog.ts'
 import type { Message as MailMessage } from './auth/mail.ts'
+import type { Keyring } from './providers/seal.ts'
 import {
   HOSTED_ACCESS_MESSAGE,
   HOSTED_GATE_EXEMPT,
@@ -79,6 +80,12 @@ export interface Context {
   mailer: { send(message: MailMessage): Promise<void> } | null
   /** What the product calls itself in a message. */
   productName: string
+  /**
+   * What seals the address an alert goes to, or null when this installation has
+   * no sealing key. Then such an address cannot be stored, and the route that
+   * would store one says so.
+   */
+  keyring?: Keyring | null
   /**
    * The analytics recorder. Never null: when no surrogate secret is configured
    * it records nothing and every method still works, so a producer never has to

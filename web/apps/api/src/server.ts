@@ -3690,6 +3690,7 @@ export function createServer(options: ServerOptions) {
           // misconfigured.
           mailer: options.emailSignIn?.mailer ?? null,
           productName: options.emailSignIn?.productName ?? 'Antifailure',
+          keyring: options.keyring ?? null,
           analytics,
           analyticsOperatorOrgSlug: options.analyticsOperatorOrgSlug ?? null,
           hostedRequiredPlan,

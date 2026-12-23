@@ -63,6 +63,7 @@ describe('rotating the sealing key', { skip: (await available()) ? false : 'no P
     await api.admin`DELETE FROM provider_keys`
     await api.admin`DELETE FROM provider_budgets`
     await api.admin`DELETE FROM audit_stream_destinations`
+    await api.admin`DELETE FROM alert_channels`
   })
 
   const actor = { actorUserId: null, actorLabel: 'a rotation test', analytics: testAnalytics() }

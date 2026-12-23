@@ -74,6 +74,8 @@ import {
 import { POSTHOG_REGIONS, postHogRegionFrom, postHogSummary } from './analytics/posthog.ts'
 import { createPostHogSink, postHogSinkSummary } from './analytics/posthog-sink.ts'
 import { agentrailConfigFrom, agentrailSummary, startAgentrail } from './analytics/agentrail.ts'
+import { createSender } from './alerts/send.ts'
+import { startAlertsWorker } from './alerts/worker.ts'
 import { startWebsiteRefreshWorker } from './website-refresh.ts'
 import { ArtifactStores } from './artifacts/store.ts'
 import { PostgresArtifactStore } from './artifacts/postgres-store.ts'
@@ -663,6 +665,19 @@ export async function startControlPlane(hooks: BootHooks = {}): Promise<ControlP
       })
     : null
 
+  // The timer of each repository, and what is sent when a check changes. See
+  // alerts/worker.ts. On the application pool, so it runs on every installation.
+  const alerts = startAlertsWorker({
+    pool,
+    clock: systemClock,
+    github,
+    send: createSender(),
+    keyring,
+    mailer: emailSignIn?.mailer ?? null,
+    hostedRequiredPlan,
+    consoleBase: appBaseUrl ?? null,
+  })
+
   // Partitions, kept ahead of the writes. Skipped when this process is not the
   // one that owns the schema, because it is DDL and needs the migration role.
   // An installation that runs migrations from a separate job sets
@@ -874,6 +889,7 @@ export async function startControlPlane(hooks: BootHooks = {}): Promise<ControlP
         // deploy, and a deploy is exactly when an operator is looking.
         void Promise.resolve()
           .then(() => websiteRefresh?.stop())
+          .then(() => alerts.stop())
           .then(() => hooks.beforeClose?.())
           .then(() => failures.flush())
           .catch((err) => console.error('failure store flush on shutdown', err))
@@ -902,6 +918,7 @@ export async function startControlPlane(hooks: BootHooks = {}): Promise<ControlP
           }
           void Promise.resolve()
             .then(() => websiteRefresh?.stop())
+          .then(() => alerts.stop())
             .then(() => hooks.beforeClose?.())
             .then(() => failures.flush())
             .catch((err) => console.error('failure store flush on close', err))

@@ -1725,6 +1725,99 @@ export const customRoleGrants = pgTable('custom_role_grants', {
   index('custom_role_grants_role_idx').on(t.roleId),
 ])
 
+/* ---------------------------------------------------------------------------
+ * Checks on a timer, and who is told (0053)
+ * ------------------------------------------------------------------------- */
+
+export const checkSchedules = pgTable('check_schedules', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  orgId: uuid('org_id').notNull().references(() => organizations.id, { onDelete: 'cascade' }),
+  repositoryId: uuid('repository_id').notNull().unique().references(() => repositories.id, { onDelete: 'cascade' }),
+  atMinute: integer('at_minute').notNull(),
+  timeZone: text('time_zone').notNull(),
+  workflows: text('workflows').array().notNull(),
+  workflowFile: text('workflow_file').notNull().default('antifailure.yml'),
+  nextFireAt: timestamp('next_fire_at', { withTimezone: true }).notNull(),
+  createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index('check_schedules_org_idx').on(t.orgId),
+])
+
+export const scheduledCheckRuns = pgTable('scheduled_check_runs', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  orgId: uuid('org_id').notNull().references(() => organizations.id, { onDelete: 'cascade' }),
+  repositoryId: uuid('repository_id').notNull().references(() => repositories.id, { onDelete: 'cascade' }),
+  scheduleId: uuid('schedule_id').references(() => checkSchedules.id, { onDelete: 'set null' }),
+  dueAt: timestamp('due_at', { withTimezone: true }).notNull(),
+  branch: text('branch').notNull(),
+  workflows: text('workflows').array().notNull(),
+  workflowFile: text('workflow_file').notNull(),
+  state: text('state').notNull().default('starting'),
+  verdict: text('verdict'),
+  rules: jsonb('rules').notNull().default([]),
+  detail: text('detail'),
+  attempts: integer('attempts').notNull().default(0),
+  lookAt: timestamp('look_at', { withTimezone: true }).notNull(),
+  startedAt: timestamp('started_at', { withTimezone: true }),
+  finishedAt: timestamp('finished_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex('scheduled_check_runs_schedule_id_due_at_key').on(t.scheduleId, t.dueAt),
+  index('scheduled_check_runs_org_idx').on(t.orgId),
+  index('scheduled_check_runs_repository_idx').on(t.repositoryId, t.branch, t.dueAt),
+])
+
+export const alertChannels = pgTable('alert_channels', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  orgId: uuid('org_id').notNull().references(() => organizations.id, { onDelete: 'cascade' }),
+  repositoryId: uuid('repository_id').notNull().references(() => repositories.id, { onDelete: 'cascade' }),
+  kind: text('kind').notNull(),
+  branch: text('branch'),
+  userId: uuid('user_id'),
+  host: text('host'),
+  last4: text('last4'),
+  ciphertext: bytea('ciphertext'),
+  nonce: bytea('nonce'),
+  keyVersion: text('key_version'),
+  fingerprint: text('fingerprint'),
+  createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index('alert_channels_org_idx').on(t.orgId),
+  index('alert_channels_repository_idx').on(t.repositoryId),
+])
+
+export const alertStates = pgTable('alert_states', {
+  orgId: uuid('org_id').notNull().references(() => organizations.id, { onDelete: 'cascade' }),
+  channelId: uuid('channel_id').notNull().references(() => alertChannels.id, { onDelete: 'cascade' }),
+  branch: text('branch').notNull(),
+  subject: text('subject').notNull(),
+  failing: boolean('failing').notNull(),
+  since: timestamp('since', { withTimezone: true }).notNull(),
+}, (t) => [
+  primaryKey({ columns: [t.channelId, t.branch, t.subject] }),
+  index('alert_states_org_idx').on(t.orgId),
+])
+
+export const alertMessages = pgTable('alert_messages', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  orgId: uuid('org_id').notNull().references(() => organizations.id, { onDelete: 'cascade' }),
+  channelId: uuid('channel_id').notNull().references(() => alertChannels.id, { onDelete: 'cascade' }),
+  seq: bigint('seq', { mode: 'number' }).generatedAlwaysAsIdentity(),
+  body: jsonb('body').notNull(),
+  state: text('state').notNull().default('waiting'),
+  attempts: integer('attempts').notNull().default(0),
+  lookAt: timestamp('look_at', { withTimezone: true }).notNull(),
+  lastError: text('last_error'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+  sentAt: timestamp('sent_at', { withTimezone: true }),
+}, (t) => [
+  index('alert_messages_org_idx').on(t.orgId),
+  index('alert_messages_channel_idx').on(t.channelId, t.seq),
+])
+
 export const tenantScopedTables = [
   environmentUsage, environmentUsageDaily, usageRollupState,
   members, githubInstallations, repositories, environments, goldenVersions,
@@ -1747,6 +1840,8 @@ export const tenantScopedTables = [
 
   customRoles, customRolePermissions, repositoryGroups, repositoryGroupMembers,
   customRoleGrants,
+
+  checkSchedules, scheduledCheckRuns, alertChannels, alertStates, alertMessages,
 ] as const
 
 /* ---------------------------------------------------------------------------

@@ -82,6 +82,7 @@ import type { Clock } from '../clock.ts'
 import type { WorkloadKind } from './bodies.ts'
 import { decodeReport, writeReport, ReportRefused } from './results.ts'
 import { settleCancelForRun } from './commands.ts'
+import { projectScheduledEvent, scheduledRunIdOf } from '../alerts/scheduled.ts'
 
 /** The event types this file handles. Exported so ingest.ts declares them in
  *  one place and the drift test on the engine side reads that one place. */
@@ -127,6 +128,10 @@ export async function projectWorkloadEvent(
 ): Promise<string | null> {
   const payload = event.payload ?? {}
   const runId = typeof payload.workload_run_id === 'string' ? payload.workload_run_id.trim() : ''
+  const scheduled = scheduledRunIdOf(runId)
+  if (scheduled !== null) {
+    return projectScheduledEvent(db, clock.now(), scheduled, { type: event.type, payload })
+  }
   if (!UUID.test(runId)) {
     return (
       'Stored, but this event carries no workload_run_id that could name a run. Every ' +

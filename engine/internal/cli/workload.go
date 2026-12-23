@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -110,7 +111,7 @@ sent. For example, observed_load does not accept a concurrency.`),
 			// hands back is the row everything after this reports against, and
 			// because a run claimed after the work has started is a run that
 			// spent the whole of that work looking abandoned.
-			reporter, reporterErr := newHostedReporter(e, hostedStateDir(root), o.EnvID())
+			reporter, reporterErr := newHostedReporter(e, hostedStateDir(root), o.EnvID(), runID)
 			if reporterErr != nil {
 				// Survived rather than fatal: the work is the thing and the
 				// reporting is a view of it. Named, because a control plane
@@ -133,6 +134,16 @@ sent. For example, observed_load does not accept a concurrency.`),
 			// its lease. Nothing else can carry either fact to work that is
 			// already going.
 			work := reporter.Start(cmd.Context(), plan.Kind)
+			// A run of the timer is alone on a new machine. There is no
+			// environment to find, and nobody comes back to remove one.
+			var bringUp func(context.Context) error
+			if scheduledRun(runID) {
+				teardown = true
+				bringUp = func(ctx context.Context) error {
+					_, err := o.Up(ctx)
+					return err
+				}
+			}
 			// Asked of the running binary, for the same reason af version
 			// asks. This read a package variable that no build ever stamped,
 			// so every result document an enterprise run wrote recorded the
@@ -146,6 +157,7 @@ sent. For example, observed_load does not accept a concurrency.`),
 				Root:           root,
 				ManifestDigest: manifestDigest(manifestPath),
 				Timeout:        timeout,
+				BringUp:        bringUp,
 				Teardown:       teardown,
 			})
 			if err != nil {
