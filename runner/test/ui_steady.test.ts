@@ -38,6 +38,7 @@ test('an application too slow to be judged has not passed, and what is missing i
   const began = Date.now();
   const r = await inspect({ planted: false, slowMs: 1_500 }, { maxMs: 5_000, changed: CHANGED });
   assert.equal(r.verdict, 'blocked'); assert.ok(r.unfinished.length > 0);
+  assert.ok(r.unfinished.some((u) => /^(?:following|pressing) "/.test(u)), `what the map had not done is named as well: ${r.unfinished.join(' ; ')}`);
   assert.match(r.detail, /too slow to be judged/); assert.ok(r.detail.includes(r.unfinished[0]!), r.detail);
   assert.ok(Date.now() - began < 90_000, 'and it was stopped');
 });

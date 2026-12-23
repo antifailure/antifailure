@@ -19,6 +19,9 @@ const PAGES: Record<string, string> = {
   // second when it comes after it, in whichever order their names are.
   '/order-a-first': `<div id="a"></div><div id="b"></div><script>${get('/api/a', grow('a', 400))}${get('/api/b', `b.outerHTML=${JSON.stringify(block(400))};`)}</script>`,
   '/order-b-first': `<div id="b"></div><div id="a"></div><script>${get('/api/a', `a.outerHTML=${JSON.stringify(block(400))};`)}${get('/api/b', grow('b', 400))}</script>`,
+  // The same two answers, asked for only when another has arrived. Let in as they
+  // come, a is first and nothing moves.
+  '/second-order': `<div id="a"></div><div id="b"></div><script>${get('/api/z', `${get('/api/a', grow('a', 400))}${get('/api/b', `b.outerHTML=${JSON.stringify(block(400))};`)}`)}</script>`,
   '/second-question': `<div id="a"></div>${block(400)}<script>${get('/api/a', get('/api/z', grow('a', 400)))}</script>`,
   '/by-timer': `<div id="a"></div>${block(400)}<script>setTimeout(()=>{${grow('a', 400)}},900)</script>`,
   '/late-picture': `<img src="/tall.png" alt="A chart" style="width:400px;display:block">${block(400)}`,
@@ -31,12 +34,12 @@ const PAGES: Record<string, string> = {
   // Nothing is shown until all twelve are there, or three seconds are over. They
   // take four between them, one after the other, and it is not the three seconds
   // of this machine that count.
-  '/shows-all-at-once': `<div id="m" style="visibility:hidden"><div id="a"></div>${block(400)}</div><script>let n=12;const show=()=>{m.style.visibility='visible'};setTimeout(show,3000);for(let i=0;i<12;i++)${get("/api/slow?'+i+'", "if(i===11)a.style.height='400px';if(--n===0)show()")}</script>`,
+  '/shows-all-at-once': `<div id="m" style="visibility:hidden"><div id="a"></div>${block(400)}</div><script>let n=12;const show=()=>{m.style.visibility='visible'};setTimeout(show,1200);for(let i=0;i<12;i++)${get("/api/slow?'+i+'", "if(i===11)a.style.height='400px';if(--n===0)show()")}</script>`,
   '/below': `${block(400)}<div id="a"></div><script>${get('/api/a', grow('a', 400))}</script>`,
   '/keeps-asking': `${block(400)}<p id="a">Up to date</p><script>setInterval(()=>fetch('/api/poll'),150)</script>`,
   '/asks-nothing': block(400),
 };
-const JUMPS = ['/late-list', '/order-a-first', '/order-b-first', '/second-question', '/by-timer', '/late-picture', '/after-a-press'];
+const JUMPS = ['/late-list', '/order-a-first', '/order-b-first', '/second-order', '/second-question', '/by-timer', '/late-picture', '/after-a-press'];
 const STILL = ['/another-view', '/shows-all-at-once', '/room-kept', '/picture-with-room', '/below', '/keeps-asking', '/asks-nothing'];
 
 let browser: Browser; let server: Server; let base = '';

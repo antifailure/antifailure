@@ -89,10 +89,12 @@ test('the browser says nothing of a change on a machine that is still, even whil
 
 test('a server that cuts every twentieth request is reported', { timeout: 200_000 }, async () => {
   // The browser tries some of them once more by itself, and what then arrives was
-  // never missing for anybody. So the ones that are cut stay cut.
+  // never missing for anybody. So the ones that are cut stay cut. The first
+  // visits, which draw the map and read the page, are spared: every other check
+  // has to hand over what it met as well.
   const ids = new Set<string>(); const cut = new Set<string>();
   const answer = (q: IncomingMessage, r: ServerResponse) => {
-    if (q.url!.startsWith('/api/')) { if (!ids.has(q.url!)) { ids.add(q.url!); if (ids.size % 20 === 0) cut.add(q.url!); } if (cut.has(q.url!)) { q.socket.destroy(); return; } r.end('{}'); return; }
+    if (q.url!.startsWith('/api/')) { if (!ids.has(q.url!)) { ids.add(q.url!); if (ids.size > 72 && ids.size % 20 === 0) cut.add(q.url!); } if (cut.has(q.url!)) { q.socket.destroy(); return; } r.end('{}'); return; }
     html(r, '<title>Orders</title><h1>Orders</h1><p>You have three orders on the way.</p><script>for (let i = 0; i < 12; i++) fetch("/api/" + i + "?id=" + Math.random()).catch(() => {})</script>');
   };
   await serve(answer, async (url) => {
