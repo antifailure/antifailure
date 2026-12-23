@@ -303,7 +303,7 @@ func TestTheInterfaceNoteIsEscapedOnce(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, string(src), "report.AsText(e.Redactor.String(uiinspect.Summary(", "the note arrives another way now")
 
-	summary := "Interface: 2 screens, 1 flows and 0 longer walks. Never reached: /a_b, /<b>, /@octocat, /[id], /a&b."
+	summary := "Interface: 2 screens, 1 flows and 0 longer walks. Never reached: /a_b, /<b>, /@octocat, /[id], /a&b, https://x.test, www.x.test."
 	line := "- " + AsText(summary) + "\n"
 	require.Contains(t, with(func(r *Run) { r.Notes = []string{AsText(summary)} }).Markdown(), line)
 	require.Contains(t, with(func(r *Run) { r.Notes = []string{summary} }).Markdown(), line, "and one that was not escaped is")
