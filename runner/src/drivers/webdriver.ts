@@ -149,6 +149,12 @@ export class WebDriverSession {
     return this.#call('POST', '/execute/sync', { script, args });
   }
 
+  /** attribute reads one attribute of an element as it is now. */
+  async attribute(elementId: string, name: string): Promise<string | undefined> {
+    const value = await this.#call('GET', `/element/${elementId}/attribute/${encodeURIComponent(name)}`);
+    return typeof value === 'string' ? value : undefined;
+  }
+
   async click(elementId: string): Promise<void> {
     await this.#call('POST', `/element/${elementId}/click`);
   }

@@ -429,6 +429,10 @@ function androidNode(el: XmlElement, path: string): AxNode {
   // Only what identifies it. Its state is left out, because focus and contents
   // change between being read and being acted on without it being another one.
   const same = [`@class=${xpathLiteral(className)}`];
+  // Whose it is comes with it, so the same words in another application that has
+  // come to the front since are not found.
+  const owner = el.attrs['package'];
+  if (owner) same.push(`@package=${xpathLiteral(owner)}`);
   if (desc) same.push(`@content-desc=${xpathLiteral(el.attrs['content-desc']!)}`);
   else if (text && !typed) same.push(`@text=${xpathLiteral(el.attrs['text']!)}`);
   else if (!typed && name) {
@@ -449,6 +453,7 @@ function androidNode(el: XmlElement, path: string): AxNode {
     ...(el.attrs['focused'] !== undefined ? { focused: truthy(el.attrs['focused']) } : {}),
     ...(checkable ? { checked: truthy(el.attrs['checked']) } : {}),
     ref: `${path}[${same.join(' and ')}]`,
+    ...(owner ? { owner } : {}),
     children: el.children.map((child, at) => androidNode(child, `${path}/*[${at + 1}]`)),
   };
 }

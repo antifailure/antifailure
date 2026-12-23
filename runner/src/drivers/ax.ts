@@ -65,6 +65,9 @@ export interface AxNode {
    *  reader puts an index path in it so a second call can address the same
    *  element; a reader that acts by role and name leaves it out. */
   readonly ref?: string;
+  /** owner is the application this element belongs to, on a platform that puts more
+   *  than one application's elements in front of a reader. An act is bound to it. */
+  readonly owner?: string;
   readonly children?: readonly AxNode[];
 }
 

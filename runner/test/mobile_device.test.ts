@@ -19,6 +19,7 @@ import { apkPackage } from '../src/drivers/apk.ts';
 import { prepareIOS } from '../src/drivers/ios.ts';
 import { Keeper } from '../src/drivers/keeper.ts';
 import { fromAndroid } from '../src/drivers/axsource.ts';
+import { walk } from '../src/drivers/ax.ts';
 import { runMobile, type CrashAnswer, type MobilePlatform } from '../src/drivers/mobile.ts';
 import { runDesktop } from '../src/drivers/desktop.ts';
 import type { AxSurface } from '../src/drivers/surface.ts';
@@ -30,7 +31,7 @@ const PROBE = 'dev.antifailure.probe';
 
 /** apk writes a file with a manifest in it that names a package, in either way
  *  the strings of one are written, packed or not. */
-function apk(name: string, how: { utf16?: boolean; stored?: boolean } = {}): string {
+function apk(name: string, how: { utf16?: boolean; stored?: boolean; twice?: boolean; method?: number } = {}): string {
   const words = ['package', 'manifest', name];
   const encoded = words.map((word) => (how.utf16
     ? Buffer.concat([u16(word.length), Buffer.from(word, 'utf16le'), u16(0)])
@@ -50,15 +51,16 @@ function apk(name: string, how: { utf16?: boolean; stored?: boolean } = {}): str
   const xml = Buffer.concat([u16(3), u16(8), u32(8 + pool.length + element.length), pool, element]);
   const packed = how.stored ? xml : deflateRawSync(xml);
   const file = Buffer.from('AndroidManifest.xml');
-  const method = how.stored ? 0 : 8;
+  const method = how.method ?? (how.stored ? 0 : 8);
   const local = Buffer.concat([
     u32(0x04034b50), u16(20), u16(0), u16(method), u32(0), u32(0), u32(packed.length), u32(xml.length),
     u16(file.length), u16(0), file, packed,
   ]);
-  const listed = Buffer.concat([
+  const one = Buffer.concat([
     u32(0x02014b50), u16(20), u16(20), u16(0), u16(method), u32(0), u32(0), u32(packed.length), u32(xml.length),
     u16(file.length), u16(0), u16(0), u16(0), u16(0), u32(0), u32(0), file,
   ]);
+  const listed = how.twice ? Buffer.concat([one, one]) : one;
   const end = Buffer.concat([
     u32(0x06054b50), u16(0), u16(0), u16(1), u16(1), u32(listed.length), u32(local.length), u16(0),
   ]);
@@ -216,7 +218,8 @@ test('what the device has under the name has to be the file that was installed',
   try {
     await assert.rejects(prepareAndroid({ id: 'com.example.ledger', app: apk('com.example.ledger') }), /is not that file/);
     assert.deepEqual(m.did('pm clear'), []);
-    assert.deepEqual(m.did('uninstall'), [], 'an application that was there before was removed');
+    assert.deepEqual(m.did('uninstall'), ['emulator-5554 uninstall com.other.thing'],
+      'the stray application stayed, or one that was there before was removed');
   } finally {
     m.restore();
   }
@@ -226,6 +229,8 @@ test('the name is read from an apk however it is written, and from nothing else'
   for (const how of [{}, { utf16: true }, { stored: true }, { utf16: true, stored: true }]) {
     assert.equal(await apkPackage(apk('com.example.ledger', how)), 'com.example.ledger', JSON.stringify(how));
   }
+  await assert.rejects(apkPackage(apk('com.example.ledger', { twice: true })), /it has 2 files called AndroidManifest\.xml/);
+  await assert.rejects(apkPackage(apk('com.example.ledger', { method: 14 })), /packed in a way Android does not use \(14\)/);
   await assert.rejects(apkPackage(apk("x'; rm -rf /")), /package name is not one Android accepts/);
   const junk = join(mkdtempSync(join(tmpdir(), 'af-apk-')), 'junk.apk');
   writeFileSync(junk, 'not a zip at all');
@@ -404,9 +409,17 @@ test('a log that cannot be read, and a clock that cannot, are not an application
 
 // The loop, against a server that answers for Appium.
 
-async function drive(source: () => string, extra: Partial<MobilePlatform>, workflow: Partial<Workflow> = {}) {
+async function drive(
+  source: () => string, extra: Partial<MobilePlatform>, workflow: Partial<Workflow> = {}, missing = 0,
+) {
   const asked: string[] = [];
   const server = createServer((req, res) => {
+    if (missing > 0 && req.url!.endsWith('/element')) {
+      missing -= 1;
+      asked.push(req.url!);
+      res.writeHead(404, { 'content-type': 'application/json' }).end('{"value":{"error":"no such element","message":"none"}}');
+      return;
+    }
     req.resume();
     req.on('end', () => {
       asked.push(req.url!);
@@ -457,6 +470,80 @@ test('on a phone a screen of another application is not read and not pressed', a
   assert.equal(result.outcome.verdict, 'blocked', result.outcome.detail);
   assert.match(result.outcome.detail, /only the application under test is used/);
   assert.ok(!asked.some((url) => url.includes('/element')), asked.join('\n'));
+});
+
+test('an install that stops half way leaves nothing it had put there', SCRIPTS, async () => {
+  const m = machine({ 'emulator-5554': { emulator: true } }, { becomes: 'com.other.thing' });
+  const adb = join(m.home, 'platform-tools', 'adb');
+  writeFileSync(adb, readFileSync(adb, 'utf8').replace('"$d/$s.packages";;\n  "shell pm path', '"$d/$s.packages"; exit 1;;\n  "shell pm path'));
+  try {
+    await assert.rejects(prepareAndroid({ id: PROBE, app: apk(PROBE) }), /could not install/);
+    assert.equal(m.did('uninstall com.other.thing').length, 1);
+  } finally {
+    m.restore();
+  }
+});
+
+test('another application that comes to the front is not pressed and not typed into', async () => {
+  const node = (what: string, owner: string) => `<hierarchy><b package="${owner}" ${what} enabled="true"/></hierarchy>`;
+  const button = 'class="android.widget.Button" text="Continue" clickable="true"';
+  const field = 'class="android.widget.EditText" hint="Email" text="Email" showing-hint="true"';
+  const away = (source: string) => (source.includes(`"${PROBE}"`) ? undefined : 'other' as const);
+  for (const what of [button, field]) {
+    // In front once the element was found. The third is between clear and typing.
+    for (const turns of what === field ? [0, 1] : [0]) {
+      let asked = 0;
+      const seen = await drive(() => node(what, PROBE), { away, ownerOf: async () => (asked++ < turns ? PROBE : 'com.whatsapp') });
+      assert.equal(seen.result.outcome.verdict, 'blocked', seen.result.outcome.detail);
+      assert.match(seen.result.outcome.detail, /^Another application came to the front/);
+      assert.equal(seen.asked.filter((url) => /\/(click|clear|value)$/.test(url)).length, turns, seen.asked.join('\n'));
+    }
+  }
+  // In front before it was found, with a button of the same name. The second look
+  // has to refuse it by itself, so nothing here is asked whose it is.
+  let reads = 0;
+  const before = await drive(() => node(button, reads++ < 2 ? PROBE : 'com.whatsapp'), { away }, {}, 1);
+  assert.match(before.result.outcome.detail, /^Another application came to the front/);
+  assert.ok(!before.asked.some((url) => /\/(click|clear|value)$/.test(url)), before.asked.join('\n'));
+});
+
+test('a dialog of the phone itself is not a failure of the application', async () => {
+  const dialog = '<hierarchy><t package="android" class="android.widget.TextView" text="Pixel Launcher isn\'t responding" enabled="true"/></hierarchy>';
+  const { result } = await drive(() => dialog, { away: () => 'other' });
+  assert.equal(result.outcome.verdict, 'blocked', result.outcome.detail);
+  assert.match(result.outcome.detail, /says nothing about the application.*Pixel Launcher/s);
+  assert.equal((await drive(() => dialog, { away: () => undefined })).result.outcome.verdict, 'fail');
+  // What was expected can be on a page the application opened.
+  assert.equal((await drive(() => screen('Opening balance'), { away: () => 'other' })).result.outcome.verdict, 'pass');
+});
+
+test('an emulator keeps its own error dialogs to itself for the run, and a phone is not changed', SCRIPTS, async () => {
+  for (const [had, back] of [['null', 'delete global hide_error_dialogs'], ['0', 'put global hide_error_dialogs 0']] as const) {
+    const m = machine({ 'emulator-5554': { emulator: true } });
+    const adb = join(m.home, 'platform-tools', 'adb');
+    writeFileSync(adb, readFileSync(adb, 'utf8').replace('case "$*" in', `case "$*" in\n  *'settings get'*) echo ${had};;`));
+    try {
+      await (await prepareAndroid({ id: PROBE, app: apk(PROBE) })).release!();
+      const did = m.did('hide_error_dialogs').map((call) => call.split('settings ')[1]);
+      assert.deepEqual(did, ['get global hide_error_dialogs', 'put global hide_error_dialogs 1', back]);
+    } finally {
+      m.restore();
+    }
+  }
+  const m = machine({ R5CT123: { emulator: false } });
+  try {
+    process.env[ALLOW_DEVICE] = 'R5CT123';
+    await (await prepareAndroid({ id: PROBE, app: apk(PROBE) })).release!();
+    assert.deepEqual(m.did('shell settings'), []);
+  } finally {
+    m.restore();
+  }
+});
+
+test('an element is looked for in the application it was read in', () => {
+  const [, node] = [...walk(fromAndroid(`<hierarchy><b package="${PROBE}" class="android.widget.Button" text="Continue"/></hierarchy>`))];
+  assert.match(node!.node.ref!, new RegExp(`@package='${PROBE}'`));
+  assert.match(androidPlatform({ serial: 's', appPackage: PROBE }).locator('Continue').value, new RegExp(`^//\\*\\[@package='${PROBE}' and`));
 });
 
 test('the time budget ends a workflow, whatever it is waiting for', async () => {

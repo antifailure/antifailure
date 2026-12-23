@@ -77,6 +77,9 @@ export interface MobilePlatform {
    *  Anything it shortens has to go through `say` first, which takes out what must
    *  not be reported. */
   crashed?(say: Say): Promise<CrashAnswer>;
+  /** The application an element belongs to at this moment, for a platform where
+   *  another one can come to the front between reading a screen and acting on it. */
+  ownerOf?(session: WebDriverSession, element: string): Promise<string | undefined>;
   /** Set when only the application may be used, and a screen of any other one ends
    *  the workflow instead of being read and pressed. */
   readonly alone?: boolean;
@@ -457,6 +460,7 @@ async function drive({ job, workflow, session, planner, limit, say, record, step
         above = seen;
       }
       stopped = withSettling(judged((seen) => finalJudgement(workflow, seen, action.why, steps), settled.snapshot, say), settled);
+      stopped = notTheirs(platform, source, stopped);
       const hidden = failing ? undefined : platform.unreadable?.(source);
       if (hidden && stopped.cause === 'expectation-not-met') {
         stopped = { cause: 'page-unreadable', detail: `${hidden} ${stopped.detail}` };
@@ -499,9 +503,19 @@ async function drive({ job, workflow, session, planner, limit, say, record, step
     }
 
     const kind = action.kind === 'click' ? 'control' : 'field';
+    // Whose it was when it was read and decided about. A second look must not
+    // settle for the same words in somebody else's application.
+    const owner = tree && locate(tree, anchored(target), kind)?.owner;
     const find = async () => {
-      const ref = tree && locate(tree, anchored(target), kind)?.ref;
-      return session.findElement(ref ? { using: 'xpath', value: ref } : platform.locator(target));
+      const node = tree && locate(tree, anchored(target), kind);
+      if (owner !== undefined && node?.owner !== owner) return undefined;
+      return session.findElement(node?.ref ? { using: 'xpath', value: node.ref } : platform.locator(target));
+    };
+    // Asked of the element itself, right before each thing that is done to it.
+    const stillTheirs = async (found: string) => {
+      going();
+      if (owner === undefined || !platform.ownerOf) return;
+      if (await platform.ownerOf(session, found) !== owner) throw anotherInFront(target);
     };
     let element = await find();
     if (!element) {
@@ -511,6 +525,7 @@ async function drive({ job, workflow, session, planner, limit, say, record, step
       await read();
       element = await find();
     }
+    if (!element && owner !== undefined && platform.away?.(source)) throw anotherInFront(target);
     if (!element) {
       // The name was in the snapshot a moment ago and the element is not
       // there now. That is a screen that changed under us, not a fault.
@@ -527,11 +542,14 @@ async function drive({ job, workflow, session, planner, limit, say, record, step
       // Cleared first: sendKeys appends, so filling a field twice without
       // clearing produces a value nobody typed and a validation error that
       // looks like the application rejecting a correct answer.
+      await stillTheirs(element);
       await session.clear(element);
+      await stillTheirs(element);
       await session.sendKeys(element, action.value);
       await platform.typed?.(session);
       record(`Type ${JSON.stringify(action.value)} into ${target}`, 'fill');
     } else {
+      await stillTheirs(element);
       await session.click(element);
       record(`Press ${target}`, action.kind === 'check' ? 'check' : 'click');
     }
@@ -562,6 +580,28 @@ class ApplicationGone extends Error {
     this.name = 'ApplicationGone';
     this.cause = cause;
   }
+}
+
+/** anotherInFront is what a workflow ends with when the application it was working
+ *  in is no longer the one that would receive the press. */
+function anotherInFront(target: string): ApplicationGone {
+  return new ApplicationGone('environment-incomplete',
+    `Another application came to the front before "${target}" could be used, so nothing was pressed ` +
+    'or typed. It is not the application under test, and what it would have done with it is not known.');
+}
+
+/** notTheirs keeps a failure from being charged to an application that is not on
+ *  the screen. Seen on a slow emulator: "Pixel Launcher isn't responding" covered
+ *  the application, and every workflow failed for not finding its words there.
+ *  Words that were found still count, as on a page the application opened. */
+function notTheirs(
+  platform: MobilePlatform, source: string, outcome: { cause: Cause; detail: string },
+): { cause: Cause; detail: string } {
+  if (outcome.cause !== 'expectation-not-met' || !platform.away?.(source)) return outcome;
+  return {
+    cause: 'environment-incomplete',
+    detail: `Something other than the application is in front of it, so this says nothing about the application. ${outcome.detail}`,
+  };
 }
 
 /** crashOf asks, and takes a question that failed for an answer that is not known. */

@@ -214,7 +214,8 @@ export function androidPlatform(target: AndroidTarget): MobilePlatform {
       const literal = xpathLiteral(name);
       return {
         using: 'xpath',
-        value: `//*[@content-desc=${literal} or @text=${literal} or @hint=${literal}]`,
+        value: `//*[@package=${xpathLiteral(target.appPackage)} and ` +
+          `(@content-desc=${literal} or @text=${literal} or @hint=${literal})]`,
       };
     },
 
@@ -245,6 +246,10 @@ export function androidPlatform(target: AndroidTarget): MobilePlatform {
       ])).split('\n').map((line) => line.trim()).find((line) => /^[\w.]+\//.test(line))?.split('/')[0];
       launchedAt = /\d{9,}/.exec(await adb(target.serial, ['shell', 'date', '+%s']))?.[0];
       await launch(target);
+    },
+
+    async ownerOf(session: WebDriverSession, element: string): Promise<string | undefined> {
+      return session.attribute(element, 'package');
     },
 
     async typed(session: WebDriverSession): Promise<void> {
@@ -650,6 +655,9 @@ export async function chooseDevice(
   return undefined;
 }
 
+/** Android's own setting for keeping its error dialogs off the screen. */
+const QUIET_ERRORS = 'hide_error_dialogs';
+
 /** Appium's own helpers, which it installs on a device to drive it. */
 const APPIUM_HELPERS = [
   'io.appium.settings', 'io.appium.uiautomator2.server', 'io.appium.uiautomator2.server.test',
@@ -691,8 +699,10 @@ export async function prepareAndroid(doc: MobileDoc, baseURL?: string): Promise<
       if (Date.now() > until) throw new Error(`${serial} did not say what is installed on it`);
       await new Promise((resolve) => setTimeout(resolve, 2_000));
     }
-    const there = new Set((await adb(serial, ['shell', 'pm', 'list', 'packages'])).split('\n')
-      .map((line) => line.trim().replace(/^package:/, '')));
+    const listed = async () => new Set((await adb(serial, ['shell', 'pm', 'list', 'packages'])).split('\n')
+      .map((line) => line.trim()).filter((line) => line.startsWith('package:'))
+      .map((line) => line.slice('package:'.length)));
+    const there = await listed();
     if (phone) {
       if (!doc.app) {
         throw new Error(`${serial} is a phone, and only an application this run installs is opened on ` +
@@ -706,8 +716,26 @@ export async function prepareAndroid(doc: MobileDoc, baseURL?: string): Promise<
     }
     if (doc.app) {
       if (!there.has(doc.id)) await owe('uninstall', doc.id);
-      await installApk(serial, doc.app, { phone });
+      try {
+        await installApk(serial, doc.app, { phone });
+      } finally {
+        // Whatever the file turned out to be on the device goes again, under the name
+        // the device has for it, and also when the install stopped half way.
+        for (const name of await listed()) {
+          if (!there.has(name) && name !== doc.id) await owe('uninstall', name);
+        }
+      }
       await assertInstalled(serial, doc.id, doc.app);
+    }
+
+    if (!phone) {
+      // A slow emulator puts up "Pixel Launcher isn't responding" over whatever is
+      // under test. A crash is read from the log, so no dialog is needed for one.
+      const had = (await adb(serial, ['shell', 'settings', 'get', 'global', QUIET_ERRORS])).trim();
+      if (/^\d+$/.test(had)) await owe('shell', 'settings', 'put', 'global', QUIET_ERRORS, had);
+      else await owe('shell', 'settings', 'delete', 'global', QUIET_ERRORS);
+      await adb(serial, ['shell', 'settings', 'put', 'global', QUIET_ERRORS, '1']);
+      await adb(serial, ['shell', 'am', 'broadcast', '-a', 'android.intent.action.CLOSE_SYSTEM_DIALOGS']).catch(() => '');
     }
 
     const port = loopbackPort(baseURL);

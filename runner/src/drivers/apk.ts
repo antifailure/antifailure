@@ -59,20 +59,25 @@ async function manifestOf(file: FileHandle): Promise<Buffer> {
   if (end < 0) throw new Error('it is not a zip');
   if (end + 22 + tail.readUInt16LE(end + 20) > tail.length) throw new Error('it ends too early');
   const listed = await bytes(file, tail.readUInt32LE(end + 16), Math.min(tail.readUInt32LE(end + 12), 64 * 1024 * 1024));
+  const found: number[] = [];
   for (let at = 0; at + 46 <= listed.length && listed.readUInt32LE(at) === 0x02014b50;) {
     const nameLength = listed.readUInt16LE(at + 28);
-    const next = at + 46 + nameLength + listed.readUInt16LE(at + 30) + listed.readUInt16LE(at + 32);
-    if (listed.toString('utf8', at + 46, at + 46 + nameLength) === MANIFEST) {
-      const packed = listed.readUInt32LE(at + 20);
-      if (packed > MANIFEST_BYTES) throw new Error('its manifest is too large');
-      const start = listed.readUInt32LE(at + 42);
-      const local = await bytes(file, start, 30);
-      const data = await bytes(file, start + 30 + local.readUInt16LE(26) + local.readUInt16LE(28), packed);
-      return listed.readUInt16LE(at + 10) === 0 ? data : inflateRawSync(data, { maxOutputLength: MANIFEST_BYTES });
-    }
-    at = next;
+    if (listed.toString('utf8', at + 46, at + 46 + nameLength) === MANIFEST) found.push(at);
+    at += 46 + nameLength + listed.readUInt16LE(at + 30) + listed.readUInt16LE(at + 32);
   }
-  throw new Error(`it has no ${MANIFEST}`);
+  // Two of them is a file that can be one thing to this program and another to
+  // Android, and no build makes one.
+  if (found.length > 1) throw new Error(`it has ${found.length} files called ${MANIFEST}`);
+  const at = found[0];
+  if (at === undefined) throw new Error(`it has no ${MANIFEST}`);
+  const method = listed.readUInt16LE(at + 10);
+  if (method !== 0 && method !== 8) throw new Error(`its manifest is packed in a way Android does not use (${method})`);
+  const packed = listed.readUInt32LE(at + 20);
+  if (packed > MANIFEST_BYTES) throw new Error('its manifest is too large');
+  const start = listed.readUInt32LE(at + 42);
+  const local = await bytes(file, start, 30);
+  const data = await bytes(file, start + 30 + local.readUInt16LE(26) + local.readUInt16LE(28), packed);
+  return method === 0 ? data : inflateRawSync(data, { maxOutputLength: MANIFEST_BYTES });
 }
 
 const STRINGS = 0x0001;
