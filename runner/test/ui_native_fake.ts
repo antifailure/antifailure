@@ -69,7 +69,7 @@ export function fakeApp(world: World, make: Make, lag = 0): NativeApp {
   const up = () => { if (life === 'gone') throw new Error('not running'); };
   return {
     surface: 'ios', place: 'ios://fake',
-    async start() { world.drop(); heard = []; life = 'front'; hands.look = 'normal'; app = make(hands); await world.sleep(10); },
+    async start() { world.drop(); heard = []; life = 'front'; app = make(hands); await world.sleep(10); },
     async life() { return life; },
     async screen() { up(); await world.sleep(lag); return draw(); },
     async press(at) { up(); parts.get(at)?.on?.(); await world.sleep(20); },

@@ -19,7 +19,7 @@ import { Bench, Fallen, Lost, OutOfTime, said, Silent, type Clock, type Limits, 
 import { isBad, isWrite, leaks, legible, loadedBadly, lost, MAY_DO_NOTHING, quote, samePlace, seen, sender, sentBadly, SENDS, SIGNS_IN, trouble, unnamed, unreachable, type Seen } from './judge.ts';
 import { changed, contrast } from './pixels.ts';
 import { leaveAlone } from './safe.ts';
-import { again, all, content, controls, fields, inside, key, kin, placeName, usable, words, type Control } from './tree.ts';
+import { again, all, content, controls, fields, inside, key, kin, placeName, words, type Control } from './tree.ts';
 import type { Look, NativeApp, NativeFinding, NativeReport, Screen } from './types.ts';
 
 /** How much is looked at. Counts and never minutes, so that it is the same work
@@ -284,7 +284,7 @@ export async function inspectNative(job: NativeJob): Promise<NativeReport> {
           await bench.clock.sleep(1_000); const now = await bench.look(said(s)); const one = sent(calls());
           if (all(now).join() === all(first).join() && calls().every((c) => c.status === undefined)) waited = [seen('no_feedback', `After pressing ${quote(s.name)} nothing shows that it is being sent until the answer comes.`, 'Show that it is working, and do not let it be pressed again.', { control: s.name })];
           const there = again(now, s);
-          if (!there || !usable(there.node) || !samePlace(now, first)) return [];
+          if (!there || !samePlace(now, first)) return [];
           await bench.press(there, said(s)); await bench.alive(said(s)); await bench.clock.sleep(1_500);
           const hit = [...sent(calls())].find(([k, n]) => n > (one.get(k) ?? n)); backend?.mode('pass');
           return hit ? [seen('double_submit', `Pressing ${quote(s.name)} again before the answer comes sends ${hit[0].split(' ').slice(0, 2).join(' ').split('?')[0]} ${hit[1]} times.`, 'Turn the control off while the request is out, or give both the same key.', { control: s.name, measured: { times: hit[1] } })] : [];
