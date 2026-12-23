@@ -303,24 +303,52 @@ func (r *Reader) environments(ctx context.Context, org string, from, to time.Tim
 	return rows.Err()
 }
 
+// egressDecisionTypes are the names an egress decision is stored under.
+//
+// network.decision is the one a control plane holds. The engine's own name for
+// the event is egress.decision, its sink translates that on the way out, and
+// the control plane stores the type it was sent. This asked for the engine's
+// name alone, which no row carries, so the egress control reported that no
+// decision had reached the control plane about installations whose console was
+// listing them. The engine's name is still read, for a store written by a
+// build that sent it untranslated.
+var egressDecisionTypes = []string{"network.decision", "egress.decision"}
+
+// refused reports whether an egress decision refused the request.
+//
+// The engine reports allowed beside the mode, and it is the answer: the proxy
+// refuses some requests under a rule whose mode is not block, such as one
+// carrying a live credential, a mock with no fixture or a synth with no model.
+// A decision stored without allowed is read from its mode.
+func refused(mode, allowed string) bool {
+	switch allowed {
+	case "false":
+		return true
+	case "true":
+		return false
+	}
+	return mode == "block"
+}
+
 func (r *Reader) egress(ctx context.Context, org string, from, to time.Time, e *Evidence) error {
 	e.Egress.BlockedByHost = map[string]int{}
 	rows, err := r.conn.Query(ctx, `
-		SELECT coalesce(payload->>'host', ''), coalesce(payload->>'mode', '')
+		SELECT coalesce(payload->>'host', ''), coalesce(payload->>'mode', ''),
+		       coalesce(payload->>'allowed', '')
 		  FROM events
-		 WHERE org_id = $1::uuid AND type = 'egress.decision'
-		   AND occurred_at >= $2 AND occurred_at < $3`, org, from, to)
+		 WHERE org_id = $1::uuid AND type = ANY($4::text[])
+		   AND occurred_at >= $2 AND occurred_at < $3`, org, from, to, egressDecisionTypes)
 	if err != nil {
 		return fmt.Errorf("the egress decisions could not be read: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var host, mode string
-		if err := rows.Scan(&host, &mode); err != nil {
+		var host, mode, allowed string
+		if err := rows.Scan(&host, &mode, &allowed); err != nil {
 			return err
 		}
 		e.Egress.Decisions++
-		if mode == "block" {
+		if refused(mode, allowed) {
 			e.Egress.Blocked++
 			e.Egress.BlockedByHost[host]++
 		}
