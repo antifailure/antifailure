@@ -36,15 +36,19 @@ permissions:
 
 jobs:
   native:
-    name: ${{ matrix.surface }} apps
+    name: ${{ matrix.surface }} ${{ matrix.part }}
     runs-on: macos-26
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         surface: [ios, electron]
+        part: [healthy, broken, probe]
+        exclude:
+          - { surface: electron, part: probe }
     env:
       AF_REQUIRE_NATIVE: ${{ matrix.surface }}
+      AF_NATIVE_PART: ${{ matrix.part }}
       AF_NATIVE_REPORTS: ${{ github.workspace }}/native-reports
       AF_NATIVE_TIMES: '1'
     steps:
@@ -94,6 +98,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: native-${{ matrix.surface }}
+          name: native-${{ matrix.surface }}-${{ matrix.part }}
           path: native-reports
           retention-days: 7

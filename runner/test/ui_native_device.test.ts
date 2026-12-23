@@ -20,7 +20,13 @@ const run = promisify(execFile);
 const here = import.meta.dirname; const native = join(here, 'fixtures/native');
 const required = (process.env['AF_REQUIRE_NATIVE'] ?? '').split(',');
 
-function ready(t: TestContext, what: 'ios' | 'electron', name: string): boolean {
+/** One machine does one part, because a simulator is slow and three of them wait
+ *  for nobody. A part that is not one of these would check nothing. */
+const PARTS = ['healthy', 'broken', 'probe'] as const; const part = process.env['AF_NATIVE_PART'];
+if (part !== undefined && !PARTS.some((p) => p === part)) throw new Error(`AF_NATIVE_PART is ${part}, and the parts are ${PARTS.join(', ')}`);
+
+function ready(t: TestContext, what: 'ios' | 'electron', name: string, mine: typeof PARTS[number]): boolean {
+  if (part !== undefined && part !== mine) { t.skip(`another machine does the ${mine} part`); return false; }
   if (process.env[name]) return true;
   if (required.includes(what)) assert.fail(`${name} is not set, so ${what} was not checked`);
   t.skip(`${name} is not set, so ${what} was not checked`);
@@ -52,21 +58,21 @@ for (const kind of ['electron', 'ios'] as const) {
     return inspectReal(kind, path, { base: await backend(t), id: 'dev.antifailure.notes', env });
   };
   test(`a healthy ${kind} application has nothing wrong with it`, async (t) => {
-    if (!ready(t, kind, needs)) return;
+    if (!ready(t, kind, needs, 'healthy')) return;
     const r = await open(t, {}); await report(`${kind}-healthy`, r);
     assert.deepEqual(r.findings, []); assert.deepEqual(r.unfinished, []); assert.equal(r.verdict, 'pass');
     assert.ok(r.map.refused.some((x) => x.includes('Delete all')), 'what was left alone is said');
     assert.ok(r.conditions.includes('api_error') && r.conditions.includes('offline'), 'the backend was made to fail');
   });
   test(`every planted mistake in the broken ${kind} application is found`, async (t) => {
-    if (!ready(t, kind, needs)) return;
+    if (!ready(t, kind, needs, 'broken')) return;
     const r = await open(t, { NOTES_BROKEN: '1' }); const kinds = await report(`${kind}-broken`, r);
     assert.deepEqual(PLANTED.filter((k) => !kinds.includes(k)), []); assert.equal(r.verdict, 'fail');
   });
 }
 
 test('the probe application passes, fails and proves nothing, through the runner itself', async (t) => {
-  if (!ready(t, 'ios', 'AF_IOS_DEVICE')) return;
+  if (!ready(t, 'ios', 'AF_IOS_DEVICE', 'probe')) return;
   const dir = await mkdtemp(join(tmpdir(), 'af-probe-'));
   const built = (await run('bash', [join(here, '../../examples/mobile-probe/ios/build.sh'), dir], { timeout: 300_000 })).stdout.trim();
   const job = { surface: 'ios', artifacts: process.env['AF_NATIVE_REPORTS'] ?? dir, mobile: { id: 'dev.antifailure.probe', app: built, device: process.env['AF_IOS_DEVICE'] }, workflows: [
