@@ -25,6 +25,8 @@
 // like it destroys state, and it says in `missing` which ones it refused, so
 // an unexplored corner reads as unexplored rather than as clean.
 
+import { destructive } from './harm.ts';
+export { destructive };
 import { DEFAULT_VIEWPORT, Session, clipReported } from './browser.ts';
 // The surface an exploration reads and drives. A test passes a fake that
 // implements these, so the scrub and the sign in leg are proven on the real
@@ -263,25 +265,6 @@ export interface Observation {
   readonly victimContentPresent?: boolean;
   readonly setupConfirmed?: boolean;
 }
-
-/** Controls an exploration will not press.
- *
- * It runs as a real persona against a real branch with real permissions, and
- * a wandering agent that presses "Delete workspace" on step three has removed
- * the thing every later step would have explored. Signing out is the same
- * defect in a quieter form: every page after it is the logged out one, and the
- * run reports an application with no features.
- *
- * Refusals are recorded rather than silent, so the report says which corners
- * were left alone.
- */
-const DESTRUCTIVE: readonly RegExp[] = [
-  /^(sign out|log out|logout|sign off)$/i,
-  /\b(delete|destroy|erase|wipe)\b/i,
-  /\b(deactivate|close|cancel) (account|subscription|plan|workspace|organisation|organization)\b/i,
-  /\bremove\b/i,
-  /\brevoke\b/i,
-];
 
 const DEFAULT_STEPS = 40;
 const DEFAULT_SLOW_MS = 3_000;
@@ -663,11 +646,6 @@ export class Explorer {
     const focus = this.#focusWords.filter((w) => name.includes(w)).length;
     return focus * (this.#goalWords.length + 1) + goal;
   }
-}
-
-/** destructive reports whether a control should be left alone. */
-export function destructive(control: string): boolean {
-  return DESTRUCTIVE.some((p) => p.test(control));
 }
 
 /** signature is a page's shape, for deciding whether anything changed.

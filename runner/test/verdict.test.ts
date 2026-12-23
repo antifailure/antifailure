@@ -232,3 +232,16 @@ test('ordering 5: a real failure, then the time budget running out during the re
   assert.equal(outcome.verdict, 'fail');
   assert.equal(outcome.cause, 'application-error');
 });
+
+test('a control the runner could not use is what a blocked workflow is about, whichever attempt met it', () => {
+  const at = (cause: Cause) => ({ cause, detail: cause, durationMs: 1 });
+  for (const other of ['runner-failure', 'budget-exhausted', 'environment-incomplete'] as const) {
+    for (const order of [[other, 'control-not-usable'], ['control-not-usable', other]] as const) {
+      const outcome = classify(order.map(at));
+      assert.equal(outcome.verdict, 'blocked');
+      assert.equal(outcome.cause, 'control-not-usable', order.join(', '));
+      assert.equal(outcome.detail, 'control-not-usable');
+    }
+  }
+  assert.equal(classify([at('control-not-usable'), at('expectation-not-met')]).verdict, 'fail');
+});

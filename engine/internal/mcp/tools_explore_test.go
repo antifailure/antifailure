@@ -580,3 +580,24 @@ func TestRunWorkflows_ADefectInTheInterfaceIsNotAPass(t *testing.T) {
 	require.Equal(t, report.VerdictWarn, native, "a page the change cannot reach is a warning")
 	require.Len(t, body.Findings.Items, 1, "and it is still said")
 }
+
+// af ci fails this run, so a coding agent must not be told that it passed.
+func TestRunWorkflows_AControlTheRunnerCannotUseBesideAPassIsAFailure(t *testing.T) {
+	t.Parallel()
+	stopped := workflowResult("cancel", report.VerdictBlocked, "The runner cannot use the browser dialog.")
+	stopped.Outcome.Cause = report.CauseControlNotUsable
+	rep := &env.TestReport{Passed: 1, Blocked: 1, Results: []env.WorkflowResult{
+		workflowResult("signin", report.VerdictPass, ""), stopped,
+	}}
+	h := newToolHarness(t)
+	h.project.Manifest = &schema.Manifest{Workflows: []schema.Workflow{{Name: "signin"}, {Name: "cancel"}}}
+	h.project.Gate = report.Configure(nil)
+	native, body, fault := runWorkflows(
+		context.Background(), h.project, h.engine,
+		fakeDrive(rep), h.newRun(t, "run_browser_workflows"), nil, 2, "", false)
+	require.Nil(t, fault)
+	require.Equal(t, report.VerdictFail, native)
+	require.Equal(t, 1, body.Findings.Total)
+	require.Equal(t, ruleUnevaluated, body.Findings.Items[0].Rule)
+	require.Equal(t, "cancel", body.Findings.Items[0].Where)
+}

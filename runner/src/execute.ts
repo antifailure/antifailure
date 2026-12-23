@@ -8,10 +8,15 @@
 
 import { availableParallelism } from 'node:os';
 import { BrowserHost, Session, clipReported } from './browser.ts';
+import { CannotUse, cannotUse, excused, needs, spoken, type Barrier } from './barriers.ts';
+import { sameHouse } from './ui/inspect.ts';
+import { answerDialog, columnsNamed, mayAccept } from './asked.ts';
+import { acceptSaid, sampleFile, type Sample } from './samples.ts';
+import type { WorkingPage } from './hands.ts';
 import { signIn, credentialsOf, type Persona, type Page } from './login.ts';
 import type { InboxSource } from './inbox.ts';
 import {
-  DeterministicPlanner, failureSentence, freshIdentity, judgeAll, notFound, observed, unmatchable,
+  DeterministicPlanner, answerFor, failureSentence, freshIdentity, identityValueFor, judgeAll, notFound, observed, unmatchable,
   type Action, type Identity, type Planner, type Snapshot, type Workflow,
 } from './workflow.ts';
 import { Observation, reduceURL, scrubReported, type ObservedRequest } from './observe.ts';
@@ -26,7 +31,9 @@ import { concurrencyFor, schedule, type Task } from './pool.ts';
 /** The part of a browser session one attempt uses. Everything a run needs from
  *  Session and nothing more, so a test can hand in a fake browser that has these
  *  four members and nothing else. */
-export type SessionLike = Pick<Session, 'page' | 'snapshot' | 'close' | 'reached' | 'markSignedIn'>;
+export type SessionLike = Pick<Session, 'snapshot' | 'close' | 'reached' | 'markSignedIn'>
+  & Partial<Pick<Session, 'workThrough' | 'uncover' | 'goBack' | 'scrubWith'>>
+  & { page(): Page & Partial<WorkingPage> };
 
 /** Everything one run needs. */
 export interface Job {
@@ -49,6 +56,9 @@ export interface Job {
    *  flaky or failed. Two is the useful number: one retry distinguishes a
    *  genuine failure from a fluke, and more just makes a slow suite slower. */
   readonly attempts?: number;
+  /** allowsOutside says whether the egress rules allow an address that is not the
+   *  application's. Only what they allow is typed into. Absent, nothing outside is. */
+  readonly allowsOutside?: (url: string) => boolean;
   readonly headless?: boolean;
   readonly stepTimeoutMs?: number;
   /** diversity is the resolved per-agent personality plan from the engine.
@@ -351,7 +361,7 @@ async function runOne(
       // not start, the page never loaded, a locator timed out. None of it is
       // evidence about the application.
       attempts.push({
-        cause: 'runner-failure',
+        cause: err instanceof CannotUse ? 'control-not-usable' : 'runner-failure',
         detail: err instanceof Error ? err.message : String(err),
         durationMs: Date.now() - at,
       });
@@ -437,6 +447,7 @@ async function attemptOnce(
   marks: SignInMarks,
 ): Promise<AttemptResult> {
   const page = session.page();
+  session.scrubWith?.((text) => scrubWhole(text, [...secrets, identity.password]));
   // Every step is pushed to the transcript and streamed to a watcher in one
   // place, so the two can never drift: a step a watcher saw is a step the
   // report has, and the reverse.
@@ -507,24 +518,63 @@ async function attemptOnce(
   // deterministic fallback stays neutral, which is honest, because without a
   // model key there is nothing a behavioral lens could act on. So a
   // personality with no key runs exactly as a neutral run does today.
-  const planner = job.planner
+  const planner: Planner = job.planner
     ?? (job.model
       ? new ModelPlanner(job.model, job.complete, deterministic, assignment, meter)
       : deterministic);
 
+  const house = sameHouse(job.baseURL);
+  const ours = (url: string) => { try { return house(new URL(url)); } catch { return false; } };
+  session.workThrough?.({
+    ask: async (question) => {
+      const reply = await planner.answer?.(workflow, question);
+      // A model says how to answer, and never yes to something the task does not say.
+      return reply && (!reply.accept || mayAccept(workflow.description, question.message)) ? reply
+        : answerDialog(workflow.description, question, workflow.answers, identity);
+    },
+    note: (step) => record(step, 'page'),
+    person: () => [...secrets, identity.email, identity.password, identity.phone],
+    own: (url) => ours(url),
+    allowed: (url) => job.allowsOutside?.(url) ?? false,
+  });
+
+  // A file whose columns only the application knows. A run that ends without what was
+  // expected after one of these says nothing about the application.
+  let guessed: { readonly what: string; readonly at: number } | undefined;
+  // What the workflow saw in a tab it came back from, for when nothing more happens.
+  let left: { readonly snapshot: Snapshot; readonly why: string; readonly at: number } | undefined;
+  // The error the page showed when the last step began. One that was there already is not
+  // the page's answer to that step.
+  let before: string | undefined;
   const history: Action[] = [];
   const limit = workflow.maxSteps ?? MAX_STEPS;
   for (let step = 0; step < limit; step++) {
     const snapshot = await session.snapshot();
     observed.visit(snapshot.url);
     const action = await planner.next(workflow, snapshot, history);
+    if (action.kind === 'stuck' && (snapshot.status ?? 200) < 400 && failureSentence(snapshot.text) === undefined) {
+      // Looking further is a step, however far it went, so that a page that always has
+      // more ends at the budget. Going back is not: there are only as many tabs as were
+      // opened by steps.
+      if (await lookFurther(session, workflow, snapshot, (step) => {
+        if (!taken.at(-1)?.startsWith(step)) record(step, 'page');
+      })) continue;
+      if (session.goBack?.()) {
+        left = { snapshot, why: action.why, at: history.length };
+        step--;
+        continue;
+      }
+    }
     history.push(action);
+    if (action.kind !== 'done' && action.kind !== 'stuck') before = failureSentence(snapshot.text);
 
     switch (action.kind) {
       case 'done':
-        return { cause: 'succeeded', detail: action.why, taken };
+        return finished(workflow, snapshot, action.why, taken);
       case 'stuck':
-        return finalJudgement(workflow, snapshot, action.why, taken);
+        return blameTheGuess(guessed, history, left?.at === history.length - 1
+          ? finalJudgement(workflow, left.snapshot, left.why, taken, before, history)
+          : finalJudgement(workflow, snapshot, action.why, taken, before, history));
       case 'fill':
         await page.fill(action.field, action.value);
         record(`Fill ${action.field.source.replace(/[\^$]/g, '')}: ${action.why}`, 'fill');
@@ -532,6 +582,30 @@ async function attemptOnce(
       case 'check':
         await page.check(action.field);
         record(`Choose ${action.field.source.replace(/[\^$]/g, '')}: ${action.why}`, 'check');
+        break;
+      case 'untick':
+        await can(page.untick)(action.field);
+        record(`Untick ${spoken(action.field)}: ${action.why}`, 'check');
+        break;
+      case 'choose':
+        await can(page.choose)(action.field, action.option);
+        record(`Choose ${action.option} in ${spoken(action.field)}: ${action.why}`, 'choose');
+        break;
+      case 'attach': {
+        const field = snapshot.fields.find((f) => action.field.test(f.name));
+        const [sample, guess] = fileFor(workflow, action.field, field?.accept ?? '', identity);
+        await can(page.attach)(action.field, sample);
+        guessed = guess === undefined ? undefined : { what: guess, at: history.length };
+        record(`Attach ${sample.name} to ${spoken(action.field)}: ${action.why}`, 'attach');
+        break;
+      }
+      case 'press':
+        await can(page.press)(action.key);
+        record(`Press the ${action.key} key: ${action.why}`, 'press');
+        break;
+      case 'hover':
+        await can(page.hover)(action.control);
+        record(`Point at ${spoken(action.control)}: ${action.why}`, 'hover');
         break;
       case 'click':
         await page.click(action.control);
@@ -547,7 +621,105 @@ async function attemptOnce(
 
   const snapshot = await session.snapshot();
   observed.visit(snapshot.url);
-  return stepsExhausted(workflow, snapshot, limit, taken);
+  return stepsExhausted(workflow, snapshot, limit, taken, before);
+}
+
+/** saidElsewhere names a frame of another site that shows what the application does not.
+ *  That is not the application saying it. */
+function saidElsewhere(workflow: Workflow, snapshot: Snapshot): string {
+  const where = snapshot.elsewhere?.find((e) => judgeAll(workflow.expect, e.text) === 'met');
+  return where === undefined ? '' : ` Only the frame "${where.frame}" of another site shows it.`;
+}
+
+/** finished is the verdict when the planner says the workflow is done. With nothing
+ *  expected there is nothing that could show it, so that is never a pass. */
+export function finished(
+  workflow: Workflow, snapshot: Snapshot, why: string, taken: readonly string[],
+): AttemptResult {
+  return workflow.expect.length === 0 ? finalJudgement(workflow, snapshot, why, taken) : { cause: 'succeeded', detail: why, taken };
+}
+
+/** lookFurther points at menus and scrolls until there is something new to decide about,
+ *  and says whether there was. A model is paid for each decision, so a long list is
+ *  walked a few screens at a time unless one shows what the task or its end names. */
+async function lookFurther(
+  session: SessionLike, workflow: Workflow, before: Snapshot, note: (step: string) => void,
+): Promise<boolean> {
+  const names = wordsAfterVerbs(workflow.description);
+  const wanted = new Set(names.map((n) => n.toLowerCase()));
+  for (let n = 0; n < 5; n++) {
+    const did = await session.uncover?.(names);
+    if (did === undefined) return n > 0;
+    note(did);
+    const now = await session.snapshot();
+    if (now.fields.length !== before.fields.length || judgeAll(workflow.expect, now.text) === 'met'
+      || now.controls.some((c) => !before.controls.includes(c) && wanted.has(c.toLowerCase()))) return true;
+  }
+  return true;
+}
+
+/** can says that a page has a method, for a surface or a fake that lacks it. */
+function can<T>(method: T | undefined): T {
+  if (method === undefined) throw new Error('This page has no way to do that.');
+  return method;
+}
+
+/** fileFor makes the file an upload field accepts. What is in it comes from the
+ *  workflow's own answer, or from the columns its description names. The second value is
+ *  what the runner had to guess, when the application may refuse the file for it. */
+function fileFor(workflow: Workflow, field: RegExp, said: string, identity: Identity): readonly [Sample, string | undefined] {
+  const name = spoken(field);
+  const accept = said.trim() || acceptSaid(`${name} ${workflow.description}`);
+  const columns = columnsNamed(workflow.description);
+  const content = answerFor(workflow, name) ?? (columns.length === 0 ? undefined
+    : `${columns.join(',')}\n${columns.map((c) => identityValueFor(c, identity) ?? 'Antifailure sample').join(',')}\n`);
+  const sample = sampleFile(accept, content);
+  if (!sample) throw new CannotUse(`the file upload "${name}", which only takes ${accept}`);
+  if (accept === '' && content === undefined) return [sample, `the file upload "${name}", because it does not say what kind of file it takes`];
+  return [sample, sample.generic ? undefined
+    : `the file upload "${name}", because it does not know what ${sample.name} has to contain`];
+}
+
+/** blameTheGuess keeps a refused import from counting against the application when the
+ *  runner made up what was in the file. Only until the file was sent: a workflow that went
+ *  on after that was not stopped by it. */
+function blameTheGuess(
+  guessed: { readonly what: string; readonly at: number } | undefined, history: readonly Action[], judged: AttemptResult,
+): AttemptResult {
+  if (guessed === undefined || !['expectation-not-met', 'page-unreadable'].includes(judged.cause)) return judged;
+  const since = new Set(history.slice(guessed.at).flatMap((a) => (a.kind === 'click' ? [a.control.source] : [])));
+  if (since.size > 1) return judged;
+  return {
+    ...judged, cause: 'control-not-usable',
+    detail: `${cannotUse([guessed.what])} Name the kind of file or its columns in the description, as in "a CSV with the columns email and name". ${judged.detail}`,
+  };
+}
+
+/** wordsAfterVerbs is each run of words a task could mean as the name of a control:
+ *  "Under More, press Archive project" gives "Archive" and "Archive project". */
+function wordsAfterVerbs(task: string): string[] {
+  const found: string[] = [...task.matchAll(/"([^"]+)"/g)].map((m) => m[1]!);
+  for (const m of task.matchAll(/\b(?:press|open|click|choose|select|pick|use|under|then|and)\s+((?:[^\s.,;!?]+\s*){1,4})/gi)) {
+    const words = m[1]!.trim().split(/\s+/);
+    for (let n = words.length; n > 0; n--) found.push(words.slice(0, n).join(' '));
+  }
+  return found;
+}
+
+/** unusable names what the page has for this workflow and no program can use. None of them
+ *  outranks an error the page shows. */
+function unusable(snapshot: Snapshot, history: readonly Action[]): Barrier[] {
+  const found: string[] = [];
+  if (snapshot.unread) found.push('the rest of a list that kept growing as it was scrolled');
+  if (snapshot.stranger !== undefined) found.push(snapshot.stranger);
+  if (snapshot.unnamedRequired) found.push('a required field that has no name');
+  for (const name of snapshot.drawn ?? []) found.push(`the drawing ${name ? `"${name}" ` : ''}on a canvas, which has no control to press`);
+  // A page whose buttons were pressed and did nothing has failed. A page with nothing
+  // to press but a button without a name was never tried.
+  if (snapshot.unnamed > 0 && !history.some((a) => a.kind === 'click')) {
+    found.push(snapshot.unnamed === 1 ? 'a control that has no name' : `${snapshot.unnamed} controls that have no name`);
+  }
+  return found.map((what) => ({ what, asked: false }));
 }
 
 /** stepsExhausted is the verdict when a workflow has used every step.
@@ -560,11 +732,12 @@ async function attemptOnce(
  * workflow that simply ran out of steps read as a failure of the change. */
 export function stepsExhausted(
   workflow: Workflow, snapshot: Snapshot, limit: number, taken: readonly string[],
+  before?: string,
 ): AttemptResult {
   const why = `Stopped at its budget of ${limit} ${limit === 1 ? 'step' : 'steps'}: ` +
     'the page it reached does not show what was expected.';
-  const judged = finalJudgement(workflow, snapshot, why, taken);
-  if (judged.cause === 'succeeded' || judged.cause === 'application-error') return judged;
+  const judged = finalJudgement(workflow, snapshot, why, taken, before);
+  if (judged.cause === 'succeeded' || judged.cause === 'application-error' || judged.cause === 'control-not-usable') return judged;
   return { cause: 'budget-exhausted', detail: judged.detail, taken };
 }
 
@@ -666,6 +839,8 @@ export function sessionsFor(
  */
 export function finalJudgement(
   workflow: Workflow, snapshot: Snapshot, why: string, taken: readonly string[],
+  before?: string,
+  history: readonly Action[] = [],
 ): AttemptResult {
   // A server error outranks the expectation check entirely, and has to be
   // decided before judgeAll ever runs. The control plane's own launch day
@@ -688,7 +863,15 @@ export function finalJudgement(
       taken,
     };
   }
-  switch (judgeAll(workflow.expect, snapshot.text)) {
+  const judged = judgeAll(workflow.expect, snapshot.text);
+  // The runner's own limit is blocked and names the control, but only for the step that
+  // met it. See barriers.ts.
+  const said = [workflow.description, ...workflow.expect, ...Object.keys(workflow.answers ?? {})].join('. ');
+  const page = { fields: snapshot.fields.map((f) => f.name), controls: snapshot.controls };
+  const met = (snapshot.barriers ?? []).filter((b) => b.holds === undefined || needs(said, page, b.holds));
+  const excuse = judged === 'met' ? undefined : excused([...met, ...unusable(snapshot, history)], failureSentence(snapshot.text), before);
+  if (excuse !== undefined) return { cause: 'control-not-usable', detail: excuse, taken };
+  switch (judged) {
     case 'met':
       return { cause: 'succeeded', detail: 'Every expectation is visible on the page.', taken };
     case 'unmet': {
@@ -706,7 +889,7 @@ export function finalJudgement(
       // instead, and leads with them, because the planner's `why` is 183
       // characters on its own and the report's cell keeps 120.
       const said = failureSentence(snapshot.text);
-      const missing = notFound(workflow.expect, snapshot.text);
+      const missing = notFound(workflow.expect, snapshot.text) + saidElsewhere(workflow, snapshot);
       return {
         cause: 'expectation-not-met',
         detail: said
@@ -716,6 +899,13 @@ export function finalJudgement(
       };
     }
     default: {
+      if (workflow.expect.length === 0) {
+        return {
+          cause: 'page-unreadable',
+          detail: 'This workflow does not say what must be true at the end, so it can neither pass nor fail. Write that under expect.',
+          taken,
+        };
+      }
       // An expectation nothing could ever match is named, rather than left for
       // the reader to infer from an unverified row. The advice below is true
       // when the page is the hard part and actively misleading when the
@@ -787,6 +977,21 @@ export interface RawWorkflowResult {
   readonly observed: Observed;
 }
 
+/** scrubWhole takes out each secret, also one whose spaces were made one, and then the
+ *  beginning of one that was cut short before it came here. Only where a text ends or was
+ *  cut: a password that starts with "test" must not take that word out of every line. */
+function scrubWhole(text: string, known: readonly string[]): string {
+  const all = [...new Set(known.flatMap((s) => [s, s.replace(/\s+/g, ' ').trim()]))].filter((s) => s !== '');
+  let out = scrubReported(text, all);
+  for (const s of all) {
+    for (let n = s.length - 1; n >= 4; n--) {
+      for (const end of ['...', '"']) out = out.replaceAll(s.slice(0, n) + end, `[redacted]${end}`);
+      if (out.endsWith(s.slice(0, n))) out = `${out.slice(0, -n)}[redacted]`;
+    }
+  }
+  return out;
+}
+
 /** finaliseWorkflowResult is the one place a workflow result's free text is
  *  scrubbed. Every string here is text a page or a sign in produced, so every
  *  field goes through the same scrub, and no field is scrubbed by one caller and
@@ -796,7 +1001,7 @@ export interface RawWorkflowResult {
  *  Artifact file paths are the one thing not scrubbed: the runner names them
  *  from the workflow and attempt, never from page text. */
 export function finaliseWorkflowResult(raw: RawWorkflowResult, known: readonly string[]): WorkflowResult {
-  const scrub = (text: string) => scrubReported(text, known);
+  const scrub = (text: string) => scrubWhole(text, known);
   // The attempts carry each attempt's own detail, which is the text the sign in
   // and the page wrote, so they are scrubbed with the outcome that holds them.
   const scrubbed: Outcome = {
@@ -839,7 +1044,7 @@ function reproduction(
   return [
     `Bring the environment up with af up, then follow these:`,
     ...steps.map((s, i) => `${i + 1}. ${s}`),
-    `Expected: ${workflow.expect.join(' ')}`,
+    ...(workflow.expect.length > 0 ? [`Expected: ${workflow.expect.join(' ')}`] : []),
     `Got: ${outcome.detail}`,
   ];
 }

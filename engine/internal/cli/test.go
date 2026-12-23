@@ -119,6 +119,7 @@ keep them on this machine.`),
 			if failure == nil {
 				failure = unevalFailure
 			}
+			warning, failure = blockedVerdict(m, rep.Results, warning, failure)
 
 			if e.Out.Format == FormatJSON {
 				if err := e.Out.JSON(TestJSON{

@@ -17,6 +17,9 @@ import { applySessionBundle } from './sessionstore.ts';
 import { FramePump, type LiveSink } from './live.ts';
 import { retryNetworkChange } from './navigate.ts';
 import { ReachedLog } from './observe.ts';
+import type { Sample } from './samples.ts';
+import { Barriers, UnusableControl, spoken, untypable } from './barriers.ts';
+import { Hands, type WorkOptions, type WorkingPage } from './hands.ts';
 
 /** The same pattern with its anchors taken off.
  *
@@ -302,7 +305,8 @@ async function quiet(
       return;
     }
     if (Date.now() >= deadline) return;
-    await pw.waitForTimeout(100);
+    // Not the page's own timer, which fails when the page closes itself.
+    await new Promise((done) => { setTimeout(done, 100); });
   }
 }
 
@@ -403,7 +407,8 @@ export class Session {
   readonly #browser: Browser;
   readonly #ownsBrowser: boolean;
   readonly #context: BrowserContext;
-  readonly #page: PWPage;
+  /** The tab in use. It changes only while a workflow follows one. */
+  #page: PWPage;
   readonly #console: string[] = [];
   readonly #failed: string[] = [];
   /** How many console lines and failed requests arrived after their list was
@@ -425,18 +430,27 @@ export class Session {
    *  the page pulls in (analytics, a font CDN) is never captured as evidence or
    *  fuzzed as a route. Undefined until the first navigation. */
   #baseOrigin: string | undefined;
-  /** How many requests this page has in the air right now. See quiet. */
-  #inFlight = 0;
+  /** The requests this page has in the air right now. See quiet. */
+  readonly #inFlight = new Set<PWRequest>();
   /** The main frame's navigation that has not answered yet, if any. See click. */
   #navigating: PWRequest | undefined;
   /** lastStatus is the HTTP status of the last document navigated to,
    *  undefined until the first goto. See snapshot's own field for why this
    *  exists at all. */
   #lastStatus: number | undefined;
+  /** What each tab was last answered with, for when a workflow comes back to it. */
+  readonly #statuses = new WeakMap<PWPage, number | undefined>();
+  readonly #watched = new WeakSet<PWPage>();
+  #firstStatus: number | undefined;
   readonly #artifacts: string;
   /** The width and height of the window, so a live frame can name its own
    *  dimensions without asking the page on every shot. */
   readonly #viewport: { readonly width: number; readonly height: number };
+  /** What this session met and could not use. See barriers.ts. */
+  readonly #barriers: Barriers;
+  /** Set while a workflow uses the page. An exploration and an inspection never set it,
+   *  so for them a dialog is refused and a tab is left alone. */
+  #hands: Hands | undefined;
   /** The live frame pump, running only when somebody is watching. Undefined
    *  when no live sink was given, which is the ordinary case and costs nothing. */
   #pump: FramePump | undefined;
@@ -451,6 +465,7 @@ export class Session {
     this.#page = page;
     this.#artifacts = artifacts;
     this.#viewport = viewport;
+    this.#barriers = new Barriers(context, page);
   }
 
   /** open starts a browser with recording on.
@@ -622,38 +637,9 @@ export class Session {
     }
     const session = new Session(browser, !host, context, page, options.artifacts, viewport);
 
-    page.on('request', (r) => {
-      session.#inFlight++;
-      if (r.isNavigationRequest() && r.frame() === page.mainFrame()) {
-        session.#navigating = r;
-        // The first document the page navigated to fixes the origin every later
-        // capture is measured against, so a third party the page pulls in is
-        // never mistaken for the application's own surface.
-        if (session.#baseOrigin === undefined) session.#baseOrigin = originOf(r.url());
-      }
-    });
-    page.on('response', (r) => {
-      session.#noteNavigation(r);
-      void session.#record(r);
-    });
-    page.on('requestfinished', (r) => {
-      session.#inFlight--;
-      if (r === session.#navigating) session.#navigating = undefined;
-    });
-    page.on('console', (m) => {
-      if (m.type() === 'error' || m.type() === 'warning') {
-        if (!keepLine(session.#console, `${m.type()}: ${m.text()}`)) session.#consoleDropped++;
-      }
-    });
-    page.on('requestfailed', (r) => {
-      session.#inFlight--;
-      if (r === session.#navigating) session.#navigating = undefined;
-      // The egress policy is the usual cause, and naming the request is the
-      // difference between a mystery and a one line fix.
-      if (!keepLine(session.#failed, `${r.method()} ${r.url()}: ${r.failure()?.errorText ?? 'failed'}`)) {
-        session.#failedDropped++;
-      }
-    });
+    session.#adopt(page);
+    // The first answer of a new tab comes before the tab itself is there to be watched.
+    context.on('response', (r) => session.#noteFirst(r));
 
     // The live frame pump samples the page while the run is going, for a
     // watcher only. It reuses the same screenshot the tracing path already
@@ -669,6 +655,86 @@ export class Session {
     }
     options.stop?.removeEventListener('abort', stopped);
     return session;
+  }
+
+  /** workThrough lets a workflow use the page as a person does: dialogs are answered,
+   *  frames are read, and a new tab is followed. See hands.ts. */
+  workThrough(options: WorkOptions): void {
+    this.#barriers.ownIs(options.own);
+    this.#hands ??= new Hands(this.#context, this.#page, this.#barriers, options, {
+      settle: async () => {
+        await settled(this.#page);
+        await quiet(this.#page, PRESS_MS, () => this.#inFlight.size);
+      },
+      switched: (to) => {
+        this.#statuses.set(this.#page, this.#lastStatus);
+        this.#adopt(to);
+        this.#barriers.follow(to);
+        this.#lastStatus = this.#statuses.has(to) ? this.#statuses.get(to) : this.#firstStatus;
+        this.#page = to;
+        this.#navigating = undefined;
+        this.#inFlight.clear();
+      },
+    });
+  }
+
+  /** uncover and goBack look for more when the page in front has nothing left to do. */
+  async uncover(names: readonly string[]): Promise<string | undefined> {
+    return this.#hands?.uncover(names);
+  }
+
+  goBack(): boolean {
+    return this.#hands?.goBack() ?? false;
+  }
+
+  /** adopt is where every tab comes in that this session drives, the first one and each it
+   *  follows, so that whatever has to hold for all of them is put here once. The rules on
+   *  what a tab may reach are on the context, which is never a second one. */
+  #adopt(page: PWPage): void {
+    if (this.#watched.has(page)) return;
+    this.#watched.add(page);
+    page.on('request', (r) => {
+      this.#inFlight.add(r);
+      if (r.isNavigationRequest() && r.frame() === page.mainFrame()) {
+        this.#navigating = r;
+        // The first document the page navigated to fixes the origin every later
+        // capture is measured against, so a third party the page pulls in is
+        // never mistaken for the application's own surface.
+        if (this.#baseOrigin === undefined) this.#baseOrigin = originOf(r.url());
+      }
+    });
+    page.on('response', (r) => {
+      this.#noteNavigation(r);
+      void this.#record(r);
+    });
+    page.on('requestfinished', (r) => {
+      this.#inFlight.delete(r);
+      if (r === this.#navigating) this.#navigating = undefined;
+    });
+    page.on('console', (m) => {
+      if (m.type() === 'error' || m.type() === 'warning') {
+        if (!keepLine(this.#console, `${m.type()}: ${m.text()}`)) this.#consoleDropped++;
+      }
+    });
+    page.on('requestfailed', (r) => {
+      this.#inFlight.delete(r);
+      if (r === this.#navigating) this.#navigating = undefined;
+      // The egress policy is the usual cause, and naming the request is the
+      // difference between a mystery and a one line fix.
+      if (!keepLine(this.#failed, `${r.method()} ${r.url()}: ${r.failure()?.errorText ?? 'failed'}`)) {
+        this.#failedDropped++;
+      }
+    });
+  }
+
+  #noteFirst(resp: PWResponse): void {
+    if (!resp.request().isNavigationRequest()) return;
+    try {
+      if (this.#watched.has(resp.frame().page())) return;
+    } catch {
+      // Its tab does not exist yet, which is the one this is about.
+    }
+    this.#firstStatus = this.#barriers.refusedByRules(resp) ? undefined : resp.status();
   }
 
   /** liveFrame takes one low-fidelity JPEG of the current viewport for a
@@ -695,8 +761,11 @@ export class Session {
     try {
       const req = resp.request();
       if (!req.isNavigationRequest()) return;
-      if (req.frame() !== this.#page.mainFrame()) return;
-      this.#lastStatus = resp.status();
+      const page = req.frame().page();
+      if (req.frame() !== page.mainFrame()) return;
+      const status = this.#barriers.refusedByRules(resp) ? undefined : resp.status();
+      if (page === this.#page) this.#lastStatus = status;
+      else this.#statuses.set(page, status);
     } catch {
       // A response that raced teardown says nothing about the document.
     }
@@ -777,6 +846,11 @@ export class Session {
     this.#reached.clear();
   }
 
+  /** scrubWith gives the session what must stay out of the texts it reports. */
+  scrubWith(scrub: (text: string) => string): void {
+    this.#barriers.scrubWith(scrub);
+  }
+
   /** reach performs a GET of url within this session's own context, carrying
    *  exactly the cookies the browser holds, and returns the response status and
    *  a bounded body. It is what the access-probe pass reads an ownership-scoped
@@ -815,18 +889,70 @@ export class Session {
   }
 
   /** page returns the adapter the login and workflow code drives. */
-  page(): Page {
-    const pw = this.#page;
+  page(): WorkingPage {
     // Read through a closure rather than passed as a number, because it has to
     // be the count AT THE MOMENT IT IS ASKED, not the count when the press
     // started, which is always zero.
-    const inFlight = () => this.#inFlight;
+    const inFlight = () => this.#inFlight.size;
     // A private field is reachable from any function defined textually
     // inside the class, but only through a reference to the instance, and
     // the object literal below is not one. `self` is that reference.
     const self = this;
+    // What the name stands for on the page as a workflow last read it.
+    // A workflow gets that and nothing else: looking for the name again on the bare page
+    // would find it in a frame that nobody asked about.
+    const offered = async (name: RegExp) => {
+      if (!self.#hands) return undefined;
+      const at = await self.#hands.find(name);
+      if (!at) throw new Error(`"${spoken(name)}" is no longer on the page.`);
+      return { at, hands: self.#hands };
+    };
+    // Which tab is in use is asked each time, because a press can change it.
+    const after = async () => {
+      await settled(self.#page);
+      await quiet(self.#page, PRESS_MS, inFlight);
+      await self.#hands?.arrived();
+    };
+    const needed = async (name: RegExp) => {
+      const found = await offered(name);
+      if (!found) throw new Error(`"${spoken(name)}" is no longer on the page.`);
+      return found;
+    };
     return {
+      async choose(field: RegExp, option: string) {
+        const { at, hands } = await needed(field);
+        self.#barriers.began('press');
+        await hands.choose(at, spoken(field), option);
+        await after();
+      },
+      async untick(field: RegExp) {
+        const { at, hands } = await needed(field);
+        self.#barriers.began('press', spoken(field));
+        await hands.tick(at, spoken(field), false);
+        await after();
+      },
+      async attach(field: RegExp, sample: Sample) {
+        const { at, hands } = await needed(field);
+        self.#barriers.began('press');
+        await hands.attach(at, spoken(field), sample);
+        await after();
+      },
+      async press(key: string) {
+        self.#barriers.began('press');
+        if (!self.#hands) throw new Error('A key is only pressed by a workflow.');
+        await self.#hands.key(key);
+        await after();
+      },
+      async hover(control: RegExp) {
+        const { at, hands } = await needed(control);
+        self.#barriers.began('press');
+        await hands.hover(at, spoken(control));
+        await after();
+      },
       async goto(url: string) {
+        self.#barriers.began('open');
+        await self.#hands?.ready();
+        const pw = self.#page;
         const response = await retryNetworkChange(() => pw.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 }));
         // The status of the document itself, not of every request the page
         // goes on to make. This is what tells a health check answering
@@ -834,17 +960,40 @@ export class Session {
         // trace: the response is discarded here on purpose in every version
         // of this file before this one, so nothing downstream could ever
         // tell a crashed page from an unreadable one.
-        self.#lastStatus = response ? response.status() : undefined;
+        self.#lastStatus = response && !self.#barriers.refusedByRules(response) ? response.status() : undefined;
         await settled(pw);
       },
       async fill(field: RegExp, value: string) {
+        self.#barriers.began('type');
+        const pw = self.#page;
+        const found = await offered(field);
+        if (found) {
+          await found.hands.fill(found.at, spoken(field), value).catch(async (err: unknown) => {
+            if (!untypable(err)) throw err;
+            throw new UnusableControl(await found.at.evaluate((e) => (e as HTMLInputElement).type), spoken(field));
+          });
+          return;
+        }
         // Three seconds to prefer the exact name, then ten for whichever
         // locator that settled on. The loose pattern matches everything the
         // exact one does, so the first wait buys precision rather than
         // reachability and does not need to be long.
-        await (await locate(pw, field, 3_000)).fill(value, { timeout: 10_000 });
+        const input = await locate(pw, field, 3_000);
+        await input.fill(value, { timeout: 10_000 }).catch(async (err: unknown) => {
+          if (!untypable(err)) throw err;
+          const type = await input.evaluate((e) => (e as HTMLInputElement).type || e.tagName.toLowerCase());
+          throw new UnusableControl(type, spoken(field));
+        });
       },
       async check(field: RegExp) {
+        self.#barriers.began('press', spoken(field));
+        const pw = self.#page;
+        const found = await offered(field);
+        if (found) {
+          await found.hands.tick(found.at, spoken(field), true);
+          await after();
+          return;
+        }
         // A checkbox and a radio are not filled, they are chosen, and `fill`
         // on either throws. Separated here rather than branched inside `fill`
         // because the caller already knows which it wants: a planner that
@@ -852,6 +1001,7 @@ export class Session {
         await (await locate(pw, field, 3_000)).check({ timeout: 10_000 });
       },
       async has(field: RegExp, timeoutMs: number) {
+        const pw = self.#page;
         const half = Math.max(250, Math.floor(timeoutMs / 2));
         try {
           await (await locate(pw, field, half)).waitFor({ state: 'visible', timeout: half });
@@ -861,6 +1011,7 @@ export class Session {
         }
       },
       async click(control: RegExp) {
+        const pw = self.#page;
         // noWaitAfter, because the wait after a press is settled and quiet
         // below, and Playwright's own wait for "scheduled navigations to
         // finish" is one that can never end. A link to a host the environment
@@ -870,6 +1021,8 @@ export class Session {
         // blocked with nothing explored. The ten second timeout still bounds
         // finding and pressing the control, which is what it is for.
         const press = async () => {
+          const found = await offered(control);
+          if (found) return found.hands.press(found.at, spoken(control));
           const button = pw.getByRole('button', { name: control });
           if (await button.count() > 0) {
             await button.first().click({ timeout: 10_000, noWaitAfter: true });
@@ -886,11 +1039,11 @@ export class Session {
           await pw.getByText(control).first().click({ timeout: 10_000, noWaitAfter: true });
         };
         const from = pw.url();
+        self.#barriers.began('press', spoken(control));
         await press();
         // A navigation first, which is a new document and the one thing
         // `settled` still answers honestly, then the page's own rerender.
-        await settled(pw);
-        await quiet(pw, PRESS_MS, inFlight);
+        await after();
         // A navigation the press started and nobody ever answered. Left
         // pending, it held every later read of the page, and the snapshot
         // after the press waited on it forever. Going back to where the
@@ -908,6 +1061,7 @@ export class Session {
         }
       },
       async waitForAny(patterns: readonly RegExp[], timeoutMs: number) {
+        const pw = self.#page;
         const deadline = Date.now() + timeoutMs;
         for (;;) {
           const text = await pw.locator('body').innerText().catch(() => '');
@@ -918,9 +1072,11 @@ export class Session {
         }
       },
       async text() {
+        const pw = self.#page;
         return pw.locator('body').innerText().catch(() => '');
       },
       url() {
+        const pw = self.#page;
         return pw.url();
       },
       async installSession(bundle: SessionBundle, baseURL: string) {
@@ -945,8 +1101,33 @@ export class Session {
     }
   }
 
+  /** read is the snapshot a workflow gets, of the page and its frames. */
+  async #read(hands: Hands): Promise<Snapshot> {
+    await settled(this.#page);
+    await hands.arrived();
+    const { own, unnamedRequired, drawn, opens, unread, elsewhere, stranger, windows, ...seen } = await hands.read();
+    this.#keep(this.#dom, MAX_DOM, own);
+    const barriers = await this.#barriers.standing();
+    return {
+      ...seen,
+      working: true,
+      url: this.#page.url(),
+      title: await this.#page.title().catch(() => ''),
+      status: this.#lastStatus,
+      ...(barriers.length > 0 ? { barriers } : {}),
+      ...(unnamedRequired > 0 ? { unnamedRequired } : {}),
+      ...(drawn.length > 0 ? { drawn } : {}),
+      ...(unread ? { unread } : {}),
+      ...(windows.length > 0 ? { windows } : {}),
+      ...(elsewhere.length > 0 ? { elsewhere } : {}),
+      ...(stranger === undefined ? {} : { stranger }),
+      ...(opens.length > 0 ? { opens } : {}),
+    };
+  }
+
   /** snapshot describes the page in the terms a decision is made in. */
   async snapshot(): Promise<Snapshot> {
+    if (this.#hands) return this.#read(this.#hands);
     const pw = this.#page;
     // Again here and not only after a navigation, because a press that starts
     // a client side transition changes the page without one.
@@ -1077,6 +1258,7 @@ export class Session {
     // The rendered text of a page the run observed, kept for a leak family to
     // scan by shape, deduped and bounded like the response bodies.
     this.#keep(this.#dom, MAX_DOM, text);
+    const barriers = await this.#barriers.standing();
     return {
       url: pw.url(),
       title: await pw.title().catch(() => ''),
@@ -1086,6 +1268,7 @@ export class Session {
       unnamed: interactive.unnamed,
       text,
       status: this.#lastStatus,
+      ...(barriers.length > 0 ? { barriers } : {}),
     };
   }
 

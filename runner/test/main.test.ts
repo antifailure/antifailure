@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { createServer } from 'node:http';
 import { mkdtempSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -322,3 +323,27 @@ test('an android run is refused loudly, because no run has ever driven it', asyn
   assert.notEqual(code, 0);
   assert.match(stderr, /not implemented yet|NOT yet proven/);
 });
+
+// The engine sends expect as null for a workflow that has none. Writing the steps to
+// reproduce it read that list, so one workflow that did not pass took the whole run down.
+for (const [named, expects] of [['null', { expect: null }], ['no key', {}], ['an empty list', { expect: [] }]] as const) {
+  test(`a workflow whose expect is ${named} has a result, and it is not a pass`, async () => {
+    const site = createServer((_req, res) => { res.writeHead(200, { 'content-type': 'text/html' }).end('<h1>Hello</h1>'); });
+    await new Promise<void>((ready) => { site.listen(0, '127.0.0.1', ready); });
+    const at = site.address();
+    try {
+      const { code, stdout, stderr } = await runMain({
+        base_url: `http://127.0.0.1:${typeof at === 'object' && at ? at.port : 0}`, personas: [], attempts: 1,
+        workflows: [{ name: 'home', description: 'Look at the page.', ...expects }],
+        terminal: [{ name: 'say', command: process.execPath, args: ['-e', 'console.log("hello")'], ...expects }],
+      });
+      assert.equal(code, 0, stderr);
+      const { results } = JSON.parse(stdout) as { results: { workflow: string; outcome: { verdict: string; detail: string } }[] };
+      assert.deepEqual(results.map((r) => [r.workflow, r.outcome.verdict]).sort(), [['home', 'unverified'], ['say', 'unverified']], stdout);
+      assert.match(results.find((r) => r.workflow === 'home')!.outcome.detail, /does not say what must be true/);
+    } finally {
+      site.close();
+      site.closeAllConnections();
+    }
+  });
+}
