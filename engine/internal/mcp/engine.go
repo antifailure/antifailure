@@ -32,6 +32,9 @@ type ResultBody struct {
 	// candidate repository wrote. Each tool has its own shape, so the store
 	// carries it as an opaque document rather than knowing them all.
 	Detail any
+	// Security says which security checks this run did. Nil when it did none,
+	// which is most tools.
+	Security *securityRecord
 }
 
 // Engine submits and runs experiments.
@@ -196,7 +199,7 @@ func (e *Engine) assemble(tool string, body *ResultBody) storedResult {
 	return storedResult{
 		Tool: tool, Summary: body.Summary, Findings: body.Findings,
 		Metrics: boundMetrics(body.Metrics), Evidence: body.Evidence,
-		Detail: encodeDetail(body.Detail),
+		Detail: encodeDetail(body.Detail), Security: body.Security,
 	}
 }
 
@@ -227,6 +230,7 @@ type storedResult struct {
 	Metrics  []Metric        `json:"metrics"`
 	Evidence []Evidence      `json:"evidence"`
 	Detail   json.RawMessage `json:"detail,omitempty"`
+	Security *securityRecord `json:"security,omitempty"`
 }
 
 // Phase records progress on a run, for a caller that is polling.

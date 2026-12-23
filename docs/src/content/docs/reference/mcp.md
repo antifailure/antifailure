@@ -499,14 +499,27 @@ It gives no pass or fail, and never says a change is safe.
 
 ### `read_security_findings`
 
-Returns the security findings of a finished run, grouped by family. Give a
-`run_id`, or leave it out for the latest finished run. You can filter by family,
-level and location. Each finding has a rule, a level, a title, a description, a
-fix and a location.
+Returns what the security checks found for the commit you have checked out,
+grouped by family. It names the run, its commit, its time, the families that
+looked and the ones that did not. You can filter by family, level and location.
+
+| Verdict | Meaning |
+| --- | --- |
+| `FAIL` | A check found a problem at level `fail`. |
+| `INCONCLUSIVE` | Nothing at level `fail`, but some families did not look, or files differ from the commit. |
+| `PASS` | Every family you asked about looked at this commit and found nothing at level `fail`. |
+| `NOT CHECKED` | No run looked at this commit. This is not a pass. |
+
+When `antifailure.yaml` sets a rule to `ignore`, its findings are counted under
+`turned_off` and do not change the verdict.
+
+Today `rehearse_migration_safety` is the only tool whose runs do a security
+check, and it covers the `db_security` family. The other families run in
+`af ci`. Read its report in the terminal, because this tool cannot see it.
 
 It never returns the request body, the response or the database row. To fix a
-finding, change the code, run the test again and read the findings again. If your
-agent has not run anything yet, the tool says so.
+finding, change the code, commit it, run the check again and read the findings
+again.
 
 ### `check_data_invariants`
 

@@ -3,8 +3,10 @@ package mcp
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
+	"github.com/antifailure/antifailure/engine/internal/dbsecurity"
 	"github.com/antifailure/antifailure/engine/internal/gate"
 	"github.com/antifailure/antifailure/engine/internal/insights"
 	"github.com/antifailure/antifailure/engine/internal/report"
@@ -86,7 +88,9 @@ func runMigrationRehearsal(
 	}
 	eng.Phase(ctx, runID, "rehearsing the migrations against a branch of the golden")
 
+	at := checkedOut(ctx, p.Root)
 	full, err := run(ctx, runID)
+	at = at.through(checkedOut(ctx, p.Root))
 	if err != nil {
 		// The rehearsal could not be performed. That is not evidence about the
 		// migration, so it is a failed run and its verdict is INCONCLUSIVE.
@@ -115,11 +119,42 @@ func runMigrationRehearsal(
 		Metrics:  migrationMetrics(full, migration, p.Gate),
 		Evidence: migrationEvidence(full, migration, file),
 		Detail:   safeMigration(migration),
+		Security: securityOfRehearsal(at.readFrom(ctx, p.Root, migrationFiles(full)), full, findings),
 	}
 
 	native := nativeVerdict(full, findings)
 	body.Summary = migrationSummary(full, migration, findings, native, withheld, file, hypothesis)
 	return native, body, nil
+}
+
+// migrationFiles are the files the rehearsal read, with what it read.
+func migrationFiles(full insights.Full) map[string]string {
+	files := map[string]string{}
+	if full.Rehearsal != nil {
+		for _, m := range full.Rehearsal.Pending {
+			files[m.Path] = m.SQL
+		}
+	}
+	return files
+}
+
+// securityOfRehearsal records what a rehearsal did for security. It reads the
+// pending migrations for one family, db_security, and it looks at no other.
+func securityOfRehearsal(at codeState, full insights.Full, findings []report.Finding) *securityRecord {
+	why := ""
+	switch r := full.Rehearsal; {
+	case r == nil || full.IsBlocked() || r.Unseen:
+		why = gapNotRead
+	case len(r.Pending) == 0:
+		why = gapNoMigration
+	case slices.ContainsFunc(r.Pending, func(m insights.Migration) bool { return strings.TrimSpace(m.SQL) == "" }):
+		// A tool whose files are not SQL. The rules read statements.
+		why = gapNotRead
+	}
+	if why != "" {
+		return newSecurityRecord(at, nil, []familyGap{{dbsecurity.Name, why}}, findings)
+	}
+	return newSecurityRecord(at, []string{dbsecurity.Name}, nil, findings)
 }
 
 // nativeVerdict maps the rehearsal onto the engine's own vocabulary.
