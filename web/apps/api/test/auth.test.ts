@@ -1119,6 +1119,27 @@ describe('membership sync', { skip: hasDatabase ? false : 'no Postgres' }, () =>
     assert.deepEqual(second.changed, [{ login: grace.login, from: 'member', to: 'admin' }])
   })
 
+  it('works beside a member who came from SSO and has no GitHub login', async () => {
+    const zed = ghUser('zed')
+    const [person] = await h.admin<{ id: string }[]>`
+      INSERT INTO users (id, email, name, identity_source)
+      VALUES (gen_random_uuid(), ${`directory-${Date.now()}@example.test`}, 'Directory Person', 'sso') RETURNING id`
+    await h.admin`INSERT INTO members (org_id, user_id, role, source) VALUES (${org.orgId}, ${person!.id}, 'admin', 'sso')`
+    try {
+      h.github.setMembers(org.slug, [{ user: zed, role: 'member' }])
+      const report = await syncMembership(h.pool, h.clock, h.github, {
+        orgId: org.orgId, installationId: 1, orgLogin: org.slug, actorLabel: 'system',
+      })
+      assert.deepEqual(report.added, [zed.login])
+      const [still] = await h.admin<{ role: string }[]>`
+        SELECT role::text AS role FROM members WHERE org_id = ${org.orgId} AND user_id = ${person!.id}`
+      assert.equal(still?.role, 'admin', 'the sync changed a member GitHub does not know')
+    } finally {
+      await h.admin`DELETE FROM members WHERE user_id = ${person!.id}`
+      await h.admin`DELETE FROM users WHERE id = ${person!.id}`
+    }
+  })
+
   it('does not overwrite a role that was set here by hand', async () => {
     const carol = ghUser('carol')
     h.github.setMembers(org.slug, [{ user: carol, role: 'member' }])
