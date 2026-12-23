@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -41,6 +42,11 @@ func TestScan_NothingDerivedFromARealValueIsPrinted(t *testing.T) {
 	for _, f := range report.Findings {
 		rendered = append(rendered, f.String(), f.Example)
 	}
+	// The two clock times are the only text here that is neither the value nor
+	// ours, and a time such as 14:47:02.718111161 holds 1111, which is also the
+	// end of the card. They are fixed so that only the scan can break this.
+	report.StartedAt = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	report.FinishedAt = report.StartedAt
 	body, err := json.Marshal(report)
 	require.NoError(t, err)
 	rendered = append(rendered, string(body))
