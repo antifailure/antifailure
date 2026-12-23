@@ -117,6 +117,9 @@ var ledger = []generator{
 		"engine/internal/hud/testdata",
 		"docs/src/content/docs/guides/dashboard.md",
 	}},
+	{"go run ./tools/repomap", []string{
+		"engine/PACKAGES.md",
+	}},
 	{"go run ./tools/docsembed", []string{
 		"engine/internal/docs/pages.gen.go",
 	}},
