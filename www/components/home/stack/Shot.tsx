@@ -6,6 +6,7 @@ const SIZE = {
   task: 917,
   maze: 924,
   crowd: 1054,
+  cheaper: 829,
   closed: 1040,
   tried: 706,
   copied: 708,

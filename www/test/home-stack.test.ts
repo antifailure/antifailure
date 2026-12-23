@@ -136,7 +136,7 @@ describe('the home page', () => {
     // [data-pic] is what makes StackMotion download three.js
     for (const file of ['sections.tsx', 'Shot.tsx']) assert.doesNotMatch(source(STACK + file), /data-pic=/)
     const names = [...source(`${STACK}Shot.tsx`).matchAll(/^  (\w+): \d+,$/gm)].map((m) => m[1]!)
-    assert.equal(names.length, 17)
+    assert.equal(names.length, 18)
     for (const name of names)
       for (const width of [720, 1400]) assert.ok(existsSync(here(`public/home/drawings/${name}-${width}.webp`)), `${name}-${width}`)
   })
@@ -146,7 +146,7 @@ describe('the home page', () => {
     const filled = (path: string) =>
       [...source(path).matchAll(/<Go to=\{([^}]+)\}[^>]*>\s*([^<]+?)\s*<\/Go>/g)].map((m) => `${m[1]} ${m[2]}`)
     const demo = 'LINKS.requestDemo Book a demo'
-    assert.deepEqual(filled(`${STACK}sections.tsx`), [demo, demo, demo], 'the first screen, the end of the film and the end of the home page')
+    assert.deepEqual(filled(`${STACK}sections.tsx`), [demo, demo, demo, demo], 'the first screen, the end of the film, the paid plan and the end of the home page')
     for (const page of ['product/product-page.jsx', 'solutions/vertical.jsx', 'solutions/solutions-page.jsx'])
       assert.deepEqual(filled(`components/pages/${page}`), [demo], page)
   })

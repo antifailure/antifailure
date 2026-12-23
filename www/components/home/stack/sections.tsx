@@ -406,10 +406,16 @@ export function WorksWith() {
   );
 }
 
-const PLANS: { name: string; price: string; unit?: string; note: string }[] = [
-  { name: "Community", price: "$0", note: "No account needed." },
-  { name: "Team", price: "$500", unit: "a month", note: "Per organization, plus usage." },
-  { name: "Enterprise", price: "From $2,000", unit: "a month", note: "Indicative. Adds SSO and SCIM." },
+/* Each of these is what the hosted service does or a page under Enterprise in the docs. */
+const PAID: { name: string; text: string; icon: string }[] = [
+  { name: "We host the dashboard", text: "Every result in one place, for the whole team.", icon: "M4 13.5a4 4 0 0 1 .6-7.9 5.5 5.5 0 0 1 10.6 1.2 3.4 3.4 0 0 1-.5 6.7z" },
+  { name: "Support from real people", text: "Talk to the team that builds it.", icon: "M4 4h12v9H9.5L6 16.5V13H4zM7.5 8.5h5" },
+  { name: "No price per person", text: "Invite the whole team.", icon: "M7 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM1.5 17c0-3 2.4-5 5.5-5s5.5 2 5.5 5M13 3.3a3 3 0 0 1 0 5.4M15 12.4c2 .6 3.5 2.3 3.5 4.6" },
+  { name: "Every repository", text: "Checks on each pull request, in one report.", icon: "M3 3h14v5H3zM3 12h14v5H3zM6 5.5h.01M6 14.5h.01" },
+  { name: "Rules for shipping", text: "One company rule for what may go live.", icon: "M10 2l7 3v5c0 4-3 6.8-7 8-4-1.2-7-4-7-8V5zM7 10l2.2 2.2L13.5 8" },
+  { name: "SSO, SCIM and roles", text: "People who leave lose access.", icon: "M7 13a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM10.5 10.5L18 10.5M15 10.5v3.5" },
+  { name: "Ready for audits", text: "SOC 2 and HIPAA evidence, from what really ran.", icon: "M5 2.5h7l3 3v12H5zM12 2.5v3h3M7.5 11.5l1.8 1.8 3.2-3.6" },
+  { name: "Inside your network", text: "Run it with nothing going out, in your regions.", icon: "M5 9h10v8H5zM7 9V6.5a3 3 0 0 1 6 0V9M10 12v2" },
 ];
 
 export function Cost() {
@@ -417,26 +423,51 @@ export function Cost() {
     <div className="hm">
       <section className="sec cost" id="cost">
         <div className="head">
-          <h2>Free on your machines.</h2>
-          <p>Open source, MIT licensed. Your data stays with you.</p>
-          <p className="more">
-            <Link prefetch={false} href={LINKS.pricing}>
-              Compare the plans
-            </Link>
-          </p>
+          <h2>Cheaper than one bad release.</h2>
+          <p>Start free on your own machines. Pay when the whole team needs it.</p>
+          <Shot
+            name="cheaper"
+            sizes="(max-width: 860px) 88vw, 400px"
+            alt="A small stack of money next to a huge pile of broken blocks."
+          />
         </div>
-        <dl className="pane">
-          {PLANS.map(({ name, price, unit, note }) => (
-            <div key={name}>
-              <dt>{name}</dt>
-              <dd className="price">
-                {price}
-                {unit && <small> {unit}</small>}
-              </dd>
-              <dd>{note}</dd>
+        <div className="pane deal">
+          <div className="free">
+            <h3>Free</h3>
+            <p>$0, for as long as you like.</p>
+            <ul>
+              {["Open source", "On your machines", "No account", "Works with your coding agent"].map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+            <Go line to={LINKS.quickstart}>
+              Start free
+            </Go>
+          </div>
+          <div className="paid">
+            <div className="ask">
+              <h3>Enterprise</h3>
+              <p>From $500 a month, depending on your size and needs.</p>
+              <Go to={LINKS.requestDemo}>Book a demo</Go>
             </div>
-          ))}
-        </dl>
+            <ul>
+              {PAID.map(({ name, text, icon }) => (
+                <li key={name}>
+                  <svg viewBox="0 0 20 20" aria-hidden="true">
+                    <path d={icon} />
+                  </svg>
+                  <div>
+                    <b>{name}</b>
+                    <p>{text}</p>
+                  </div>
+                </li>
+              ))}
+            </ul>
+            <p className="terms">
+              Also audit log forwarding and your own secret store. Some of this is in the edition you run yourself.
+            </p>
+          </div>
+        </div>
       </section>
     </div>
   );

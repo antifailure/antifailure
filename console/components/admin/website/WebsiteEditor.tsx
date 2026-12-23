@@ -33,7 +33,7 @@ const DEVICE_WIDTH: Record<Device, number> = { desktop: 1440, tablet: 820, mobil
 const WEBSITE_ORIGIN = process.env.NEXT_PUBLIC_WEBSITE_ORIGIN ?? "https://antifailure.dev";
 const API_ORIGIN = process.env.NEXT_PUBLIC_AF_API ?? "";
 const messageOf = (error: unknown) => error instanceof Error ? error.message : "That change could not be completed. Please try again.";
-const PAGE_OPTIONS = ["/", "/product", "/solutions", "/solutions/saas", "/solutions/fintech", "/solutions/marketplaces", "/solutions/devtools", "/pricing", "/about", "/contact", "/request-demo", "/careers", "/blog", "/changelog", "/privacy", "/terms", "/acceptable-use", "/developer-policy", "/docs", "/docs/getting-started/quickstart", "/docs/reference/mcp"];
+const PAGE_OPTIONS = ["/", "/product", "/solutions", "/solutions/saas", "/solutions/fintech", "/solutions/marketplaces", "/solutions/devtools", "/about", "/contact", "/request-demo", "/careers", "/blog", "/changelog", "/privacy", "/terms", "/acceptable-use", "/developer-policy", "/docs", "/docs/getting-started/quickstart", "/docs/reference/mcp"];
 const pageSectionId = (path: string) => `page-${sitePageSlug(path)}`;
 
 export function WebsiteEditor() {

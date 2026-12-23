@@ -123,7 +123,13 @@ const MobileMenu = () => {
         />
       </div>
       {isMobileMenuOpen && (
-        <nav className="fixed inset-0 z-40 hidden flex-col justify-between bg-white safe-paddings dark:bg-black-pure lg:flex">
+        <nav
+          className="fixed inset-0 z-40 hidden flex-col justify-between bg-white safe-paddings dark:bg-black-pure lg:flex"
+          onClick={(event) => {
+            // a link to a part of a page may not change the path, which is what closes the menu otherwise
+            if (event.target.closest('a')?.hash) toggleMobileMenu();
+          }}
+        >
           <div
             className={cn('relative h-full pt-14 pb-[101px] sm:pb-[125px]', {
               'pt-[96px]': hasTopbar,

@@ -122,17 +122,6 @@ export const ROUTES: readonly Route[] = [
 
   // Company
   {
-    path: "/pricing",
-    title: pageTitle("Pricing"),
-    description: "Antifailure pricing. Run the open-source engine for free, or pay for hosted reports and team features.",
-    summary: "What each tier includes and what it costs.",
-    section: "company",
-    indexable: true,
-    priority: 0.9,
-    parent: "/",
-  },
-
-  {
     path: "/changelog",
     title: pageTitle("Changelog"),
     description:

@@ -58,7 +58,7 @@ const ROUTES = [
   { href: "/docs/getting-started/quickstart", label: "Quickstart", note: "An empty machine to a working environment." },
   { href: "/docs/reference/errors", label: "Error reference", note: "Every code the engine returns, and what to do." },
   { href: "/product", label: "Product", note: "What it builds for a pull request." },
-  { href: "/pricing", label: "Design partners", note: "How to get an early environment." },
+  { href: "/request-demo", label: "Book a demo", note: "See it on a change from your team." },
 ];
 
 function RouteLink({ href, className, children }: { href: string; className: string; children: React.ReactNode }) {
