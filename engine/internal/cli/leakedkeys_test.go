@@ -149,9 +149,10 @@ func TestCI_OnlyAMarkInATouchedFileIsAWarning(t *testing.T) {
 	commit("antifailure.yaml", manifest)
 	// Git quotes a name like this one wherever it can.
 	odd := "\u00fc \"a\"\t.env"
+	shown := strconv.Quote(odd)
 	if runtime.GOOS == "windows" {
 		// Windows has no file with a quote or a tab in its name.
-		odd = "\u00fc a.env"
+		odd, shown = "\u00fc a.env", "\u00fc a.env"
 	}
 	commit("old.env", "gh"+"p_"+plantedSecret+mark)
 	commit(odd, "gh"+"p_"+plantedSecret+mark)
@@ -205,7 +206,7 @@ func TestCI_OnlyAMarkInATouchedFileIsAWarning(t *testing.T) {
 
 	commit(odd, "gh"+"p_"+plantedSecret+mark+"\n")
 	_, run = ci()
-	require.Equal(t, []string{strconv.Quote(odd) + ":1"}, marked(run))
+	require.Equal(t, []string{shown + ":1"}, marked(run))
 
 	// A submodule that moved is one line in the list, and any file can be in it.
 	git("reset", "-q", "--hard", "main")
