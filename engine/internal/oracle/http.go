@@ -9,10 +9,13 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/antifailure/antifailure/engine/internal/clock"
+	"github.com/antifailure/antifailure/engine/internal/urlshape"
 	"github.com/antifailure/antifailure/engine/pkg/airgap"
 )
 
@@ -87,7 +90,55 @@ type Driver struct {
 // hundreds, and a client built per call carries its own connection pool that
 // is thrown away immediately, so every probe would open a fresh connection to
 // both sides.
-var defaultClient = airgap.Client(airgap.SiteOracle, 0)
+var defaultClient = NewClient(0)
+
+// NewClient sends probes. It follows a redirect inside the application, as a
+// visitor would, and never one that leaves it: the redirect is then the answer
+// that is compared.
+func NewClient(timeout time.Duration) *http.Client {
+	return airgap.SameOriginClient(airgap.SiteOracle, timeout, 5)
+}
+
+// unreadable stands for an address that is not one a report can hold.
+const unreadable = "an address that could not be read"
+
+// leadsTo is where a Location header points, in the parts that may be reported
+// and compared: the scheme, the host, the path and the sorted names of the
+// parameters. A name and password, the values, and everything after the # are
+// left out, because a login puts tokens and codes in all three. A part of the
+// path that has the shape of such a value is left out as well.
+//
+// So two versions that lead to the same path with other values are equal. That
+// is right for a value made for one visit, and it hides a changed value that
+// means something, such as a new ?plan=. Follow such a link with a probe of its
+// own to compare what it opens.
+//
+// The application's own address is written as nothing. The two versions run at
+// two addresses, and would differ on it every time.
+func leadsTo(base, location string) string {
+	to, err := url.Parse(location)
+	from, fromErr := url.Parse(base)
+	if err != nil || fromErr != nil || to.Opaque != "" || (to.Scheme != "" && to.Scheme != "http" && to.Scheme != "https") {
+		return unreadable
+	}
+	path, query, _ := strings.Cut(urlshape.Reduce(location), "?")
+	names := strings.Split(query, "&")
+	sort.Strings(names)
+	if query != "" {
+		path += "?" + strings.Join(names, "&")
+	}
+	if to.Host == "" || (to.Host == from.Host && to.Scheme == from.Scheme) {
+		return path
+	}
+	host := to.Host
+	if host == from.Host {
+		host = "this application"
+	}
+	if to.Scheme == "" {
+		return "//" + host + path
+	}
+	return to.Scheme + "://" + host + path
+}
 
 // DefaultMaxBody is how much of a response body is read.
 //
@@ -116,7 +167,7 @@ func (d *Driver) Send(ctx context.Context, baseURL string, p Probe) Response {
 		c = clock.New()
 	}
 
-	url := strings.TrimSuffix(baseURL, "/") + p.Path
+	target := strings.TrimSuffix(baseURL, "/") + p.Path
 	var body io.Reader
 	if p.Body != "" {
 		body = strings.NewReader(p.Body)
@@ -125,7 +176,7 @@ func (d *Driver) Send(ctx context.Context, baseURL string, p Probe) Response {
 	if method == "" {
 		method = http.MethodGet
 	}
-	req, err := http.NewRequestWithContext(ctx, method, url, body)
+	req, err := http.NewRequestWithContext(ctx, method, target, body)
 	if err != nil {
 		return Response{Err: err.Error()}
 	}
@@ -141,7 +192,7 @@ func (d *Driver) Send(ctx context.Context, baseURL string, p Probe) Response {
 	resp, err := client.Do(req)
 	elapsed := c.Since(at).Milliseconds()
 	if err != nil {
-		return Response{Err: err.Error(), DurationMs: elapsed}
+		return Response{Err: airgap.NoAnswer(err).Error(), DurationMs: elapsed}
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -152,6 +203,9 @@ func (d *Driver) Send(ctx context.Context, baseURL string, p Probe) Response {
 		Body:       read,
 		Bytes:      len(read),
 		DurationMs: elapsed,
+	}
+	if at := out.Headers.Get("Location"); at != "" {
+		out.Headers.Set("Location", leadsTo(baseURL, at))
 	}
 	if readErr != nil {
 		out.Err = "reading the response body: " + readErr.Error()

@@ -1,0 +1,109 @@
+package oracle
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+// Both versions send a visitor to a login page somewhere else. The page is
+// never asked, the two are equal, and another page is a difference.
+func TestSend_ARedirectOffTheApplicationIsTheAnswer(t *testing.T) {
+	var elsewhere atomic.Int32
+	login := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { elsewhere.Add(1) }))
+	defer login.Close()
+	version := func(page, state string) string {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/account":
+				http.Redirect(w, r, login.URL+page+"?state="+state+"&redirect_uri=http://"+r.Host+"/back", http.StatusFound)
+			case "/old":
+				http.Redirect(w, r, "/new", http.StatusFound)
+			case "/loop":
+				http.Redirect(w, r, "http://"+r.Host+"/loop", http.StatusFound)
+			case "/new":
+				_, _ = w.Write([]byte("here"))
+			}
+		}))
+		t.Cleanup(srv.Close)
+		return srv.URL
+	}
+	base, same, moved := version("/login", "a1"), version("/login", "b2"), version("/signin", "c3")
+	send := func(url, path string) Response {
+		got := (&Driver{}).Send(context.Background(), url, Probe{Path: path})
+		require.Empty(t, got.Err)
+		return got
+	}
+
+	was := send(base, "/account")
+	require.Equal(t, http.StatusFound, was.Status)
+	require.Equal(t, login.URL+"/login?redirect_uri=&state=", was.Headers.Get("Location"))
+	require.Equal(t, was.Headers.Get("Location"), send(same, "/account").Headers.Get("Location"))
+	require.NotEqual(t, was.Headers.Get("Location"), send(moved, "/account").Headers.Get("Location"))
+	require.Zero(t, elsewhere.Load(), "another server was asked")
+
+	require.Equal(t, "here", string(send(base, "/old").Body), "a redirect inside the application is followed")
+	require.Equal(t, "/loop", send(base, "/loop").Headers.Get("Location"), "a loop ends")
+}
+
+func TestLeadsTo(t *testing.T) {
+	const base = "http://127.0.0.1:46001"
+	for location, want := range map[string]string{
+		"/a?b=1&a=2":                       "/a?a=&b=",
+		"next":                             "next",
+		base + "/a":                        "/a",
+		"https://127.0.0.1:46001/a":        "https://this application/a",
+		"https://u:p@id.example/a?x=1#t=2": "https://id.example/a?x=",
+		"//cdn.example/a":                  "//cdn.example/a",
+		"https://id.example/%zz":           unreadable,
+		"javascript:alert(1)":              unreadable,
+		"mailto:someone@example.test":      unreadable,
+	} {
+		require.Equal(t, want, leadsTo(base, location), location)
+	}
+}
+
+// The whole comparison, with one value planted wherever an address can hold one.
+// The finding says that the address changed and never holds the value.
+func TestCompare_NoFindingHoldsAValueFromAnAddress(t *testing.T) {
+	const token = "tok3nplanted"
+	for name, location := range map[string]string{
+		"a user and password":         "https://" + token + ":" + token + "@id.example/in",
+		"a parameter":                 "https://id.example/in?code=" + token,
+		"after the hash":              "https://id.example/in#access_token=" + token,
+		"after the hash, encoded":     "https://id.example/in#a%2Fb=" + token,
+		"an address of its own":       "/in?code=" + token + "#" + token,
+		"an address without a scheme": "//" + token + "@id.example/in?code=" + token,
+		"an address nobody can read":  "https://id.example/%zz?code=" + token,
+		"an address that is a script": "javascript:" + token,
+	} {
+		for _, status := range []int{http.StatusFound, http.StatusCreated} {
+			answer := func(to string) string {
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.URL.Path == "/in" {
+						// The page the redirect inside the application leads to
+						// ends without an answer.
+						panic(http.ErrAbortHandler)
+					}
+					w.Header().Set("Location", to)
+					w.WriteHeader(status)
+				}))
+				t.Cleanup(srv.Close)
+				return srv.URL
+			}
+			probes := Drive(context.Background(), &Driver{}, answer("https://id.example/before"), answer(location),
+				[]Probe{{Name: "go", Path: "/go"}}, nil)
+			result := Compare(Input{Probes: probes})
+			require.NotEmpty(t, result.Findings, "%s, %d", name, status)
+			out, err := json.Marshal(result)
+			require.NoError(t, err)
+			require.False(t, strings.Contains(string(out), token), "%s, %d: %s", name, status, out)
+		}
+	}
+}
