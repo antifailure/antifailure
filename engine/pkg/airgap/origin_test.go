@@ -17,7 +17,8 @@ func TestSameOriginClientNeverLeavesTheApplication(t *testing.T) {
 	var outside, inside atomic.Int32
 	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { outside.Add(1) }))
 	defer other.Close()
-	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var app *httptest.Server
+	app = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		inside.Add(1)
 		switch r.URL.Path {
 		case "/out":
@@ -26,6 +27,9 @@ func TestSameOriginClientNeverLeavesTheApplication(t *testing.T) {
 			http.Redirect(w, r, other.URL+"/", http.StatusTemporaryRedirect)
 		case "/scheme":
 			http.Redirect(w, r, "https://"+r.Host+"/", http.StatusFound)
+		case "/host":
+			// The same machine by another name, so the same port.
+			http.Redirect(w, r, strings.Replace(app.URL, "127.0.0.1", "localhost", 1)+"/", http.StatusFound)
 		case "/in-then-out":
 			http.Redirect(w, r, "/out", http.StatusFound)
 		case "/in":
@@ -48,6 +52,7 @@ func TestSameOriginClientNeverLeavesTheApplication(t *testing.T) {
 		{"/out", 5, 302, 1},
 		{"/keep-method", 5, 307, 1},
 		{"/scheme", 5, 302, 1},
+		{"/host", 5, 302, 1},
 		{"/in-then-out", 5, 302, 2},
 		{"/in", 5, 200, 2},
 		{"/full", 5, 200, 2},
@@ -63,4 +68,24 @@ func TestSameOriginClientNeverLeavesTheApplication(t *testing.T) {
 		require.Equal(t, tc.asked, inside.Load(), "%s with %d hops", tc.path, tc.hops)
 	}
 	require.Zero(t, outside.Load(), "another server was asked")
+}
+
+func TestNoAnswerLeavesTheAddressOut(t *testing.T) {
+	const token = "tok3nplanted"
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Location", "http://%zz/?code="+token)
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer app.Close()
+	c := airgap.SameOriginClient(airgap.SiteServiceProbe, 5*time.Second, 5)
+	_, err := c.Get(app.URL)
+	require.ErrorContains(t, err, token, "without this the test proves nothing")
+	require.EqualError(t, airgap.NoAnswer(err), "the answer was a redirect to an address that could not be read")
+
+	app.Close()
+	_, err = c.Get(app.URL + "/?code=" + token)
+	require.ErrorContains(t, err, token)
+	require.NotContains(t, airgap.NoAnswer(err).Error(), token)
+	require.ErrorContains(t, airgap.NoAnswer(err), "refused")
+	require.NoError(t, airgap.NoAnswer(nil))
 }

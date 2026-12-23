@@ -1,6 +1,7 @@
 package airgap
 
 import (
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
@@ -43,4 +44,19 @@ func portOf(u *url.URL) string {
 		return "443"
 	}
 	return "80"
+}
+
+// NoAnswer is why a request got no answer, without the address it was sent to.
+// An address the application chose can hold a token, in its parameters or after
+// the #, and an error ends in a report. A redirect whose address cannot be read
+// fails before any rule for redirects is asked, with that address in its text.
+func NoAnswer(err error) error {
+	var asked *url.Error
+	if errors.As(err, &asked) {
+		err = asked.Err
+	}
+	if err != nil && strings.HasPrefix(err.Error(), "failed to parse Location header") {
+		return errors.New("the answer was a redirect to an address that could not be read")
+	}
+	return err
 }

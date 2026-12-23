@@ -820,6 +820,17 @@ func (r *Runtime) Request(
 		return Delivery{}, aferrors.Coded(aferrors.AFNET012,
 			"service", orAny(service), "detail", "no service in this environment is reachable")
 	}
+	return r.requestTo(ctx, target, method, path, body, headers, timeout)
+}
+
+// requestTo sends the request, and a redirect is its answer. The real senders
+// say the same: Stripe counts a 3xx as a failed delivery and Vercel does not
+// follow one from a cron. The body and the headers are also signed for this
+// address, so no other gets them.
+func (r *Runtime) requestTo(
+	ctx context.Context, target provider.RunningService, method, path string, body []byte,
+	headers map[string]string, timeout time.Duration,
+) (Delivery, error) {
 	if !strings.HasPrefix(path, "/") {
 		path = "/" + path
 	}
@@ -836,8 +847,9 @@ func (r *Runtime) Request(
 	if timeout <= 0 {
 		timeout = 60 * time.Second
 	}
-	resp, err := airgap.Client(airgap.SiteWebhookDelivery, timeout).Do(req)
+	resp, err := airgap.SameOriginClient(airgap.SiteWebhookDelivery, timeout, 0).Do(req)
 	if err != nil {
+		err = airgap.NoAnswer(err)
 		return Delivery{}, aferrors.Wrap(err, aferrors.AFNET012,
 			"service", target.Name, "detail", err.Error())
 	}
