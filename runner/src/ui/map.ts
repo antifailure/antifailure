@@ -19,6 +19,7 @@ import { destructive } from '../explore.ts';
 import { controls, find, type Control } from './control.ts';
 import { fnv1a } from '../random.ts';
 import { fillForm, settle } from './conditions.ts';
+import { reach } from './control.ts';
 import { inBatches, type Watched } from './sweep.ts';
 import type { Reading } from './types.ts';
 
@@ -124,7 +125,7 @@ export const PATIENT = 15_000;
 export async function take(pw: PWPage, a: Action, seed: string, patience = 3_000): Promise<void> {
   if (a.kind === 'back') { await pw.goBack({ waitUntil: 'load', timeout: 10_000 }); await settle(pw, 6_000, 350); return; }
   if (a.kind === 'submit') await fillForm(pw, seed);
-  const loc = await find(pw, { name: a.name, role: a.role ?? (a.kind === 'follow' ? 'link' : 'button'), nth: a.nth });
+  const loc = await reach(pw, { name: a.name, role: a.role ?? (a.kind === 'follow' ? 'link' : 'button'), nth: a.nth });
   await loc.click({ timeout: patience, noWaitAfter: true });
   await pw.waitForLoadState('load', { timeout: 10_000 }).catch(() => undefined);
   await settle(pw, 6_000, 350);
