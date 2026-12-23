@@ -144,7 +144,7 @@ export async function inspectNative(job: NativeJob): Promise<NativeReport> {
         out.push(seen('dead_control', `Pressing ${quote(step.name || 'a control with no name')} does nothing: no change on the screen, no request, nothing opened.`, 'Connect it to what it says, or take it away.', { control: step.name || `${step.role} ${step.nth + 1} with no name` }));
       }
     }
-    return { found: out, to, loads: asked.length > 0 };
+    return { found: out, to, loads: asked.some((c) => !isWrite(c)) };
   };
 
   const addState = (to: Settled, path: readonly Step[], loads: boolean): void => {
@@ -192,7 +192,7 @@ export async function inspectNative(job: NativeJob): Promise<NativeReport> {
           });
           if (last?.note) missing.add(last.note);
           if (last?.away) { missing.add(`${quote(c.name)} on ${state.name} opens another application, which was not looked at.`); state.goes.add('away'); }
-          if (last?.to) { const to = key(last.to.screen); if (to !== state.key) { state.goes.add(to); flows.push(`${state.name}, ${quote(c.name)}, ${placeName(last.to.screen)}`); addState(last.to, [...state.path, s], last.loads === true); } }
+          if (last?.to) { const to = key(last.to.screen); if (to !== state.key) { state.goes.add(to); flows.push(`${state.name}, ${quote(c.name)}, ${placeName(last.to.screen)}`); addState(last.to, [...state.path, s], last.loads === true && kind === 'press'); } }
           return { dead };
         };
         const empty = await go('press');
