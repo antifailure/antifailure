@@ -63,7 +63,7 @@ const AUDIT_PAGE = 100;
 function Integrity() {
   const state = useApi<Chain>(() => query("audit.verify"), []);
   return (
-    <Loaded state={state} skeleton={<Bar className="h-5 w-56" />}>
+    <Loaded state={state} line skeleton={<Bar className="h-5 w-56" />}>
       {(chain) => (
         <div className="flex flex-wrap items-center gap-3">
           <Badge tone={chain.ok ? "pass" : "fail"}>{chain.ok ? "chain intact" : "chain broken"}</Badge>

@@ -59,7 +59,51 @@ export function Page({
             <div className="flex min-w-0 max-w-full shrink-0 items-center gap-2">{actions}</div>
           ) : null}
       </div>
-      <div className="mt-7">{children}</div>
+      <div className="af-sections mt-7">{children}</div>
+    </div>
+  );
+}
+
+/** How long a placeholder may hold back what is under it. A slow answer
+ *  arrives within it on an ordinary bad connection. A request that hangs costs
+ *  the reader this long and no longer. */
+const HOLD_MS = 3_000;
+
+/**
+ * Around whatever stands in for an answer that can be another height, so that
+ * what follows it waits. TableSkeleton and CardSkeleton are inside one already;
+ * this is for a wait drawn by hand.
+ *
+ * Every section of a page fetches for itself, and no placeholder knows how many
+ * rows are coming. So each answer that landed was another height than its
+ * placeholder and pushed every section below it: half the window on the
+ * environments page, under somebody already reading it or reaching for a
+ * button. What comes after a placeholder is therefore not shown until that
+ * placeholder has its answer, and then it appears where it stays.
+ *
+ * The rule is in globals.css. It is `visibility`, so a section that is not
+ * shown yet keeps its place and cannot be reached by a keyboard or a screen
+ * reader either: nobody lands on a control that is about to move. And it holds
+ * back only what has not been on screen, so a filter, a retry or a card that
+ * opens above a list takes nothing away from somebody who is using it.
+ */
+export function Placeholder({
+  className,
+  role,
+  children,
+}: {
+  className?: string;
+  role?: "status";
+  children: ReactNode;
+}) {
+  const [holds, setHolds] = useState(true);
+  useEffect(() => {
+    const timer = setTimeout(() => setHolds(false), HOLD_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  return (
+    <div data-placeholder={holds ? "holds" : "waits"} className={className} role={role}>
+      {children}
     </div>
   );
 }
@@ -638,11 +682,11 @@ export function Bar({ className = "h-3 w-full" }: { className?: string }) {
   return <span className={`block rounded-sm bg-[rgba(16,16,16,0.07)] ${className}`} />;
 }
 
-/** A skeleton shaped like the table it stands in for, so the layout does not
- *  jump when the data lands. */
+/** A skeleton shaped like the table it stands in for. How many rows are coming
+ *  is not known, so what is below it waits: see Placeholder. */
 export function TableSkeleton({ rows = 5, cols = 4 }: { rows?: number; cols?: number }) {
   return (
-    <TableWrap>
+    <Placeholder className="scroll-x w-full">
       <Table>
         <tbody>
           {Array.from({ length: rows }).map((_, r) => (
@@ -661,14 +705,14 @@ export function TableSkeleton({ rows = 5, cols = 4 }: { rows?: number; cols?: nu
       <span className="sr-only" role="status">
         Loading
       </span>
-    </TableWrap>
+    </Placeholder>
   );
 }
 
 /** A card-shaped wait, for screens whose content is cards rather than rows. */
 export function CardSkeleton({ count = 2 }: { count?: number }) {
   return (
-    <div className="space-y-6" role="status">
+    <Placeholder className="space-y-6" role="status">
       {Array.from({ length: count }).map((_, i) => (
         <div key={i} className="rounded-lg border border-rule bg-card">
           <div className="border-b border-rule px-4 py-3">
@@ -683,7 +727,7 @@ export function CardSkeleton({ count = 2 }: { count?: number }) {
         </div>
       ))}
       <span className="sr-only">Loading</span>
-    </div>
+    </Placeholder>
   );
 }
 
@@ -710,9 +754,40 @@ export function Empty({
 /**
  * What went wrong, in words, and the one thing to do about it. Never a raw
  * status code on its own and never a silent blank.
+ *
+ * `line` is for an answer that is one line above other things. The block below
+ * is eight times the height of such a line, so a failure pushed everything
+ * under it down to say one sentence.
  */
-export function ErrorState({ error, retry }: { error: ApiError; retry?: () => void }) {
+export function ErrorState({
+  error,
+  retry,
+  line = false,
+}: {
+  error: ApiError;
+  retry?: () => void;
+  line?: boolean;
+}) {
   const forbidden = error.status === 403 || error.code === "FORBIDDEN";
+  if (line) {
+    return (
+      <div role="alert" className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <p className="min-w-0 max-w-[80ch] text-[12.5px] leading-5 text-muted">
+          <span className="font-medium text-ink">
+            {forbidden ? "Your role cannot see this." : "That did not load."}
+          </span>{" "}
+          {error.message}
+          {error.requestId ? (
+            <>
+              {" "}
+              Reference: <span className="select-all font-mono">{error.requestId}</span>
+            </>
+          ) : null}
+        </p>
+        {retry && !forbidden ? <Button onClick={retry}>Try again</Button> : null}
+      </div>
+    );
+  }
   return (
     <div className="px-6 py-12 text-center" role="alert">
       <p className="text-[14px] font-medium text-ink">
@@ -900,6 +975,7 @@ export function Loaded<T>({
   state,
   skeleton,
   framed = false,
+  line = false,
   children,
 }: {
   state: {
@@ -917,10 +993,12 @@ export function Loaded<T>({
    *  put its "your role cannot see this" on the bare page background, which
    *  read as a screen that had half rendered rather than as an answer. */
   framed?: boolean;
+  /** Set where the loaded content is one line, so the failure is one too. */
+  line?: boolean;
   children: (data: T) => ReactNode;
 }) {
   if (state.status === "error" && state.error) {
-    const failed = <ErrorState error={state.error} retry={state.reload} />;
+    const failed = <ErrorState error={state.error} retry={state.reload} line={line} />;
     return framed ? (
       <div className="rounded-lg border border-rule bg-card">{failed}</div>
     ) : (
