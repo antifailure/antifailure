@@ -652,6 +652,14 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 		return nil
 	})
 	o.markNotBuilt(report, status.Services)
+	// An application that stopped working may have been stopped by the masked
+	// copy and not by the change. Which columns nobody chose a replacement for is
+	// a fact this side has and the page does not show.
+	if report.Failed > 0 {
+		if note := o.MaskedByDefaultNote(ctx); note != "" {
+			report.Notes = append(report.Notes, note)
+		}
+	}
 	// After the invariants, because the inspection submits every form and fails
 	// requests on purpose, and what that leaves in the data is not what the
 	// workflows left. It cannot take their results with it: an inspection that
