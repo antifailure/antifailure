@@ -3,6 +3,7 @@ package check
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,6 +26,19 @@ var PythonRequirements = []string{
 	"dev-requirements.txt", "test-requirements.txt",
 	"requirements/dev.txt", "requirements/test.txt",
 }
+
+// pythonTools are the versions fetched when the machine has none of its own.
+// They are exact, so that a release made this morning, bad by accident or on
+// purpose, does not run in a customer's CI. They change here and nowhere else.
+var pythonTools = map[string]string{
+	"uv":     "0.13.17",
+	"poetry": "2.5.3",
+	"pipenv": "2026.13.1",
+}
+
+// pythonToolsDate holds back what poetry and pipenv depend on in the same way:
+// nothing that was uploaded after it is installed with them.
+const pythonToolsDate = "2026-12-17T00:00:00Z"
 
 // probeTimeout bounds asking an interpreter which packages it has.
 const probeTimeout = 20 * time.Second
@@ -159,7 +173,7 @@ func (r *Runner) installPython(ctx context.Context, dir string, files []string) 
 	}
 	venv, tools := filepath.Join(temp, "env"), filepath.Join(temp, "tools")
 	argv := pythonInstall(files)
-	tool, line := argv[0], displayCommand(argv[0], argv[1:])
+	tool, line, fetched := argv[0], displayCommand(argv[0], argv[1:]), false
 	// Named with .venv and not with the temporary directory, so that a person can
 	// run the line and see what it says.
 	makeVenv := pythonCommand() + " -m venv .venv"
@@ -173,13 +187,19 @@ func (r *Runner) installPython(ctx context.Context, dir string, files []string) 
 		argv = append([]string{venvProgram(venv, "python"), "-m"}, argv...)
 	} else if _, err := exec.LookPath(tool); err != nil {
 		argv = append([]string{venvProgram(tools, tool)}, argv[1:]...)
-		steps = append(steps,
-			installStep{makeVenv, []string{pythonCommand(), "-m", "venv", tools}},
-			installStep{"pip install " + tool, []string{venvProgram(tools, "python"), "-m", "pip", "install", tool}})
+		steps = append(steps, installStep{makeVenv, []string{pythonCommand(), "-m", "venv", tools}})
+		steps = append(steps, fetchTool(tools, tool)...)
+		fetched = true
 	}
 	steps = append(steps, installStep{line, argv})
 
 	why := r.install(ctx, dir, steps, append(venvEnv(venv), "UV_PROJECT_ENVIRONMENT="+venv))
+	if why != "" && ctx.Err() == nil {
+		if fetched {
+			why += toolVersionHint(dir, tool)
+		}
+		why += privateIndexHint(dir, files)
+	}
 	if why == "" && !hasPytest(venv) {
 		why = fmt.Sprintf("the project's packages were installed from %s, and pytest is not one of them", strings.Join(files, " and "))
 	}
@@ -188,6 +208,68 @@ func (r *Runner) installPython(ctx context.Context, dir string, files []string) 
 		return pythonPackages{why: why}
 	}
 	return pythonPackages{temp: temp, venv: venv}
+}
+
+// fetchTool installs one tool at its exact version. uv depends on nothing. The
+// other two depend on many packages, so uv installs them, because it can leave
+// out whatever is newer than a date. The project's own uv settings are not read.
+func fetchTool(tools, tool string) []installStep {
+	pin := func(name string) string { return name + "==" + pythonTools[name] }
+	steps := []installStep{{"pip install " + pin("uv"), []string{venvProgram(tools, "python"), "-m", "pip", "install", pin("uv")}}}
+	if tool != "uv" {
+		steps = append(steps, installStep{"uv pip install " + pin(tool), []string{
+			venvProgram(tools, "uv"), "--no-config", "pip", "install",
+			"--python", venvProgram(tools, "python"), "--exclude-newer", pythonToolsDate, pin(tool),
+		}})
+	}
+	return steps
+}
+
+// wantedToolVersion finds the version of uv or poetry that a project asks for.
+var wantedToolVersion = map[string]*regexp.Regexp{
+	"uv":     regexp.MustCompile(`(?m)^\s*required-version\s*=\s*["']([^"'\n]{1,60})["']`),
+	"poetry": regexp.MustCompile(`(?m)^\s*requires-poetry\s*=\s*["']([^"'\n]{1,60})["']`),
+}
+
+// toolVersionHint says which version the project asks for and which one was
+// fetched, so that a pin that does not fit reads as that.
+func toolVersionHint(dir, tool string) string {
+	want := wantedToolVersion[tool]
+	if want == nil {
+		return ""
+	}
+	for _, name := range []string{"uv.toml", "pyproject.toml"} {
+		body, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			continue
+		}
+		if m := want.FindSubmatch(body); m != nil {
+			return fmt.Sprintf(". The project asks for %s %s, and %s was used. If that does not fit, install the version it needs before af ci", tool, m[1], pythonTools[tool])
+		}
+	}
+	return ""
+}
+
+// indexURL finds the package indexes that a lockfile or requirements file names.
+var indexURL = regexp.MustCompile(`(?m)(?:^\s*(?:--index-url|--extra-index-url|-i)[ =]\s*|\bregistry = "|^\s*"?url"?\s*[=:]\s*")(https?://[^\s"]+)`)
+
+// privateIndexHint names the first index that is not PyPI. Only its host is
+// shown, because an address can hold a password.
+func privateIndexHint(dir string, files []string) string {
+	for _, f := range files {
+		body, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(f)))
+		if err != nil {
+			continue
+		}
+		for _, m := range indexURL.FindAllSubmatch(body, -1) {
+			u, err := url.Parse(string(m[1]))
+			if err != nil || u.Hostname() == "" || u.Hostname() == "pypi.org" || u.Hostname() == "files.pythonhosted.org" {
+				continue
+			}
+			return fmt.Sprintf(". Some packages come from %s. A check is not given a token for a private index, so install the packages before af ci if it needs one", u.Hostname())
+		}
+	}
+	return ""
 }
 
 // packageName finds the packages a lockfile or a requirements file names. It

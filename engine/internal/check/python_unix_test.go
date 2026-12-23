@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -18,14 +19,14 @@ import (
 // ones do. A file named broken makes installing the project fail, and one named
 // nopytest makes it install everything but pytest.
 const fakePython = `#!/bin/sh
-echo "${0##*/} $*" | /usr/bin/sed "s#$TMPDIR/antifailure-python-[0-9]*#TEMP#g" >> 'LOG'
+echo "${0##*/} $*" >> 'LOG'
 env="${0%/*}"
 put() { echo '#!/bin/sh
 /bin/cat "BIN/tool" > /dev/null; . "BIN/tool"' > "$1"; /bin/chmod +x "$1"; }
 case "$*" in
 "-m venv "*) /bin/mkdir -p "$3/bin"; /bin/cp "$0" "$3/bin/python";;
 "-m pip install -r "*) [ -e broken ] && exit 1; [ -e nopytest ] || put "$env/pytest";;
-"-m pip install "*) put "$env/$4";;
+"-m pip install "*) put "$env/${4%%==*}";;
 esac
 `
 
@@ -36,6 +37,9 @@ case "${0##*/}" in
 pytest) echo "secret=$PRODUCTION_DATABASE_URL"; case "$0" in "$VIRTUAL_ENV"/bin/pytest) ;; *) exit 3;; esac
   case "$PATH" in "$VIRTUAL_ENV"/bin:*) ;; *) exit 4;; esac
   [ -e failing ] && exit 1; exit 0;;
+uv) case "$*" in *"pip install"*) for last; do :; done; /bin/cp "$0" "${0%/*}/${last%%==*}"; exit 0;; esac;;
+esac
+case "${0##*/}" in
 *) [ -e broken ] && exit 1; [ -z "$PRODUCTION_DATABASE_URL" ] || exit 5
   /bin/mkdir -p "${UV_PROJECT_ENVIRONMENT}/bin"; [ "$VIRTUAL_ENV" = "$UV_PROJECT_ENVIRONMENT" ] || exit 6
   /bin/cp "$0" "$UV_PROJECT_ENVIRONMENT/bin/pytest";;
@@ -77,7 +81,8 @@ func pythonProject(t *testing.T, tools []string, files map[string]string) (root,
 			return nil
 		}
 		require.NoError(t, err)
-		return strings.Split(strings.TrimSpace(string(b)), "\n")
+		made := regexp.MustCompile(regexp.QuoteMeta(temp) + `/antifailure-python-\d+`)
+		return strings.Split(strings.TrimSpace(made.ReplaceAllString(string(b), "TEMP")), "\n")
 	}
 }
 
@@ -124,7 +129,11 @@ func TestPython_EachLockfileUsesItsOwnTool(t *testing.T) {
 			root, _, calls := pythonProject(t, nil, map[string]string{lock: ""})
 			res := one(t, &Runner{Root: root, InstallPackages: true}, pytestSpec(""))
 			require.Equal(t, VerdictPass, res.Verdict, res.Detail)
-			require.Equal(t, append(makesEnv, "python3 -m venv TEMP/tools", "python -m pip install "+want.tool, want.line, "pytest"), calls())
+			fetch := []string{"python3 -m venv TEMP/tools", "python -m pip install uv==" + pythonTools["uv"]}
+			if want.tool != "uv" {
+				fetch = append(fetch, "uv --no-config pip install --python TEMP/tools/bin/python --exclude-newer "+pythonToolsDate+" "+want.tool+"=="+pythonTools[want.tool])
+			}
+			require.Equal(t, append(append(makesEnv, fetch...), want.line, "pytest"), calls())
 		})
 	}
 }
@@ -139,6 +148,53 @@ func TestPython_AFailedInstallIsNotAFailedTest(t *testing.T) {
 		require.Contains(t, res.Detail, "could not be installed: pip install -r requirements.txt failed")
 	}
 	require.Len(t, calls(), 2)
+}
+
+// No step of an install names a tool without its exact version.
+func TestPython_EveryFetchedToolHasAnExactVersion(t *testing.T) {
+	guide, err := os.ReadFile("../../../docs/src/content/docs/guides/cli-or-library.md")
+	require.NoError(t, err)
+	exact := regexp.MustCompile(`^(uv|poetry|pipenv)==\d+\.\d+\.\d+$`)
+	for tool := range pythonTools {
+		require.Contains(t, string(guide), tool+" "+pythonTools[tool], "the guide says which version is fetched")
+		steps := fetchTool("/tools", tool)
+		for _, s := range steps {
+			require.Regexp(t, exact, s.argv[len(s.argv)-1])
+			require.Contains(t, s.line, s.argv[len(s.argv)-1], "the reason names the version too")
+		}
+		require.Equal(t, tool+"=="+pythonTools[tool], steps[len(steps)-1].argv[len(steps[len(steps)-1].argv)-1])
+	}
+}
+
+// When an install fails for a reason the engine knows, the report says it: the
+// project wants another version of the tool, or an index that needs a token.
+func TestPython_AFailedInstallSaysWhatItKnows(t *testing.T) {
+	for name, tc := range map[string]struct {
+		tools    []string
+		files    map[string]string
+		has, not string
+	}{
+		"uv in pyproject":   {nil, map[string]string{"uv.lock": "", "pyproject.toml": "[tool.uv]\nrequired-version = \">=0.5,<0.6\"\n"}, "asks for uv >=0.5,<0.6, and " + pythonTools["uv"] + " was used", "private index"},
+		"uv.toml":           {nil, map[string]string{"uv.lock": "", "uv.toml": "required-version = '==0.5.1'\n"}, "asks for uv ==0.5.1", ""},
+		"poetry":            {nil, map[string]string{"poetry.lock": "", "pyproject.toml": "[tool.poetry]\nrequires-poetry = \"<2\"\n"}, "asks for poetry <2, and " + pythonTools["poetry"], ""},
+		"the machine's own": {[]string{"uv"}, map[string]string{"uv.lock": "", "pyproject.toml": "[tool.uv]\nrequired-version = \"<0.6\"\n"}, "could not be installed", "asks for"},
+		"requirements":      {nil, map[string]string{"requirements.txt": "--extra-index-url https://bob:hunter2@pkgs.example.test/simple\npytest\n"}, "come from pkgs.example.test. A check is not given a token", "hunter2"},
+		"uv registry":       {nil, map[string]string{"uv.lock": "source = { registry = \"https://pypi.org/simple\" }\nsource = { registry = \"https://pkgs.example.test/x\" }\n"}, "come from pkgs.example.test", ""},
+		"poetry source":     {nil, map[string]string{"poetry.lock": "[package.source]\ntype = \"legacy\"\nurl = \"https://pkgs.example.test/x\"\n"}, "come from pkgs.example.test", ""},
+		"Pipfile source":    {nil, map[string]string{"Pipfile.lock": "{\n  \"url\": \"https://pkgs.example.test/x\",\n"}, "come from pkgs.example.test", ""},
+		"only PyPI":         {nil, map[string]string{"Pipfile.lock": "{\n  \"url\": \"https://pypi.org/simple\",\n"}, "could not be installed", "come from"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tc.files["broken"] = ""
+			root, _, _ := pythonProject(t, tc.tools, tc.files)
+			res := one(t, &Runner{Root: root, InstallPackages: true}, pytestSpec(""))
+			require.Equal(t, VerdictBlocked, res.Verdict)
+			require.Contains(t, res.Detail, tc.has)
+			if tc.not != "" {
+				require.NotContains(t, res.Detail, tc.not)
+			}
+		})
+	}
 }
 
 func TestPython_ATestThatFailsStillFails(t *testing.T) {
