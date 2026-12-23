@@ -164,7 +164,11 @@ func Classify(decisions []local.Decision, messages []local.Message) Counts {
 // on host, method and path prefix, the same three facts the capture log already
 // uses to route a host to a provider handler.
 func classifyDecision(d local.Decision) (Class, bool) {
-	host := strings.ToLower(strings.TrimSpace(d.Host))
+	// The log carries the host as the request spelled it, and a fully
+	// qualified name keeps its trailing dot. The dot is dropped here, as the
+	// firewall drops it before it matches a rule, so "api.stripe.com." is
+	// classified as the same provider as "api.stripe.com".
+	host := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(d.Host)), ".")
 	method := strings.ToUpper(strings.TrimSpace(d.Method))
 	path := strings.ToLower(d.Path)
 	switch {
