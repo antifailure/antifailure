@@ -263,7 +263,10 @@ type Run struct {
 	Verdicts map[string]int `json:"verdicts,omitempty"`
 	// Findings are what this run surfaced that a person has to classify:
 	// product bug, CI defect, or docs gap. One line each.
-	Findings []string `json:"findings,omitempty"`
+	//
+	// Always written, also when there are none. only-findings.sh takes a record
+	// that says nothing here for one that broke.
+	Findings []string `json:"findings"`
 }
 
 // foundSomething is the exit code of af for a check that judged and said no.
@@ -810,6 +813,9 @@ func writeRecord(path string, run *Run) error {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return err
 		}
+	}
+	if run.Findings == nil {
+		run.Findings = []string{}
 	}
 	body, err := json.MarshalIndent(run, "", "  ")
 	if err != nil {
