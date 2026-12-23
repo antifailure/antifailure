@@ -664,7 +664,7 @@ var knownKeys = []string{
 	"headroom_bytes", "max_fill_bytes", "delay", "jitter", "writers", "commits_before_fault",
 	"synchronous_commit", "recovery_timeout", "chaos_failure", "chaos_unverified",
 	// The interface block. enabled, duration, ignore, kind and path are above.
-	"ui", "reason",
+	"ui", "reason", "service_crash",
 }
 
 func editDistance(a, b string) int {

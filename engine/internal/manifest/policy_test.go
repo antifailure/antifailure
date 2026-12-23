@@ -27,6 +27,8 @@ func TestPolicy_DefaultsAreFilledIn(t *testing.T) {
 	require.Equal(t, schema.PolicyWarn, m.Policy.LoadRegression)
 	require.Equal(t, schema.PolicyWarn, m.Policy.Review,
 		"the static code reviewer is advisory by default, so its normalized level is warn")
+	require.Equal(t, schema.PolicyFail, m.Policy.ServiceCrash)
+	require.Contains(t, manifest.Explain(m, 100), "service_crash")
 }
 
 func TestPolicy_AnExplicitLevelSurvivesNormalisation(t *testing.T) {

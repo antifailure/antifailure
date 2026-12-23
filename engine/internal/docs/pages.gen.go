@@ -585,6 +585,92 @@ The limits are part of the feature:
   no ` + "`" + `member` + "`" + `; the others get the persona every
   workflow without one gets.
 `,
+	"concepts/crashes.md": `---
+title: Crashes
+description: A service that dies or logs a crash while your change is tested is a finding, even when every page still answered.
+sidebar:
+  order: 22
+---
+
+A background worker can die while every page still works. An API can log a crash
+and answer 200. ` + "`" + `af ci` + "`" + ` looks for both, and you have nothing to turn on.
+
+It follows every service in the environment while your workflows and checks run,
+while load runs and while the security checks run.
+
+## What it finds
+
+| Rule | What happened |
+| --- | --- |
+| ` + "`" + `service.crashed` + "`" + ` | A service ended with an exit code other than 0. On Kubernetes, where it is started again, the report says how many times. |
+| ` + "`" + `service.out_of_memory` + "`" + ` | A service was ended because it used more memory than it may. |
+| ` + "`" + `service.stopped` + "`" + ` | A web service or a worker ended with exit code 0, and it was meant to keep running. Or something outside killed it, with exit code 137 or 143, and it did not come back. |
+| ` + "`" + `service.logged_crash` + "`" + ` | A service kept running and logged a crash: a Go or Rust panic, an unhandled exception in Node, Python, Java, .NET, PHP or Ruby, or a line at the level fatal. |
+| ` + "`" + `service.not_checked` + "`" + ` | Nobody could look: a log could not be read or was too big, or a copy of a service was gone before anybody saw how it ended. |
+
+Each finding shows the line that says why, and the last lines the service wrote.
+Secrets are removed first, also when a colour code or a line break divides them.
+From a private key no line is kept. A value that is neither registered as a
+secret nor recognised by its form can still be shown when its name stands on the
+line before it. A crash that happens many times is one
+finding with a count.
+
+## What fails the check
+
+A crash that your change brings fails the check. When the environment of the
+base branch crashes in the same way, the report says it was already there and
+the finding is a warning. The same way means the same service, the same exit
+code and the same message. A service that already crashed and now crashes for
+another reason fails the check.
+
+The base branch is not always measured. A change that touches no code has no
+second environment, for example. A crash then fails the check, and the report
+says that nothing was compared. A worker that ended with exit code 0 is only a
+note in that case, because it may be meant to finish.
+
+The base environment runs your workflows and nothing else. A service that ends
+during your ` + "`" + `checks` + "`" + `, the load, the security checks or the probes of declared
+access objects is a warning, because the base was never driven through that part.
+The same goes for the workflows when load runs beside them. Nobody can say then
+whether your change is the reason, so the report opens with "Could not tell if
+this is ready to merge". The exit code of ` + "`" + `af ci` + "`" + ` is 0 in that case, unless
+something else fails the check. A crash that is only logged in such a part is a
+warning and nothing more.
+
+` + "`" + `policy.service_crash: warn` + "`" + ` reports without failing, and ` + "`" + `ignore` + "`" + ` turns it off.
+What nobody could look at follows ` + "`" + `policy.unevaluated` + "`" + `, which also fails by
+default. With ` + "`" + `ignore` + "`" + ` the report still names it, in the folded part.
+
+## What it does not count
+
+- A cron service that ends with exit code 0.
+- Exit codes 137 and 143 when the service is running again. They mean that
+  something outside stopped it. Running out of memory is always counted.
+- The word error in ordinary text, or an exception that the application caught
+  and logged. A Python traceback by itself is not counted for this reason.
+
+## What it does not see
+
+- Nothing watches the services after the security checks. The interface
+  inspection and the declared faults come next, and they stop services on
+  purpose.
+- A crash in a log format it does not know.
+- A child process that died and was replaced while the service itself kept
+  running, unless the service logged it as a crash.
+- Lines written before the environment was ready.
+- On Kubernetes, restarts before the environment was ready, and the logs of any
+  run but the last two. A service that ended again too soon is reported without
+  its last lines, and compared with the base branch by its exit code.
+- ` + "`" + `af test` + "`" + ` does not do this. Only ` + "`" + `af ci` + "`" + ` does.
+
+When a log could not be read, the report says which one. Nobody having looked is
+never shown as nothing having crashed.
+
+## See also
+
+- [Background workers](/docs/guides/background-workers)
+- [Fault injection](/docs/guides/chaos), for services stopped on purpose
+`,
 	"concepts/detection.md": `---
 title: Detection
 description: How af init reads a repository, and what it does when it is not sure.
@@ -26059,6 +26145,7 @@ refused at the line rather than treated as the weakest one.
 | ` + "`" + `chaos_failure` + "`" + ` | ` + "`" + `fail` + "`" + ` | A fault's recovery was wrong: a commit the client was told was committed is gone, a row is present that no client wrote, a replay stopped short, a heap and an index disagree, or one of this project's own ` + "`" + `invariants` + "`" + ` held before the fault and does not hold after the recovery. |
 | ` + "`" + `chaos_unverified` + "`" + ` | ` + "`" + `warn` + "`" + ` | A fault run could not establish what it set out to: nothing crashed, no replay is recorded, the control file would not parse, ` + "`" + `amcheck` + "`" + ` is absent, an invariant could not be asked, or an invariant was already violated before the fault so nothing after it is attributable to the fault. A separate key because a check that found a problem and a check that could not look are different facts. |
 | ` + "`" + `ui` + "`" + ` | ` + "`" + `fail` + "`" + ` | A defect in the interface on a page the change reaches. One on a page it does not reach is a warning at most, and so is anything smaller than a defect. |
+| ` + "`" + `service_crash` + "`" + ` | ` + "`" + `fail` + "`" + ` | A service ended by itself, ran out of memory or logged a crash while the environment was in use. One the base branch has as well is a warning at most. See [Crashes](/docs/concepts/crashes). |
 
 See [verdicts](/docs/concepts/verdicts) for what each level does to the run
 and to the exit code.
@@ -27870,6 +27957,7 @@ What each class of finding does to the pull request check. A finding at 'fail' f
 | ` + "`" + `query_regression` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A statement that runs more often, or slower, than the saved baseline did. Needs a baseline to compare against. Defaults to ` + "`" + `warn` + "`" + `. |
 | ` + "`" + `review` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A finding from the static code reviewer, the model-backed lane that reads the change's added lines and reports the correctness defects a diff introduces: an off-by-one, a nil dereference, an unhandled error, a boundary the new code does not hold, a new code path with no caller. It defaults to warn rather than fail because the reviewer is an LLM reading a diff and its findings are probabilistic, so it advises without blocking a merge on a model's say-so. Raise it to fail once the project trusts it, or set it to ignore to drop the findings. The reviewer runs only when the change touched code and only when a model key is configured; with no key it is skipped and the run says so. Defaults to ` + "`" + `warn` + "`" + `. |
 | ` + "`" + `security` + "`" + ` | object | no | What each dynamic security check finding does to the pull request check, keyed by the finding's rule such as security.authz.idor or security.headers.cookie_not_secure. A finding at fail stops the merge, one at warn is reported and the check still passes, and one at ignore is dropped. The keys are open on purpose: the legal ones are the keys the security check families declare, which the engine knows and this document does not, so a key set here that no family reads is carried until the family that reads it lands. Only the level is constrained, the same three values every other policy key takes. |
+| ` + "`" + `service_crash` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A service that ended by itself, ran out of memory or logged a crash while the environment was in use. A crash the base branch has as well is a warning at most. Defaults to ` + "`" + `fail` + "`" + `. |
 | ` + "`" + `ui` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A defect in the interface that the change can reach. A defect on a page the change does not reach is a warning at most, and so is anything smaller than a defect. Defaults to ` + "`" + `fail` + "`" + `. |
 | ` + "`" + `unevaluated` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | An invariant that could not be evaluated, or a check that could not run, counts against the change at this level, which defaults to fail; warn records it and exits zero, and ignore drops it. Defaults to ` + "`" + `fail` + "`" + `. |
 | ` + "`" + `workflows_unverified` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A run in which no workflow reached a verdict about the application, because every one was blocked or unverified or because none was declared. Distinct from a single blocked workflow, which is never counted against the application: one gap in the tooling is not evidence, and a run where every workflow was a gap has tested nothing at all, so reporting it as a pass says the application was checked when it was not. Set it to warn if the project has no workflows yet and you would rather record that choice than be told about it. Defaults to ` + "`" + `fail` + "`" + `. |

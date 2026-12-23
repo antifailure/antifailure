@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
+	"github.com/antifailure/antifailure/engine/internal/servicehealth"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -68,6 +69,9 @@ type BaselineTwin struct {
 	// captured message log, the two sources side_effect classifies.
 	Decisions []local.Decision
 	Messages  []local.Message
+	// Services is what became of the base's own services under the same drive,
+	// so a crash that was there before is not blamed on the change.
+	Services servicehealth.Reading
 	// Rev is the base revision the twin was built from, and How is how that ref
 	// was resolved, for the note the collector writes.
 	Rev string
@@ -166,6 +170,9 @@ func (o *Orchestrator) BaselineTwin(ctx context.Context, opts BaselineTwinOption
 		return result, errors.New("the base twin came up with no URL, so nothing could be driven against it")
 	}
 
+	services := baseline.WatchServices(ctx)
+	defer services.Close()
+
 	// The same drive the candidate ran, in the same order: exploration can submit
 	// forms, so it runs before the workflows, and both provoke the outbound
 	// effects the base is measured by. Their structured results are discarded;
@@ -179,6 +186,8 @@ func (o *Orchestrator) BaselineTwin(ctx context.Context, opts BaselineTwinOption
 	}
 	_, testErr := baseline.Test(ctx, TestOptions{Attempts: 2, RunnerPath: opts.RunnerPath, InterfaceLater: true})
 
+	services.Look(ctx, servicehealth.Repeated)
+
 	limit := opts.Limit
 	if limit <= 0 {
 		limit = baselineDefaultLimit
@@ -189,6 +198,7 @@ func (o *Orchestrator) BaselineTwin(ctx context.Context, opts BaselineTwinOption
 		return result, measureErr
 	}
 	result.Decisions, result.Messages = decisions, messages
+	result.Services = services.Reading()
 	return result, nil
 }
 

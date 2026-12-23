@@ -755,6 +755,7 @@ func failingPolicies(p *schema.Policy) string {
 		{"masking", p.Masking},
 		{"cleanup", p.Cleanup},
 		{"review", p.Review},
+		{"service_crash", p.ServiceCrash},
 	}
 	var names []string
 	for _, pair := range pairs {

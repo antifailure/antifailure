@@ -2348,6 +2348,16 @@
           "default": "fail",
           "description": "A defect in the interface that the change can reach. A defect on a page the change does not reach is a warning at most, and so is anything smaller than a defect."
         },
+        "service_crash": {
+          "type": "string",
+          "enum": [
+            "ignore",
+            "warn",
+            "fail"
+          ],
+          "default": "fail",
+          "description": "A service that ended by itself, ran out of memory or logged a crash while the environment was in use. A crash the base branch has as well is a warning at most."
+        },
         "security": {
           "type": "object",
           "additionalProperties": {

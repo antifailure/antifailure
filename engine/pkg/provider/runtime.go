@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -563,6 +564,65 @@ type LogLine struct {
 	Stream string
 	// Text is the line, already redacted.
 	Text string
+}
+
+// ServiceWatcher is implemented by a runtime that can say how a service ended.
+//
+// Optional, like LogReader. A run on a runtime without it says that nobody
+// looked for crashes, which is not the same as there being none.
+type ServiceWatcher interface {
+	// ServiceInstances lists every running or ended copy of every service.
+	// Containers that prepare the environment, such as a migration, are not in
+	// it.
+	ServiceInstances(ctx context.Context, envID string) ([]ServiceInstance, error)
+	// ServiceLog calls line for each log line written after from, oldest first,
+	// and answers where to go on from, also beside an error. ended reads the run
+	// that in.Ended describes, also when the service has been started again since,
+	// and ErrRunGone says that its log is no longer there. Otherwise the run that
+	// is going is read, and a line it has not finished writing is left for the
+	// next read. An error from line ends the read and is returned.
+	//
+	// THE TEXT IS NOT REDACTED. A private key is many lines and a read can begin
+	// in the middle of one, so the reader that follows the log from look to look
+	// removes secrets, before it keeps anything.
+	ServiceLog(ctx context.Context, envID string, in ServiceInstance, ended bool,
+		from LogPosition, line func(at time.Time, text string) error) (LogPosition, error)
+}
+
+// ErrRunGone is the answer for the log of a run that the runtime no longer has.
+var ErrRunGone = errors.New("the log of that run is gone, because the service has ended again since")
+
+// LogPosition is how far a service's log has been read: the time of the last
+// line of each stream. They are apart because a line of one can be unfinished
+// while the other goes on. A runtime that keeps one log uses Out.
+type LogPosition struct{ Out, Err time.Time }
+
+// ServiceInstance is one copy of a service, as the runtime sees it now.
+type ServiceInstance struct {
+	// Service and Kind are the manifest's name and web, worker or cron.
+	Service string
+	Kind    string
+	// ID is the runtime's identifier and Name what its log is read by.
+	ID   string
+	Name string
+	// Running is false for a copy that ended and was not started again.
+	Running bool
+	// StartedAt is when the current run began, or the last one if it ended.
+	StartedAt time.Time
+	// Restarts is how often the runtime has started it again.
+	Restarts int
+	// Ended is the most recent end, and nil when it never ended.
+	Ended *ServiceEnd
+}
+
+// ServiceEnd is how one run of a service ended.
+type ServiceEnd struct {
+	// RunID names that one run, where a runtime starts a service again in place.
+	RunID       string
+	ExitCode    int
+	OutOfMemory bool
+	StartedAt   time.Time
+	At          time.Time
 }
 
 // CloudResource is one cloud resource that production's infrastructure as code

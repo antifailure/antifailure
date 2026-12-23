@@ -127,6 +127,9 @@ type Policy struct {
 	// UI is what a defect in the interface does to the check when the change can
 	// reach it. One it cannot reach was there before, and is a warning.
 	UI Level
+	// ServiceCrash is a service that ended by itself or logged a crash while
+	// the environment was in use. What the base does as well is a warning.
+	ServiceCrash Level
 
 	// Security is the resolved level for each security policy key, keyed by the
 	// full "security.<family>.<rule>" name.
@@ -191,6 +194,9 @@ func Configure(in *schema.Policy) Policy {
 		// Fail by default. The finding was measured on a page this change
 		// reaches, which is the thing a rehearsal is run to learn.
 		UI: LevelFail,
+		// Fail by default. A worker that died is a broken change even when
+		// every page still answered.
+		ServiceCrash: LevelFail,
 	}
 	if in == nil {
 		return p
@@ -228,6 +234,7 @@ func Configure(in *schema.Policy) Policy {
 	set(&p.ChaosFailure, in.ChaosFailure)
 	set(&p.ChaosUnverified, in.ChaosUnverified)
 	set(&p.UI, in.UI)
+	set(&p.ServiceCrash, in.ServiceCrash)
 
 	// The security overrides. Each is a "security.<family>.<rule>" key mapped to
 	// a level. A value the manifest validator already refused never reaches

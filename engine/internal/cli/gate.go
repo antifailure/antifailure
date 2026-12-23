@@ -11,6 +11,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/insights"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/security"
+	"github.com/antifailure/antifailure/engine/internal/servicehealth"
 	"github.com/antifailure/antifailure/engine/internal/uiinspect"
 )
 
@@ -404,6 +405,12 @@ func gateError(f report.Finding) error {
 		// have found something it never looked at.
 		if strings.HasPrefix(f.Rule, uiinspect.RulePrefix) {
 			return aferrors.Coded(aferrors.AFAGT026, "check", "the interface", "detail", f.Title+". "+f.Detail)
+		}
+		if f.Rule == servicehealth.RuleNotChecked {
+			return aferrors.Coded(aferrors.AFAGT007, "detail", f.Title+". "+f.Detail)
+		}
+		if strings.HasPrefix(f.Rule, servicehealth.RulePrefix) {
+			return aferrors.Coded(aferrors.AFAGT026, "check", "the services", "detail", f.Title+". "+f.Detail)
 		}
 		if strings.HasPrefix(f.Rule, chaosPrefix) {
 			code := aferrors.AFCHS008
