@@ -438,6 +438,12 @@ type Decision struct {
 	// live credential tripwire, and a refusal is auditable only if the
 	// requests that were ACCEPTED say which key they carried.
 	KeyID string `json:"key_id"`
+	// Browser marks a request of the test browser's rather than a service's. A
+	// check that judges the application by what it asked for has to leave these out.
+	Browser bool `json:"browser"`
+	// Credential is set for the browser under a sandbox rule: yes when the page
+	// carried a credential of its own, no, or unknown when the sidecar could not see.
+	Credential string `json:"credential"`
 }
 
 // Decisions reads the sidecar's decision log for an environment. A negative

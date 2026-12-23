@@ -7,9 +7,10 @@
 // likely to matter and says what it did not get to.
 
 import { availableParallelism } from 'node:os';
-import { chromium, devices, type CDPSession, type Page as PWPage, type Route } from 'playwright';
+import { chromium, devices, type CDPSession, type Page as PWPage, type Request, type Route } from 'playwright';
 import { Session } from '../browser.ts';
 import { signIn, credentialsOf, type Persona } from '../login.ts';
+import { gateArgs, MEASURES, names, throughGate, watchRefusals } from '../gate.ts';
 import type { InboxSource } from '../inbox.ts';
 import type { Viewport } from '../explore.ts';
 import { reduceURL, hideCut, scrubReported } from '../observe.ts';
@@ -61,6 +62,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
   const began = Date.now();
   const { doc } = job;
   const end = began + (doc.maxMs ?? 600_000);
+  const lacking = new Map<string, Map<string, Lacked>>();
   const found: Found[] = []; const missing: string[] = []; const secrets: string[] = [];
   const conditions = doc.conditions ?? [...NETWORK, ...TEXT];
   const viewports = doc.viewports?.length ? doc.viewports : VIEWPORTS;
@@ -75,7 +77,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
   // are processors fit at once. The application is usually on the same machine.
   const atOnce = Math.max(3, Math.min(10, Math.round(availableParallelism() * 1.25)));
   const fonts = fontEnv();
-  const browser = await chromium.launch({ headless: job.headless ?? true, ...(job.browserArgs ? { args: [...job.browserArgs] } : {}), ...(fonts ? { env: { ...process.env, ...fonts } as Record<string, string> } : {}) });
+  const browser = await chromium.launch({ headless: job.headless ?? true, args: [...gateArgs(), ...(job.browserArgs ?? [])], ...(fonts ? { env: { ...process.env, ...fonts } as Record<string, string> } : {}) });
   // What is still to be looked at, so that a run that is stopped can say so.
   const ahead = new Set(['the map of the application', 'the checks of each page', 'the crowd', 'the longer walks', 'what people see while the database is stopped', 'signing out']);
   /** silent are the pages that did not answer, wherever it happened. */
@@ -100,6 +102,15 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
     // somebody else: a payment page, a sign in, a partner. Nothing is ever sent
     // there. The person is seen to have left, onto an empty page.
     const ours = sameHouse(job.baseURL);
+    // What a page asks for by itself. A link that was followed is not a part of the
+    // page it was on.
+    const lacks = (host: string, r: Request) => {
+      try {
+        if (r.isNavigationRequest() && r.frame().parentFrame() === null) return;
+        const at = new URL(r.frame().page().url()).pathname;
+        lacking.set(at, (lacking.get(at) ?? new Map<string, Lacked>()).set(r.url(), { host, script: r.resourceType() === 'script' }));
+      } catch { /* The page closed in the meantime. */ }
+    };
     const elsewhere = (route: Route, onward: () => Promise<void>) => {
       const r = route.request();
       if (r.isNavigationRequest() && r.frame().parentFrame() === null) return route.fulfill({ contentType: 'text/html', body: ELSEWHERE });
@@ -156,7 +167,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
     };
     const open = async (o: OpenOptions): Promise<Watched> => {
       const context = await browser.newContext({
-        viewport: { width: o.viewport.width, height: o.viewport.height }, ignoreHTTPSErrors: true,
+        viewport: { width: o.viewport.width, height: o.viewport.height }, ignoreHTTPSErrors: true, ...throughGate(),
         // One of these answers and asks where nothing here can see it.
         serviceWorkers: 'block',
         ...(o.viewport.mobile ? { isMobile: true, hasTouch: true, deviceScaleFactor: 2, userAgent: devices['iPhone 13']!.userAgent } : {}),
@@ -181,6 +192,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
         // Asked for afresh, which brings it through here again.
         return route.fulfill({ contentType: 'text/html', body: ours(next) ? `<!doctype html><script>location.replace(${JSON.stringify(next.href).replaceAll('<', '\\u003c')})</script>` : ELSEWHERE });
       });
+      watchRefusals(context, lacks);
       await context.routeWebSocket((u) => !ours(u), (ws) => ws.close());
       context.setDefaultTimeout(5_000); context.setDefaultNavigationTimeout(30_000);
       // A window the page opens by itself as well, or it is shut.
@@ -313,7 +325,10 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
   const findings = merge(found).map((f): UIFinding => ({
     ...f, url: reduceURL(f.url, secrets), detail: say(f.detail), fix: say(f.fix),
     ...(f.control !== undefined ? { control: say(f.control) } : {}),
-    measured: Object.fromEntries(Object.entries(f.measured).map(([k, v]) => [k, typeof v === 'string' ? say(v) : v])),
+    measured: {
+      ...Object.fromEntries(Object.entries(f.measured).map(([k, v]) => [k, typeof v === 'string' ? say(v) : v])),
+      ...without(f, lacking),
+    },
     reproduction: f.reproduction.map(say),
   }));
   const defects = findings.filter((f) => f.severity === 'defect').length;
@@ -328,6 +343,29 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
     missing: [...new Set(missing.map(say))], durationMs: Date.now() - began,
   };
   }
+}
+
+/** Lacked is one thing a page asked for and did not get. */
+export interface Lacked { readonly host: string; readonly script: boolean }
+
+/** without names the host a page was kept from, on a finding that may come from
+ *  nothing else: an error that names what its script provides, a picture it serves, or
+ *  a control without any code of its own on a page whose script never came. Every other
+ *  finding stands, whatever was refused. The engine knows the rules, and decides what
+ *  this means for it. */
+export function without(f: { readonly kind: string; readonly url: string; readonly detail: string; readonly measured: Readonly<Record<string, unknown>> }, lacking: ReadonlyMap<string, ReadonlyMap<string, Lacked>>): { without?: string } {
+  let at: string;
+  try { at = new URL(f.url).pathname; } catch { return {}; }
+  const from = f.measured['source'];
+  const hosts = [...lacking.get(at) ?? []].filter(([url, l]) => {
+    switch (f.kind) {
+      case 'broken_image': return typeof from === 'string' && from !== '' && url.startsWith(from);
+      case 'uncaught_error': return l.script && names(f.detail, url);
+      case 'dead_control': return l.script && f.measured['wired'] === 'no' && !MEASURES.test(l.host);
+      default: return false;
+    }
+  }).map(([, l]) => l.host);
+  return hosts.length > 0 ? { without: [...new Set(hosts)].sort().join(', ') } : {};
 }
 
 /** Paused is what is read of an answer the browser is holding. */
