@@ -95,6 +95,7 @@ func TestRedacted_ReachesEveryTextAndChangesNothingElse(t *testing.T) {
 		"Run.Environment": false, "Run.Commit": false, "Run.DocsBase": false, "Run.Branch": false,
 		"Run.Findings[].Rule": false, "Run.Findings[].Level": false,
 		"Run.Workflows[].Verdict": false, "Run.Checks[].Verdict": false,
+		"Run.Conclusion.Answer": false, "Run.Conclusion.CheckFailed": false, "Run.Conclusion.Unevaluated": false,
 		"Run.Exploration.Results[].Outcome.Verdict": false, "Run.AccessProbe.Results[].Outcome.Verdict": false,
 	}
 	seen := 0
