@@ -102,8 +102,9 @@ func (c *ProviderClient) Complete(ctx context.Context, system, user string) (str
 	// great deal of HTML and a review response that fits in it is small.
 	payload, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("the model answered %d to the code reviewer: %s",
-			resp.StatusCode, c.redact(providerError(payload)))
+		return "", &StatusError{Status: resp.StatusCode, msg: fmt.Sprintf(
+			"the model answered %d to the code reviewer: %s",
+			resp.StatusCode, c.redact(providerError(payload)))}
 	}
 
 	text, ok := c.extractText(payload)
