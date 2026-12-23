@@ -27,8 +27,18 @@ platform="$(ls -d "$sdk"/platforms/*/ 2>/dev/null | sort -V | tail -1)"
 androidjar="$platform/android.jar"
 [ -f "$androidjar" ] || { echo "no android.jar at $androidjar" >&2; exit 1; }
 
-rm -rf "$out"
-mkdir -p "$out/classes"
+# The output folder is the caller's: `build.sh ~/Desktop` used to delete the
+# Desktop. Everything the build needs on the way, the throwaway keystore
+# included, goes into a folder of its own, and only probe.apk is written to
+# "$out". Removing files there by name would still take the caller's own, such
+# as the debug.keystore of `build.sh ~/.android`.
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/classes" "$out"
+# An APK left from an earlier run goes first, so a build that fails does not
+# leave the old one looking like its result. Its signature file goes with it:
+# an old probe.apk.idsig beside the new APK describes another key.
+rm -f "$out/probe.apk" "$out/probe.apk.idsig"
 
 # 1. Link the manifest into a base APK. No res/ directory: every view is built
 #    in code, so there is no layout or string table to compile, and that keeps
@@ -38,7 +48,7 @@ mkdir -p "$out/classes"
   -I "$androidjar" \
   --min-sdk-version 24 \
   --target-sdk-version 36 \
-  -o "$out/base.apk"
+  -o "$work/base.apk"
 
 # 2. Compile against the framework, not against a runtime. android.jar carries
 #    only signatures, which is exactly right: the real implementations live on
@@ -51,30 +61,35 @@ mkdir -p "$out/classes"
 #    and d8 reads the real framework from --lib at dex time anyway.
 javac -nowarn -source 11 -target 11 \
   -classpath "$androidjar" \
-  -d "$out/classes" \
+  -d "$work/classes" \
   $(find "$here/src" -name '*.java')
 
 # 3. Dex it. d8 desugars the lambda in MainActivity down to something a
 #    minSdk 24 device runs.
+#    The class files are collected one path at a time, because $work comes
+#    from mktemp and TMPDIR may hold a space.
+classes=()
+while IFS= read -r -d '' f; do classes+=("$f"); done \
+  < <(find "$work/classes" -name '*.class' -print0)
 "$buildtools/d8" \
   --lib "$androidjar" \
   --min-api 24 \
-  --output "$out" \
-  $(find "$out/classes" -name '*.class')
+  --output "$work" \
+  "${classes[@]}"
 
 # 4. Add the dex to the APK. `zip -j` so it lands at the archive root, which is
 #    where the runtime looks for it.
-(cd "$out" && zip -q -j base.apk classes.dex)
+(cd "$work" && zip -q -j base.apk classes.dex)
 
 # 5. Align, then sign. Alignment must come BEFORE signing: zipalign rewrites
 #    entry offsets, so aligning a signed APK invalidates the signature it just
 #    moved. This ordering is the one people get backwards.
-"$buildtools/zipalign" -f 4 "$out/base.apk" "$out/probe-aligned.apk"
+"$buildtools/zipalign" -f 4 "$work/base.apk" "$work/probe-aligned.apk"
 
 # A throwaway keystore generated on the spot. A debug signature is all an
 # emulator install requires, and generating it here means no key is committed
 # and no key has to be found.
-keystore="$out/debug.keystore"
+keystore="$work/debug.keystore"
 keytool -genkeypair \
   -keystore "$keystore" -storepass android -keypass android \
   -alias probe -keyalg RSA -keysize 2048 -validity 10000 \
@@ -83,9 +98,10 @@ keytool -genkeypair \
 "$buildtools/apksigner" sign \
   --ks "$keystore" --ks-pass pass:android --key-pass pass:android \
   --ks-key-alias probe \
-  --out "$out/probe.apk" \
-  "$out/probe-aligned.apk"
+  --out "$work/probe.apk" \
+  "$work/probe-aligned.apk"
 
-rm -f "$out/base.apk" "$out/probe-aligned.apk" "$out/classes.dex"
-rm -rf "$out/classes"
+# apksigner can write a signature file beside its output, so it signs in $work.
+mv "$work/probe.apk" "$out/probe.apk"
+if [ -f "$work/probe.apk.idsig" ]; then mv "$work/probe.apk.idsig" "$out/probe.apk.idsig"; fi
 echo "$out/probe.apk"
