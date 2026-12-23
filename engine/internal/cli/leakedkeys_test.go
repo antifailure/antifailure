@@ -320,7 +320,7 @@ func TestCI_ALeakedKeyFailsAChangeToDocumentationOnly(t *testing.T) {
 		"no key":                        {forkManifest("label"), "x\n", "# s\n", nil, "Ready to merge"},
 		"a key in another file":         {forkManifest("label"), key, "# s\n", []string{"old.env:1"}, "Not ready to merge"},
 		"a key in the page itself":      {forkManifest("label"), "x\n", "# s\n" + key, []string{"README.md:2"}, "Not ready to merge"},
-		"no manifest":                   {"", key, "# s\n", []string{"old.env:1"}, "Not ready to merge"},
+		"no manifest":                   {"", key, "# s\n", []string{"old.env:1"}, "Could not tell if this is ready to merge A live key"},
 		"a rule the project raised":     {policy("public_identifier", "fail"), public, "# s\n", []string{"old.env:1"}, "Not ready to merge"},
 		"the same rule left alone":      {forkManifest("label"), public, "# s\n", nil, "Ready to merge"},
 		"a rule the project turned off": {policy("in_repository", "ignore"), key, "# s\n", nil, "Ready to merge"},
@@ -334,7 +334,10 @@ func TestCI_ALeakedKeyFailsAChangeToDocumentationOnly(t *testing.T) {
 			dir := changedRepo(t, before, map[string]*string{"README.md": to(c.readme)})
 			code, said, run := runCIReport(t, dir, prosePR(t, dir, gitOut(t, dir, "rev-parse", "main")))
 
-			require.NotEmpty(t, run.NothingToCheck, said)
+			// Without a manifest nobody can say what reads the page, so that run ends
+			// as one that could not be set up. The key is found there too.
+			require.Equal(t, c.manifest != "", run.NothingToCheck != "", said)
+			require.Equal(t, c.manifest == "", run.Skipped != "", said)
 			require.Contains(t, said, "### Antifailure: "+c.answer)
 			var where []string
 			for _, f := range run.Findings {
@@ -342,7 +345,7 @@ func TestCI_ALeakedKeyFailsAChangeToDocumentationOnly(t *testing.T) {
 			}
 			require.Equal(t, c.where, where)
 			want := 0
-			if c.answer == "Not ready to merge" {
+			if c.answer == "Not ready to merge" || c.manifest == "" {
 				want = int(aferrors.ExitVerification)
 			}
 			require.Equal(t, want, code, said)
