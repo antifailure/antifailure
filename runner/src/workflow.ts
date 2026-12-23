@@ -17,6 +17,8 @@
 import { CONTROL } from './login.ts';
 import type { Page } from './login.ts';
 import type { Barrier } from './barriers.ts';
+import { asksToChoose, asksToTick, asksToUntick, mayPressIn, namedKey, namedOption, type Question, type Reply } from './asked.ts';
+import { paymentValue, valueForType } from './fieldvalues.ts';
 
 /** What a workflow asks for. */
 export interface Workflow {
@@ -71,6 +73,13 @@ export type Action =
    *  decisions: typing an answer and agreeing to a term are not the same act
    *  even when they are the same element to a selector. */
   | { readonly kind: 'check'; readonly field: RegExp; readonly why: string }
+  | { readonly kind: 'untick'; readonly field: RegExp; readonly why: string }
+  | { readonly kind: 'choose'; readonly field: RegExp; readonly option: string; readonly why: string }
+  /** attach puts a small file in an upload field. Which file follows from what the
+   *  field accepts, so a planner does not name one. */
+  | { readonly kind: 'attach'; readonly field: RegExp; readonly why: string }
+  | { readonly kind: 'press'; readonly key: string; readonly why: string }
+  | { readonly kind: 'hover'; readonly control: RegExp; readonly why: string }
   | { readonly kind: 'click'; readonly control: RegExp; readonly why: string }
   | { readonly kind: 'goto'; readonly url: string; readonly why: string }
   | { readonly kind: 'done'; readonly why: string }
@@ -90,6 +99,10 @@ export interface Snapshot {
   readonly fields: readonly {
     readonly name: string; readonly type: string;
     readonly filled: boolean; readonly required: boolean;
+    /** options and chosen are a dropdown's, by label. The rest is what the field says
+     *  it takes. */
+    readonly options?: readonly string[]; readonly chosen?: string;
+    readonly accept?: string; readonly min?: string; readonly max?: string; readonly step?: string;
   }[];
   /** controls are the buttons and links, by accessible name. */
   readonly controls: readonly string[];
@@ -130,11 +143,31 @@ export interface Snapshot {
   /** barriers are the controls that stood in the way and that the runner could not
    *  use. Absent when there were none. See barriers.ts. */
   readonly barriers?: readonly Barrier[];
+  /** unnamedRequired counts the empty fields a form insists on and gives no name. */
+  readonly unnamedRequired?: number;
+  /** drawn names each canvas, on a page that offers nothing else to use. */
+  readonly drawn?: readonly string[];
+  /** elsewhere is what frames of other sites say, kept apart from what the page says. */
+  readonly elsewhere?: readonly { readonly frame: string; readonly text: string }[];
+  /** stranger names a page of another site and the fields of it that get nothing. */
+  readonly stranger?: string;
+  /** unread says that a list was still growing where the runner stopped scrolling. */
+  readonly unread?: boolean;
+  /** windows are the controls that stand in a window over the page, with what it says. */
+  readonly windows?: readonly { readonly control: string; readonly says: string; readonly form: boolean }[];
+  /** working says a workflow has this page in hand, so every kind of action can be done
+   *  on it. A desktop or a phone screen does not say so. */
+  readonly working?: boolean;
+  /** opens are the controls that say a menu opens from them. */
+  readonly opens?: readonly string[];
 }
 
 /** Decides what to do next. */
 export interface Planner {
   next(workflow: Workflow, snapshot: Snapshot, history: readonly Action[]): Promise<Action>;
+  /** answer decides a dialog of the browser's own. Absent, or undefined from it, means
+   *  the task's own words decide. */
+  answer?(workflow: Workflow, question: Question): Promise<Reply | undefined>;
 }
 
 /** Values a deterministic planner types into fields.
@@ -192,6 +225,7 @@ const FIELD_VALUES: readonly { readonly match: RegExp; readonly pick: (id: Ident
   { match: /confirm.*(password)|password.*confirm|repeat password/i, pick: (i) => i.password },
   { match: /password/i, pick: (i) => i.password },
   { match: /e-?mail/i, pick: (i) => i.email },
+  { match: /name on (the )?card|card ?holder/i, pick: (i) => i.name },
   { match: /card number|credit card|^card$/i, pick: (i) => i.card },
   { match: /(post|zip).?code/i, pick: (i) => i.postcode },
   { match: /phone|mobile|telephone/i, pick: (i) => i.phone },
@@ -207,6 +241,38 @@ const FIELD_VALUES: readonly { readonly match: RegExp; readonly pick: (id: Ident
  *  compiled from it cannot. */
 export function identityValueFor(field: string, identity: Identity): string | undefined {
   return FIELD_VALUES.find((r) => r.match.test(field))?.pick(identity);
+}
+
+type Field = Snapshot['fields'][number];
+
+/** valueKnownFor is what to type into a field whose name says what it wants, in the
+ *  form its type accepts: a number field called "Company size" takes no name. */
+function valueKnownFor(field: Field, identity: Identity): string | undefined {
+  const known = paymentValue(field.name) ?? identityValueFor(field.name, identity);
+  if (known === undefined) return undefined;
+  const byType = /^(?:number|date|datetime-local|month|week|time|url|color)$/.test(field.type) ? valueForType(field, identity) : undefined;
+  return byType === undefined || (field.type === 'number' && /^\d+$/.test(known)) ? known : byType;
+}
+
+/** isDropdown and isUpload are the fields nobody types into, besides the chosen ones. */
+export const isDropdown = (field: { readonly type: string }) => /^select/.test(field.type);
+export const isUpload = (field: { readonly type: string }) => field.type === 'file';
+
+/** The first line of a dropdown that is not an answer. */
+const NO_ANSWER = /^(?:$|[-\u2013\u2014. ]+$|(?:-+ *)?(?:please|choose|select|pick|none|no selection|any)\b)/i;
+
+/** optionFor is what to choose in a dropdown, or undefined to leave it. */
+function optionFor(workflow: Workflow, field: Field): string | undefined {
+  const options = field.options ?? [];
+  const answer = answerFor(workflow, field.name)?.trim().toLowerCase();
+  if (answer !== undefined) {
+    const holding = options.filter((o) => o.toLowerCase().includes(answer));
+    return options.find((o) => o.toLowerCase() === answer) ?? (holding.length === 1 ? holding[0] : undefined);
+  }
+  const open = field.required && !field.filled;
+  const named = namedOption(workflow.description, options);
+  if (named !== undefined && (open || asksToChoose(workflow.description, named))) return named;
+  return open ? options.find((o) => !NO_ANSWER.test(o)) : undefined;
 }
 
 /** Field types that are chosen rather than typed into. */
@@ -252,7 +318,7 @@ export class DeterministicPlanner implements Planner {
     // An answer the caller wrote down beats a shape this file recognises,
     // always: the caller can see the application and this table cannot.
     for (const field of snapshot.fields) {
-      if (field.filled || CHOSEN_TYPES.has(field.type)) continue;
+      if (field.filled || CHOSEN_TYPES.has(field.type) || isDropdown(field) || isUpload(field)) continue;
       const answer = answerFor(workflow, field.name);
       if (answer === undefined) continue;
       if (history.some(
@@ -272,9 +338,9 @@ export class DeterministicPlanner implements Planner {
       if (field.filled) continue;
       // A checkbox named "Email me about releases" matches the email rule, and
       // typing into a checkbox throws. Chosen fields are handled below.
-      if (CHOSEN_TYPES.has(field.type)) continue;
-      const rule = FIELD_VALUES.find((r) => r.match.test(field.name));
-      if (!rule) continue;
+      if (CHOSEN_TYPES.has(field.type) || isDropdown(field) || isUpload(field)) continue;
+      const known = valueKnownFor(field, this.#identity);
+      if (known === undefined) continue;
       const already = history.some(
         (a) => a.kind === 'fill' && a.field.source === anchored(field.name).source,
       );
@@ -282,7 +348,7 @@ export class DeterministicPlanner implements Planner {
       return {
         kind: 'fill',
         field: anchored(field.name),
-        value: rule.pick(this.#identity),
+        value: known,
         why: `${field.name} is empty and this workflow needs it filled.`,
       };
     }
@@ -292,19 +358,48 @@ export class DeterministicPlanner implements Planner {
     // after, because typing is the cheaper action to redo if a page rerenders.
     for (const field of snapshot.fields) {
       if (field.filled || !field.required) continue;
-      if (CHOSEN_TYPES.has(field.type)) continue;
-      if (FIELD_VALUES.some((r) => r.match.test(field.name))) continue;
+      if (CHOSEN_TYPES.has(field.type) || isDropdown(field) || isUpload(field)) continue;
+      if (valueKnownFor(field, this.#identity) !== undefined) continue;
       if (answerFor(workflow, field.name) !== undefined) continue;
       if (history.some(
         (a) => a.kind === 'fill' && a.field.source === anchored(field.name).source)) continue;
       return {
         kind: 'fill',
         field: anchored(field.name),
-        value: this.#identity.statement,
+        value: valueForType(field, this.#identity) ?? this.#identity.statement,
         why:
           `${field.name} is required and empty, and nothing here recognises what it wants. ` +
           `A required field left empty is a form the browser refuses to send.`,
       };
+    }
+
+    // Then what the task names or the form insists on, among dropdowns and uploads.
+    const did = (kind: Action['kind'], name: string) => history.some(
+      (a) => a.kind === kind && 'field' in a && a.field.source === anchored(name).source);
+    for (const field of snapshot.fields.filter(isDropdown)) {
+      const option = optionFor(workflow, field);
+      if (option === undefined || option === field.chosen || did('choose', field.name)) continue;
+      return { kind: 'choose', field: anchored(field.name), option, why: field.required
+        ? `${field.name} needs an answer.` : `${option} is named by this workflow.` };
+    }
+    for (const field of snapshot.fields.filter(isUpload)) {
+      const asked = field.required || answerFor(workflow, field.name) !== undefined
+        || /\b(?:upload|attach|import)\b/i.test(workflow.description);
+      if (field.filled || !asked || did('attach', field.name)) continue;
+      return { kind: 'attach', field: anchored(field.name), why: `${field.name} needs a file.` };
+    }
+
+    // What the task names comes before the first required option of a group.
+    for (const field of snapshot.fields.filter((f) => snapshot.working && CHOSEN_TYPES.has(f.type))) {
+      const on = field.type === 'radio' ? field.chosen !== undefined : field.filled;
+      const said = answerFor(workflow, field.name)?.trim();
+      const wants = said !== undefined && /^(?:yes|true|on|no|false|off)$/i.test(said) ? /^(?:yes|true|on)$/i.test(said)
+        : asksToUntick(workflow.description, field.name) ? false
+          : asksToTick(workflow.description, field.name) && asksToChoose(workflow.description, field.name) ? true : undefined;
+      if (wants === undefined || wants === on || (field.type === 'radio' && !wants)) continue;
+      const kind = wants ? 'check' : 'untick';
+      if (did(kind, field.name)) continue;
+      return { kind, field: anchored(field.name), why: `This workflow says to ${wants ? 'choose' : 'untick'} ${field.name}.` };
     }
 
     // Then the acknowledgments and the option groups.
@@ -334,9 +429,10 @@ export class DeterministicPlanner implements Planner {
     const pressedBefore = (control: string) => history.filter(
       (a) => a.kind === 'click' && a.control.source === anchored(control).source,
     ).length;
-    const submit = snapshot.submits.find((c) => pressedBefore(c) < 2);
+    const mayPress = pressable(workflow, snapshot, history);
+    const submit = snapshot.submits.find((c) => pressedBefore(c) < 2 && mayPress(c));
     const known = snapshot.controls.find(
-      (c) => PROGRESS_CONTROLS.some((p) => p.test(c)) && pressedBefore(c) < 2);
+      (c) => mayPress(c) && PROGRESS_CONTROLS.some((p) => p.test(c)) && pressedBefore(c) < 2);
 
     // A form that has been filled in is finished by pressing what SENDS it,
     // and by nothing else on the page.
@@ -369,7 +465,7 @@ export class DeterministicPlanner implements Planner {
     // nothing, and saying so is the honest end. A flow whose next step is not
     // a submit control at all, a wizard with a "Continue" link, still falls
     // through to the word list.
-    const answeredSomething = history.some((a) => a.kind === 'fill' || a.kind === 'check');
+    const answeredSomething = history.some((a) => /^(?:fill|check|untick|choose|attach)$/.test(a.kind));
     // Then a control the DESCRIPTION names, by its visible label. Below the
     // shared words and above giving up, and only by the whole label: a page
     // this planner has no shape for, an operator's review queue say, still has
@@ -385,7 +481,7 @@ export class DeterministicPlanner implements Planner {
     // an applicant's name again while the drawer it opened is still up is a
     // click that a modal dialog intercepts, and the whole workflow blocks on
     // the ten second timeout it takes to say so.
-    const named = namedControls(workflow, snapshot).find((c) => pressedBefore(c) < 1);
+    const named = namedControls(workflow, snapshot).find((c) => pressedBefore(c) < 1 && mayPress(c));
     const control = answeredSomething
       ? (submit ?? (snapshot.submits.length > 0 ? undefined : (known ?? named)))
       : (known ?? named ?? submit);
@@ -399,6 +495,13 @@ export class DeterministicPlanner implements Planner {
             ? `${control} is named by this workflow's description.`
             : `${control} is the control that moves this workflow forward.`,
       };
+    }
+
+    // A search box with no button is sent with a key, and a task can name one.
+    const key = namedKey(workflow.description)
+      ?? (history.at(-1)?.kind === 'fill' && snapshot.submits.length === 0 ? 'Enter' : undefined);
+    if (snapshot.working && key !== undefined && !history.some((a) => a.kind === 'press' && a.key === key)) {
+      return { kind: 'press', key, why: `Nothing on the page sends this, and a key can.` };
     }
 
     // Deliberately does not name a verdict. This said "reported as blocked"
@@ -416,6 +519,16 @@ export class DeterministicPlanner implements Planner {
         `not counted against it.`,
     };
   }
+}
+
+/** pressable says of a control whether the task lets it be pressed where it stands. */
+export function pressable(workflow: Pick<Workflow, 'description'>, snapshot: Snapshot, history: readonly Action[]): (control: string) => boolean {
+  const last = history.findLast((a) => a.kind === 'click');
+  const pressed = last?.kind === 'click' ? last.control.source.replace(/^\^|\$$/g, '').replace(/\\(.)/g, '$1') : '';
+  return (control) => {
+    const window = snapshot.windows?.find((w) => w.control === control);
+    return window === undefined || mayPressIn(workflow.description, window, control, pressed);
+  };
 }
 
 /** namedControls returns the page's controls whose whole visible label appears
