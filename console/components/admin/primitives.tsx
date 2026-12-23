@@ -41,6 +41,7 @@ import {
   type Tone,
 } from "@/components/ui";
 import { navItemFor, type AdminNavItem } from "@/lib/admin-nav";
+import { isBackdropClick } from "@/lib/backdrop";
 
 /* -------------------------------------------------------------------------
  * The top of a section
@@ -773,9 +774,13 @@ export function Drawer({
         onClose();
       }}
       // A click on the backdrop is a click on the dialog element itself, since
-      // the backdrop is its pseudo element. Anything inside stops here.
+      // the backdrop is its pseudo element. So is a click on the panel's own
+      // blank space under a short form, which used to close it and lose what
+      // had been typed, so where the click landed decides between the two.
       onClick={(e) => {
-        if (e.target === ref.current) onClose();
+        const el = ref.current;
+        if (!el) return;
+        if (isBackdropClick(e.target === el, el.getBoundingClientRect(), e.clientX, e.clientY)) onClose();
       }}
       // ml-auto rather than m-auto: this one belongs against the right edge,
       // and Tailwind's preflight zeroes the margin the user agent would have
