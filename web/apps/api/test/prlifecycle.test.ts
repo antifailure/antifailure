@@ -593,9 +593,57 @@ describe(
       })
     }
 
+    // The title and the comment are written from the stored row, so this is the
+    // only place that shows an accepted gap survives being stored.
+    for (const [level, accepted] of [['warn', true], ['fail', false]] as const) {
+      it(`a check that could not start, with policy.unevaluated at ${level}, reaches GitHub`, async () => {
+        const head = sha(`unevaluated-${level}`)
+        await deliver('pull_request', pullRequestPayload('opened', 303, head))
+        await deliver('workflow_run', workflowRunPayload('in_progress', head, 5303))
+        const token = await callbackFor(head, 5303)
+        const response = await h.fetch('/v1/pr/report', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+          body: JSON.stringify({
+            head_sha: head,
+            markdown: '### Antifailure: Could not tell if this is ready to merge\n\nWhy.\n',
+            report: {
+              Declared: 0,
+              Checks: [{ Name: 'unit', Verdict: 'pass' }, { Name: 'types', Verdict: 'blocked' }],
+              conclusion: { answer: 'could_not_tell', gaps_accepted: accepted, check_failed: 'fail', unevaluated: level },
+            },
+          }),
+        })
+        assert.equal(response.status, 200)
+        const check = checkFor(head)
+        assert.equal(check?.conclusion, accepted ? 'success' : 'action_required')
+        assert.equal(
+          check?.output?.title,
+          accepted ? 'Passed, with something your policy accepts' : 'Blocked before anything could be checked',
+        )
+        assert.equal((check?.output?.summary ?? '').includes('1 not checked, accepted by policy.'), accepted)
+      })
+    }
+
     // -----------------------------------------------------------------------
-    // ordering: exploration report then hosted conclusion
+    // ordering: exploration report then hosted conclusion, and first what the
+    // comment and the stored counts decide on the way to GitHub
     // -----------------------------------------------------------------------
+
+    for (const [name, verdicts, heading, title] of [
+      ['workflow that comes and goes', ['pass', 'flaky'], 'Ready to merge', 'One workflow comes and goes'],
+      ['comment that could not tell', ['pass'], 'Could not tell if this is ready to merge', 'Nothing was verified'],
+    ] as const) {
+      it(`a ${name} is held on GitHub`, async () => {
+        const head = sha(name)
+        await deliver('pull_request', pullRequestPayload('opened', 304, head))
+        await deliver('workflow_run', workflowRunPayload('in_progress', head, 5304))
+        const token = (await callbackFor(head, 5304))!
+        assert.equal((await report(token, head, [...verdicts], `### Antifailure: ${heading}\n\nWhy.\n`)).status, 200)
+        assert.equal(checkFor(head)?.conclusion, 'action_required')
+        assert.equal(checkFor(head)?.output?.title, title)
+      })
+    }
 
     for (const [name, exploration, conclusion] of [
       ['missing exploration', { Declared: ['goal'], Results: [] }, 'action_required'],

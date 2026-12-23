@@ -135,10 +135,16 @@ export function checkShapeFor(state: GenerationState, timedOut = false): CheckSh
  * software works is "we do not know".
  */
 export function stateFromReport(report: ReportCounts): GenerationState {
-  if (report.failed > 0) return 'failed'
+  if (report.failed > 0 || report.answer === 'not_ready') return 'failed'
   if (report.blocked > 0) return 'blocked'
-  if (report.unverified > 0) return 'unverified'
+  if (report.unverified > 0 || report.answer === 'could_not_tell') return 'unverified'
+  // Passed on one try and failed on another. Nobody knows which one is true.
+  if (report.flaky > 0) return 'unverified'
   if (report.passed > 0) return 'passed'
+  // The change was looked at and found wrong, and the project's policy says that
+  // this may merge. The title and the counts say so too. Not beside something that
+  // was never checked: then nothing passed, and the policy accepted all there was.
+  if ((report.acceptedFailures ?? 0) > 0 && !report.unchecked) return 'passed'
   // The engine looked at the change and found only files that no check reads, such
   // as documentation. Below everything else, so any result it did record decides.
   if (report.nothingToCheck) return 'passed'
@@ -158,4 +164,11 @@ export interface ReportCounts {
   unverified: number
   /** The change needed no check, and the report says why. */
   nothingToCheck?: boolean
+  /** The engine's own answer, when the report has one that still has to count.
+   *  Absent for an older engine, and for a gap the project's policy accepts. */
+  answer?: 'ready' | 'could_not_tell' | 'not_ready'
+  /** Failed checks that policy.check_failed lets through. */
+  acceptedFailures?: number
+  /** Checks and invariants without an answer that policy.unevaluated lets through. */
+  unchecked?: number
 }

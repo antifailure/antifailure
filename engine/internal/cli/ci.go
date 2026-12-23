@@ -339,6 +339,7 @@ change.`),
 				run.Duration = e.Clock.Since(started).Round(time.Second).String()
 				phases := rec.Timings()
 				run.Phases = phases
+				run.Conclusion = run.Conclude(gate)
 				writeReport(e, run, output, jsonOutput)
 				// The top level phases go out on the event stream here, batched.
 				// The sub phases already went out during their own commands.
@@ -1098,6 +1099,10 @@ func writeReport(e *Env, run report.Run, output, jsonOutput string) {
 	// Before anything is rendered: escaping or cutting a secret hides it from
 	// the redactor and not from a reader.
 	run = redactedReport(e, run)
+	if run.Conclusion == nil {
+		// Answered before a manifest was read, so there is no policy to name.
+		run.Conclusion = run.Conclude(report.Policy{})
+	}
 	body := run.Comment()
 	if output != "" {
 		if err := os.WriteFile(output, []byte(body), 0o644); err != nil {

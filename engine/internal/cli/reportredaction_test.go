@@ -232,6 +232,7 @@ func TestASecretInAnyTextOfTheRunIsNotWritten(t *testing.T) {
 		[]string{
 			".Environment", ".Commit", ".DocsBase", ".Branch", ".Findings[].Rule", ".Findings[].Level",
 			".Workflows[].Verdict", ".Checks[].Verdict",
+			".Conclusion.Answer", ".Conclusion.CheckFailed", ".Conclusion.Unevaluated",
 			".Exploration.Results[].Outcome.Verdict", ".AccessProbe.Results[].Outcome.Verdict",
 		},
 		func() map[string]string { return runOutputs(t, run) },
@@ -257,6 +258,7 @@ func TestAPlainPasswordDoesNotChangeWhatAProgramMatchesOn(t *testing.T) {
 		Findings: []report.Finding{{Rule: rule, Level: report.LevelWarn, Title: "A check failed",
 			Detail: "the password " + rule + " was refused"}},
 	}
+	run.Conclusion = run.Conclude(report.Policy{CheckFailed: report.LevelWarn})
 	var got report.Run
 	outputs := runOutputs(t, run, app, rule)
 	require.NoError(t, json.Unmarshal([]byte(outputs["report JSON"]), &got))
@@ -291,7 +293,10 @@ func TestAReportWithNoSecretIsNotChanged(t *testing.T) {
 		Egress: &report.Egress{Allowed: 3, Surprises: []string{"api.stripe.com:443"}},
 		Notes:  []string{"no baseline, so query counts are not compared. Save one on the base branch"},
 	}
-	wantJSON, err := json.MarshalIndent(run, "", "  ")
+	// writeReport adds the answer to a run that has none.
+	want := run
+	want.Conclusion = run.Conclude(report.Policy{})
+	wantJSON, err := json.MarshalIndent(want, "", "  ")
 	require.NoError(t, err)
 
 	got := runOutputs(t, run)

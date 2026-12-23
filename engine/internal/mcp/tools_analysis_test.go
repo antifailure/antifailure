@@ -361,6 +361,16 @@ func TestPlanChecks_ACheckSelectedAndUnavailableIsSurfacedInTheSummary(t *testin
 	require.Contains(t, doc.Summary, "nothing is going to look at it")
 }
 
+func TestPlanChecks_TheProjectsOwnChecksRun(t *testing.T) {
+	t.Parallel()
+	profile := profileWith([]change.Selection{{Check: change.CheckMigration, Selected: true}}, nil)
+	profile.OwnChecks = []string{"unit"}
+	doc, _ := callPlanChecks(t, profile, nil, nil)
+
+	require.Contains(t, doc.Summary, "These will run: unit.")
+	require.NotContains(t, doc.Summary, "No check will run")
+}
+
 func TestPlanChecks_SelectedNeverQuietlyMeansRunnable(t *testing.T) {
 	t.Parallel()
 	doc, _ := callPlanChecks(t, profileWith([]change.Selection{

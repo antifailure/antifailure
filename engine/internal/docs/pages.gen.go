@@ -10523,9 +10523,11 @@ Antifailure beside an amber Antifailure with nothing to say which to believe.
 | The check says | GitHub's conclusion | Merges behind a required check? |
 | --- | --- | --- |
 | Every check passed | ` + "`" + `success` + "`" + ` | yes |
+| Passed, with something your policy accepts | ` + "`" + `success` + "`" + ` | yes |
 | A check failed | ` + "`" + `failure` + "`" + ` | no |
 | Blocked before anything could be checked | ` + "`" + `action_required` + "`" + ` | no |
 | Nothing was verified | ` + "`" + `action_required` + "`" + ` | no |
+| One workflow comes and goes | ` + "`" + `action_required` + "`" + ` | no |
 | Nothing was verified: the run never reported back | ` + "`" + `timed_out` + "`" + ` | no |
 | Superseded by a newer commit | ` + "`" + `cancelled` + "`" + ` | no |
 | Waiting for a runner / Building the environment | not concluded | not yet |
@@ -10540,6 +10542,14 @@ anything was checked.
 GitHub's conclusion vocabulary is smaller than ours, so two of ours share
 ` + "`" + `action_required` + "`" + `. They stay apart in the check's title, which is the first line
 anybody reads, and in the comment.
+
+The check is never greener than the first line of the report. When the report
+says "Could not tell if this is ready to merge", the check is not green, with one
+exception. ` + "`" + `policy.unevaluated` + "`" + ` set to ` + "`" + `warn` + "`" + ` or ` + "`" + `ignore` + "`" + ` says that you accept a
+check that could not start or an invariant that could not be asked. If nothing
+else is missing, the check is then green, and its title says that your policy
+accepts something. The same title is used when a check failed and
+` + "`" + `policy.check_failed` + "`" + ` accepts that.
 
 ## Which of your workflow runs is the check
 

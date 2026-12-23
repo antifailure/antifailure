@@ -25,6 +25,10 @@ var asWritten = map[redact.Field]bool{
 	{Of: reflect.TypeFor[Finding](), Name: "Rule"}: true,
 	// Fail, warn or ignore.
 	{Of: reflect.TypeFor[Finding](), Name: "Level"}: true,
+	// One of three words, and two levels. The control plane decides by them.
+	{Of: reflect.TypeFor[Conclusion](), Name: "Answer"}:      true,
+	{Of: reflect.TypeFor[Conclusion](), Name: "CheckFailed"}: true,
+	{Of: reflect.TypeFor[Conclusion](), Name: "Unevaluated"}: true,
 	// One of Verdicts, written by the runner or the engine.
 	{Of: reflect.TypeFor[Workflow](), Name: "Verdict"}:                   true,
 	{Of: reflect.TypeFor[Check](), Name: "Verdict"}:                      true,

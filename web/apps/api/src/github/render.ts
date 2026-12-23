@@ -17,7 +17,7 @@
 // workflow uploaded it. Both are rewritten below so they read as what they are.
 
 import type { CheckOutput } from './api.ts'
-import type { GenerationState } from './states.ts'
+import type { CheckShape, GenerationState, ReportCounts } from './states.ts'
 import { checkShapeFor } from './states.ts'
 import { trimTrailingSlashes } from '../trailingslash.ts'
 
@@ -62,6 +62,24 @@ export interface CommentInput {
   /** Set when the check could not be published, so the comment says why rather
    *  than leaving somebody looking for a check that is not coming. */
   checksUnavailable: string | null
+  /** The check passed, and something failed or was not checked that the
+   *  project's policy lets through. */
+  accepted?: boolean
+  /** Workflows that passed on one try and failed on another, when nothing else
+   *  is the reason that the check is not green. */
+  comesAndGoes?: number
+}
+
+/** "Every check passed" is not true when the policy let something through. */
+export const ACCEPTED_TITLE = 'Passed, with something your policy accepts'
+
+function shapeOf(input: CommentInput): CheckShape {
+  const shape = checkShapeFor(input.state, input.timedOut)
+  const n = input.comesAndGoes ?? 0
+  if (input.state === 'unverified' && !input.timedOut && n > 0) {
+    return { ...shape, title: n === 1 ? 'One workflow comes and goes' : `${n} workflows come and go` }
+  }
+  return shape.passes && input.accepted ? { ...shape, title: ACCEPTED_TITLE } : shape
 }
 
 /** The first seven characters, which is what everybody reads a commit as. */
@@ -100,13 +118,22 @@ const READY = 'Ready to merge'
  *  older engine has another heading, and then the state's own title leads. */
 const ANSWERS = [READY, 'Not ready to merge', 'Could not tell if this is ready to merge']
 
+const WORDS = { 'Ready to merge': 'ready', 'Not ready to merge': 'not_ready' } as const
+
+/** The answer in the comment that came with a report. Undefined for an engine so
+ *  old that its first line is not one of the three. */
+export function answerInComment(markdown: string | null | undefined): ReportCounts['answer'] {
+  const answer = answerOf(stripEngineMarker(markdown ?? ''))
+  return answer === null ? undefined : (WORDS[answer as keyof typeof WORDS] ?? 'could_not_tell')
+}
+
 function answerOf(report: string): string | null {
   const first = report.split('\n', 1)[0]!.trim()
   return ANSWERS.find((answer) => first === `### Antifailure: ${answer}`) ?? null
 }
 
 export function commentBody(input: CommentInput): string {
-  const shape = checkShapeFor(input.state, input.timedOut)
+  const shape = shapeOf(input)
   const lines: string[] = [fence(input.headSha, input.attempt), '']
 
   // The report opens with its own answer, and it knows more than the state does:
@@ -124,7 +151,9 @@ export function commentBody(input: CommentInput): string {
     lines.push(
       `This is about commit \`${shortSha(input.headSha)}\`. ` +
         (shape.passes
-          ? 'The Antifailure check is green, so it does not hold the merge.'
+          ? input.accepted
+            ? 'The Antifailure check is green, because your policy accepts what failed or was not checked.'
+            : 'The Antifailure check is green, so it does not hold the merge.'
           : 'The Antifailure check is not green, so a branch rule requiring it will hold the merge.'),
       '',
     )
@@ -258,7 +287,7 @@ export function reachable(markdown: string): string {
  * says what happened and where to read more and nothing else.
  */
 export function checkOutputFor(input: CommentInput): CheckOutput {
-  const shape = checkShapeFor(input.state, input.timedOut)
+  const shape = shapeOf(input)
   const summary: string[] = [`Commit \`${shortSha(input.headSha)}\`.`]
   if (input.detail) summary.push(input.detail)
   if (!shape.passes && shape.status === 'completed') {

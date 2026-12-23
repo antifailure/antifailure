@@ -39,6 +39,7 @@ import { CONTROL_PLANE_VARIABLE, SETUP_DOCS_URL, WORKFLOW_NAME, WORKFLOW_PATH } 
 import {
   CHECK_NAME,
   COMMENT_MARKER,
+  answerInComment,
   checkOutputFor,
   commentBody,
   shaOfComment,
@@ -1184,7 +1185,7 @@ export async function recordReport(
   state?: GenerationState
 }> {
   const now = deps.clock.now()
-  const decoded = decodeReport(incoming.report)
+  const decoded = decodeReport(incoming.report, incoming.markdown)
   const state = stateFromReport(decoded.counts)
 
   // ONE TABLE ON THIS CONNECTION. The callback declaration in migration 0021
@@ -1288,7 +1289,7 @@ interface DecodedReport {
  * on it. A verdict word this control plane does not know counts as unverified,
  * never as passed.
  */
-export function decodeReport(value: unknown): DecodedReport {
+export function decodeReport(value: unknown, markdown?: string | null): DecodedReport {
   const run = (value ?? {}) as Record<string, unknown>
   const counts: ReportCounts = {
     passed: 0,
@@ -1299,6 +1300,7 @@ export function decodeReport(value: unknown): DecodedReport {
   }
 
   const workflows = Array.isArray(run.Workflows) ? run.Workflows : []
+  if (run.Workflows != null && !Array.isArray(run.Workflows)) counts.unverified += 1
   if (explorationIncomplete(run.Exploration)) counts.blocked += 1
   for (const item of workflows) {
     const workflow = item as { Verdict?: unknown }
@@ -1323,20 +1325,7 @@ export function decodeReport(value: unknown): DecodedReport {
     }
   }
 
-  // An invariant that was shown to be broken is a failure of the change, and it
-  // is the one this product leads with. A report whose workflows all passed and
-  // whose invariant did not hold must not read as a pass.
-  const invariants = Array.isArray(run.Invariants) ? run.Invariants : []
-  for (const item of invariants) {
-    const invariant = item as { Held?: unknown; Error?: unknown }
-    if (typeof invariant?.Error === 'string' && invariant.Error !== '') {
-      counts.unverified += 1
-    } else if (invariant?.Held === false) {
-      counts.failed += 1
-    }
-  }
-
-  countPolicyAndLoad(run, counts)
+  countPolicyAndLoad(run, counts, answerInComment(markdown))
   // Not on a run that was refused, or that stopped: those checked nothing for a
   // reason that is not the change.
   if (text(run.nothing_to_check) && !text(run.Skipped) && !text(run.Stopped)) {
@@ -1362,7 +1351,22 @@ function headlineFor(counts: ReportCounts): string {
     `${counts.blocked} blocked`,
     `${counts.unverified} unverified`,
   ]
-  return parts.join(', ') + '.'
+  let line = parts.join(', ') + '.'
+  const n = counts.acceptedFailures ?? 0
+  if (n > 0) line += ` ${n} failed ${n === 1 ? 'check' : 'checks'} accepted by policy.`
+  const m = counts.unchecked ?? 0
+  if (m > 0) line += ` ${m} not checked, accepted by policy.`
+  // The counts alone would read as a pass, so say whose answer this is.
+  if (counts.answer !== undefined && counts.answer !== 'ready') {
+    const { answer: _, ...own } = counts
+    if (stateFromReport(own) !== stateFromReport(counts)) {
+      line +=
+        counts.answer === 'not_ready'
+          ? ' The run itself says that this is not ready to merge.'
+          : ' The run itself could not tell if this is ready to merge.'
+    }
+  }
+  return line
 }
 
 function text(value: unknown): string | null {
@@ -1424,6 +1428,7 @@ export async function publish(
     teardown: state.teardown,
     consoleBase: deps.consoleBase,
     checksUnavailable: null as string | null,
+    ...titleFacts(verdict.counts),
   }
 
   let checksUnavailable: string | null = null
@@ -1476,6 +1481,16 @@ async function loadPublishState(
       teardown,
     }
   })
+}
+
+/** What the title of the check needs from a stored result, beside its state. */
+export function titleFacts(counts: unknown): { accepted: boolean; comesAndGoes: number } {
+  const c = (counts ?? {}) as Partial<ReportCounts>
+  return {
+    accepted: Number(c.acceptedFailures ?? 0) > 0 || Number(c.unchecked ?? 0) > 0,
+    // Only when that is the reason: anything unverified has the general title.
+    comesAndGoes: Number(c.unverified ?? 0) > 0 ? 0 : Number(c.flaky ?? 0),
+  }
 }
 
 function timedOutFor(generation: GenerationRow): boolean {
