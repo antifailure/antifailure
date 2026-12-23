@@ -864,7 +864,7 @@ func renderInitSummary(env *Env, res *detect.Result, assumed map[string]string, 
 		for _, r := range egressRulesOf(res.Draft) {
 			ruleRows = append(ruleRows, []string{r.Host, string(r.Mode), r.Note})
 		}
-		env.Out.Table([]Column{Col("HOST"), Col("MODE"), Flex("WHY")}, ruleRows)
+		env.Out.Table([]Column{Col("HOST"), Col("MODE"), Prose("WHY")}, ruleRows)
 		// "Nothing reaches the internet by accident" was printed under every
 		// table, including one whose own catalogue entry is *.supabase.co in
 		// allow, which reaches every Supabase customer's project and not only
@@ -907,7 +907,7 @@ func renderInitSummary(env *Env, res *detect.Result, assumed map[string]string, 
 			dsRows = append(dsRows, []string{d.Name, d.Engine, stance, where, d.Because})
 		}
 		env.Out.Table([]Column{
-			Col("STORE"), Col("ENGINE"), Col("STANCE"), Col("WHERE"), Flex("WHY"),
+			Col("STORE"), Col("ENGINE"), Col("STANCE"), Col("WHERE"), Prose("WHY"),
 		}, dsRows)
 		// The unprovisionable ones get a sentence each rather than a shared
 		// one. A store this build has no provider for is running in the
