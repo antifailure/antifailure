@@ -1,7 +1,0 @@
-version: 1
-name: x5-throwaway
-checks:
-  - name: unit-tests
-    command: node
-    args: [--test]
-    inputs: ["lib/**", "test/**"]
