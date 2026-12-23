@@ -22,6 +22,7 @@ import { randomUUID } from 'node:crypto'
 import { format } from 'node:util'
 import { sql } from 'drizzle-orm'
 import { available, seedOrg, startApi, TEST_ANALYTICS_SECRET, type ApiHarness, type Org } from './harness.ts'
+import { ANALYTICS_EVENTS, applyPartitions } from '@antifailure/db'
 import { CATALOG, EVENT_NAMES, validatePayload } from '../src/analytics/catalog.ts'
 import { rollUp } from '../src/analytics/rollup.ts'
 import { createAnalytics, surrogateSecretFrom } from '../src/analytics/record.ts'
@@ -953,6 +954,71 @@ describe('the analytics stream', { skip: hasDatabase ? false : 'no Postgres at A
       // retention policy should have: the rows that carry a surrogate go, and
       // the counts computed from them do not.
       assert.deepEqual(await readDaily('2026-04-01', 'environment.created'), rolled)
+    })
+
+    it('retention leaves a recent event alone when an old one sits at the same place in another month', async () => {
+      // The stream is a table per month, and a row's place in its table is
+      // unique only inside that month: the first row written to one month sits
+      // at the same place as the first row written to every other. Retention
+      // chose old rows by place alone, so each old row it found took the row
+      // at the same place in every other month with it, however recent. The
+      // next rollup then recomputed those days from what was left and the
+      // dashboard went down by rows nobody had asked to delete.
+      //
+      // Two months nothing else writes to, created here and dropped again, so
+      // both start empty and their first rows are certain to share a place.
+      await applyPartitions(h.admin, {
+        table: ANALYTICS_EVENTS,
+        now: new Date('2090-01-10T00:00:00Z'),
+        monthsAhead: 1,
+      })
+      const orgId = randomUUID()
+      try {
+        const stale = new Date('2090-01-05T00:00:00Z')
+        const fresh = new Date('2090-02-25T00:00:00Z')
+        for (const occurredAt of [stale, stale, stale, fresh, fresh, fresh]) {
+          const outcome = await record({
+            name: 'environment.created',
+            eventId: randomUUID(),
+            occurredAt,
+            orgId,
+            payload: { runtime_class: 'local' },
+          })
+          assert.equal(outcome.status, 'recorded')
+        }
+        const shared = await h.admin<{ n: string }[]>`
+          SELECT count(*) AS n
+          FROM analytics_events_2090_01 old
+          JOIN analytics_events_2090_02 recent ON recent.ctid = old.ctid`
+        assert.equal(
+          Number(shared[0]!.n),
+          3,
+          'the two months do not hold their rows at the same places, so the retention below proves nothing',
+        )
+
+        // Thirty days back from the last day of February is the end of
+        // January: the January rows are past the window and the February
+        // ones are three days old.
+        const result = await rollUp(h.admin, new FakeClock('2090-02-28T00:00:00Z'), {
+          lookbackDays: 1,
+          retentionDays: 30,
+        })
+        assert.ok(result.pruned >= 3, 'retention did not delete the old rows')
+
+        const left = await h.admin<{ month: string; n: string }[]>`
+          SELECT to_char(occurred_at AT TIME ZONE 'UTC', 'YYYY-MM') AS month, count(*) AS n
+          FROM analytics_events
+          WHERE org_surrogate = ${h.analytics.surrogate(orgId)}
+          GROUP BY 1 ORDER BY 1`
+        assert.deepEqual(
+          left.map((r) => [r.month, Number(r.n)]),
+          [['2090-02', 3]],
+          'retention deleted events that were three days old',
+        )
+      } finally {
+        await h.admin`DROP TABLE IF EXISTS analytics_events_2090_01, analytics_events_2090_02`
+        await h.admin`DELETE FROM analytics_org_facts WHERE org_surrogate = ${h.analytics.surrogate(orgId)}`
+      }
     })
   })
 
