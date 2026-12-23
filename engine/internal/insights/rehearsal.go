@@ -73,6 +73,9 @@ type Rehearsal struct {
 	// when there is no profile, which Missing then says.
 	Extrapolations     []Extrapolation `json:"extrapolations,omitempty"`
 	ProfileCollectedAt time.Time       `json:"profile_collected_at,omitempty"`
+	// Unseen says that the project's own tool ran, and that nobody knows what it
+	// changed: the tool's files are not SQL and the server could not be asked.
+	Unseen bool `json:"unseen,omitempty"`
 	// Failed and Error record a migration that did not apply. This is the
 	// AF-DB-030 case, and it is a finding rather than an error from the
 	// rehearsal itself: the rehearsal did its job.
@@ -184,6 +187,8 @@ func Rehearse(
 	}
 	collect := watchLocks(ctx, watch, exclude, LockSampleInterval)
 
+	ledger, ledgerRead := readLedger(ctx, conn, set.Tool)
+
 	clock := startStopwatch()
 	timings, applyErr := applier.Apply(ctx, url, r.Pending)
 	r.TotalMS = clock.elapsedMS()
@@ -208,6 +213,9 @@ func Rehearse(
 		}
 		attachRewrites(&r, watcher.rewrites(ctx))
 	}
+
+	r.Unseen = watcher == nil && len(r.Statements) == 0 && !set.SQLAvailable() &&
+		!sameLedger(ctx, conn, set.Tool, ledger, ledgerRead)
 
 	if applyErr != nil {
 		r.Failed = true

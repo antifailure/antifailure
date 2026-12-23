@@ -96,6 +96,9 @@ func (o *Orchestrator) RunInsights(
 		return full, err
 	}
 	full.Rolling, full.Off = o.rolling(ctx, s, runOpts.Config, full, opts)
+	if gap := rollingGap(full); gap != "" {
+		full.Missing = append(full.Missing, o.opts.Redactor.String(gap))
+	}
 	return full, nil
 }
 
@@ -152,6 +155,9 @@ func decideRolling(rc insights.RollingConfig, r *insights.Rehearsal) rollingDeci
 	}
 
 	stmts := rollingStatements(r)
+	if len(stmts) == 0 && r.Unseen {
+		return blocked(unseenReason(r.Tool))
+	}
 	if len(stmts) == 0 {
 		return off("this branch has no migration pending against the golden the environment " +
 			"came from, so there is nothing for the previous release to meet")

@@ -692,6 +692,10 @@ func historyQuery(t Tool) (string, bool) {
 		return `SELECT version FROM schema_migrations`, true
 	case ToolDjango:
 		return `SELECT app || '.' || name FROM django_migrations`, true
+	case ToolAlembic:
+		return `SELECT version_num FROM alembic_version`, true
+	case ToolKnex:
+		return `SELECT name FROM knex_migrations`, true
 	default:
 		return "", false
 	}
