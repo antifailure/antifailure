@@ -1,7 +1,6 @@
-"use client";
-
-import { AdminContext, useAdminMe } from "@/lib/admin";
-import { AdminShell } from "@/components/AdminShell";
+import type { Metadata } from "next";
+import { AdminRoot } from "@/components/admin/AdminRoot";
+import { ADMIN_TITLE_TEMPLATE } from "@/lib/admin-nav";
 
 /**
  * The operator portal's own route group.
@@ -10,20 +9,21 @@ import { AdminShell } from "@/components/AdminShell";
  * (app) mounts SessionProvider and Shell, which resolve the CUSTOMER session
  * and render a customer's navigation. An operator page underneath that would
  * fetch the wrong identity, show the wrong chrome, and refuse for reasons about
- * the wrong account.
+ * the wrong account. The chrome and the operator are in AdminRoot.
  *
- * The operator is resolved ONCE here rather than per page, for the reason the
- * console's own layout gives: a layout survives a client-side navigation and a
- * page does not, so resolving it in the pages would refetch and blank the whole
- * window, rail included, on every click.
+ * A server component, so that it can carry the portal's title: every tab
+ * under it ends in "Operator portal" rather than the root's "Antifailure",
+ * for the reason ADMIN_TITLE_TEMPLATE gives. The overview, which has no layout
+ * of its own, takes the default, through the root's template. Each section
+ * names itself in a layout.tsx beside its page; see console/app/admin/README.md.
  */
+export const metadata: Metadata = {
+  title: {
+    default: "Operator portal",
+    template: ADMIN_TITLE_TEMPLATE,
+  },
+};
+
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
-  const state = useAdminMe();
-  return (
-    <AdminContext.Provider
-      value={{ me: state.data, status: state.status, error: state.error, reload: state.reload }}
-    >
-      <AdminShell>{children}</AdminShell>
-    </AdminContext.Provider>
-  );
+  return <AdminRoot>{children}</AdminRoot>;
 }
