@@ -185,7 +185,13 @@ export async function prepareIOS(doc: MobileDoc, baseURL?: string): Promise<Mobi
   const target = iosTargetFor(chosen.udid, doc, baseURL);
   const keeper = await Keeper.start();
   try {
-    if (chosen.state !== 'Booted') await keeper.owe({ run: ['xcrun', 'simctl', 'shutdown', target.udid] });
+    if (chosen.state !== 'Booted') {
+      await keeper.owe({
+        name: `the simulator ${target.udid}, still running`,
+        run: ['xcrun', 'simctl', 'shutdown', target.udid],
+        still: { run: ['xcrun', 'simctl', 'list', 'devices', 'booted'], says: target.udid },
+      });
+    }
     await prepareSimulator(target, keeper);
     return { ...iosPlatform(target), release: () => keeper.settle() };
   } catch (err) {
@@ -216,7 +222,13 @@ export async function prepareSimulator(target: IOSTarget, keeper: Keeper): Promi
   if (target.app) {
     const there = await run('xcrun', ['simctl', 'get_app_container', target.udid, target.bundleId])
       .then(() => true, () => false);
-    if (!there) await keeper.owe({ run: ['xcrun', 'simctl', 'uninstall', target.udid, target.bundleId] });
+    if (!there) {
+      await keeper.owe({
+        name: `the application ${target.bundleId} on ${target.udid}`,
+        run: ['xcrun', 'simctl', 'uninstall', target.udid, target.bundleId],
+        still: { run: ['xcrun', 'simctl', 'listapps', target.udid], says: `"${target.bundleId}"` },
+      });
+    }
     await run('xcrun', ['simctl', 'install', target.udid, target.app]);
   }
 }

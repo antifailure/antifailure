@@ -564,6 +564,9 @@ func (e *Egress) markdown() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Outbound: %d allowed, %d refused, %d captured, %d mocked.\n",
 		e.Allowed, e.Refused, e.Captured, e.Mocked)
+	if e.AppApart {
+		b.WriteString("The app's own traffic is not in this count.\n")
+	}
 	if e.Sandbox > 0 {
 		// Stated either way. "All 4 sandbox calls had the credential replaced"
 		// is worth a line precisely because its absence is the thing that

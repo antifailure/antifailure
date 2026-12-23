@@ -381,9 +381,13 @@ function androidRole(className: string, clickable: boolean, checkable: boolean):
  *  was read, even when a label beside a field says the same word as the field,
  *  and a screen that changed in between finds nothing rather than something
  *  else. */
-export function fromAndroid(source: string): AxNode {
+export function fromAndroid(source: string, appPackage?: string): AxNode {
   const root = parseXml(source);
-  return androidNode(root, `/${root.tag}`);
+  // A screen can hold more than one application's elements. When the one under test
+  // is there, the others are not its words and not its buttons.
+  const owned = (el: XmlElement): boolean => el.attrs['package'] === appPackage || el.children.some(owned);
+  const only = appPackage !== undefined && owned(root) ? appPackage : undefined;
+  return androidNode(root, `/${root.tag}`, only);
 }
 
 /** pressable answers whether a person can act on this element itself, so its
@@ -395,13 +399,16 @@ function pressable(el: XmlElement): boolean {
 /** wordsInside collects what an unnamed control shows, leaving out any control
  *  nested in it, which has its own name. */
 function wordsInside(el: XmlElement): string[] {
-  return el.children.filter((child) => !pressable(child)).flatMap((child) => {
+  const owner = el.attrs['package'];
+  return el.children.filter((child) => !pressable(child) && (child.attrs['package'] ?? owner) === owner).flatMap((child) => {
     const own = (child.attrs['content-desc'] ?? '').trim() || (child.attrs['text'] ?? '').trim();
     return own ? [own] : wordsInside(child);
   });
 }
 
-function androidNode(el: XmlElement, path: string): AxNode {
+function androidNode(el: XmlElement, path: string, only?: string): AxNode {
+  const children = el.children.map((child, at) => androidNode(child, `${path}/*[${at + 1}]`, only));
+  if (only !== undefined && (el.attrs['package'] ?? only) !== only) return { role: 'group', name: '', children };
   const className = el.attrs['class'] ?? el.tag;
   const clickable = truthy(el.attrs['clickable']);
   const checkable = truthy(el.attrs['checkable']);
@@ -454,6 +461,6 @@ function androidNode(el: XmlElement, path: string): AxNode {
     ...(checkable ? { checked: truthy(el.attrs['checked']) } : {}),
     ref: `${path}[${same.join(' and ')}]`,
     ...(owner ? { owner } : {}),
-    children: el.children.map((child, at) => androidNode(child, `${path}/*[${at + 1}]`)),
+    children,
   };
 }

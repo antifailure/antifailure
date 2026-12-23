@@ -63,6 +63,10 @@ class Answers(unittest.TestCase):
         self.result(self.good, "sign-in")["steps"] = ["Press Sign In"]
         self.assertEqual(len(proof.problems("verdicts", 1, self.good)), 1)
 
+    def test_something_left_behind_is_refused(self):
+        self.result(self.good, "long-list")["outcome"]["detail"] = "The run could not undo everything it did."
+        self.assertEqual(len(proof.problems("verdicts", 1, self.good)), 1)
+
     def test_a_missing_or_empty_recording_is_refused(self):
         self.result(self.good, "sign-in")["evidence"] = {}
         self.assertEqual(len(proof.problems("verdicts", 1, self.good)), 1)

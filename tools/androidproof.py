@@ -61,6 +61,8 @@ def problems(mode, code, report):
             out.append(f"{name}: passed without typing into Email")
         if words not in detail:
             out.append(f"{name}: does not quote {words!r}: {detail}")
+        if "could not undo" in detail:
+            out.append(f"{name}: something was left on the emulator: {detail}")
         video = (result.get("evidence") or {}).get("video")
         if not video:
             out.append(f"{name}: no recording was kept")

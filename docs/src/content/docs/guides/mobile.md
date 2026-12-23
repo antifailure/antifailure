@@ -67,8 +67,8 @@ A manifest comes with a branch, and somebody else can have written the branch. S
 Antifailure uses emulators and simulators. If your own phone is plugged in, it is
 passed over, and a manifest that names it is refused.
 
-You can allow one Android phone yourself, by its serial, on the machine where you
-run `af`:
+You can allow one Android phone yourself, by the serial that `adb shell getprop
+ro.serialno` prints, on the machine where you run `af`:
 
 ```sh
 AF_ALLOW_DEVICE=R5CT123ABCD af test
@@ -79,12 +79,18 @@ Do this only for a branch you trust. The phone is then used like this:
 - Only the app that this run installs is opened. If the app is already on the
   phone, the run stops and changes nothing.
 - The app gets no permission. If it asks for one, or opens another app, the
-  workflow is blocked.
+  workflow is blocked. An app built for an Android older than 6 would get every
+  permission without a question, so it is removed and not opened.
 - The app is removed at the end.
-- The recording shows the whole screen, with any notification that arrives, and
-  it is kept with the run.
+- The recording shows the whole screen, with any notification that arrives. It is
+  kept with the run, and uploaded when a control plane is connected, unless your
+  uploads are local.
 
 A connected iPhone is never used.
+
+This rule is about phone workflows alone. A branch can also bring its own commands
+and [terminal workflows](/docs/guides/terminal), which run on your machine. Run a
+stranger's branch on a machine of its own.
 
 ## Reaching the environment
 
@@ -177,7 +183,9 @@ on a phone of your own, the app keeps its data between workflows. There, write
 each workflow so that it works either way.
 
 At the end, the app is removed if the run installed it, and an emulator or a
-simulator that the run started is stopped. This happens even if the run is killed.
+simulator that the run started is stopped. This is also tried when the run is
+killed. If something could not be undone, the report names it beside the last
+workflow.
 
 ## When the app crashes
 

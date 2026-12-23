@@ -309,6 +309,9 @@ type Egress struct {
 	Refused  int
 	Captured int
 	Mocked   int
+	// AppApart is that a phone or a desktop application ran. It talks to the
+	// internet over the machine's own connection, which nothing here counts.
+	AppApart bool
 	// Surprises are refused hosts nothing in the manifest mentions, which is
 	// usually a dependency somebody added without noticing.
 	Surprises []string

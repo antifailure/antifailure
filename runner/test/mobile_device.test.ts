@@ -74,12 +74,13 @@ function u32(n: number): Buffer { const b = Buffer.alloc(4); b.writeUInt32LE(n);
 interface Attached { readonly emulator: boolean; readonly packages?: readonly string[] }
 
 /** machine is an SDK whose adb answers for these devices. */
-function machine(attached: Record<string, Attached>, more: { reverse?: string; becomes?: string; images?: boolean } = {}) {
+function machine(attached: Record<string, Attached>, more: { reverse?: string; becomes?: string; images?: boolean; dumpsys?: string } = {}) {
   const home = mkdtempSync(join(tmpdir(), 'af-device-'));
   mkdirSync(join(home, 'platform-tools'));
   const put = (name: string, text: string) => writeFileSync(join(home, name), text);
   put('devices', `List of devices attached\n${Object.keys(attached).map((s) => `${s}\tdevice\n`).join('')}`);
   put('reverse', more.reverse ?? '');
+  put('dumpsys', more.dumpsys ?? '    versionCode=1 minSdk=24 targetSdk=36\n');
   for (const [serial, one] of Object.entries(attached)) {
     put(`${serial}.qemu`, one.emulator ? '1\n' : '\n');
     put(`${serial}.packages`, ['android', ...(one.packages ?? [])].map((p) => `package:${p}\n`).join(''));
@@ -91,8 +92,11 @@ printf '%s\\n' "$s $*" >> "$d/calls"
 for last in "$@"; do :; done
 case "$*" in
   devices) cat "$d/devices";;
+  *ro.serialno*) cat "$d/$s.serialno" 2>/dev/null || echo "$s";;
   *getprop*) cat "$d/$s.qemu";;
-  'shell pm list packages') cat "$d/$s.packages";;
+  *'pm list '*) cat "$d/$s.packages";;
+  'shell dumpsys package '*) cat "$d/dumpsys";;
+  uninstall*) grep -v "^package:$last\$" "$d/$s.packages" > "$d/kept"; mv "$d/kept" "$d/$s.packages";;
   install*) cp "$last" "$d/$s.apk"; echo 'package:${more.becomes ?? PROBE}' >> "$d/$s.packages";;
   "shell pm path "*) grep -q "^package:$(echo "$last" | tr -d "'")\\$" "$d/$s.packages" && [ -f "$d/$s.apk" ] && echo package:/data/app/base.apk;;
   "shell sha256sum "*) (sha256sum "$d/$s.apk" 2>/dev/null || shasum -a 256 "$d/$s.apk");;
@@ -219,7 +223,8 @@ test('what the device has under the name has to be the file that was installed',
     await assert.rejects(prepareAndroid({ id: 'com.example.ledger', app: apk('com.example.ledger') }), /is not that file/);
     assert.deepEqual(m.did('pm clear'), []);
     assert.deepEqual(m.did('uninstall'), ['emulator-5554 uninstall com.other.thing'],
-      'the stray application stayed, or one that was there before was removed');
+      'an application that was there before was removed');
+    assert.equal(readFileSync(join(m.home, 'emulator-5554.packages'), 'utf8'), 'package:android\npackage:com.example.ledger\n');
   } finally {
     m.restore();
   }
@@ -300,7 +305,7 @@ test('a setup that fails takes back what it had done', SCRIPTS, async () => {
 
 test('what is owed is paid when the runner is killed, newest first', async () => {
   const at = mkdtempSync(join(tmpdir(), 'af-keeper-'));
-  const note = (word: string) => ({ run: [process.execPath, '-e',
+  const note = (word: string) => ({ name: word, run: [process.execPath, '-e',
     `require('fs').appendFileSync(${JSON.stringify(join(at, 'paid'))}, ${JSON.stringify(`${word}\n`)})`] });
   const script = join(at, 'runner.ts');
   writeFileSync(script, `
@@ -308,7 +313,7 @@ import { spawn } from 'node:child_process';
 import { Keeper } from ${JSON.stringify(new URL('../src/drivers/keeper.ts', import.meta.url).href)};
 const keeper = await Keeper.start();
 const started = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore' });
-await keeper.owe({ end: started.pid });
+await keeper.owe({ name: 'a process', end: started.pid });
 await keeper.owe(${JSON.stringify(note('first'))});
 await keeper.owe(${JSON.stringify(note('second'))});
 process.stdout.write(started.pid + '\\n');
@@ -339,7 +344,7 @@ esac
 `, { mode: 0o755 });
     writeFileSync(join(at, 'plutil'), `#!/bin/sh\necho ${really}\n`, { mode: 0o755 });
   };
-  const calls = () => readFileSync(join(at, 'calls'), 'utf8').trim().split('\n').filter((c) => !c.includes('list devices'));
+  const calls = () => readFileSync(join(at, 'calls'), 'utf8').trim().split('\n').filter((c) => c && !/list devices|listapps/.test(c));
   const before = process.env['PATH'];
   process.env['PATH'] = `${at}:${before}`;
   try {
@@ -470,6 +475,99 @@ test('on a phone a screen of another application is not read and not pressed', a
   assert.equal(result.outcome.verdict, 'blocked', result.outcome.detail);
   assert.match(result.outcome.detail, /only the application under test is used/);
   assert.ok(!asked.some((url) => url.includes('/element')), asked.join('\n'));
+});
+
+test('an application a phone would give everything to is removed and not opened', SCRIPTS, async () => {
+  const perms = (granted: boolean) => `    install permissions:
+      android.permission.INTERNET: granted=true
+    User 0: ceDataInode=1 installed=true
+      runtime permissions:
+        android.permission.CAMERA: granted=${granted}, flags=[ ]
+`;
+  for (const [dumpsys, refusal] of [
+    [`    targetSdk=22\n${perms(false)}`, /built for Android API 22/],
+    [`    targetSdk=23\n${perms(false)}`, undefined],
+    [perms(false), /did not say which Android/],
+    [`    targetSdk=36\n${perms(true)}`, /already has android\.permission\.CAMERA/],
+  ] as const) {
+    const m = machine({ R5CT123: { emulator: false } }, { dumpsys });
+    try {
+      process.env[ALLOW_DEVICE] = 'R5CT123';
+      const ready = prepareAndroid({ id: PROBE, app: apk(PROBE) });
+      if (refusal) await assert.rejects(ready, refusal); else await (await ready).release!();
+      assert.deepEqual(m.did('am start'), []);
+      assert.equal(readFileSync(join(m.home, 'R5CT123.packages'), 'utf8'), 'package:android\n', dumpsys);
+    } finally {
+      m.restore();
+    }
+  }
+  // An emulator is there to be given everything.
+  const m = machine({ 'emulator-5554': { emulator: true } }, { dumpsys: 'targetSdk=22' });
+  try { await (await prepareAndroid({ id: PROBE, app: apk(PROBE) })).release!(); } finally { m.restore(); }
+});
+
+test('a phone is allowed by the serial it gives itself, and asked again before the install', SCRIPTS, async () => {
+  const address = '192.168.1.5:5555';
+  const m = machine({ [address]: { emulator: false } });
+  const own = (serial: string) => writeFileSync(join(m.home, `${address}.serialno`), `${serial}\n`);
+  try {
+    own('R5CT123');
+    process.env[ALLOW_DEVICE] = address;
+    await assert.rejects(prepareAndroid({ id: PROBE, app: apk(PROBE), device: address }), /AF_ALLOW_DEVICE=R5CT123/);
+    process.env[ALLOW_DEVICE] = 'R5CT123';
+    await (await prepareAndroid({ id: PROBE, app: apk(PROBE), device: address })).release!();
+    assert.equal(m.did(' install ').length, 1);
+    // Another phone answers at that address after the choice.
+    const adb = join(m.home, 'platform-tools', 'adb');
+    writeFileSync(adb, readFileSync(adb, 'utf8').replace("  *'pm list '*) ", `  *'pm list users'*) echo OTHER > "$d/$s.serialno"; cat "$d/$s.packages";;\n  *'pm list '*) `));
+    await assert.rejects(prepareAndroid({ id: PROBE, app: apk(PROBE) }), /not the device it was a moment ago/);
+    assert.equal(m.did(' install ').length, 1);
+  } finally {
+    m.restore();
+  }
+});
+
+test('what could not be undone is named beside the verdict', SCRIPTS, async () => {
+  const m = machine({ 'emulator-5554': { emulator: true } });
+  const adb = join(m.home, 'platform-tools', 'adb');
+  try {
+    assert.deepEqual(await (await prepareAndroid({ id: PROBE, app: apk(PROBE) })).release!(), []);
+    writeFileSync(adb, readFileSync(adb, 'utf8').replace(/  uninstall\*\).*\n/, '  uninstall*) exit 1;;\n'));
+    assert.deepEqual(await (await prepareAndroid({ id: PROBE, app: apk(PROBE) })).release!(), [`the application ${PROBE} on emulator-5554`]);
+  } finally {
+    m.restore();
+  }
+  const { result } = await drive(() => screen('Opening balance'), { release: async () => ['the application x on y'] });
+  assert.equal(result.outcome.verdict, 'pass');
+  assert.match(result.outcome.detail, /could not undo everything it did\. Still there: the application x on y\./);
+});
+
+test('a recording is left when the device still has the file, whatever the command said', SCRIPTS, async () => {
+  for (const stays of [true, false]) {
+    const m = machine({ 'emulator-5554': { emulator: true } });
+    const adb = join(m.home, 'platform-tools', 'adb');
+    try {
+      writeFileSync(adb, readFileSync(adb, 'utf8').replace('case "$*" in\n',
+        `case "$*" in\n  *'shell screenrecord'*) echo "$last" > "$d/film"; exec sleep 1;;\n  *'; rm -f'*) ${stays ? 'exit 0' : 'rm "$d/film"; exit 1'};;\n  'shell ls /sdcard/') [ -f "$d/film" ] && basename "$(cat "$d/film")";;\n`));
+      const keeper = await Keeper.start();
+      await androidPlatform({ serial: 'emulator-5554', appPackage: PROBE, keeper }).record(join(m.home, 'video'));
+      const left = await keeper.settle();
+      assert.equal(left.length, stays ? 1 : 0, left.join());
+      if (stays) assert.match(left[0]!, /^the screen recording af-\d+\.mp4 on emulator-5554$/);
+    } finally {
+      m.restore();
+    }
+  }
+});
+
+test('on a screen of two applications only the one under test is read', () => {
+  const mixed = `<h><a package="${PROBE}" class="android.widget.TextView" text="Ours"/>
+    <b package="com.whatsapp" class="android.widget.FrameLayout"><c package="com.whatsapp" class="android.widget.Button" text="Theirs" clickable="true"/>
+    <d package="${PROBE}" class="android.widget.Button" text="Inside" clickable="true"/></b></h>`;
+  const words = (source: string) => [...walk(androidPlatform({ serial: 's', appPackage: PROBE }).parse(source))].map(({ node }) => node.name).filter(Boolean);
+  assert.deepEqual(words(mixed), ['Ours', 'Inside']);
+  // A page the application opened somewhere else is still read.
+  assert.deepEqual(words(mixed.replaceAll(PROBE, 'com.android.chrome')), ['Ours', 'Theirs', 'Inside']);
 });
 
 test('an install that stops half way leaves nothing it had put there', SCRIPTS, async () => {

@@ -85,8 +85,8 @@ export interface MobilePlatform {
   readonly alone?: boolean;
   /** Undo whatever this run did to the device, once, after the last workflow. Must
    *  never throw: it runs in a finally, and a run that produced verdicts must not
-   *  fail while tidying up. */
-  release?(): Promise<void>;
+   *  fail while tidying up. Answers with the names of what it could not undo. */
+  release?(): Promise<readonly string[]>;
 }
 
 /** Whether the application crashed. Three answers, because a device that could not
@@ -194,10 +194,11 @@ export async function runMobile(job: MobileJob): Promise<WorkflowResult[]> {
   // a report worthless. The same helper blocks a run whose device or SDK could
   // not be prepared, which main.ts reports with its own detail.
   const results: WorkflowResult[] = [];
+  let left: readonly string[] = [];
   try {
     const reachable = await ping(job.serverURL);
     if (!reachable) {
-      return blockedResults({
+      results.push(...blockedResults({
         surface,
         workflows: job.workflows,
         ...(job.personas ? { personas: job.personas } : {}),
@@ -207,17 +208,28 @@ export async function runMobile(job: MobileJob): Promise<WorkflowResult[]> {
           `surface could not be driven at all. This is the runner's own tooling missing, not ` +
           `evidence about the application, so it is blocked rather than failed. Start one with ` +
           `"appium server --port 4723".`,
-      });
+      }));
     }
-    for (const workflow of job.workflows) {
+    for (const workflow of reachable ? job.workflows : []) {
       results.push(await runOneMobile(job, workflow, sink));
     }
   } finally {
     // Once, after the last workflow, and on the way out of a failure too: what
     // was installed and started belongs to this run, not to a workflow.
-    if (job.platform.release) await job.platform.release();
+    left = await job.platform.release?.() ?? [];
   }
-  return results;
+  return leftOnDevice(results, left);
+}
+
+/** leftOnDevice says beside the last verdict what is still on the device. It
+ *  changes no verdict: it is about the run and not about the application. */
+function leftOnDevice(results: WorkflowResult[], left: readonly string[]): WorkflowResult[] {
+  const last = results.at(-1);
+  if (!last || left.length === 0) return results;
+  return [...results.slice(0, -1), {
+    ...last,
+    outcome: { ...last.outcome, detail: `${last.outcome.detail} The run could not undo everything it did. Still there: ${left.join(', ')}.` },
+  }];
 }
 
 /** nothingToDrive is the refusal of a run with no workflows.

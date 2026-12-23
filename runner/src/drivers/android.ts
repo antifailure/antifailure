@@ -205,7 +205,7 @@ export function androidPlatform(target: AndroidTarget): MobilePlatform {
     },
 
     parse(source: string): AxNode {
-      return fromAndroid(source);
+      return fromAndroid(source, target.appPackage);
     },
 
     locator(name: string): Locator {
@@ -305,8 +305,8 @@ export function androidPlatform(target: AndroidTarget): MobilePlatform {
       return crashAnswer(log, target.appPackage, say);
     },
 
-    async release(): Promise<void> {
-      await target.keeper?.settle();
+    async release(): Promise<readonly string[]> {
+      return await target.keeper?.settle() ?? [];
     },
   };
 }
@@ -561,7 +561,7 @@ export async function bootEmulator(
     { stdio: ['ignore', 'ignore', 'ignore'], detached: true },
   );
   child.unref();
-  if (child.pid !== undefined) await options.keeper?.owe({ end: child.pid });
+  if (child.pid !== undefined) await options.keeper?.owe({ name: `the emulator ${avd}`, end: child.pid });
 
   const deadline = Date.now() + (options.timeoutMs ?? 300_000);
   let serial: string | undefined;
@@ -613,6 +613,13 @@ export async function isEmulator(serial: string): Promise<boolean> {
   return said.split(/\s+/).includes('1');
 }
 
+/** isAllowedPhone compares the serial the phone itself gives. What adb calls it can
+ *  be an address, and an address is whichever device answers there. */
+async function isAllowedPhone(serial: string, allowed = process.env[ALLOW_DEVICE]?.trim()): Promise<boolean> {
+  if (!allowed) return false;
+  return (await adb(serial, ['shell', 'getprop', 'ro.serialno'])).trim() === allowed;
+}
+
 /** chooseDevice is which attached device a run may use, or undefined when an
  *  emulator has to be started.
  *
@@ -623,25 +630,28 @@ export async function isEmulator(serial: string): Promise<boolean> {
  *  only when the person at the machine named that exact one, in a variable of
  *  their own, and is otherwise passed over, whatever the manifest asks for. */
 export async function chooseDevice(
-  named: string | undefined, allowed = process.env[ALLOW_DEVICE]?.trim() || undefined,
+  named: string | undefined,
 ): Promise<{ readonly serial: string; readonly phone: boolean } | undefined> {
   const ready = (await devices()).filter((d) => d.state === 'device').map((d) => d.serial);
-  const refusal = (serial: string) =>
+  const refusal = async (serial: string) =>
     `${serial} is a phone and not an emulator, so nothing was installed on it or opened. What runs ` +
     `there is decided by the branch, and somebody else can have written that. To allow this ` +
-    `phone, set ${ALLOW_DEVICE}=${serial} where you run af. A manifest cannot do it.`;
+    `phone, set ${ALLOW_DEVICE}=${(await adb(serial, ['shell', 'getprop', 'ro.serialno'])).trim() || 'its own serial'} ` +
+    'where you run af. A manifest cannot do it.';
   if (named !== undefined) {
     if (!ready.includes(named)) {
       throw new Error(`the manifest names the device ${named}, and no such device is ready. ` +
         `"adb devices" lists ${ready.length > 0 ? ready.join(', ') : 'none'}.`);
     }
     if (await isEmulator(named)) return { serial: named, phone: false };
-    if (named === allowed) return { serial: named, phone: true };
-    throw new Error(refusal(named));
+    if (await isAllowedPhone(named)) return { serial: named, phone: true };
+    throw new Error(await refusal(named));
   }
   // The one the person named first: they did it on purpose, for this.
-  if (allowed !== undefined && ready.includes(allowed)) {
-    return { serial: allowed, phone: !await isEmulator(allowed) };
+  if (process.env[ALLOW_DEVICE]?.trim()) {
+    for (const serial of ready) {
+      if (!await isEmulator(serial) && await isAllowedPhone(serial)) return { serial, phone: true };
+    }
   }
   const phones: string[] = [];
   for (const serial of ready) {
@@ -649,7 +659,7 @@ export async function chooseDevice(
     phones.push(serial);
   }
   if (phones.length > 0 && (await avds()).length === 0) {
-    throw new Error(`${refusal(phones[0]!)} There is no emulator running either, and this ` +
+    throw new Error(`${await refusal(phones[0]!)} There is no emulator running either, and this ` +
       'machine has no emulator images to boot. Create one with avdmanager.');
   }
   return undefined;
@@ -657,6 +667,10 @@ export async function chooseDevice(
 
 /** Android's own setting for keeping its error dialogs off the screen. */
 const QUIET_ERRORS = 'hide_error_dialogs';
+
+/** Every user of the device. A work profile is one, and an install reaches all. */
+const PACKAGES_OF_ALL_USERS =
+  "for u in $(pm list users | grep -o '{[0-9]*' | tr -d '{'); do pm list packages --user $u; done";
 
 /** Appium's own helpers, which it installs on a device to drive it. */
 const APPIUM_HELPERS = [
@@ -691,7 +705,15 @@ export async function prepareAndroid(doc: MobileDoc, baseURL?: string): Promise<
   try {
     const serial = chosen?.serial ?? await bootEmulator(avd!, { keeper });
     const phone = chosen?.phone ?? false;
-    const owe = (...args: string[]) => keeper.owe({ run: [adbPath(), '-s', serial, ...args] });
+    const on = (...args: string[]): readonly [string, ...string[]] => [adbPath(), '-s', serial, ...args];
+    const oweRemoval = (name: string) => keeper.owe({
+      name: `the application ${name} on ${serial}`,
+      run: on('uninstall', name),
+      still: { run: on('shell', PACKAGES_OF_ALL_USERS), says: `package:${name}\n` },
+    });
+    const oweSetting = (...args: string[]) => keeper.owe({
+      name: `the setting ${QUIET_ERRORS} on ${serial}`, run: on('shell', 'settings', ...args),
+    });
 
     // A device adb can see may still be starting, and one that cannot say what is on
     // it yet must not be taken for one with nothing on it.
@@ -699,9 +721,14 @@ export async function prepareAndroid(doc: MobileDoc, baseURL?: string): Promise<
       if (Date.now() > until) throw new Error(`${serial} did not say what is installed on it`);
       await new Promise((resolve) => setTimeout(resolve, 2_000));
     }
-    const listed = async () => new Set((await adb(serial, ['shell', 'pm', 'list', 'packages'])).split('\n')
-      .map((line) => line.trim()).filter((line) => line.startsWith('package:'))
-      .map((line) => line.slice('package:'.length)));
+    const listed = async () => {
+      const names = (await adb(serial, ['shell', PACKAGES_OF_ALL_USERS])).split('\n')
+        .map((line) => line.trim()).filter((line) => line.startsWith('package:'))
+        .map((line) => line.slice('package:'.length));
+      // Android itself is one, so an empty list is a question that failed.
+      if (names.length === 0) throw new Error(`${serial} did not say what is installed on it`);
+      return new Set(names);
+    };
     const there = await listed();
     if (phone) {
       if (!doc.app) {
@@ -712,28 +739,31 @@ export async function prepareAndroid(doc: MobileDoc, baseURL?: string): Promise<
         throw new Error(`${doc.id} is already on the phone ${serial}, with whatever it holds. ` +
           'Nothing was changed. Remove it yourself first, or use an emulator.');
       }
-      for (const helper of APPIUM_HELPERS) if (!there.has(helper)) await owe('uninstall', helper);
+      for (const helper of APPIUM_HELPERS) if (!there.has(helper)) await oweRemoval(helper);
     }
     if (doc.app) {
-      if (!there.has(doc.id)) await owe('uninstall', doc.id);
+      if (!there.has(doc.id)) await oweRemoval(doc.id);
+      // Asked again, because an address can lead to another device by now.
+      await assertSameKind(serial, phone);
       try {
         await installApk(serial, doc.app, { phone });
       } finally {
         // Whatever the file turned out to be on the device goes again, under the name
         // the device has for it, and also when the install stopped half way.
         for (const name of await listed()) {
-          if (!there.has(name) && name !== doc.id) await owe('uninstall', name);
+          if (!there.has(name) && name !== doc.id) await oweRemoval(name);
         }
       }
       await assertInstalled(serial, doc.id, doc.app);
+      if (phone) assertAsksFirst(doc.id, await adb(serial, ['shell', 'dumpsys', 'package', shellQuote(doc.id)]));
     }
 
     if (!phone) {
       // A slow emulator puts up "Pixel Launcher isn't responding" over whatever is
       // under test. A crash is read from the log, so no dialog is needed for one.
       const had = (await adb(serial, ['shell', 'settings', 'get', 'global', QUIET_ERRORS])).trim();
-      if (/^\d+$/.test(had)) await owe('shell', 'settings', 'put', 'global', QUIET_ERRORS, had);
-      else await owe('shell', 'settings', 'delete', 'global', QUIET_ERRORS);
+      if (/^\d+$/.test(had)) await oweSetting('put', 'global', QUIET_ERRORS, had);
+      else await oweSetting('delete', 'global', QUIET_ERRORS);
       await adb(serial, ['shell', 'settings', 'put', 'global', QUIET_ERRORS, '1']);
       await adb(serial, ['shell', 'am', 'broadcast', '-a', 'android.intent.action.CLOSE_SYSTEM_DIALOGS']).catch(() => '');
     }
@@ -742,8 +772,15 @@ export async function prepareAndroid(doc: MobileDoc, baseURL?: string): Promise<
     if (port !== undefined) {
       const had = mappedTo(await adb(serial, ['reverse', '--list']), port);
       // One that was there already is somebody's, and is put back as it was.
-      if (had === undefined) await owe('reverse', '--remove', `tcp:${port}`);
-      else if (had !== `tcp:${port}`) await owe('reverse', `tcp:${port}`, had);
+      const name = `the forwarding of port ${port} on ${serial}`;
+      if (had === undefined) {
+        await keeper.owe({
+          name, run: on('reverse', '--remove', `tcp:${port}`),
+          still: { run: on('reverse', '--list'), says: ` tcp:${port} ` },
+        });
+      } else if (had !== `tcp:${port}`) {
+        await keeper.owe({ name, run: on('reverse', `tcp:${port}`, had) });
+      }
     }
     return androidPlatform({
       serial, phone, keeper, appPackage: doc.id, installed: doc.app !== undefined,
@@ -753,8 +790,40 @@ export async function prepareAndroid(doc: MobileDoc, baseURL?: string): Promise<
       ...(baseURL ? { baseURL } : {}),
     });
   } catch (err) {
-    await keeper.settle();
-    throw err;
+    const left = await keeper.settle();
+    if (left.length === 0) throw err;
+    throw new Error(`${messageOf(err)} The run could not undo everything it did. Still there: ${left.join(', ')}.`);
+  }
+}
+
+/** assertSameKind is that the device is what it was when it was chosen. */
+async function assertSameKind(serial: string, phone: boolean): Promise<void> {
+  if (phone ? await isAllowedPhone(serial) : await isEmulator(serial)) return;
+  throw new Error(`${serial} is not the device it was a moment ago, so nothing was installed on it.`);
+}
+
+/** assertAsksFirst is that an application can be given nothing on a phone without a
+ *  question. Leaving out -g is not enough: Android gives one built for a version
+ *  before 6, which had no such questions, everything it asks for as it installs. */
+export function assertAsksFirst(id: string, dumped: string): void {
+  const built = [...dumped.matchAll(/\btargetSdk=(\d+)/g)].map((found) => Number(found[1]));
+  if (built.length === 0) {
+    throw new Error(`the phone did not say which Android ${id} was built for, so it was removed and not opened.`);
+  }
+  if (Math.min(...built) < 23) {
+    throw new Error(`${id} is built for Android API ${Math.min(...built)}, and a phone gives an application ` +
+      'built for less than 23 every permission it asks for without a question. It was removed and not opened.');
+  }
+  let runtime = false;
+  const given: string[] = [];
+  for (const line of dumped.split('\n')) {
+    if (/^\s*[\w ]+:\s*$/.test(line)) runtime = /runtime permissions:/.test(line);
+    const granted = /^\s*([\w.]+): granted=true/.exec(line);
+    if (runtime && granted) given.push(granted[1]!);
+  }
+  if (given.length > 0) {
+    throw new Error(`${id} already has ${given.join(', ')} on the phone, which nobody was asked about. ` +
+      'It was removed and not opened.');
   }
 }
 
@@ -853,8 +922,13 @@ export async function installApk(
 async function startRecording(
   serial: string, path: string, keeper: Keeper | undefined,
 ): Promise<Recorder | undefined> {
-  const remote = `/sdcard/af-${Date.now()}.mp4`;
-  await keeper?.owe({ run: [adbPath(), '-s', serial, 'shell', `${stopOnDevice(remote)}; rm -f ${remote}`] });
+  const file = `af-${Date.now()}.mp4`;
+  const remote = `/sdcard/${file}`;
+  await keeper?.owe({
+    name: `the screen recording ${file} on ${serial}`,
+    run: [adbPath(), '-s', serial, 'shell', `${stopOnDevice(remote)}; rm -f ${remote}`],
+    still: { run: [adbPath(), '-s', serial, 'shell', 'ls', '/sdcard/'], says: file },
+  });
   let child;
   try {
     child = spawn(
@@ -884,9 +958,11 @@ async function startRecording(
 }
 
 /** stopOnDevice ends this recording and no other: a person can be recording their
- *  own screen. The brackets keep the pattern from matching the shell it is in. */
+ *  own screen. It asks the processes named screenrecord and never searches command
+ *  lines, because Android's pkill then ends the shell it runs in, and whatever
+ *  comes after it in the same command is not done. */
 function stopOnDevice(remote: string): string {
-  return `pkill -INT -f '[s]creenrecord.*${remote}'`;
+  return `for p in $(pidof screenrecord); do grep -q ${remote} /proc/$p/cmdline && kill -INT $p; done`;
 }
 
 /** The shortest recording worth finalizing, for the reason above. */

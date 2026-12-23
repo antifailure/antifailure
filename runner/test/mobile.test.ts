@@ -992,7 +992,7 @@ test('a launch that fails while exiting zero is an error, not a launched app', F
 
 test('a mobile run releases the device once, after the last workflow', async () => {
   let released = 0;
-  const platform = { ...fixturePhone, release: async () => { released += 1; } };
+  const platform = { ...fixturePhone, release: async () => { released += 1; return []; } };
   const server = await appium(0, PHONE_LOADING, phoneJournal('transfer.posted'));
   try {
     const results = await runMobile({
@@ -1014,7 +1014,7 @@ test('a mobile run releases the device even when every workflow failed to start'
   const platform = {
     ...fixturePhone,
     restart: async () => { throw new Error('the app would not start'); },
-    release: async () => { released += 1; },
+    release: async () => { released += 1; return []; },
   };
   const server = await appium(0, PHONE_LOADING, phoneJournal('transfer.posted'));
   try {
