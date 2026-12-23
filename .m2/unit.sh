@@ -1,0 +1,1 @@
+cd runner && { test -d node_modules/typescript || npm ci --prefer-offline >/dev/null 2>&1; }; npx tsc --noEmit | head -30; node --experimental-strip-types --no-warnings --test test/ui_native.test.ts test/ui_native_parts.test.ts 2>&1 | sed -n '/^ℹ pass/,$p' | grep -vE '^ +at |^ℹ (sk|to|du|ca)' | head -${1:-150}

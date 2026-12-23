@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width">
+  <title>Tally Book</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <p class="brand">Tally Book</p>
+    <nav aria-label="Main">
+      <button type="button" data-screen="expenses">Expenses</button>
+      <button type="button" data-screen="report">Report</button>
+      <button type="button" data-screen="categories">Categories</button>
+      <button type="button" data-screen="settings">Settings</button>
+    </nav>
+  </header>
+  <main id="screen"></main>
+  <p id="status" role="status"></p>
+  <script src="money.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
