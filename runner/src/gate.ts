@@ -28,6 +28,12 @@ export function useGate(doc: GateDoc | null | undefined): void {
   current = doc ?? undefined;
 }
 
+/** ownHosts are the hosts the application answers on, or nothing when the browsers of
+ *  this process go through no gate and could reach anything. */
+export function ownHosts(): readonly string[] | undefined {
+  return current?.own;
+}
+
 const HERE = /^(?:localhost|127(?:\.\d+){3}|\[::1\]|.*\.localhost)$/;
 
 /** throughGate is the part of a context's options that puts it behind the gate. */

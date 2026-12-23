@@ -700,6 +700,13 @@ const (
 	// (the branch's auth mailer cannot send mail), and it must not be mistaken
 	// for the page flow, which email_code drives.
 	LoginSession LoginStrategy = "session"
+	// LoginGoogle, LoginGitHub and LoginOIDC are a persona who signs in with a
+	// provider. Antifailure answers in the provider's place inside the environment,
+	// so the application's own redirect sign in runs unchanged and nobody needs a
+	// real account. For LoginOIDC the issuer is auth.url, or auth.domain.
+	LoginGoogle LoginStrategy = "google"
+	LoginGitHub LoginStrategy = "github"
+	LoginOIDC   LoginStrategy = "oidc"
 )
 
 // SessionStorage is where the application's auth library keeps the session.
@@ -788,9 +795,10 @@ type Auth struct {
 	// TokenEnv names the variable holding the provider's admin credential.
 	// The variable name, never the credential.
 	TokenEnv string `json:"token_env,omitempty" yaml:"token_env,omitempty"`
-	// URL is the project's API root, for Supabase.
+	// URL is the project's API root, for Supabase. For a persona whose login is oidc
+	// it is the issuer, exactly as the application is given it.
 	URL string `json:"url,omitempty" yaml:"url,omitempty"`
-	// Domain is the tenant, for Auth0.
+	// Domain is the tenant, for Auth0, and its issuer for a persona whose login is oidc.
 	Domain string `json:"domain,omitempty" yaml:"domain,omitempty"`
 	// Connection is the Auth0 database connection users are created in.
 	Connection string `json:"connection,omitempty" yaml:"connection,omitempty"`

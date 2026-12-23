@@ -937,10 +937,13 @@
             "email_code",
             "sms_code",
             "totp",
-            "session"
+            "session",
+            "google",
+            "github",
+            "oidc"
           ],
           "default": "password",
-          "description": "How this persona signs in. none is for an application with no sign in, or a page that is public: the agent goes straight to start_path. magic_link and email_code read the message from the captured inbox, so they work with no mail provider at all. The runner drives none, password, magic_link, email_code and sms_code today; a persona set to totp is reported as blocked with the reason, rather than failing the change. session is signed in by the environment itself on a hosted Supabase branch: the engine verifies a code it minted and the runner installs the session, without the sign in page."
+          "description": "How this persona signs in. none is for an application with no sign in, or a page that is public: the agent goes straight to start_path. magic_link and email_code read the message from the captured inbox, so they work with no mail provider at all. totp types the password, and then a code made from the secret enrolled for the persona. session is signed in by the environment itself on a hosted Supabase branch: the engine verifies a code it minted and the runner installs the session, without the sign in page. google, github and oidc press the app's own button for that provider, and Antifailure answers in the provider's place inside the environment, so no real account is used. For oidc, name the issuer in auth.url or auth.domain."
         },
         "mfa": {
           "type": "boolean",
@@ -2681,12 +2684,12 @@
         "url": {
           "type": "string",
           "maxLength": 2048,
-          "description": "The project's API root, for Supabase."
+          "description": "The project's API root, for Supabase. For a persona whose login is oidc, the issuer exactly as the app is given it, for example https://login.example.com."
         },
         "domain": {
           "type": "string",
           "maxLength": 253,
-          "description": "The tenant, for Auth0, for example dev-abc123.us.auth0.com."
+          "description": "The tenant, for Auth0, for example dev-abc123.us.auth0.com. For a persona whose login is oidc and with no url set, the issuer is this tenant's."
         },
         "connection": {
           "type": "string",

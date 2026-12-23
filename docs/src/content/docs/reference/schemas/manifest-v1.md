@@ -74,14 +74,14 @@ How personas come to exist. Absent from most manifests, because detection answer
 | --- | --- | --- | --- |
 | `adapter` | `auto`, `direct`, `supabase`, `supabase_api`, `nextauth`, `clerk`, `auth0`, `workos`, `seed` | no | Which authentication scheme personas are created in. auto picks it from the dependency list and the live schema. Defaults to `auto`. |
 | `connection` | string | no | The Auth0 database connection users are created in. Defaults to Username-Password-Authentication. Max length 128. |
-| `domain` | string | no | The tenant, for Auth0, for example dev-abc123.us.auth0.com. Max length 253. |
+| `domain` | string | no | The tenant, for Auth0, for example dev-abc123.us.auth0.com. For a persona whose login is oidc and with no url set, the issuer is this tenant's. Max length 253. |
 | `password` | [password rules](#password-rules) | no | The application's password policy, so the generated password satisfies it. |
 | `sandbox` | boolean | no | That the configured tenant is a sandbox, development or staging tenant rather than the production one. A hosted adapter refuses to create anybody without this, because the only tenant it could otherwise fall back to is the real one. Defaults to `false`. |
 | `seed` | string | no | The command the seed adapter runs, once per persona, with the persona in the environment as AF_PERSONA_NAME, AF_PERSONA_EMAIL, AF_PERSONA_PASSWORD, AF_PERSONA_TOTP_SECRET, AF_PERSONA_ROLE, AF_PERSONA_LOGIN and AF_PERSONA_ATTRIBUTES. It must be idempotent, because it runs again on every branch. Max length 2000. |
 | `sessions` | list of string | no | Extra tables holding sessions or tokens, emptied so that no real session survives into a branch. Masking does not touch them, because a session token is not personal data by any rule a scanner applies. Max items 50. |
 | `table` | [auth table](#auth-table) | no | The columns of an application's own users table, for the direct adapter. |
 | `token_env` | string | no | The variable holding the provider's admin credential. The variable name, never the credential. Max length 128. |
-| `url` | string | no | The project's API root, for Supabase. Max length 2048. |
+| `url` | string | no | The project's API root, for Supabase. For a persona whose login is oidc, the issuer exactly as the app is given it, for example https://login.example.com. Max length 2048. |
 
 ## auth table
 
@@ -548,7 +548,7 @@ One account an agent logs in as. Personas are created or reconciled in the golde
 | --- | --- | --- | --- |
 | `attributes` | object | no | Extra columns to set on the persona's row, for a schema with application specific fields. Max properties 50. |
 | `email` | string | no | Login address. Defaults to name@example.test, which is a reserved domain that can never receive mail. Max length 254. |
-| `login` | `none`, `password`, `magic_link`, `email_code`, `sms_code`, `totp`, `session` | no | How this persona signs in. none is for an application with no sign in, or a page that is public: the agent goes straight to start_path. magic_link and email_code read the message from the captured inbox, so they work with no mail provider at all. The runner drives none, password, magic_link, email_code and sms_code today; a persona set to totp is reported as blocked with the reason, rather than failing the change. session is signed in by the environment itself on a hosted Supabase branch: the engine verifies a code it minted and the runner installs the session, without the sign in page. Defaults to `password`. |
+| `login` | `none`, `password`, `magic_link`, `email_code`, `sms_code`, `totp`, `session`, `google`, `github`, `oidc` | no | How this persona signs in. none is for an application with no sign in, or a page that is public: the agent goes straight to start_path. magic_link and email_code read the message from the captured inbox, so they work with no mail provider at all. totp types the password, and then a code made from the secret enrolled for the persona. session is signed in by the environment itself on a hosted Supabase branch: the engine verifies a code it minted and the runner installs the session, without the sign in page. google, github and oidc press the app's own button for that provider, and Antifailure answers in the provider's place inside the environment, so no real account is used. For oidc, name the issuer in auth.url or auth.domain. Defaults to `password`. |
 | `mfa` | boolean | no | Whether to enroll a time based one time password secret, which the runner holds so that it can complete a challenge. Defaults to `false`. |
 | `name` | string | **yes** | Max length 40, matches `^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$`. |
 | `phone` | string | no | Number an SMS code is sent to. Defaults to a number in the +1 555 0100 block, which is reserved for fictional use and can never reach a real handset. Only sms_code uses it. Max length 32. |

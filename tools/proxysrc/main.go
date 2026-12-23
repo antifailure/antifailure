@@ -63,6 +63,9 @@ var sources = []string{
 	"pkg/livekey/livekey.go",
 	"internal/mockpack/mockpack.go",
 	"internal/mockpack/builtin.go",
+	"internal/signin/config.go",
+	"internal/signin/server.go",
+	"internal/signin/page.go",
 	"internal/mockpack/packs/stripe.json",
 }
 

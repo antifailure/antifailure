@@ -134,6 +134,7 @@ func normalize(m *schema.Manifest, root string) {
 	normalizeEgress(m)
 	normalizePersonas(m)
 	normalizeAuth(m)
+	normalizeSignIn(m)
 	normalizeWorkflows(m)
 	normalizeTerminalWorkflows(m)
 	normalizeDesktop(m)

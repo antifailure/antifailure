@@ -32,6 +32,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/antifailure/antifailure/engine/internal/signin"
 )
 
 // Pack is a set of routes for one provider.
@@ -47,6 +49,10 @@ type Pack struct {
 	// Sources are URLs and the date each shape was checked against, so the
 	// provenance travels with the file. Ignored at runtime.
 	Sources []string `json:"sources,omitempty"`
+	// SignIn makes this the pack that signs personas in with a provider. The engine
+	// writes one when a persona asks for it, and it has no routes: what it answers is
+	// a conversation, and package signin holds it.
+	SignIn *signin.Config `json:"sign_in,omitempty"`
 }
 
 // Route is one request shape and the answer to it.
@@ -171,15 +177,23 @@ type Engine struct {
 	order map[string][]string
 	// counter makes generated identifiers unique within a run.
 	counter int
+	// signIn is asked before any pack, and is nil when no persona needs it.
+	signIn *signin.Server
 }
 
 // New returns an engine over the given packs.
 func New(packs []Pack) *Engine {
-	return &Engine{
+	e := &Engine{
 		packs: packs,
 		store: map[string]map[string]json.RawMessage{},
 		order: map[string][]string{},
 	}
+	for _, p := range packs {
+		if p.SignIn != nil {
+			e.signIn = signin.New(*p.SignIn)
+		}
+	}
+	return e
 }
 
 // Parse reads one pack from JSON.
@@ -191,7 +205,7 @@ func Parse(body []byte) (Pack, error) {
 	if p.Name == "" {
 		return p, fmt.Errorf("mockpack: the pack has no name")
 	}
-	if len(p.Routes) == 0 {
+	if len(p.Routes) == 0 && p.SignIn == nil {
 		return p, fmt.Errorf("mockpack: %s declares no routes, so it would answer nothing", p.Name)
 	}
 	for i := range p.Routes {
@@ -360,6 +374,9 @@ func (e *Engine) PackFor(host string) (Pack, bool) {
 // called both "mocked" would be describing two different fidelities with one
 // word.
 func (p Pack) Stateful() bool {
+	if p.SignIn != nil {
+		return true
+	}
 	for _, r := range p.Routes {
 		if r.Store != "" || r.Load != "" || r.List != "" {
 			return true
@@ -448,7 +465,18 @@ func (e *Engine) Answer(host, method, path string, body []byte) (Response, bool)
 // would otherwise answer the same request. Without this a user could not
 // correct a shipped route by writing the correct one: the shipped route would
 // keep winning every tie, and the fix would appear to do nothing.
+//
+// A provider's sign in comes before all of them. What it does not own, such as a
+// request for GitHub's user with a token it never gave out, goes on to the packs.
 func (e *Engine) AnswerRequest(req Request) (Response, bool) {
+	if e.signIn != nil {
+		if a, ok := e.signIn.Answer(signin.Request{
+			Host: req.Host, Method: req.Method, Path: req.Path, Query: req.Query, Header: req.Header, Body: req.Body,
+		}); ok {
+			return Response{Status: a.Status, Headers: a.Headers, Body: a.Body, Pack: signin.PackName, Route: a.Route}, true
+		}
+	}
+
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
@@ -1425,11 +1453,20 @@ func (e *Engine) Names() []string {
 // Handing back the shape to fill in is the difference between a dead end and
 // a two minute fix.
 func Skeleton(host, method, path string) string {
+	// The names come from a request, so each is written as JSON writes it. One that
+	// holds a quote would otherwise be a pack that does not parse.
+	quote := func(text string) string {
+		var b bytes.Buffer
+		e := json.NewEncoder(&b)
+		e.SetEscapeHTML(false)
+		_ = e.Encode(text) // A string always encodes.
+		return strings.TrimSpace(b.String())
+	}
 	return fmt.Sprintf(`{
-  "name": "%s",
-  "hosts": ["%s"],
+  "name": %s,
+  "hosts": [%s],
   "routes": [
-    {"method": "%s", "path": "%s", "status": 200, "body": {}}
+    {"method": %s, "path": %s, "status": 200, "body": {}}
   ]
-}`, strings.ReplaceAll(host, ".", "-"), host, strings.ToUpper(method), path)
+}`, quote(strings.ReplaceAll(host, ".", "-")), quote(host), quote(strings.ToUpper(method)), quote(path))
 }

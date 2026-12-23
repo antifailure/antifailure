@@ -92,6 +92,7 @@ One line for each package under `engine/`, from the comment above its
 - `engine/internal/security/sideeffect` counts the dangerous external effects a change causes and blocks on an unexplained increase over the base branch.
 - `engine/internal/security/ssrf` reads the egress decision log for requests the application was coaxed into making against an address it should never reach.
 - `engine/internal/security` is the contract every dynamic security check family plugs into, and nothing more.
+- `engine/internal/signin` answers for Google, GitHub or a company's OpenID Connect issuer inside an environment.
 - `engine/internal/sqlload` rehearses a concurrent SQL workload against the branch.
 - `engine/internal/state` is the engine's crash safe local store.
 - `engine/internal/subset` takes a slice of a database rather than all of it.

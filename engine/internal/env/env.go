@@ -17,6 +17,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -56,6 +57,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
 	"github.com/antifailure/antifailure/engine/internal/scheduler"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
+	"github.com/antifailure/antifailure/engine/internal/signin"
 	"github.com/antifailure/antifailure/engine/internal/state"
 	"github.com/antifailure/antifailure/engine/internal/telemetry"
 	"github.com/antifailure/antifailure/engine/internal/webhook"
@@ -898,6 +900,15 @@ func (o *Orchestrator) mockPacks() ([]string, error) {
 	}
 	seen := map[string]bool{}
 	var out []string
+	// The personas that sign in with a provider travel as a pack of their own, to
+	// the same mock mode the rest does.
+	if people := signin.For(o.opts.Manifest); people != nil {
+		raw, err := json.Marshal(mockpack.Pack{Name: signin.PackName, Hosts: people.Hosts(), SignIn: people})
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, string(raw))
+	}
 	for _, r := range o.opts.Manifest.Egress.Rules {
 		if r.Fixtures == "" || seen[r.Fixtures] {
 			continue
