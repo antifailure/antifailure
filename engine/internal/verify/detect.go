@@ -545,17 +545,50 @@ func looksIssued(body string) bool {
 	return digit && upper
 }
 
+// matchCredential reports whether a value holds a key: a prefix with enough
+// characters of a key right behind it.
+//
+// Right behind it, because a prefix is also written about. A form that shows
+// a prefix and three dots in an empty field, or says what a key starts with, was reported as a
+// secret in a response for as long as sixteen characters of anything followed.
+// Every occurrence is read, so the example in front does not hide the key after.
 func matchCredential(s string) bool {
 	for _, p := range credentialPrefixes {
-		if i := strings.Index(s, p); i >= 0 {
-			// A prefix alone is a word. A prefix followed by enough entropy is
-			// a credential.
-			if len(s)-i >= len(p)+16 {
+		for rest := s; ; {
+			i := strings.Index(rest, p)
+			if i < 0 {
+				break
+			}
+			rest = rest[i+len(p):]
+			if keyRun(keyEscapes.Replace(rest[:min(len(rest), 160)])) >= 16 {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// keyEscapes undoes the ways a response writes the three characters of base64 that
+// JSON, an address and HTML have another spelling for.
+var keyEscapes = strings.NewReplacer(
+	`\/`, "/", `\u002f`, "/", `\u002F`, "/", `\u002b`, "+", `\u002B`, "+", `\u003d`, "=", `\u003D`, "=",
+	"%2F", "/", "%2f", "/", "%2B", "+", "%2b", "+", "%3D", "=", "%3d", "=",
+	"&#x2F;", "/", "&#x2f;", "/", "&#47;", "/", "&#x2B;", "+", "&#x2b;", "+", "&#43;", "+", "&#x3D;", "=", "&#x3d;", "=", "&#61;", "=",
+)
+
+// keyRun counts the characters at the start of s that a key can be made of. A
+// full stop is one of them between two others, as in a Doppler token, and ends
+// a sentence or stands for the rest everywhere else.
+func keyRun(s string) int {
+	inKey := func(c byte) bool {
+		return c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || strings.IndexByte("_-+/=", c) >= 0
+	}
+	for i := 0; i < len(s); i++ {
+		if !inKey(s[i]) && (s[i] != '.' || i+1 >= len(s) || !inKey(s[i+1])) {
+			return i
+		}
+	}
+	return len(s)
 }
 
 // documentationRanges are what the ip transform produces, plus the private and
