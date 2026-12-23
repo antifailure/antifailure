@@ -142,7 +142,7 @@ func TestSynth_TheModelSeesTheFormOfARequestAndNoneOfItsValues(t *testing.T) {
 		require.Equal(t, "true", answer.header.Get("X-Antifailure-Synthesized"), way)
 		require.NotContains(t, got, "evil", way)
 		require.NotContains(t, got, "<", way)
-		require.Contains(t, got, `"next":"https://`+vendor+`/"`, way)
+		require.Contains(t, got, `"next":null`, way)
 		require.Contains(t, got, `"email":"jane@quill.test"`, "%s: its own value comes back", way)
 		require.NotContains(t, got, "sk_test", "%s: and a secret does not", way)
 		var back map[string]any

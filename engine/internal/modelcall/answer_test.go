@@ -82,7 +82,7 @@ var odd = []string{
 	"https://api.other.example/next", "http://db:5432/", "http://localhost/x", "https://169.254.169.254/latest", "//evil.test/x", `\\evil.test\x`, `https:\\evil.test/x`,
 	"https:/evil.test", "https:evil.test", "https:evil.test/x", "HTTPS://EVIL.TEST/", "https://api.vendor.example@evil.test/", "https://user@api.vendor.example/", "https://api.vendor.example.evil.test/",
 	"https://api.vendor.example:8443/x", "http://api.vendor.example:443/x", "ftp://api.vendor.example/", "postgres://u:p@db/x", "file:///etc/passwd", "gopher://evil.test/", "data:text/html,x",
-	"http://2130706433/", "https://evil\u3002test/", "ht\ttps://evil.test/x", "https://ev\nil.test/x", "/\t/evil.test", "/\\evil.test", "127.0.0.1", "[::1]:80", "::1", "[::ffff:169.254.169.254]",
+	"http://2130706433/", "https://evil\u3002test/", "ht\ttps://evil.test/x", "https://ev\nil.test/x", "/\t/evil.test", "/\\evil.test", "https://evil.test/a b", "ht\ttps://evil.test/a b", "//evil.test/a b", "arn://evil.test", `arn:/\\evil.test`, "urn:/evil.test", "127.0.0.1", "[::1]:80", "::1", "[::ffff:169.254.169.254]",
 	"http://[::ffff:169.254.169.254]/", "localhost", "localhost/admin", "169.254.169.254", "javascript:x()", "java\tscript:x()",
 }
 
@@ -94,7 +94,7 @@ var bare = []string{"127.1", "0177.0.0.1", "0x7f.0.0.1", "169.254.43518", "169.2
 func TestAnAddressLeadsToTheAskedHostOrNowhere(t *testing.T) {
 	t.Parallel()
 	const home = "https://api.vendor.example/"
-	for _, field := range []string{"next", "url", "baseUrl", "host", "db_host", "server", "endpoint", "callback_uri", "location", "redirect", "Href"} {
+	for _, field := range []string{"url", "baseUrl", "host", "db_host", "server", "endpoint", "callback_uri", "location", "redirect", "Href"} {
 		for _, bad := range append(append([]string{}, odd...), bare...) {
 			require.Equal(t, `{"`+field+`":"`+home+`"}`, fill(t, marksOf(), `{"`+field+`":`+mustJSON(bad)+`}`), "%s: %q", field, bad)
 		}
@@ -108,14 +108,14 @@ func TestAnAddressLeadsToTheAskedHostOrNowhere(t *testing.T) {
 		require.Equal(t, `{"next":`+mustJSON(good)+`}`, fill(t, marksOf(), `{"next":`+mustJSON(good)+`}`), good)
 	}
 	for _, plain := range []string{
-		"12:30", "12:30:45", "16:9", "v2.0", "Meta data: 5", "and/or", "2026-01-10T12:00:00Z", "a sentence. With a stop", "jane.example@example.test", "12.50", "Note: call me", "see:this one", "1.2.3",
+		"12:30", "12:30:45", "16:9", "v2.0", "Meta data: 5", "and/or", "2026-01-10T12:00:00Z", "a sentence. With a stop", "jane.example@example.test", "12.50", "arn:aws:iam::1234:role/x", "sha256:9f86d081", "urn:isbn:0451450523", "Note: call me", "see:this one", "1.2.3",
 	} {
 		require.Equal(t, `{"note":`+mustJSON(plain)+`}`, fill(t, marksOf(), `{"note":`+mustJSON(plain)+`}`), plain)
 	}
 	require.Equal(t, `{"version":"1.2.3.4","security":"on","hourly":"yes"}`, fill(t, marksOf(), `{"version":"1.2.3.4","security":"on","hourly":"yes"}`))
 	require.Equal(t, `{"m":"write to sam@example.test"}`, fill(t, marksOf(), `{"m":"write to sam@real.test"}`))
 	require.Equal(t, `{"m":"see `+home+`, or (`+home+`)."}`, fill(t, marksOf(), `{"m":"see https://evil.test/a, or (//evil.test/b)."}`))
-	require.Equal(t, `{"next":"`+home+`"}`, fill(t, marksOf("evil.test"), `{"next":"https://[hidden-1]/x"}`), "a value inside an address is not put back")
+	require.Equal(t, `{"url":"`+home+`"}`, fill(t, marksOf("evil.test"), `{"url":"https://[hidden-1]/x"}`), "a value inside an address is not put back")
 	require.Equal(t, `{"host":"`+home+`","port":5432}`, fill(t, marksOf(), `{"host":"db","port":5432}`))
 }
 
@@ -132,9 +132,9 @@ func TestBothParsersReadTheSameHost(t *testing.T) {
 	}
 	var out []string
 	for _, bad := range append(append([]string{}, odd...), bare...) {
-		var got struct{ Next string }
-		require.NoError(t, json.Unmarshal([]byte(fill(t, marksOf(), `{"next":`+mustJSON(bad)+`}`)), &got))
-		out = append(out, got.Next)
+		var got struct{ URL string }
+		require.NoError(t, json.Unmarshal([]byte(fill(t, marksOf(), `{"url":`+mustJSON(bad)+`}`)), &got))
+		out = append(out, got.URL)
 	}
 	hosts := func(list []string) (all []string) {
 		cmd := exec.Command(node, "-e", `const l=JSON.parse(process.argv[1]);console.log(JSON.stringify(l.map(a=>{try{return new URL(a,"https://api.vendor.example/v1/").host}catch{return "none"}})))`, mustJSON2(list))
@@ -210,12 +210,12 @@ func xmlMarks(values ...any) *Marks {
 
 func TestAnXMLAnswerIsFilledTextByText(t *testing.T) {
 	t.Parallel()
-	in := `{"body":"<soap:Envelope xmlns:soap=\"http://schemas.xmlsoap.org/soap/envelope/\"><soap:Body><UserName>[hidden-1]</UserName><Next onload=\"x\">https://evil.test/</Next><Host>db</Host><!-- evil --></soap:Body></soap:Envelope>"}`
+	in := `{"body":"<soap:Envelope xmlns:soap=\"http://schemas.xmlsoap.org/soap/envelope/\"><soap:Body><UserName>[hidden-1]</UserName><Url onload=\"x\">https://evil.test/</Url><Next>https://evil.test/</Next><Host>db</Host><!-- evil --></soap:Body></soap:Envelope>"}`
 	a, err := xmlMarks("a & b</UserName>").Fill(in, "api.vendor.example")
 	require.NoError(t, err)
 	require.Equal(t, "text/xml", a.Type)
 	require.Equal(t, `<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><UserName>a &amp; b&lt;/UserName&gt;</UserName>`+
-		`<Next>https://api.vendor.example/</Next><Host>https://api.vendor.example/</Host></soap:Body></soap:Envelope>`, string(a.Body))
+		`<Url>https://api.vendor.example/</Url><Next></Next><Host>https://api.vendor.example/</Host></soap:Body></soap:Envelope>`, string(a.Body))
 
 	a, err = xmlMarks().Fill(`{"body":"<p><script>x</script></p>"}`, "v.example")
 	require.NoError(t, err)
@@ -279,4 +279,74 @@ func TestTwoRequestsAtOnceDoNotMix(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+// An application follows next until it is empty. Back at the asked host it would go
+// round until the calls are used up.
+func TestARefusedNextIsNull(t *testing.T) {
+	t.Parallel()
+	for _, bad := range append(append([]string{}, odd...), bare...) {
+		require.Equal(t, `{"next":null,"prev_url":null,"links":{"next":{"href":null},"self":{"href":"https://api.vendor.example/"}}}`,
+			fill(t, marksOf(), `{"next":`+mustJSON(bad)+`,"prev_url":`+mustJSON(bad)+`,"links":{"next":{"href":`+mustJSON(bad)+`},"self":{"href":`+mustJSON(bad)+`}}}`), "%q", bad)
+	}
+}
+
+func TestAnIDBecomesNoAddressByBeingCleaned(t *testing.T) {
+	t.Parallel()
+	for _, bad := range []string{"h/ttps:evil.test", "java%script:x()", "ht?tps:evil.test/x", "da#ta:text", "javascript:x()", "h\\ttps:evil.test"} {
+		require.Equal(t, `{"id":"example"}`, fill(t, marksOf(), `{"id":`+mustJSON(bad)+`}`), bad)
+	}
+	require.Equal(t, `{"id":"cus_1","user_id":"a.b-c"}`, fill(t, marksOf(), `{"id":"cus_1","user_id":"a.b-c"}`))
+}
+
+func TestATextInXMLIsJudgedAsAWhole(t *testing.T) {
+	t.Parallel()
+	for _, bad := range []string{
+		"<r><u>ht<!-- -->tps://evil.test</u></r>", "<r><u>ht<?x y?>tps://evil.test</u></r>", "<r><u>ht<![CDATA[tps://evil.test]]></u></r>",
+		"<r><u>ht<b/>tps://evil.test</u></r>", "<r><u>java<!-- -->script:x()</u></r>",
+	} {
+		a, err := xmlMarks().Fill(`{"body":`+mustJSON(bad)+`}`, "api.vendor.example")
+		if err == nil {
+			require.NotContains(t, string(a.Body), "evil", bad)
+			require.NotContains(t, string(a.Body), "script:", bad)
+		}
+	}
+	mixed, err := xmlMarks().Fill(`{"body":"<r><u>ht<b/>tps</u></r>"}`, "v.example")
+	require.NoError(t, err)
+	require.Equal(t, "application/json", mixed.Type, "text beside elements is no XML of a service")
+	a, err := xmlMarks("x").Fill(`{"body":"<r><u>[hid<!-- -->den-1]</u></r>"}`, "v.example")
+	require.NoError(t, err)
+	require.Equal(t, "<r><u>x</u></r>", string(a.Body), "the control")
+}
+
+func TestNoPageHidesInXML(t *testing.T) {
+	t.Parallel()
+	for _, bad := range []string{
+		`<r><svg:script>x</svg:script></r>`, `<r><h:IFRAME>x</h:IFRAME></r>`, `<r xmlns:h="http://www.w3.org/1999/xhtml"><h:p>x</h:p></r>`,
+		`<r xmlns="http://www.w3.org/2000/svg"><g>x</g></r>`, `<r xmlns:m="http://www.w3.org/1998/Math/MathML"><m:mi>x</m:mi></r>`,
+	} {
+		a, err := xmlMarks().Fill(`{"body":`+mustJSON(bad)+`}`, "v.example")
+		require.NoError(t, err)
+		require.Equal(t, "application/json", a.Type, bad)
+		require.NotContains(t, string(a.Body), "<", bad)
+	}
+}
+
+// The last look. Each of these is an answer that no cleaning made, so it is refused
+// whatever step let it through.
+func TestAFinishedAnswerIsJudgedOnceMore(t *testing.T) {
+	t.Parallel()
+	own := marksOf("https://own.test/x", 12345678901234567, "a\xffb")
+	own.values[0].secret = false
+	for body, good := range map[string]bool{
+		`{"a":"x"}`: true, `{"url":"https://own.test/x"}`: true, `{"n":12345678901234567}`: true, `{"a":"[hidden-1]"}`: true,
+		`{"url":"https://evil.test/"}`: false, `{"note":"see https://evil.test/a"}`: false, `{"a":"<b>"}`: false, `{"id":"a/b"}`: false, `{"id":"https:evil.test"}`: false, `{"a":"https://v.example/x"}`: true, `{"a":"arn:aws:iam::1:role/x"}`: true,
+		`{"__proto__":1}`: false, `{"a":"javascript:x()"}`: false, `{"n":99999999999999999}`: false,
+	} {
+		require.Equal(t, good, own.settled(Answer{Status: 200, Type: "application/json", Body: []byte(body)}, "v.example"), body)
+	}
+	m := xmlMarks("https://own.test/x")
+	require.True(t, m.settled(Answer{Status: 200, Type: "text/xml", Body: []byte("<r><u>https://own.test/x</u></r>")}, "v.example"))
+	require.False(t, m.settled(Answer{Status: 200, Type: "text/xml", Body: []byte("<r><u>https://evil.test/x</u></r>")}, "v.example"))
+	require.Equal(t, "{\"a\":\"a\ufffdb\"}", fill(t, own, `{"a":"[hidden-3]"}`))
 }

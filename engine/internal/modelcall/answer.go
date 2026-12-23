@@ -3,6 +3,7 @@ package modelcall
 import (
 	"encoding/xml"
 	"errors"
+	"io"
 	"math"
 	"net"
 	"net/http"
@@ -56,7 +57,128 @@ func (m *Marks) Fill(raw, asked string) (Answer, error) {
 	if status == http.StatusNoContent {
 		return Answer{Status: status}, nil
 	}
-	f := &filler{marks: m, asked: strings.ToLower(asked)}
+	a, err := m.answer(&filler{marks: m, asked: strings.ToLower(asked)}, status, body)
+	if err != nil || !m.settled(a, asked) {
+		return Answer{}, ErrUnusable
+	}
+	return a, nil
+}
+
+// settled judges a finished answer once more, exactly as it leaves. Cleaning it a
+// second time must change nothing: whatever it would change came to be after it was
+// judged. The application's own values are left alone.
+func (m *Marks) settled(a Answer, asked string) bool {
+	f := &filler{marks: m, asked: strings.ToLower(asked), mine: map[string]bool{}}
+	for _, v := range m.values {
+		if !v.secret {
+			f.mine[asJSON(v.text)] = true
+		}
+	}
+	body := &node{kind: '"', text: string(a.Body)}
+	if a.Type == "application/json" {
+		var err error
+		if body, err = readJSON(string(a.Body)); err != nil {
+			// The body can be one text or number, which is read as well.
+			return false
+		}
+	}
+	if a.Type == "application/json" && !f.clean(body, "") || a.Type != "application/json" && !f.cleanXML(string(a.Body)) {
+		return false
+	}
+	again, err := m.answer(f, a.Status, body)
+	return err == nil && string(again.Body) == string(a.Body)
+}
+
+// clean looks at each text of a finished answer and changes nothing. It shares no
+// step with the cleaning, so a step that is missing there is not missing here.
+func (f *filler) clean(n *node, field string) bool {
+	if n.kind == '"' && !f.mine[asJSON(n.text)] && f.leadsAway(n.text, field) {
+		return false
+	}
+	for i, k := range n.kids {
+		name := field
+		if n.kind == '{' {
+			name = n.names[i]
+		}
+		if !f.clean(k, name) {
+			return false
+		}
+	}
+	return true
+}
+
+// cleanXML does the same for XML, with the text of each element as the application
+// reads it.
+func (f *filler) cleanXML(s string) bool {
+	d := xml.NewDecoder(strings.NewReader(s))
+	var names, texts []string
+	for {
+		t, err := d.RawToken()
+		if err != nil {
+			return errors.Is(err, io.EOF)
+		}
+		switch v := t.(type) {
+		case xml.StartElement:
+			if scripted[strings.ToLower(v.Name.Local)] {
+				return false
+			}
+			for _, a := range v.Attr {
+				name := strings.ToLower(a.Name.Local)
+				namespace := a.Name.Space == "xmlns" || name == "xmlns"
+				if strings.HasPrefix(name, "on") || pageNamespace.MatchString(a.Value) ||
+					(!namespace && !f.mine[asJSON(a.Value)] && f.leadsAway(a.Value, name)) {
+					return false
+				}
+			}
+			names, texts = append(names, v.Name.Local), append(texts, "")
+		case xml.CharData:
+			if len(texts) > 0 {
+				texts[len(texts)-1] += string(v)
+			}
+		case xml.EndElement:
+			at := len(texts) - 1
+			if at < 0 || (!f.mine[asJSON(texts[at])] && f.leadsAway(strings.TrimSpace(texts[at]), names[at])) {
+				return false
+			}
+			names, texts = names[:at], texts[:at]
+		}
+	}
+}
+
+// leadsAway says that a text is, or holds, an address that is not allowed, or what a
+// page would run.
+func (f *filler) leadsAway(s, field string) bool {
+	s = strings.TrimSpace(broken.Replace(s))
+	if s == "" || wholeMark.MatchString(s) {
+		return false
+	}
+	good := f.allowed(s)
+	if leads(field) {
+		return !good && !f.isPath(s) && !f.hostAllowed(s)
+	}
+	if strings.ContainsAny(s, "<>") || scriptScheme.MatchString(s) {
+		return true
+	}
+	spaced := strings.Contains(s, " ")
+	if !good && (opens.MatchString(s) || !spaced && (local.MatchString(s) ||
+		absolute.MatchString(s) && !harmlessName.MatchString(s) || !strings.EqualFold(field, "version") && isIP(hostPart(s)))) {
+		return true
+	}
+	for _, a := range embedded.FindAllString(s, -1) {
+		if !f.allowed(strings.TrimRight(strings.TrimLeft(a, " \"'(=,"), ".,;:!?)]")) {
+			return true
+		}
+	}
+	return false
+}
+
+func asJSON(s string) string {
+	var b strings.Builder
+	quote(&b, s)
+	return b.String()
+}
+
+func (m *Marks) answer(f *filler, status int, body *node) (Answer, error) {
 	if m.xml != "" {
 		if text, ok := f.madeUpXML(body); ok && f.err == nil {
 			return Answer{Status: status, Type: m.xml, Body: []byte(text)}, nil
@@ -133,6 +255,9 @@ func quoteBareMarks(s string) string {
 }
 
 type filler struct {
+	// mine are the application's own values while a finished answer is judged, and
+	// nil while it is made.
+	mine  map[string]bool
 	marks *Marks
 	asked string
 	size  int
@@ -165,7 +290,7 @@ func (f *filler) node(n *node, field string, depth int) *node {
 				continue
 			}
 			seen[name] = true
-			kid := f.node(k, name, depth+1)
+			kid := f.node(k, within(field, name), depth+1)
 			if f.err != nil || !f.add(len(name)) {
 				return n
 			}
@@ -188,9 +313,16 @@ func (f *filler) node(n *node, field string, depth int) *node {
 			return v
 		}
 		text := f.madeUp(n.text, field)
+		if text != n.text && text == f.home() && isNext(field) {
+			// Many applications follow next until it is empty.
+			return &node{kind: 'n', text: "null"}
+		}
 		f.add(len(text))
 		return &node{kind: '"', text: text}
 	case '0':
+		if f.mine[asJSON(n.text)] {
+			return n
+		}
 		v, err := strconv.ParseFloat(n.text, 64)
 		if err != nil || math.Abs(v) > safeNumber {
 			f.err = ErrUnusable
@@ -202,6 +334,9 @@ func (f *filler) node(n *node, field string, depth int) *node {
 // own is the value a whole text stands for, when it is a mark of this request.
 // A secret stays a mark.
 func (f *filler) own(text string) (*node, bool) {
+	if f.mine != nil {
+		return &node{kind: '"', text: text}, f.mine[asJSON(text)] || wholeMark.MatchString(text)
+	}
 	m := wholeMark.FindStringSubmatch(text)
 	if m == nil {
 		return nil, false
@@ -244,17 +379,42 @@ func (f *filler) madeUp(s, field string) string {
 	}
 	// Inside a longer text a value could become a part of an address.
 	s = anyMark.ReplaceAllString(s, invented)
-	s = schemeless(f.addresses(tagless(s), field))
-	if isID(field) {
-		s = strings.Map(func(r rune) rune {
-			if strings.ContainsRune(`/\?#%`, r) {
-				return -1
-			}
-			return r
-		}, s)
+	s = tagless(s)
+	if !isID(field) {
+		return schemeless(f.addresses(s, field))
+	}
+	// Taken out before the address is judged, or h/ttps: becomes one afterwards.
+	s = strings.Map(func(r rune) rune {
+		if strings.ContainsRune(`/\?#%`, r) {
+			return -1
+		}
+		return r
+	}, s)
+	for strings.Contains(s, "..") {
 		s = strings.ReplaceAll(s, "..", "")
 	}
+	if schemeless(f.addresses(s, field)) != s {
+		return invented
+	}
 	return s
+}
+
+// isNext says that a field is where an application goes on to the next page.
+func isNext(field string) bool {
+	for _, w := range strings.Split(Fold(field), "_") {
+		if w == "next" || w == "prev" || w == "previous" {
+			return true
+		}
+	}
+	return false
+}
+
+// within names a field for what it stands in, so that href in next is a next one.
+func within(outer, name string) string {
+	if isNext(outer) && leads(name) {
+		return "next_" + name
+	}
+	return name
 }
 
 func isID(field string) bool {
@@ -291,6 +451,11 @@ var (
 	// absolute is a text that a parser reads as an address of its own: a scheme and
 	// anything after it, or two slashes of either kind.
 	absolute = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*:\S|^[/\\]{2}`)
+	// harmlessName is a name that looks like a scheme and leads nowhere. With a
+	// slash after the colon it is an address like any other, and opens has it first.
+	harmlessName = regexp.MustCompile(`(?i)^(?:arn|urn|sha256):`)
+	// opens is an address that also holds a space, where "see:this one" is none.
+	opens = regexp.MustCompile(`(?i)^(?:https?|ftp|file|javascript|vbscript|data|gopher|wss?|blob):\S|^[a-z][a-z0-9+.-]*:[/\\]|^[/\\]{2}`)
 	// embedded is the same inside a longer text, where "see:this" is no address.
 	embedded = regexp.MustCompile(`(?i)[a-z][a-z0-9+.-]*:[/\\]+[^\s"'<>` + "`" + `]*|\b(?:https?|ftp|file|javascript|vbscript|data|gopher|wss?|blob):[^\s"'<>` + "`" + `]+|(?:^|[\s"'(=,])[/\\]{2}[^\s"'<>` + "`" + `]+`)
 	// local is this machine, or a number that is one, as a whole text.
@@ -334,12 +499,15 @@ func (f *filler) addresses(s, field string) string {
 			return whole
 		}
 		return f.home()
-	case !strings.Contains(whole, " ") && (absolute.MatchString(whole) || local.MatchString(whole) ||
+	case opens.MatchString(whole), !strings.Contains(whole, " ") && ((absolute.MatchString(whole) && !harmlessName.MatchString(whole)) || local.MatchString(whole) ||
 		(!strings.EqualFold(field, "version") && isIP(hostPart(whole)))):
 		if f.allowed(whole) {
 			return whole
 		}
 		return f.home()
+	}
+	if len(embedded.FindAllString(whole, -1)) != len(embedded.FindAllString(s, -1)) {
+		s = whole
 	}
 	s = embedded.ReplaceAllStringFunc(s, func(a string) string {
 		lead := ""
@@ -415,7 +583,7 @@ func (f *filler) madeUpXML(body *node) (string, bool) {
 	if body.kind != '"' {
 		return "", false
 	}
-	if !strings.HasPrefix(s, "<") || !strings.Contains(s, "</") || len(s) > maxXML {
+	if !strings.HasPrefix(s, "<") || !strings.Contains(s, "</") || (len(s) > maxXML && f.mine == nil) {
 		return "", false
 	}
 	d := xml.NewDecoder(strings.NewReader(s))
@@ -431,7 +599,34 @@ func (f *filler) madeUpXML(body *node) (string, bool) {
 			f.err = ErrUnusable
 			return ""
 		}
-		return schemeless(f.addresses(tagless(anyMark.ReplaceAllString(text, invented)), field))
+		clean := schemeless(f.addresses(tagless(anyMark.ReplaceAllString(text, invented)), field))
+		if clean != text && clean == f.home() && isNext(field) {
+			return ""
+		}
+		return clean
+	}
+	// The text of an element is joined before it is judged, because a comment, an
+	// instruction or CDATA can stand in the middle of an address. Text beside other
+	// elements could be joined by the application, so an answer with that is refused.
+	var texts []string
+	var kids []bool
+	flush := func() bool {
+		at := len(open) - 1
+		if at < 0 {
+			return true
+		}
+		text := texts[at]
+		texts[at] = ""
+		if strings.TrimSpace(text) == "" {
+			b.WriteString(text)
+			return true
+		}
+		if kids[at] {
+			return false
+		}
+		kids[at] = true
+		b.WriteString(escapeXML(value(text, open[at])))
+		return true
 	}
 	for {
 		t, err := d.RawToken()
@@ -444,11 +639,14 @@ func (f *filler) madeUpXML(body *node) (string, bool) {
 				f.err = ErrUnusable
 				return "", true
 			}
-			if v.Name.Space == "" && scripted[strings.ToLower(v.Name.Local)] {
+			if scripted[strings.ToLower(v.Name.Local)] || !flush() {
 				return "", false
 			}
+			if len(kids) > 0 {
+				kids[len(kids)-1] = true
+			}
 			name := tag(v.Name)
-			open = append(open, name)
+			open, texts, kids = append(open, name), append(texts, ""), append(kids, false)
 			b.WriteString("<" + name)
 			for _, a := range v.Attr {
 				if strings.HasPrefix(strings.ToLower(a.Name.Local), "on") {
@@ -457,7 +655,9 @@ func (f *filler) madeUpXML(body *node) (string, bool) {
 				text := a.Value
 				// The name of a namespace looks like an address and is never opened.
 				if a.Name.Space == "xmlns" || a.Name.Local == "xmlns" {
-					text = harmless(text)
+					if text = harmless(text); pageNamespace.MatchString(text) {
+						return "", false
+					}
 				} else {
 					text = value(text, a.Name.Local)
 				}
@@ -465,20 +665,17 @@ func (f *filler) madeUpXML(body *node) (string, bool) {
 			}
 			b.WriteByte('>')
 		case xml.EndElement:
-			if len(open) == 0 || open[len(open)-1] != tag(v.Name) {
+			if len(open) == 0 || open[len(open)-1] != tag(v.Name) || !flush() {
 				return "", false
 			}
-			open = open[:len(open)-1]
+			open, texts, kids = open[:len(open)-1], texts[:len(texts)-1], kids[:len(kids)-1]
 			b.WriteString("</" + tag(v.Name) + ">")
 		case xml.CharData:
-			if strings.TrimSpace(string(v)) == "" {
-				b.Write(v)
-				continue
-			}
-			if len(open) == 0 {
+			if len(open) > 0 {
+				texts[len(open)-1] += string(v)
+			} else if strings.TrimSpace(string(v)) != "" {
 				return "", false
 			}
-			b.WriteString(escapeXML(value(string(v), open[len(open)-1])))
 		}
 	}
 	if d.InputOffset() < int64(len(s)) || len(open) > 0 {
@@ -491,6 +688,9 @@ func (f *filler) madeUpXML(body *node) (string, bool) {
 var scripted = map[string]bool{
 	"html": true, "script": true, "img": true, "svg": true, "iframe": true, "embed": true, "style": true, "base": true, "math": true,
 }
+
+// pageNamespace is one whose elements a browser runs, under any prefix.
+var pageNamespace = regexp.MustCompile(`(?i)1999/xhtml|2000/svg|1998/math`)
 
 func tag(n xml.Name) string {
 	if n.Space != "" {

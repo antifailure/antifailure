@@ -188,11 +188,16 @@ func Gather(root string, known []string) List {
 		}
 		text := string(body)
 		one := found{map[string]int{}, map[string]int{}}
-		if lang.only != nil {
+		// Each begun heredoc is looked for to the end of the file, so a file with very
+		// many would take minutes.
+		crowded := len(heredoc.FindAllStringIndex(text, aloneMost+1)) > aloneMost
+		if lang.only != nil && !crowded {
 			text = lang.only(text)
 		}
-		one.read(text, lang)
-		if len(one.names) > aloneMost || len(one.values) > aloneMost || generated.MatchString(string(body[:min(len(body), 1000)])) {
+		if !crowded {
+			one.read(text, lang)
+		}
+		if crowded || len(one.names) > aloneMost || len(one.values) > aloneMost || generated.MatchString(string(body[:min(len(body), 1000)])) {
 			if rel, err := filepath.Rel(root, p); err == nil {
 				out.Skipped = append(out.Skipped, filepath.ToSlash(rel))
 			}

@@ -978,7 +978,9 @@ func (o *Orchestrator) codeWords(resolved *secrets.Resolved) codewords.List {
 	deriver := personas.NewDeriver(o.envID, o.personaPolicy())
 	for _, p := range o.opts.Manifest.Personas {
 		mailbox, _, _ := strings.Cut(p.Email, "@")
-		known = append(known, p.Name, p.Email, mailbox, p.Phone, deriver.For(p).Password.Reveal())
+		known = append(known, p.Email, mailbox, p.Phone, deriver.For(p).Password.Reveal())
+		known = append(known, formsOf(p.Name)...)
+		known = append(known, formsOf(p.Tenant)...)
 		for _, v := range p.Attributes {
 			known = append(known, v)
 		}

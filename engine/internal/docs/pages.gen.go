@@ -14660,12 +14660,15 @@ POST https://api.enrichment.example/v1/orgs/[hidden-1]/people
   about 1,000 names, gives no names, because it can be a list of people. The
   report names it.
 - **The host** is sent as your manifest writes it. A rule for ` + "`" + `*.example.com` + "`" + `
-  hides the customer's part. A rule for ` + "`" + `acme.example.com` + "`" + ` does not.
+  hides the customer's part. A rule for ` + "`" + `acme.example.com` + "`" + ` does not. With
+  ` + "`" + `default: synth` + "`" + ` no rule names the host. Then each part of it is hidden that
+  your code does not use as a name, so the model may not know which service it is.
 - **Headers** are never sent.
 - A body that cannot be read is named by its type and size. A file is named by
   its type.
 
-A customer who is called like a name in your code is not hidden. This protects
+A customer who is called like a name in your code is not hidden, and neither is
+one in those ten fields whose name stands in a list in your code. This protects
 against accidents. It does not stop an application that wants to send its data
 to the model.
 
@@ -14678,7 +14681,8 @@ stays hidden.
 The rest is made up, and it is cleaned before your application sees it:
 
 - An address leads to the host your application called, or to ` + "`" + `example.test` + "`" + `,
-  where nothing answers. If your rules allow some paths of that host, your
+  where nothing answers. In a field such as ` + "`" + `next` + "`" + ` it becomes empty, so that your
+  application stops there. If your rules allow some paths of that host, your
   application can follow such an address to the real service.
 - Tags and script addresses are taken out of texts.
 - The status is 200 to 299 or 400 to 599. The model cannot send headers.

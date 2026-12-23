@@ -30,6 +30,8 @@ func markText(n int) string { return fmt.Sprintf("[hidden-%d]", n+1) }
 // mark is the mark for a value. The same value gets the same one, so that an id
 // that is repeated can be seen to be repeated.
 func (m *Marks) mark(text string, kind byte, field string) string {
+	// JSON holds no other text, so nothing else could come back.
+	text = strings.ToValidUTF8(text, "\ufffd")
 	key := string(kind) + text
 	n, seen := m.at[key]
 	if !seen {

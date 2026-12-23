@@ -3,6 +3,8 @@ package env
 import (
 	"fmt"
 	"slices"
+	"strings"
+	"unicode"
 
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
 )
@@ -28,4 +30,24 @@ func oneOrMany(files []string) string {
 		return files[0]
 	}
 	return fmt.Sprintf("%s and %d more files", files[0], len(files)-1)
+}
+
+// everybody are words of a persona's name that name nobody. Most codes have fields
+// with these names, and without them a made up answer has nothing to go by.
+var everybody = map[string]bool{
+	"user": true, "admin": true, "owner": true, "member": true, "customer": true, "guest": true, "visitor": true,
+	"account": true, "team": true, "org": true, "new": true, "free": true, "paid": true,
+}
+
+// formsOf are the ways in which code or data can write a name of several words, and
+// each of the words.
+func formsOf(name string) []string {
+	words := strings.FieldsFunc(name, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+	out := []string{name, strings.Join(words, "_"), strings.Join(words, "-"), strings.Join(words, "."), strings.Join(words, "")}
+	for _, w := range words {
+		if !everybody[strings.ToLower(w)] {
+			out = append(out, w)
+		}
+	}
+	return out
 }

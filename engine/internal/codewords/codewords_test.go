@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -158,4 +159,13 @@ func TestTheListsStaySmall(t *testing.T) {
 	all := most(count, maxNames)
 	require.Len(t, all, maxNames)
 	require.Contains(t, all, "often", "what is used most stays")
+}
+
+func TestAFileOfBegunHeredocsIsSkippedAndNotSearched(t *testing.T) {
+	t.Parallel()
+	began := time.Now()
+	got := project(t, map[string]string{"a.rb": strings.Repeat("x <<name\n", 60000), "b.rb": "x = <<A\n jane\nA\nseen = 1"})
+	require.Equal(t, []string{"a.rb"}, got.Skipped)
+	require.True(t, got.name("seen"))
+	require.Less(t, time.Since(began), 20*time.Second)
 }

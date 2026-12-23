@@ -308,16 +308,17 @@ func synthProject(t *testing.T, code string, m *schema.Manifest) *Orchestrator {
 // them stays here. A registered value and one too short to be registered both do.
 func TestNoSecretAndNobodyIsAmongTheNames(t *testing.T) {
 	t.Parallel()
-	o := synthProject(t, `const forklift = 1, marigoldmarigold = 2, abc = 3, ottoline = 4, finch = 5, plover = 6; go("marigoldmarigold", "ottoline", "abc", "other")`,
+	o := synthProject(t, `const forklift = 1, marigoldmarigold = 2, abc = 3, ottoline = 4, finch = 5, plover = 6, gannet = 7, ottoline_gannet_user = 8, heronLtd = 9, user = 10; go("marigoldmarigold", "ottoline", "abc", "other")`,
 		&schema.Manifest{Egress: &schema.Egress{Default: schema.ModeSynth}, Personas: []schema.Persona{
-			{Name: "ottoline", Email: "finch@example.test", Attributes: map[string]string{"nick": "plover"}}}})
+			{Name: "Ottoline Gannet user", Tenant: "Heron Ltd", Email: "finch@example.test", Attributes: map[string]string{"nick": "plover"}}}})
 	require.Contains(t, o.codeWords(nil).Names, "abc", "the control")
 	require.True(t, o.opts.Redactor.Register("marigoldmarigold"))
 	resolved := &secrets.Resolved{Service: map[string]secrets.Value{"PIN": secrets.New("abc")}}
 	got := o.codeWords(resolved)
 	require.Contains(t, got.Names, "forklift")
 	require.Contains(t, got.Values, "other")
-	for _, w := range []string{"marigoldmarigold", "abc", "ottoline", "finch", "plover"} {
+	require.Contains(t, got.Names, "user", "a word that names nobody")
+	for _, w := range []string{"marigoldmarigold", "abc", "ottoline", "finch", "plover", "gannet", "ottoline_gannet_user", "heron_ltd"} {
 		require.NotContains(t, got.Names, w)
 		require.NotContains(t, got.Values, w)
 	}
