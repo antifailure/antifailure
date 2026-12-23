@@ -34,26 +34,17 @@ func newChangeCommand(e *Env) *cobra.Command {
 	var branch, base, head, diff, output string
 	cmd := &cobra.Command{
 		Use:   "change",
-		Short: "Read the diff and say which checks will exercise what it touched",
+		Short: "See which tests your change needs, from its diff",
 		Long: strings.TrimSpace(`
-What this change touches, and which checks cover it.
+Lists what your diff touches and which checks cover it. A check that is
+selected but unavailable means something changed and nothing will test it.
 
-Every changed path is classified by a rule that names it, and every check is
-reported as selected or not, together with whether the manifest configures it
-at all. A check that is selected and unavailable is the line worth reading:
-something changed and nothing is going to look at it.
-
-Two things it will not do. It never says a change is safe or risky; it says
-which checks exercise which files, and what it cannot see. And a path no rule
-recognises selects every check rather than none, because the cost of the two
-mistakes is not the same.
+It does not say whether a change is safe. A file it does not recognize selects
+every check. Without antifailure.yaml, it uses a draft made from your
+repository and does not save the draft.
 
 In a GitHub Actions job it writes one output per check, so a later step can
-skip work this change does not need.
-
-This is the one command that does not need antifailure.yaml. Without one it
-still says what the diff touches, and reports every check as unavailable
-because nothing is configured to run it.`),
+skip work this change does not need.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			profile, m, drafted, err := changeProfile(cmd.Context(), e, branch,
@@ -94,11 +85,11 @@ because nothing is configured to run it.`),
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&base, "base", "", "Ref to measure against, defaulting to this job's base branch")
-	cmd.Flags().StringVar(&head, "head", "", "Ref to measure, defaulting to HEAD")
-	cmd.Flags().StringVar(&diff, "diff", "", "Read a unified diff from this file instead of asking git")
-	cmd.Flags().StringVarP(&output, "write", "w", "", "Write the report section here as markdown")
-	cmd.Flags().StringVar(&branch, "branch", "", "Branch to read the manifest for, defaulting to the checked out one")
+	cmd.Flags().StringVar(&base, "base", "", "Git ref to compare against (default: this job's base branch)")
+	cmd.Flags().StringVar(&head, "head", "", "Git ref with your change (default: HEAD)")
+	cmd.Flags().StringVar(&diff, "diff", "", "Read a unified diff from this file, without running git")
+	cmd.Flags().StringVarP(&output, "write", "w", "", "Also write the result to this file as Markdown")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch to read antifailure.yaml for (default: the current branch)")
 	return cmd
 }
 

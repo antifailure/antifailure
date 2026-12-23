@@ -33,15 +33,13 @@ func newMaskDecideCommand(env *Env) *cobra.Command {
 	var satisfies bool
 	cmd := &cobra.Command{
 		Use:   "decide <table.column> <transform>",
-		Short: "Record one masking decision as a rule in the masking file",
+		Short: "Choose how to mask one column, and save it as a rule",
 		Long: strings.TrimSpace(`
-Answers one column by writing its rule into the masking file. The rule replaces
-the existing rule for the same table and column, in the same place, or is added
-at the end. Every other rule is left as it was.
+Writes the rule for one column to your masking file. It replaces the column's
+existing rule or adds a new one, and leaves every other rule alone.
 
-The column is schema.table.column, the way the plan prints it. The reason is
-required, because the file is read by the next person who has to decide the
-same thing.`),
+Write the column as schema.table.column, the way 'af mask plan' prints it. You
+must give a reason with --why. It is saved in the file for the next reader.`),
 		Example: "af mask decide public.maker_accounts.id preserve --why \"A provider and a short id, kept as the account name.\"",
 		Args:    cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -65,10 +63,10 @@ same thing.`),
 			})
 		},
 	}
-	cmd.Flags().StringVar(&why, "why", "", "Why this transform, kept in the file for the next person (required)")
-	cmd.Flags().StringVar(&link, "link", "", "Make this column mask identically to every other column with the same link")
-	cmd.Flags().BoolVar(&satisfies, "satisfies-checks", false, "Confirm this transform's output passes every CHECK constraint on the column")
-	cmd.Flags().StringVar(&branch, "branch", "", "Branch whose masking file to write, defaulting to the checked out one")
+	cmd.Flags().StringVar(&why, "why", "", "Why you chose this, saved in the file (required)")
+	cmd.Flags().StringVar(&link, "link", "", "A name to share between columns. Columns with the same link mask to the same values")
+	cmd.Flags().BoolVar(&satisfies, "satisfies-checks", false, "Confirm that the masked values pass every CHECK constraint on the column")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose masking file to write (default: the current branch)")
 	return cmd
 }
 

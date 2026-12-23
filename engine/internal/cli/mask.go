@@ -209,14 +209,14 @@ type FindingJSON struct {
 func newMaskCommand(env *Env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "mask",
-		Short: "Plan, apply, and check the masking of this environment's data",
+		Short: "Replace personal data in the environment with fake values",
 		Long: strings.TrimSpace(`
-Masking is compiled from the live schema rather than from a list, because a
-list of columns goes stale the moment somebody adds one and the failure mode is
-silent: the new column holds real addresses and nothing says so.
+Masking replaces personal data, such as names and email addresses, with fake
+values. It reads your current database schema each time, so it sees columns you
+added since the last run. A column no rule covers is reported to you.
 
-A column no rule covers is reported rather than left alone. Left alone, for a
-column called customer_notes, means the notes ship.`),
+Start with 'af mask init' to write the rules and 'af mask plan' to see what they
+do.`),
 	}
 	cmd.AddCommand(newMaskInitCommand(env))
 	cmd.AddCommand(newMaskDecideCommand(env))
@@ -262,20 +262,17 @@ func newMaskInitCommand(env *Env) *cobra.Command {
 	var force bool
 	cmd := &cobra.Command{
 		Use:   "init",
-		Short: "Read the schema and write masking.yaml with a rule for every column",
+		Short: "Write masking.yaml with a rule for every column that needs one",
 		Long: strings.TrimSpace(`
-Reads the schema of the database source, or of this environment's branch when
-one is up, decides every column the way the built in rules would, and writes
-the result to masking.yaml as one explicit rule per column.
+Reads your database schema and writes masking.yaml, with one rule per column. It
+uses this environment's database when one is running, and your source database
+otherwise.
 
-The file it writes leaves the plan with nothing to ask. A column a built in
-rule recognises gets that rule restated with its reason. A column nothing
-recognises gets a rule that empties it, with a reason saying it was
-unrecognised and is emptied until somebody says otherwise. Numbers, times and
-identifiers get no rule, because nothing is done to them.
+A column it recognizes, such as an email address, gets a matching rule. A column
+it does not recognize gets a rule that empties it, until you choose something
+else. Numbers, times and identifiers get no rule and are copied unchanged.
 
-It refuses to replace a file that is already there unless --force is passed,
-because the rules somebody edited are the most valuable thing in it.`),
+It does not replace an existing masking.yaml unless you add --force.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			written, err := writeMaskingRules(cmd.Context(), env, branch, force)
@@ -294,8 +291,8 @@ because the rules somebody edited are the most valuable thing in it.`),
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&branch, "branch", "", "Branch whose environment to read, defaulting to the checked out one")
-	cmd.Flags().BoolVar(&force, "force", false, "Replace a masking file that is already there")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to read (default: the current branch)")
+	cmd.Flags().BoolVar(&force, "force", false, "Replace an existing masking file. Your edits to it are lost")
 	return cmd
 }
 
@@ -421,7 +418,7 @@ func newMaskPlanCommand(env *Env) *cobra.Command {
 	var branch string
 	cmd := &cobra.Command{
 		Use:   "plan",
-		Short: "Show what masking would do, column by column",
+		Short: "Show what masking would do to each column",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			o, err := orchestrator(env, branch, false)
@@ -435,7 +432,7 @@ func newMaskPlanCommand(env *Env) *cobra.Command {
 			return renderMaskPlan(env, res.Plan, res.RulesHash, res.Source)
 		},
 	}
-	cmd.Flags().StringVar(&branch, "branch", "", "Branch to plan against, defaulting to the checked out one")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to read (default: the current branch)")
 	return cmd
 }
 
@@ -540,13 +537,11 @@ func newMaskApplyCommand(env *Env) *cobra.Command {
 	var branch string
 	cmd := &cobra.Command{
 		Use:   "apply",
-		Short: "Rewrite this environment's data according to the plan",
+		Short: "Mask the data in this environment's database",
 		Long: strings.TrimSpace(`
-Applies the plan to the branch this environment is using.
-
-This is irreversible: once a column is overwritten the original is gone. It is
-safe here because the branch is a copy, and it is exactly how a golden is
-produced, so trying it on a branch first is the way to iterate on rules.`),
+Overwrites the data in this environment's database with masked values. This
+cannot be undone. It only changes the environment's copy, so it is a good place
+to try your rules. Use 'af mask preview' to see the result without writing.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			o, err := orchestrator(env, branch, false)
@@ -574,7 +569,7 @@ produced, so trying it on a branch first is the way to iterate on rules.`),
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&branch, "branch", "", "Branch to mask, defaulting to the checked out one")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to mask (default: the current branch)")
 	return cmd
 }
 
@@ -582,21 +577,14 @@ func newMaskVerifyCommand(env *Env) *cobra.Command {
 	var branch string
 	cmd := &cobra.Command{
 		Use:   "verify",
-		Short: "Read the data back and report anything that still looks real",
+		Short: "Scan the masked data for anything that still looks real",
 		Long: strings.TrimSpace(`
-Reads a sample of every column it can read as text and runs the same detectors
-that would find the data if it leaked. Strings, JSON, arrays and enums are read
-through their text form; a bytea column is decoded as UTF-8 where it decodes.
-A column of a type the scanner cannot read is listed as not readable rather
-than passed over, and when no masking rule covers such a column and its name
-says it holds a secret, the check fails.
+Reads a sample of every column it can read as text and looks for personal data.
+Exits 7 when it finds any.
 
-The count of columns masking copied unchanged because no rule covered them is
-printed beside the verdict, whichever way the verdict went.
-
-Masking that is not checked is masking somebody believes in. A rule that missed
-a column, a transform that failed on a null, a table added last week: each
-produces data that looks masked and is not, and none of them announces itself.`),
+Columns it cannot read are listed. If such a column has no masking rule and its
+name suggests a secret, the check fails. It also prints how many columns were
+copied unchanged because no rule covered them.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			o, err := orchestrator(env, branch, false)
@@ -635,7 +623,7 @@ produces data that looks masked and is not, and none of them announces itself.`)
 			return verifyFailure(report)
 		},
 	}
-	cmd.Flags().StringVar(&branch, "branch", "", "Branch to check, defaulting to the checked out one")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to check (default: the current branch)")
 	return cmd
 }
 
@@ -646,11 +634,7 @@ func newMaskPreviewCommand(env *Env) *cobra.Command {
 		Use:   "preview",
 		Short: "Show what a few rows would look like after masking",
 		Long: strings.TrimSpace(`
-Reads a few rows, transforms them in memory, and writes nothing.
-
-Somebody iterating on rules has to see the output before committing to it, and
-the alternative, applying and then looking, is irreversible on a branch they may
-want to keep.`),
+Reads a few rows, masks them in memory and prints them. It writes nothing.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			o, err := orchestrator(env, branch, false)
@@ -678,8 +662,8 @@ want to keep.`),
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&table, "table", "", "Preview one table, defaulting to the first being masked")
+	cmd.Flags().StringVar(&table, "table", "", "Table to preview (default: the first one being masked)")
 	cmd.Flags().IntVar(&rows, "rows", 3, "How many rows to show")
-	cmd.Flags().StringVar(&branch, "branch", "", "Branch to read, defaulting to the checked out one")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to read (default: the current branch)")
 	return cmd
 }

@@ -41,7 +41,7 @@ type BundleJSON struct {
 func newSupportCommand(e *Env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "support",
-		Short: "Collect a redacted diagnostic bundle",
+		Short: "Collect information for a bug report",
 	}
 	cmd.AddCommand(newSupportBundleCommand(e))
 	return cmd
@@ -51,14 +51,14 @@ func newSupportBundleCommand(e *Env) *cobra.Command {
 	var branch, out string
 	cmd := &cobra.Command{
 		Use:   "bundle",
-		Short: "Write logs, decisions, the manifest, and doctor output, redacted",
+		Short: "Write a zip of logs, settings and machine checks, with secrets removed",
 		Long: strings.TrimSpace(`
-Everything in the bundle goes through the redactor on the way in, and the
-bundle lists exactly what it included so you can see what you are about to
-send before you send it.
+Writes a zip to attach to a bug report. It holds your settings, the 'af doctor'
+result, the state of the environment, recent service logs and recent outside
+calls. Known secrets are removed first.
 
-A bundle you have to trust is a bundle nobody sends, and a report nobody sends
-is a bug nobody fixes.`),
+It lists every file it included, here and in contents.json inside the zip. Open
+the zip and read it before you send it.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			r := redact.New()
@@ -173,8 +173,8 @@ is a bug nobody fixes.`),
 	// --archive rather than --report, because what this writes is a zip and
 	// naming it after what it is beats matching a sibling's word for something
 	// else.
-	cmd.Flags().StringVar(&out, "archive", "", "Where to write the bundle")
-	cmd.Flags().StringVar(&branch, "branch", "", "Branch to collect, defaulting to the checked out one")
+	cmd.Flags().StringVar(&out, "archive", "", "Where to write the zip (default: af-support-<time>.zip in this directory)")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to collect from (default: the current branch)")
 	return cmd
 }
 

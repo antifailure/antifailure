@@ -34,14 +34,10 @@ type WebhookJSON struct {
 func newWebhookCommand(env *Env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "webhook",
-		Short: "Send the inbound events a flow is waiting on",
+		Short: "Send a test webhook, such as a Stripe event, to your app",
 		Long: strings.TrimSpace(`
-Sends a provider's callback into the environment, signed the way that provider
-signs it.
-
-The signature is the point. An application that verifies signatures, which is
-every application that should, will reject an unsigned event, and a simulator
-that cannot get past the application's own verification simulates nothing.`),
+Sends your app the webhook a provider would send, signed the way that provider
+signs it. Your app's own signature check runs as it does in production.`),
 	}
 	cmd.AddCommand(newWebhookTriggerCommand(env))
 	cmd.AddCommand(newWebhookListCommand(env))
@@ -51,7 +47,7 @@ that cannot get past the application's own verification simulates nothing.`),
 func newWebhookListCommand(env *Env) *cobra.Command {
 	return &cobra.Command{
 		Use:   "list",
-		Short: "List the providers and events that can be sent",
+		Short: "List the providers and events you can send",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 1 {
@@ -97,11 +93,11 @@ func newWebhookTriggerCommand(env *Env) *cobra.Command {
 	var overrides []string
 	cmd := &cobra.Command{
 		Use:   "trigger <provider> <event>",
-		Short: "Send one signed event into the environment",
+		Short: "Send one signed webhook to your app",
 		Long: strings.TrimSpace(`
-The path is taken from the manifest's webhook_path for that provider unless
---path says otherwise, and the signing secret from the same variable the
-application reads, so both sides agree without anybody configuring twice.`),
+Sends the event to the provider's webhook_path in antifailure.yaml, or to
+--path. It is signed with the same secret your app received. Exits non-zero when
+your app answers with a status of 400 or above.`),
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			provider, eventType := args[0], args[1]
@@ -170,11 +166,11 @@ application reads, so both sides agree without anybody configuring twice.`),
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&service, "service", "", "Service to deliver to, defaulting to the first reachable one")
-	cmd.Flags().StringVar(&path, "path", "", "Path to deliver to, defaulting to the manifest's webhook_path")
-	cmd.Flags().StringVar(&secret, "secret", "", "Signing secret, defaulting to the provider's variable in this shell")
-	cmd.Flags().StringArrayVar(&overrides, "set", nil, "Set a field on the event payload, as key=value")
-	cmd.Flags().StringVar(&branch, "branch", "", "Branch to deliver to, defaulting to the checked out one")
+	cmd.Flags().StringVar(&service, "service", "", "Service to send to (default: the first reachable one)")
+	cmd.Flags().StringVar(&path, "path", "", "Path to send to (default: the provider's webhook_path)")
+	cmd.Flags().StringVar(&secret, "secret", "", "Signing secret (default: the one your app received)")
+	cmd.Flags().StringArrayVar(&overrides, "set", nil, "Set a field in the event, as key=value")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to use (default: the current branch)")
 	return cmd
 }
 

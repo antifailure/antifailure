@@ -432,28 +432,23 @@ func newCoverageCommand(e *Env) *cobra.Command {
 	var limit int
 	cmd := &cobra.Command{
 		Use:   "coverage",
-		Short: "Print how many of the application's routes the last run reached",
+		Short: "Show how many of your app's routes the last run reached",
 		Long: strings.TrimSpace(`
-Prints the route coverage the last af ci or af test stored. The routes are the
-ones found in the source: pages, API handlers and manifest crons. A route counts
-as exercised when a workflow's browser reached it, an exploration visited or
-requested it, a load run sent it a request, or a platform cron fired it. A
-workflow's start path only targets a route and does not count as exercising it.
+Shows the route coverage saved by the last 'af ci' or 'af test'. It finds the
+routes in your source code: pages, API handlers and scheduled routes. A route
+counts when a browser test, an exploration, a load run or a scheduled call
+reached it. Being a workflow's start path is not enough.
 
-This counts routes the last run reached out of the routes found in the source.
-It does not say the routes were tested well, and a framework with no detector
-is not counted at all, so the total is only as complete as the detectors are.
+Reaching a route does not mean it was tested well. Routes from a framework
+Antifailure does not recognize are missing from the total.
 
---refresh recomputes the report against the source tree and manifest as they
-are now, and includes any cron fires recorded since the report was made. Use it
-after editing code, or after af cron run, without running the workflows again.
+Use --refresh after you edit code or run 'af cron run'. It recounts against
+your current code without running the tests again.
 
---draft drafts a workflow stub for each group of page routes no run has
-reached, and prints them as YAML under a DRAFT header. The stubs are written to
-.antifailure/coverage-drafts.yaml as well, and antifailure.yaml is never
-changed. A stub is tagged draft and has no expect: write one before relying on
-it, then copy the stub into the workflows list. --limit caps how many stubs are
-drafted; the groups past the cap are counted in the output.`),
+Use --draft to get a starter workflow for each group of pages no run has
+reached. The drafts are printed and written to
+.antifailure/coverage-drafts.yaml. Your antifailure.yaml is never changed. Each
+draft needs an expect before you rely on it. --limit caps how many are drafted.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if cmd.Flags().Changed("limit") && !draft {
@@ -510,13 +505,13 @@ drafted; the groups past the cap are counted in the output.`),
 		},
 	}
 	cmd.Flags().BoolVar(&refresh, "refresh", false,
-		"Recompute from the current source and manifest, with cron fires recorded since the report was made")
+		"Recount from the current code and antifailure.yaml, including scheduled calls made since the report")
 	cmd.Flags().IntVar(&perKind, "max", defaultCoverageMax,
-		"How many routes of each kind the text report lists")
+		"How many routes of each kind to list")
 	cmd.Flags().BoolVar(&draft, "draft", false,
-		"Draft a workflow stub for each group of page routes no run has reached, printed as YAML and written to .antifailure/coverage-drafts.yaml")
+		"Draft a workflow for each group of pages no run has reached. Prints YAML and writes .antifailure/coverage-drafts.yaml")
 	cmd.Flags().IntVar(&limit, "limit", 0,
-		"With --draft, the most stubs to draft; 0 drafts every group")
+		"With --draft, the most workflows to draft. 0 drafts one for every group")
 	return cmd
 }
 

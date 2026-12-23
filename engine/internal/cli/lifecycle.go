@@ -404,22 +404,17 @@ func newUpCommand(e *Env) *cobra.Command {
 	var only []string
 	cmd := &cobra.Command{
 		Use:   "up",
-		Short: "Create an environment for the current branch",
+		Short: "Start an environment for the current branch",
 		Long: strings.TrimSpace(`
-Build every service, branch the database from its masked golden, seal the
-network, and bring the environment up.
+Starts a temporary copy of your app. It builds your services, makes a database
+from the masked copy (the 'af golden' commands manage it), closes the network
+and starts everything. If it is interrupted, 'af down' cleans up what it made.
 
-The environment is created under a lock for this branch, so two invocations
-cannot fight over it, and every resource is journaled before it is made, so an
-interrupt at any point leaves something af down can clean up.
+An environment can start with a problem, such as a test user that could not be
+created. The command still exits 0. The text output prints a Degraded line for
+each problem and the JSON output lists them under degraded, so check there too.
 
-An environment that came up but has something wrong with it, such as personas
-that could not be created so nobody can sign in, still exits 0 because it can be
-browsed. The text form prints a Degraded line for each and the JSON form lists
-them under degraded, so check that list rather than the exit code alone.
-
-The run ends with a table of where the time went, one line per phase, and the
-JSON form lists the same phases under phases.`),
+It ends with a table of how long each phase took.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if live && e.Out.Format == FormatJSON {
@@ -525,13 +520,13 @@ JSON form lists the same phases under phases.`),
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&branch, "branch", "", "Branch to create the environment for, defaulting to the checked out one")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch to start an environment for (default: the current branch)")
 	cmd.Flags().BoolVar(&rebuild, "rebuild", false, "Build every image again, even when an identical one exists")
-	cmd.Flags().BoolVar(&fresh, "fresh", false, "Start with a fresh database branch, discarding any existing one")
+	cmd.Flags().BoolVar(&fresh, "fresh", false, "Start with a new database and delete this environment's existing one")
 	cmd.Flags().BoolVar(&live, "hud", false,
-		"Watch the run on a live dashboard, or a line per event where there is no terminal")
+		"Show a live dashboard, or one line per event when there is no terminal")
 	cmd.Flags().StringSliceVar(&only, "only", nil,
-		"Bring up only these services and what they depend on, by name, comma separated or repeated")
+		"Start only these services and what they depend on. Separate names with commas or repeat the flag")
 	return cmd
 }
 
@@ -823,22 +818,14 @@ func newDownCommand(e *Env) *cobra.Command {
 	var branch string
 	cmd := &cobra.Command{
 		Use:   "down",
-		Short: "Remove the environment and everything it created",
+		Short: "Delete the environment and everything it created",
 		Long: strings.TrimSpace(`
-Replay the journal in reverse and delete what this environment recorded
-creating. Every resource is journaled before it is made, so what teardown
-removes is what was actually created rather than what a list somebody
-maintained remembers to look for.
+Deletes the containers, networks and database this environment created. Each
+one was written to a cleanup log before it was made, so nothing is missed after
+a crash. To see what is running first, use 'af status'.
 
-Teardown never stops at the first failure. A provider that is unreachable must
-not strand the other resources, so each is attempted, and two things survive
-the run: anything that could not be removed, and anything this build has no way
-to delete, which is left recorded rather than forgotten. Both are named
-individually in the output, and exit code 10 means resources are still pending.
-
-So the answer to what this is about to remove is not a sentence here. It is
-'af status' for what is running and the pending list this prints for whatever
-it could not reach.`),
+If one thing cannot be deleted, it still tries the rest. It then lists what is
+left and exits 10. Run it again to retry.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			o, err := orchestrator(e, branch, false)
@@ -880,7 +867,7 @@ it could not reach.`),
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&branch, "branch", "", "Branch to tear down, defaulting to the checked out one")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to delete (default: the current branch)")
 	return cmd
 }
 
@@ -946,7 +933,7 @@ func newStatusCommand(e *Env) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&branch, "branch", "", "Branch to report on, defaulting to the checked out one")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to show (default: the current branch)")
 	return cmd
 }
 

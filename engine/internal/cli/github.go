@@ -232,13 +232,10 @@ type GitHubInitReport struct {
 func newGitHubCommand(env *Env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "github",
-		Short: "Connect this repository's pull requests to Antifailure",
+		Short: "Run Antifailure on this repository's pull requests",
 		Long: strings.TrimSpace(`
-The pull request integration runs in the repository's own GitHub Actions,
-because an environment needs Docker, Postgres and a browser beside the code
-under test, and the masked data stays inside the customer's own runner.
-
-One workflow file makes that happen, and these commands write it.`),
+Pull request checks run in your own GitHub Actions, so the masked data stays on
+your runner. They need one workflow file, and 'af github init' writes it.`),
 	}
 	cmd.AddCommand(newGitHubInitCommand(env))
 	return cmd
@@ -248,23 +245,17 @@ func newGitHubInitCommand(env *Env) *cobra.Command {
 	var force bool
 	cmd := &cobra.Command{
 		Use:   "init",
-		Short: "Write the workflow that checks every pull request",
+		Short: "Write the GitHub Actions workflow that checks every pull request",
 		Long: strings.TrimSpace(`
-Writes .github/workflows/antifailure.yml, the same file af init writes when
-the checkout has a github.com remote, into a repository that already has a
-manifest. The file calls a reusable workflow in the antifailure repository, so
-it is short and rarely needs to change.
+Writes .github/workflows/antifailure.yml. You need an antifailure.yaml first.
+'af init' writes the same file when the repository has a github.com remote.
 
-It is safe to run twice. A file identical to the template is left as it is and
-said to be. A file that differs is left alone unless --force replaces it,
-because a workflow somebody edited is theirs.
+You can run it twice. It leaves a workflow file you edited alone unless you add
+--force. If antifailure.yaml has no github block, it adds one with three
+settings: the mode, whether to leave a comment, and the policy for forks.
 
-The manifest gains a github block when it has none, naming the three settings
-the file depends on: the mode, whether a comment is left, and the fork policy.
-
-Every secret the check can use is optional and is printed here by name, never
-by value. The one repository variable a hosted control plane needs is printed
-the same way.`),
+It then prints the names of the secrets and the variable the check can use.
+Every secret is optional, and values are never printed.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runGitHubInit(cmd.Context(), env, force)

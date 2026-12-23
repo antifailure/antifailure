@@ -24,33 +24,22 @@ func newChaosCommand(e *Env) *cobra.Command {
 	var branch string
 	cmd := &cobra.Command{
 		Use:   "chaos",
-		Short: "Break this environment on purpose and prove the recovery",
+		Short: "Break the environment on purpose and check that it recovers",
 		Long: strings.TrimSpace(`
-Injects the faults the manifest's chaos block declares into the running
-environment, one at a time, and reads what the system did about each one.
+Causes the failures listed under chaos in antifailure.yaml, one at a time, and
+reports how the environment recovered. Examples are killing a process, stopping
+or freezing a container, and cutting a container off from the network.
 
-The faults are real. A process is killed with SIGKILL, a container is stopped,
-a container is frozen, a container is detached from the network, a data
-directory is made read only. Nothing is simulated, and nothing is aimed
-anywhere but at the containers this environment created: a target is resolved
-from the labels the runtime stamped at create time, the ownership is proved
-again from the daemon at the instant of the act, and the egress sidecar is
-refused whatever a fault asks for, because a fault that can stop the thing
-deciding where the environment may connect is a way out rather than an outage.
+The failures are real, but they only reach containers this environment created.
+The network proxy that blocks outside calls is never a target.
 
-Around a fault aimed at the database, the durability proof runs. Concurrent
-writers commit into a schema of the engine's own while the fault lands, and
-afterwards every commit the client was told was committed must still be there
-and nothing may be there that no client ever wrote. That needs a record the
-database cannot provide, because the claim is about what the database SAID,
-and the write ahead log is then read for the evidence that it actually
-replayed: the position recovery started from, against the one the control file
-named before the crash, and the position it reached, against the last flush a
-writer saw.
+When a failure hits the database, writers keep committing rows during it.
+Afterwards the command checks that every confirmed commit is still there and
+that no unknown row appeared.
 
-Anything that could not be established is reported as unverified rather than as
-a pass. A fault that was applied and changed nothing is refused, because every
-assertion after it would be measuring a system that never broke.`),
+Anything it could not check is reported as unverified. A failure that changed
+nothing is refused. The command exits non-zero when a finding is set to fail
+under policy in antifailure.yaml.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			o, m, err := orchestratorWithManifest(e, branch)
@@ -104,7 +93,7 @@ assertion after it would be measuring a system that never broke.`),
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&branch, "branch", "", "Branch to break, defaulting to the checked out one")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to break (default: the current branch)")
 	return cmd
 }
 

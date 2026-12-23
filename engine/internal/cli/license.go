@@ -31,16 +31,14 @@ func newLicenseCommand(e *Env) *cobra.Command {
 		Use:   "license",
 		Short: "Show the license status of this installation",
 		Long: strings.TrimSpace(`
-This is the community edition. It has no license and needs none.
+The community edition has no license and needs none. It includes masked
+environments, blocked outside calls, captured email, agents, load tests,
+insights and cleanup. None of it expires.
 
-Everything the engine does is here and stays here: masked environments, sealed
-egress, captured mail, agents, load, insights, and teardown. None of it expires
-and none of it phones home.
-
-A license adds the enterprise edition, which is a separate binary built from
-the ee directory of the same repository: single sign on, SCIM, custom roles,
-SIEM streaming, organization wide policy enforcement, customer owned runtime
-clusters, enterprise secret managers, and billing.`),
+The enterprise edition is a separate program, built from the ee directory of
+the same repository. It adds single sign on, SCIM, custom roles, SIEM streaming,
+organization wide policy, customer owned runtime clusters, enterprise secret
+managers and billing.`),
 	}
 	cmd.AddCommand(newLicenseStatusCommand(e))
 	cmd.AddCommand(newLicenseInstallCommand(e))
@@ -138,7 +136,7 @@ func pluggedIn(r *extension.Registry) []string {
 func newLicenseStatusCommand(e *Env) *cobra.Command {
 	return &cobra.Command{
 		Use:   "status",
-		Short: "What this installation is licensed for",
+		Short: "Show what this installation is licensed for",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			registered := pluggedIn(extension.Default)
@@ -212,7 +210,7 @@ func newLicenseStatusCommand(e *Env) *cobra.Command {
 func newLicenseInstallCommand(e *Env) *cobra.Command {
 	return &cobra.Command{
 		Use:   "install <key>",
-		Short: "Install an enterprise license key",
+		Short: "Show how to set an enterprise license key. Stores nothing",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if status, declared := edition.From(cmd.Context()); declared && status.Name != "community" {
@@ -245,7 +243,7 @@ func newLicenseInstallCommand(e *Env) *cobra.Command {
 func newLicenseRemoveCommand(e *Env) *cobra.Command {
 	return &cobra.Command{
 		Use:   "remove",
-		Short: "Remove the installed license key",
+		Short: "Show how to stop using an enterprise license key",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if status, declared := edition.From(cmd.Context()); declared && status.Name != "community" {

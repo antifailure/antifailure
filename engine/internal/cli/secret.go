@@ -37,19 +37,15 @@ func (e *Env) secretStore() *secrets.FileStore {
 func newSecretCommand(env *Env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "secret",
-		Short: "Store values in the encrypted local store",
+		Short: "Store secrets for your environments in an encrypted file",
 		Long: strings.TrimSpace(`
-The last place the engine looks for a declared variable, after this shell's
-environment and after .env.
+Stores values your services need, such as API keys, in an encrypted file under
+.antifailure. A run looks for a variable in your shell first, then in .env, then
+here. 'af init' adds .antifailure to .gitignore.
 
-The file is encrypted with a key derived from a passphrase, and it lives under
-.antifailure, which 'af init' adds to .gitignore. It is a convenience for a
-workstation and it is not a secret manager for a team: a value here is as safe
-as the passphrase and the disk it is on.
-
-Set AF_SECRET_PASSPHRASE before using it. There is deliberately no default:
-a store encrypted with a passphrase everybody knows is a store that only looks
-encrypted.`),
+Set AF_SECRET_PASSPHRASE before you use it. There is no default passphrase. The
+file is only as safe as the passphrase and your disk. It is meant for one
+machine and does not replace a secret manager for your team.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return cmd.Help()
@@ -67,13 +63,11 @@ func newSecretSetCommand(e *Env) *cobra.Command {
 	var fromStdin bool
 	cmd := &cobra.Command{
 		Use:   "set <name>",
-		Short: "Store a value, read without echo",
+		Short: "Store a value without showing it",
 		Long: strings.TrimSpace(`
-Reads the value from the terminal without echoing it, or from stdin when there
-is no terminal.
-
-It is never taken as an argument. An argument is in the shell history, in the
-process list, and in the CI log of whatever ran it.`),
+Asks for the value without showing it, or reads it from standard input when
+there is no terminal. You cannot pass the value as an argument, because it would
+end up in your shell history and in CI logs.`),
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := args[0]
@@ -101,7 +95,7 @@ process list, and in the CI log of whatever ran it.`),
 		},
 	}
 	cmd.Flags().BoolVar(&fromStdin, "stdin", false,
-		"Read the value from stdin rather than prompting")
+		"Read the value from standard input, without asking")
 	return cmd
 }
 
@@ -110,8 +104,7 @@ func newSecretListCommand(e *Env) *cobra.Command {
 		Use:   "list",
 		Short: "List the names in the store",
 		Long: strings.TrimSpace(`
-Names only. There is no command that prints a stored value: a store that can
-print its contents is one screenshot away from not being a store.`),
+Prints names only. No command prints a stored value.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := checkPassphrase(e); err != nil {
