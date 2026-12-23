@@ -3,6 +3,7 @@ package installps1
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -40,12 +41,13 @@ func TestTheNewestBuildInstallsAndIsNamedAsOne(t *testing.T) {
 		for _, want := range []string{
 			"Checksum verified",
 			"Installed antifailure build " + buildBare + " to ",
-			"To pin this build later: AF_VERSION=" + buildTag,
+			"To pin this build later: $env:AF_VERSION = '" + buildTag + "'; irm https://antifailure.dev/install.ps1 | iex",
 		} {
 			if !strings.Contains(r.out, want) {
 				t.Errorf("the install did not say %q:\n%s", want, r.out)
 			}
 		}
+		s.pinLineSetsTheVersion(t, r.out, buildTag)
 		asked := strings.Join(s.github.paths(), "\n")
 		if !strings.Contains(asked, "/"+repo+"/releases/latest") {
 			t.Errorf("the newest build was not resolved through releases/latest:\n%s", asked)
@@ -55,6 +57,35 @@ func TestTheNewestBuildInstallsAndIsNamedAsOne(t *testing.T) {
 			t.Errorf("the archive for this machine was not downloaded from the build's release, want %s:\n%s", want, asked)
 		}
 	})
+}
+
+// pinLineSetsTheVersion runs the pin line the installer printed, in the same
+// PowerShell, with the download swapped for a line that reports AF_VERSION.
+// The line once read `AF_VERSION=<tag> (irm ... | iex)`, which is sh syntax
+// and not PowerShell at all, so it is run rather than pattern matched.
+func (s *session) pinLineSetsTheVersion(t *testing.T, out, tag string) {
+	t.Helper()
+	const lead = "To pin this build later: "
+	const fetch = "irm https://antifailure.dev/install.ps1 | iex"
+	hint := ""
+	for _, l := range strings.Split(strings.ReplaceAll(out, "\r\n", "\n"), "\n") {
+		if strings.HasPrefix(l, lead) {
+			hint = strings.TrimSpace(strings.TrimPrefix(l, lead))
+		}
+	}
+	if !strings.HasSuffix(hint, fetch) {
+		t.Fatalf("the pin line does not end by running the installer with %q: %q\n%s", fetch, hint, out)
+	}
+	line := strings.TrimSuffix(hint, fetch) + "Write-Output ('pinned=' + $env:AF_VERSION)"
+	cmd := exec.Command(s.host, "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", line)
+	cmd.Env = s.environ()
+	got, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("the printed pin line does not run in %s: %v\n%s\n--- line ---\n%s", s.host, err, got, hint)
+	}
+	if want := "pinned=" + tag; strings.TrimSpace(string(got)) != want {
+		t.Errorf("the printed pin line left AF_VERSION as %q, want %q\n--- line ---\n%s", strings.TrimSpace(string(got)), want, hint)
+	}
 }
 
 // Every accepted pin downloads the archive its release names, and none of them
@@ -147,7 +178,10 @@ func TestTheScriptKeepsTheBuildPatternAndWords(t *testing.T) {
 		`'^build-([0-9]{8}-[0-9]{6}-[0-9a-f]{7})\z'`,
 		"Installed antifailure build $Bare to $target",
 		"Installed antifailure $Bare to $target",
-		"To pin this build later: AF_VERSION=$Tag",
+		// The backtick keeps $env:AF_VERSION literal in the printed line. Without
+		// it PowerShell expands the variable, which is empty, and the reader is
+		// told to run ` = 'build-...'`.
+		"Say \"To pin this build later: `$env:AF_VERSION = '$Tag'; irm https://antifailure.dev/install.ps1 | iex\"",
 	} {
 		if !strings.Contains(script, want) {
 			t.Errorf("install.ps1 does not contain %q", want)
