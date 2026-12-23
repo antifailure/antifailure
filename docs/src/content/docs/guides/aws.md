@@ -12,6 +12,10 @@ for `s3.amazonaws.com` itself. The code that runs is the code that ships: no
 `AWS_ENDPOINT_URL`, no client constructed differently in tests, no branch on an
 environment variable. Select the emulator in the manifest's egress rules.
 
+**One limit today: a client that uses HTTP/2 is refused.** The sidecar answers for
+an emulated host over HTTP/1.1 only, and gives a 403 over HTTP/2. The AWS SDK for Go
+v2 asks for HTTP/2 by default.
+
 ## Select the AWS emulator
 
 ```yaml
@@ -127,7 +131,8 @@ one: a library is free to ignore them, and the AWS SDK for JavaScript ignores
 them entirely, so `HTTPS_PROXY` does nothing for a Node application. The one
 that always holds is the network. Every external name resolves to the sidecar,
 the sidecar terminates TLS with a certificate authority the environment already
-trusts, and a client that reads no variable at all still arrives there. A
+trusts, and a client that reads no variable at all still arrives there. The sidecar
+then answers it if it speaks HTTP/1.1. A
 service that somehow bypassed both has nowhere to send the packet, because the
 inner network has no route out.
 
@@ -198,8 +203,12 @@ production exists nowhere in the twin until something puts it there, and an
 application that reads its own bucket on startup meets an emulator that has
 none.
 
-`af up` creates the resources production's infrastructure as code declares,
-inside the emulator, before any service starts. The requests go through the
+**`af up` does not create them yet.** Create the buckets, queues and tables your
+application needs from a migration or a startup step.
+
+The code that would create them from your infrastructure code exists and is tested,
+and `af up` does not use it. The rest of this section says what that code covers.
+The requests go through the
 environment's own sidecar at the provider's own hostname, so what is exercised
 is the route the application has. A hostname the egress policy does not route to
 this emulator is reported refused rather than created somewhere else, because

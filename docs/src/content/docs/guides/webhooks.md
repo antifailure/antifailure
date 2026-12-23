@@ -1,6 +1,6 @@
 ---
 title: Webhooks
-description: Inbound callbacks reach an environment that has no public address.
+description: Send a signed provider event to an environment that has no public address.
 sidebar:
   order: 6
 ---
@@ -10,8 +10,10 @@ something in between, every flow that waits for a callback stops halfway: a
 checkout that never completes, a subscription that never activates, a webhook
 handler nothing has ever exercised.
 
-A rule with a `webhook_path` closes that loop. When a sandboxed provider emits
-an event, it is delivered to that path on the service that owns it.
+You send the event yourself with `af webhook trigger`. It is signed and posted to
+the `webhook_path` of the provider's rule. It goes to the first service that has an
+address, or to the one you name with `--service`. Events that the real sandbox
+emits are not forwarded into the environment.
 
 ```yaml
 egress:
@@ -24,8 +26,9 @@ egress:
 
 ## Signatures verify
 
-The delivery is signed the way the provider signs it, with the sandbox signing
-secret, so your existing verification code runs and passes. A webhook handler
+Stripe and GitHub events are signed the way the provider signs them, with the
+environment's signing secret, so your existing verification code runs and passes.
+Resend events do not pass Resend's own verification yet. A webhook handler
 that skips verification in previews is a handler nobody has tested, and the
 first time it matters is in production.
 
@@ -90,15 +93,12 @@ long as the file is there, and the engine refuses a value that carries one.
 AF-NET-012 The webhook could not be delivered to web: connection refused.
 ```
 
-The service was not accepting connections when the event arrived. Usually the
-event was emitted during startup, before the service was ready. Setting
-`health_path` to something that answers only when the application is genuinely
-ready is what fixes it, rather than a longer timeout.
+The service was not accepting connections when the event was sent. Check that it is
+running with `af status`, and read its output with `af logs <service>`.
 
-A 4xx or 5xx from your handler is not this error. That is delivered and
-recorded, and `af net log` shows the status, because a handler that returns 500
-is a bug in the handler and reporting it as a delivery failure would point at
-the wrong place.
+A 4xx or 5xx from your handler ends with the same code. The message then gives the
+status, as in `the application answered 500`, and the command prints the last lines
+of the response.
 
 ## Retries
 
@@ -111,18 +111,15 @@ af webhook trigger stripe invoice.paid --set event_id=evt_retry_1
 af webhook trigger stripe invoice.paid --set event_id=evt_retry_1
 ```
 
+This works for Stripe and GitHub. Every Resend event carries the same identifier.
+
 `event_id` is the one `--set` name that is not a payload field. The MCP tool
 `send_webhook_event` takes it the same way, in `fields`.
 
 ## Replaying
 
-```sh
-af net log              # every decision, including deliveries and what answered
-af net log --blocked    # only what was refused
-```
-
-Every delivery is recorded, so a handler that failed can be examined against
-exactly what it received rather than against what you think it received.
+Run the same `af webhook trigger` command again. Deliveries are not recorded, and
+`af net log` does not list them: it holds only the requests your services sent out.
 
 ## Scheduled routes
 
@@ -176,9 +173,8 @@ yet.
 
 ## Capture and mock modes
 
-`capture` records outbound calls and does not generate events. `mock` answers
-from a fixture pack, and a pack may include events to deliver, which is how a
-provider with no sandbox still exercises a callback path.
+`capture` records outbound calls and `mock` answers them from a fixture pack.
+Neither sends events. Use `af webhook trigger` beside them.
 
 Related: [egress](/docs/concepts/egress), [mocking](/docs/guides/mocking),
 [sandbox credentials](/docs/guides/sandbox).

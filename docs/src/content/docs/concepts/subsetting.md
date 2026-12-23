@@ -87,7 +87,7 @@ Those keys are deferred, and put right after the load:
 - Where it is **required**, the row is removed, because a row that cannot be
   loaded is worse than a row that is not there.
 
-Both are counted and reported. Nothing is repaired quietly.
+Each repaired key is printed during the refresh, without the number of rows.
 
 The repair runs to a fixed point over **every** key, not only the deferred ones,
 because one repair can create work for another: removing a project whose lead
@@ -110,9 +110,8 @@ declared:
         to: public.employees.id
 ```
 
-Declared relationships are followed exactly like real ones and reported
-separately, because a wrong one produces a broken subset and the schema cannot
-catch it.
+Declared relationships are followed exactly like real ones. Check them with care: a
+wrong one produces a broken subset and the schema cannot catch it.
 
 ## The row budget
 
@@ -134,8 +133,9 @@ Two consequences follow from that, and both are stated rather than hidden:
 
 ## Sequences
 
-After the copy, every sequence is moved past the largest value that arrived,
-plus a margin.
+After the copy, each sequence that a copied table owns is moved past the largest
+value that arrived, plus a margin. A sequence no table owns continues from
+production's value.
 
 Past rather than to: the rows above the largest one copied still exist in
 production and will exist in the next refresh. A golden whose sequence sits
@@ -146,14 +146,15 @@ somebody is reading a bug report and wondering which is which.
 
 ## What it does to your production database
 
-Nothing. Every read happens inside one read-only, repeatable-read transaction.
+Nothing. Every row is read inside one read-only, repeatable-read transaction. The
+schema is read just before it, on its own connection.
 
 - **Read only**, because `seed_where` is SQL out of a manifest, and a manifest
   is a file somebody can open a pull request against. A predicate that tries to
   write fails rather than writing.
 - **Repeatable read**, because a parent selected from one snapshot and a child
   from a later one is a subset whose references do not resolve through no fault
-  of the plan. One snapshot for the whole run.
+  of the plan. One snapshot covers every row.
 - **Nothing is created on the source**, not even a temporary table. The
   selection is a chain of materialized common table expressions inside the
   `COPY` itself, which also means it works against a read-only replica, which is
@@ -186,13 +187,14 @@ rows of the same real data.
 Masking's `link` groups still map consistently across the reduced set, because
 they are computed from the values, not from the row count.
 
-## Seeing the plan before running it
+## Checking the settings before running it
 
 ```
 af explain
 ```
 
-shows the effective subset block with every default resolved.
+shows the seed table, the row cap and how many levels of dependents are followed.
+There is no way to see the table by table plan before a refresh.
 
 A refresh prints what it did as it goes: the tables in dependency order with
 their row counts, anything repaired, anything that arrived empty, and any table

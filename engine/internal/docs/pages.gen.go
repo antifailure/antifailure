@@ -532,9 +532,9 @@ report without another full run.
 
 ## Draft what is missing
 
-` + "`" + `af coverage --draft` + "`" + ` drafts a workflow for each group of page routes no run has
-reached. ` + "`" + `af init` + "`" + ` does the same at the start: beside the three templated
-workflows, it adds up to five stubs for the page groups it finds, tagged ` + "`" + `draft` + "`" + `.
+` + "`" + `af coverage --draft` + "`" + ` drafts a workflow for each group of page routes the last run
+did not reach. ` + "`" + `af init` + "`" + ` does the same at the start: beside the one to three
+templated workflows, it adds up to five stubs for the page groups it finds, tagged ` + "`" + `draft` + "`" + `.
 
 A group is the first static segment of a page's path. ` + "`" + `/pricing` + "`" + ` and
 ` + "`" + `/pricing/faq` + "`" + ` are one group, ` + "`" + `/` + "`" + ` is the group ` + "`" + `home` + "`" + `, and the stub opens the
@@ -545,17 +545,20 @@ A person copies a stub in after they have written its ` + "`" + `expect` + "`" +
 
 The limits are part of the feature:
 
-- A stub is a starting point for a person, not a test. It has no ` + "`" + `expect` + "`" + `, and
-  nothing runs it as a check until one is written.
+- A stub is a starting point for a person. It has no ` + "`" + `expect` + "`" + `, so it cannot pass.
+  Once it is in ` + "`" + `antifailure.yaml` + "`" + `, ` + "`" + `af test` + "`" + ` does run it. The result is
+  ` + "`" + `unverified` + "`" + `, or a failure if the page answers with an error. The stubs ` + "`" + `af init` + "`" + `
+  writes are already in that file, so write their ` + "`" + `expect` + "`" + ` or delete them.
 - A group that has only dynamic pages, such as ` + "`" + `/posts/[id]` + "`" + `, is not drafted,
   because the page cannot be opened without an example id. The report names the
   pages so a workflow can be written by hand.
-- A group that a workflow already starts in is reported as covered, and a
-  workflow with the same name is never overwritten or duplicated.
+- A group is reported as covered when a workflow already starts at the page the
+  stub would open. A workflow with the same name is never overwritten or duplicated.
 - A page behind sign in is recognized only when a Next.js ` + "`" + `middleware` + "`" + ` file
   declares it in its ` + "`" + `matcher` + "`" + `. A matcher that covers almost every path gives
   no list of protected pages, and the output says so. A stub for a page under a
-  protected prefix gets the ` + "`" + `member` + "`" + ` persona; the others get the persona every
+  protected prefix gets the ` + "`" + `member` + "`" + ` persona, or the first one declared when there is
+  no ` + "`" + `member` + "`" + `; the others get the persona every
   workflow without one gets.
 `,
 	"concepts/detection.md": `---
@@ -961,8 +964,9 @@ but never hides a real workflow, invariant or policy failure.
 
 ## An exploration cannot fail your build
 
-` + "`" + `af explore` + "`" + ` reports ` + "`" + `pass` + "`" + ` unless it could not run at all, and it exits zero
-either way. That is deliberate.
+` + "`" + `af explore` + "`" + ` reports ` + "`" + `pass` + "`" + `, or ` + "`" + `blocked` + "`" + ` when a goal could not be explored, and it
+exits zero for both. If it cannot start, for example because no environment is up, it
+exits with an error.
 
 Nobody declared what the application should do on the pages an exploration
 wanders onto. A run that noticed people would hesitate at a control has not
@@ -1114,9 +1118,9 @@ card. Nothing it types can reach a real inbox, handset or processor.
 
 A form submitted with GET puts every field in the address bar, and that address
 travels into a finding and into a pull request comment. So anything the agent
-typed is replaced with ` + "`" + `[typed]` + "`" + ` in every URL it reports. It knows exactly what
-it typed, which is what makes that precise rather than a guess at what looks
-sensitive.
+typed is removed from every URL it reports. The URL keeps its path and the names of
+its parameters, without their values. A part of the path that the agent typed becomes
+` + "`" + `:token` + "`" + `.
 
 ## Evidence
 
@@ -1615,8 +1619,7 @@ sidebar:
 
 Run ` + "`" + `af test` + "`" + `. That is all there is to do.
 
-Along with your workflows it maps the application, starting from the pages your
-change reaches, and inspects the interface as people meet it. A page passes
+Along with your workflows it maps the application, and inspects the interface as people meet it. A page passes
 because it was measured, and never because the right words were on it. No model
 is asked anything, so there is no key to set and no cost beyond a browser's
 time.
@@ -1626,14 +1629,18 @@ comment.
 
 ## What it does
 
-**It starts at your change.** The files in the diff are followed through their
-imports to the pages that use them, so a change to a button reaches every page
-that shows it.
+**It puts your change first.** It maps the application from the start page, and then
+inspects the pages your change reaches before the others. In a Next.js project the
+source files in the diff are followed through their imports to the pages that use
+them, so a change to a button reaches every page that shows it. A changed page that
+no link leads to is listed as not reached. In another framework, or when only a
+stylesheet changed, it has no changed pages to put first.
 
 **It maps every flow.** A state is a place somebody can stand: a page, an open
 dialog, a chosen tab, the third step of a form. Every control in every state is
 used once, and forms are really submitted, both filled in and empty. Orders 17
-and 18 count as one place.
+and 18 count as one place. It maps up to 60 states, eight steps deep, and inspects the
+20 nearest your change. The report says what was left out.
 
 **Then it keeps going.** Something can work where you changed it and break
 something else, so it walks on from the change in every order: invite somebody,
@@ -1695,8 +1702,8 @@ browser's bar, an animation that lays the page out on every frame, a shared link
 with no picture. Those are advice and never fail anything.
 
 Many simulated people arrive from one address, so an application with a rate
-limit may answer 429. Each of those requests is made again after the wait the
-application asks for, and the report says how many there were.
+limit may answer 429. Each refused ` + "`" + `GET` + "`" + ` is made again after the wait the application
+asks for, and the report says how many there were. A refused form is not sent again.
 
 An application that answers 502, 503 or 504 just after its environment kept it
 from reaching a blocked host is a warning that names the host. A 500 at that
@@ -1759,7 +1766,7 @@ anybody.
 | ` + "`" + `auth` + "`" + ` | Whether each declared persona actually has a row in the branch, and whether the way it signs in can be carried out here. |
 | ` + "`" + `runtime` + "`" + ` | Where the environment runs. |
 | ` + "`" + `traffic` + "`" + ` | Which routes a load run would actually send, measured against the committed traffic profile of what production served, and how fast it sends against production's own rate. With no profile both are ` + "`" + `unmeasured` + "`" + ` and say so: four routes somebody wrote by hand used to report as a reproduction of production's traffic. |
-| ` + "`" + `datastores` + "`" + ` | Every datastore in the environment other than the primary database, and whether anything reproduced its contents. One the manifest declares ` + "`" + `golden` + "`" + ` and this environment branched reports what the branch holds and which golden it came from, the way ` + "`" + `database` + "`" + ` does. One declared ` + "`" + `golden` + "`" + ` that nothing branched is ` + "`" + `absent` + "`" + `. The others are ` + "`" + `unmeasured` + "`" + ` by name. |
+| ` + "`" + `datastores` + "`" + ` | Every datastore in the environment other than the primary database, and whether anything reproduced its contents. One the manifest declares ` + "`" + `golden` + "`" + ` and this environment branched reports what the branch holds and which golden it came from, the way ` + "`" + `database` + "`" + ` does. One declared ` + "`" + `golden` + "`" + ` that nothing branched is ` + "`" + `absent` + "`" + `. One declared ` + "`" + `empty` + "`" + `, ` + "`" + `derived` + "`" + ` or ` + "`" + `topics_only` + "`" + ` is ` + "`" + `substituted` + "`" + ` when the environment did what it asks. |
 | ` + "`" + `topology` + "`" + ` | How many instances of each service are running, against how many the manifest asked for. |
 
 Nothing is estimated and nothing is a constant somebody typed because the
@@ -1801,11 +1808,10 @@ The cases that produce it today:
   answers depends on the host the application reaches.
 - A persona created through a provider's own API rather than in the branch,
   which nothing here can read without calling it.
-- A datastore other than the primary database whose declared stance is not
-  ` + "`" + `golden` + "`" + `. Nothing here starts a second store, rebuilds one from the branch or
-  creates a topic in one, so whether an ` + "`" + `empty` + "`" + ` store came up empty on purpose
-  is genuinely unknown. A store declared ` + "`" + `golden` + "`" + ` is not in this list: it is
-  ` + "`" + `absent` + "`" + `, and the next section says why.
+- A ` + "`" + `derived` + "`" + ` or ` + "`" + `topics_only` + "`" + ` datastore whose rebuild or topic command this
+  environment's run did not record. Run ` + "`" + `af up` + "`" + ` again.
+- A datastore left to a ` + "`" + `provider` + "`" + `, when no service has its name. Nothing here
+  starts it or asks about it.
 - A service that names no instance count, in the ` + "`" + `topology` + "`" + ` dimension. It runs
   one because one is what an omitted key means, not because anything compared
   that against production.
@@ -1835,9 +1841,11 @@ and about neither. One averaged number hides whichever of those is yours,
 which is why the score comes after the table and carries its own definition
 every time it is printed.
 
-## Third party reproduction is mostly low today, and says so
+## Third party hosts and mock packs
 
-Only one mock pack ships, for Stripe. A host in ` + "`" + `mock` + "`" + ` mode with no pack
+Twelve mock packs ship: ` + "`" + `anthropic` + "`" + `, ` + "`" + `azure-speech` + "`" + `, ` + "`" + `elevenlabs` + "`" + `, ` + "`" + `fal` + "`" + `,
+` + "`" + `instagram` + "`" + `, ` + "`" + `linkedin` + "`" + `, ` + "`" + `openai` + "`" + `, ` + "`" + `replicate` + "`" + `, ` + "`" + `stripe` + "`" + `, ` + "`" + `tiktok` + "`" + `, ` + "`" + `x` + "`" + ` and
+` + "`" + `youtube` + "`" + `. A host in ` + "`" + `mock` + "`" + ` mode with no pack
 answering it is ` + "`" + `absent` + "`" + `, and the report says exactly that: every request to it
 is refused with a 404. A host in ` + "`" + `mock` + "`" + ` mode with a pack that keeps what was
 created is a better reproduction than one whose pack returns canned answers,
@@ -2001,8 +2009,12 @@ the dimension before an ` + "`" + `af up` + "`" + ` that branches it fails with 
 is a fact about the environment. A store the environment did branch has its
 provenance measured and its data reported as an unknown, so requiring the
 dimension takes it to ` + "`" + `AF-FID-002` + "`" + ` naming the ` + "`" + `data` + "`" + ` component, which is the
-honest answer rather than a pass. Any store on another stance is unmeasured and
-takes the whole dimension to ` + "`" + `AF-FID-002` + "`" + ` naming it, for the same reason.
+honest answer rather than a pass. A store on another stance that did what it asks
+counts as not reproduced.
+
+With a second store the dimension also has a ` + "`" + `cross store` + "`" + ` line, which says whether
+one person is masked the same way in every store. While that is unmeasured the
+result is ` + "`" + `AF-FID-002` + "`" + `. It needs two datastores that name a ` + "`" + `source_url_env` + "`" + `.
 
 ` + "`" + `topology` + "`" + ` is measurable for every service that names an instance count, and a
 count that is short fails with ` + "`" + `AF-FID-001` + "`" + `. A manifest where some service
@@ -2884,9 +2896,9 @@ that was never about the mechanism.
 
 ## Priority
 
-A pull request marked ready for review is worth more than a draft, and a
-re-run of a branch that already has an environment is worth less than a branch
-with none. The scheduler knows both.
+Work has three priorities: interactive for pull requests, then scheduled, then batch
+for load runs. A newer run on a branch replaces an older one that is still waiting.
+Drafts are not treated differently.
 
 ## Capacity
 
@@ -2926,9 +2938,8 @@ sidebar:
 ---
 
 A security check is an ordinary finding in a new namespace. It rehearses the
-change against the sanitized twin the rest of the product already builds, at
-exactly the routes, screens and boundaries the diff touched, and folds what it
-finds into the same verdict, exit code and pull request comment every other
+change against the sanitized twin the rest of the product already builds, and folds
+what it finds into the same verdict, exit code and pull request comment every other
 check uses. There is no second pipeline and no second report.
 
 ## What a finding carries, and what it never does
@@ -2950,24 +2961,29 @@ from real data, so the one place a value must not travel is out of the run.
 A docs only or test only change routes no security family, exactly as it routes
 no workflow today, which is what keeps the check fast. A change to a route runs
 the families that read a route; a change to a guard, a policy or a migration
-runs the families that read who may do what. The router names the units it
-routed, each carrying the facts that produced it, so the reasoning is auditable
-rather than a black box.
+runs the families that read who may do what.
+
+The diff decides which families run. Some of them then test only what changed. Others
+look at everything the run reached: the injection checks try every route the
+exploration found. The report does not list which parts were chosen or why.
 
 A change to who may do what is its own surface, ` + "`" + `auth` + "`" + `, and it is deliberately
 broad: authentication and authorization middleware, route guards, the
-organisation policy package, the entitlement catalogue, licence gating and the
-extension request shape all route there. A control is as often evaded by an
+organisation policy package, the entitlement catalogue and licence gating all route
+there. A control is as often evaded by an
 absent rule as by a wrong one, so a change anywhere near the security edge is
 treated as a security change rather than as ordinary code.
 
 ## Configuring what a finding does
 
-Every security key is a ` + "`" + `security.<family>.<rule>` + "`" + ` entry in the manifest's
-` + "`" + `policy` + "`" + ` block, and it takes the same three levels every other policy key does. Each
-key becomes available when its family lands, so once the authz family ships you
-set ` + "`" + `security.authz.idor` + "`" + ` to ` + "`" + `fail` + "`" + `, ` + "`" + `warn` + "`" + ` or ` + "`" + `ignore` + "`" + ` in ` + "`" + `policy` + "`" + ` just as you
-set any other key.
+Put security keys in the ` + "`" + `security` + "`" + ` map inside ` + "`" + `policy` + "`" + `, with the full name of the
+rule. Each takes ` + "`" + `fail` + "`" + `, ` + "`" + `warn` + "`" + ` or ` + "`" + `ignore` + "`" + `:
+
+` + "`" + "`" + "`" + `yaml
+policy:
+  security:
+    security.authz.idor: fail
+` + "`" + "`" + "`" + `
 
 A finding at ` + "`" + `fail` + "`" + ` stops the merge, one at ` + "`" + `warn` + "`" + ` is reported and the check
 still passes, and one at ` + "`" + `ignore` + "`" + ` is dropped. A level the manifest does not
@@ -2986,8 +3002,10 @@ The catalog carries both, and the rule's own key decides which one applies.
 
 ## Reading findings from a coding agent
 
-The ` + "`" + `read_security_findings` + "`" + ` tool projects the security findings out of a run
-already in the store, grouped by family and filterable by level and location.
+The ` + "`" + `read_security_findings` + "`" + ` tool returns the security findings of a stored run,
+grouped by family and filterable by level and location. Today those are only the
+database security findings of a migration rehearsal. The other families run in
+` + "`" + `af ci` + "`" + `, and their findings are in its report.
 It returns the rule, the level, the title, the bounded description, the fix and
 the location, and never a value, so the loop is read a finding, read its fix
 and its location, change the code, re-run the rehearsal, and read again.
@@ -3340,7 +3358,7 @@ Those keys are deferred, and put right after the load:
 - Where it is **required**, the row is removed, because a row that cannot be
   loaded is worse than a row that is not there.
 
-Both are counted and reported. Nothing is repaired quietly.
+Each repaired key is printed during the refresh, without the number of rows.
 
 The repair runs to a fixed point over **every** key, not only the deferred ones,
 because one repair can create work for another: removing a project whose lead
@@ -3363,9 +3381,8 @@ declared:
         to: public.employees.id
 ` + "`" + "`" + "`" + `
 
-Declared relationships are followed exactly like real ones and reported
-separately, because a wrong one produces a broken subset and the schema cannot
-catch it.
+Declared relationships are followed exactly like real ones. Check them with care: a
+wrong one produces a broken subset and the schema cannot catch it.
 
 ## The row budget
 
@@ -3387,8 +3404,9 @@ Two consequences follow from that, and both are stated rather than hidden:
 
 ## Sequences
 
-After the copy, every sequence is moved past the largest value that arrived,
-plus a margin.
+After the copy, each sequence that a copied table owns is moved past the largest
+value that arrived, plus a margin. A sequence no table owns continues from
+production's value.
 
 Past rather than to: the rows above the largest one copied still exist in
 production and will exist in the next refresh. A golden whose sequence sits
@@ -3399,14 +3417,15 @@ somebody is reading a bug report and wondering which is which.
 
 ## What it does to your production database
 
-Nothing. Every read happens inside one read-only, repeatable-read transaction.
+Nothing. Every row is read inside one read-only, repeatable-read transaction. The
+schema is read just before it, on its own connection.
 
 - **Read only**, because ` + "`" + `seed_where` + "`" + ` is SQL out of a manifest, and a manifest
   is a file somebody can open a pull request against. A predicate that tries to
   write fails rather than writing.
 - **Repeatable read**, because a parent selected from one snapshot and a child
   from a later one is a subset whose references do not resolve through no fault
-  of the plan. One snapshot for the whole run.
+  of the plan. One snapshot covers every row.
 - **Nothing is created on the source**, not even a temporary table. The
   selection is a chain of materialized common table expressions inside the
   ` + "`" + `COPY` + "`" + ` itself, which also means it works against a read-only replica, which is
@@ -3439,13 +3458,14 @@ rows of the same real data.
 Masking's ` + "`" + `link` + "`" + ` groups still map consistently across the reduced set, because
 they are computed from the values, not from the row count.
 
-## Seeing the plan before running it
+## Checking the settings before running it
 
 ` + "`" + "`" + "`" + `
 af explain
 ` + "`" + "`" + "`" + `
 
-shows the effective subset block with every default resolved.
+shows the seed table, the row cap and how many levels of dependents are followed.
+There is no way to see the table by table plan before a refresh.
 
 A refresh prints what it did as it goes: the tables in dependency order with
 their row counts, anything repaired, anything that arrived empty, and any table
@@ -3833,7 +3853,7 @@ when, the command this kind runs has no flag for it.
 | ` + "`" + `--duration` + "`" + ` | yes | refused | refused | refused | yes |
 | ` + "`" + `--scale` + "`" + ` | yes | refused | refused | refused | refused |
 | ` + "`" + `--seed` + "`" + ` | yes, a number | yes, a number | refused | yes, free text | yes, a number |
-| ` + "`" + `--concurrency` + "`" + ` | refused | yes | refused | refused | yes, as a client count |
+| ` + "`" + `--concurrency` + "`" + ` | refused | yes | accepted, with no effect yet | refused | yes, as a client count |
 
 An empty selection is refused for ` + "`" + `http_scenario` + "`" + ` and ` + "`" + `exploration` + "`" + `, because
 those commands would then run everything the manifest declares, and a manifest
@@ -3853,12 +3873,11 @@ so running all of them is the ordinary request rather than a different one.
 | torn down with resources still standing | 10 |
 | a refused knob | 2 |
 
-The row that differs from ` + "`" + `af test` + "`" + ` on purpose is the third. ` + "`" + `af test` + "`" + ` exits 0
-on ` + "`" + `unverified` + "`" + ` and does not count ` + "`" + `blocked` + "`" + ` against a run, which means a job
-gating on its exit code cannot tell "the tests passed" from "nothing was
-tested". A workload is a job somebody gates on, so a run that measured nothing
-gets its own non-zero code and its own error, ` + "`" + `AF-WLD-013` + "`" + `, separate from the
-one a real failure gets.
+The row that differs from ` + "`" + `af test` + "`" + ` on purpose is the third. ` + "`" + `af test` + "`" + ` exits 9 when
+nothing at all was verified, and 0 when some workflows passed and others were
+` + "`" + `blocked` + "`" + ` or ` + "`" + `unverified` + "`" + `. A workload that ends ` + "`" + `blocked` + "`" + ` or ` + "`" + `unverified` + "`" + ` always gets
+a non-zero code and its own error, ` + "`" + `AF-WLD-013` + "`" + `, separate from the one a real failure
+gets.
 
 ## Cancellation, deadlines and teardown
 
@@ -3906,9 +3925,8 @@ recorded as *abandoned* at its deadline, and abandoned and failed are different
 sentences: a failure is something the engine reported, and abandoned is the
 control plane admitting it never heard.
 
-The run **reports what it measured**. The payload is the same document
-` + "`" + `--result` + "`" + ` writes, so the artifact your job uploads and the numbers the console
-draws cannot disagree. A report that cannot be delivered is spooled to disk
+The run **reports what it measured**. The payload has the same measurements as the
+document ` + "`" + `--result` + "`" + ` writes, without the engine's raw output. A report that cannot be delivered is spooled to disk
 rather than dropped, and the next ` + "`" + `af` + "`" + ` command on that machine sends it.
 
 A cancel pressed in the console rides back on that same heartbeat, so it reaches
@@ -3973,7 +3991,8 @@ af workload compare baseline.json candidate.json
 ` + "`" + "`" + "`" + `
 
 Two result documents of the same kind, differenced: the run wide numbers, every
-route on either side, and every threshold whose verdict changed. A threshold
+route on either side, and every threshold whose verdict changed. The terminal prints
+how many thresholds got worse, and ` + "`" + `-o json` + "`" + ` lists each change. A threshold
 that went from ` + "`" + `pass` + "`" + ` to anything else is counted as a regression; one that went
 from ` + "`" + `unverified` + "`" + ` to ` + "`" + `fail` + "`" + ` is reported as changed and not as a regression,
 because it was never passing.
@@ -7514,6 +7533,10 @@ for ` + "`" + `s3.amazonaws.com` + "`" + ` itself. The code that runs is the cod
 ` + "`" + `AWS_ENDPOINT_URL` + "`" + `, no client constructed differently in tests, no branch on an
 environment variable. Select the emulator in the manifest's egress rules.
 
+**One limit today: a client that uses HTTP/2 is refused.** The sidecar answers for
+an emulated host over HTTP/1.1 only, and gives a 403 over HTTP/2. The AWS SDK for Go
+v2 asks for HTTP/2 by default.
+
 ## Select the AWS emulator
 
 ` + "`" + "`" + "`" + `yaml
@@ -7629,7 +7652,8 @@ one: a library is free to ignore them, and the AWS SDK for JavaScript ignores
 them entirely, so ` + "`" + `HTTPS_PROXY` + "`" + ` does nothing for a Node application. The one
 that always holds is the network. Every external name resolves to the sidecar,
 the sidecar terminates TLS with a certificate authority the environment already
-trusts, and a client that reads no variable at all still arrives there. A
+trusts, and a client that reads no variable at all still arrives there. The sidecar
+then answers it if it speaks HTTP/1.1. A
 service that somehow bypassed both has nowhere to send the packet, because the
 inner network has no route out.
 
@@ -7700,8 +7724,12 @@ production exists nowhere in the twin until something puts it there, and an
 application that reads its own bucket on startup meets an emulator that has
 none.
 
-` + "`" + `af up` + "`" + ` creates the resources production's infrastructure as code declares,
-inside the emulator, before any service starts. The requests go through the
+**` + "`" + `af up` + "`" + ` does not create them yet.** Create the buckets, queues and tables your
+application needs from a migration or a startup step.
+
+The code that would create them from your infrastructure code exists and is tested,
+and ` + "`" + `af up` + "`" + ` does not use it. The rest of this section says what that code covers.
+The requests go through the
 environment's own sidecar at the provider's own hostname, so what is exercised
 is the route the application has. A hostname the egress policy does not route to
 this emulator is reported refused rather than created somewhere else, because
@@ -7759,9 +7787,9 @@ sidebar:
 ---
 
 On Azure, the runtime to use is ` + "`" + `kubernetes` + "`" + ` on AKS. Antifailure does not run
-on raw Azure Container Apps, and
-` + "`" + `runtime.provider: aca` + "`" + ` in a manifest exits with the reason rather than with a
-list of the runtimes that do exist.
+on raw Azure Container Apps. In the enterprise build, ` + "`" + `runtime.provider: aca` + "`" + ` stops
+with the reason. The community build says it has no such runtime and lists the ones
+it has.
 
 This page is that reason. It is here rather than in a release note because
 "Container Apps is not supported" reads like a roadmap item, and this is not
@@ -7844,9 +7872,12 @@ behind this page reports three values and not two.
 
 ## What is shipped instead
 
-` + "`" + `runtime.provider: aca` + "`" + ` reaches an enumeration of twelve egress paths out of a
-Container Apps replica, each with a verdict of ` + "`" + `closed` + "`" + `, ` + "`" + `open` + "`" + ` or ` + "`" + `unproven` + "`" + `,
-and a refusal carrying the whole report. **Eight are closed by the configuration
+In the enterprise build, ` + "`" + `runtime.provider: aca` + "`" + ` reaches an enumeration of twelve
+egress paths out of a Container Apps replica, each with a verdict of ` + "`" + `closed` + "`" + `, ` + "`" + `open` + "`" + `
+or ` + "`" + `unproven` + "`" + `. The refusal carries the whole report once these variables describe
+your network: ` + "`" + `AF_ACA_REGION` + "`" + `, ` + "`" + `AF_ACA_RESOURCE_GROUP` + "`" + `, ` + "`" + `AF_ACA_VNET_NAME` + "`" + `,
+` + "`" + `AF_ACA_VNET_CIDR` + "`" + `, ` + "`" + `AF_ACA_SUBNET_CIDR` + "`" + `, ` + "`" + `AF_ACA_REGISTRY` + "`" + ` and ` + "`" + `AF_ACA_FIREWALL_IP` + "`" + `.
+Without them it names the ones that are missing. **Eight are closed by the configuration
 the runtime would generate, three are open, and one is unproven.**
 
 ` + "`" + `unproven` + "`" + ` is never counted as ` + "`" + `closed` + "`" + `. The instance metadata address at
@@ -7867,9 +7898,8 @@ Use ` + "`" + `runtime.provider: kubernetes` + "`" + ` against AKS. It makes the
 argument there as on any other cluster: a probe tries to get out before any
 application image starts, and a cluster that does not enforce the policy is
 refused. What has not happened is a run on AKS. The Kubernetes runtime has been
-run against k3s and nowhere else, it is recorded as ` + "`" + `written` + "`" + ` rather than
-` + "`" + `proven` + "`" + `, and its own page says why, including the window after a pod starts
-that the probe does not close. AKS is the recommendation because it is where
+run against k3s and nowhere else, and it is recorded as ` + "`" + `written` + "`" + ` rather than
+` + "`" + `proven` + "`" + `. AKS is the recommendation because it is where
 most organisations on Azure already run containers, not because it was measured.
 
 See [The Kubernetes runtime](/docs/guides/kubernetes-runtime).
@@ -7918,8 +7948,7 @@ blob, queue and table are registered separately against the same image.
 The shape turned out better than the constraint that produced it. An
 environment starts the emulators its egress rules name, so a manifest that
 touches blob only starts one container and pays for one, and a refusal is
-written per service: a request to Azure Files is refused with Files named,
-rather than with "Azure" named.
+written per host: a request to Azure Files is refused with its hostname named.
 
 ## The account name travels in the host
 
@@ -7929,16 +7958,16 @@ hosted S3 URL carries the bucket. The sidecar rewrites the destination and
 **preserves the Host header**, and Azurite reads the account out of that header
 when the host is a name rather than an address.
 
-So nothing needs to tell Azurite which account it is serving through a flag.
-` + "`" + `AZURITE_ACCOUNTS` + "`" + ` is deliberately not set, because the account an environment
-needs is whichever one its substituted credential names, and that is a property
-of the manifest rather than of this build.
+Azurite serves one account here, ` + "`" + `devstoreaccount1` + "`" + `, with the development key
+Microsoft publishes. Give your application that account name and key in the
+environment. ` + "`" + `AZURITE_ACCOUNTS` + "`" + ` is not set, so an application with another account
+name written into its code does not work against the emulator.
 
-The credential is substituted, not passed through. A request signed with a key
-the environment recognises as live is refused before it leaves, and the
-emulator has no route out in any case: it attaches to the environment's inner
-network, which is created ` + "`" + `internal` + "`" + `, so having nowhere to send a credential is
-a property of the network rather than a promise.
+The credential your application sends is passed to the emulator unchanged. A Shared
+Key request carries a signature and not the key, so the sidecar cannot tell whether
+the key behind it is a live one. The emulator has no route out: it attaches to the
+environment's inner network, which is created ` + "`" + `internal` + "`" + `, so a credential it
+receives goes no further.
 
 ## What it costs per environment
 
@@ -8009,22 +8038,16 @@ Microsoft publishes an emulator for it and this build does not start one, for
 two measured reasons and one that is not about cost at all.
 
 **Its wire protocol may not reach an emulator at all.** Every Azure Service Bus
-SDK defaults to AMQP 1.0 on port 5672, which is not HTTP. A rule in emulate
-mode makes the sidecar terminate the connection and read an HTTP request out of
-it, so an AMQP connection would be dropped rather than forwarded. Service Bus
-also speaks HTTP on 5300, and that path would work.
+SDK defaults to AMQP 1.0 on port 5672, which is not HTTP. The sidecar does not read
+HTTP on that port. It decides the connection on the TLS server name alone, and an
+emulate rule there is refused. Service Bus also speaks HTTP on 5300.
 
-This is the reason that would matter most, and it is **NOT CONFIRMED BY
-EXPERIMENT**. It was reasoned from ` + "`" + `policy.inspectMode` + "`" + ` and the sidecar's
-` + "`" + `http.ReadRequest` + "`" + ` by the lane that owns the routing, and neither that lane nor
-this one has driven an AMQP client at an emulate rule. It is recorded here
-because a reader deciding whether to wait for Service Bus deserves to know the
-strongest argument against it exists, and recorded as unconfirmed because it
-has not been run.
+This comes from reading the sidecar's code. Nobody has run an AMQP client against an
+emulate rule.
 
-**It cannot be declared yet.** ` + "`" + `mcr.microsoft.com/azure-messaging/servicebus-emulator` + "`" + `
-requires a SQL Server container beside it, which it dials on startup, and an
-emulator declaration carries one image. Nothing here can express a companion.
+**It needs a second container.** ` + "`" + `mcr.microsoft.com/azure-messaging/servicebus-emulator` + "`" + `
+requires a SQL Server container beside it, which it dials on startup. An emulator
+declaration can name such a companion, and this build does not declare the pair.
 
 **It refuses to start until somebody accepts a EULA.** Started bare, with no
 environment set, it exits with code 133 in 47 seconds and says so: the
@@ -8060,14 +8083,13 @@ queue**, and the **Cosmos DB Table API** is not Table Storage: it speaks the
 same protocol on ` + "`" + `table.cosmos.azure.com` + "`" + ` but its partitioning and throughput
 behaviour is what a Cosmos user is testing, and Azurite is not that.
 
-## Declared storage resources are not created in the twin, and a run says so
+## Declared storage resources are not created in the twin
 
-` + "`" + `af up` + "`" + ` creates the cloud resources production's infrastructure as code declares
-inside the emulators, before any service starts. It does not do that for Azure,
-and this is where a reader finds that out rather than from a twin that is
-quietly missing a container.
+The Azure emulators start empty. ` + "`" + `af up` + "`" + ` does not create the containers, queues or
+tables your infrastructure code declares, and it does not report them as missing.
+Create them from a migration or a startup step.
 
-Azurite validates the Shared Key signature on every request. A request to create
+Creating them would need a key. Azurite validates the Shared Key signature on every request. A request to create
 a blob container, addressed the way an environment addresses one, is refused:
 
 ` + "`" + "`" + "`" + `
@@ -8081,15 +8103,7 @@ x-ms-error-code: AuthorizationFailure
 
 Signing needs the storage account's key, and the account credential an
 application receives is a substituted credential the manifest decides, so
-nothing in the engine holds one to sign with. LocalStack and both Google
-emulators answer an unsigned request, which is why those are seeded and this is
-not.
-
-So ` + "`" + `azurerm_storage_container` + "`" + `, ` + "`" + `azurerm_storage_queue` + "`" + ` and
-` + "`" + `azurerm_storage_table` + "`" + ` are reported as unmeasured, each carrying that reason,
-and the emulator itself is still started and still answers the application. The
-container the application expects is the thing that is missing, and a run names
-it.
+nothing in the engine holds one to sign with.
 
 One trap is worth recording for whoever closes this. With production style
 addressing the account is in the hostname, and Azurite then refuses a path that
@@ -9169,25 +9183,19 @@ LOG ─────────────────────────�
 ## What each pane shows
 
 **Services** is one row per service, with its URL once it has one. The count in
-the header is ready over total, which is the number to watch: a run that sits
-at ` + "`" + `1/3 ready` + "`" + ` is waiting on a health check, not on a build.
+the header is ready over total. It stays at zero until every service has started or
+failed, and then changes once.
 
-**Network** is the egress ledger for this environment: how many requests the
-policy allowed, refused, answered from a mock pack, and recorded, and the host
-of the most recent refusal. It reads zero in the frame above, and that is
-accurate rather than a placeholder: the counts come from ` + "`" + `egress.decision` + "`" + `
-events, and in this release the proxy records its decisions for ` + "`" + `af net
-explain` + "`" + ` without publishing them to the event stream. A refusal is still there
-to be read, with ` + "`" + `af net explain` + "`" + `, and it does not yet appear here.
-
-The prose above says what the pane is for. When the decisions reach the
-stream, a service that appears to hang on startup, because its first outbound
-call was refused, will show up here rather than only in its own logs.
+**Network** has a place for the requests the environment sent out: allowed,
+refused, answered from a mock pack, and recorded. It always reads zero in this
+release. Read the requests with ` + "`" + `af net log` + "`" + `, and only the refused ones with
+` + "`" + `af net log --blocked` + "`" + `.
 
 **Database** is the golden this environment branched from, whether that golden
 passed verification, and the phase of any masking run in flight.
 
-**Agents** is empty during ` + "`" + `af up` + "`" + ` and fills in when an agent run is attached.
+**Agents** is always empty in this release. ` + "`" + `af up` + "`" + ` runs no agents, and ` + "`" + `af test` + "`" + `
+does not draw this dashboard.
 
 **Log** is the event stream itself, newest last. Every pane above is a summary
 of it, so when a summary does not say enough, the line that produced it is here.
@@ -9198,8 +9206,7 @@ of it, so when a summary does not say enough, the line that produced it is here.
 | --- | --- |
 | ` + "`" + `tab` + "`" + `, ` + "`" + `→` + "`" + `, ` + "`" + `l` + "`" + ` | Focus the next pane |
 | ` + "`" + `shift+tab` + "`" + `, ` + "`" + `←` + "`" + `, ` + "`" + `h` + "`" + ` | Focus the previous pane |
-| ` + "`" + `↓` + "`" + `, ` + "`" + `j` + "`" + ` / ` + "`" + `↑` + "`" + `, ` + "`" + `k` + "`" + ` | Scroll the focused pane |
-| ` + "`" + `home` + "`" + `, ` + "`" + `g` + "`" + ` | Back to the top of the focused pane |
+
 | ` + "`" + `q` + "`" + `, ` + "`" + `esc` + "`" + `, ` + "`" + `ctrl+c` + "`" + ` | Quit |
 
 The dashboard uses the alternate screen, so quitting gives back the terminal
@@ -9258,7 +9265,10 @@ Varied: one thing, the database build.
 
 ## Step 1: declare the build under test
 
-` + "`" + `database.image` + "`" + ` is the build every environment for this project runs.
+` + "`" + `database.image` + "`" + ` is the build the next golden is made on, and an environment runs the
+build its golden was made on. After you change ` + "`" + `database.image` + "`" + `, run
+` + "`" + `af golden refresh` + "`" + ` and then ` + "`" + `af down` + "`" + `. Without that, environments keep running the
+old build.
 
 ` + "`" + "`" + "`" + `yaml
 database:
@@ -9309,7 +9319,8 @@ says so.
 
 ### Which build writes the pages is a choice, and it is probably the one you care about
 
-There is one golden and one build made it: the build ` + "`" + `database.image` + "`" + ` names. The
+There is one golden and one build made it: the build ` + "`" + `database.image` + "`" + ` named when the
+golden was made. The
 side that names a different image OPENS a data directory it did not write. So the
 two arrangements answer two different questions, and the flags let you pick.
 
@@ -9325,8 +9336,8 @@ writer on every run, so you never have to remember which way round you ran it.
 ### Tear the environment down before you change the build
 
 If an environment is already up for this project, its database branch is running
-whichever build it was started with, and the comparison refuses rather than
-measuring it:
+whichever build it was started with. When ` + "`" + `--image` + "`" + ` names another build, the
+comparison refuses:
 
 ` + "`" + "`" + "`" + `
 AF-DB-045: The environment orders-api-w-database-image-90c66a already runs its
@@ -9336,9 +9347,10 @@ pgvector/pgvector:pg17.
 
 ` + "`" + `af down` + "`" + ` and run it again. The branch is not replaced for you, because a branch
 is copy on write and replacing one destroys everything written since it was made,
-to answer a question about measurement. It is not adopted either, which is the
-point: a run that asked for one build and quietly measured another would report a
-difference and name the wrong reason for it.
+to answer a question about measurement.
+
+The comparison does not notice an edited ` + "`" + `database.image` + "`" + `. It then measures the old
+build under the new name, so always run ` + "`" + `af down` + "`" + ` after changing it.
 
 ## Step 3: read the throughput and the distribution
 
@@ -9651,8 +9663,8 @@ macro. Underneath, the planner, the expectations, the retries and the verdict
 are the browser's, with a different tree under them.
 
 It also means an application that is hard for a screen reader to use is hard
-for Antifailure to drive, and the symptom is honest: a control with no
-accessible name is counted and reported as one nothing can reach.
+for Antifailure to drive. A control with no accessible name cannot be pressed, and
+the report does not say so.
 
 ## ` + "`" + `kind` + "`" + `
 
@@ -9682,7 +9694,9 @@ opening a bundle returns before the application is ready, so the process still
 has to be found afterwards. It belongs to a native application only, and an
 Electron one carrying it is refused rather than quietly ignored.
 
-An application the run opened is quit when the run ends. One that was already
+An application the run opened is quit after each attempt at a workflow and opened
+again for the next, so a sign in does not carry over unless the application saves it.
+One that was already
 running when the run asked for it is a copy somebody had open: opening the
 bundle brings that copy forward rather than starting another, the workflows are
 driven in it, and it is left running at the end with whatever was open in it.
@@ -9706,8 +9720,8 @@ is not signed into before the workflow starts. Signing in is itself a workflow:
 it types into the fields the application shows and presses what it says, the
 way a person does.
 
-The persona still names who is acting, so a report says which account a run was
-about and a manifest reads the same on both surfaces.
+The persona names who is acting, for people who read the manifest. The report does
+not show it.
 
 ## What to expect
 
@@ -9742,18 +9756,17 @@ are judged the same way.
 
 ## Budget
 
-The browser's own, because a desktop workflow is planned rather than written
-down: something decides what to press next, and a plan that never finishes has
-to be stopped by a count as well as by a clock.
+Only ` + "`" + `steps` + "`" + ` applies. A desktop workflow does not read ` + "`" + `budget.duration` + "`" + `, so it has
+no time limit of its own.
 
 ` + "`" + "`" + "`" + `yaml
 budget:
   steps: 12
 ` + "`" + "`" + "`" + `
 
-A workflow that runs out of steps is judged on the screen it reached, and
-blocked if that screen shows nothing either way, because running out of steps
-is not the application failing.
+A workflow that runs out of steps passes if the screen it reached shows everything
+expected. Otherwise it is blocked, because running out of steps is not the
+application failing.
 
 ## One run drives one surface
 
@@ -9960,7 +9973,7 @@ writes.
 | ` + "`" + `storage.<location>.rep.googleapis.com` + "`" + ` | The regional and dual region Cloud Storage endpoints. fake-gcs-server matches on the Host header against exactly one public host, so routing a second spelling here produces a 404 from inside the emulated surface, which reads as a missing object rather than as an unsupported endpoint. |
 | ` + "`" + `<location>-pubsub.googleapis.com` + "`" + ` | The Pub/Sub regional endpoints. The emulator has no notion of a region, so answering for a regional spelling would emulate a property it does not have. |
 | ` + "`" + `secretmanager.googleapis.com` + "`" + `, ` + "`" + `cloudtasks.googleapis.com` + "`" + `, ` + "`" + `bigquery.googleapis.com` + "`" + `, ` + "`" + `run.googleapis.com` + "`" + `, ` + "`" + `cloudfunctions.googleapis.com` + "`" + `, ` + "`" + `logging.googleapis.com` + "`" + `, ` + "`" + `compute.googleapis.com` + "`" + ` and every other Google API | Outside the surface. No emulator, so a refusal. |
-| ` + "`" + `169.254.169.254` + "`" + ` | The instance metadata endpoint, which hands out the node's own credentials. Link local, so the sidecar's destination guard refuses it before any rule is consulted, and a name that resolves there is refused with it. See "Containment" below. |
+| ` + "`" + `169.254.169.254` + "`" + ` | The instance metadata endpoint, which hands out the node's own credentials. Link local, so the sidecar does not connect to it, even when a rule allows a name that resolves there. The one exception is an ` + "`" + `allow` + "`" + ` or ` + "`" + `sandbox` + "`" + ` rule that names the address itself. See "Containment" below. |
 
 Firestore's emulator is the ` + "`" + `gcloud` + "`" + ` one and not the Firebase Local Emulator
 Suite. Security rules, indexes, Firebase Authentication, the Realtime Database
@@ -10014,10 +10027,15 @@ is a bug in this tool and not a shortcut.
 gap in front of it.** Both halves are measured below rather than reasoned
 about.
 
+The proxy measurements below were made with a stand in, before the sidecar could
+speak HTTP/2. It speaks HTTP/2 now. The five gRPC services still do not work, for a
+different reason: over HTTP/2 the sidecar has no route to an emulator, so a gRPC
+call to an emulated Google host is refused with a 403.
+
 ### What was run
 
 A stand in for the sidecar's inspected path, built to match
-` + "`" + `engine/cmd/af-proxy/mitm.go` + "`" + ` in the places that decide the answer: it answers
+what ` + "`" + `engine/cmd/af-proxy/mitm.go` + "`" + ` did at the time: it answers
 ` + "`" + `CONNECT` + "`" + `, terminates TLS with an authority carrying the same extensions the
 engine's own authority sets in ` + "`" + `engine/internal/envcert/envcert.go` + "`" + `, sets no
 ALPN, and then reads HTTP/1.1 requests out of the terminated connection. The
@@ -10069,7 +10087,7 @@ the same stand in, with one thing changed each time.
 
 | The stand in | What the client got | Wall clock |
 | --- | --- | --- |
-| Reads HTTP/1.1, no ALPN. This is what af-proxy does. | ` + "`" + `14 UNAVAILABLE` + "`" + `, after 9 connection attempts | 80.5 s, which is the client's own 60 s deadline plus its retries |
+| Reads HTTP/1.1, no ALPN. This is what af-proxy did at the time. | ` + "`" + `14 UNAVAILABLE` + "`" + `, after 9 connection attempts | 80.5 s, which is the client's own 60 s deadline plus its retries |
 | Reads HTTP/1.1, offers ALPN ` + "`" + `h2` + "`" + ` | ` + "`" + `14 UNAVAILABLE` + "`" + ` | 77.0 s |
 | Forwards the terminated socket to an HTTP/2 backend | ` + "`" + `12 UNIMPLEMENTED` + "`" + `, which is the backend answering | **2.6 s**, of which 0.46 s is the call the client itself timed |
 
@@ -10083,9 +10101,9 @@ The third row is the useful one. With the socket forwarded to an HTTP/2
 backend instead of parsed, the unmodified client reached the server in 456
 milliseconds by its own clock and came back with a real gRPC status. **The transport, the
 proxy, the certificate and the credentials all work for a gRPC client with
-zero endpoint overrides.** The only thing missing is that the sidecar reads
-HTTP/1.1 where it would have to forward HTTP/2. That is one property of one
-file, and it is what stands between this surface and five of its six services.
+zero endpoint overrides.** What is missing today is the route from the sidecar's
+HTTP/2 path to the emulators. It stands between this surface and five of its six
+services.
 
 Worth recording beside it: the gRPC clients made **no token request at all**.
 Google's gRPC client stack signs a self signed JWT locally, so the credential
@@ -10146,13 +10164,12 @@ login.
 | Datastore | 48.6 s | 18.8 MiB |
 | Bigtable | 51.5 s | 29.5 MiB |
 
-Six containers, so a manifest asking for all six pays about **3.9 minutes of
-start time and 134 MiB** before its own application starts, on this machine
-under this load. The four ` + "`" + `gcloud` + "`" + ` emulators are the expensive half of both
-numbers and they are the four that share one image, so a manifest asking for
-Cloud Storage and Spanner alone pays 41 seconds and 57 MiB.
+These were timed one container at a time. ` + "`" + `af up` + "`" + ` starts all the emulators together
+and then waits for each, so the wait is closer to the slowest one than to the sum.
+All six hold about 134 MiB at first bind. Cloud Storage and Spanner alone hold
+57 MiB.
 
-**` + "`" + `af up` + "`" + ` now pays that time rather than leaving it to the application.** Every
+**` + "`" + `af up` + "`" + ` waits for the emulators, so the application does not have to.** Every
 number in the table above is measured at first bind, which is also what the
 engine waits for: it starts the emulator containers, starts the sidecar, and then
 dials each emulator from inside the environment until it accepts a connection,
@@ -10170,7 +10187,7 @@ upper bound rather than a typical figure. And the memory is read at the moment
 the port first accepted a connection, not at steady state, so for the four
 JVM backed emulators it is a lower bound: those numbers grow once the emulator
 is actually serving. The harness that produced them is
-` + "`" + `just benchmark-emulators` + "`" + ` with ` + "`" + `CONTAINERS=1` + "`" + `, and a number older than the
+` + "`" + `engine/pkg/emulator/testdata/probe/startup.sh` + "`" + `, and a number older than the
 code that produced it is withdrawn rather than rounded.
 
 ## Containment, checked against Google's documentation rather than assumed
@@ -10198,8 +10215,8 @@ argument carried over from another cloud gets them wrong.
 
 Neither of those changes what an environment does, because an environment's
 emulators sit on an internal Docker network with no route to a metadata server
-of any kind, and the sidecar refuses a link local destination before consulting
-any rule. They are recorded because they are the facts that would decide the
+of any kind, and the sidecar does not connect to a link local address unless a rule
+names that address itself. They are recorded because they are the facts that would decide the
 question if Antifailure ever ran an environment on a Compute Engine VM
 directly, and because the answer is not the same as the AWS one.
 
@@ -10225,11 +10242,12 @@ product, because the emulator has no route out.
 
 The storage emulator keeps its backend in memory and the Pub/Sub emulator keeps
 nothing across a run, so a bucket, a topic or a subscription that exists in
-production exists nowhere in the twin until something puts it there. ` + "`" + `af up` + "`" + `
-creates the resources production's infrastructure as code declares, inside the
-emulators, before any service starts, and it sends those requests through the
-environment's own sidecar at the provider's own hostname, so what is exercised
-is the route the application has.
+production exists nowhere in the twin until something puts it there. **` + "`" + `af up` + "`" + ` does
+not create them yet.** Create what your application needs from a migration or a
+startup step.
+
+The code that would create them from your infrastructure code exists and is tested,
+and ` + "`" + `af up` + "`" + ` does not use it. The rest of this section says what that code covers.
 
 | Resource type | What is created |
 | --- | --- |
@@ -10916,7 +10934,7 @@ af inbox get <id>
 af inbox wait --to owner@example.test --subject "Verify"
 ` + "`" + "`" + "`" + `
 
-` + "`" + `af inbox wait` + "`" + ` is the one used in a workflow. It checks what has already
+` + "`" + `af inbox wait` + "`" + ` is the one to use in a script. It checks what has already
 arrived before it starts waiting, which matters more than it sounds: the message
 is usually sent before anything starts waiting for it, and a wait that only
 looks forward is how a test passes on a slow machine and fails on a fast one.
@@ -10953,11 +10971,13 @@ In order of how often it is the cause:
 
 ## What is captured
 
-SMTP and the HTTP APIs of the common providers. A provider whose API is not
-recognised still gets captured if its host is in capture mode: the request is
-recorded and answered with a plausible success, and ` + "`" + `af inbox get` + "`" + ` shows the
-raw body. Less convenient than a parsed message and better than a flow that
-cannot finish.
+The HTTP APIs of the common providers. Mail sent over SMTP is refused and does
+not reach the inbox, so use the provider's HTTP API in the environment.
+
+A provider whose API is not recognized is captured when a rule names its host
+exactly. A pattern such as ` + "`" + `*.example.com` + "`" + ` is not enough, and the request is
+refused. The captured request is answered with a plausible success, and
+` + "`" + `af inbox get --reveal` + "`" + ` shows the raw body.
 
 Related: [egress](/docs/concepts/egress), [personas](/docs/guides/personas),
 [workflows](/docs/guides/workflows).
@@ -11487,7 +11507,7 @@ rather than a summary of it.
 ## What a workload is
 
 A workload is something the engine can run against a disposable twin. There are
-four kinds, and the console keeps them apart because they measure materially
+five kinds, and the console keeps them apart because they measure materially
 different things: a mix has no order, a journey has no browser, a workflow has
 no request rate, and an exploration has no pass.
 
@@ -11497,6 +11517,7 @@ no request rate, and an exploration has no pass.
 | Scenario | ` + "`" + `af load scenario` + "`" + ` | Journeys written into your manifest and selected by name: steps in an order, with think time between them | Exactly. The same scenarios at the same seed plan the same requests in the same order. |
 | Workflow | ` + "`" + `af test` + "`" + ` | Workflows out of your manifest, driven in a real browser by an agent | As an outcome rather than as a sequence. An agent reads the page it is on, so two runs can reach the same result by different routes. |
 | Exploration | ` + "`" + `af explore` + "`" + ` | An agent choosing its own way through the application from a goal and a seed | At the same seed, the same wander. |
+| SQL workload | ` + "`" + `af load sql` + "`" + ` | The SQL transactions your manifest declares, sent straight to the environment's database | The same seed gives the same sequence. |
 
 The console states the reproducibility of a kind above its numbers. A scenario
 that replays request for request and a mix that replays only as a shape are not
@@ -11545,18 +11566,18 @@ A knob exists only when the kind's command has a flag for it. Offering one it
 does not have would be a control that exists to be refused, so the console does
 not draw it and says why underneath.
 
-| Knob | Observed load | Scenario | Workflow | Exploration |
-| --- | --- | --- | --- | --- |
-| Selection (` + "`" + `--only` + "`" + `) | not applicable | required | optional | required |
-| Duration | yes | no | no | no |
-| Scale | yes | no | no | no |
-| Concurrency | no | yes | no | no |
-| Seed | no | a whole number | no | any string |
+| Knob | Observed load | Scenario | Workflow | Exploration | SQL workload |
+| --- | --- | --- | --- | --- | --- |
+| Selection (` + "`" + `--only` + "`" + `) | not applicable | required | optional | required | optional |
+| Duration | yes | no | no | no | yes |
+| Scale | yes | no | no | no | no |
+| Concurrency | no | yes | no | no | yes |
+| Seed | no | a whole number | no | any string | a whole number |
 
 **Scale** multiplies production's rate, so an observed mix at scale 1 arrives
 at the rate production served it, and **duration** bounds the run. Neither
-exists for a scenario, which runs its steps in order for as long as they take
-rather than sending at a rate.
+exists for a scenario. Its steps start on a timer that ` + "`" + `think_ms` + "`" + ` sets, and a step
+does not wait for the answer to the one before it.
 
 **Concurrency** caps requests in flight for a scenario. ` + "`" + `af load run` + "`" + ` has no
 such flag, so an observed mix cannot set it: accepting the knob and running at
@@ -11593,8 +11614,7 @@ environment's own branch. That is what keeps your database, your secrets and
 your third-party credentials inside your own cloud. See
 [GitHub](/docs/guides/github) for the workflow file itself.
 
-Two of the four kinds need inputs that the workflow gained when the console
-learned to start runs. Against an older copy GitHub refuses the dispatch, and
+Scenario, exploration and SQL runs need a newer copy of that workflow. Against an older copy GitHub refuses the dispatch, and
 because it reads the trigger definition from your repository's **default
 branch**, adding the newer file on a feature branch alone does nothing. The run
 is recorded either way, carrying the refusal, so a dispatch that never happened
@@ -11612,7 +11632,8 @@ until a safe pattern matches it, because a generator that finds
 ` + "`" + `POST /checkout` + "`" + ` in an access log and runs it four hundred times charges four
 hundred cards. A pattern is a method and a path glob, as in ` + "`" + `GET /api/*` + "`" + `, where
 ` + "`" + `*` + "`" + ` covers one segment and ` + "`" + `**` + "`" + ` covers the rest; a bare glob matches any
-method. An empty safe list sends nothing at all.
+method. If you set no ` + "`" + `safe_routes` + "`" + `, every ` + "`" + `GET` + "`" + ` route may be sent, so set the list
+when a ` + "`" + `GET` + "`" + ` in your application changes data.
 
 A run's result lists the routes the safe list refused. A run that sent less
 than you expected usually means the safe list is too narrow rather than that
@@ -11627,7 +11648,7 @@ fail every threshold in it, which is ` + "`" + `succeeded` + "`" + ` and ` + "`"
 | State | Means |
 | --- | --- |
 | ` + "`" + `requested` + "`" + ` | Recorded here and asked of GitHub Actions. No engine has picked it up yet, so nothing is running. |
-| ` + "`" + `accepted` + "`" + ` | An engine has claimed the run and is bringing the environment up. |
+| ` + "`" + `accepted` + "`" + ` | An engine has claimed the run. It does not start an environment: one must already be running where the job can reach it. |
 | ` + "`" + `running` + "`" + ` | The engine is doing the work now. |
 | ` + "`" + `succeeded` + "`" + ` | The engine did the work and reported. What it found is the verdict. |
 | ` + "`" + `failed` + "`" + ` | The engine reported that the work itself failed. |
@@ -11641,7 +11662,13 @@ happened, and what is missing is the report rather than necessarily the work.
 The two want different things done about them: a failed run is a defect in the
 change, and an abandoned one is a defect in the plumbing.
 
-### The commonest reason a run never reports
+### Scenario and exploration runs do not report yet
+
+A scenario or an exploration you start from the console does run in GitHub Actions.
+It does not report back, even with a token, so it ends as ` + "`" + `abandoned` + "`" + `. Read its
+result in the Actions log.
+
+### The commonest reason the other kinds never report
 
 ` + "`" + `af` + "`" + ` does the work with or without a token. An environment comes up, the agents
 run, the report is written. What the token decides is whether any of that is
@@ -11679,11 +11706,11 @@ or two is ordinary. Much longer than that is usually the token above.
 | ` + "`" + `pass` + "`" + ` | Everything that was evaluated held. |
 | ` + "`" + `fail` + "`" + ` | At least one thing was evaluated and did not hold, and it stops a merge. |
 | ` + "`" + `flaky` + "`" + ` | The same check answered differently on repeat. |
-| ` + "`" + `warn` + "`" + ` | A real finding that does not stop a merge. |
+
 | ` + "`" + `blocked` + "`" + ` | The work never reached the application, so nothing measured is a judgement about it. |
 | ` + "`" + `unverified` + "`" + ` | It finished and nothing could be evaluated, so it proved nothing either way. |
 
-**Only ` + "`" + `pass` + "`" + ` is a pass**, and the console never draws any of the other five as
+**Only ` + "`" + `pass` + "`" + ` is a pass**, and the console never draws any of the other four as
 one. If you are gating anything on a result, gate on ` + "`" + `pass` + "`" + ` rather than on the
 absence of ` + "`" + `fail` + "`" + `.
 
@@ -11739,8 +11766,8 @@ facts.
 
 ### Errors, by reason
 
-The error count is broken out by reason rather than totalled. A thousand
-timeouts and a thousand refused connections are the same number and completely
+For observed load, errors are broken out by reason. A scenario shows only the total.
+A thousand timeouts and a thousand refused connections are the same number and completely
 different problems.
 
 | Reason | What it usually means |
@@ -11777,8 +11804,8 @@ different answer from an observation of zero.
 
 ### Evidence
 
-What the run left behind, and whether it can still be read. Three answers, not
-two:
+What the run left behind, and whether it can still be read. Nothing is uploaded
+today, so the answer is always one of the last two:
 
 | Availability | Means |
 | --- | --- |
@@ -11799,9 +11826,9 @@ shows where that request got to. If the deadline passes with nothing
 acknowledging it, it says the stop was never confirmed rather than showing you
 a cancelled run that may still be going out there.
 
-A stopped run keeps whatever it measured, labelled as covering only the part
-that ran. Those numbers are real and they are not a measurement of the whole
-run.
+A run you cancel shows no measurements in the console. If the job wrote a result
+file, it is with the GitHub Actions run. A run that reaches its time limit does keep
+what it measured.
 
 **Run it again** runs the **same version**, deliberately, and not the latest. A
 retry answers "was that a fluke", and answering it with a definition somebody
@@ -11884,7 +11911,8 @@ sidebar:
 ---
 
 Locally, an environment is a set of containers on two Docker networks: an inner
-one the services share, and an outer one only the egress proxy can reach. A
+one the services share, and an outer one that only the egress proxy and the port
+forwarders join. A
 service has no route to the internet except through the proxy, which is what
 makes the policy an enforced boundary rather than a configuration file.
 
@@ -11969,7 +11997,7 @@ second image, no base image, and no package download.
 ## A service that never becomes ready
 
 ` + "`" + "`" + "`" + `
-AF-RUN-004 Service web did not become ready within 180s.
+AF-RUN-004 Service web did not become ready within 3m0s.
 ` + "`" + "`" + "`" + `
 
 Readiness is an HTTP request to ` + "`" + `health_path` + "`" + `, defaulting to ` + "`" + `/` + "`" + `. Any status
@@ -12024,7 +12052,9 @@ AF_EMULATOR_READY_TIMEOUT=6m af up
 
 A container that exits instead of binding is usually a command the image does not
 have or a companion container the emulator refuses to start without. ` + "`" + `af logs` + "`" + `
-does not carry an emulator's output, and ` + "`" + `docker logs af-emu-<name>-<env>` + "`" + ` does.
+does not carry an emulator's output. Read it with
+` + "`" + `docker logs af-emu-<name>-<env>` + "`" + ` while ` + "`" + `af up` + "`" + ` is still waiting, because the
+container is removed when ` + "`" + `af up` + "`" + ` gives up.
 
 ## A service that exits immediately
 
@@ -12109,8 +12139,8 @@ killed rather than allowed to take the machine down with it. That is the half
 of the promise this runtime can keep, and it is the half that matters on a
 laptop, where the failure being reproduced is one environment starving another.
 
-The check runs before the network is created, so an environment this machine
-cannot hold leaves nothing behind for ` + "`" + `af down` + "`" + ` to find.
+The check runs before any service starts. The database branch and the networks may
+already exist by then, so run ` + "`" + `af down` + "`" + ` after this refusal.
 
 **What it does not account for.** Docker reserves nothing. A container with no
 memory limit, which is most of them and every container this machine was
@@ -12132,9 +12162,10 @@ the state directory is required.
 AF-RUN-020 Docker has no room left for the environment: no space left on device
 ` + "`" + "`" + "`" + `
 
-` + "`" + `af golden gc` + "`" + ` reclaims goldens nothing branched from, which is usually the
-larger number with the Docker provider, since each one is an image. ` + "`" + `docker
-system prune` + "`" + ` handles what belongs to Docker rather than to Antifailure.
+` + "`" + `af golden gc` + "`" + ` lists the goldens past the number you keep, and
+` + "`" + `af golden gc --yes` + "`" + ` removes them. It keeps any golden an environment is branched
+from. With the Docker provider each golden is an image, so this is usually the
+larger number. ` + "`" + `docker system prune` + "`" + ` handles what belongs to Docker rather than to Antifailure.
 
 ## Two runs at once
 
@@ -12144,8 +12175,9 @@ AF-RUN-003 Another Antifailure process holds the lock for this branch (process
 ` + "`" + "`" + "`" + `
 
 Two ` + "`" + `af up` + "`" + ` runs on one branch would race on the same names and both fail in
-ways neither explains, so the second waits. If the first died without releasing
-it, ` + "`" + `af down` + "`" + ` cleans up.
+ways neither explains, so the second stops at once with this message. Run it again
+when the first has finished. If the first process died, the next command takes the
+lock over by itself.
 
 Related: [the journal](/docs/concepts/journal), [egress](/docs/concepts/egress),
 [building](/docs/guides/build).
@@ -12191,14 +12223,11 @@ records how many bytes arrived and their type.
 
 ## Nothing matched
 
-` + "`" + "`" + "`" + `
-AF-NET-010 No mock matched GET /v1/companies/find on api.clearbit.com.
-  Next: Add a fixture for it, or change the rule to another mode.
-` + "`" + "`" + "`" + `
+Your application receives a 404. The body names the request and gives a route you
+can paste into a pack. ` + "`" + `af net log` + "`" + ` shows it too.
 
-The request is refused rather than answered with something invented, because a
-plausible wrong answer is worse than a refusal: it produces a green run that
-proves nothing.
+Nothing is invented for it, because a plausible wrong answer is worse than a
+refusal: it produces a green run that proves nothing.
 
 Three ways forward: record the fixture, use [` + "`" + `synth` + "`" + `](/docs/guides/synth) if the
 shape matters more than the content, or set the host to ` + "`" + `block` + "`" + ` and check what
@@ -12236,10 +12265,10 @@ run.
 never read, so a credential in them cannot reach a recording. Response headers
 are not kept either, except the media type.
 
-**Which bodies are kept.** Text, JSON, XML and form encoded responses, and a
-response compressed with gzip, which is decoded for the copy only. The copy is
-capped at 256 KiB. A body over the cap, or one in another type such as an image
-or a PDF, is not kept: the route answers with no body, and the command says which
+**Which bodies are kept.** Plain text, JSON, XML, event stream and form encoded
+responses, and a response compressed with gzip, which is decoded for the copy only. The copy is
+capped at 256 KiB. A body over the cap, or one in another type such as HTML,
+an image or a PDF, is not kept: the route answers with no body, and the command says which
 route and why. A body in a type the sanitizer cannot read as structure is dropped
 the same way, because a stub is safe to commit and a leaked token is not.
 
@@ -12258,7 +12287,7 @@ a credential never reaches the container log, and the copy kept under
 ` + "`" + `.antifailure/recordings` + "`" + ` is already clean. The sanitizer works from shapes, so
 read the pack before you commit it.
 
-**Markup.** A body that holds XML or HTML is cleaned element by element. When a
+**Markup.** A body that holds XML is cleaned element by element. When a
 credential name and its value sit in different elements, or a token is split
 across elements, the whole value is replaced instead of cleaned in place. A
 recorded page that shows a credential-named tag as escaped text followed by more
@@ -12687,9 +12716,9 @@ export async function GET() {
 }
 ` + "`" + "`" + "`" + `
 
-The engine waits for ` + "`" + `health_path` + "`" + ` before it calls the service ready, so this
-is what makes ` + "`" + `ready` + "`" + ` mean the page will render. A health check that only
-proves a process is listening reports ready and then serves a stack trace.
+On Kubernetes, a 503 here keeps the service from being ready. On the local runtime
+any answer counts as ready, including a 503, so there this route only tells you
+that the server is running.
 
 Related: [building services](/docs/guides/build), [the local
 runtime](/docs/guides/local-runtime).
@@ -13061,8 +13090,8 @@ floats or as the base64 form the official SDKs ask for when you leave
 ` + "`" + `encoding_format` + "`" + ` out. Speech returns a short, silent, valid audio file in the
 format asked for, so an ffmpeg step downstream has something to decode.
 
-Every answer is obviously synthetic, and none of it echoes the prompt. The
-limits are stated in the pack and in ` + "`" + `af net log` + "`" + `:
+Every answer is obviously synthetic, and none of it echoes the prompt. The limits
+are:
 
 - Tool and function calling answer in plain text, because the pack cannot read
   the tools array.
@@ -13137,8 +13166,8 @@ the last four characters, and a fingerprint. That is deliberately everything a
 screen needs, which is what makes the rule keepable rather than aspirational:
 nothing has a reason to ask for the key.
 
-The plaintext exists in one function, the one putting it into a request to the
-provider. It is not in an event, an artifact, a log line, or a support bundle.
+The plaintext exists only while a key is stored, encrypted again under a new secret,
+or put into a request to the provider. It is not in an event, an artifact, a log line, or a support bundle.
 
 **There is no way to read a key back.** Not in the console, not in the API, not
 in the CLI. There is no scope that grants it and no route that returns it.
@@ -13176,11 +13205,11 @@ that would let them change one.
 capability, which a plain ` + "`" + `af login` + "`" + ` does not have:
 
 ` + "`" + "`" + "`" + `
-af login --scope providers.write
+af login --scope providers.view,providers.write
 ` + "`" + "`" + "`" + `
 
-The scope appears on the screen where you approve the login, so nobody grants
-this without seeing the words. See [Signing in from a terminal](/docs/guides/signing-in).
+` + "`" + `--scope` + "`" + ` replaces the default list, so name both. The scopes appear on the screen
+where you approve the login. See [Signing in from a terminal](/docs/guides/signing-in).
 
 ### What is set
 
@@ -13292,14 +13321,14 @@ Point the runner at the control plane and give it a token where the provider key
 used to go:
 
 ` + "`" + "`" + "`" + `
-export ANTHROPIC_BASE_URL=https://app.dev.antifailure.dev/byok/anthropic
+export ANTHROPIC_BASE_URL=https://app.antifailure.dev/byok/anthropic
 export ANTHROPIC_API_KEY=<your Antifailure token>
 ` + "`" + "`" + "`" + `
 
 or, for OpenAI:
 
 ` + "`" + "`" + "`" + `
-export OPENAI_BASE_URL=https://app.dev.antifailure.dev/byok/openai
+export OPENAI_BASE_URL=https://app.antifailure.dev/byok/openai
 export OPENAI_API_KEY=<your Antifailure token>
 ` + "`" + "`" + "`" + `
 
@@ -13354,7 +13383,9 @@ record nothing, which is worse than refusing.
 | Read a key back | nobody | nobody |
 
 Scope and role are both checked, and they answer different questions. Scope is
-what this **token** may do, so a laptop signed in months ago cannot touch a key.
+what this **token** may do, so a laptop signed in months ago cannot read or change a
+key. It can still spend on one: any valid token can make model calls through the
+control plane, up to the monthly cap.
 Role is what this **person** may do, so somebody who cannot change a key in the
 console cannot change one from a shell either.
 
@@ -13565,7 +13596,8 @@ so nothing that reads the container's environment, filesystem, or process list
 can find it: not a crash dump, not a debug endpoint that prints ` + "`" + `process.env` + "`" + `,
 not a dependency doing something it should not.
 
-There is a conformance test that starts a container and asserts exactly that.
+A test starts a container and checks that the proxy puts the sandbox key into the
+request on its way out.
 
 ## Where the sandbox key comes from
 
@@ -13573,7 +13605,7 @@ The same chain as every other secret: an exported variable, then ` + "`" + `.env
 the encrypted local store. The manifest names the variable and never the value.
 
 ` + "`" + "`" + "`" + `sh
-export STRIPE_SECRET_KEY_SANDBOX=sk_test_...
+export STRIPE_SECRET_KEY=sk_test_...
 ` + "`" + "`" + "`" + `
 
 ## A live key is refused
@@ -13592,12 +13624,9 @@ credential looks like, in all three places.
 
 ## The sandbox rejects it
 
-` + "`" + "`" + "`" + `
-AF-NET-005 The sandbox credential for api.stripe.com was rejected: invalid api
-key provided.
-` + "`" + "`" + "`" + `
-
-The substitution worked and the key is wrong. Usually a sandbox key from a
+Your application receives the provider's own error, such as a 401. ` + "`" + `af net log` + "`" + `
+shows the request and its status. The substitution worked and the key is wrong.
+Usually a sandbox key from a
 different account than the webhook signing secret, or one that was rotated.
 
 ## Providers with no sandbox
@@ -13641,9 +13670,10 @@ In order, most specific first:
 1. **This shell's environment.** Somebody who typed an export meant it, and is
    usually debugging.
 2. **` + "`" + `.env` + "`" + `.** A repository's file, checked out with the branch.
-3. **The encrypted local store.** A file under ` + "`" + `.antifailure` + "`" + `, for this
+3. **` + "`" + `.antifailure/generated.env` + "`" + `.** Values that ` + "`" + `af setup` + "`" + ` made for you.
+4. **The encrypted local store.** A file under ` + "`" + `.antifailure` + "`" + `, for this
    repository.
-4. **The system keyring.** The long lived default on a workstation, shared
+5. **The system keyring.** The long lived default on a workstation, shared
    across repositories: the macOS keychain, the freedesktop Secret Service on
    Linux, and the Credential Manager on Windows.
 
@@ -13677,8 +13707,8 @@ The value is then looked up under the service's name in capitals, two
 underscores, then the variable, so those two are stored as
 ` + "`" + `STORAGE__DATABASE_URL` + "`" + ` and ` + "`" + `SUPAVISOR__DATABASE_URL` + "`" + `. Every source can hold a
 name of that shape, including the enterprise secret stores, and the order above
-is unchanged: the shell is still asked first, then ` + "`" + `.env` + "`" + `, then the local store,
-then the keyring.
+is unchanged: the shell is still asked first, then ` + "`" + `.env` + "`" + `, then the generated file,
+then the local store, then the keyring.
 
 A scoped variable is looked up under the scoped name only, and does not fall
 back to the bare one, because a single bare value is what cannot be right for
@@ -13768,9 +13798,10 @@ See [sandbox credentials](/docs/guides/sandbox). Checked before anything starts.
 
 ## Values never reach a log
 
-Every connection string, token, and key is registered with the redactor when it
-is resolved, and everything on its way to a log, an artifact, or a screenshot
-goes through it. Redaction happens at the writer rather than at each call site,
+Every value of 12 characters or more is registered with the redactor when it is
+resolved, and the text the engine writes goes through it. A shorter value is not
+registered. Screenshots, videos and traces are not redacted, so a secret that a page
+shows appears in them. Redaction happens at the writer rather than at each call site,
 because a call site somebody forgot is exactly how a secret ends up in a CI
 log.
 
@@ -13819,6 +13850,7 @@ $ af login
   Approve it at https://app.antifailure.dev/device
 
   Waiting for approval...
+  Approved. Storing the credential...
 
   Signed in as somebody in antifailure (admin)
   Token stored in the operating system keyring, under "antifailure"
@@ -13851,16 +13883,16 @@ over TLS and writes it straight to the credential store.
 By default: reading environments and runs, and writing events. It cannot manage
 members, change policy, or touch a provider key.
 
-That default is the point. A laptop signed in months ago and since lost holds a
-token that can read what happened and record what it did, and nothing that costs
-money or changes a secret.
+It can spend money in one way. If your organization has stored a model provider key,
+any valid token can make model calls through the control plane, up to the monthly
+cap. Revoke the token of a laptop you lose.
 
 ### Asking for more
 
-` + "`" + `--scope` + "`" + ` asks for a capability beyond the default:
+` + "`" + `--scope` + "`" + ` replaces the default list, so name every scope you need:
 
 ` + "`" + "`" + "`" + `
-af login --scope providers.write
+af login --scope environments.view,runs.view,events.write,providers.view,providers.write
 ` + "`" + "`" + "`" + `
 
 The scopes that exist are ` + "`" + `environments.view` + "`" + `, ` + "`" + `runs.view` + "`" + `, ` + "`" + `events.write` + "`" + `,
@@ -13932,6 +13964,8 @@ In this order:
 2. The credential ` + "`" + `af login` + "`" + ` stored.
 3. A GitHub Actions workflow identity, exchanged for a short lived credential.
 
+` + "`" + `af whoami` + "`" + `, ` + "`" + `af provider` + "`" + ` and ` + "`" + `af token` + "`" + ` use only the credential ` + "`" + `af login` + "`" + ` stored.
+
 The environment wins because exporting a token is somebody deliberately
 overriding what is on the machine, usually to debug or because they are in CI.
 CI should use an engine token in the environment, or the workflow identity, and
@@ -13939,8 +13973,8 @@ not ` + "`" + `af login` + "`" + `: the device grant needs a person, by design.
 
 ## When the credential cannot be stored
 
-The token is minted the moment somebody approves, before this machine has
-written it anywhere. If the write then fails, which on macOS means a keychain
+The token is made when this terminal collects it, just after somebody approves and
+before this machine has written it anywhere. If the write then fails, which on macOS means a keychain
 that will not take one, ` + "`" + `af login` + "`" + ` tells the control plane to revoke the token
 it has just been given and says so:
 
@@ -14075,7 +14109,7 @@ memory.
 | Buckets | create, list, get, update, empty, delete |
 | Objects | upload (multipart or raw body, ` + "`" + `x-upsert` + "`" + `), replace, download, public download, info, exists, list with prefixes and folders, remove one or many, move, copy |
 | Signed URLs | sign one or many, download with the token, create a signed upload URL, upload with the token |
-| Reads | ` + "`" + `Range` + "`" + ` requests, ` + "`" + `ETag` + "`" + `, ` + "`" + `Last-Modified` + "`" + `, ` + "`" + `Content-Disposition` + "`" + ` for ` + "`" + `download` + "`" + ` |
+| Reads | ` + "`" + `Range` + "`" + ` requests, ` + "`" + `ETag` + "`" + `, ` + "`" + `Last-Modified` + "`" + `, ` + "`" + `Content-Disposition` + "`" + ` for ` + "`" + `download` + "`" + ` on signed URLs |
 
 Per-bucket ` + "`" + `file_size_limit` + "`" + ` and ` + "`" + `allowed_mime_types` + "`" + ` are enforced. Whole
 environment limits are 64 MiB per object, 256 MiB in total, 1000 buckets and
@@ -14083,9 +14117,8 @@ environment limits are 64 MiB per object, 256 MiB in total, 1000 buckets and
 
 ## Who may read what
 
-No key is verified. The application presents production keys, and a production
-key never reaches the emulator: the sidecar refuses a live one first. What the
-emulator reads from a key is its role. A JWT's ` + "`" + `role` + "`" + ` claim is read without
+No key is verified, and a production key is accepted. It is not stored, logged or
+sent anywhere. What the emulator reads from a key is its role. A JWT's ` + "`" + `role` + "`" + ` claim is read without
 checking the signature, ` + "`" + `sb_secret_` + "`" + ` keys count as the service role, and
 everything else, including ` + "`" + `sb_publishable_` + "`" + ` keys and a request with no key, is
 anonymous. The service role reads any bucket. An anonymous caller reads only a
@@ -14097,9 +14130,10 @@ public bucket, and a private one answers ` + "`" + `Bucket not found` + "`" + `,
   deletes are accepted from any caller. A bug that depends on a policy refusing
   a write does not show up here.
 - **Resumable uploads, image transformations, the S3 protocol, ` + "`" + `list-v2` + "`" + `,
-  versioning, vector storage and Iceberg.** Each is answered ` + "`" + `501` + "`" + ` with a message
+  vector storage and Iceberg.** Each is answered ` + "`" + `501` + "`" + ` with a message
   that says it is not emulated, so an application using one fails where you can
-  see it.
+  see it. Object versions are not kept either. A ` + "`" + `transform` + "`" + ` option on a signed URL is ignored, and the original image is
+  served.
 - **Persistence.** Objects live in memory and are gone with the environment.
   Production's buckets are not recreated, so an application that assumes a bucket
   exists must create it, as it would against a new Supabase project.
@@ -14146,10 +14180,9 @@ Use [` + "`" + `mock` + "`" + `](/docs/guides/mocking) for those, or a real sand
 
 ## Determinism
 
-The same request in the same environment gets the same answer, so a re-run does
-not produce a different result and a flaky test is a flaky test rather than a
-different fixture. Across environments answers differ, because they are
-generated rather than recorded.
+Every request is a new call to the model. Nothing is stored, so the same request
+can get a different answer the next time, even in the same environment. Use a
+fixture when a test depends on the answer.
 
 ## When it produces nothing usable
 
@@ -14441,7 +14474,7 @@ driveable, so naming either one runs it; a desktop workflow also needs a
 `,
 	"guides/webhooks.md": `---
 title: Webhooks
-description: Inbound callbacks reach an environment that has no public address.
+description: Send a signed provider event to an environment that has no public address.
 sidebar:
   order: 6
 ---
@@ -14451,8 +14484,10 @@ something in between, every flow that waits for a callback stops halfway: a
 checkout that never completes, a subscription that never activates, a webhook
 handler nothing has ever exercised.
 
-A rule with a ` + "`" + `webhook_path` + "`" + ` closes that loop. When a sandboxed provider emits
-an event, it is delivered to that path on the service that owns it.
+You send the event yourself with ` + "`" + `af webhook trigger` + "`" + `. It is signed and posted to
+the ` + "`" + `webhook_path` + "`" + ` of the provider's rule. It goes to the first service that has an
+address, or to the one you name with ` + "`" + `--service` + "`" + `. Events that the real sandbox
+emits are not forwarded into the environment.
 
 ` + "`" + "`" + "`" + `yaml
 egress:
@@ -14465,8 +14500,9 @@ egress:
 
 ## Signatures verify
 
-The delivery is signed the way the provider signs it, with the sandbox signing
-secret, so your existing verification code runs and passes. A webhook handler
+Stripe and GitHub events are signed the way the provider signs them, with the
+environment's signing secret, so your existing verification code runs and passes.
+Resend events do not pass Resend's own verification yet. A webhook handler
 that skips verification in previews is a handler nobody has tested, and the
 first time it matters is in production.
 
@@ -14531,15 +14567,12 @@ long as the file is there, and the engine refuses a value that carries one.
 AF-NET-012 The webhook could not be delivered to web: connection refused.
 ` + "`" + "`" + "`" + `
 
-The service was not accepting connections when the event arrived. Usually the
-event was emitted during startup, before the service was ready. Setting
-` + "`" + `health_path` + "`" + ` to something that answers only when the application is genuinely
-ready is what fixes it, rather than a longer timeout.
+The service was not accepting connections when the event was sent. Check that it is
+running with ` + "`" + `af status` + "`" + `, and read its output with ` + "`" + `af logs <service>` + "`" + `.
 
-A 4xx or 5xx from your handler is not this error. That is delivered and
-recorded, and ` + "`" + `af net log` + "`" + ` shows the status, because a handler that returns 500
-is a bug in the handler and reporting it as a delivery failure would point at
-the wrong place.
+A 4xx or 5xx from your handler ends with the same code. The message then gives the
+status, as in ` + "`" + `the application answered 500` + "`" + `, and the command prints the last lines
+of the response.
 
 ## Retries
 
@@ -14552,18 +14585,15 @@ af webhook trigger stripe invoice.paid --set event_id=evt_retry_1
 af webhook trigger stripe invoice.paid --set event_id=evt_retry_1
 ` + "`" + "`" + "`" + `
 
+This works for Stripe and GitHub. Every Resend event carries the same identifier.
+
 ` + "`" + `event_id` + "`" + ` is the one ` + "`" + `--set` + "`" + ` name that is not a payload field. The MCP tool
 ` + "`" + `send_webhook_event` + "`" + ` takes it the same way, in ` + "`" + `fields` + "`" + `.
 
 ## Replaying
 
-` + "`" + "`" + "`" + `sh
-af net log              # every decision, including deliveries and what answered
-af net log --blocked    # only what was refused
-` + "`" + "`" + "`" + `
-
-Every delivery is recorded, so a handler that failed can be examined against
-exactly what it received rather than against what you think it received.
+Run the same ` + "`" + `af webhook trigger` + "`" + ` command again. Deliveries are not recorded, and
+` + "`" + `af net log` + "`" + ` does not list them: it holds only the requests your services sent out.
 
 ## Scheduled routes
 
@@ -14617,9 +14647,8 @@ yet.
 
 ## Capture and mock modes
 
-` + "`" + `capture` + "`" + ` records outbound calls and does not generate events. ` + "`" + `mock` + "`" + ` answers
-from a fixture pack, and a pack may include events to deliver, which is how a
-provider with no sandbox still exercises a callback path.
+` + "`" + `capture` + "`" + ` records outbound calls and ` + "`" + `mock` + "`" + ` answers them from a fixture pack.
+Neither sends events. Use ` + "`" + `af webhook trigger` + "`" + ` beside them.
 
 Related: [egress](/docs/concepts/egress), [mocking](/docs/guides/mocking),
 [sandbox credentials](/docs/guides/sandbox).

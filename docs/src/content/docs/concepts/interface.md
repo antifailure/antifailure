@@ -7,8 +7,7 @@ sidebar:
 
 Run `af test`. That is all there is to do.
 
-Along with your workflows it maps the application, starting from the pages your
-change reaches, and inspects the interface as people meet it. A page passes
+Along with your workflows it maps the application, and inspects the interface as people meet it. A page passes
 because it was measured, and never because the right words were on it. No model
 is asked anything, so there is no key to set and no cost beyond a browser's
 time.
@@ -18,14 +17,18 @@ comment.
 
 ## What it does
 
-**It starts at your change.** The files in the diff are followed through their
-imports to the pages that use them, so a change to a button reaches every page
-that shows it.
+**It puts your change first.** It maps the application from the start page, and then
+inspects the pages your change reaches before the others. In a Next.js project the
+source files in the diff are followed through their imports to the pages that use
+them, so a change to a button reaches every page that shows it. A changed page that
+no link leads to is listed as not reached. In another framework, or when only a
+stylesheet changed, it has no changed pages to put first.
 
 **It maps every flow.** A state is a place somebody can stand: a page, an open
 dialog, a chosen tab, the third step of a form. Every control in every state is
 used once, and forms are really submitted, both filled in and empty. Orders 17
-and 18 count as one place.
+and 18 count as one place. It maps up to 60 states, eight steps deep, and inspects the
+20 nearest your change. The report says what was left out.
 
 **Then it keeps going.** Something can work where you changed it and break
 something else, so it walks on from the change in every order: invite somebody,
@@ -87,8 +90,8 @@ browser's bar, an animation that lays the page out on every frame, a shared link
 with no picture. Those are advice and never fail anything.
 
 Many simulated people arrive from one address, so an application with a rate
-limit may answer 429. Each of those requests is made again after the wait the
-application asks for, and the report says how many there were.
+limit may answer 429. Each refused `GET` is made again after the wait the application
+asks for, and the report says how many there were. A refused form is not sent again.
 
 An application that answers 502, 503 or 504 just after its environment kept it
 from reaching a blocked host is a warning that names the host. A 500 at that

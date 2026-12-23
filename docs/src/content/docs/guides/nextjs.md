@@ -111,9 +111,9 @@ export async function GET() {
 }
 ```
 
-The engine waits for `health_path` before it calls the service ready, so this
-is what makes `ready` mean the page will render. A health check that only
-proves a process is listening reports ready and then serves a stack trace.
+On Kubernetes, a 503 here keeps the service from being ready. On the local runtime
+any answer counts as ready, including a 503, so there this route only tells you
+that the server is running.
 
 Related: [building services](/docs/guides/build), [the local
 runtime](/docs/guides/local-runtime).

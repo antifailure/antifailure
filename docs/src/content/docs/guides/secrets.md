@@ -30,9 +30,10 @@ In order, most specific first:
 1. **This shell's environment.** Somebody who typed an export meant it, and is
    usually debugging.
 2. **`.env`.** A repository's file, checked out with the branch.
-3. **The encrypted local store.** A file under `.antifailure`, for this
+3. **`.antifailure/generated.env`.** Values that `af setup` made for you.
+4. **The encrypted local store.** A file under `.antifailure`, for this
    repository.
-4. **The system keyring.** The long lived default on a workstation, shared
+5. **The system keyring.** The long lived default on a workstation, shared
    across repositories: the macOS keychain, the freedesktop Secret Service on
    Linux, and the Credential Manager on Windows.
 
@@ -66,8 +67,8 @@ The value is then looked up under the service's name in capitals, two
 underscores, then the variable, so those two are stored as
 `STORAGE__DATABASE_URL` and `SUPAVISOR__DATABASE_URL`. Every source can hold a
 name of that shape, including the enterprise secret stores, and the order above
-is unchanged: the shell is still asked first, then `.env`, then the local store,
-then the keyring.
+is unchanged: the shell is still asked first, then `.env`, then the generated file,
+then the local store, then the keyring.
 
 A scoped variable is looked up under the scoped name only, and does not fall
 back to the bare one, because a single bare value is what cannot be right for
@@ -157,9 +158,10 @@ See [sandbox credentials](/docs/guides/sandbox). Checked before anything starts.
 
 ## Values never reach a log
 
-Every connection string, token, and key is registered with the redactor when it
-is resolved, and everything on its way to a log, an artifact, or a screenshot
-goes through it. Redaction happens at the writer rather than at each call site,
+Every value of 12 characters or more is registered with the redactor when it is
+resolved, and the text the engine writes goes through it. A shorter value is not
+registered. Screenshots, videos and traces are not redacted, so a secret that a page
+shows appears in them. Redaction happens at the writer rather than at each call site,
 because a call site somebody forgot is exactly how a secret ends up in a CI
 log.
 

@@ -47,25 +47,19 @@ LOG ─────────────────────────�
 ## What each pane shows
 
 **Services** is one row per service, with its URL once it has one. The count in
-the header is ready over total, which is the number to watch: a run that sits
-at `1/3 ready` is waiting on a health check, not on a build.
+the header is ready over total. It stays at zero until every service has started or
+failed, and then changes once.
 
-**Network** is the egress ledger for this environment: how many requests the
-policy allowed, refused, answered from a mock pack, and recorded, and the host
-of the most recent refusal. It reads zero in the frame above, and that is
-accurate rather than a placeholder: the counts come from `egress.decision`
-events, and in this release the proxy records its decisions for `af net
-explain` without publishing them to the event stream. A refusal is still there
-to be read, with `af net explain`, and it does not yet appear here.
-
-The prose above says what the pane is for. When the decisions reach the
-stream, a service that appears to hang on startup, because its first outbound
-call was refused, will show up here rather than only in its own logs.
+**Network** has a place for the requests the environment sent out: allowed,
+refused, answered from a mock pack, and recorded. It always reads zero in this
+release. Read the requests with `af net log`, and only the refused ones with
+`af net log --blocked`.
 
 **Database** is the golden this environment branched from, whether that golden
 passed verification, and the phase of any masking run in flight.
 
-**Agents** is empty during `af up` and fills in when an agent run is attached.
+**Agents** is always empty in this release. `af up` runs no agents, and `af test`
+does not draw this dashboard.
 
 **Log** is the event stream itself, newest last. Every pane above is a summary
 of it, so when a summary does not say enough, the line that produced it is here.
@@ -76,8 +70,7 @@ of it, so when a summary does not say enough, the line that produced it is here.
 | --- | --- |
 | `tab`, `→`, `l` | Focus the next pane |
 | `shift+tab`, `←`, `h` | Focus the previous pane |
-| `↓`, `j` / `↑`, `k` | Scroll the focused pane |
-| `home`, `g` | Back to the top of the focused pane |
+
 | `q`, `esc`, `ctrl+c` | Quit |
 
 The dashboard uses the alternate screen, so quitting gives back the terminal

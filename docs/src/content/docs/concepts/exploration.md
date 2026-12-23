@@ -42,8 +42,9 @@ but never hides a real workflow, invariant or policy failure.
 
 ## An exploration cannot fail your build
 
-`af explore` reports `pass` unless it could not run at all, and it exits zero
-either way. That is deliberate.
+`af explore` reports `pass`, or `blocked` when a goal could not be explored, and it
+exits zero for both. If it cannot start, for example because no environment is up, it
+exits with an error.
 
 Nobody declared what the application should do on the pages an exploration
 wanders onto. A run that noticed people would hesitate at a control has not
@@ -195,9 +196,9 @@ card. Nothing it types can reach a real inbox, handset or processor.
 
 A form submitted with GET puts every field in the address bar, and that address
 travels into a finding and into a pull request comment. So anything the agent
-typed is replaced with `[typed]` in every URL it reports. It knows exactly what
-it typed, which is what makes that precise rather than a guess at what looks
-sensitive.
+typed is removed from every URL it reports. The URL keeps its path and the names of
+its parameters, without their values. A part of the path that the agent typed becomes
+`:token`.
 
 ## Evidence
 

@@ -21,7 +21,8 @@ so nothing that reads the container's environment, filesystem, or process list
 can find it: not a crash dump, not a debug endpoint that prints `process.env`,
 not a dependency doing something it should not.
 
-There is a conformance test that starts a container and asserts exactly that.
+A test starts a container and checks that the proxy puts the sandbox key into the
+request on its way out.
 
 ## Where the sandbox key comes from
 
@@ -29,7 +30,7 @@ The same chain as every other secret: an exported variable, then `.env`, then
 the encrypted local store. The manifest names the variable and never the value.
 
 ```sh
-export STRIPE_SECRET_KEY_SANDBOX=sk_test_...
+export STRIPE_SECRET_KEY=sk_test_...
 ```
 
 ## A live key is refused
@@ -48,12 +49,9 @@ credential looks like, in all three places.
 
 ## The sandbox rejects it
 
-```
-AF-NET-005 The sandbox credential for api.stripe.com was rejected: invalid api
-key provided.
-```
-
-The substitution worked and the key is wrong. Usually a sandbox key from a
+Your application receives the provider's own error, such as a 401. `af net log`
+shows the request and its status. The substitution worked and the key is wrong.
+Usually a sandbox key from a
 different account than the webhook signing secret, or one that was rotated.
 
 ## Providers with no sandbox

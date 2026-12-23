@@ -6,9 +6,9 @@ sidebar:
 ---
 
 On Azure, the runtime to use is `kubernetes` on AKS. Antifailure does not run
-on raw Azure Container Apps, and
-`runtime.provider: aca` in a manifest exits with the reason rather than with a
-list of the runtimes that do exist.
+on raw Azure Container Apps. In the enterprise build, `runtime.provider: aca` stops
+with the reason. The community build says it has no such runtime and lists the ones
+it has.
 
 This page is that reason. It is here rather than in a release note because
 "Container Apps is not supported" reads like a roadmap item, and this is not
@@ -91,9 +91,12 @@ behind this page reports three values and not two.
 
 ## What is shipped instead
 
-`runtime.provider: aca` reaches an enumeration of twelve egress paths out of a
-Container Apps replica, each with a verdict of `closed`, `open` or `unproven`,
-and a refusal carrying the whole report. **Eight are closed by the configuration
+In the enterprise build, `runtime.provider: aca` reaches an enumeration of twelve
+egress paths out of a Container Apps replica, each with a verdict of `closed`, `open`
+or `unproven`. The refusal carries the whole report once these variables describe
+your network: `AF_ACA_REGION`, `AF_ACA_RESOURCE_GROUP`, `AF_ACA_VNET_NAME`,
+`AF_ACA_VNET_CIDR`, `AF_ACA_SUBNET_CIDR`, `AF_ACA_REGISTRY` and `AF_ACA_FIREWALL_IP`.
+Without them it names the ones that are missing. **Eight are closed by the configuration
 the runtime would generate, three are open, and one is unproven.**
 
 `unproven` is never counted as `closed`. The instance metadata address at
@@ -114,9 +117,8 @@ Use `runtime.provider: kubernetes` against AKS. It makes the same containment
 argument there as on any other cluster: a probe tries to get out before any
 application image starts, and a cluster that does not enforce the policy is
 refused. What has not happened is a run on AKS. The Kubernetes runtime has been
-run against k3s and nowhere else, it is recorded as `written` rather than
-`proven`, and its own page says why, including the window after a pod starts
-that the probe does not close. AKS is the recommendation because it is where
+run against k3s and nowhere else, and it is recorded as `written` rather than
+`proven`. AKS is the recommendation because it is where
 most organisations on Azure already run containers, not because it was measured.
 
 See [The Kubernetes runtime](/docs/guides/kubernetes-runtime).

@@ -35,10 +35,9 @@ Use [`mock`](/docs/guides/mocking) for those, or a real sandbox.
 
 ## Determinism
 
-The same request in the same environment gets the same answer, so a re-run does
-not produce a different result and a flaky test is a flaky test rather than a
-different fixture. Across environments answers differ, because they are
-generated rather than recorded.
+Every request is a new call to the model. Nothing is stored, so the same request
+can get a different answer the next time, even in the same environment. Use a
+fixture when a test depends on the answer.
 
 ## When it produces nothing usable
 

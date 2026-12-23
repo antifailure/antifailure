@@ -16,7 +16,7 @@ rather than a summary of it.
 ## What a workload is
 
 A workload is something the engine can run against a disposable twin. There are
-four kinds, and the console keeps them apart because they measure materially
+five kinds, and the console keeps them apart because they measure materially
 different things: a mix has no order, a journey has no browser, a workflow has
 no request rate, and an exploration has no pass.
 
@@ -26,6 +26,7 @@ no request rate, and an exploration has no pass.
 | Scenario | `af load scenario` | Journeys written into your manifest and selected by name: steps in an order, with think time between them | Exactly. The same scenarios at the same seed plan the same requests in the same order. |
 | Workflow | `af test` | Workflows out of your manifest, driven in a real browser by an agent | As an outcome rather than as a sequence. An agent reads the page it is on, so two runs can reach the same result by different routes. |
 | Exploration | `af explore` | An agent choosing its own way through the application from a goal and a seed | At the same seed, the same wander. |
+| SQL workload | `af load sql` | The SQL transactions your manifest declares, sent straight to the environment's database | The same seed gives the same sequence. |
 
 The console states the reproducibility of a kind above its numbers. A scenario
 that replays request for request and a mix that replays only as a shape are not
@@ -74,18 +75,18 @@ A knob exists only when the kind's command has a flag for it. Offering one it
 does not have would be a control that exists to be refused, so the console does
 not draw it and says why underneath.
 
-| Knob | Observed load | Scenario | Workflow | Exploration |
-| --- | --- | --- | --- | --- |
-| Selection (`--only`) | not applicable | required | optional | required |
-| Duration | yes | no | no | no |
-| Scale | yes | no | no | no |
-| Concurrency | no | yes | no | no |
-| Seed | no | a whole number | no | any string |
+| Knob | Observed load | Scenario | Workflow | Exploration | SQL workload |
+| --- | --- | --- | --- | --- | --- |
+| Selection (`--only`) | not applicable | required | optional | required | optional |
+| Duration | yes | no | no | no | yes |
+| Scale | yes | no | no | no | no |
+| Concurrency | no | yes | no | no | yes |
+| Seed | no | a whole number | no | any string | a whole number |
 
 **Scale** multiplies production's rate, so an observed mix at scale 1 arrives
 at the rate production served it, and **duration** bounds the run. Neither
-exists for a scenario, which runs its steps in order for as long as they take
-rather than sending at a rate.
+exists for a scenario. Its steps start on a timer that `think_ms` sets, and a step
+does not wait for the answer to the one before it.
 
 **Concurrency** caps requests in flight for a scenario. `af load run` has no
 such flag, so an observed mix cannot set it: accepting the knob and running at
@@ -122,8 +123,7 @@ environment's own branch. That is what keeps your database, your secrets and
 your third-party credentials inside your own cloud. See
 [GitHub](/docs/guides/github) for the workflow file itself.
 
-Two of the four kinds need inputs that the workflow gained when the console
-learned to start runs. Against an older copy GitHub refuses the dispatch, and
+Scenario, exploration and SQL runs need a newer copy of that workflow. Against an older copy GitHub refuses the dispatch, and
 because it reads the trigger definition from your repository's **default
 branch**, adding the newer file on a feature branch alone does nothing. The run
 is recorded either way, carrying the refusal, so a dispatch that never happened
@@ -141,7 +141,8 @@ until a safe pattern matches it, because a generator that finds
 `POST /checkout` in an access log and runs it four hundred times charges four
 hundred cards. A pattern is a method and a path glob, as in `GET /api/*`, where
 `*` covers one segment and `**` covers the rest; a bare glob matches any
-method. An empty safe list sends nothing at all.
+method. If you set no `safe_routes`, every `GET` route may be sent, so set the list
+when a `GET` in your application changes data.
 
 A run's result lists the routes the safe list refused. A run that sent less
 than you expected usually means the safe list is too narrow rather than that
@@ -156,7 +157,7 @@ fail every threshold in it, which is `succeeded` and `fail`.
 | State | Means |
 | --- | --- |
 | `requested` | Recorded here and asked of GitHub Actions. No engine has picked it up yet, so nothing is running. |
-| `accepted` | An engine has claimed the run and is bringing the environment up. |
+| `accepted` | An engine has claimed the run. It does not start an environment: one must already be running where the job can reach it. |
 | `running` | The engine is doing the work now. |
 | `succeeded` | The engine did the work and reported. What it found is the verdict. |
 | `failed` | The engine reported that the work itself failed. |
@@ -170,7 +171,13 @@ happened, and what is missing is the report rather than necessarily the work.
 The two want different things done about them: a failed run is a defect in the
 change, and an abandoned one is a defect in the plumbing.
 
-### The commonest reason a run never reports
+### Scenario and exploration runs do not report yet
+
+A scenario or an exploration you start from the console does run in GitHub Actions.
+It does not report back, even with a token, so it ends as `abandoned`. Read its
+result in the Actions log.
+
+### The commonest reason the other kinds never report
 
 `af` does the work with or without a token. An environment comes up, the agents
 run, the report is written. What the token decides is whether any of that is
@@ -208,11 +215,11 @@ or two is ordinary. Much longer than that is usually the token above.
 | `pass` | Everything that was evaluated held. |
 | `fail` | At least one thing was evaluated and did not hold, and it stops a merge. |
 | `flaky` | The same check answered differently on repeat. |
-| `warn` | A real finding that does not stop a merge. |
+
 | `blocked` | The work never reached the application, so nothing measured is a judgement about it. |
 | `unverified` | It finished and nothing could be evaluated, so it proved nothing either way. |
 
-**Only `pass` is a pass**, and the console never draws any of the other five as
+**Only `pass` is a pass**, and the console never draws any of the other four as
 one. If you are gating anything on a result, gate on `pass` rather than on the
 absence of `fail`.
 
@@ -268,8 +275,8 @@ facts.
 
 ### Errors, by reason
 
-The error count is broken out by reason rather than totalled. A thousand
-timeouts and a thousand refused connections are the same number and completely
+For observed load, errors are broken out by reason. A scenario shows only the total.
+A thousand timeouts and a thousand refused connections are the same number and completely
 different problems.
 
 | Reason | What it usually means |
@@ -306,8 +313,8 @@ different answer from an observation of zero.
 
 ### Evidence
 
-What the run left behind, and whether it can still be read. Three answers, not
-two:
+What the run left behind, and whether it can still be read. Nothing is uploaded
+today, so the answer is always one of the last two:
 
 | Availability | Means |
 | --- | --- |
@@ -328,9 +335,9 @@ shows where that request got to. If the deadline passes with nothing
 acknowledging it, it says the stop was never confirmed rather than showing you
 a cancelled run that may still be going out there.
 
-A stopped run keeps whatever it measured, labelled as covering only the part
-that ran. Those numbers are real and they are not a measurement of the whole
-run.
+A run you cancel shows no measurements in the console. If the job wrote a result
+file, it is with the GitHub Actions run. A run that reaches its time limit does keep
+what it measured.
 
 **Run it again** runs the **same version**, deliberately, and not the latest. A
 retry answers "was that a fluke", and answering it with a definition somebody

@@ -49,8 +49,8 @@ macro. Underneath, the planner, the expectations, the retries and the verdict
 are the browser's, with a different tree under them.
 
 It also means an application that is hard for a screen reader to use is hard
-for Antifailure to drive, and the symptom is honest: a control with no
-accessible name is counted and reported as one nothing can reach.
+for Antifailure to drive. A control with no accessible name cannot be pressed, and
+the report does not say so.
 
 ## `kind`
 
@@ -80,7 +80,9 @@ opening a bundle returns before the application is ready, so the process still
 has to be found afterwards. It belongs to a native application only, and an
 Electron one carrying it is refused rather than quietly ignored.
 
-An application the run opened is quit when the run ends. One that was already
+An application the run opened is quit after each attempt at a workflow and opened
+again for the next, so a sign in does not carry over unless the application saves it.
+One that was already
 running when the run asked for it is a copy somebody had open: opening the
 bundle brings that copy forward rather than starting another, the workflows are
 driven in it, and it is left running at the end with whatever was open in it.
@@ -104,8 +106,8 @@ is not signed into before the workflow starts. Signing in is itself a workflow:
 it types into the fields the application shows and presses what it says, the
 way a person does.
 
-The persona still names who is acting, so a report says which account a run was
-about and a manifest reads the same on both surfaces.
+The persona names who is acting, for people who read the manifest. The report does
+not show it.
 
 ## What to expect
 
@@ -140,18 +142,17 @@ are judged the same way.
 
 ## Budget
 
-The browser's own, because a desktop workflow is planned rather than written
-down: something decides what to press next, and a plan that never finishes has
-to be stopped by a count as well as by a clock.
+Only `steps` applies. A desktop workflow does not read `budget.duration`, so it has
+no time limit of its own.
 
 ```yaml
 budget:
   steps: 12
 ```
 
-A workflow that runs out of steps is judged on the screen it reached, and
-blocked if that screen shows nothing either way, because running out of steps
-is not the application failing.
+A workflow that runs out of steps passes if the screen it reached shows everything
+expected. Otherwise it is blocked, because running out of steps is not the
+application failing.
 
 ## One run drives one surface
 

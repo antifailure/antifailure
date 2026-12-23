@@ -26,8 +26,8 @@ the last four characters, and a fingerprint. That is deliberately everything a
 screen needs, which is what makes the rule keepable rather than aspirational:
 nothing has a reason to ask for the key.
 
-The plaintext exists in one function, the one putting it into a request to the
-provider. It is not in an event, an artifact, a log line, or a support bundle.
+The plaintext exists only while a key is stored, encrypted again under a new secret,
+or put into a request to the provider. It is not in an event, an artifact, a log line, or a support bundle.
 
 **There is no way to read a key back.** Not in the console, not in the API, not
 in the CLI. There is no scope that grants it and no route that returns it.
@@ -65,11 +65,11 @@ that would let them change one.
 capability, which a plain `af login` does not have:
 
 ```
-af login --scope providers.write
+af login --scope providers.view,providers.write
 ```
 
-The scope appears on the screen where you approve the login, so nobody grants
-this without seeing the words. See [Signing in from a terminal](/docs/guides/signing-in).
+`--scope` replaces the default list, so name both. The scopes appear on the screen
+where you approve the login. See [Signing in from a terminal](/docs/guides/signing-in).
 
 ### What is set
 
@@ -181,14 +181,14 @@ Point the runner at the control plane and give it a token where the provider key
 used to go:
 
 ```
-export ANTHROPIC_BASE_URL=https://app.dev.antifailure.dev/byok/anthropic
+export ANTHROPIC_BASE_URL=https://app.antifailure.dev/byok/anthropic
 export ANTHROPIC_API_KEY=<your Antifailure token>
 ```
 
 or, for OpenAI:
 
 ```
-export OPENAI_BASE_URL=https://app.dev.antifailure.dev/byok/openai
+export OPENAI_BASE_URL=https://app.antifailure.dev/byok/openai
 export OPENAI_API_KEY=<your Antifailure token>
 ```
 
@@ -243,7 +243,9 @@ record nothing, which is worse than refusing.
 | Read a key back | nobody | nobody |
 
 Scope and role are both checked, and they answer different questions. Scope is
-what this **token** may do, so a laptop signed in months ago cannot touch a key.
+what this **token** may do, so a laptop signed in months ago cannot read or change a
+key. It can still spend on one: any valid token can make model calls through the
+control plane, up to the monthly cap.
 Role is what this **person** may do, so somebody who cannot change a key in the
 console cannot change one from a shell either.
 

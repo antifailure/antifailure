@@ -86,7 +86,7 @@ when, the command this kind runs has no flag for it.
 | `--duration` | yes | refused | refused | refused | yes |
 | `--scale` | yes | refused | refused | refused | refused |
 | `--seed` | yes, a number | yes, a number | refused | yes, free text | yes, a number |
-| `--concurrency` | refused | yes | refused | refused | yes, as a client count |
+| `--concurrency` | refused | yes | accepted, with no effect yet | refused | yes, as a client count |
 
 An empty selection is refused for `http_scenario` and `exploration`, because
 those commands would then run everything the manifest declares, and a manifest
@@ -106,12 +106,11 @@ so running all of them is the ordinary request rather than a different one.
 | torn down with resources still standing | 10 |
 | a refused knob | 2 |
 
-The row that differs from `af test` on purpose is the third. `af test` exits 0
-on `unverified` and does not count `blocked` against a run, which means a job
-gating on its exit code cannot tell "the tests passed" from "nothing was
-tested". A workload is a job somebody gates on, so a run that measured nothing
-gets its own non-zero code and its own error, `AF-WLD-013`, separate from the
-one a real failure gets.
+The row that differs from `af test` on purpose is the third. `af test` exits 9 when
+nothing at all was verified, and 0 when some workflows passed and others were
+`blocked` or `unverified`. A workload that ends `blocked` or `unverified` always gets
+a non-zero code and its own error, `AF-WLD-013`, separate from the one a real failure
+gets.
 
 ## Cancellation, deadlines and teardown
 
@@ -159,9 +158,8 @@ recorded as *abandoned* at its deadline, and abandoned and failed are different
 sentences: a failure is something the engine reported, and abandoned is the
 control plane admitting it never heard.
 
-The run **reports what it measured**. The payload is the same document
-`--result` writes, so the artifact your job uploads and the numbers the console
-draws cannot disagree. A report that cannot be delivered is spooled to disk
+The run **reports what it measured**. The payload has the same measurements as the
+document `--result` writes, without the engine's raw output. A report that cannot be delivered is spooled to disk
 rather than dropped, and the next `af` command on that machine sends it.
 
 A cancel pressed in the console rides back on that same heartbeat, so it reaches
@@ -226,7 +224,8 @@ af workload compare baseline.json candidate.json
 ```
 
 Two result documents of the same kind, differenced: the run wide numbers, every
-route on either side, and every threshold whose verdict changed. A threshold
+route on either side, and every threshold whose verdict changed. The terminal prints
+how many thresholds got worse, and `-o json` lists each change. A threshold
 that went from `pass` to anything else is counted as a regression; one that went
 from `unverified` to `fail` is reported as changed and not as a regression,
 because it was never passing.

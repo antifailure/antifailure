@@ -29,7 +29,7 @@ af inbox get <id>
 af inbox wait --to owner@example.test --subject "Verify"
 ```
 
-`af inbox wait` is the one used in a workflow. It checks what has already
+`af inbox wait` is the one to use in a script. It checks what has already
 arrived before it starts waiting, which matters more than it sounds: the message
 is usually sent before anything starts waiting for it, and a wait that only
 looks forward is how a test passes on a slow machine and fails on a fast one.
@@ -66,11 +66,13 @@ In order of how often it is the cause:
 
 ## What is captured
 
-SMTP and the HTTP APIs of the common providers. A provider whose API is not
-recognised still gets captured if its host is in capture mode: the request is
-recorded and answered with a plausible success, and `af inbox get` shows the
-raw body. Less convenient than a parsed message and better than a flow that
-cannot finish.
+The HTTP APIs of the common providers. Mail sent over SMTP is refused and does
+not reach the inbox, so use the provider's HTTP API in the environment.
+
+A provider whose API is not recognized is captured when a rule names its host
+exactly. A pattern such as `*.example.com` is not enough, and the request is
+refused. The captured request is answered with a plausible success, and
+`af inbox get --reveal` shows the raw body.
 
 Related: [egress](/docs/concepts/egress), [personas](/docs/guides/personas),
 [workflows](/docs/guides/workflows).

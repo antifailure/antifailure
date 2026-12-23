@@ -67,7 +67,7 @@ writes.
 | `storage.<location>.rep.googleapis.com` | The regional and dual region Cloud Storage endpoints. fake-gcs-server matches on the Host header against exactly one public host, so routing a second spelling here produces a 404 from inside the emulated surface, which reads as a missing object rather than as an unsupported endpoint. |
 | `<location>-pubsub.googleapis.com` | The Pub/Sub regional endpoints. The emulator has no notion of a region, so answering for a regional spelling would emulate a property it does not have. |
 | `secretmanager.googleapis.com`, `cloudtasks.googleapis.com`, `bigquery.googleapis.com`, `run.googleapis.com`, `cloudfunctions.googleapis.com`, `logging.googleapis.com`, `compute.googleapis.com` and every other Google API | Outside the surface. No emulator, so a refusal. |
-| `169.254.169.254` | The instance metadata endpoint, which hands out the node's own credentials. Link local, so the sidecar's destination guard refuses it before any rule is consulted, and a name that resolves there is refused with it. See "Containment" below. |
+| `169.254.169.254` | The instance metadata endpoint, which hands out the node's own credentials. Link local, so the sidecar does not connect to it, even when a rule allows a name that resolves there. The one exception is an `allow` or `sandbox` rule that names the address itself. See "Containment" below. |
 
 Firestore's emulator is the `gcloud` one and not the Firebase Local Emulator
 Suite. Security rules, indexes, Firebase Authentication, the Realtime Database
@@ -121,10 +121,15 @@ is a bug in this tool and not a shortcut.
 gap in front of it.** Both halves are measured below rather than reasoned
 about.
 
+The proxy measurements below were made with a stand in, before the sidecar could
+speak HTTP/2. It speaks HTTP/2 now. The five gRPC services still do not work, for a
+different reason: over HTTP/2 the sidecar has no route to an emulator, so a gRPC
+call to an emulated Google host is refused with a 403.
+
 ### What was run
 
 A stand in for the sidecar's inspected path, built to match
-`engine/cmd/af-proxy/mitm.go` in the places that decide the answer: it answers
+what `engine/cmd/af-proxy/mitm.go` did at the time: it answers
 `CONNECT`, terminates TLS with an authority carrying the same extensions the
 engine's own authority sets in `engine/internal/envcert/envcert.go`, sets no
 ALPN, and then reads HTTP/1.1 requests out of the terminated connection. The
@@ -176,7 +181,7 @@ the same stand in, with one thing changed each time.
 
 | The stand in | What the client got | Wall clock |
 | --- | --- | --- |
-| Reads HTTP/1.1, no ALPN. This is what af-proxy does. | `14 UNAVAILABLE`, after 9 connection attempts | 80.5 s, which is the client's own 60 s deadline plus its retries |
+| Reads HTTP/1.1, no ALPN. This is what af-proxy did at the time. | `14 UNAVAILABLE`, after 9 connection attempts | 80.5 s, which is the client's own 60 s deadline plus its retries |
 | Reads HTTP/1.1, offers ALPN `h2` | `14 UNAVAILABLE` | 77.0 s |
 | Forwards the terminated socket to an HTTP/2 backend | `12 UNIMPLEMENTED`, which is the backend answering | **2.6 s**, of which 0.46 s is the call the client itself timed |
 
@@ -190,9 +195,9 @@ The third row is the useful one. With the socket forwarded to an HTTP/2
 backend instead of parsed, the unmodified client reached the server in 456
 milliseconds by its own clock and came back with a real gRPC status. **The transport, the
 proxy, the certificate and the credentials all work for a gRPC client with
-zero endpoint overrides.** The only thing missing is that the sidecar reads
-HTTP/1.1 where it would have to forward HTTP/2. That is one property of one
-file, and it is what stands between this surface and five of its six services.
+zero endpoint overrides.** What is missing today is the route from the sidecar's
+HTTP/2 path to the emulators. It stands between this surface and five of its six
+services.
 
 Worth recording beside it: the gRPC clients made **no token request at all**.
 Google's gRPC client stack signs a self signed JWT locally, so the credential
@@ -253,13 +258,12 @@ login.
 | Datastore | 48.6 s | 18.8 MiB |
 | Bigtable | 51.5 s | 29.5 MiB |
 
-Six containers, so a manifest asking for all six pays about **3.9 minutes of
-start time and 134 MiB** before its own application starts, on this machine
-under this load. The four `gcloud` emulators are the expensive half of both
-numbers and they are the four that share one image, so a manifest asking for
-Cloud Storage and Spanner alone pays 41 seconds and 57 MiB.
+These were timed one container at a time. `af up` starts all the emulators together
+and then waits for each, so the wait is closer to the slowest one than to the sum.
+All six hold about 134 MiB at first bind. Cloud Storage and Spanner alone hold
+57 MiB.
 
-**`af up` now pays that time rather than leaving it to the application.** Every
+**`af up` waits for the emulators, so the application does not have to.** Every
 number in the table above is measured at first bind, which is also what the
 engine waits for: it starts the emulator containers, starts the sidecar, and then
 dials each emulator from inside the environment until it accepts a connection,
@@ -277,7 +281,7 @@ upper bound rather than a typical figure. And the memory is read at the moment
 the port first accepted a connection, not at steady state, so for the four
 JVM backed emulators it is a lower bound: those numbers grow once the emulator
 is actually serving. The harness that produced them is
-`just benchmark-emulators` with `CONTAINERS=1`, and a number older than the
+`engine/pkg/emulator/testdata/probe/startup.sh`, and a number older than the
 code that produced it is withdrawn rather than rounded.
 
 ## Containment, checked against Google's documentation rather than assumed
@@ -305,8 +309,8 @@ argument carried over from another cloud gets them wrong.
 
 Neither of those changes what an environment does, because an environment's
 emulators sit on an internal Docker network with no route to a metadata server
-of any kind, and the sidecar refuses a link local destination before consulting
-any rule. They are recorded because they are the facts that would decide the
+of any kind, and the sidecar does not connect to a link local address unless a rule
+names that address itself. They are recorded because they are the facts that would decide the
 question if Antifailure ever ran an environment on a Compute Engine VM
 directly, and because the answer is not the same as the AWS one.
 
@@ -332,11 +336,12 @@ product, because the emulator has no route out.
 
 The storage emulator keeps its backend in memory and the Pub/Sub emulator keeps
 nothing across a run, so a bucket, a topic or a subscription that exists in
-production exists nowhere in the twin until something puts it there. `af up`
-creates the resources production's infrastructure as code declares, inside the
-emulators, before any service starts, and it sends those requests through the
-environment's own sidecar at the provider's own hostname, so what is exercised
-is the route the application has.
+production exists nowhere in the twin until something puts it there. **`af up` does
+not create them yet.** Create what your application needs from a migration or a
+startup step.
+
+The code that would create them from your infrastructure code exists and is tested,
+and `af up` does not use it. The rest of this section says what that code covers.
 
 | Resource type | What is created |
 | --- | --- |
