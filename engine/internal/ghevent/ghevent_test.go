@@ -74,16 +74,57 @@ func TestApproved(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			pr, err := ghevent.Parse(payload("stranger/shop", tc.labels...))
 			require.NoError(t, err)
-			require.Equal(t, tc.approved, pr.Approved())
+			require.Equal(t, tc.approved, pr.Labelled())
+			require.False(t, pr.Approved(), "the label being there approves no commit")
+
+			// Added just now, on this commit, it does.
+			for _, l := range tc.labels {
+				if tc.approved && len(tc.labels) == 1 {
+					pr, err = ghevent.Parse(labelEvent("labeled", l))
+					require.NoError(t, err)
+					require.True(t, pr.Approved())
+				}
+			}
 		})
 	}
+}
+
+// labelEvent is what GitHub sends when a label is added to or taken off a fork's
+// pull request that carries the approval label either way.
+func labelEvent(action, label string) []byte {
+	return []byte(`{"action":"` + action + `","number":7,"label":{"name":"` + label + `"},
+	  "repository":{"full_name":"acme/shop"},"pull_request":{"number":7,
+	  "labels":[{"name":"antifailure:allow"}],
+	  "head":{"sha":"c0ffee","repo":{"full_name":"stranger/shop"}}}}`)
+}
+
+// The label is on the pull request in every row. One event out of all of them
+// says that somebody approved this commit.
+func TestApproved_OnlyTheEventThatAddsTheLabelApproves(t *testing.T) {
+	t.Parallel()
+	for _, action := range []string{"opened", "synchronize", "reopened", "ready_for_review", "edited", "unlabeled", ""} {
+		pr, err := ghevent.Parse(labelEvent(action, "antifailure:allow"))
+		require.NoError(t, err)
+		require.False(t, pr.Approved(), action)
+		d := ghevent.Decide(schema.ForkLabel, pr)
+		require.True(t, d.Refused, action)
+		require.Contains(t, d.Reason, "may be older than the code")
+	}
+	other, err := ghevent.Parse(labelEvent("labeled", "bug"))
+	require.NoError(t, err)
+	require.False(t, other.Approved(), "another label added beside an old approval approves nothing")
+
+	noHead, err := ghevent.Parse([]byte(`{"action":"labeled","label":{"name":"antifailure:allow"},
+	  "repository":{"full_name":"acme/shop"},"pull_request":{"number":7}}`))
+	require.NoError(t, err)
+	require.False(t, noHead.Approved(), "an approval of no commit is not one")
 }
 
 func TestDecide(t *testing.T) {
 	t.Parallel()
 	fork, err := ghevent.Parse(payload("stranger/shop"))
 	require.NoError(t, err)
-	approved, err := ghevent.Parse(payload("stranger/shop", "antifailure:allow"))
+	approved, err := ghevent.Parse(labelEvent("labeled", "antifailure:allow"))
 	require.NoError(t, err)
 	own, err := ghevent.Parse(payload("acme/shop"))
 	require.NoError(t, err)
@@ -117,7 +158,7 @@ func TestDecide(t *testing.T) {
 // wants the label to mean something sets label.
 func TestDecide_NeverIgnoresTheLabel(t *testing.T) {
 	t.Parallel()
-	approved, err := ghevent.Parse(payload("stranger/shop", "antifailure:allow"))
+	approved, err := ghevent.Parse(labelEvent("labeled", "antifailure:allow"))
 	require.NoError(t, err)
 	d := ghevent.Decide(schema.ForkNever, approved)
 	require.True(t, d.Refused)

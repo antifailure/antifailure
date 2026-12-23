@@ -56,6 +56,8 @@ type PullRequest struct {
 	Labels []string
 	// Action is what happened: opened, synchronize, labeled, and so on.
 	Action string
+	// Label is the label a labeled or unlabeled event is about.
+	Label string
 }
 
 // FromFork reports whether the code being run was written somewhere the base
@@ -74,14 +76,33 @@ func (pr *PullRequest) FromFork() bool {
 	return !strings.EqualFold(pr.HeadRepository, pr.BaseRepository)
 }
 
-// Approved reports whether the approval label is on the pull request.
+// Approved reports whether this event is a maintainer approving this commit.
+//
+// The label being present is not enough, and it was all this used to ask. A
+// maintainer labelled harmless code, the fork pushed something else, and the
+// synchronize event still carried the label, so the new code ran. Only the event
+// GitHub sends when the label is added names the commit it was added to. On
+// every other event the label may be older than the code, and nothing in the
+// payload says which, so the answer is no. The control plane has the same rule:
+// it stores the approved commit and forgets it when the head moves.
 func (pr *PullRequest) Approved() bool {
+	return pr.Action == "labeled" && isApproval(pr.Label) && pr.HeadSHA != ""
+}
+
+// Labelled reports whether the approval label is on the pull request, however
+// old it is. It allows nothing. It is how a refusal knows to say that the label
+// has to be added again.
+func (pr *PullRequest) Labelled() bool {
 	for _, l := range pr.Labels {
-		if strings.EqualFold(strings.TrimSpace(l), ApprovalLabel) {
+		if isApproval(l) {
 			return true
 		}
 	}
 	return false
+}
+
+func isApproval(label string) bool {
+	return strings.EqualFold(strings.TrimSpace(label), ApprovalLabel)
 }
 
 // Event names the kinds of delivery a fork's code can be running under.
@@ -128,8 +149,11 @@ func Read(getenv func(string) string) (*PullRequest, error) {
 // case that decides the answer and a value type would render both as the empty
 // string alongside a genuinely empty name.
 type payload struct {
-	Action      string `json:"action"`
-	Number      int    `json:"number"`
+	Action string `json:"action"`
+	Number int    `json:"number"`
+	Label  *struct {
+		Name string `json:"name"`
+	} `json:"label"`
 	PullRequest *struct {
 		Number int `json:"number"`
 		Head   *struct {
@@ -175,6 +199,9 @@ func Parse(body []byte) (*PullRequest, error) {
 		BaseRepository: strings.TrimSpace(p.Repository.FullName),
 		DefaultBranch:  p.Repository.DefaultBranch,
 		Action:         p.Action,
+	}
+	if p.Label != nil {
+		pr.Label = p.Label.Name
 	}
 	if pr.Number == 0 {
 		pr.Number = p.Number
@@ -231,6 +258,12 @@ func Decide(policy schema.ForkPolicy, pr *PullRequest) Decision {
 		// the strictest workable answer is the right way to be wrong.
 		if pr.Approved() {
 			return Decision{}
+		}
+		if pr.Labelled() {
+			return Decision{Refused: true, Reason: fmt.Sprintf(
+				"This pull request is from %s. The `%s` label is on it and may be older than the code, "+
+					"and an approval counts only for the commit it was given to.",
+				forkName(pr), ApprovalLabel)}
 		}
 		return Decision{Refused: true, Reason: fmt.Sprintf(
 			"This pull request is from %s. A fork's code would run against an environment holding "+

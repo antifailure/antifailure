@@ -305,7 +305,7 @@ func exitCodeMeaning(n int) string {
 	case aferrors.ExitTestFailure:
 		return "the checks ran and something about the change failed them"
 	case aferrors.ExitInterruptedClean:
-		return "it was interrupted and everything it created was removed"
+		return "nothing was verified: the run was refused or reached no verdict, or the work was interrupted or did not finish"
 	case aferrors.ExitInterruptedDirty:
 		return "it was interrupted with resources still pending cleanup, so run af down or af env reap"
 	default:

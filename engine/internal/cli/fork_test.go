@@ -112,6 +112,19 @@ func forkEvent(t *testing.T, dir, headRepo string, labels ...string) string {
 	return path
 }
 
+// approvalEvent is a label event on a fork's pull request whose head is sha.
+func approvalEvent(t *testing.T, dir, action, label, sha string) string {
+	t.Helper()
+	body := `{"action":"` + action + `","number":7,"label":{"name":"` + label + `"},
+	  "repository":{"full_name":"acme/shop","default_branch":"main"},"pull_request":{"number":7,
+	  "labels":[{"name":"antifailure:allow"}],
+	  "base":{"ref":"main","sha":"` + gitOut(t, dir, "rev-parse", "main") + `"},
+	  "head":{"sha":"` + sha + `","repo":{"full_name":"stranger/shop"}}}}`
+	path := filepath.Join(t.TempDir(), "event.json")
+	require.NoError(t, os.WriteFile(path, []byte(body), 0o644))
+	return path
+}
+
 func gitOut(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c",
@@ -153,6 +166,57 @@ func TestCheckedOut_IsTheHeadOrGitHubsMergeOfIt(t *testing.T) {
 			gitOut(t, dir, "update-ref", "--no-deref", "HEAD", c.at)
 			env := map[string]string{"GITHUB_EVENT_NAME": c.event, "GITHUB_SHA": c.githubSHA}
 			require.Equal(t, c.want, checkedOut(&Env{WorkDir: dir, Getenv: func(k string) string { return env[k] }}, head))
+		})
+	}
+}
+
+// An approval is for one commit. The checkout is what runs, so it has to be that
+// commit, or the merge of it that GitHub started the run for.
+func TestForkGate_AnApprovalCountsForTheCommitItWasGivenTo(t *testing.T) {
+	dir := forkRepo(t, "label", "label")
+	base := gitOut(t, dir, "rev-parse", "HEAD")
+	commit := func(parents ...string) string {
+		args := []string{"commit-tree", "HEAD^{tree}", "-m", "x"}
+		for _, p := range parents {
+			args = append(args, "-p", p)
+		}
+		return gitOut(t, dir, args...)
+	}
+	approved := commit(base)
+	pushedLater := commit(approved)
+	merge := commit(base, approved)
+	mergeOfLater := commit(base, pushedLater)
+
+	for name, c := range map[string]struct {
+		event, action, label, head, githubSHA string
+		refused                               bool
+	}{
+		"the approved commit":                {"pull_request", "labeled", "antifailure:allow", approved, "", false},
+		"GitHub's merge of it":               {"pull_request", "labeled", "antifailure:allow", merge, merge, false},
+		"the approved commit, base secrets":  {"pull_request_target", "labeled", "antifailure:allow", approved, base, false},
+		"a commit pushed after the approval": {"pull_request", "labeled", "antifailure:allow", pushedLater, merge, true},
+		"GitHub's merge of a later push":     {"pull_request", "labeled", "antifailure:allow", mergeOfLater, mergeOfLater, true},
+		"a merge the fork made itself":       {"pull_request", "labeled", "antifailure:allow", merge, base, true},
+		"that merge with base secrets":       {"pull_request_target", "labeled", "antifailure:allow", merge, merge, true},
+		"the base, and not the change":       {"pull_request_target", "labeled", "antifailure:allow", base, base, true},
+		"a push that kept the label":         {"pull_request", "synchronize", "", approved, "", true},
+		"closed and opened again":            {"pull_request", "reopened", "", approved, "", true},
+		"another label":                      {"pull_request", "labeled", "bug", approved, "", true},
+		"the approval withdrawn":             {"pull_request", "unlabeled", "antifailure:allow", approved, "", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			gitOut(t, dir, "update-ref", "--no-deref", "HEAD", c.head)
+			gitOut(t, dir, "update-ref", "refs/remotes/origin/main", base)
+			env := prEnv(approvalEvent(t, dir, c.action, c.label, approved))
+			env["GITHUB_EVENT_NAME"], env["GITHUB_SHA"] = c.event, c.githubSHA
+			e := &Env{WorkDir: dir, Getenv: func(k string) string { return env[k] }}
+			d := forkGate(e)
+			require.Equal(t, c.refused, d.Refused, d.Reason)
+			require.Contains(t, d.Source, "the base commit ", "the policy was read, and is not the default")
+			if c.refused {
+				require.True(t, strings.HasPrefix(forkRun(e, "", "", d).Skipped,
+					"To have this commit checked, a maintainer removes the `antifailure:allow` label and adds it again."))
+			}
 		})
 	}
 }
@@ -289,7 +353,7 @@ func TestForkGate_LabelRefusesUntilAMaintainerAddsTheLabel(t *testing.T) {
 
 	// And with it. AF-RUN-040 is the state directory failing, which is the
 	// step after the gate: reaching it is the proof the gate let this through.
-	code, said = runUp(t, dir, prEnv(forkEvent(t, dir, "stranger/shop", "needs-review", "antifailure:allow")))
+	code, said = runUp(t, dir, prEnv(approvalEvent(t, dir, "labeled", "antifailure:allow", gitOut(t, dir, "rev-parse", "HEAD"))))
 	require.NotContains(t, said, "AF-GH-003", "the label is what the docs promise, so it has to work")
 	require.Contains(t, said, "AF-RUN-040")
 	require.NotEqual(t, 6, code)
