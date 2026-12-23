@@ -95,6 +95,14 @@ var protectedPaths = []string{
 // the disk this program exists to free. Anything else that git ignores is kept,
 // because the ignored files in a lane's worktree are exactly its handover, its
 // evidence and its scratch.
+//
+// A NAME IS NOT A PLACE. engine/internal/build and engine/internal/coverage
+// are packages, and a lane working on one keeps its notes beside the code. An
+// ignored file there has `build` or `coverage` in its path, so it read as
+// something a build writes and was deleted with the worktree, which is the one
+// loss the ignored file signal exists to stop. A name here marks build output
+// only where git tracks nothing under the directory carrying it. See
+// notBuildOutput.
 var regenerableDirs = map[string]bool{
 	"node_modules":  true,
 	".next":         true,
@@ -501,7 +509,19 @@ func judgeBranch(g repo, wt worktree, e env) judgment {
 		switch {
 		case line == "":
 		case strings.HasPrefix(line, "!! "):
-			ignored = append(ignored, strings.TrimPrefix(line, "!! "))
+			// git prints a path with a space, a quote or a non-ASCII byte in it
+			// as a C string. Read it as the path it names, so it can be matched
+			// against what git tracks.
+			p := strings.TrimPrefix(line, "!! ")
+			if strings.HasPrefix(p, `"`) {
+				unq, err := strconv.Unquote(p)
+				if err != nil {
+					j.unproven = "git status printed an ignored path this could not read, so it could not be told from build output: " + p
+					return j
+				}
+				p = unq
+			}
+			ignored = append(ignored, p)
 		default:
 			dirty = append(dirty, line)
 		}
@@ -510,7 +530,12 @@ func judgeBranch(g repo, wt worktree, e env) judgment {
 		j.reason = fmt.Sprintf("UNCOMMITTED CHANGES in %d path(s), somebody's work in progress", len(dirty))
 		return j
 	}
-	if work := notBuildOutput(ignored); len(work) > 0 {
+	tracked, err := trackedDirs(g, wt.path)
+	if err != nil {
+		j.unproven = "what the worktree tracks could not be listed, so its ignored files could not be told from build output: " + err.Error()
+		return j
+	}
+	if work := notBuildOutput(ignored, tracked); len(work) > 0 {
 		j.reason = fmt.Sprintf("%d ignored path(s) that no build writes would be deleted with the worktree, and a lane's scratch and handover are ignored by design: %s",
 			len(work), strings.Join(firstN(work, 4), ", "))
 		return j
@@ -562,13 +587,21 @@ func judgeBranch(g repo, wt worktree, e env) judgment {
 
 // notBuildOutput filters an ignored listing down to what a build could not
 // write again.
-func notBuildOutput(ignored []string) []string {
+//
+// A path is build output when some directory in it carries a regenerable name
+// and git tracks nothing under that directory. The second half is what keeps
+// notes left in engine/internal/build from being counted as a build's: that
+// directory holds tracked source, so its name says nothing about what else is
+// in it. node_modules inside it is still build output, because git tracks
+// nothing under that.
+func notBuildOutput(ignored []string, tracked map[string]bool) []string {
 	var work []string
 	for _, p := range ignored {
 		clean := strings.TrimSuffix(p, "/")
 		regen := regenerableFiles[filepath.Base(clean)]
-		for _, seg := range strings.Split(clean, "/") {
-			if regenerableDirs[seg] {
+		segs := strings.Split(clean, "/")
+		for i, seg := range segs {
+			if regenerableDirs[seg] && !tracked[strings.Join(segs[:i+1], "/")] {
 				regen = true
 			}
 		}
@@ -577,6 +610,39 @@ func notBuildOutput(ignored []string) []string {
 		}
 	}
 	return work
+}
+
+// trackedDirs returns every directory in a worktree that holds a file git
+// tracks, as slash separated paths relative to the worktree.
+//
+// A listing that could not be read is an error and never an empty answer. An
+// empty answer would say no directory holds source, which is the reading under
+// which every ignored file in a directory named like build output is deleted.
+func trackedDirs(g repo, path string) (map[string]bool, error) {
+	ls := g.runner.run(path, "git", "--no-optional-locks", "ls-files", "-z")
+	if ls.err != nil {
+		return nil, ls.err
+	}
+	if ls.code != 0 {
+		return nil, fmt.Errorf("git ls-files exited %d: %s", ls.code, oneLine(ls.stderr))
+	}
+	dirs := map[string]bool{}
+	for _, dir := range strings.Split(ls.stdout, "\x00") {
+		// Every directory above the file, stopping at the first one already
+		// recorded, since everything above that one is recorded too.
+		for {
+			slash := strings.LastIndexByte(dir, '/')
+			if slash < 0 {
+				break
+			}
+			dir = dir[:slash]
+			if dirs[dir] {
+				break
+			}
+			dirs[dir] = true
+		}
+	}
+	return dirs, nil
 }
 
 // newestWrite finds the most recently modified file in a worktree, skipping the
