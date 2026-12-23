@@ -1,0 +1,68 @@
+import { after, before, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { chromium, type Browser } from 'playwright';
+import { mapFlows } from '../src/ui/map.ts';
+import { alike, undone } from '../src/ui/reload.ts';
+import { use } from '../src/ui/use.ts';
+import { Watch } from '../src/ui/watch.ts';
+
+let browser: Browser;
+before(async () => { browser = await chromium.launch(); });
+after(() => browser.close());
+
+interface Page { readonly title: string; readonly body: string; readonly script?: string; readonly lateMs?: number }
+/** visit takes the one step from the start page and opens its address again. step is
+ *  what the application draws by itself, and again what the server sends. */
+async function visit(step: Page, again: Page, to = '/environments'): Promise<{ kind: string; detail: string }[]> {
+  const html = (p: Page) => `<!doctype html><html lang="en"><head><title>${p.title}</title><link rel="icon" href="data:,"></head><body>${p.body}<script>${p.script ?? ''}</script></body></html>`;
+  const start = html({ title: 'Home', body: '<div id="m"><p>Everything is quiet.</p><p>Two people are here.</p></div><button id="g">Go on</button>', script: `g.onclick=()=>{history.pushState({},'',${JSON.stringify(to)});setTimeout(()=>{document.title=${JSON.stringify(step.title)}},${step.lateMs ?? 0});document.body.innerHTML=${JSON.stringify(step.body).replaceAll('<', '\\u003c')}}` });
+  const open = async () => {
+    const c = await browser.newContext(); const pw = await c.newPage();
+    await pw.route('http://app.test/**', (r) => { const u = new URL(r.request().url()); return r.fulfill({ contentType: 'text/html; charset=utf-8', body: u.pathname + u.search === to ? html(again) : start }); });
+    return { pw, watch: await Watch.attach(c, pw), close: () => c.close() };
+  };
+  const map = await mapFlows({ open, starts: ['http://app.test/'], seed: 's', maxMs: 20_000 });
+  const state = map.states.find((s) => s.path.length === 1 && s.url === `http://app.test${to}`); assert.ok(state, map.states.map((s) => s.place).join());
+  return (await use({ open, state, seed: 's' })).observations.filter((x) => x.kind === 'lost_on_reload').map(({ kind, detail }) => ({ kind, detail }));
+}
+const LIST = '<p>Staging runs the newest build.</p><p>Preview waits for a push.</p>';
+
+test('the same page under a longer title, in front or behind, or one that is written late, has lost nothing', async () => {
+  const step = { title: 'Environments', body: LIST };
+  const [behind, front, late, slow] = await Promise.all([
+    visit(step, { title: 'Environments \u00b7 Antifailure', body: LIST }), visit(step, { title: 'Antifailure | Environments', body: LIST }),
+    visit(step, { title: 'Loading', body: LIST, script: "setTimeout(()=>{document.title='Environments'},800)" }),
+    visit(step, { title: 'Environments', body: '<div id="d"><p>Everything is quiet.</p></div>', script: `setTimeout(()=>{d.innerHTML=${JSON.stringify(LIST).replaceAll('<', '\\u003c')}},1500)` }),
+  ]);
+  assert.deepEqual([behind, front, late, slow], [[], [], [], []]);
+});
+
+test('an opened record, a tab and a filter that are gone after a reload are lost, whatever the title says', async () => {
+  const list = { title: 'Orders', body: '<div id="m"><p>Everything is quiet.</p><p>Two people are here.</p></div><button id="g">Go on</button>' };
+  const [record, tab, filter] = await Promise.all([
+    visit({ title: 'Orders', body: '<p>Order for a chair</p><p>Sent on Monday</p>' }, list, '/orders?open=17'),
+    visit({ title: 'Account', body: '<h1>Security</h1><p>Your sign in methods.</p>' }, { title: 'Account', body: '<h1>Account</h1><p>Everything is quiet.</p><p>Two people are here.</p>' }, '/account?tab=security'),
+    visit({ title: 'Home', body: '<div id="m"><p>Two people are here.</p></div>' }, list, '/?only=people'),
+  ]);
+  for (const r of [record, tab, filter]) assert.equal(r.length, 1, JSON.stringify([record, tab, filter]));
+  assert.match(record[0]!.detail, /shows "Order for a chair"\. Opening that address again shows "Everything is quiet\."/);
+  assert.match(tab[0]!.detail, /shows "Security"\. Opening that address again shows "Account"/);
+});
+
+test('new words each time are news, and new words under another name are another page', async () => {
+  const [late, news, other] = await Promise.all([
+    // Its title comes 800 ms after its words, on the step and on the reload.
+    visit({ title: 'News', lateMs: 800, body: '<p>A bridge is open again.</p><p>Rain by the evening.</p>' }, { title: 'One moment', body: '<p>The library has new hours.</p><p>Wind from the west.</p>', script: "setTimeout(()=>{document.title='News \u00b7 Town'},800)" }),
+    visit({ title: 'News', body: '<p>A bridge is open again.</p><p>Rain by the evening.</p>' }, { title: 'News', body: '<p>The library has new hours.</p><p>Wind from the west.</p>' }),
+    visit({ title: 'Security', body: '<h1>Security</h1><p>Your sign in methods.</p>' }, { title: 'Overview', body: '<h1>Overview</h1><p>Your plan ends in May.</p>' }, '/account?tab=security'),
+  ]);
+  assert.deepEqual([news, late], [[], []], JSON.stringify([news, late])); assert.equal(other.length, 1, JSON.stringify(other)); assert.match(other[0]!.detail, /shows "Security"\. Opening that address again shows "Overview"/);
+  for (const [a, b] of [['Environments', 'Environments \u00b7 Antifailure'], ['Antifailure | Environments', 'Environments'], ['Orders - Shop', 'orders']]) assert.ok(alike(a!, b!), `${a} ${b}`);
+  for (const [a, b] of [['Environments', 'Environment variables'], ['Security', 'Overview'], ['', 'Overview']]) assert.ok(!alike(a!, b!), `${a} ${b}`);
+});
+
+test('a page that says one other line each time has lost nothing', () => {
+  assert.equal(undone('Home\nQuiet', 'Orders\nA chair\nA desk\nTip: press K', 'Orders\nA chair\nA desk\nTip: press J'), undefined);
+  assert.equal(undone('Home', 'Orders\nUpdated 2 seconds ago', 'Orders\nUpdated 5 seconds ago'), undefined);
+  assert.deepEqual(undone('Home', 'Orders\nA chair', 'Home'), { gone: 'Orders', back: 'Home', sure: true });
+});
