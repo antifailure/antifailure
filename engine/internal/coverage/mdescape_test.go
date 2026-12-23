@@ -17,6 +17,7 @@ func injectionReport() Report {
 	}
 	visits := []Visit{
 		{Source: "load", Method: "GET", Path: "/evil/<img>@someone", Observed: true},
+		{Source: "load", Method: "GET", Path: "/evil/<img>", Observed: true},
 	}
 	return Compute(inv, visits, Options{})
 }
@@ -42,10 +43,12 @@ func TestCoverageMarkdownEscapesHostileValues(t *testing.T) {
 	if !strings.Contains(out, wantRoute) {
 		t.Errorf("route item not escaped as one code span, want line %q:\n%s", wantRoute, out)
 	}
-	// The request is reduced first, so its angle brackets come out
-	// percent-encoded, and the mention still gets its zero width space.
-	if !strings.Contains(out, "- `GET /evil/%3Cimg%3E@\u200Bsomeone`\n") {
-		t.Errorf("unmatched request not reduced and escaped as one code span:\n%s", out)
+	// The request is reduced first. A part that names somebody is replaced whole,
+	// and angle brackets in one that does not come out percent-encoded.
+	for _, want := range []string{"- `GET /evil/:token`\n", "- `GET /evil/%3Cimg%3E`\n"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("unmatched request not reduced and escaped as one code span, want %q:\n%s", want, out)
+		}
 	}
 	if !strings.Contains(out, "- ping @\u200Bsomeone \\| pipe\n") {
 		t.Errorf("note not escaped as text:\n%s", out)

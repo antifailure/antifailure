@@ -80,6 +80,19 @@ function mintedShape(text: string): boolean {
   return text.length >= 20 && /[A-Za-z]/.test(text) && /\d/.test(text);
 }
 
+/** namesSomebody is an at sign, written or escaped. It is in an email address and
+ *  in the handles people go by, and in no word a route is made of. An address
+ *  that is itself a part of another is escaped twice. It must agree with
+ *  namesSomebody in engine/internal/urlshape. */
+function namesSomebody(text: string): boolean {
+  let now = text;
+  for (let i = 0; i < 3; i++) {
+    if (now.includes('@') || now.includes('%40')) return true;
+    now = decodeSegment(now);
+  }
+  return false;
+}
+
 /** trimNonAlnum strips leading and trailing characters that are not ASCII
  *  letters or digits, the wrapping punctuation looksMinted ignores. */
 function trimNonAlnum(text: string): string {
@@ -225,7 +238,7 @@ export function reduceURL(raw: string, secrets: readonly string[]): string {
   const path = u.pathname
     .split('/')
     .map((segment) =>
-      looksMinted(segment) || containsSecret(segment, secrets) || containsRedacted(segment) ? ':token' : segment
+      looksMinted(segment) || containsSecret(segment, secrets) || containsRedacted(segment) || namesSomebody(segment) ? ':token' : segment
     )
     .join('/');
 
@@ -234,7 +247,7 @@ export function reduceURL(raw: string, secrets: readonly string[]): string {
   for (const name of [...u.searchParams.keys()]) {
     if (name === '') continue;
     const rendered =
-      looksMinted(name) || containsSecret(name, secrets) || containsRedacted(name)
+      looksMinted(name) || containsSecret(name, secrets) || containsRedacted(name) || namesSomebody(name)
         ? ':token'
         : encodeURIComponent(name);
     if (seen.has(rendered)) continue;

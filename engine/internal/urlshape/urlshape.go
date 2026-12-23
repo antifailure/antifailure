@@ -156,7 +156,7 @@ func Reduce(raw string) string {
 	}
 	segments := strings.Split(escaped, "/")
 	for i, segment := range segments {
-		if looksMinted(segment) || containsRedacted(segment) {
+		if looksMinted(segment) || containsRedacted(segment) || namesSomebody(segment) {
 			segments[i] = TokenSegment
 		}
 	}
@@ -180,7 +180,7 @@ func Reduce(raw string) string {
 			continue
 		}
 		rendered := TokenSegment
-		if !looksMinted(name) && !containsRedacted(name) {
+		if !looksMinted(name) && !containsRedacted(name) && !namesSomebody(name) {
 			rendered = encodeComponent(name)
 		}
 		if seen[rendered] {
@@ -303,6 +303,26 @@ func mintedShape(text string) bool {
 		return true
 	}
 	return utf8.RuneCountInString(text) >= 20 && letters.MatchString(text) && digits.MatchString(text)
+}
+
+// namesSomebody reports an at sign, written or escaped. It is in an email address
+// and in the handles people go by, and in no word a route is made of. An address
+// that is itself a part of another is escaped twice. It must agree with
+// namesSomebody in runner/src/observe.ts.
+func namesSomebody(text string) bool {
+	for range 3 {
+		// Escaped counts as well, because the rest of the text may be no escape at
+		// all, and then nothing in it can be decoded.
+		if strings.Contains(text, "@") || strings.Contains(text, "%40") {
+			return true
+		}
+		decoded, err := url.PathUnescape(text)
+		if err != nil {
+			return false
+		}
+		text = decoded
+	}
+	return false
 }
 
 // trimNonAlnum strips leading and trailing characters that are not ASCII letters
