@@ -79,3 +79,12 @@ test('an outage that could not be made and a sign out nobody had time for are na
     assert.equal(r.verdict, 'blocked');
   } finally { for (const s of [app, gate]) { s.closeAllConnections(); s.close(); } }
 });
+
+test('a database nobody had time to stop is named, and is left running', { timeout: 300_000 }, async () => {
+  const app = await startSteadyApp({ planted: false, slowMs: 1_500 }); let stopped = 0;
+  const gate = createServer((_, r) => { stopped++; r.end('ok'); }); await new Promise<void>((ok) => gate.listen(0, '127.0.0.1', ok));
+  try {
+    const r = await inspectUI({ baseURL: app.url, artifacts: '/tmp', personas: [], doc: { seed: 'ui', users: 0, maxWalks: 12, maxMs: 5_000, changed: CHANGED, outage: { url: `http://127.0.0.1:${(gate.address() as { port: number }).port}`, token: 't' } } });
+    assert.ok(r.unfinished.includes('stopping the real database'), r.unfinished.join()); assert.equal(stopped, 0); assert.equal(r.verdict, 'blocked');
+  } finally { await app.close(); gate.closeAllConnections(); gate.close(); }
+});
