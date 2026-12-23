@@ -169,38 +169,24 @@ function FirstRun() {
     >
       <div className="space-y-5 px-4 py-4">
         <div className="space-y-2">
-          <h3 className="text-[14px] font-medium text-ink">1. Describe your app</h3>
-          <CommandBlock command="af init" said="af init copied to the clipboard" />
+          <h3 className="text-[14px] font-medium text-ink">1. Set up your app</h3>
+          <CommandBlock command="af setup" said="af setup copied to the clipboard" />
           <p className="max-w-[74ch] text-[13px] leading-6 text-muted">
-            Reads your repository and writes{" "}
-            <code className="font-mono">antifailure.yaml</code>. Review the services, database and network rules it finds, and the test users and
-            workflows it suggests. A workflow describes a task a user can do in your app.
+            Checks your machine, writes{" "}
+            <code className="font-mono">antifailure.yaml</code> from your repository, starts a
+            temporary copy of your app and runs your first test. If it stops, it says what it
+            needs. Run it again and it continues.
           </p>
-        </div>
-        <div className="space-y-2">
-          <h3 className="text-[14px] font-medium text-ink">2. Check what is ready</h3>
-          <CommandBlock command="af start" said="af start copied to the clipboard" />
           <p className="max-w-[74ch] text-[13px] leading-6 text-muted">
-            Checks your machine and settings, then tells you the next step. Fix what it reports
-            before you continue. You can run it again at any time.
-          </p>
-        </div>
-        <div className="space-y-2">
-          <h3 className="text-[14px] font-medium text-ink">3. Start an environment</h3>
-          <CommandBlock command="af up" said="af up copied to the clipboard" />
-          <p className="max-w-[74ch] text-[13px] leading-6 text-muted">
-            Starts a temporary copy of your app with its own database and network rules. If
-            antifailure.yaml names a production database, set that variable and run{" "}
-            <code className="font-mono">af golden refresh</code> once first. It makes a masked
-            copy, with sensitive values replaced. Your source database is only read. With no
-            source database, or once a masked copy exists, this is the next command.
+            If antifailure.yaml names a production database, setup also makes a masked copy of
+            it, with sensitive values replaced. Your source database is only read.
           </p>
           <LinkButton href="https://antifailure.dev/docs/concepts/masking" variant="secondary">
             Understand masking
           </LinkButton>
         </div>
         <div className="space-y-2">
-          <h3 className="text-[14px] font-medium text-ink">4. Run your workflows</h3>
+          <h3 className="text-[14px] font-medium text-ink">2. Test your next change</h3>
           <CommandBlock command="af test" said="af test copied to the clipboard" />
           <p className="max-w-[74ch] text-[13px] leading-6 text-muted">
             Runs the workflows in antifailure.yaml once. An agent uses your app in a browser and
@@ -210,7 +196,7 @@ function FirstRun() {
           <LinkButton href="/runs" variant="secondary">View run results</LinkButton>
         </div>
         <div className="space-y-2">
-          <h3 className="text-[14px] font-medium text-ink">5. Delete the environment</h3>
+          <h3 className="text-[14px] font-medium text-ink">3. Delete the environment</h3>
           <CommandBlock command="af down" said="af down copied to the clipboard" />
           <p className="max-w-[74ch] text-[13px] leading-6 text-muted">
             Stops and deletes everything created for this environment. Run it after you have
