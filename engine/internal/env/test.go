@@ -352,6 +352,11 @@ type jobDocument struct {
 	// ordinary case: the runner streams nothing and the run is unchanged. The
 	// frames it carries never leave this machine for the control plane.
 	Live string `json:"live,omitempty"`
+	// Secrets are the values this run keeps out of everything it writes, for
+	// the runner to keep out of what it sends to a model. Set in
+	// runnerDocument, and only for a job whose pages a model may read. The
+	// document travels on standard input and is written nowhere.
+	Secrets []string `json:"secrets,omitempty"`
 }
 
 type workflowDoc struct {

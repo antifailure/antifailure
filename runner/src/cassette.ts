@@ -49,7 +49,8 @@ export class CassetteMiss extends Error {
     super(
       `No recorded answer for this page (${key.slice(0, 12)}). The cassette at ${dir} holds ` +
         `${recordings} recordings and none of them matches. Either the application changed what ` +
-        `the page says, or a workflow was added since the cassette was made. Re-record it with ` +
+        `the page says, a workflow was added since the cassette was made, or an older version ` +
+        `recorded it and asked in other words. Re-record it with ` +
         `AF_MODEL_CASSETTE_MODE=record and a key set, and commit what changes.`,
     );
   }

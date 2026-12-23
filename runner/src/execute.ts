@@ -42,6 +42,9 @@ export interface Job {
   /** complete overrides how a model is asked. Set by a cassette, so a run can
    *  replay recorded answers and reach no network at all. */
   readonly complete?: import('./model.ts').Complete;
+  /** learned is told every value a sign in mints and every password an attempt
+   *  makes up, so whatever sends a page to a model can keep them back. */
+  readonly learned?: (secrets: readonly string[]) => void;
   /** attempts is how many times a workflow is retried before being called
    *  flaky or failed. Two is the useful number: one retry distinguishes a
    *  genuine failure from a fluke, and more just makes a slow suite slower. */
@@ -288,6 +291,7 @@ async function runOne(
     // own values are added by the observation.
     const secrets = secretsFor(workflow, job.personas);
     attemptSecrets.push(secrets);
+    job.learned?.([identity.password]);
     const observed = new Observation(identity, secrets);
     // Whether the sign in has ended in this attempt. Set by attemptOnce; until it
     // is, nothing the session reached is reported.
@@ -472,6 +476,7 @@ async function attemptOnce(
     // The sign in's own values join the secrets before its detail is written,
     // because the detail can carry the address the sign in landed on.
     secrets.push(...(login.secrets ?? []));
+    job.learned?.(login.secrets ?? []);
     record(`Sign in as ${persona.name}: ${scrubReported(login.detail, secrets)}`, 'signin');
     // Not observed: the page a sign in ends on can hold the link it followed,
     // and the sign in leg is not part of what the workflow did. The first page
