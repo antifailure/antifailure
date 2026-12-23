@@ -16,7 +16,7 @@ import {
 } from './workflow.ts';
 import { Observation, reduceURL, scrubReported, type ObservedRequest } from './observe.ts';
 import type { Observed } from './observe.ts';
-import { classify, type Attempt, type Cause, type Outcome } from './verdict.ts';
+import { classify, failingAttempt, type Attempt, type Cause, type Outcome } from './verdict.ts';
 import { ModelPlanner } from './model.ts';
 import { UsageMeter, type Usage } from './usage.ts';
 import { agentsFor, traits, type Assignment, type ResolvedDiversity } from './personality.ts';
@@ -253,6 +253,11 @@ async function runOne(
   const attempts: Attempt[] = [];
   const steps: string[] = [];
   let evidence: WorkflowResult['evidence'] = { console: [], failed: [] };
+  // The steps and evidence of the attempt classify reports a failure from, kept
+  // beside the last attempt's. A flaky workflow failed and then passed, so the
+  // last attempt is the one that worked, and its steps and trace show nothing
+  // about what went wrong.
+  let failing: { steps: string[]; evidence?: WorkflowResult['evidence'] } | undefined;
   // One meter per workflow and assignment, shared by every attempt, so the
   // usage on the result is this workflow's total across its retries.
   const meter = new UsageMeter();
@@ -292,6 +297,9 @@ async function runOne(
     // Whether the sign in has ended in this attempt. Set by attemptOnce; until it
     // is, nothing the session reached is reported.
     const marks: SignInMarks = {};
+    // Whether this attempt is the one a failure is reported from, so its
+    // evidence is kept once the session below has closed.
+    let failedHere = false;
     try {
       const attemptRun = (async () => {
         sink.agent(desc, 'connecting');
@@ -336,6 +344,10 @@ async function runOne(
       attempts.push({ cause, detail, durationMs: Date.now() - at });
       steps.length = 0;
       steps.push(...taken);
+      if (failing === undefined && failingAttempt(attempts) === attempts.length - 1) {
+        failing = { steps: [...taken] };
+        failedHere = true;
+      }
       if (cause === 'succeeded') {
         // Closed by the finally below, not here. Closing twice returned a
         // second, emptier evidence record that overwrote the good one, so a
@@ -357,6 +369,7 @@ async function runOne(
         observed.reached(marks.signedIn ? session.reached() : []);
         evidence = await session.close(artifactName(workflow, assignment, attempt), { interrupted })
           .catch(() => evidence);
+        if (failedHere && failing) failing.evidence = evidence;
       } else if (interrupted && opening) {
         // The budget ran out while the browser was still starting. The launch
         // goes on finishing after the race is over, and a browser nobody closes
@@ -379,12 +392,18 @@ async function runOne(
   // ended and show it. This is the last event an agent sends.
   sink.agent(desc, 'ended', outcome.verdict);
   const usage = meter.snapshot();
+  // A flaky result reports the attempt that failed, so its reproduction, steps
+  // and trace are that attempt's and agree with the detail classify wrote. The
+  // files are already on disk under that attempt's own name.
+  const shown = outcome.verdict === 'flaky' && failing
+    ? { steps: failing.steps, evidence: failing.evidence ?? evidence }
+    : { steps, evidence };
   return finaliseWorkflowResult({
     workflow,
     ...(assignment ? { personality: assignment.personality.id } : {}),
     outcome,
-    steps,
-    evidence,
+    steps: shown.steps,
+    evidence: shown.evidence,
     durationMs: Date.now() - started,
     startedAt: new Date(started).toISOString(),
     finishedAt: new Date().toISOString(),

@@ -18,6 +18,7 @@ import {
   type RawExploration,
 } from '../src/explore.ts';
 import type { Workflow } from '../src/workflow.ts';
+import { classify } from '../src/verdict.ts';
 
 // The sentinel stands for a value the sign in held. It is one of the run's
 // secrets, so the scrub must remove it wherever it appears.
@@ -191,6 +192,28 @@ test('a fully populated workflow result keeps the sentinel out of every reported
   assertKeySet(out, Object.keys(WORKFLOW_KEYS), 'WorkflowResult');
   assertKeySet(out.outcome, ['verdict', 'cause', 'detail', 'attempts', 'reproduction'], 'Outcome');
   assertKeySet(out.evidence, ['video', 'trace', 'screenshot', 'console', 'failed'], 'evidence');
+  assertSentinelOnlyWhereAllowed(out);
+});
+
+test('a flaky result quotes its failing attempt with the sentinel scrubbed', () => {
+  // The flaky detail carries the failing attempt's page text, so it is the same
+  // free text a failure reports and goes through the same scrub.
+  const raw: RawWorkflowResult = {
+    workflow: { name: 'checkout', description: 'Check out.', expect: ['Paid.'] } as Workflow,
+    outcome: classify([
+      { cause: 'expectation-not-met', detail: TEXT, durationMs: 5 },
+      { cause: 'succeeded', detail: 'Paid.', durationMs: 5 },
+    ]),
+    steps: [TEXT],
+    evidence: { console: [], failed: [] },
+    durationMs: 10,
+    startedAt: '2026-12-12T00:00:00.000Z',
+    finishedAt: '2026-12-12T00:00:01.000Z',
+    observed: {},
+  };
+  const out = finaliseWorkflowResult(raw, SECRETS);
+  assert.equal(out.outcome.verdict, 'flaky');
+  assert.match(out.outcome.detail, /Attempt 1 failed: The page showed /);
   assertSentinelOnlyWhereAllowed(out);
 });
 
