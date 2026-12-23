@@ -142,8 +142,9 @@ export function stateFromReport(report: ReportCounts): GenerationState {
   if (report.flaky > 0) return 'unverified'
   if (report.passed > 0) return 'passed'
   // The change was looked at and found wrong, and the project's policy says that
-  // this may merge. The title and the counts say so too.
-  if ((report.acceptedFailures ?? 0) > 0) return 'passed'
+  // this may merge. The title and the counts say so too. Not beside something that
+  // was never checked: then nothing passed, and the policy accepted all there was.
+  if ((report.acceptedFailures ?? 0) > 0 && !report.unchecked) return 'passed'
   // The engine looked at the change and found only files that no check reads, such
   // as documentation. Below everything else, so any result it did record decides.
   if (report.nothingToCheck) return 'passed'

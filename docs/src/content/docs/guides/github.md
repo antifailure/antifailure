@@ -140,6 +140,7 @@ Antifailure beside an amber Antifailure with nothing to say which to believe.
 | A check failed | `failure` | no |
 | Blocked before anything could be checked | `action_required` | no |
 | Nothing was verified | `action_required` | no |
+| One workflow comes and goes | `action_required` | no |
 | Nothing was verified: the run never reported back | `timed_out` | no |
 | Superseded by a newer commit | `cancelled` | no |
 | Waiting for a runner / Building the environment | not concluded | not yet |

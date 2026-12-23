@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { decodeReport } from '../src/github/lifecycle.ts'
+import { decodeReport, titleFacts } from '../src/github/lifecycle.ts'
 import { ACCEPTED_TITLE, checkOutputFor } from '../src/github/render.ts'
 import { stateFromReport } from '../src/github/states.ts'
 
@@ -22,9 +22,8 @@ const reports = JSON.parse(readFileSync(file, 'utf8')) as Row[]
 const hosted = (report: unknown) => {
   const { counts } = decodeReport(report)
   const state = stateFromReport(counts)
-  const accepted = Boolean(counts.acceptedFailures || counts.unchecked)
   const { title } = checkOutputFor({
-    state, accepted, timedOut: false, headSha: 'a'.repeat(40), attempt: 1, detail: null,
+    state, ...titleFacts(counts), timedOut: false, headSha: 'a'.repeat(40), attempt: 1, detail: null,
     reportMarkdown: null, envId: null, teardown: 'none', consoleBase: null, checksUnavailable: null,
   })
   return { green: state === 'passed', title, state }
@@ -65,4 +64,29 @@ test('the table of comment and check is the one that was read', () => {
 test('the check holds a change that the engine calls ready only for a flaky workflow', () => {
   const held = reports.filter((r) => r.heading === 'Ready to merge' && !hosted(r.report).green).map((r) => r.name)
   assert.deepEqual([...new Set(held.map((n) => n.replace(/^\w+, /, '')))], ['flaky beside a pass'])
+})
+
+// An engine between two versions wrote its answer in the comment and had no
+// conclusion yet. Its report is held when that line does not say ready.
+test('without a conclusion, the first line of the comment decides', () => {
+  const state = (heading: string, more: object = {}) => {
+    const report = { Declared: 1, Workflows: [{ Verdict: 'pass' }], ...more }
+    return stateFromReport(decodeReport(report, `<!-- antifailure:report -->\n### Antifailure: ${heading}\n\nMore.\n`).counts)
+  }
+  assert.equal(state('Ready to merge'), 'passed')
+  assert.equal(state('Could not tell if this is ready to merge'), 'unverified')
+  assert.equal(state('Not ready to merge'), 'failed')
+  assert.equal(state('Every workflow passed'), 'passed', 'an older engine is counted as before')
+  assert.equal(state('Could not tell if this is ready to merge', { conclusion: { answer: 'ready' } }), 'passed', 'the conclusion wins')
+  assert.equal(stateFromReport(decodeReport({ Workflows: [{ Verdict: 'pass' }] }).counts), 'passed', 'no comment came')
+})
+
+test('a workflow that comes and goes has a title of its own', () => {
+  const title = (verdicts: string[], more: object = {}) =>
+    hosted({ Workflows: verdicts.map((Verdict) => ({ Verdict })), ...more }).title
+  assert.equal(title(['pass', 'flaky']), 'One workflow comes and goes')
+  assert.equal(title(['flaky', 'flaky']), '2 workflows come and go')
+  assert.equal(title(['flaky', 'unverified']), 'Nothing was verified')
+  assert.equal(title(['flaky', 'fail']), 'A check failed')
+  assert.equal(title(['flaky', 'blocked']), 'Blocked before anything could be checked')
 })

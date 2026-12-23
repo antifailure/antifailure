@@ -17,7 +17,7 @@
 // workflow uploaded it. Both are rewritten below so they read as what they are.
 
 import type { CheckOutput } from './api.ts'
-import type { CheckShape, GenerationState } from './states.ts'
+import type { CheckShape, GenerationState, ReportCounts } from './states.ts'
 import { checkShapeFor } from './states.ts'
 import { trimTrailingSlashes } from '../trailingslash.ts'
 
@@ -65,6 +65,9 @@ export interface CommentInput {
   /** The check passed, and something failed or was not checked that the
    *  project's policy lets through. */
   accepted?: boolean
+  /** Workflows that passed on one try and failed on another, when nothing else
+   *  is the reason that the check is not green. */
+  comesAndGoes?: number
 }
 
 /** "Every check passed" is not true when the policy let something through. */
@@ -72,6 +75,10 @@ export const ACCEPTED_TITLE = 'Passed, with something your policy accepts'
 
 function shapeOf(input: CommentInput): CheckShape {
   const shape = checkShapeFor(input.state, input.timedOut)
+  const n = input.comesAndGoes ?? 0
+  if (input.state === 'unverified' && !input.timedOut && n > 0) {
+    return { ...shape, title: n === 1 ? 'One workflow comes and goes' : `${n} workflows come and go` }
+  }
   return shape.passes && input.accepted ? { ...shape, title: ACCEPTED_TITLE } : shape
 }
 
@@ -110,6 +117,15 @@ const READY = 'Ready to merge'
 /** The answers engine/internal/report/readiness.go writes. A report from an
  *  older engine has another heading, and then the state's own title leads. */
 const ANSWERS = [READY, 'Not ready to merge', 'Could not tell if this is ready to merge']
+
+const WORDS = { 'Ready to merge': 'ready', 'Not ready to merge': 'not_ready' } as const
+
+/** The answer in the comment that came with a report. Undefined for an engine so
+ *  old that its first line is not one of the three. */
+export function answerInComment(markdown: string | null | undefined): ReportCounts['answer'] {
+  const answer = answerOf(stripEngineMarker(markdown ?? ''))
+  return answer === null ? undefined : (WORDS[answer as keyof typeof WORDS] ?? 'could_not_tell')
+}
 
 function answerOf(report: string): string | null {
   const first = report.split('\n', 1)[0]!.trim()

@@ -39,6 +39,7 @@ import { CONTROL_PLANE_VARIABLE, SETUP_DOCS_URL, WORKFLOW_NAME, WORKFLOW_PATH } 
 import {
   CHECK_NAME,
   COMMENT_MARKER,
+  answerInComment,
   checkOutputFor,
   commentBody,
   shaOfComment,
@@ -1184,7 +1185,7 @@ export async function recordReport(
   state?: GenerationState
 }> {
   const now = deps.clock.now()
-  const decoded = decodeReport(incoming.report)
+  const decoded = decodeReport(incoming.report, incoming.markdown)
   const state = stateFromReport(decoded.counts)
 
   // ONE TABLE ON THIS CONNECTION. The callback declaration in migration 0021
@@ -1288,7 +1289,7 @@ interface DecodedReport {
  * on it. A verdict word this control plane does not know counts as unverified,
  * never as passed.
  */
-export function decodeReport(value: unknown): DecodedReport {
+export function decodeReport(value: unknown, markdown?: string | null): DecodedReport {
   const run = (value ?? {}) as Record<string, unknown>
   const counts: ReportCounts = {
     passed: 0,
@@ -1324,7 +1325,7 @@ export function decodeReport(value: unknown): DecodedReport {
     }
   }
 
-  countPolicyAndLoad(run, counts)
+  countPolicyAndLoad(run, counts, answerInComment(markdown))
   // Not on a run that was refused, or that stopped: those checked nothing for a
   // reason that is not the change.
   if (text(run.nothing_to_check) && !text(run.Skipped) && !text(run.Stopped)) {
@@ -1427,7 +1428,7 @@ export async function publish(
     teardown: state.teardown,
     consoleBase: deps.consoleBase,
     checksUnavailable: null as string | null,
-    accepted: acceptedByPolicy(verdict.counts),
+    ...titleFacts(verdict.counts),
   }
 
   let checksUnavailable: string | null = null
@@ -1482,10 +1483,14 @@ async function loadPublishState(
   })
 }
 
-/** Whether a stored result passed with something the policy let through. */
-function acceptedByPolicy(counts: unknown): boolean {
+/** What the title of the check needs from a stored result, beside its state. */
+export function titleFacts(counts: unknown): { accepted: boolean; comesAndGoes: number } {
   const c = (counts ?? {}) as Partial<ReportCounts>
-  return Number(c.acceptedFailures ?? 0) > 0 || Number(c.unchecked ?? 0) > 0
+  return {
+    accepted: Number(c.acceptedFailures ?? 0) > 0 || Number(c.unchecked ?? 0) > 0,
+    // Only when that is the reason: anything unverified has the general title.
+    comesAndGoes: Number(c.unverified ?? 0) > 0 ? 0 : Number(c.flaky ?? 0),
+  }
 }
 
 function timedOutFor(generation: GenerationRow): boolean {

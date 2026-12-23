@@ -626,8 +626,24 @@ describe(
     }
 
     // -----------------------------------------------------------------------
-    // ordering: exploration report then hosted conclusion
+    // ordering: exploration report then hosted conclusion, and first what the
+    // comment and the stored counts decide on the way to GitHub
     // -----------------------------------------------------------------------
+
+    for (const [name, verdicts, heading, title] of [
+      ['workflow that comes and goes', ['pass', 'flaky'], 'Ready to merge', 'One workflow comes and goes'],
+      ['comment that could not tell', ['pass'], 'Could not tell if this is ready to merge', 'Nothing was verified'],
+    ] as const) {
+      it(`a ${name} is held on GitHub`, async () => {
+        const head = sha(name)
+        await deliver('pull_request', pullRequestPayload('opened', 304, head))
+        await deliver('workflow_run', workflowRunPayload('in_progress', head, 5304))
+        const token = (await callbackFor(head, 5304))!
+        assert.equal((await report(token, head, [...verdicts], `### Antifailure: ${heading}\n\nWhy.\n`)).status, 200)
+        assert.equal(checkFor(head)?.conclusion, 'action_required')
+        assert.equal(checkFor(head)?.output?.title, title)
+      })
+    }
 
     for (const [name, exploration, conclusion] of [
       ['missing exploration', { Declared: ['goal'], Results: [] }, 'action_required'],

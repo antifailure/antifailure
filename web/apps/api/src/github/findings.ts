@@ -43,7 +43,11 @@ const said = (value: unknown) => typeof value === 'string' && value !== ''
  * exploration. The check is never greener than the engine's own answer, and a
  * result the project's policy accepts is accepted here too.
  */
-export function countPolicyAndLoad(run: Record<string, unknown>, counts: ReportCounts): void {
+export function countPolicyAndLoad(
+  run: Record<string, unknown>,
+  counts: ReportCounts,
+  comment: ReportCounts['answer'] = undefined,
+): void {
   const conclusion = conclusionOf(run)
 
   // Refused before it started, or stopped before the application was up.
@@ -68,18 +72,24 @@ export function countPolicyAndLoad(run: Record<string, unknown>, counts: ReportC
   countInvariants(run, counts, conclusion)
   countChecks(run, counts, conclusion, findings)
   countLoad(run, counts)
-  if (run.conclusion == null) countWithoutAnswer(run, counts)
+  if (run.conclusion == null) {
+    countWithoutAnswer(run, counts)
+    // Between two versions an engine wrote its answer in the comment alone.
+    if (comment) counts.answer = comment
+  }
 
   if (conclusion.answer === 'could_not_tell' && conclusion.gapsAccepted && counts.unchecked) return
   if (conclusion.answer) counts.answer = conclusion.answer
 }
 
-/** Two gaps that an engine without a conclusion leaves for the reader to see: a
- *  copy whose masking nobody read, and declared workflows that never came back. */
+/** The gaps that an engine without a conclusion leaves for the reader to see: a
+ *  copy whose masking nobody read, faults that were declared and never injected,
+ *  and declared workflows that never came back. */
 function countWithoutAnswer(run: Record<string, unknown>, counts: ReportCounts): void {
   if (said((run.Verification as { Unavailable?: unknown } | null | undefined)?.Unavailable)) {
     counts.unverified += 1
   }
+  if (said((run.Chaos as { Skipped?: unknown } | null | undefined)?.Skipped)) counts.unverified += 1
   const came = Array.isArray(run.Workflows) ? run.Workflows.length : 0
   if (typeof run.Declared === 'number' && run.Declared > came) counts.unverified += run.Declared - came
 }
