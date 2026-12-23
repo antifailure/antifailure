@@ -105,6 +105,17 @@ export function verdictFor(cause: Cause): Verdict {
   return VERDICT_FOR_CAUSE[cause];
 }
 
+/** failingAttempt is the index of the attempt a failed or flaky outcome
+ *  reports: the first one where the application did the wrong thing. -1 when
+ *  no attempt failed. Exported so the runner keeps that attempt's steps and
+ *  evidence by the same rule classify uses to pick its detail, and the two
+ *  cannot describe different attempts. */
+export function failingAttempt(attempts: readonly Attempt[]): number {
+  return attempts.findIndex(
+    (a) => a.cause === 'expectation-not-met' || a.cause === 'application-error',
+  );
+}
+
 /** classify turns a sequence of attempts into one outcome.
  *
  * The flaky rule is the subtle one. A workflow that failed and then passed is
@@ -144,13 +155,23 @@ export function classify(attempts: readonly Attempt[]): Outcome {
   );
 
   if (anyPassed && anyFailed) {
+    // The attempt that failed is the one a reader can act on, so its cause and
+    // what it saw are the result's. Before this the cause was the last
+    // attempt's, which is `succeeded` whenever the retry passed, and the detail
+    // said only that something was wrong, so a flaky row carried nothing about
+    // what went wrong.
+    const at = failingAttempt(attempts);
+    const failed = attempts[at]!;
+    // An attempt can fail with nothing said about it. Then the sentence says
+    // which attempt failed and stops, rather than ending on a colon.
+    const said = failed.detail.trim();
     return {
       verdict: 'flaky',
-      cause: last.cause,
+      cause: failed.cause,
       detail:
         `This workflow passed on ${attempts.filter((a) => a.cause === 'succeeded').length} ` +
         `of ${attempts.length} attempts. Something is wrong, and it is not reliable enough ` +
-        `to call either way.`,
+        `to call either way. Attempt ${at + 1} failed` + (said ? `: ${said}` : '.'),
       attempts,
       reproduction: [],
     };
@@ -170,9 +191,7 @@ export function classify(attempts: readonly Attempt[]): Outcome {
   // A real failure outranks a later runner problem. Without this, a browser
   // that crashed on the retry would turn a genuine failure into a blocked
   // result, which is the one direction this model must never get wrong.
-  const failure = attempts.find(
-    (a) => a.cause === 'expectation-not-met' || a.cause === 'application-error',
-  );
+  const failure = attempts[failingAttempt(attempts)];
   if (failure) {
     return {
       verdict: verdictFor(failure.cause),
