@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import {
+  HOME_LEAD_SECTION,
   authoredPage, pageBlockPrefix, projectWebsiteDocument, referencedAssets, resetStyleOverride, setFieldOverride, sitePageSlug, stableStringify, validatePreviewMessage, validateWebsiteDocument,
   type FieldDefinition, type FieldValue, type MediaReference, type WebsiteDocument,
   type WebsiteManifest, type CustomSectionKind, type CustomSectionGroup, type SectionDefinition,
@@ -63,7 +64,7 @@ function EditorWorkspace({ initial }: { initial: WebsiteState }) {
   const snapshot = useSyncExternalStore(controller.subscribe, controller.snapshot, controller.snapshot);
   const document = snapshot.document;
   const [manifest, setManifest] = useState<WebsiteManifest | null>(null);
-  const [selection, setSelection] = useState<Selection>({ sectionId: "hero" });
+  const [selection, setSelection] = useState<Selection>({ sectionId: HOME_LEAD_SECTION });
   const [panel, setPanel] = useState<Panel>("sections");
   const [inspectorTab, setInspectorTab] = useState<"content" | "design">("content");
   const [inspectorMode, setInspectorMode] = useState<"edit" | "prompt">("edit");
@@ -273,7 +274,7 @@ function EditorWorkspace({ initial }: { initial: WebsiteState }) {
     if (!/^\/(?:[a-z0-9_-]+(?:\/[a-z0-9_-]+)*)?$/i.test(path) || path.startsWith("/admin") || path.startsWith("/api")) {
       setError("Enter a website path such as /product or /docs/reference/mcp."); return;
     }
-    setPagePath(path); setPageInput(path); setSelection({ sectionId: path === "/" ? "hero" : pageSectionId(path) }); setPanel("sections"); setError(null);
+    setPagePath(path); setPageInput(path); setSelection({ sectionId: path === "/" ? HOME_LEAD_SECTION : pageSectionId(path) }); setPanel("sections"); setError(null);
     try { sessionStorage.setItem("antifailure:website:page", path); } catch { /* Navigation still works. */ }
   }
   function openPage() { openPath(pageInput.trim()); }
@@ -463,7 +464,7 @@ function EditorWorkspace({ initial }: { initial: WebsiteState }) {
         {visibleFields.length > renderedFields.length && <button className="cms-add-button" onClick={() => setFieldLimit((held) => held + 40)}>Show more settings ({visibleFields.length - renderedFields.length} remaining)</button>}
         {!selection.key && visibleCollections.map((definition) => <CollectionEditor key={definition.key} definition={definition} document={document} disabled={disabled} onChange={edit} />)}
         {selection.sectionId && !selection.key && manifest && <div className="cms-reset-section"><button className="cms-text-button" onClick={() => edit(resetSection(document, selection.sectionId!, manifest))}>Reset section to defaults</button>
-          {selection.sectionId.startsWith("custom-") && <button className="cms-text-button text-fail" onClick={() => { edit(removeCustomSection(document, selection.sectionId!)); choose({ sectionId: pagePath === "/" ? "hero" : pageSectionId(pagePath) }); }}>Remove this section</button>}</div>}
+          {selection.sectionId.startsWith("custom-") && <button className="cms-text-button text-fail" onClick={() => { edit(removeCustomSection(document, selection.sectionId!)); choose({ sectionId: pagePath === "/" ? HOME_LEAD_SECTION : pageSectionId(pagePath) }); }}>Remove this section</button>}</div>}
       </>}
     </fieldset></>}
   </>;

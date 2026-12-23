@@ -4,6 +4,8 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { read } from '../components/home/stack/sql-lint.js'
 import { rewrite } from '../components/home/stack/sql-rewrite.js'
+import { emptyWebsiteDocument, HOME_LEAD_SECTION } from '@antifailure/website'
+import { cmsStyles } from '../lib/cms/styles'
 
 const here = (path: string) => new URL(`../${path}`, import.meta.url)
 const source = (path: string) => readFileSync(here(path), 'utf8')
@@ -103,6 +105,24 @@ describe('the home page', () => {
     assert.deepEqual(ids.filter((id) => before.includes(id)), [])
     const sections = source(`${STACK}sections.tsx`)
     for (const id of ids) assert.ok(sections.includes(`id="${id}"`), `#${id} is an anchor on the page`)
+  })
+
+  it('keeps its search title and description on a section the editor can open', () => {
+    const ids = [...source('components/cms/HomePage.tsx').matchAll(/\{ id: "([^"]+)"/g)].map((m) => m[1]!)
+    assert.ok(ids.includes(HOME_LEAD_SECTION), `${HOME_LEAD_SECTION} is not a home page section`)
+    assert.match(source('components/cms/SitewideContentBridge.tsx'), /isHome \? HOME_LEAD_SECTION : sectionId/)
+  })
+
+  it('puts a section design on the section, not on the wrapper without a box', () => {
+    const document = emptyWebsiteDocument()
+    document.styles.fits = { desktop: { paddingTop: 200, x: 40 } }
+    document.styles.copy = { desktop: { layout: 'stack' } }
+    const css = cmsStyles(document, () => '')
+    assert.match(css, /\[data-cms-contents\]\[data-cms-section="fits"\]>\.hm>section\{padding-top:200px!important;position:relative;left:40px/)
+    assert.match(css, /\[data-cms-section="fits"\]:not\(\[data-cms-contents\]\)/)
+    const stacked = css.match(/\[data-cms-contents\]\[data-cms-section="copy"\]>\.hm>section\{([^}]*)\}/)?.[1]
+    assert.match(stacked ?? '', /grid-template-columns/)
+    assert.doesNotMatch(stacked ?? '', /display/, 'the phone and the wide version would both show')
   })
 
   it('shows files that exist', () => {

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { useCms } from "@/components/cms/CmsProvider";
 
 /**
  * Loads the drawings of the home page after the page itself is there.
@@ -9,8 +10,13 @@ import { useEffect } from "react";
  * page together, so it is a chunk of its own that nothing waits for: the words,
  * the links and the SQL box are in the HTML or in the small chunk, and a visitor
  * whose browser cannot draw it keeps a complete page.
+ *
+ * It starts anew when the website editor hides a section or shows one again: a
+ * section that comes back is new HTML, with empty frames and an empty SQL box.
+ * A moved section keeps its HTML, so a move restarts nothing.
  */
 export function StackMotion() {
+  const hidden = [...useCms().document.sections.hidden].sort().join(" ");
   useEffect(() => {
     const boxes = new AbortController();
     void import("./boxes").then(({ mountBoxes }) => {
@@ -41,6 +47,6 @@ export function StackMotion() {
       stop?.();
       document.documentElement.classList.remove("hm-failed");
     };
-  }, []);
+  }, [hidden]);
   return null;
 }

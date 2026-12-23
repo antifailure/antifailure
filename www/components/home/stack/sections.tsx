@@ -38,14 +38,14 @@ function Picture({ name, className }: { name: string; className: string }) {
 
 function About() {
   return (
-    <div className="about" data-cms-skip>
+    <div className="about">
       <p className="src">
         Timed on our demo app.{" "}
         <a href={RECORDING} target="_blank" rel="noopener">
           Watch the run
         </a>
       </p>
-      <button type="button" data-calm-toggle>
+      <button type="button" data-calm-toggle data-cms-skip>
         Pause motion
       </button>
     </div>
