@@ -574,7 +574,7 @@ export function notFound(expectations: readonly string[], text: string): string 
   // The wrong amount is the useful fact, and it stands where the right one was
   // expected.
   const near = missing.flatMap((e) => quotedParts(e).filter((q) => !shows(text, q))).map((q) => standsInstead(q, text)).find(Boolean);
-  return near ? `${said} It says ${JSON.stringify(near)} instead.` : said;
+  return near ? `${said} It says "${near}" instead.` : said;
 }
 
 /** observed says what was showing, for a miss where nothing was an error.
@@ -678,7 +678,10 @@ function standsInstead(exact: string, text: string): string | undefined {
     const start = words.slice(0, n).join(' ');
     if (!/\p{L}{3}/u.test(start)) return undefined;
     const at = flat.toLowerCase().indexOf(start.toLowerCase());
-    if (at >= 0) return flat.slice(at).split(' ').slice(0, words.length).join(' ').slice(0, 120).trim();
+    // Whole or not at all. What is reported is scrubbed of secrets later, and half
+    // a secret is one the scrub does not know.
+    const there = at < 0 ? '' : flat.slice(at).split(' ').slice(0, words.length).join(' ').trim();
+    if (at >= 0) return there.length <= 200 ? there : undefined;
   }
   return undefined;
 }

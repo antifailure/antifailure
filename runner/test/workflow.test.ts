@@ -486,6 +486,10 @@ test('what stands there instead is said', () => {
   assert.equal(notFound(['The basket shows "Total 12.00"'], BASKET('15.00')), '"The basket shows \\"Total 12.00\\"" was not found. It says "Total 15.00" instead.');
   assert.equal(notFound(['"Total 12.00"'], BASKET('15.00')), '"Total 12.00" was not found. It says "Total 15.00" instead.');
   assert.equal(notFound(['"Saved"'], BASKET('15.00')), '"Saved" was not found.');
+  // Never a part of a word: a secret that is cut is not recognised any more.
+  const long = `key_${'x'.repeat(300)}`;
+  assert.equal(notFound(['"Your token abc"'], `Your token ${long}`), '"Your token abc" was not found.');
+  assert.equal(notFound(['"Your token abc"'], 'Your token a"b\\c'), '"Your token abc" was not found. It says "Your token a"b\\c" instead.', 'as it stands on the page, so that the scrub finds it');
 });
 
 test('a quoted string is not found inside a longer word or number', () => {
