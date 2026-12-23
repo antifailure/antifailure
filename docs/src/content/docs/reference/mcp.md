@@ -1085,6 +1085,11 @@ returned, because a driver's or the operating system's text can name a host
 or a path; the detail says it went to the server's standard error and that
 the same command at a terminal prints it.
 
+A submitted run that fails, read back with `get_rehearsal_run`, keeps the same
+explanation in its error's `detail`, though not the separate `cause` object. A
+`rehearse_migration_safety` run with no environment up, say, ends `AF-DB-014`,
+the environment it looked for, and "Run 'af up' to create one".
+
 ## What `project_id` is for
 
 `project_id` is **required** on every tool, and it is an assertion rather than a

@@ -98,8 +98,9 @@ func runMigrationRehearsal(
 		return "", nil, &Fault{
 			Code: FaultSafetyUnavailable,
 			Detail: "The rehearsal could not be run, so this says nothing about the " +
-				"migration. A rehearsal needs a verified golden to branch from and a " +
-				"database provider to branch it with.",
+				"migration. A rehearsal needs a running environment, brought up with " +
+				"af up, a verified golden to branch from and a database provider to " +
+				"branch it with.",
 			Retryable: true,
 			wrapped:   err,
 		}
