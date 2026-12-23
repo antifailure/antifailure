@@ -593,6 +593,38 @@ describe(
       })
     }
 
+    // The title and the comment are written from the stored row, so this is the
+    // only place that shows an accepted gap survives being stored.
+    for (const [level, accepted] of [['warn', true], ['fail', false]] as const) {
+      it(`a check that could not start, with policy.unevaluated at ${level}, reaches GitHub`, async () => {
+        const head = sha(`unevaluated-${level}`)
+        await deliver('pull_request', pullRequestPayload('opened', 303, head))
+        await deliver('workflow_run', workflowRunPayload('in_progress', head, 5303))
+        const token = await callbackFor(head, 5303)
+        const response = await h.fetch('/v1/pr/report', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+          body: JSON.stringify({
+            head_sha: head,
+            markdown: '### Antifailure: Could not tell if this is ready to merge\n\nWhy.\n',
+            report: {
+              Declared: 0,
+              Checks: [{ Name: 'unit', Verdict: 'pass' }, { Name: 'types', Verdict: 'blocked' }],
+              conclusion: { answer: 'could_not_tell', gaps_accepted: accepted, check_failed: 'fail', unevaluated: level },
+            },
+          }),
+        })
+        assert.equal(response.status, 200)
+        const check = checkFor(head)
+        assert.equal(check?.conclusion, accepted ? 'success' : 'action_required')
+        assert.equal(
+          check?.output?.title,
+          accepted ? 'Passed, with something your policy accepts' : 'Blocked before anything could be checked',
+        )
+        assert.equal((check?.output?.summary ?? '').includes('1 not checked, accepted by policy.'), accepted)
+      })
+    }
+
     // -----------------------------------------------------------------------
     // ordering: exploration report then hosted conclusion
     // -----------------------------------------------------------------------

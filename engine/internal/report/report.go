@@ -87,6 +87,9 @@ type Run struct {
 	// Unfinished are checks that were meant to run and have no answer, from any
 	// part of the run with no field of its own to say so.
 	Unfinished []Unfinished `json:"unfinished,omitempty"`
+	// Conclusion is the answer the comment opens with, for the control plane.
+	// writeReport fills it, so every report af ci writes has one.
+	Conclusion *Conclusion `json:"conclusion,omitempty"`
 	// Stopped is what kept the environment from coming up, when something did.
 	//
 	// The comment used to say "No workflows ran" and send the reader to "the

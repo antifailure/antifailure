@@ -1299,6 +1299,7 @@ export function decodeReport(value: unknown): DecodedReport {
   }
 
   const workflows = Array.isArray(run.Workflows) ? run.Workflows : []
+  if (run.Workflows != null && !Array.isArray(run.Workflows)) counts.unverified += 1
   if (explorationIncomplete(run.Exploration)) counts.blocked += 1
   for (const item of workflows) {
     const workflow = item as { Verdict?: unknown }
@@ -1320,19 +1321,6 @@ export function decodeReport(value: unknown): DecodedReport {
         // never heard of. The safe direction for an unknown answer about
         // whether software works is "we do not know".
         counts.unverified += 1
-    }
-  }
-
-  // An invariant that was shown to be broken is a failure of the change, and it
-  // is the one this product leads with. A report whose workflows all passed and
-  // whose invariant did not hold must not read as a pass.
-  const invariants = Array.isArray(run.Invariants) ? run.Invariants : []
-  for (const item of invariants) {
-    const invariant = item as { Held?: unknown; Error?: unknown }
-    if (typeof invariant?.Error === 'string' && invariant.Error !== '') {
-      counts.unverified += 1
-    } else if (invariant?.Held === false) {
-      counts.failed += 1
     }
   }
 
@@ -1362,7 +1350,22 @@ function headlineFor(counts: ReportCounts): string {
     `${counts.blocked} blocked`,
     `${counts.unverified} unverified`,
   ]
-  return parts.join(', ') + '.'
+  let line = parts.join(', ') + '.'
+  const n = counts.acceptedFailures ?? 0
+  if (n > 0) line += ` ${n} failed ${n === 1 ? 'check' : 'checks'} accepted by policy.`
+  const m = counts.unchecked ?? 0
+  if (m > 0) line += ` ${m} not checked, accepted by policy.`
+  // The counts alone would read as a pass, so say whose answer this is.
+  if (counts.answer !== undefined && counts.answer !== 'ready') {
+    const { answer: _, ...own } = counts
+    if (stateFromReport(own) !== stateFromReport(counts)) {
+      line +=
+        counts.answer === 'not_ready'
+          ? ' The run itself says that this is not ready to merge.'
+          : ' The run itself could not tell if this is ready to merge.'
+    }
+  }
+  return line
 }
 
 function text(value: unknown): string | null {
@@ -1424,6 +1427,7 @@ export async function publish(
     teardown: state.teardown,
     consoleBase: deps.consoleBase,
     checksUnavailable: null as string | null,
+    accepted: acceptedByPolicy(verdict.counts),
   }
 
   let checksUnavailable: string | null = null
@@ -1476,6 +1480,12 @@ async function loadPublishState(
       teardown,
     }
   })
+}
+
+/** Whether a stored result passed with something the policy let through. */
+function acceptedByPolicy(counts: unknown): boolean {
+  const c = (counts ?? {}) as Partial<ReportCounts>
+  return Number(c.acceptedFailures ?? 0) > 0 || Number(c.unchecked ?? 0) > 0
 }
 
 function timedOutFor(generation: GenerationRow): boolean {

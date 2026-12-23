@@ -1,0 +1,7473 @@
+[
+ {
+  "name": "fail, a note a healthy run has",
+  "heading": "Ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "pass",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": [
+    "turned off in the manifest: load"
+   ],
+   "conclusion": {
+    "answer": "ready",
+    "check_failed": "fail",
+    "unevaluated": "fail"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "fail, a note that a check did not run",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "pass",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": [
+    "the plan could not be read"
+   ],
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "fail",
+    "unevaluated": "fail"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "fail, a workflow and a passing check: blocked",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "blocked",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": [
+    {
+     "Name": "unit",
+     "Verdict": "pass",
+     "Detail": "",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 0,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    }
+   ],
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "workflows_unverified",
+     "Level": "fail",
+     "Title": "No workflow reached a verdict about the application.",
+     "Detail": "Every workflow was blocked or proved nothing either way, so this run says nothing about whether the application works.",
+     "Fix": "Read the workflow rows for what stopped each one. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Count": 1,
+     "Where": "the workflows"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "fail",
+    "unevaluated": "fail"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "fail, a workflow and a passing check: fail",
+  "heading": "Not ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "fail",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": [
+    {
+     "Name": "unit",
+     "Verdict": "pass",
+     "Detail": "",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 0,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    }
+   ],
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "not_ready",
+    "check_failed": "fail",
+    "unevaluated": "fail"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "fail, a workflow and a passing check: flaky",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "flaky",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": [
+    {
+     "Name": "unit",
+     "Verdict": "pass",
+     "Detail": "",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 0,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    }
+   ],
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "fail",
+    "unevaluated": "fail"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "fail, a workflow and a passing check: pass",
+  "heading": "Ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "pass",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": [
+    {
+     "Name": "unit",
+     "Verdict": "pass",
+     "Detail": "",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 0,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    }
+   ],
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "ready",
+    "check_failed": "fail",
+    "unevaluated": "fail"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "fail, a workflow and a passing check: unverified",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "unverified",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": [
+    {
+     "Name": "unit",
+     "Verdict": "pass",
+     "Detail": "",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 0,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    }
+   ],
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "workflows_unverified",
+     "Level": "fail",
+     "Title": "No workflow reached a verdict about the application.",
+     "Detail": "Every workflow was blocked or proved nothing either way, so this run says nothing about whether the application works.",
+     "Fix": "Read the workflow rows for what stopped each one. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Count": 1,
+     "Where": "the workflows"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "fail",
+    "unevaluated": "fail"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "fail, blocked beside a pass",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "pass",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    },
+    {
+     "Name": "pay",
+     "Verdict": "blocked",
+     "Cause": "",
+     "Detail": "",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 2,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "fail",
+    "unevaluated": "fail"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "fail, checks: none could start",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": [
+    {
+     "Name": "types",
+     "Verdict": "blocked",
+     "Detail": "no such program",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 0,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    }
+   ],
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "workflows_unverified",
+     "Level": "fail",
+     "Title": "No check could be run, so nothing about the change was checked.",
+     "Detail": "Every check was blocked, so this run says nothing about whether the change is sound. The first one said: no such program.",
+     "Fix": "Read the check rows for what stopped each one, usually a program that is not installed on the machine running the check. If the project is not meant to have checks yet, set policy.workflows_unverified to warn so the choice is recorded.",
+     "Count": 1,
+     "Where": "the checks"
+    },
+    {
+     "Rule": "unevaluated",
+     "Level": "fail",
+     "Title": "Something could not be checked, so the change is not proven.",
+     "Detail": "0 invariants could not be evaluated and 1 check could not run. The first reason given: no such program.",
+     "Fix": "Read the rows for what stopped each one. To record that unchecked work is accepted, set policy.unevaluated to warn.",
+     "Count": 1,
+     "Where": "types"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "fail",
+    "unevaluated": "fail"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "fail, checks: one could not start",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": [
+    {
+     "Name": "unit",
+     "Verdict": "pass",
+     "Detail": "",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 0,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    },
+    {
+     "Name": "types",
+     "Verdict": "blocked",
+     "Detail": "no such program",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 0,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    }
+   ],
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "unevaluated",
+     "Level": "fail",
+     "Title": "Something could not be checked, so the change is not proven.",
+     "Detail": "0 invariants could not be evaluated and 1 check could not run. The first reason given: no such program.",
+     "Fix": "Read the rows for what stopped each one. To record that unchecked work is accepted, set policy.unevaluated to warn.",
+     "Count": 1,
+     "Where": "types"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "fail",
+    "unevaluated": "fail"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "fail, checks: one failed",
+  "heading": "Not ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": [
+    {
+     "Name": "unit",
+     "Verdict": "pass",
+     "Detail": "",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 0,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    },
+    {
+     "Name": "lint",
+     "Verdict": "fail",
+     "Detail": "",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 1,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    }
+   ],
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "check_failed",
+     "Level": "fail",
+     "Title": "1 check failed.",
+     "Detail": "The check \"lint\" exited with status 1.",
+     "Fix": "Read the output of the failing check in the checks section of the report. Run the same command locally with the same arguments; set policy.check_failed to warn only to record that a failing check is accepted.",
+     "Count": 1,
+     "Where": "lint"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "not_ready",
+    "check_failed": "fail",
+    "unevaluated": "fail"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "fail, checks: one failed and one blocked",
+  "heading": "Not ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": [
+    {
+     "Name": "unit",
+     "Verdict": "pass",
+     "Detail": "",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 0,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    },
+    {
+     "Name": "lint",
+     "Verdict": "fail",
+     "Detail": "",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 1,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    },
+    {
+     "Name": "types",
+     "Verdict": "blocked",
+     "Detail": "no such program",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 0,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    }
+   ],
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "unevaluated",
+     "Level": "fail",
+     "Title": "Something could not be checked, so the change is not proven.",
+     "Detail": "0 invariants could not be evaluated and 1 check could not run. The first reason given: no such program.",
+     "Fix": "Read the rows for what stopped each one. To record that unchecked work is accepted, set policy.unevaluated to warn.",
+     "Count": 1,
+     "Where": "types"
+    },
+    {
+     "Rule": "check_failed",
+     "Level": "fail",
+     "Title": "1 check failed.",
+     "Detail": "The check \"lint\" exited with status 1.",
+     "Fix": "Read the output of the failing check in the checks section of the report. Run the same command locally with the same arguments; set policy.check_failed to warn only to record that a failing check is accepted.",
+     "Count": 1,
+     "Where": "lint"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "not_ready",
+    "check_failed": "fail",
+    "unevaluated": "fail"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "fail, checks: only a failed one",
+  "heading": "Not ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": [
+    {
+     "Name": "lint",
+     "Verdict": "fail",
+     "Detail": "",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 1,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    }
+   ],
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "check_failed",
+     "Level": "fail",
+     "Title": "1 check failed.",
+     "Detail": "The check \"lint\" exited with status 1.",
+     "Fix": "Read the output of the failing check in the checks section of the report. Run the same command locally with the same arguments; set policy.check_failed to warn only to record that a failing check is accepted.",
+     "Count": 1,
+     "Where": "lint"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "not_ready",
+    "check_failed": "fail",
+    "unevaluated": "fail"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "fail, checks: passed",
+  "heading": "Ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": [
+    {
+     "Name": "unit",
+     "Verdict": "pass",
+     "Detail": "",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 0,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    }
+   ],
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "ready",
+    "check_failed": "fail",
+    "unevaluated": "fail"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "fail, checks: the runner of checks died",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "workflows_unverified",
+     "Level": "fail",
+     "Title": "No workflows ran, so nothing about the application was checked.",
+     "Detail": "The manifest declares no workflows, so there was nothing to carry through.",
+     "Fix": "Add a workflow to the manifest. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Count": 0,
+     "Where": "the workflows"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "unfinished": [
+    {
+     "check": "The checks did not run"
+    }
+   ],
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "fail",
+    "unevaluated": "fail"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "fail, declared and never ran",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": [
+    {
+     "Name": "unit",
+     "Verdict": "pass",
+     "Detail": "",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 0,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    }
+   ],
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 2,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "workflows_unverified",
+     "Level": "fail",
+     "Title": "No workflows ran, so nothing about the application was checked.",
+     "Detail": "The manifest declares 2 workflows and none of them produced a result, so the run stopped before the application was reached. The manifest is not the thing to change.",
+     "Fix": "Read the errors above this line for what stopped the run before the workflows. An environment that did not come up and a runner that could not be found both land here.",
+     "Count": 0,
+     "Where": "the workflows"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "fail",
+    "unevaluated": "fail"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "fail, exploration did not finish",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "pass",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": {
+    "Declared": [
+     "look"
+    ],
+    "Results": null,
+    "Unavailable": ""
+   },
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "fail",
+    "unevaluated": "fail"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "fail, flaky beside a pass",
+  "heading": "Ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "pass",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    },
+    {
+     "Name": "pay",
+     "Verdict": "flaky",
+     "Cause": "",
+     "Detail": "",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 2,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "ready",
+    "check_failed": "fail",
+    "unevaluated": "fail"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "fail, interface has a defect",
+  "heading": "Not ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "ui.blank_page",
+     "Level": "fail",
+     "Title": "",
+     "Detail": "",
+     "Fix": "",
+     "Count": 0,
+     "Where": ""
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": true,
+   "Notes": null,
+   "conclusion": {
+    "answer": "not_ready",
+    "check_failed": "fail",
+    "unevaluated": "fail"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "fail, interface inspected",
+  "heading": "Ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": true,
+   "Notes": null,
+   "conclusion": {
+    "answer": "ready",
+    "check_failed": "fail",
+    "unevaluated": "fail"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "fail, invariants alone: broken",
+  "heading": "Not ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": [
+    {
+     "Name": "paid",
+     "Description": "",
+     "Held": false,
+     "Columns": null,
+     "Rows": [
+      [
+       "1"
+      ]
+     ],
+     "More": false,
+     "Error": "",
+     "Attempts": 0,
+     "Waited": 0,
+     "TimedOut": false,
+     "Note": ""
+    }
+   ],
+   "Findings": [
+    {
+     "Rule": "workflows_unverified",
+     "Level": "fail",
+     "Title": "No workflows ran, so nothing about the application was checked.",
+     "Detail": "The manifest declares no workflows, so there was nothing to carry through.",
+     "Fix": "Add a workflow to the manifest. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Count": 0,
+     "Where": "the workflows"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "not_ready",
+    "check_failed": "fail",
+    "unevaluated": "fail"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "fail, invariants alone: held",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": [
+    {
+     "Name": "paid",
+     "Description": "",
+     "Held": true,
+     "Columns": null,
+     "Rows": null,
+     "More": false,
+     "Error": "",
+     "Attempts": 0,
+     "Waited": 0,
+     "TimedOut": false,
+     "Note": ""
+    }
+   ],
+   "Findings": [
+    {
+     "Rule": "workflows_unverified",
+     "Level": "fail",
+     "Title": "No workflows ran, so nothing about the application was checked.",
+     "Detail": "The manifest declares no workflows, so there was nothing to carry through.",
+     "Fix": "Add a workflow to the manifest. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Count": 0,
+     "Where": "the workflows"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "fail",
+    "unevaluated": "fail"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "fail, invariants alone: not asked",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": [
+    {
+     "Name": "paid",
+     "Description": "",
+     "Held": false,
+     "Columns": null,
+     "Rows": null,
+     "More": false,
+     "Error": "no such table",
+     "Attempts": 0,
+     "Waited": 0,
+     "TimedOut": false,
+     "Note": ""
+    }
+   ],
+   "Findings": [
+    {
+     "Rule": "workflows_unverified",
+     "Level": "fail",
+     "Title": "No workflows ran, so nothing about the application was checked.",
+     "Detail": "The manifest declares no workflows, so there was nothing to carry through.",
+     "Fix": "Add a workflow to the manifest. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Count": 0,
+     "Where": "the workflows"
+    },
+    {
+     "Rule": "unevaluated",
+     "Level": "fail",
+     "Title": "Something could not be checked, so the change is not proven.",
+     "Detail": "1 invariant could not be evaluated and 0 checks could not run. The first reason given: no such table.",
+     "Fix": "Read the rows for what stopped each one. To record that unchecked work is accepted, set policy.unevaluated to warn.",
+     "Count": 1,
+     "Where": "paid"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "fail",
+    "unevaluated": "fail"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "fail, invariants and a workflow: broken",
+  "heading": "Not ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "pass",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": [
+    {
+     "Name": "paid",
+     "Description": "",
+     "Held": false,
+     "Columns": null,
+     "Rows": [
+      [
+       "1"
+      ]
+     ],
+     "More": false,
+     "Error": "",
+     "Attempts": 0,
+     "Waited": 0,
+     "TimedOut": false,
+     "Note": ""
+    }
+   ],
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "not_ready",
+    "check_failed": "fail",
+    "unevaluated": "fail"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "fail, invariants and a workflow: held",
+  "heading": "Ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "pass",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": [
+    {
+     "Name": "paid",
+     "Description": "",
+     "Held": true,
+     "Columns": null,
+     "Rows": null,
+     "More": false,
+     "Error": "",
+     "Attempts": 0,
+     "Waited": 0,
+     "TimedOut": false,
+     "Note": ""
+    }
+   ],
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "ready",
+    "check_failed": "fail",
+    "unevaluated": "fail"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "fail, invariants and a workflow: not asked",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "pass",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": [
+    {
+     "Name": "paid",
+     "Description": "",
+     "Held": false,
+     "Columns": null,
+     "Rows": null,
+     "More": false,
+     "Error": "no such table",
+     "Attempts": 0,
+     "Waited": 0,
+     "TimedOut": false,
+     "Note": ""
+    }
+   ],
+   "Findings": [
+    {
+     "Rule": "unevaluated",
+     "Level": "fail",
+     "Title": "Something could not be checked, so the change is not proven.",
+     "Detail": "1 invariant could not be evaluated and 0 checks could not run. The first reason given: no such table.",
+     "Fix": "Read the rows for what stopped each one. To record that unchecked work is accepted, set policy.unevaluated to warn.",
+     "Count": 1,
+     "Where": "paid"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "fail",
+    "unevaluated": "fail"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "fail, load sent nothing",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "pass",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": {
+    "Unavailable": "",
+    "Source": "",
+    "Routes": null,
+    "Sent": 0,
+    "Rate": 0,
+    "ErrorRate": 0,
+    "P95Ms": 0,
+    "Regressed": null,
+    "Refused": null
+   },
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "fail",
+    "unevaluated": "fail"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "fail, load was cut off",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "pass",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": {
+    "Unavailable": "stopped",
+    "Source": "",
+    "Routes": null,
+    "Sent": 4,
+    "Rate": 0,
+    "ErrorRate": 0,
+    "P95Ms": 0,
+    "Regressed": null,
+    "Refused": null
+   },
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "fail",
+    "unevaluated": "fail"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "fail, masking was not read",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "pass",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": {
+    "Clean": false,
+    "Columns": 0,
+    "RowsSampled": 0,
+    "Findings": null,
+    "Unavailable": "no connection"
+   },
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "fail",
+    "unevaluated": "fail"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "fail, nothing at all",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "workflows_unverified",
+     "Level": "fail",
+     "Title": "No workflows ran, so nothing about the application was checked.",
+     "Detail": "The manifest declares no workflows, so there was nothing to carry through.",
+     "Fix": "Add a workflow to the manifest. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Count": 0,
+     "Where": "the workflows"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "fail",
+    "unevaluated": "fail"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "fail, one of two never ran",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "pass",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 2,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "fail",
+    "unevaluated": "fail"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "fail, only prose changed",
+  "heading": "Ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "ready",
+    "check_failed": "fail",
+    "unevaluated": "fail"
+   },
+   "Skipped": "",
+   "nothing_to_check": "why",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "fail, refused",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "fail",
+    "unevaluated": "fail"
+   },
+   "Skipped": "a fork",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "fail, refused, only prose",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "fail",
+    "unevaluated": "fail"
+   },
+   "Skipped": "a fork",
+   "nothing_to_check": "why",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "fail, security: could not look",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "pass",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "security.authz.unverified",
+     "Level": "warn",
+     "Title": "",
+     "Detail": "",
+     "Fix": "",
+     "Count": 0,
+     "Where": ""
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "fail",
+    "unevaluated": "fail"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "fail, security: found",
+  "heading": "Not ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "security.authz.read",
+     "Level": "fail",
+     "Title": "",
+     "Detail": "",
+     "Fix": "",
+     "Count": 0,
+     "Where": ""
+    },
+    {
+     "Rule": "workflows_unverified",
+     "Level": "fail",
+     "Title": "No workflows ran, so nothing about the application was checked.",
+     "Detail": "The manifest declares no workflows, so there was nothing to carry through.",
+     "Fix": "Add a workflow to the manifest. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Count": 0,
+     "Where": "the workflows"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "not_ready",
+    "check_failed": "fail",
+    "unevaluated": "fail"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "fail, security: only a warning",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "security.authz.read",
+     "Level": "warn",
+     "Title": "",
+     "Detail": "",
+     "Fix": "",
+     "Count": 0,
+     "Where": ""
+    },
+    {
+     "Rule": "workflows_unverified",
+     "Level": "fail",
+     "Title": "No workflows ran, so nothing about the application was checked.",
+     "Detail": "The manifest declares no workflows, so there was nothing to carry through.",
+     "Fix": "Add a workflow to the manifest. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Count": 0,
+     "Where": "the workflows"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "fail",
+    "unevaluated": "fail"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "fail, stopped",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "workflows_unverified",
+     "Level": "fail",
+     "Title": "No workflows ran, so nothing about the application was checked.",
+     "Detail": "The manifest declares 1 workflow and none of them produced a result, so the run stopped before the application was reached. The manifest is not the thing to change.",
+     "Fix": "Read the errors above this line for what stopped the run before the workflows. An environment that did not come up and a runner that could not be found both land here.",
+     "Count": 0,
+     "Where": "the workflows"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "fail",
+    "unevaluated": "fail"
+   },
+   "Stopped": "the migration failed",
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "fail, stopped after the checks passed",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": [
+    {
+     "Name": "unit",
+     "Verdict": "pass",
+     "Detail": "",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 0,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    }
+   ],
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "workflows_unverified",
+     "Level": "fail",
+     "Title": "No workflows ran, so nothing about the application was checked.",
+     "Detail": "The manifest declares 1 workflow and none of them produced a result, so the run stopped before the application was reached. The manifest is not the thing to change.",
+     "Fix": "Read the errors above this line for what stopped the run before the workflows. An environment that did not come up and a runner that could not be found both land here.",
+     "Count": 0,
+     "Where": "the workflows"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "fail",
+    "unevaluated": "fail"
+   },
+   "Stopped": "the migration failed",
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "fail, terminal workflows alone: blocked",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "blocked",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "workflows_unverified",
+     "Level": "fail",
+     "Title": "No workflow reached a verdict about the application.",
+     "Detail": "Every workflow was blocked or proved nothing either way, so this run says nothing about whether the application works.",
+     "Fix": "Read the workflow rows for what stopped each one. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Count": 1,
+     "Where": "the workflows"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "fail",
+    "unevaluated": "fail"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "fail, terminal workflows alone: fail",
+  "heading": "Not ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "fail",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "not_ready",
+    "check_failed": "fail",
+    "unevaluated": "fail"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "fail, terminal workflows alone: flaky",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "flaky",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "fail",
+    "unevaluated": "fail"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "fail, terminal workflows alone: pass",
+  "heading": "Ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "pass",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "ready",
+    "check_failed": "fail",
+    "unevaluated": "fail"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "fail, terminal workflows alone: unverified",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "unverified",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "workflows_unverified",
+     "Level": "fail",
+     "Title": "No workflow reached a verdict about the application.",
+     "Detail": "Every workflow was blocked or proved nothing either way, so this run says nothing about whether the application works.",
+     "Fix": "Read the workflow rows for what stopped each one. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Count": 1,
+     "Where": "the workflows"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "fail",
+    "unevaluated": "fail"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "warn, a note a healthy run has",
+  "heading": "Ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "pass",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": [
+    "turned off in the manifest: load"
+   ],
+   "conclusion": {
+    "answer": "ready",
+    "check_failed": "warn",
+    "unevaluated": "warn"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "warn, a note that a check did not run",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "pass",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": [
+    "the plan could not be read"
+   ],
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "warn",
+    "unevaluated": "warn"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "warn, a workflow and a passing check: blocked",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "blocked",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": [
+    {
+     "Name": "unit",
+     "Verdict": "pass",
+     "Detail": "",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 0,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    }
+   ],
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "workflows_unverified",
+     "Level": "fail",
+     "Title": "No workflow reached a verdict about the application.",
+     "Detail": "Every workflow was blocked or proved nothing either way, so this run says nothing about whether the application works.",
+     "Fix": "Read the workflow rows for what stopped each one. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Count": 1,
+     "Where": "the workflows"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "warn",
+    "unevaluated": "warn"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "warn, a workflow and a passing check: fail",
+  "heading": "Not ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "fail",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": [
+    {
+     "Name": "unit",
+     "Verdict": "pass",
+     "Detail": "",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 0,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    }
+   ],
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "not_ready",
+    "check_failed": "warn",
+    "unevaluated": "warn"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "warn, a workflow and a passing check: flaky",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "flaky",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": [
+    {
+     "Name": "unit",
+     "Verdict": "pass",
+     "Detail": "",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 0,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    }
+   ],
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "warn",
+    "unevaluated": "warn"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "warn, a workflow and a passing check: pass",
+  "heading": "Ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "pass",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": [
+    {
+     "Name": "unit",
+     "Verdict": "pass",
+     "Detail": "",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 0,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    }
+   ],
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "ready",
+    "check_failed": "warn",
+    "unevaluated": "warn"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "warn, a workflow and a passing check: unverified",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "unverified",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": [
+    {
+     "Name": "unit",
+     "Verdict": "pass",
+     "Detail": "",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 0,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    }
+   ],
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "workflows_unverified",
+     "Level": "fail",
+     "Title": "No workflow reached a verdict about the application.",
+     "Detail": "Every workflow was blocked or proved nothing either way, so this run says nothing about whether the application works.",
+     "Fix": "Read the workflow rows for what stopped each one. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Count": 1,
+     "Where": "the workflows"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "warn",
+    "unevaluated": "warn"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "warn, blocked beside a pass",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "pass",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    },
+    {
+     "Name": "pay",
+     "Verdict": "blocked",
+     "Cause": "",
+     "Detail": "",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 2,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "warn",
+    "unevaluated": "warn"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "warn, checks: none could start",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": [
+    {
+     "Name": "types",
+     "Verdict": "blocked",
+     "Detail": "no such program",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 0,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    }
+   ],
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "workflows_unverified",
+     "Level": "fail",
+     "Title": "No check could be run, so nothing about the change was checked.",
+     "Detail": "Every check was blocked, so this run says nothing about whether the change is sound. The first one said: no such program.",
+     "Fix": "Read the check rows for what stopped each one, usually a program that is not installed on the machine running the check. If the project is not meant to have checks yet, set policy.workflows_unverified to warn so the choice is recorded.",
+     "Count": 1,
+     "Where": "the checks"
+    },
+    {
+     "Rule": "unevaluated",
+     "Level": "warn",
+     "Title": "Something could not be checked, so the change is not proven.",
+     "Detail": "0 invariants could not be evaluated and 1 check could not run. The first reason given: no such program.",
+     "Fix": "Read the rows for what stopped each one. To record that unchecked work is accepted, set policy.unevaluated to warn.",
+     "Count": 1,
+     "Where": "types"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "warn",
+    "unevaluated": "warn"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "warn, checks: one could not start",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": [
+    {
+     "Name": "unit",
+     "Verdict": "pass",
+     "Detail": "",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 0,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    },
+    {
+     "Name": "types",
+     "Verdict": "blocked",
+     "Detail": "no such program",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 0,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    }
+   ],
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "unevaluated",
+     "Level": "warn",
+     "Title": "Something could not be checked, so the change is not proven.",
+     "Detail": "0 invariants could not be evaluated and 1 check could not run. The first reason given: no such program.",
+     "Fix": "Read the rows for what stopped each one. To record that unchecked work is accepted, set policy.unevaluated to warn.",
+     "Count": 1,
+     "Where": "types"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "gaps_accepted": true,
+    "check_failed": "warn",
+    "unevaluated": "warn"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "warn, checks: one failed",
+  "heading": "Ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": [
+    {
+     "Name": "unit",
+     "Verdict": "pass",
+     "Detail": "",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 0,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    },
+    {
+     "Name": "lint",
+     "Verdict": "fail",
+     "Detail": "",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 1,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    }
+   ],
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "check_failed",
+     "Level": "warn",
+     "Title": "1 check failed.",
+     "Detail": "The check \"lint\" exited with status 1.",
+     "Fix": "Read the output of the failing check in the checks section of the report. Run the same command locally with the same arguments; set policy.check_failed to warn only to record that a failing check is accepted.",
+     "Count": 1,
+     "Where": "lint"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "ready",
+    "check_failed": "warn",
+    "unevaluated": "warn"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "warn, checks: one failed and one blocked",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": [
+    {
+     "Name": "unit",
+     "Verdict": "pass",
+     "Detail": "",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 0,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    },
+    {
+     "Name": "lint",
+     "Verdict": "fail",
+     "Detail": "",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 1,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    },
+    {
+     "Name": "types",
+     "Verdict": "blocked",
+     "Detail": "no such program",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 0,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    }
+   ],
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "unevaluated",
+     "Level": "warn",
+     "Title": "Something could not be checked, so the change is not proven.",
+     "Detail": "0 invariants could not be evaluated and 1 check could not run. The first reason given: no such program.",
+     "Fix": "Read the rows for what stopped each one. To record that unchecked work is accepted, set policy.unevaluated to warn.",
+     "Count": 1,
+     "Where": "types"
+    },
+    {
+     "Rule": "check_failed",
+     "Level": "warn",
+     "Title": "1 check failed.",
+     "Detail": "The check \"lint\" exited with status 1.",
+     "Fix": "Read the output of the failing check in the checks section of the report. Run the same command locally with the same arguments; set policy.check_failed to warn only to record that a failing check is accepted.",
+     "Count": 1,
+     "Where": "lint"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "gaps_accepted": true,
+    "check_failed": "warn",
+    "unevaluated": "warn"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "warn, checks: only a failed one",
+  "heading": "Ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": [
+    {
+     "Name": "lint",
+     "Verdict": "fail",
+     "Detail": "",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 1,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    }
+   ],
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "check_failed",
+     "Level": "warn",
+     "Title": "1 check failed.",
+     "Detail": "The check \"lint\" exited with status 1.",
+     "Fix": "Read the output of the failing check in the checks section of the report. Run the same command locally with the same arguments; set policy.check_failed to warn only to record that a failing check is accepted.",
+     "Count": 1,
+     "Where": "lint"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "ready",
+    "check_failed": "warn",
+    "unevaluated": "warn"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "warn, checks: passed",
+  "heading": "Ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": [
+    {
+     "Name": "unit",
+     "Verdict": "pass",
+     "Detail": "",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 0,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    }
+   ],
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "ready",
+    "check_failed": "warn",
+    "unevaluated": "warn"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "warn, checks: the runner of checks died",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "workflows_unverified",
+     "Level": "fail",
+     "Title": "No workflows ran, so nothing about the application was checked.",
+     "Detail": "The manifest declares no workflows, so there was nothing to carry through.",
+     "Fix": "Add a workflow to the manifest. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Count": 0,
+     "Where": "the workflows"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "unfinished": [
+    {
+     "check": "The checks did not run"
+    }
+   ],
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "warn",
+    "unevaluated": "warn"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "warn, declared and never ran",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": [
+    {
+     "Name": "unit",
+     "Verdict": "pass",
+     "Detail": "",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 0,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    }
+   ],
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 2,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "workflows_unverified",
+     "Level": "fail",
+     "Title": "No workflows ran, so nothing about the application was checked.",
+     "Detail": "The manifest declares 2 workflows and none of them produced a result, so the run stopped before the application was reached. The manifest is not the thing to change.",
+     "Fix": "Read the errors above this line for what stopped the run before the workflows. An environment that did not come up and a runner that could not be found both land here.",
+     "Count": 0,
+     "Where": "the workflows"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "warn",
+    "unevaluated": "warn"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "warn, exploration did not finish",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "pass",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": {
+    "Declared": [
+     "look"
+    ],
+    "Results": null,
+    "Unavailable": ""
+   },
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "warn",
+    "unevaluated": "warn"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "warn, flaky beside a pass",
+  "heading": "Ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "pass",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    },
+    {
+     "Name": "pay",
+     "Verdict": "flaky",
+     "Cause": "",
+     "Detail": "",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 2,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "ready",
+    "check_failed": "warn",
+    "unevaluated": "warn"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "warn, interface has a defect",
+  "heading": "Not ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "ui.blank_page",
+     "Level": "fail",
+     "Title": "",
+     "Detail": "",
+     "Fix": "",
+     "Count": 0,
+     "Where": ""
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": true,
+   "Notes": null,
+   "conclusion": {
+    "answer": "not_ready",
+    "check_failed": "warn",
+    "unevaluated": "warn"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "warn, interface inspected",
+  "heading": "Ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": true,
+   "Notes": null,
+   "conclusion": {
+    "answer": "ready",
+    "check_failed": "warn",
+    "unevaluated": "warn"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "warn, invariants alone: broken",
+  "heading": "Not ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": [
+    {
+     "Name": "paid",
+     "Description": "",
+     "Held": false,
+     "Columns": null,
+     "Rows": [
+      [
+       "1"
+      ]
+     ],
+     "More": false,
+     "Error": "",
+     "Attempts": 0,
+     "Waited": 0,
+     "TimedOut": false,
+     "Note": ""
+    }
+   ],
+   "Findings": [
+    {
+     "Rule": "workflows_unverified",
+     "Level": "fail",
+     "Title": "No workflows ran, so nothing about the application was checked.",
+     "Detail": "The manifest declares no workflows, so there was nothing to carry through.",
+     "Fix": "Add a workflow to the manifest. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Count": 0,
+     "Where": "the workflows"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "not_ready",
+    "check_failed": "warn",
+    "unevaluated": "warn"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "warn, invariants alone: held",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": [
+    {
+     "Name": "paid",
+     "Description": "",
+     "Held": true,
+     "Columns": null,
+     "Rows": null,
+     "More": false,
+     "Error": "",
+     "Attempts": 0,
+     "Waited": 0,
+     "TimedOut": false,
+     "Note": ""
+    }
+   ],
+   "Findings": [
+    {
+     "Rule": "workflows_unverified",
+     "Level": "fail",
+     "Title": "No workflows ran, so nothing about the application was checked.",
+     "Detail": "The manifest declares no workflows, so there was nothing to carry through.",
+     "Fix": "Add a workflow to the manifest. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Count": 0,
+     "Where": "the workflows"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "warn",
+    "unevaluated": "warn"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "warn, invariants alone: not asked",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": [
+    {
+     "Name": "paid",
+     "Description": "",
+     "Held": false,
+     "Columns": null,
+     "Rows": null,
+     "More": false,
+     "Error": "no such table",
+     "Attempts": 0,
+     "Waited": 0,
+     "TimedOut": false,
+     "Note": ""
+    }
+   ],
+   "Findings": [
+    {
+     "Rule": "workflows_unverified",
+     "Level": "fail",
+     "Title": "No workflows ran, so nothing about the application was checked.",
+     "Detail": "The manifest declares no workflows, so there was nothing to carry through.",
+     "Fix": "Add a workflow to the manifest. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Count": 0,
+     "Where": "the workflows"
+    },
+    {
+     "Rule": "unevaluated",
+     "Level": "warn",
+     "Title": "Something could not be checked, so the change is not proven.",
+     "Detail": "1 invariant could not be evaluated and 0 checks could not run. The first reason given: no such table.",
+     "Fix": "Read the rows for what stopped each one. To record that unchecked work is accepted, set policy.unevaluated to warn.",
+     "Count": 1,
+     "Where": "paid"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "warn",
+    "unevaluated": "warn"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "warn, invariants and a workflow: broken",
+  "heading": "Not ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "pass",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": [
+    {
+     "Name": "paid",
+     "Description": "",
+     "Held": false,
+     "Columns": null,
+     "Rows": [
+      [
+       "1"
+      ]
+     ],
+     "More": false,
+     "Error": "",
+     "Attempts": 0,
+     "Waited": 0,
+     "TimedOut": false,
+     "Note": ""
+    }
+   ],
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "not_ready",
+    "check_failed": "warn",
+    "unevaluated": "warn"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "warn, invariants and a workflow: held",
+  "heading": "Ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "pass",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": [
+    {
+     "Name": "paid",
+     "Description": "",
+     "Held": true,
+     "Columns": null,
+     "Rows": null,
+     "More": false,
+     "Error": "",
+     "Attempts": 0,
+     "Waited": 0,
+     "TimedOut": false,
+     "Note": ""
+    }
+   ],
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "ready",
+    "check_failed": "warn",
+    "unevaluated": "warn"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "warn, invariants and a workflow: not asked",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "pass",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": [
+    {
+     "Name": "paid",
+     "Description": "",
+     "Held": false,
+     "Columns": null,
+     "Rows": null,
+     "More": false,
+     "Error": "no such table",
+     "Attempts": 0,
+     "Waited": 0,
+     "TimedOut": false,
+     "Note": ""
+    }
+   ],
+   "Findings": [
+    {
+     "Rule": "unevaluated",
+     "Level": "warn",
+     "Title": "Something could not be checked, so the change is not proven.",
+     "Detail": "1 invariant could not be evaluated and 0 checks could not run. The first reason given: no such table.",
+     "Fix": "Read the rows for what stopped each one. To record that unchecked work is accepted, set policy.unevaluated to warn.",
+     "Count": 1,
+     "Where": "paid"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "gaps_accepted": true,
+    "check_failed": "warn",
+    "unevaluated": "warn"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "warn, load sent nothing",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "pass",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": {
+    "Unavailable": "",
+    "Source": "",
+    "Routes": null,
+    "Sent": 0,
+    "Rate": 0,
+    "ErrorRate": 0,
+    "P95Ms": 0,
+    "Regressed": null,
+    "Refused": null
+   },
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "warn",
+    "unevaluated": "warn"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "warn, load was cut off",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "pass",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": {
+    "Unavailable": "stopped",
+    "Source": "",
+    "Routes": null,
+    "Sent": 4,
+    "Rate": 0,
+    "ErrorRate": 0,
+    "P95Ms": 0,
+    "Regressed": null,
+    "Refused": null
+   },
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "warn",
+    "unevaluated": "warn"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "warn, masking was not read",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "pass",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": {
+    "Clean": false,
+    "Columns": 0,
+    "RowsSampled": 0,
+    "Findings": null,
+    "Unavailable": "no connection"
+   },
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "warn",
+    "unevaluated": "warn"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "warn, nothing at all",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "workflows_unverified",
+     "Level": "fail",
+     "Title": "No workflows ran, so nothing about the application was checked.",
+     "Detail": "The manifest declares no workflows, so there was nothing to carry through.",
+     "Fix": "Add a workflow to the manifest. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Count": 0,
+     "Where": "the workflows"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "warn",
+    "unevaluated": "warn"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "warn, one of two never ran",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "pass",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 2,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "warn",
+    "unevaluated": "warn"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "warn, only prose changed",
+  "heading": "Ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "ready",
+    "check_failed": "warn",
+    "unevaluated": "warn"
+   },
+   "Skipped": "",
+   "nothing_to_check": "why",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "warn, refused",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "warn",
+    "unevaluated": "warn"
+   },
+   "Skipped": "a fork",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "warn, refused, only prose",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "warn",
+    "unevaluated": "warn"
+   },
+   "Skipped": "a fork",
+   "nothing_to_check": "why",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "warn, security: could not look",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "pass",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "security.authz.unverified",
+     "Level": "warn",
+     "Title": "",
+     "Detail": "",
+     "Fix": "",
+     "Count": 0,
+     "Where": ""
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "warn",
+    "unevaluated": "warn"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "warn, security: found",
+  "heading": "Not ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "security.authz.read",
+     "Level": "fail",
+     "Title": "",
+     "Detail": "",
+     "Fix": "",
+     "Count": 0,
+     "Where": ""
+    },
+    {
+     "Rule": "workflows_unverified",
+     "Level": "fail",
+     "Title": "No workflows ran, so nothing about the application was checked.",
+     "Detail": "The manifest declares no workflows, so there was nothing to carry through.",
+     "Fix": "Add a workflow to the manifest. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Count": 0,
+     "Where": "the workflows"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "not_ready",
+    "check_failed": "warn",
+    "unevaluated": "warn"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "warn, security: only a warning",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "security.authz.read",
+     "Level": "warn",
+     "Title": "",
+     "Detail": "",
+     "Fix": "",
+     "Count": 0,
+     "Where": ""
+    },
+    {
+     "Rule": "workflows_unverified",
+     "Level": "fail",
+     "Title": "No workflows ran, so nothing about the application was checked.",
+     "Detail": "The manifest declares no workflows, so there was nothing to carry through.",
+     "Fix": "Add a workflow to the manifest. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Count": 0,
+     "Where": "the workflows"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "warn",
+    "unevaluated": "warn"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "warn, stopped",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "workflows_unverified",
+     "Level": "fail",
+     "Title": "No workflows ran, so nothing about the application was checked.",
+     "Detail": "The manifest declares 1 workflow and none of them produced a result, so the run stopped before the application was reached. The manifest is not the thing to change.",
+     "Fix": "Read the errors above this line for what stopped the run before the workflows. An environment that did not come up and a runner that could not be found both land here.",
+     "Count": 0,
+     "Where": "the workflows"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "warn",
+    "unevaluated": "warn"
+   },
+   "Stopped": "the migration failed",
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "warn, stopped after the checks passed",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": [
+    {
+     "Name": "unit",
+     "Verdict": "pass",
+     "Detail": "",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 0,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    }
+   ],
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "workflows_unverified",
+     "Level": "fail",
+     "Title": "No workflows ran, so nothing about the application was checked.",
+     "Detail": "The manifest declares 1 workflow and none of them produced a result, so the run stopped before the application was reached. The manifest is not the thing to change.",
+     "Fix": "Read the errors above this line for what stopped the run before the workflows. An environment that did not come up and a runner that could not be found both land here.",
+     "Count": 0,
+     "Where": "the workflows"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "warn",
+    "unevaluated": "warn"
+   },
+   "Stopped": "the migration failed",
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "warn, terminal workflows alone: blocked",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "blocked",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "workflows_unverified",
+     "Level": "fail",
+     "Title": "No workflow reached a verdict about the application.",
+     "Detail": "Every workflow was blocked or proved nothing either way, so this run says nothing about whether the application works.",
+     "Fix": "Read the workflow rows for what stopped each one. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Count": 1,
+     "Where": "the workflows"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "warn",
+    "unevaluated": "warn"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "warn, terminal workflows alone: fail",
+  "heading": "Not ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "fail",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "not_ready",
+    "check_failed": "warn",
+    "unevaluated": "warn"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "warn, terminal workflows alone: flaky",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "flaky",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "warn",
+    "unevaluated": "warn"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "warn, terminal workflows alone: pass",
+  "heading": "Ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "pass",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "ready",
+    "check_failed": "warn",
+    "unevaluated": "warn"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "warn, terminal workflows alone: unverified",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "unverified",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "workflows_unverified",
+     "Level": "fail",
+     "Title": "No workflow reached a verdict about the application.",
+     "Detail": "Every workflow was blocked or proved nothing either way, so this run says nothing about whether the application works.",
+     "Fix": "Read the workflow rows for what stopped each one. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Count": 1,
+     "Where": "the workflows"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "warn",
+    "unevaluated": "warn"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "ignore, a note a healthy run has",
+  "heading": "Ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "pass",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": [
+    "turned off in the manifest: load"
+   ],
+   "conclusion": {
+    "answer": "ready",
+    "check_failed": "ignore",
+    "unevaluated": "ignore"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "ignore, a note that a check did not run",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "pass",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": [
+    "the plan could not be read"
+   ],
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "ignore",
+    "unevaluated": "ignore"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "ignore, a workflow and a passing check: blocked",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "blocked",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": [
+    {
+     "Name": "unit",
+     "Verdict": "pass",
+     "Detail": "",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 0,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    }
+   ],
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "workflows_unverified",
+     "Level": "fail",
+     "Title": "No workflow reached a verdict about the application.",
+     "Detail": "Every workflow was blocked or proved nothing either way, so this run says nothing about whether the application works.",
+     "Fix": "Read the workflow rows for what stopped each one. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Count": 1,
+     "Where": "the workflows"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "ignore",
+    "unevaluated": "ignore"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "ignore, a workflow and a passing check: fail",
+  "heading": "Not ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "fail",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": [
+    {
+     "Name": "unit",
+     "Verdict": "pass",
+     "Detail": "",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 0,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    }
+   ],
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "not_ready",
+    "check_failed": "ignore",
+    "unevaluated": "ignore"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "ignore, a workflow and a passing check: flaky",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "flaky",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": [
+    {
+     "Name": "unit",
+     "Verdict": "pass",
+     "Detail": "",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 0,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    }
+   ],
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "ignore",
+    "unevaluated": "ignore"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "ignore, a workflow and a passing check: pass",
+  "heading": "Ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "pass",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": [
+    {
+     "Name": "unit",
+     "Verdict": "pass",
+     "Detail": "",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 0,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    }
+   ],
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "ready",
+    "check_failed": "ignore",
+    "unevaluated": "ignore"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "ignore, a workflow and a passing check: unverified",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "unverified",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": [
+    {
+     "Name": "unit",
+     "Verdict": "pass",
+     "Detail": "",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 0,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    }
+   ],
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "workflows_unverified",
+     "Level": "fail",
+     "Title": "No workflow reached a verdict about the application.",
+     "Detail": "Every workflow was blocked or proved nothing either way, so this run says nothing about whether the application works.",
+     "Fix": "Read the workflow rows for what stopped each one. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Count": 1,
+     "Where": "the workflows"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "ignore",
+    "unevaluated": "ignore"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "ignore, blocked beside a pass",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "pass",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    },
+    {
+     "Name": "pay",
+     "Verdict": "blocked",
+     "Cause": "",
+     "Detail": "",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 2,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "ignore",
+    "unevaluated": "ignore"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "ignore, checks: none could start",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": [
+    {
+     "Name": "types",
+     "Verdict": "blocked",
+     "Detail": "no such program",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 0,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    }
+   ],
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "workflows_unverified",
+     "Level": "fail",
+     "Title": "No check could be run, so nothing about the change was checked.",
+     "Detail": "Every check was blocked, so this run says nothing about whether the change is sound. The first one said: no such program.",
+     "Fix": "Read the check rows for what stopped each one, usually a program that is not installed on the machine running the check. If the project is not meant to have checks yet, set policy.workflows_unverified to warn so the choice is recorded.",
+     "Count": 1,
+     "Where": "the checks"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "ignore",
+    "unevaluated": "ignore"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "ignore, checks: one could not start",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": [
+    {
+     "Name": "unit",
+     "Verdict": "pass",
+     "Detail": "",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 0,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    },
+    {
+     "Name": "types",
+     "Verdict": "blocked",
+     "Detail": "no such program",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 0,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    }
+   ],
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "gaps_accepted": true,
+    "check_failed": "ignore",
+    "unevaluated": "ignore"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "ignore, checks: one failed",
+  "heading": "Ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": [
+    {
+     "Name": "unit",
+     "Verdict": "pass",
+     "Detail": "",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 0,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    },
+    {
+     "Name": "lint",
+     "Verdict": "fail",
+     "Detail": "",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 1,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    }
+   ],
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "ready",
+    "check_failed": "ignore",
+    "unevaluated": "ignore"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "ignore, checks: one failed and one blocked",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": [
+    {
+     "Name": "unit",
+     "Verdict": "pass",
+     "Detail": "",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 0,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    },
+    {
+     "Name": "lint",
+     "Verdict": "fail",
+     "Detail": "",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 1,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    },
+    {
+     "Name": "types",
+     "Verdict": "blocked",
+     "Detail": "no such program",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 0,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    }
+   ],
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "gaps_accepted": true,
+    "check_failed": "ignore",
+    "unevaluated": "ignore"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "ignore, checks: only a failed one",
+  "heading": "Ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": [
+    {
+     "Name": "lint",
+     "Verdict": "fail",
+     "Detail": "",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 1,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    }
+   ],
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "ready",
+    "check_failed": "ignore",
+    "unevaluated": "ignore"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "ignore, checks: passed",
+  "heading": "Ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": [
+    {
+     "Name": "unit",
+     "Verdict": "pass",
+     "Detail": "",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 0,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    }
+   ],
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "ready",
+    "check_failed": "ignore",
+    "unevaluated": "ignore"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "ignore, checks: the runner of checks died",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "workflows_unverified",
+     "Level": "fail",
+     "Title": "No workflows ran, so nothing about the application was checked.",
+     "Detail": "The manifest declares no workflows, so there was nothing to carry through.",
+     "Fix": "Add a workflow to the manifest. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Count": 0,
+     "Where": "the workflows"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "unfinished": [
+    {
+     "check": "The checks did not run"
+    }
+   ],
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "ignore",
+    "unevaluated": "ignore"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "ignore, declared and never ran",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": [
+    {
+     "Name": "unit",
+     "Verdict": "pass",
+     "Detail": "",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 0,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    }
+   ],
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 2,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "workflows_unverified",
+     "Level": "fail",
+     "Title": "No workflows ran, so nothing about the application was checked.",
+     "Detail": "The manifest declares 2 workflows and none of them produced a result, so the run stopped before the application was reached. The manifest is not the thing to change.",
+     "Fix": "Read the errors above this line for what stopped the run before the workflows. An environment that did not come up and a runner that could not be found both land here.",
+     "Count": 0,
+     "Where": "the workflows"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "ignore",
+    "unevaluated": "ignore"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "ignore, exploration did not finish",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "pass",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": {
+    "Declared": [
+     "look"
+    ],
+    "Results": null,
+    "Unavailable": ""
+   },
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "ignore",
+    "unevaluated": "ignore"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "ignore, flaky beside a pass",
+  "heading": "Ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "pass",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    },
+    {
+     "Name": "pay",
+     "Verdict": "flaky",
+     "Cause": "",
+     "Detail": "",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 2,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "ready",
+    "check_failed": "ignore",
+    "unevaluated": "ignore"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "ignore, interface has a defect",
+  "heading": "Not ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "ui.blank_page",
+     "Level": "fail",
+     "Title": "",
+     "Detail": "",
+     "Fix": "",
+     "Count": 0,
+     "Where": ""
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": true,
+   "Notes": null,
+   "conclusion": {
+    "answer": "not_ready",
+    "check_failed": "ignore",
+    "unevaluated": "ignore"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "ignore, interface inspected",
+  "heading": "Ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": true,
+   "Notes": null,
+   "conclusion": {
+    "answer": "ready",
+    "check_failed": "ignore",
+    "unevaluated": "ignore"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "ignore, invariants alone: broken",
+  "heading": "Not ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": [
+    {
+     "Name": "paid",
+     "Description": "",
+     "Held": false,
+     "Columns": null,
+     "Rows": [
+      [
+       "1"
+      ]
+     ],
+     "More": false,
+     "Error": "",
+     "Attempts": 0,
+     "Waited": 0,
+     "TimedOut": false,
+     "Note": ""
+    }
+   ],
+   "Findings": [
+    {
+     "Rule": "workflows_unverified",
+     "Level": "fail",
+     "Title": "No workflows ran, so nothing about the application was checked.",
+     "Detail": "The manifest declares no workflows, so there was nothing to carry through.",
+     "Fix": "Add a workflow to the manifest. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Count": 0,
+     "Where": "the workflows"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "not_ready",
+    "check_failed": "ignore",
+    "unevaluated": "ignore"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "ignore, invariants alone: held",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": [
+    {
+     "Name": "paid",
+     "Description": "",
+     "Held": true,
+     "Columns": null,
+     "Rows": null,
+     "More": false,
+     "Error": "",
+     "Attempts": 0,
+     "Waited": 0,
+     "TimedOut": false,
+     "Note": ""
+    }
+   ],
+   "Findings": [
+    {
+     "Rule": "workflows_unverified",
+     "Level": "fail",
+     "Title": "No workflows ran, so nothing about the application was checked.",
+     "Detail": "The manifest declares no workflows, so there was nothing to carry through.",
+     "Fix": "Add a workflow to the manifest. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Count": 0,
+     "Where": "the workflows"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "ignore",
+    "unevaluated": "ignore"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "ignore, invariants alone: not asked",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": [
+    {
+     "Name": "paid",
+     "Description": "",
+     "Held": false,
+     "Columns": null,
+     "Rows": null,
+     "More": false,
+     "Error": "no such table",
+     "Attempts": 0,
+     "Waited": 0,
+     "TimedOut": false,
+     "Note": ""
+    }
+   ],
+   "Findings": [
+    {
+     "Rule": "workflows_unverified",
+     "Level": "fail",
+     "Title": "No workflows ran, so nothing about the application was checked.",
+     "Detail": "The manifest declares no workflows, so there was nothing to carry through.",
+     "Fix": "Add a workflow to the manifest. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Count": 0,
+     "Where": "the workflows"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "ignore",
+    "unevaluated": "ignore"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "ignore, invariants and a workflow: broken",
+  "heading": "Not ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "pass",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": [
+    {
+     "Name": "paid",
+     "Description": "",
+     "Held": false,
+     "Columns": null,
+     "Rows": [
+      [
+       "1"
+      ]
+     ],
+     "More": false,
+     "Error": "",
+     "Attempts": 0,
+     "Waited": 0,
+     "TimedOut": false,
+     "Note": ""
+    }
+   ],
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "not_ready",
+    "check_failed": "ignore",
+    "unevaluated": "ignore"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "ignore, invariants and a workflow: held",
+  "heading": "Ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "pass",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": [
+    {
+     "Name": "paid",
+     "Description": "",
+     "Held": true,
+     "Columns": null,
+     "Rows": null,
+     "More": false,
+     "Error": "",
+     "Attempts": 0,
+     "Waited": 0,
+     "TimedOut": false,
+     "Note": ""
+    }
+   ],
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "ready",
+    "check_failed": "ignore",
+    "unevaluated": "ignore"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "ignore, invariants and a workflow: not asked",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "pass",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": [
+    {
+     "Name": "paid",
+     "Description": "",
+     "Held": false,
+     "Columns": null,
+     "Rows": null,
+     "More": false,
+     "Error": "no such table",
+     "Attempts": 0,
+     "Waited": 0,
+     "TimedOut": false,
+     "Note": ""
+    }
+   ],
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "gaps_accepted": true,
+    "check_failed": "ignore",
+    "unevaluated": "ignore"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "ignore, load sent nothing",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "pass",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": {
+    "Unavailable": "",
+    "Source": "",
+    "Routes": null,
+    "Sent": 0,
+    "Rate": 0,
+    "ErrorRate": 0,
+    "P95Ms": 0,
+    "Regressed": null,
+    "Refused": null
+   },
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "ignore",
+    "unevaluated": "ignore"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "ignore, load was cut off",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "pass",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": {
+    "Unavailable": "stopped",
+    "Source": "",
+    "Routes": null,
+    "Sent": 4,
+    "Rate": 0,
+    "ErrorRate": 0,
+    "P95Ms": 0,
+    "Regressed": null,
+    "Refused": null
+   },
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "ignore",
+    "unevaluated": "ignore"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "ignore, masking was not read",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "pass",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": {
+    "Clean": false,
+    "Columns": 0,
+    "RowsSampled": 0,
+    "Findings": null,
+    "Unavailable": "no connection"
+   },
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "ignore",
+    "unevaluated": "ignore"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "ignore, nothing at all",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "workflows_unverified",
+     "Level": "fail",
+     "Title": "No workflows ran, so nothing about the application was checked.",
+     "Detail": "The manifest declares no workflows, so there was nothing to carry through.",
+     "Fix": "Add a workflow to the manifest. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Count": 0,
+     "Where": "the workflows"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "ignore",
+    "unevaluated": "ignore"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "ignore, one of two never ran",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "pass",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 2,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "ignore",
+    "unevaluated": "ignore"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "ignore, only prose changed",
+  "heading": "Ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "ready",
+    "check_failed": "ignore",
+    "unevaluated": "ignore"
+   },
+   "Skipped": "",
+   "nothing_to_check": "why",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "ignore, refused",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "ignore",
+    "unevaluated": "ignore"
+   },
+   "Skipped": "a fork",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "ignore, refused, only prose",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "ignore",
+    "unevaluated": "ignore"
+   },
+   "Skipped": "a fork",
+   "nothing_to_check": "why",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "ignore, security: could not look",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "pass",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "security.authz.unverified",
+     "Level": "warn",
+     "Title": "",
+     "Detail": "",
+     "Fix": "",
+     "Count": 0,
+     "Where": ""
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "ignore",
+    "unevaluated": "ignore"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "ignore, security: found",
+  "heading": "Not ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "security.authz.read",
+     "Level": "fail",
+     "Title": "",
+     "Detail": "",
+     "Fix": "",
+     "Count": 0,
+     "Where": ""
+    },
+    {
+     "Rule": "workflows_unverified",
+     "Level": "fail",
+     "Title": "No workflows ran, so nothing about the application was checked.",
+     "Detail": "The manifest declares no workflows, so there was nothing to carry through.",
+     "Fix": "Add a workflow to the manifest. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Count": 0,
+     "Where": "the workflows"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "not_ready",
+    "check_failed": "ignore",
+    "unevaluated": "ignore"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "ignore, security: only a warning",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "security.authz.read",
+     "Level": "warn",
+     "Title": "",
+     "Detail": "",
+     "Fix": "",
+     "Count": 0,
+     "Where": ""
+    },
+    {
+     "Rule": "workflows_unverified",
+     "Level": "fail",
+     "Title": "No workflows ran, so nothing about the application was checked.",
+     "Detail": "The manifest declares no workflows, so there was nothing to carry through.",
+     "Fix": "Add a workflow to the manifest. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Count": 0,
+     "Where": "the workflows"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "ignore",
+    "unevaluated": "ignore"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "ignore, stopped",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "workflows_unverified",
+     "Level": "fail",
+     "Title": "No workflows ran, so nothing about the application was checked.",
+     "Detail": "The manifest declares 1 workflow and none of them produced a result, so the run stopped before the application was reached. The manifest is not the thing to change.",
+     "Fix": "Read the errors above this line for what stopped the run before the workflows. An environment that did not come up and a runner that could not be found both land here.",
+     "Count": 0,
+     "Where": "the workflows"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "ignore",
+    "unevaluated": "ignore"
+   },
+   "Stopped": "the migration failed",
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "ignore, stopped after the checks passed",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": [
+    {
+     "Name": "unit",
+     "Verdict": "pass",
+     "Detail": "",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 0,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    }
+   ],
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "workflows_unverified",
+     "Level": "fail",
+     "Title": "No workflows ran, so nothing about the application was checked.",
+     "Detail": "The manifest declares 1 workflow and none of them produced a result, so the run stopped before the application was reached. The manifest is not the thing to change.",
+     "Fix": "Read the errors above this line for what stopped the run before the workflows. An environment that did not come up and a runner that could not be found both land here.",
+     "Count": 0,
+     "Where": "the workflows"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "ignore",
+    "unevaluated": "ignore"
+   },
+   "Stopped": "the migration failed",
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "ignore, terminal workflows alone: blocked",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "blocked",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "workflows_unverified",
+     "Level": "fail",
+     "Title": "No workflow reached a verdict about the application.",
+     "Detail": "Every workflow was blocked or proved nothing either way, so this run says nothing about whether the application works.",
+     "Fix": "Read the workflow rows for what stopped each one. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Count": 1,
+     "Where": "the workflows"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "ignore",
+    "unevaluated": "ignore"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "ignore, terminal workflows alone: fail",
+  "heading": "Not ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "fail",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "not_ready",
+    "check_failed": "ignore",
+    "unevaluated": "ignore"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "ignore, terminal workflows alone: flaky",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "flaky",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "ignore",
+    "unevaluated": "ignore"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "ignore, terminal workflows alone: pass",
+  "heading": "Ready to merge",
+  "fails": false,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "pass",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": null,
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "ready",
+    "check_failed": "ignore",
+    "unevaluated": "ignore"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "ignore, terminal workflows alone: unverified",
+  "heading": "Could not tell if this is ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": [
+    {
+     "Name": "buy",
+     "Verdict": "unverified",
+     "Cause": "",
+     "Detail": "why",
+     "Steps": null,
+     "Trace": ""
+    }
+   ],
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 1,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "workflows_unverified",
+     "Level": "fail",
+     "Title": "No workflow reached a verdict about the application.",
+     "Detail": "Every workflow was blocked or proved nothing either way, so this run says nothing about whether the application works.",
+     "Fix": "Read the workflow rows for what stopped each one. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Count": 1,
+     "Where": "the workflows"
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "could_not_tell",
+    "check_failed": "ignore",
+    "unevaluated": "ignore"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ }
+]

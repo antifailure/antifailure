@@ -206,7 +206,7 @@ func printChecksSummary(e *Env, results []check.Result) {
 func runCIChecks(ctx context.Context, e *Env, o *env.Orchestrator, run *report.Run) []report.Check {
 	results, err := o.RunChecks(ctx, nil)
 	if err != nil {
-		run.Notes = append(run.Notes, "the checks did not run: "+err.Error())
+		run.Unfinished = append(run.Unfinished, report.Unfinished{Check: "The checks did not run", Reason: err.Error()})
 		e.Out.Printf("  %s %s\n", e.Out.S(StyleWarn, SymbolWarn), err.Error())
 		return nil
 	}
