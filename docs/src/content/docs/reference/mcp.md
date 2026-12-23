@@ -734,6 +734,18 @@ Evidence comes in pages. Pass `next_cursor` from one response as
 `cancel_rehearsal_run` asks a run to stop. It stops at the next safe point and
 deletes the environment it created. A cancelled run is `INCONCLUSIVE`.
 
+Teardown can take minutes. Until the run settles, `get_rehearsal_run` reports
+`cancel_requested: true` and its summary says a stop was requested, so a caller
+can tell a cancel that arrived from one that was lost, and has no reason to
+cancel again. The run then settles as `cancelled`, unless it finished first, in
+which case it keeps the verdict it reached. A run nobody asked to stop has no
+`cancel_requested` field.
+
+The optional `reason` is written once to this server's own log, on standard
+error, as one line with the run id. It is flattened to one line, scrubbed of
+anything credential shaped and cut at 200 bytes. No tool returns it, so a
+reason never reaches another caller's context.
+
 ## Credentials never pass through this server
 
 No tool reads, returns, stores or removes a credential. There is no tool for
