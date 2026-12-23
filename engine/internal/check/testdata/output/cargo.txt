@@ -1,0 +1,25 @@
+   Compiling cart v0.1.0 (/work/rs)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3m 47s
+     Running unittests src/lib.rs (target/debug/deps/cart-2a59feeff91b0f8f)
+
+running 2 tests
+test ok ... ok
+test adds ... FAILED
+
+failures:
+
+---- adds stdout ----
+
+thread 'adds' (279327180) panicked at src/lib.rs:2:11:
+assertion `left == right` failed: the sum is wrong
+  left: 2
+ right: 3
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    adds
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `--lib`

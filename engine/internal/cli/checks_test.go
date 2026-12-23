@@ -159,3 +159,12 @@ func TestCheckFailed_OutputNeverReachesTheFindingDetail(t *testing.T) {
 	require.NotContains(t, f.Detail, "<img")
 	require.NotContains(t, f.Detail, "```")
 }
+
+// A killed command has no status, so the finding does not give one.
+func TestCheckFailedFinding_AKilledCheckIsNotGivenAStatus(t *testing.T) {
+	killed := checkFail("unit-tests", "exited on a signal (killed) before it finished")
+	killed.ExitCode = -1
+	f := checkFailedFinding(checksRun(killed), defaultGate())
+	require.NotNil(t, f)
+	require.Equal(t, `The check "unit-tests" was killed before it finished.`, f.Detail)
+}

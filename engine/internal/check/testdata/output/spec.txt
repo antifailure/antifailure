@@ -1,0 +1,95 @@
+✔ one passes (0.371375ms)
+✖ the first broken thing (1.094917ms)
+▶ group
+  ✖ a list keeps its order (1.604292ms)
+✖ group (1.822167ms)
+✖ the last broken thing (0.050625ms)
+ℹ tests 4
+ℹ suites 1
+ℹ pass 1
+ℹ fail 3
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 819.457208
+
+✖ failing tests:
+
+test at a.test.mjs:4:1
+✖ the first broken thing (1.094917ms)
+  AssertionError [ERR_ASSERTION]: first message
+  
+  1 !== 2
+  
+      at TestContext.<anonymous> (file:/work/n/a.test.mjs:4:47)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1062:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:752:18)
+      at Test.postRun (node:internal/test_runner/test:1191:19)
+      at Test.run (node:internal/test_runner/test:1119:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:332:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 1,
+    expected: 2,
+    operator: 'strictEqual'
+  }
+
+test at a.test.mjs:5:27
+✖ a list keeps its order (1.604292ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  ... Skipped lines
+  
+    [
+      0,
+      1,
+      2,
+      3,
+  ...
+      19,
+  +   20,
+  -   99,
+      21,
+      22,
+      23,
+      24,
+      25,
+  
+      at TestContext.<anonymous> (file:/work/n/a.test.mjs:5:73)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1062:25)
+      at Test.start (node:internal/test_runner/test:959:17)
+      at node:internal/test_runner/test:1464:71
+      at node:internal/per_context/primordials:483:82
+      at new Promise (<anonymous>)
+      at new SafePromise (node:internal/per_context/primordials:451:29)
+      at node:internal/per_context/primordials:483:9
+      at Array.map (<anonymous>) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: [
+       0,  1,  2,  3,  4,  5,  6,  7,  8,
+       9, 10, 11, 12, 13, 14, 15, 16, 17,
+      18, 19, 20, 21, 22, 23, 24, 25, 26,
+      27, 28, 29
+    ],
+    expected: [
+       0,  1,  2,  3,  4,  5,  6,  7,  8,
+       9, 10, 11, 12, 13, 14, 15, 16, 17,
+      18, 19, 99, 21, 22, 23, 24, 25, 26,
+      27, 28, 29
+    ],
+    operator: 'deepStrictEqual'
+  }
+
+test at a.test.mjs:6:1
+✖ the last broken thing (0.050625ms)
+  Error: last message
+      at TestContext.<anonymous> (file:/work/n/a.test.mjs:6:45)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1062:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:752:18)
+      at Suite.postRun (node:internal/test_runner/test:1191:19)
+      at Suite.run (node:internal/test_runner/test:1481:10)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:752:7)

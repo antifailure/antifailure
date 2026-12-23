@@ -3,6 +3,7 @@
 package check
 
 import (
+	"os"
 	"os/exec"
 	"syscall"
 )
@@ -25,4 +26,12 @@ func configureProcessGroup(cmd *exec.Cmd) {
 		}
 		return nil
 	}
+}
+
+// signalOf names the signal that ended the process, or is empty when it exited.
+func signalOf(p *os.ProcessState) string {
+	if ws, ok := p.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+		return ws.Signal().String()
+	}
+	return ""
 }

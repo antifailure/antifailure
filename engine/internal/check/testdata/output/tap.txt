@@ -1,0 +1,175 @@
+TAP version 13
+# Subtest: one passes
+ok 1 - one passes
+  ---
+  duration_ms: 4.242833
+  type: 'test'
+  ...
+# Subtest: the first broken thing
+not ok 2 - the first broken thing
+  ---
+  duration_ms: 0.966666
+  type: 'test'
+  location: '/work/n/a.test.mjs:4:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    first message
+    
+    1 !== 2
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: 2
+  actual: 1
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (file:/work/n/a.test.mjs:4:47)
+    Test.runInAsyncScope (node:async_hooks:214:14)
+    Test.run (node:internal/test_runner/test:1062:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:752:18)
+    Test.postRun (node:internal/test_runner/test:1191:19)
+    Test.run (node:internal/test_runner/test:1119:12)
+    async startSubtestAfterBootstrap (node:internal/test_runner/harness:332:3)
+  ...
+# Subtest: group
+    # Subtest: a list keeps its order
+    not ok 1 - a list keeps its order
+      ---
+      duration_ms: 9.399166
+      type: 'test'
+      location: '/work/n/a.test.mjs:5:27'
+      failureType: 'testCodeFailure'
+      error: |-
+        Expected values to be strictly deep-equal:
+        + actual - expected
+        ... Skipped lines
+        
+          [
+            0,
+            1,
+            2,
+            3,
+        ...
+            19,
+        +   20,
+        -   99,
+            21,
+            22,
+            23,
+            24,
+            25,
+        
+      code: 'ERR_ASSERTION'
+      name: 'AssertionError'
+      expected:
+        0: 0
+        1: 1
+        2: 2
+        3: 3
+        4: 4
+        5: 5
+        6: 6
+        7: 7
+        8: 8
+        9: 9
+        10: 10
+        11: 11
+        12: 12
+        13: 13
+        14: 14
+        15: 15
+        16: 16
+        17: 17
+        18: 18
+        19: 19
+        20: 99
+        21: 21
+        22: 22
+        23: 23
+        24: 24
+        25: 25
+        26: 26
+        27: 27
+        28: 28
+        29: 29
+      actual:
+        0: 0
+        1: 1
+        2: 2
+        3: 3
+        4: 4
+        5: 5
+        6: 6
+        7: 7
+        8: 8
+        9: 9
+        10: 10
+        11: 11
+        12: 12
+        13: 13
+        14: 14
+        15: 15
+        16: 16
+        17: 17
+        18: 18
+        19: 19
+        20: 20
+        21: 21
+        22: 22
+        23: 23
+        24: 24
+        25: 25
+        26: 26
+        27: 27
+        28: 28
+        29: 29
+      operator: 'deepStrictEqual'
+      stack: |-
+        TestContext.<anonymous> (file:/work/n/a.test.mjs:5:73)
+        Test.runInAsyncScope (node:async_hooks:214:14)
+        Test.run (node:internal/test_runner/test:1062:25)
+        Test.start (node:internal/test_runner/test:959:17)
+        node:internal/test_runner/test:1464:71
+        node:internal/per_context/primordials:483:82
+        new Promise (<anonymous>)
+        new SafePromise (node:internal/per_context/primordials:451:29)
+        node:internal/per_context/primordials:483:9
+        Array.map (<anonymous>)
+      ...
+    1..1
+not ok 3 - group
+  ---
+  duration_ms: 12.192625
+  type: 'suite'
+  location: '/work/n/a.test.mjs:5:1'
+  failureType: 'subtestsFailed'
+  error: '1 subtest failed'
+  code: 'ERR_TEST_FAILURE'
+  ...
+# Subtest: the last broken thing
+not ok 4 - the last broken thing
+  ---
+  duration_ms: 0.101
+  type: 'test'
+  location: '/work/n/a.test.mjs:6:1'
+  failureType: 'testCodeFailure'
+  error: 'last message'
+  code: 'ERR_TEST_FAILURE'
+  stack: |-
+    TestContext.<anonymous> (file:/work/n/a.test.mjs:6:45)
+    Test.runInAsyncScope (node:async_hooks:214:14)
+    Test.run (node:internal/test_runner/test:1062:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:752:18)
+    Suite.postRun (node:internal/test_runner/test:1191:19)
+    Suite.run (node:internal/test_runner/test:1481:10)
+    async Test.processPendingSubtests (node:internal/test_runner/test:752:7)
+  ...
+1..4
+# tests 4
+# suites 1
+# pass 1
+# fail 3
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 1034.090333

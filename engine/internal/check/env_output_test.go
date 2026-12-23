@@ -191,3 +191,10 @@ func TestExcerptOf_KeepsTheHeadAndTheTail(t *testing.T) {
 	require.Contains(t, out, "bytes not shown")
 	require.Less(t, len(out), 10<<10)
 }
+
+// Playwright's container image keeps its browsers where this variable says, so
+// a browser test that does not get it fails with no browser to start.
+func TestAllowedEnv_PlaywrightFindsItsBrowsers(t *testing.T) {
+	got := AllowedEnv([]string{"PLAYWRIGHT_BROWSERS_PATH=/ms-playwright", "PLAYWRIGHT_SERVICE_ACCESS_TOKEN=x"}, nil, nil, nil)
+	require.Equal(t, []string{"PLAYWRIGHT_BROWSERS_PATH=/ms-playwright"}, got)
+}

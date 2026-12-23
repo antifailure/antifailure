@@ -1,0 +1,2 @@
+ok  	x/a	0.447s [no tests to run]
+ok  	x/b	0.820s [no tests to run]
