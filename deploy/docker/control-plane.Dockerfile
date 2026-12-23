@@ -159,9 +159,10 @@ RUN test -n "$(ls -A ./packages/db/migrations)" || (echo 'no migrations in image
 # discover in production.
 RUN test -f ./console-out/index.html || (echo 'no console build in image' && exit 1)
 # The launcher the re-sealing job runs, asked which tables it would move. The
-# community image seals provider keys and nothing else.
+# community image seals provider keys and the addresses alerts go to, and nothing
+# else.
 RUN out="$(node backup-cli.mjs sealed-tables)" \
-  && test "$(printf '%s\n' "$out" | cut -f1 | sort | tr '\n' ' ')" = "provider_keys " \
+  && test "$(printf '%s\n' "$out" | cut -f1 | sort | tr '\n' ' ')" = "alert_channels provider_keys " \
   || (echo "the community launcher would re-seal: $out" && exit 1)
 
 # Runs as the unprivileged `node` user that the base image already provides.
