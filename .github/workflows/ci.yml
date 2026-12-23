@@ -1172,7 +1172,7 @@ jobs:
       - engine-static
       - engine-lint
       - engine-live
-    if: always()
+    if: ${{ !cancelled() }}
     steps:
       # Shallow checkout is enough for the aggregate job; it only downloads
       # artifacts and checks their results.
@@ -1193,7 +1193,7 @@ jobs:
 
       - name: Every job the engine check is made of passed
         # A skipped or cancelled needed job reports success to a required check
-        # unless `if: always()` and an explicit result check are used, and a
+        # unless the job has an `if` that runs it and checks each result, and a
         # matrix whose size drifts from the number the tool was told would
         # otherwise leave a slice of the packages untested with every job green.
         run: |
@@ -1207,7 +1207,7 @@ jobs:
 
       - name: Every engine package ran in exactly one shard
         # A skipped or cancelled needed job reports success to a required check
-        # unless `if: always()` and an explicit result check are used, and a
+        # unless the job has an `if` that runs it and checks each result, and a
         # matrix whose size drifts from the number the tool was told would
         # otherwise leave a slice of the packages untested with every job green.
         run: go run ./tools/enginetest .
@@ -1870,7 +1870,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: [control-plane-tests, control-plane-checks]
-    if: always()
+    if: ${{ !cancelled() }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -1882,7 +1882,7 @@ jobs:
 
       - name: Every needed job succeeded
         # A skipped or cancelled needed job reports success to a required
-        # check unless if: always() plus an explicit result check is used.
+        # check unless the job has an `if` that runs it and checks the results.
         env:
           NEEDS: ${{ toJSON(needs) }}
         run: |
@@ -2070,11 +2070,11 @@ jobs:
     timeout-minutes: 10
     needs:
       - edition-boundary-binary
-    if: always()
+    if: ${{ !cancelled() }}
     steps:
       - name: Every job the edition boundary check is made of passed
         # A skipped or cancelled needed job reports success to a required check
-        # unless `if: always()` and an explicit result check are used, and a
+        # unless the job has an `if` that runs it and checks each result, and a
         # matrix whose size drifts from the number the tool was told would
         # otherwise leave a slice of the packages untested with every job green.
         run: |
@@ -2358,10 +2358,10 @@ jobs:
     needs:
       - enterprise-go
       - enterprise-web
-    if: always()
+    if: ${{ !cancelled() }}
     steps:
       # A skipped or cancelled needed job reports success to a required check
-      # unless `if: always()` and an explicit result check are used.
+      # unless the job has an `if` that runs it and checks each result.
       - name: Every job the enterprise check is made of passed
         run: |
           echo "$NEEDS" | jq -e 'to_entries | all(.value.result == "success")' || {
@@ -3242,12 +3242,18 @@ jobs:
       - edition-boundary
       - enterprise
       - documents
-    # Never skipped, because a skipped required check counts as passing. A
+    # Never skipped, because a skipped required check counts as passing. Not
+    # `always()`, here and in the four other jobs that add up results: that one
+    # also runs in a cancelled run, where the job waited minutes for a machine
+    # and the run that replaced it could not start. With `!cancelled()` a
+    # cancelled run reports this job as cancelled, never as skipped, whether the
+    # cancel came before or after the parts ended (runs 51346085041, 51346085074,
+    # 51346101511 and 51346101452). A
     # draft pull request gets a failing verdict instead: the control plane
     # starts no check for a draft, so the product's own run is skipped and this
     # lane reports it. Leaving draft starts a full run on the same sha (see the
     # pull_request types above), and that run is the verdict that counts.
-    if: always()
+    if: ${{ !cancelled() }}
     steps:
       - name: Every blocking job passed
         run: |
