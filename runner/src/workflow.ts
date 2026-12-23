@@ -569,8 +569,12 @@ export function failureSentence(text: string): string | undefined {
 export function notFound(expectations: readonly string[], text: string): string {
   const missing = expectations.filter((e) => judge(e, text) === 'unmet');
   const names = (missing.length > 0 ? missing : expectations).map(quoteExpectation);
-  if (names.length === 1) return `${names[0]} was not found.`;
-  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]} were not found.`;
+  const said = names.length === 1 ? `${names[0]} was not found.`
+    : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]} were not found.`;
+  // The wrong amount is the useful fact, and it stands where the right one was
+  // expected.
+  const near = missing.flatMap((e) => quotedParts(e).filter((q) => !shows(text, q))).map((q) => standsInstead(q, text)).find(Boolean);
+  return near ? `${said} It says ${JSON.stringify(near)} instead.` : said;
 }
 
 /** observed says what was showing, for a miss where nothing was an error.
@@ -621,19 +625,99 @@ function verbatim(expectation: string): string | undefined {
   return quoted?.[1];
 }
 
+const QUOTED = /"([^"]*[^"\s][^"]*)"|\u201c([^\u201d]*[^\u201d\s][^\u201d]*)\u201d/g;
+
+/** quotedParts are the strings an expectation asks for exactly: all of it when
+ *  it is one quoted sentence, otherwise every part of it that stands in quotes.
+ *
+ * WHY PARTS COUNT. `The basket shows "Total 12.00"` is how a person writes it,
+ * and only a sentence quoted from its first to its last character was taken
+ * exactly. This one was met by two thirds of its words, `basket` and `total`,
+ * on a page that said 15.00, and the report said that every expectation was
+ * visible. The word that may be missing was the amount.
+ */
+function quotedParts(expectation: string): string[] {
+  const whole = verbatim(expectation);
+  if (whole !== undefined && !whole.includes('"')) return [whole];
+  return [...expectation.matchAll(QUOTED)].map((m) => (m[1] ?? m[2])!);
+}
+
+/** shows finds a string on the page as it was written, up to case and runs of
+ *  whitespace, and not inside a longer word or number: 12.00 is not in 112.00,
+ *  paid is not in unpaid, and $5 is not in $5.99.
+ *
+ * Only scripts that put spaces between words have such borders. A sentence in
+ * Japanese goes on without one, so a letter beside it says nothing there. */
+function shows(text: string, exact: string): boolean {
+  const haystack = normalize(text);
+  const needle = normalize(exact).trim();
+  if (needle === '') return true;
+  const letter = /[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{M}]/u;
+  const joined = (a: string, b: string) => (letter.test(a) && letter.test(b)) || (/\d/.test(a) && /\d/.test(b));
+  for (let at = haystack.indexOf(needle); at >= 0; at = haystack.indexOf(needle, at + 1)) {
+    const end = at + needle.length;
+    if (joined(haystack[at - 1] ?? '', needle[0]!) || joined(needle[needle.length - 1]!, haystack[end] ?? '')) continue;
+    // A whole amount goes on behind a point or a comma: 5 is not 5.99 or 5,000,
+    // and it is 5.00. An amount with a point of its own ends where it ends, so
+    // that "Version 1.4" is still found on "Version 1.4.2".
+    const goesOn = /(?:^|[^\d.,])\d+$/.test(needle) ? /^[.,](\d+)/.exec(haystack.slice(end)) : null;
+    if (goesOn && !/^0{1,2}$/.test(goesOn[1]!)) continue;
+    // And in front of one: 000 is not in 5,000.
+    if (/^\d/.test(needle) && /\d[.,]$/.test(haystack.slice(Math.max(0, at - 2), at))) continue;
+    return true;
+  }
+  return false;
+}
+
+/** standsInstead is what the page shows where a quoted string was expected, when
+ *  it begins the same way: "Total 15.00" for "Total 12.00". */
+function standsInstead(exact: string, text: string): string | undefined {
+  const flat = text.replace(/\s+/g, ' ');
+  const words = exact.trim().split(/\s+/);
+  for (let n = words.length - 1; n > 0; n--) {
+    const start = words.slice(0, n).join(' ');
+    if (!/\p{L}{3}/u.test(start)) return undefined;
+    const at = flat.toLowerCase().indexOf(start.toLowerCase());
+    if (at >= 0) return flat.slice(at).split(' ').slice(0, words.length).join(' ').slice(0, 120).trim();
+  }
+  return undefined;
+}
+
+/** amounts are the numbers in a text by their value, however the page writes
+ *  them: 1200, 1,200, 1.200,00, 1 200 and $1,200.00 are one amount. One that can
+ *  be read in two ways, as 1.200 can, counts as both. A digit inside a word, as
+ *  in http2 or 2fa, is a part of the word. */
+function amounts(text: string): Set<number>[] {
+  const found = text.replace(/[\u00a0\u202f\u2009]/g, ' ').matchAll(/(?<![\p{L}\d_])\d+(?:[.,'\u2019 ]\d+)*(?![\p{L}\d_])/gu);
+  return [...found].map(([raw]) => {
+    const out = new Set<number>();
+    const add = (whole: string, part = '') => out.add(Number(`${whole.replace(/\D/g, '')}.${part || 0}`));
+    const last = /^(.*)[.,](\d+)$/.exec(raw);
+    if (!last) add(raw);
+    else {
+      add(last[1]!, last[2]);
+      if (/^\d{1,3}(?:[.,'\u2019 ]\d{3})+$/.test(raw)) add(raw);
+    }
+    // Numbers that only a space parts can be neighbours: "3 200" in a table.
+    if (raw.includes(' ')) for (const one of raw.split(' ')) for (const inner of amounts(one)) for (const v of inner) out.add(v);
+    return out;
+  });
+}
+
 /** judge decides one expectation against the page. */
 export function judge(expectation: string, text: string): Judgement {
   const haystack = normalize(text);
-  const exact = verbatim(expectation);
-  if (exact !== undefined) {
-    // Never `unclear`. The whole point of quoting a sentence is that its
-    // absence is an answer, and the run that found this needed exactly that:
-    // "Could not reach the server" is on the page instead, and reporting the
-    // careers form as UNVERIFIED over it exits zero.
-    return haystack.includes(normalize(exact)) ? 'met' : 'unmet';
-  }
-  const words = keywords(expectation);
-  if (words.length === 0) return 'unclear';
+  const quoted = quotedParts(expectation);
+  // Never `unclear`. The whole point of quoting a sentence is that its absence
+  // is an answer, and the run that found this needed exactly that: "Could not
+  // reach the server" is on the page instead, and reporting the careers form as
+  // UNVERIFIED over it exits zero.
+  if (quoted.some((q) => !shows(text, q))) return 'unmet';
+  const rest = expectation.replace(QUOTED, ' ');
+  // The quoted words count as well, as they always did. "The page says" only
+  // leads up to the quote, and no page has those words on it.
+  const words = keywords(expectation).filter((w) => quoted.length === 0 || !LEADS_UP.has(w));
+  if (words.length === 0) return quoted.length > 0 ? 'met' : 'unclear';
 
   const hits = words.filter((w) => haystack.includes(w)).length;
   const ratio = hits / words.length;
@@ -641,7 +725,14 @@ export function judge(expectation: string, text: string): Judgement {
   // Sure enough to call it met. Not all of them, because an expectation
   // carries connective words no page repeats, and requiring all would mean
   // writing expectations for the matcher instead of for a person.
-  if (ratio >= 0.66) return 'met';
+  if (ratio >= 0.66) {
+    // Never with a number missing. It is one word of many to the ratio, and the
+    // one that says whether the total is right. Not `unmet` either: "shows 3
+    // rows" is true on a page that shows three rows and no 3.
+    const there = amounts(text);
+    const missing = amounts(rest).some((asked) => !there.some((shown) => [...asked].some((v) => shown.has(v))));
+    return missing ? 'unclear' : 'met';
+  }
 
   // The page is showing a failure, which is a real answer rather than an
   // absence of one.
@@ -690,6 +781,9 @@ export function firstShown(never: readonly string[] | undefined, text: string): 
 export function meetsAll(expectations: readonly string[], text: string): boolean {
   return judgeAll(expectations, text) === 'met';
 }
+
+/** What a sentence says in front of a quote, about where to look. */
+const LEADS_UP = new Set(['page', 'screen', 'says', 'say', 'reads', 'read', 'text', 'displays', 'display', 'contains', 'appears', 'visible', 'message', 'words', 'there']);
 
 const STOP_WORDS = new Set([
   'the', 'a', 'an', 'is', 'are', 'was', 'were', 'be', 'been', 'and', 'or', 'that', 'this',
@@ -765,7 +859,7 @@ function trimPunctuation(word: string): string {
  * its absence is `unmet`, which is an answer.
  */
 export function unmatchable(expectations: readonly string[]): string[] {
-  return expectations.filter((e) => verbatim(e) === undefined && keywords(e).length === 0);
+  return expectations.filter((e) => quotedParts(e).length === 0 && keywords(e).length === 0);
 }
 
 function normalize(s: string): string {
