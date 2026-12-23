@@ -44,10 +44,11 @@ func newListScheduledRoutesTool(p *Project, list listCrons) *Tool {
 		Name:     "list_scheduled_routes",
 		Title:    "List the scheduled routes",
 		ReadOnly: true,
-		Description: "List the routes the hosting platform calls on a schedule, such as the crons " +
-			"in vercel.json, with each one's schedule, method and path and the web service it " +
-			"calls. A route that cannot be fired says why. It reads the manifest and changes " +
-			"nothing. Use it before fire_scheduled_route so the name is one that exists.",
+		Description: "List the routes your hosting platform calls on a schedule, such as the " +
+			"crons in vercel.json. Call it before fire_scheduled_route to get an " +
+			"exact name. It returns each route's schedule, method, path and web " +
+			"service, and says why if one cannot be called. It reads antifailure.yaml " +
+			"and changes nothing.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id"},
@@ -104,19 +105,19 @@ type cronFiredResult struct {
 func newFireScheduledRouteTool(p *Project, fire fireCron) *Tool {
 	return &Tool{
 		Name:  "fire_scheduled_route",
-		Title: "Fire a scheduled route now",
+		Title: "Call a scheduled route now",
 		// Not read only: a real request into the running application, which
 		// does whatever the job does, and a scheduled job usually writes.
 		ReadOnly: false,
-		Description: "Call one scheduled route INTO the running environment now, the way the " +
-			"hosting platform would on its schedule: the route's own method and path, with the " +
-			"bearer header the platform sends. This has a real effect: the job runs and does " +
-			"whatever it does in the environment's database, and anything it then sends outward " +
-			"is decided by the egress policy. The secret in the header is made for this " +
-			"environment and is never production's; no argument here carries a secret. Get the " +
-			"name from list_scheduled_routes. By default a 2xx passes. expect_status asserts one " +
-			"exact status and expect_body asserts that the start of the response contains a " +
-			"string, so a test can assert on the answer.",
+		Description: "Call one scheduled route in the running environment now, with the " +
+			"method, path and bearer header your platform would send. This has a real " +
+			"effect: the job runs and can change the environment's database. Calls " +
+			"the job makes to outside services follow the network rules in " +
+			"antifailure.yaml. Get the name from list_scheduled_routes. Any 2xx " +
+			"response passes. Use expect_status to require one exact status, and " +
+			"expect_body to require text near the start of the response. The secret " +
+			"in the header is made for this environment and is never your production " +
+			"secret.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id", "name"},
@@ -124,15 +125,15 @@ func newFireScheduledRouteTool(p *Project, fire fireCron) *Tool {
 				"project_id": projectIDSchema(),
 				"name": {
 					Type: "string", MaxLength: 40, MinLength: 1, Pattern: `[a-z0-9-]+`,
-					Description: "The scheduled route's name, as list_scheduled_routes reports it.",
+					Description: "The scheduled route's name, exactly as list_scheduled_routes returns it.",
 				},
 				"expect_status": {
 					Type: "integer", Minimum: 100, Maximum: 599, HasMin: true, HasMax: true,
-					Description: "Optional. Assert exactly this status instead of any 2xx.",
+					Description: "Optional. Require exactly this status. Without it, any 2xx passes.",
 				},
 				"expect_body": {
 					Type: "string", MaxLength: 200,
-					Description: "Optional. Assert that the start of the response contains this text.",
+					Description: "Optional. Require this text near the start of the response.",
 				},
 			},
 		},

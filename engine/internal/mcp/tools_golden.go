@@ -92,9 +92,8 @@ type prepareGolden func(ctx context.Context, action, version string) (goldenOutc
 func goldenVersionSchema(purpose string) *Schema {
 	return &Schema{
 		Type: "string", MaxLength: 64, MinLength: 4, Pattern: `gv_[0-9]{8,20}_[0-9a-f]{4,32}`,
-		Description: purpose + " It is a version identifier inspect_goldens reports, such " +
-			"as gv_20260830044013125431_74234e98. It is never a pattern: this server has no " +
-			"wildcard and every identifier names one version.",
+		Description: purpose + " Use a version from inspect_goldens, such as " +
+			"gv_20260830044013125431_74234e98. Wildcards do not work.",
 	}
 }
 
@@ -179,16 +178,15 @@ func newInspectGoldensTool(
 ) *Tool {
 	return &Tool{
 		Name:     "inspect_goldens",
-		Title:    "See the masked copies",
+		Title:    "See the masked copies of production",
 		ReadOnly: true,
-		Description: "Report the masked copies of production this project can branch an " +
-			"environment from: which exist, which passed verification, which belong to this " +
-			"project rather than another one on this machine, how old the newest is, and " +
-			"what has been published to this project's store for other machines to pull. " +
-			"Call this when an environment will not come up, when a rehearsal is refused " +
-			"for want of a golden, or before deciding whether to refresh. A version that " +
-			"failed verification is never published and can never be branched, so it is " +
-			"reported and is not an option. This reads and changes nothing.",
+		Description: "List the masked copies of production, called goldens, that this project " +
+			"can start an environment from. It shows which exist, which passed the " +
+			"personal data scan, how old the newest is, and what is in the project's " +
+			"shared store. Call it when an environment will not start, when a test is " +
+			"refused because there is no golden, or before you refresh one. A golden " +
+			"that failed the scan, or that belongs to another project, is listed but " +
+			"cannot be used. It changes nothing.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id"},
@@ -196,9 +194,9 @@ func newInspectGoldensTool(
 				"project_id": projectIDSchema(),
 				"include_published": {
 					Type: "boolean",
-					Description: "Optional, true by default. Also list what this project's " +
-						"store holds, which needs a round trip to that store. Set it false " +
-						"when only the local versions matter.",
+					Description: "Optional, default true. Also list the goldens in the project's shared " +
+						"store, which needs a network call. Set it to false to list only the ones " +
+						"on this machine.",
 				},
 			},
 		},
@@ -393,22 +391,20 @@ func goldensSummary(out goldensResult, total int) string {
 func newPrepareGoldenTool(p *Project, eng *Engine, run prepareGolden) *Tool {
 	return &Tool{
 		Name:  "prepare_golden",
-		Title: "Make a golden this project can branch",
+		Title: "Make or check a masked copy of production",
 		// Not read only: it creates a version, and a refresh reads production.
 		// Not destructive: nothing existing is removed by any of the three.
 		ReadOnly: false,
-		Description: "Produce a masked copy of production this project can branch, in one " +
-			"of three ways. pull brings a copy this project already published onto this " +
-			"machine and is what most machines should do. refresh READS PRODUCTION, masks " +
-			"it, reads it back to check the masking, and publishes it only if that check " +
-			"passes; it is the only operation in this product that touches unmasked data, " +
-			"it needs the production credential, and it belongs on the one machine that " +
-			"holds it. verify re-checks a version that already exists, which is worth doing " +
-			"because a golden published under one set of masking rules is not verified " +
-			"under another. None of them can skip verification and none of them can publish " +
-			"a version that failed it. This takes minutes, so it returns a run_id " +
-			"immediately: poll it with get_rehearsal_run. A verdict of INCONCLUSIVE means " +
-			"the operation did not finish and says nothing about the golden.",
+		Description: "Get a masked copy of production, called a golden, that environments can " +
+			"start from. pull downloads one this project already published and scans " +
+			"it here. Use pull on most machines. refresh READS PRODUCTION, masks the " +
+			"data, scans it for personal data, and publishes it only if the scan " +
+			"passes. It needs the production credential, so run it only on the " +
+			"machine that has it. verify scans an existing golden again. Use verify " +
+			"after the masking rules change. The scan can never be skipped, and a " +
+			"golden that fails it is never published. It takes minutes, so it returns " +
+			"a run_id at once. Poll it with get_rehearsal_run. INCONCLUSIVE means it " +
+			"did not finish, so it says nothing about the golden.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id", "action"},
@@ -418,16 +414,14 @@ func newPrepareGoldenTool(p *Project, eng *Engine, run prepareGolden) *Tool {
 				"action": {
 					Type: "string",
 					Enum: []string{"pull", "refresh", "verify"},
-					Description: "What to do. pull brings a published copy onto this machine " +
-						"and verifies it here; prefer it unless this is the machine that " +
-						"refreshes. refresh reads production through the masking pipeline, " +
-						"which is expensive and privileged. verify re-checks an existing " +
-						"version and needs the version field.",
+					Description: "What to do. pull: download a published golden and scan it here. Prefer " +
+						"this. refresh: read production, mask it and publish a new golden. This " +
+						"is slow and needs the production credential. verify: scan an existing " +
+						"golden again. It needs version.",
 				},
 				"version": goldenVersionSchema(
-					"Required for verify and optional for pull, where omitting it takes the " +
-						"newest complete published version. Ignored by refresh, which makes " +
-						"a new one."),
+					"Required for verify. Optional for pull, which takes the newest published " +
+						"version without it. Ignored by refresh."),
 			},
 		},
 		Handler: func(_ context.Context, call *Call, args map[string]any) (any, *Fault) {
@@ -709,24 +703,19 @@ func newRemoveOldGoldensTool(
 ) *Tool {
 	return &Tool{
 		Name:  "remove_old_goldens",
-		Title: "Remove old masked copies",
+		Title: "Delete old masked copies",
 		// Not read only and genuinely destructive: a removed golden is gone,
 		// and a refresh to make another one reads production.
 		ReadOnly:    false,
 		Destructive: true,
-		Description: "PERMANENTLY DELETES old masked copies of production, keeping the " +
-			"newest. Each one is expensive to replace: making another means reading " +
-			"production again. By default it only PLANS, listing exactly which versions it " +
-			"would remove and why it would keep the rest, and changing nothing; that is the " +
-			"call to make first. To carry the plan out, call again passing confirm_versions " +
-			"naming every version the plan marked would-remove. If the set has changed in " +
-			"between, the call is refused rather than deleting something the plan did not " +
-			"show you. Two things can never be removed however this is called: a version an " +
-			"environment is still branched from, which the provider refuses, and the newest " +
-			"verified version, because a project with nothing left to branch cannot bring " +
-			"an environment up at all. It only ever considers versions made for THIS " +
-			"project, never another project's on the same machine, and it accepts no " +
-			"wildcard.",
+		Description: "PERMANENTLY DELETES old masked copies of production, called goldens, and " +
+			"keeps the newest. Making another one means reading production again. " +
+			"Call it first with no confirmation. It then only lists what it would " +
+			"delete and what it would keep, and changes nothing. To delete, call it " +
+			"again with confirm_versions naming every version it marked would-remove. " +
+			"If the list has changed since, the call is refused. It never deletes the " +
+			"newest verified golden, or one that an environment is using. It never " +
+			"touches another project's goldens. There is no wildcard.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id"},
@@ -734,17 +723,14 @@ func newRemoveOldGoldensTool(
 				"project_id": projectIDSchema(),
 				"keep": {
 					Type: "integer", HasMin: true, Minimum: 1, HasMax: true, Maximum: 100,
-					Description: "Optional. How many of the newest to keep, overriding the " +
-						"project's own database.golden.retain for this call. Leave it out to " +
-						"use the project's setting, which is what every machine and every " +
-						"runner uses and is the answer that keeps them collecting alike.",
+					Description: "Optional. How many of the newest goldens to keep, for this call only. " +
+						"Leave it out to use database.golden.retain from antifailure.yaml.",
 				},
 				"confirm_versions": {
 					Type: "array", MaxItems: 100,
-					Description: "The versions to delete, named one by one, exactly as a " +
-						"previous planning call listed them in confirm_with. Omit this and " +
-						"nothing is deleted. Passing it is the whole of the confirmation: " +
-						"there is no force argument and no pattern that stands for many.",
+					Description: "The versions to delete, one by one, exactly as the first call returned " +
+						"them in confirm_with. Without this, nothing is deleted. There is no " +
+						"force option and no wildcard.",
 					Items: goldenVersionSchema("One version to delete."),
 				},
 			},

@@ -67,39 +67,24 @@ const (
 func newInspectMaskingTool(p *Project, readers maskingReaders) *Tool {
 	return &Tool{
 		Name:  "inspect_data_masking",
-		Title: "What masking does to this data",
+		Title: "Check how this data is masked",
 		// Read only in the strongest sense available: the plan reads a
 		// catalog, the sample transforms rows in memory, and the scan reads a
 		// sample back. None of the three writes anything.
 		ReadOnly: true,
-		Description: "Ask what masking does to this environment's data, without changing " +
-			"any of it. Four questions, chosen with the question argument. " +
-			"plan says what masking WOULD do, column by column, compiled from the live " +
-			"schema rather than from a checked in list, and names every column no rule " +
-			"covers, which is the list somebody has to answer: left alone, a column " +
-			"called customer_notes means the notes ship. " +
-			"sample transforms a few rows in memory to show whether the rules actually " +
-			"fire, which is what you need while writing one. " +
-			"verify reads the data back and runs the same detectors that would find the " +
-			"data if it leaked, which catches a rule that missed a column, a transform " +
-			"that failed on a null, and a table added last week. " +
-			"cross_store asks whether one person masks to the SAME person in every " +
-			"declared store, which is the question a twin holding a Postgres and a " +
-			"ClickHouse has and a twin holding one store does not: one identity masked " +
-			"into two people is a twin that is confidently wrong, because every join " +
-			"across the two stores then returns somebody else and every report built on " +
-			"it is plausible. It reads catalogs and NO ROWS, so it is safe to point at " +
-			"production, and it answers INCONCLUSIVE rather than PASS when fewer than " +
-			"two stores could be read or the two share no identifier. " +
-			"NO VALUE IS EVER RETURNED BY ANY OF THE FOUR. Masking is a privacy " +
-			"boundary, and a preview that showed the values it is deciding about would " +
-			"leak exactly the data being removed. What comes back is the shape of the " +
-			"change: the column, the transform, whether the value changed at all, its " +
-			"length before and after, and which detector still recognises something. " +
-			"That is enough to find the failure this is for, which is a rule that did " +
-			"nothing. Read the values yourself with af mask preview. " +
-			"This tool cannot change data. To actually rewrite it, which is " +
-			"irreversible, the separate tool is apply_data_masking.",
+		Description: "Check how personal data is masked, without changing any data. Set " +
+			"question to one of four. plan lists what masking would do to each " +
+			"column, and which columns no rule covers. Those columns would be copied " +
+			"unmasked, so look at them first. sample masks a few rows in memory to " +
+			"show whether the rules work. verify scans the data for anything that " +
+			"still looks real. cross_store checks that one person gets the same fake " +
+			"identity in every database you declare. It reads table definitions and " +
+			"NO ROWS, so it is safe to use on production. It reports INCONCLUSIVE " +
+			"when it cannot read two databases, or when they share no identifier. NO " +
+			"VALUE IS EVER RETURNED. You get the column, the rule, whether the value " +
+			"changed, its length before and after, and which kind of personal data " +
+			"was still found. To see values, a person can run af mask preview. To " +
+			"mask the data for real, which cannot be undone, use apply_data_masking.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id", "question"},
@@ -108,30 +93,23 @@ func newInspectMaskingTool(p *Project, readers maskingReaders) *Tool {
 				"question": {
 					Type: "string", MaxLength: 10, MinLength: 4,
 					Enum: []string{"plan", "sample", "verify", "cross_store"},
-					Description: "Required. plan is what masking would do to every column, " +
-						"and it works before any environment exists because it can read the " +
-						"schema from the configured source. sample shows whether the rules " +
-						"fire on real rows, reported as shape only, and needs a running " +
-						"environment. verify reads the data back and reports anything that " +
-						"still looks real, which is the only one of the four that can tell " +
-						"you masking did not work. cross_store asks whether one person masks to " +
-						"the SAME person in every declared store, which is the question a twin " +
-						"with a Postgres and a ClickHouse has and a twin with one store does " +
-						"not; it reads catalogs and no rows.",
+					Description: "Required. plan: what masking would do to every column. It works without " +
+						"an environment. sample: whether the rules change real rows. It needs a " +
+						"running environment. verify: scan the data for anything that still looks " +
+						"real. Only this one can show that masking did not work. cross_store: " +
+						"whether one person gets the same fake identity in every database. It " +
+						"reads table definitions and no rows.",
 				},
 				"table": {
 					Type: "string", MaxLength: 128, MinLength: 1,
 					Pattern: `[A-Za-z0-9_.$-]+`,
-					Description: "Optional, and only used by sample. Which table to sample, " +
-						"either bare or schema qualified, defaulting to the first table " +
-						"being masked. Use plan first to see which tables those are.",
+					Description: "Optional, for sample only. The table to sample, with or without its " +
+						"schema. Default: the first table being masked. plan lists the tables.",
 				},
 				"rows": {
 					Type: "integer", HasMin: true, Minimum: 1, HasMax: true, Maximum: maxSampledRows,
-					Description: "Optional, and only used by sample. How many rows to " +
-						"transform, defaulting to 3. More rows do not show more values, " +
-						"because no value is returned; they show whether a transform fires " +
-						"consistently or only on some rows.",
+					Description: "Optional, for sample only. How many rows to try. Default 3. More rows " +
+						"show whether a rule works on every row. No values are returned.",
 				},
 			},
 		},
@@ -789,27 +767,20 @@ const applyAcknowledgement = "yes, overwrite this environment's data irreversibl
 func newApplyMaskingTool(p *Project, eng *Engine, apply maskingApplier) *Tool {
 	return &Tool{
 		Name:  "apply_data_masking",
-		Title: "Overwrite this environment's data, irreversibly",
+		Title: "Mask this environment's data for good",
 		// Emphatically not read only. It rewrites every masked column of every
 		// masked table in place.
 		ReadOnly:    false,
 		Destructive: true,
-		Description: "IRREVERSIBLE. This REWRITES this environment's data in place, and " +
-			"once a column is overwritten the original is gone. There is no undo and " +
-			"nothing here restores it. " +
-			"It is safe in the sense that matters, which is that the branch it rewrites is " +
-			"a copy rather than production, and it is exactly how a golden is produced. It " +
-			"is not safe in the sense a caller might assume: a branch somebody was working " +
-			"in loses its data. " +
-			"THIS IS NOT A PREVIEW. If you want to know what masking would do, or whether " +
-			"a rule fires, or whether anything still looks real, the read only tool is " +
-			"inspect_data_masking and it changes nothing. Use it first: it names every " +
-			"column no rule covers, and a plan with unresolved problems is refused here " +
-			"rather than partly applied. " +
-			"It rewrites every row of every masked table, so it takes minutes and returns " +
-			"a run_id immediately: poll it with get_rehearsal_run. " +
-			"It reports counts only, and no column value passes through it in either " +
-			"direction.",
+		Description: "IRREVERSIBLE. This OVERWRITES the data in this environment with masked " +
+			"values, and the original values are gone. It changes the environment's " +
+			"copy and never production. Anyone working in this environment loses its " +
+			"current data. THIS IS NOT A PREVIEW. To see what masking would do, call " +
+			"inspect_data_masking first, which changes nothing. If the plan has " +
+			"unresolved problems, this call is refused and nothing is written. It " +
+			"rewrites every masked table, so it can take minutes and returns a run_id " +
+			"at once. Poll it with get_rehearsal_run. It returns counts only and " +
+			"never a value.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id", "acknowledge_irreversible"},

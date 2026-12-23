@@ -71,31 +71,22 @@ const (
 func newInjectFaultsTool(p *Project, eng *Engine, run runChaos) *Tool {
 	return &Tool{
 		Name:  "inject_declared_faults",
-		Title: "Break this environment on purpose and prove the recovery",
-		Description: "Answer whether this change survives the failures it will actually meet. " +
-			"It injects the faults the manifest's chaos block declares into the environment " +
-			"running for this branch, ONE AT A TIME, each undone before the next begins, and " +
-			"reads what the system did about each one. " +
-			"The faults are real and nothing is simulated: a process is killed with SIGKILL, a " +
-			"container is stopped, frozen or detached from the network, a data directory is made " +
-			"read only. Nothing is aimed anywhere but at the containers this environment created, " +
-			"proved from the labels the runtime stamped at create time and proved again from the " +
-			"daemon at the instant of the act, and the egress sidecar is refused whatever a fault " +
-			"asks for, because a fault that could stop the thing deciding where the environment " +
-			"may connect would be a way out rather than an outage. " +
-			"Around a fault aimed at the database the durability proof runs: writers commit while " +
-			"the fault lands, and afterwards every commit the client was told was committed must " +
-			"still be there and nothing may be there that no client ever wrote. " +
-			"The result carries HELD and VERIFIED separately. Held says nothing was found to be " +
-			"wrong. Verified says the run established what it set out to. A run that is held and " +
-			"not verified has NOT passed, it has not looked, and it is reported INCONCLUSIVE. " +
-			"A fault that was applied and changed nothing is refused rather than reported as " +
-			"survived. " +
-			"There is no argument that can choose which faults run, weaken one, or turn the " +
-			"durability proof off: the manifest decides all of it. " +
-			"Bring an environment up first with start_environment. " +
-			"This takes as long as its faults and their recovery windows, so it returns a run_id " +
-			"immediately: poll it with get_rehearsal_run.",
+		Title: "Break the environment and check that it recovers",
+		Description: "Cause the failures listed under chaos in antifailure.yaml, one at a " +
+			"time, and report how the environment recovered. Use it to learn whether " +
+			"your change survives a crash or an outage. The failures are real. A " +
+			"process is killed, a container is stopped, frozen or cut off from the " +
+			"network, or a data directory becomes read-only. They only reach " +
+			"containers this environment created, and never the network proxy. When a " +
+			"failure hits the database, writers keep committing. Afterwards every " +
+			"confirmed commit must still be there, and no unknown row may appear. The " +
+			"result has two answers. held means nothing was found wrong. verified " +
+			"means the run checked what it set out to check. A run that is held but " +
+			"not verified has not passed. It is INCONCLUSIVE and says nothing about " +
+			"your change. A failure that changed nothing is refused. You cannot " +
+			"choose, weaken or skip a failure from here. Needs a running environment, " +
+			"so call start_environment first. It can take minutes, so it returns a " +
+			"run_id at once. Poll it with get_rehearsal_run.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id"},
@@ -104,10 +95,8 @@ func newInjectFaultsTool(p *Project, eng *Engine, run runChaos) *Tool {
 				"idempotency_key": idempotencyKeySchema(),
 				"hypothesis": {
 					Type: "string", MaxLength: 2000,
-					Description: "Optional. What you expect breaking this to show, in your own " +
-						"words. Recorded with the run so the outcome can be read against the " +
-						"expectation. It is never executed and never changes which faults are " +
-						"injected or what is measured.",
+					Description: "Optional. What you expect to happen, in your own words. It is saved with " +
+						"the run. It does not change which failures run or what is measured.",
 				},
 			},
 		},

@@ -102,21 +102,18 @@ type sendLoad func(ctx context.Context, req loadRequest) (loadOutcome, error)
 func newRunLoadTestTool(p *Project, eng *Engine, send sendLoad) *Tool {
 	return &Tool{
 		Name:  "run_load_test",
-		Title: "Send production shaped traffic at the environment",
-		Description: "Answer whether this branch still serves its traffic. It sends the " +
-			"weighted mix of requests production actually receives, or the declared " +
-			"journeys in order, at the environment already running for this branch, and " +
-			"reports latency percentiles, error rate and which routes crossed the " +
-			"thresholds in the manifest. Hammering one endpoint proves that endpoint is " +
-			"fast, which nobody doubted; what breaks under real traffic is the mix. " +
-			"It sends requests to the environment and nothing else: no route is sent " +
-			"unless the manifest names it safe, so a POST that charges a card is refused " +
-			"rather than exercised, and the refused list is reported. " +
-			"Nothing reaches production and no production credential is used. " +
-			"Bring an environment up first with start_environment; without one this " +
-			"reports INCONCLUSIVE rather than a clean result. " +
-			"This takes as long as its duration, so it returns a run_id immediately: " +
-			"poll it with get_rehearsal_run.",
+		Title: "Load test your app",
+		Description: "Send production-like traffic to this branch's environment and report " +
+			"response times, error rate and which routes crossed the limits in " +
+			"antifailure.yaml. Use it to learn whether your change makes the app slow " +
+			"or unreliable under load. For a change to an index or a query, " +
+			"run_sql_workload is more direct. A route is sent only if " +
+			"antifailure.yaml lists it as safe. The rest are refused and listed in " +
+			"the result, so a route that charges a card is not called by accident. " +
+			"Nothing is sent to production. Needs a running environment, so call " +
+			"start_environment first. Without one it reports INCONCLUSIVE, which says " +
+			"nothing about your change. It runs for the duration you choose, so it " +
+			"returns a run_id at once. Poll it with get_rehearsal_run.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id"},
@@ -129,57 +126,45 @@ func newRunLoadTestTool(p *Project, eng *Engine, send sendLoad) *Tool {
 					// argument budget on a value that was never going to match.
 					Type: "string", MinLength: 1, MaxLength: 16,
 					Enum: []string{profileSmoke, profileMix, profileScenarios},
-					Description: "Which shape of traffic to send. Defaults to " +
-						"\"smoke\", a ten second burst at a tenth of production's rate, " +
-						"which is the cheap check that the environment answers at all. " +
-						"\"mix\" is the full weighted profile at production's rate, for " +
-						"a real answer about latency, and costs a minute by default. " +
-						"\"scenarios\" walks the ordered journeys the manifest declares, " +
-						"such as open the billing page then submit then submit again, " +
-						"and is the only profile that asserts anything.",
+					Description: "Which traffic to send. Default \"smoke\": a 10 second burst at a tenth of " +
+						"production's rate, to check that the app answers. \"mix\": the full mix of " +
+						"routes at production's rate, for real response times. It takes a minute " +
+						"by default. \"scenarios\": the ordered requests declared in " +
+						"antifailure.yaml. Only this one checks the responses.",
 				},
 				"duration_seconds": {
 					Type: "integer", HasMin: true, Minimum: 1, HasMax: true, Maximum: maxLoadSeconds,
-					Description: "Optional. How long to send for, in seconds, for the " +
-						"smoke and mix profiles. Leave it out and the manifest's own " +
-						"load.duration decides, falling back to 10 seconds for a smoke " +
-						"and 60 for a mix. Sixty is enough to see a p95; a longer run " +
-						"costs wall clock time and finds little a minute did not.",
+					Description: "Optional. How many seconds to send traffic, for smoke and mix. Without " +
+						"it, load.duration in antifailure.yaml decides, or else 10 for smoke and " +
+						"60 for mix. 60 is enough to see a p95.",
 				},
 				"scale": {
 					Type: "number", HasMin: true, Minimum: 0.01, HasMax: true, Maximum: maxLoadScale,
-					Description: "Optional. Multiplier on production's arrival rate, for " +
-						"the smoke and mix profiles. Leave it out and the manifest's own " +
-						"load.scale decides, falling back to 0.1 for a smoke and 1.0 for " +
-						"a mix. 1.0 means production's measured rate. Above 1.0 is a " +
-						"deliberate overload and costs proportionally more.",
+					Description: "Optional. Multiplier on production's request rate, for smoke and mix. " +
+						"1.0 is production's rate, and more than 1.0 is an overload. Without it, " +
+						"load.scale in antifailure.yaml decides, or else 0.1 for smoke and 1.0 " +
+						"for mix.",
 				},
 				"scenarios": {
 					Type: "array", MaxItems: maxNamedScenarios,
-					Description: "Optional. Run only these declared scenarios, by the " +
-						"name each one gives itself. For the scenarios profile only. " +
-						"Leave it out to run every scenario the manifest declares.",
-					Items: nameSchema("The scenario's declared name, such as \"checkout\"."),
+					Description: "Optional. Run only these scenarios, by name. For the scenarios profile " +
+						"only. Leave it out to run them all.",
+					Items: nameSchema("The scenario's name, such as \"checkout\"."),
 				},
 				"concurrency": {
 					Type: "integer", HasMin: true, Minimum: 1, HasMax: true, Maximum: maxLoadConcurrency,
-					Description: "Optional. Ceiling on requests in flight for the " +
-						"scenarios profile. Defaults to 20, which is what af load " +
-						"scenario uses. Raising it pushes harder on the environment " +
-						"rather than sending more requests.",
+					Description: "Optional. The most requests running at once, for the scenarios profile. " +
+						"Default 20. A higher number does not send more requests in total.",
 				},
 				"seed": {
 					Type: "integer", HasMin: true, Minimum: 0, HasMax: true, Maximum: 2147483647,
-					Description: "Optional. Makes two runs send the same sequence, so a " +
-						"result can be reproduced. Defaults to 1, which is what the " +
-						"command line uses, so a run here and a run there match.",
+					Description: "Optional. Use the same number to send the same requests again. Default " +
+						"1.",
 				},
 				"hypothesis": {
 					Type: "string", MaxLength: 2000,
-					Description: "Optional. What you expect this traffic to show, in your " +
-						"own words. Recorded with the run so the numbers can be read " +
-						"against the expectation. It is never executed and never changes " +
-						"what is measured or what is sent.",
+					Description: "Optional. What you expect this traffic to show, in your own words. It is " +
+						"saved with the run. It does not change what is sent or measured.",
 				},
 			},
 		},
