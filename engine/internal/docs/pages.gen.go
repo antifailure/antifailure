@@ -2191,10 +2191,17 @@ The log is in ` + "`" + `.antifailure/state.db` + "`" + `, in your repository. `
 folder is writable and private. Keep ` + "`" + `.antifailure/` + "`" + ` in ` + "`" + `.gitignore` + "`" + `, which ` + "`" + `af init` + "`" + `
 does for you. The file holds no secrets.
 
-If the file is damaged, Antifailure moves it to ` + "`" + `state.db.corrupt.<time>` + "`" + ` in the same
-folder and starts an empty one. **It does not print a message, and the new log does
-not know about environments that are already running.** Use ` + "`" + `af env list` + "`" + ` to find them and
-` + "`" + `af env prune` + "`" + ` to remove their containers and networks. Their databases stay.
+If the file is damaged, the next command that opens it moves it to
+` + "`" + `state.db.corrupt.<time>` + "`" + ` in the same folder and starts an empty one. It prints
+` + "`" + `AF-RUN-011` + "`" + ` once, on stderr, with the path of the old file. The command then carries on
+and keeps its own exit code.
+
+**The new log does not know about environments that are already running.** To clean up:
+
+1. Run ` + "`" + `af env list` + "`" + `. It shows what is still running, for every project on this machine.
+2. Run ` + "`" + `af down --branch <branch>` + "`" + ` in this repository for each branch you want to remove.
+3. On Neon or Xata, delete leftover branches in the provider's dashboard. ` + "`" + `af down` + "`" + `
+   cannot find them without the old log.
 
 Related: [the local runtime](/docs/guides/local-runtime), [providers](/docs/providers/overview).
 `,
@@ -23027,7 +23034,7 @@ Scripts can branch on these. They are stable.
 | ` + "`" + `9` + "`" + ` | Nothing was measured. No workflow reached a verdict, or a workload did not finish. |
 | ` + "`" + `10` + "`" + ` | Interrupted, or a teardown left resources recorded. Run ` + "`" + `af down` + "`" + ` again. |
 
-27 further codes are reserved for features this version does not have. They are in ` + "`" + `engine/internal/errors/catalog.yaml` + "`" + ` and are left out here because this page is for looking up an error you have actually seen.
+26 further codes are reserved for features this version does not have. They are in ` + "`" + `engine/internal/errors/catalog.yaml` + "`" + ` and are left out here because this page is for looking up an error you have actually seen.
 
 ## Agents
 
@@ -25048,6 +25055,18 @@ Writing to {path} failed because the disk is full; {needed} is required.
 | Exit code | ` + "`" + `1` + "`" + ` |
 | Retryable | Yes. The engine retries automatically where it can. |
 | More | [guides/local-runtime](/docs/guides/local-runtime) |
+
+### AF-RUN-011
+
+The cleanup log at {path} was damaged. Antifailure moved it to {backup} and started an empty one, which does not know about environments that are already running.
+
+**What to do.** Run 'af env list' to see what is still running, and remove an environment with 'af down --branch your-branch'. Then check your database provider for leftover branches.
+
+| | |
+| --- | --- |
+| Exit code | ` + "`" + `0` + "`" + ` |
+| Retryable | No. Retrying the same operation unchanged will fail the same way. |
+| More | [concepts/journal](/docs/concepts/journal) |
 
 ### AF-RUN-020
 
