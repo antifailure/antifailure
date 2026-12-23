@@ -9,7 +9,7 @@ Masking replaces the values that identify a person with made up ones. It keeps
 what your app depends on: formats, lengths, joins and unique values. Your tests
 then run on realistic data that belongs to nobody.
 
-Masking only changes the copy. Antifailure reads your production database once
+Masking only changes the copy. Antifailure copies your production database once
 with `pg_dump` and never writes to it. After masking,
 [a scan](/docs/concepts/verification) looks for personal data that is left. The
 scan cannot recognize names or street addresses, so your rules have to cover
@@ -146,14 +146,14 @@ This is what happens to a column that neither you nor a built in rule covers:
 
 | Column | What happens |
 | --- | --- |
-| Text that can be null | Emptied with `nullify`, or hashed if it must be unique. |
+| `text`, `varchar` or `char` that can be null | Emptied with `nullify`, or hashed if it must be unique. |
 | Text that cannot be null | Copied unchanged, and counted. |
 | JSON | Replaced with empty JSON. |
 | A list of text | Each element is replaced with generated text. |
 | `bytea` | Emptied, or hashed if it must be unique or cannot be null. |
 | Enums, and references such as `regclass` | Kept. |
 | Numbers, dates, booleans, UUIDs | Kept, and not counted. |
-| Anything else, such as `inet` or a list of numbers | Copied unchanged, and counted. |
+| Anything else, such as `citext`, `inet` or a list of numbers | Copied unchanged and counted, even when it can be null. |
 
 The draft from `af mask init` already has a rule for text that cannot be null, which
 replaces it with generated text. To keep readable text, use `free_text`. To keep the real value, use `preserve` with
