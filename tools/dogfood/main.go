@@ -41,6 +41,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -372,7 +373,7 @@ func (r *runner) step(run *Run, name string, argv ...string) Step {
 		s.ExitCode = -1
 		out = append(out, []byte("\n"+err.Error())...)
 	}
-	s.Tail = tail(string(out), 200)
+	s.Tail = excerpt(string(out), 200)
 	if s.Budget > 0 && s.Seconds > s.Budget {
 		s.Over = true
 	}
@@ -811,6 +812,32 @@ func writeRecord(path string, run *Run) error {
 		return err
 	}
 	return os.WriteFile(path, append(body, '\n'), 0o644)
+}
+
+// excerpt is what a log keeps of one step: its last n lines, and above them the
+// answer of a report that began earlier. The report opens with whether the change
+// may merge and folds the rest, so the last lines alone hold everything except
+// the part a reader came for. On main there is no comment to read it in instead.
+func excerpt(s string, n int) []string {
+	last := tail(s, n)
+	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
+	start := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, "### Antifailure: ") })
+	if start < 0 || start >= len(lines)-len(last) {
+		return last
+	}
+	end := len(lines) - len(last)
+	for i := start; i < end; i++ {
+		if strings.HasPrefix(lines[i], "<details>") {
+			end = i
+			break
+		}
+	}
+	end = min(end, start+n)
+	head := slices.Clone(lines[start:end])
+	if left := len(lines) - len(last) - end; left > 0 {
+		head = append(head, fmt.Sprintf("(%d lines are left out here. The whole report is in the dogfood-report artifact.)", left))
+	}
+	return append(head, last...)
 }
 
 func tail(s string, n int) []string {
