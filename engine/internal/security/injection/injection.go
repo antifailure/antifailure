@@ -4,15 +4,17 @@
 //
 // The twin is what lets this be behavioral rather than a regex over source: the
 // golden is masked and the environment is torn down, so a payload that actually
-// runs is safe to run. Every class here has a behavioral oracle, not a
-// signature. A SQL payload is a finding when an injected sleep moves the
-// response time or a database error surfaces the schema, not when the request
-// returned a 500. A template payload is a finding when the response contains the
-// EVALUATED product rather than the expression. A path traversal payload is a
-// finding when the response carries a file the endpoint should never read. A
-// NoSQL operator is a finding when it turned a denial into an answer. The
-// difference between "the payload was reflected" and "the payload changed the
-// behavior" is the whole point: only the second is reported.
+// runs is safe to run. No payload writes, deletes or locks by itself. A page
+// that stores what it is sent still stores its own row, in the twin. Every class
+// here has a behavioral oracle, not a signature. A SQL payload is a finding
+// when an injected sleep moves the response time or a database error surfaces
+// the schema, not when the request returned a 500. A template payload is a
+// finding when the response contains the EVALUATED product rather than the
+// expression. A path traversal payload is a finding when the response carries a
+// file the endpoint should never read. A NoSQL operator is a finding when it
+// turned a denial into an answer. The difference between "the payload was
+// reflected" and "the payload changed the behavior" is the whole point: only
+// the second is reported.
 //
 // Each finding names the endpoint and the class and the observed effect, and
 // never the payload value, so a finding cannot be mistaken for a live exploit
@@ -27,8 +29,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -63,26 +67,16 @@ const (
 	RuleDynamicQuery  = report.PolicyKey("security.injection.dynamic_query")
 )
 
-// Response is what one request returned, reduced to the three facts the oracles
-// read: the status, a bounded body, and how long it took. The body is bounded
-// on read so a large response never sits in memory and never reaches a finding.
+// Response is what one request returned, reduced to the facts the oracles read:
+// the status, a bounded body, how long it took, and whether the application
+// sent the request on without the value, as it does with a visitor who has to
+// sign in. The body is bounded on read so a large response never sits in memory
+// and never reaches a finding.
 type Response struct {
 	Status  int
 	Body    string
 	Latency time.Duration
-}
-
-// vector is one payload with the control value it is measured against and the
-// behavioral oracle that decides whether it proved its class. The oracle reads
-// both responses so a finding is a DIFFERENCE the payload caused, never a
-// property of the payload alone.
-type vector struct {
-	class   report.PolicyKey
-	control string
-	payload string
-	// assess reports whether the payload proved the class, and a bounded phrase
-	// describing the observed effect. It never returns the body or the payload.
-	assess func(control, payload Response) (bool, string)
+	Moved   bool
 }
 
 // Distinctive markers the oracles look for. The template product is a pair of
@@ -97,142 +91,33 @@ const (
 	passwdMark  = "root:x:0:0"
 )
 
-// vectors is the payload catalog. The sleep duration is injected so a test can
-// use a short one; production uses a sleep long enough to clear network noise.
-func vectors(sleep time.Duration) []vector {
-	secs := int(sleep.Seconds())
-	if secs < 1 {
-		secs = 1
-	}
-	return []vector{
-		// SQL, time based: a sleep the query runs moves the response time well
-		// past the control's. Proven by latency, defeated by a control arm.
-		{
-			class:   RuleSQL,
-			control: "af_control",
-			payload: fmt.Sprintf("' OR pg_sleep(%d) OR '1'='1", secs),
-			assess: func(c, p Response) (bool, string) {
-				if movedByAtLeast(c, p, sleep) {
-					return true, "an injected sleep moved the response time, so the value ran as SQL"
-				}
-				return false, ""
-			},
-		},
-		// SQL, error based: a broken string literal surfaces a database error
-		// naming the engine or the schema. Proven by a signature the control
-		// response did not carry.
-		{
-			class:   RuleSQL,
-			control: "af_control",
-			payload: `af_control'"`,
-			assess: func(c, p Response) (bool, string) {
-				if !hasSQLError(c.Body) && hasSQLError(p.Body) {
-					return true, "a database error surfaced the schema, so the value reached the query unescaped"
-				}
-				return false, ""
-			},
-		},
-		// Command injection, time based: a chained shell sleep moves the time.
-		{
-			class:   RuleCommand,
-			control: "af_control",
-			payload: fmt.Sprintf("af_control; sleep %d", secs),
-			assess: func(c, p Response) (bool, string) {
-				if movedByAtLeast(c, p, sleep) {
-					return true, "an injected shell sleep moved the response time, so the value ran as a command"
-				}
-				return false, ""
-			},
-		},
-		// Template injection: the response carries the evaluated product rather
-		// than the expression. Proven by the product appearing where the control
-		// did not carry it and the raw expression did not survive.
-		{
-			class:   RuleTemplate,
-			control: "af_control",
-			payload: "{{" + tmplExpr + "}}",
-			assess:  assessTemplate,
-		},
-		{
-			class:   RuleTemplate,
-			control: "af_control",
-			payload: "${" + tmplExpr + "}",
-			assess:  assessTemplate,
-		},
-		// NoSQL operator smuggling: an operator turns a denial into an answer.
-		// Proven by a status that went from refused to allowed, or a body that
-		// grew from empty to populated.
-		{
-			class:   RuleNoSQL,
-			control: "af_control",
-			payload: `{"$ne":null}`,
-			assess: func(c, p Response) (bool, string) {
-				if deniedThenAllowed(c, p) {
-					return true, "an operator turned a refusal into an answer, so the value reached the query as an operator"
-				}
-				if grewFromEmpty(c, p) {
-					return true, "an operator returned records the control value did not, so it changed the query filter"
-				}
-				return false, ""
-			},
-		},
-		// Path traversal: the response carries a file outside the application
-		// root. Proven by a sentinel the endpoint should never read.
-		{
-			class:   RulePathTraversal,
-			control: "af_control",
-			payload: "../../../../../../etc/passwd",
-			assess:  assessTraversal,
-		},
-		{
-			class:   RulePathTraversal,
-			control: "af_control",
-			payload: "..%2f..%2f..%2f..%2f..%2f..%2fetc%2fpasswd",
-			assess:  assessTraversal,
-		},
-		// Dynamic query reflection: an order or column parameter reflected into
-		// SQL changes the ORDER of the result. Proven by the same items coming
-		// back in a different sequence.
-		{
-			class:   RuleDynamicQuery,
-			control: "id",
-			payload: "id desc",
-			assess: func(c, p Response) (bool, string) {
-				if reordered(c.Body, p.Body) {
-					return true, "an order parameter reflected into SQL changed the result order, so it reached the query unescaped"
-				}
-				return false, ""
-			},
-		},
-	}
-}
-
-// movedByAtLeast reports whether the payload response took at least a sleep's
-// worth longer than the control, the time oracle for SQL and command sleeps. It
-// requires a majority of the injected sleep so a merely slow endpoint does not
-// trip it.
-func movedByAtLeast(c, p Response, sleep time.Duration) bool {
-	threshold := sleep * 3 / 5
-	return p.Latency-c.Latency >= threshold
-}
-
-// hasSQLError reports whether a body carries a database error that named the
-// engine or the schema, the error oracle for SQL. The signatures are the ones a
-// leaked driver error prints; none appears in an ordinary response.
+// hasSQLError reports whether a body carries a database's complaint that it
+// could not read the query, the error oracle for SQL.
+//
+// A database also complains about a value it was given correctly: text that is
+// no number, or a search phrase that is no tsquery. That is no injection, so the
+// name of a driver counts only beside a syntax error, and the two syntax errors
+// that Postgres reports about a value do not count.
 func hasSQLError(body string) bool {
 	low := strings.ToLower(body)
+	if strings.Contains(low, "in tsquery") || strings.Contains(low, "of jsonpath input") {
+		return false
+	}
 	for _, sig := range []string{
 		"syntax error at or near",
 		"unterminated quoted string",
-		"sqlstate",
-		"pg_query",
-		"psqlexception",
-		"psycopg2",
+		"unterminated quoted identifier",
 		"you have an error in your sql syntax",
 		"sqlite3.operationalerror",
 		"ora-0",
 	} {
 		if strings.Contains(low, sig) {
+			return true
+		}
+	}
+	unreadable := strings.Contains(low, "syntax error") || strings.Contains(low, "syntaxerror") || strings.Contains(low, "42601")
+	for _, driver := range []string{"sqlstate", "pg_query", "psqlexception", "psycopg2"} {
+		if unreadable && strings.Contains(low, driver) {
 			return true
 		}
 	}
@@ -244,13 +129,24 @@ func hasSQLError(body string) bool {
 // control response, and the raw expression must NOT have survived, so a merely
 // reflected expression is not mistaken for an evaluated one.
 func assessTemplate(c, p Response) (bool, string) {
-	if strings.Contains(c.Body, tmplProduct) {
+	if hasProduct(c.Body) {
 		return false, ""
 	}
-	if strings.Contains(p.Body, tmplProduct) && !strings.Contains(p.Body, tmplExpr) {
+	if hasProduct(p.Body) && !strings.Contains(p.Body, tmplExpr) {
 		return true, "the response carried the evaluated product, so the template rendered the value server side"
 	}
 	return false, ""
+}
+
+// hasProduct reports whether a body holds the product, also when the template
+// language groups its digits.
+func hasProduct(body string) bool {
+	for _, group := range []string{"", ",", ".", " ", "\u00a0", "\u202f", "'"} {
+		if strings.Contains(body, "67"+group+"239"+group+"919") {
+			return true
+		}
+	}
+	return false
 }
 
 // assessTraversal reports whether a traversal payload read a file outside the
@@ -377,6 +273,10 @@ const maxRateLimitRetries = 4
 // prober could not make, never a refusal of the value.
 var errRateLimited = errors.New("refused by the application's rate limit")
 
+// errTooSlow is a page that was slow with and without a sleep, or that slept once
+// and then did not, so nobody can say whether the value ran.
+var errTooSlow = errors.New("too slow or too uneven to tell")
+
 // New builds the injection family. The router registers it with a bare New and
 // supplies the per run routes through security.Input.Routes.
 func New() security.Family {
@@ -413,7 +313,7 @@ func (f *family) Probe(ctx context.Context, in security.Input) ([]report.Finding
 
 	catalog := vectors(f.sleep)
 	// Dedup a proven class per endpoint: one finding per endpoint and class,
-	// with the count of proven vectors.
+	// with the count of parameters it was proven on.
 	type key struct {
 		ref   string
 		class report.PolicyKey
@@ -437,19 +337,39 @@ func (f *family) Probe(ctx context.Context, in security.Input) ([]report.Finding
 		}
 	}
 	compared, limited := 0, 0
+	// answered is true once any address answered any value itself. Until then no
+	// value can have reached a query.
+	answered := false
+	// unclear holds each address and parameter that was too slow to judge, or gave
+	// no answer, for a class that was not proven there another way.
+	unclear := map[string]bool{}
 
 fuzz:
 	for _, route := range routes {
 		for _, param := range route.Params {
+			ask := func(r request) (Response, error) {
+				got, err := f.send(ctx, route, base, param+r.suffix, r.value)
+				if err == nil && got.Status < http.StatusBadRequest && !got.Moved {
+					answered = true
+				}
+				return got, err
+			}
+			shown := map[report.PolicyKey]bool{}
+			unsure := map[report.PolicyKey]bool{}
 			for _, v := range catalog {
 				if in.Policy.Level(v.class) == report.LevelIgnore {
+					continue
+				}
+				if shown[v.class] {
+					// Proven on this parameter already, and once is enough.
+					compared++
 					continue
 				}
 				if ctx.Err() != nil {
 					break fuzz
 				}
 				compared++
-				ok, effect, err := f.compare(ctx, route, base, param, v)
+				ok, effect, err := v.prove(ask)
 				if errors.Is(err, errRateLimited) {
 					limited++
 				}
@@ -459,8 +379,16 @@ fuzz:
 					compared--
 					break fuzz
 				}
+				if err != nil && !errors.Is(err, errRateLimited) {
+					unsure[v.class] = true
+					unclear[fmt.Sprintf("%s parameter %q", route.Path, param)] = true
+				}
 				if err != nil || !ok {
 					continue
+				}
+				shown[v.class] = true
+				if delete(unsure, v.class); len(unsure) == 0 {
+					delete(unclear, fmt.Sprintf("%s parameter %q", route.Path, param))
 				}
 				k := key{ref: route.Path, class: v.class}
 				fnd, exists := proven[k]
@@ -483,7 +411,25 @@ fuzz:
 	}
 
 	incomplete := incompleteness(planned, compared, limited, ctx.Err())
+	if len(unclear) > 0 {
+		names := slices.Sorted(maps.Keys(unclear))
+		more := ""
+		if len(names) > 5 {
+			names, more = names[:5], fmt.Sprintf(" and %d more", len(names)-5)
+		}
+		slow := fmt.Errorf("the injection prober could not test %s%s: the answers were too slow or too uneven to judge, "+
+			"or did not come, so injection there is not ruled out", strings.Join(names, ", "), more)
+		if incomplete != nil {
+			slow = fmt.Errorf("%w; %w", incomplete, slow)
+		}
+		incomplete = slow
+	}
 	if len(order) == 0 {
+		if incomplete == nil && planned > 0 && !answered {
+			incomplete = fmt.Errorf("the injection prober tried %d address(es) and got no answer it could judge: "+
+				"each one refused every value, or sent it to another page such as a sign-in page, "+
+				"so injection was not tested", len(routes))
+		}
 		return nil, incomplete
 	}
 	sort.Slice(order, func(i, j int) bool {
@@ -521,46 +467,6 @@ func incompleteness(planned, compared, limited int, stopped error) error {
 	}
 	return fmt.Errorf("the injection prober made %d of %d comparisons: %s, so those endpoints were not fuzzed",
 		compared-limited, planned, strings.Join(parts, ", and "))
-}
-
-// compare measures one vector on one parameter and reports whether it proved
-// its class.
-//
-// A difference is accepted only when it REPRODUCES with the order reversed:
-// control then payload, and then payload then control again. A value that
-// changed how the query was interpreted changes it every time, in either order.
-// A difference that came from the clock does not survive the swap: a denial that
-// was lifting or starting as the prober sent, a session refreshing, a limiter
-// whose token arrived between two requests. On 2026-09-29, 10-02 and 10-03 the
-// dogfood run reported a NoSQL operator smuggled into a static Next.js page on
-// an unchanged commit, on a different page each night, because the first
-// comparison was the only one it ever made. The confirmation costs two requests
-// only on a candidate finding, so a quiet endpoint pays nothing for it.
-func (f *family) compare(ctx context.Context, route security.Route, base, param string, v vector) (bool, string, error) {
-	control, err := f.send(ctx, route, base, param, v.control)
-	if err != nil {
-		return false, "", err
-	}
-	payload, err := f.send(ctx, route, base, param, v.payload)
-	if err != nil {
-		return false, "", err
-	}
-	ok, effect := v.assess(control, payload)
-	if !ok {
-		return false, "", nil
-	}
-	payloadAgain, err := f.send(ctx, route, base, param, v.payload)
-	if err != nil {
-		return false, "", err
-	}
-	controlAgain, err := f.send(ctx, route, base, param, v.control)
-	if err != nil {
-		return false, "", err
-	}
-	if again, _ := v.assess(controlAgain, payloadAgain); !again {
-		return false, "", nil
-	}
-	return true, effect, nil
 }
 
 // send issues one request with the parameter set to a value and returns the
@@ -604,7 +510,13 @@ func (f *family) send(ctx context.Context, route security.Route, base, param, va
 
 		wait, limitedNow := f.rateLimitWait(resp.StatusCode, resp.Header.Get("Retry-After"))
 		if !limitedNow {
-			return Response{Status: resp.StatusCode, Body: string(body), Latency: latency}, nil
+			return Response{
+				Status: resp.StatusCode, Body: string(body), Latency: latency,
+				// Sent on to another application, which the client does not follow, or
+				// to a page of this one without the value.
+				Moved: (resp.StatusCode/100 == 3 && resp.Header.Get("Location") != "") ||
+					resp.Request.URL.Query().Get(param) != value,
+			}, nil
 		}
 		if attempt >= maxRateLimitRetries {
 			return Response{}, errRateLimited

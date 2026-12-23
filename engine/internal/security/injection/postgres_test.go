@@ -1,0 +1,340 @@
+package injection
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math/rand/v2"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/stretchr/testify/require"
+
+	"github.com/antifailure/antifailure/engine/internal/report"
+	"github.com/antifailure/antifailure/engine/internal/security"
+)
+
+// These tests ask a real Postgres. The answer of the database is the thing the
+// probes depend on, so it is never written down here: a probe that Postgres
+// refuses to run finds nothing, and the test for its place goes red.
+
+// place is one spot in a query where a page puts a value from the address.
+type place struct {
+	name string
+	// unsafe puts the value into the text of the query.
+	unsafe func(v string) string
+	// safe binds the value. A page that has to choose a name instead of a value
+	// takes it from a list, so it binds nothing.
+	safe  string
+	names []string
+}
+
+func places() []place {
+	in := func(format string) func(string) string {
+		return func(v string) string { return strings.ReplaceAll(format, "@", v) }
+	}
+	return []place{
+		{"text", in(`SELECT id, name FROM items WHERE name = '@'`), `SELECT id, name FROM items WHERE name = $1`, nil},
+		{"text, no rows in the table", in(`SELECT id, name FROM nothing WHERE name = '@'`), `SELECT id, name FROM nothing WHERE name = $1`, nil},
+		{"LIKE", in(`SELECT id, name FROM items WHERE name ILIKE '%@%'`), `SELECT id, name FROM items WHERE name ILIKE '%' || $1 || '%'`, nil},
+		{
+			"LIKE on two columns in brackets",
+			in(`SELECT id, name FROM items WHERE shop = 1 AND (name ILIKE '%@%' OR note ILIKE '%@%') ORDER BY name LIMIT 20`),
+			`SELECT id, name FROM items WHERE shop = 1 AND (name ILIKE '%' || $1 || '%' OR note ILIKE '%' || $1 || '%') ORDER BY name LIMIT 20`, nil,
+		},
+		{"IN with text", in(`SELECT id, name FROM items WHERE name IN ('lamp', '@')`), `SELECT id, name FROM items WHERE name IN ('lamp', $1)`, nil},
+		{"text inside a function", in(`SELECT id, name FROM items WHERE lower(name) = lower('@')`), `SELECT id, name FROM items WHERE lower(name) = lower($1)`, nil},
+		{"text in an INSERT", in(`INSERT INTO searches (q) VALUES ('@')`), `INSERT INTO searches (q) VALUES ($1)`, nil},
+		{"number", in(`SELECT id, name FROM items WHERE id = @`), `SELECT id, name FROM items WHERE id = $1::text::int`, nil},
+		{"number, no rows in the table", in(`SELECT id, name FROM nothing WHERE size = @`), `SELECT id, name FROM nothing WHERE size = $1::text::int`, nil},
+		{"number in brackets", in(`SELECT id, name FROM items WHERE (size = @ OR id = 2)`), `SELECT id, name FROM items WHERE (size = $1::text::int OR id = 2)`, nil},
+		{"IN with numbers", in(`SELECT id, name FROM items WHERE size IN (@)`), `SELECT id, name FROM items WHERE size IN ($1::text::int)`, nil},
+		{"number in quotes", in(`SELECT id, name FROM items WHERE id = '@'`), `SELECT id, name FROM items WHERE id = $1::text::int`, nil},
+		{"date in quotes", in(`SELECT id, name FROM items WHERE made = '@'`), `SELECT id, name FROM items WHERE made = $1::text::date`, nil},
+		{"uuid in quotes", in(`SELECT id, name FROM items WHERE ref = '@'`), `SELECT id, name FROM items WHERE ref = $1::text::uuid`, nil},
+		{"LIMIT", in(`SELECT id, name FROM items ORDER BY id LIMIT @`), `SELECT id, name FROM items ORDER BY id LIMIT $1::text::int`, nil},
+		{"OFFSET", in(`SELECT id, name FROM items ORDER BY id LIMIT 5 OFFSET @`), `SELECT id, name FROM items ORDER BY id LIMIT 5 OFFSET $1::text::int`, nil},
+		{"ORDER BY", in(`SELECT id, name FROM items ORDER BY @`), `SELECT id, name FROM items ORDER BY @`, []string{"id", "name"}},
+		{"ORDER BY, then a direction", in(`SELECT id, name FROM items ORDER BY @ DESC, id LIMIT 20`), `SELECT id, name FROM items ORDER BY @ DESC, id LIMIT 20`, []string{"id", "name"}},
+		{"ORDER BY a name in double quotes", in(`SELECT id, name FROM items ORDER BY "@"`), `SELECT id, name FROM items ORDER BY "@"`, []string{"id", "name"}},
+		{"the direction of ORDER BY", in(`SELECT id, name FROM items ORDER BY name @`), `SELECT id, name FROM items ORDER BY name @`, []string{"asc", "desc"}},
+	}
+}
+
+const itemsSchema = `
+CREATE TABLE items (id int PRIMARY KEY, shop int, size int, name text, note text, made date, ref uuid);
+INSERT INTO items SELECT i, 1, i % 7, 'item ' || i, 'note ' || i, date '2026-01-01' + i, gen_random_uuid() FROM generate_series(1, 40) i;
+CREATE TABLE nothing (id int, size int, name text);
+CREATE TABLE searches (q text);
+`
+
+// testDatabase makes a schema of its own in the test Postgres, or skips.
+func testDatabase(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	url := os.Getenv("AF_TEST_DATABASE_URL")
+	if url == "" {
+		url = "postgres://postgres:test@127.0.0.1:15432/antifailure"
+	}
+	ctx := context.Background()
+	schema := fmt.Sprintf("af_injection_%d", rand.Uint64())
+	admin, err := pgx.Connect(ctx, url)
+	if err != nil {
+		if os.Getenv("AF_REQUIRE_DATABASE") != "" {
+			t.Fatalf("AF_REQUIRE_DATABASE is set and the test Postgres did not answer: %v", err)
+		}
+		t.Skipf("the test Postgres did not answer: %v", err)
+	}
+	t.Cleanup(func() {
+		_, err := admin.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE")
+		require.NoError(t, err)
+		require.NoError(t, admin.Close(ctx))
+	})
+	_, err = admin.Exec(ctx, "CREATE SCHEMA "+schema)
+	require.NoError(t, err)
+
+	cfg, err := pgxpool.ParseConfig(url)
+	require.NoError(t, err)
+	cfg.ConnConfig.RuntimeParams["search_path"] = schema
+	cfg.MaxConns = 20
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	_, err = pool.Exec(ctx, itemsSchema)
+	require.NoError(t, err)
+	var version string
+	require.NoError(t, pool.QueryRow(ctx, "SHOW server_version").Scan(&version))
+	t.Logf("Postgres %s", version)
+	return pool
+}
+
+// shop serves every place on its own path, with the value in q. showErrors is a
+// page that prints what the database said; without it the visitor gets one
+// sentence.
+func shop(t *testing.T, pool *pgxpool.Pool, unsafe, showErrors bool) (*httptest.Server, []security.Route) {
+	t.Helper()
+	mux := http.NewServeMux()
+	var routes []security.Route
+	for i, p := range places() {
+		path := "/" + strconv.Itoa(i)
+		routes = append(routes, security.Route{Method: http.MethodGet, Path: path, Params: []string{"q"}})
+		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+			value := r.URL.Query().Get("q")
+			sql, args := p.unsafe(value), []any(nil)
+			if !unsafe {
+				sql, args = p.safe, []any{value}
+				if p.names != nil {
+					name := p.names[0]
+					for _, n := range p.names {
+						if n == value {
+							name = n
+						}
+					}
+					sql, args = strings.ReplaceAll(p.safe, "@", name), nil
+				}
+			}
+			answer(r.Context(), w, pool, showErrors, sql, args...)
+		})
+	}
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv, routes
+}
+
+func answer(ctx context.Context, w http.ResponseWriter, pool *pgxpool.Pool, showErrors bool, sql string, args ...any) {
+	rows, err := pool.Query(ctx, sql, args...)
+	var out strings.Builder
+	if err == nil {
+		for rows.Next() {
+			values, _ := rows.Values()
+			fmt.Fprintln(&out, values...)
+		}
+		err = rows.Err()
+		rows.Close()
+	}
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		var pgErr *pgconn.PgError
+		if showErrors && errors.As(err, &pgErr) {
+			fmt.Fprintf(w, "ERROR: %s (SQLSTATE %s)", pgErr.Message, pgErr.Code)
+			return
+		}
+		fmt.Fprint(w, "Something went wrong.")
+		return
+	}
+	fmt.Fprintf(w, "<h1>Items</h1>\n%s", out.String())
+}
+
+// sqlOnly asks for the two rules that are about SQL.
+func sqlOnly() report.Policy {
+	return report.Policy{Security: map[report.PolicyKey]report.Level{
+		RuleSQL: report.LevelFail, RuleDynamicQuery: report.LevelFail,
+	}}
+}
+
+// found runs the prober on each route by itself, all at once, and returns the
+// paths with a finding.
+func found(t *testing.T, base string, routes []security.Route, pol report.Policy) map[string]string {
+	t.Helper()
+	out, _ := foundOrUnjudged(t, base, routes, pol)
+	return out
+}
+
+// foundOrUnjudged also returns the addresses that the prober said it could not test.
+func foundOrUnjudged(t *testing.T, base string, routes []security.Route, pol report.Policy) (map[string]string, map[string]bool) {
+	t.Helper()
+	type result struct {
+		path     string
+		findings []report.Finding
+		unjudged bool
+	}
+	results := make(chan result)
+	for _, route := range routes {
+		go func() {
+			f := newTestFamily()
+			f.client = &http.Client{Timeout: 30 * time.Second}
+			f.sleep = 400 * time.Millisecond
+			findings, err := f.Probe(context.Background(), inputWithRoutes(base, []security.Route{route}, pol))
+			if err != nil {
+				t.Log(err)
+			}
+			results <- result{route.Path, findings, err != nil && strings.Contains(err.Error(), "could not test "+route.Path+" ")}
+		}()
+	}
+	out, unjudged := map[string]string{}, map[string]bool{}
+	for range routes {
+		r := <-results
+		if r.unjudged {
+			unjudged[r.path] = true
+		}
+		if len(r.findings) > 0 {
+			var said []string
+			for _, f := range r.findings {
+				said = append(said, strings.TrimPrefix(f.Rule, "security.injection.")+": "+f.Detail)
+			}
+			out[r.path] = strings.Join(said, "; ")
+		}
+	}
+	return out, unjudged
+}
+
+func TestPostgres_AnUnsafePageIsFoundInEveryPlace(t *testing.T) {
+	pool := testDatabase(t)
+	for name, showErrors := range map[string]bool{"a page that hides its errors": false, "a page that prints its errors": true} {
+		t.Run(name, func(t *testing.T) {
+			srv, routes := shop(t, pool, true, showErrors)
+			got, unjudged := foundOrUnjudged(t, srv.URL, routes, sqlOnly())
+			for i, p := range places() {
+				path := "/" + strconv.Itoa(i)
+				// A miss without a word is the failure here. A page on a busy disk may
+				// be too slow to judge, and is asked again when the prober said so.
+				for tries := 0; tries < 3 && got[path] == "" && unjudged[path]; tries++ {
+					more, still := foundOrUnjudged(t, srv.URL, routes[i:i+1], sqlOnly())
+					unjudged[path] = still[path]
+					if more[path] != "" {
+						got[path] = more[path]
+					}
+				}
+				detail, ok := got[path]
+				t.Logf("%-34s %-5v %s", p.name, ok, detail)
+				if !ok {
+					t.Errorf("not found: %s (named as not tested: %v)", p.name, unjudged[path])
+				}
+				// A page that prints its errors is found by the error, which costs four
+				// requests and no waiting. After a direction Postgres refuses the
+				// harmless value in the same words, and a name that sorts is found by
+				// the order.
+				if showErrors && p.name != "ORDER BY" && p.name != "the direction of ORDER BY" &&
+					!strings.Contains(detail, "database error") {
+					t.Errorf("not found by its error: %s", p.name)
+				}
+			}
+			t.Logf("found %d of %d", len(got), len(places()))
+		})
+	}
+}
+
+// A page that binds its value and still gets a syntax error from Postgres, about
+// the value and not about the query.
+func TestPostgres_AnErrorAboutABoundValueIsNotAFinding(t *testing.T) {
+	pool := testDatabase(t)
+	queries := []string{
+		`SELECT id FROM items WHERE to_tsvector(name) @@ to_tsquery($1)`,
+		`SELECT id FROM items WHERE to_jsonb(name) @@ ($1::text)::jsonpath`,
+		`SELECT id FROM items WHERE name ~ $1`,
+		`SELECT id FROM items WHERE to_jsonb(name) = $1::text::jsonb`,
+	}
+	mux := http.NewServeMux()
+	var routes []security.Route
+	for i, sql := range queries {
+		path := "/" + strconv.Itoa(i)
+		routes = append(routes, security.Route{Method: http.MethodGet, Path: path, Params: []string{"q"}})
+		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+			answer(r.Context(), w, pool, true, sql, r.URL.Query().Get("q"))
+		})
+	}
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	require.Empty(t, found(t, srv.URL, routes, sqlOnly()))
+}
+
+// Slow answers are no injection, however they fall.
+func TestPostgres_ASafeSlowPageIsNeverAFinding(t *testing.T) {
+	pool := testDatabase(t)
+	mux := http.NewServeMux()
+	var routes []security.Route
+	for i, delay := range []string{
+		"random() * 0.5", "random()", "random() * 2",
+		"CASE WHEN random() < 0.5 THEN 0 ELSE 0.7 END", // half of the answers stall
+	} {
+		path := "/" + strconv.Itoa(i)
+		routes = append(routes, security.Route{Method: http.MethodGet, Path: path, Params: []string{"q"}})
+		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+			answer(r.Context(), w, pool, false,
+				`SELECT id, name FROM items, (SELECT pg_sleep(`+delay+`)) s WHERE name = $1`,
+				r.URL.Query().Get("q"))
+		})
+	}
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	require.Empty(t, found(t, srv.URL, routes, only(RuleSQL)))
+}
+
+func TestPostgres_ASafePageIsNeverAFinding(t *testing.T) {
+	pool := testDatabase(t)
+	for name, showErrors := range map[string]bool{"a page that hides its errors": false, "a page that prints its errors": true} {
+		t.Run(name, func(t *testing.T) {
+			srv, routes := shop(t, pool, false, showErrors)
+			for path, detail := range found(t, srv.URL, routes, sqlOnly()) {
+				i, _ := strconv.Atoi(strings.TrimPrefix(path, "/"))
+				t.Errorf("a safe page is a finding: %s: %s", places()[i].name, detail)
+			}
+		})
+	}
+}
+
+// Many projects end a query that takes too long. The limit here lets the first
+// sleep pass, and nothing that takes clearly longer.
+func TestPostgres_AnUnsafePageWithATimeLimitIsFound(t *testing.T) {
+	config := testDatabase(t).Config()
+	config.ConnConfig.RuntimeParams["statement_timeout"] = "600"
+	pool, err := pgxpool.NewWithConfig(context.Background(), config)
+	require.NoError(t, err)
+	defer pool.Close()
+	srv, routes := shop(t, pool, true, false)
+	for tries := 1; ; tries++ {
+		got, unjudged := foundOrUnjudged(t, srv.URL, routes[:1], sqlOnly())
+		if got[routes[0].Path] != "" {
+			return
+		}
+		require.True(t, unjudged[routes[0].Path], "missed without a word")
+		require.Less(t, tries, 4, "never found")
+	}
+}
