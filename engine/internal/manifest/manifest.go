@@ -561,7 +561,7 @@ var knownKeys = []string{
 	"load", "policy", "runtime", "github", "infrastructure", "stacks", "workspace", "var_files",
 	"path", "kind", "build", "command", "port", "health_path", "health_timeout",
 	"env", "replicas", "resources", "schedule", "method", "migrate", "depends_on",
-	"strategy", "dockerfile", "target", "context", "image", "args", "allow_hosts",
+	"strategy", "dockerfile", "target", "context", "image", "external", "args", "allow_hosts",
 	"required", "sandbox", "value", "from", "scope", "cpu", "memory",
 	"provider", "source_url_env", "url_env", "masking_rules", "golden", "subset", "seed",
 	// What the Postgres a golden is built in actually is. `image` is already

@@ -131,6 +131,7 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 		{"the run's recordings stayed on this machine: this organization", "../env/evidence.go", "the run's recordings stayed on this machine"},
 		{"the trace for sign-in was not uploaded: refused", "../env/evidence.go", "the %s for %s was not uploaded: "},
 		{"the remaining recordings were not sent, because", "../env/evidence.go", "the remaining recordings were not sent, "},
+		{"these services run a published image, and nothing here says that this repository makes it: mail (axllent/mailpit:1)", "../env/notbuilt.go", "these services run a published image, and nothing here says that this repository makes it: "},
 		{"the drafted manifest assumed db: postgres", "../cli/draft.go", "the drafted manifest assumed "},
 		{"drafted checks, no environment will be brought up: the", "../cli/draft.go", "drafted checks, no environment will be brought up"},
 		{"the side-effect base environment is still up; run", "../cli/security.go", "the side-effect base environment is still up"},
