@@ -83,10 +83,10 @@ test('text under a bar or a sheet is not judged by what shows through', () => {
 test('what an Electron window says is joined with where it is', () => {
   const node = (nodeId: string, backendDOMNodeId: number, role: string, name: string, childIds: string[] = [], properties: { name: string; value: { value: unknown } }[] = []) => ({ nodeId, backendDOMNodeId, role: { value: role }, name: { value: name }, childIds, properties });
   const p = (y: number, more: Partial<Placing> = {}): Placing => ({ bounds: { x: 10, y, width: 100, height: 30 }, secret: false, scrolls: false, choice: false, ...more });
-  const root = electronScreen([node('1', 1, 'RootWebArea', 'Notes', ['2', '3', '4', '5']), node('2', 2, 'button', 'Star', [], [{ name: 'pressed', value: { value: 'true' } }]), node('3', 3, 'textbox', 'Password'), node('4', 4, 'combobox', 'Colour'), node('5', 5, 'button', 'Far')],
-    new Map([[2, p(10)], [3, p(50, { secret: true })], [4, p(90, { choice: true })], [5, p(900)]]), { x: 0, y: 0, width: 800, height: 600 });
+  const root = electronScreen([node('1', 1, 'RootWebArea', 'Notes', ['2', '3', '4', '5', '6', '7']), node('2', 2, 'button', 'Star', [], [{ name: 'pressed', value: { value: 'true' } }]), node('3', 3, 'textbox', 'Password'), node('4', 4, 'combobox', 'Colour'), node('5', 5, 'button', 'Far'), node('6', 6, 'alert', ''), node('7', 7, 'row', 'Seq 1')],
+    new Map([[2, p(10)], [3, p(50, { secret: true })], [4, p(90, { choice: true })], [5, p(900)], [6, p(120)], [7, p(150)]]), { x: 0, y: 0, width: 800, height: 600 });
   const s = { root, title: 'Notes', window: { x: 0, y: 0, width: 800, height: 600 } };
-  assert.deepEqual(controls(s).map((c) => c.name), ['Star'], 'a list the system draws is not opened, and what is outside is not pressed');
+  assert.deepEqual(controls(s).map((c) => c.name), ['Star'], 'a list the system draws, a row to read and what is outside are not pressed, and a live region is not a dialog');
   assert.match(controls(s)[0]!.node.value!, /pressed true/); assert.deepEqual(fields(s).map((f) => [f.name, f.node.secret]), [['Password', true]]);
 });
 
@@ -106,6 +106,6 @@ test('the stand in passes everything on, counts it, and fails when told to', asy
 });
 
 test('names are left alone for what they do and not for a word they hold', () => {
-  for (const n of ['Delete', 'Remove photo', 'Sign out', 'Log out everywhere', 'Pay now', 'Buy for $4', 'Place order', 'Publish', 'Post', 'Post comment', 'Reset all', 'Subscribe', 'Transfer']) assert.ok(leaveAlone(n), n);
-  for (const n of ['Posts', 'Payments', 'Orders', 'Sign in', 'Save', 'Send', 'Published', 'Publisher', 'Resetting tips', 'Transfers']) assert.equal(leaveAlone(n), undefined, n);
+  for (const n of ['Delete', 'Remove photo', 'Sign out', 'Log out everywhere', 'Pay now', 'Buy for $4', 'Place order', 'Publish', 'Post', 'Post comment', 'Reset all', 'Subscribe', 'Transfer', 'Transfer to savings']) assert.ok(leaveAlone(n), n);
+  for (const n of ['Posts', 'Payments', 'Orders', 'Sign in', 'Save', 'Send', 'Published', 'Publisher', 'Resetting tips', 'Transfers', 'transfer.posted']) assert.equal(leaveAlone(n), undefined, n);
 });

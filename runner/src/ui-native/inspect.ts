@@ -135,6 +135,9 @@ export async function inspectNative(job: NativeJob): Promise<NativeReport> {
     out.push(...leaks(to.screen).filter((l) => !leaks(before).some((b) => b.control === l.control)));
     if (out.length === 0 && !moved && all(to.screen).join() === all(before).join() && asked.length === 0 && heard.length === 0) {
       const pic3 = await app.picture();
+      // Rows are pressed because many lead somewhere. One that does not is a line
+      // of text in a list, and nothing said otherwise.
+      if (step.role === 'cell' || step.role === 'row') return { found: out, to };
       if (restless || !pic2 || !pic3) return { found: out, to, note: `Whether ${quote(step.name)} does anything was not judged, because the screen changes by itself or could not be photographed.` };
       if (changed(pic2, pic3, before.window, top) <= 0.0005) {
         if (MAY_DO_NOTHING.test(step.name)) return { found: out, to, note: `${quote(step.name)} changed nothing that can be seen, which can be right.` };
@@ -319,7 +322,7 @@ export async function inspectNative(job: NativeJob): Promise<NativeReport> {
     // Whether anything leads out of here again.
     const entered = path.at(-1);
     if (entered && [...state.goes].every((g) => g === state.key)) {
-      const oneWay = entered.kind === 'send' || SIGNS_IN.test(entered.name); const empty = state.controls.length === 0 && list.length === 0;
+      const oneWay = entered.kind === 'send' || SIGNS_IN.test(entered.name); const empty = !SIGNS_IN.test(entered.name) && state.controls.length === 0 && list.length === 0;
       if (oneWay ? empty : state.whole && state.left === 0) await ask(`the way back from ${name}`, name, steps(path), async () => {
         await bench.go(path, state.key); await app.back(); const life = await app.life();
         if (life !== 'front') return [];

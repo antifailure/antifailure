@@ -8,7 +8,7 @@ import { destructive } from '../explore.ts';
 
 const RULES: readonly (readonly [RegExp, string])[] = [
   [/\b(?:sign|log)[ -]?(?:out|off)\b|\blogout\b/i, 'it ends the session'],
-  [/\b(?:pay|buy|purchase|donate|check ?out|transfer|withdraw|top up|upgrade|subscribe)\b|\bplace (?:the |my |your )?order\b|\bsend (?:money|payment)\b|[$£€]\s?\d/i, 'it may pay'],
+  [/\b(?:pay|buy|purchase|donate|check ?out|top up|upgrade|subscribe)\b|\bplace (?:the |my |your )?order\b|\bsend (?:money|payment)\b|^(?:transfer|withdraw)(?: |$)|[$£€]\s?\d/i, 'it may pay'],
   [/\bpublish\b|^(?:post|tweet|go live)$|\bpost (?:now|it|this|comment|reply|update)\b/i, 'it publishes'],
   [/\b(?:reset|uninstall|format|factory|unlink|clear all|empty trash|move to trash|discard all)\b/i, 'it throws something away'],
 ];

@@ -73,7 +73,8 @@ export function trouble(o: { readonly name: string; readonly lines: string; read
   const line = o.lines.split('\n').find(saysFailure) ?? o.lines;
   return seen('error_screen', `Pressing ${quote(o.name)} answers ${quote(line)}, with every request it made answered.`, 'Find what failed inside the application. The backend was working.', { control: o.name });
 }
-const saysRefusedOnly = (t: string): boolean => t.split('\n').filter(saysFailure).every((l) => saysRefused(l) && /\b(?:invalid|valid|required|must|enter|check|choose|match)\b/i.test(l));
+/** Being told what to fill in differently, as opposed to what broke. */
+const saysRefusedOnly = (t: string): boolean => t.split('\n').filter(saysFailure).every((l) => /\b(?:invalid|valid|required|must|enter|check|choose|match|fill|select|complete|accept|missing|empty|incorrect|wrong)\b/i.test(l));
 
 /** underFailure is what a screen makes of a backend that does not answer well. */
 export function loadedBadly(healthy: Screen, now: Screen, seenLines: readonly string[], loading: boolean, how: string): Seen | undefined {

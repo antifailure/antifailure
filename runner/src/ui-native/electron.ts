@@ -40,8 +40,9 @@ export function electronScreen(nodes: readonly RawNode[], placing: ReadonlyMap<n
 }
 
 /** calm names what stands on a page rather than over it. A live region is called
- *  an alert there, and a menu can be a list down the side. */
-const calm = (role: string, modal: boolean): string | undefined => (role === 'alert' ? 'status' : role === 'menu' || (role === 'dialog' && !modal) ? 'group' : undefined);
+ *  an alert there, a menu can be a list down
+ *  the side, and a table's rows are for reading. */
+const calm = (role: string, modal: boolean): string | undefined => (role === 'alert' ? 'status' : role === 'menu' || (role === 'dialog' && !modal) ? 'group' : role === 'row' ? 'listitem' : role === 'cell' || role === 'gridcell' ? 'text' : undefined);
 
 export async function openElectronApp(target: ElectronTarget & { readonly env: Readonly<Record<string, string>> }): Promise<NativeApp> {
   let app: ElectronApplication | undefined; let home = ''; let died = false; let page: Page | undefined; let cdp: CDPSession | undefined; const of = new WeakMap<Page, CDPSession>();
