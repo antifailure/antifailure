@@ -11,57 +11,49 @@ on:
     # draft gets from the blocking lane would stand until somebody pushed.
     types: [opened, synchronize, reopened, ready_for_review]
 
-# A newer push cancels the run on an older head, on a branch and on main alike.
-# Every head contains the commits before it, so the newest head answers the
-# question the older run was asking, and running both only makes the second one
-# wait. The reason main is no longer exempt is directly below.
+# On a branch a newer push cancels the run on the older head, because the newest
+# head contains the commits before it. On main a run that has started finishes.
 concurrency:
-  # ONE GROUP FOR MAIN, AND THE NEWEST HEAD WINS. A pull request keeps the group
-  # of its own ref.
+  # ONE GROUP FOR MAIN. A pull request keeps the group of its own ref.
   #
-  # WHY MAIN WAS EXEMPT, AND WHY IT IS NOT NOW. On 2026-09-08 four pull requests
-  # merged inside four minutes, and with one group per ref and
-  # `cancel-in-progress: false` GitHub kept one PENDING run and cancelled the
-  # rest before a single job started:
+  # WHY A RUN ON MAIN IS NOT CANCELLED. publish.yml builds what customers get,
+  # and it needs a run on main that ends in `success`. When every merge cancelled
+  # the run before it, merges that came faster than a run takes meant that no run
+  # ended at all: on 2026-12-23 six in a row were cancelled after 01:48 UTC,
+  # one of them (51243442617) with every job green, and customers got no build
+  # for hours.
   #
-  #   09078be0  created 13:09:53  jobs started 13:12:57  in_progress
-  #   39a771ff  created 13:13:15  NO JOBS AT ALL         cancelled 13:13:51
-  #   f5e2ef68  created 13:13:50  NO JOBS AT ALL         cancelled 13:14:23
-  #   822584fa  created 13:14:22  no jobs yet            pending
+  # WHAT HAPPENS TO A BURST OF MERGES. The run that started finishes. GitHub
+  # keeps one waiting run for the group, always the newest, and cancels the
+  # waiting ones it replaces. That newest head contains all of them, so once
+  # main is green every merge is in a published build, its own or a later one.
   #
-  # The answer to that was a group per commit, so no run ever replaced another.
-  # It worked, and it cost the loop: a run is about seventeen jobs and the
-  # organization runs twenty at a time, so several pushes minutes apart queued
-  # behind each other for twenty minutes and nothing finished.
+  # WHY NOT ONE GROUP PER COMMIT. That was tried. A run is about twenty five jobs
+  # and the organization runs twenty at a time, so several merges minutes apart
+  # queued behind each other and nothing finished.
   #
-  # WHAT THE 2026-09-08 PROTECTION WAS FOR, AND WHAT PROVIDES IT NOW. The harm
-  # was a commit that nothing judged AND that no later commit judged either, so
-  # a red or a gap behind it was ambiguous and a release could be cut from a
-  # commit nobody had checked. A cancelled run on main is now harmless exactly
-  # when a LATER commit in the window, which contains it by ancestry, completed
-  # `success`, because that run checked every line the cancelled one would have.
-  # Holding that line is the job of the following, each of which is tested:
+  # A COMMIT CAN STILL HAVE NO VERDICT OF ITS OWN. On 2026-09-08 two commits were
+  # cancelled while they waited, before a single job started, and nobody could
+  # tell what had been checked. That is harmless exactly when a later commit,
+  # which contains it, completed `success`. These hold that line, and each of
+  # them is tested:
   #
   #   tools/mainverdict  a cancelled push run passes only with a successful
-  #                      descendant. It still refuses a cancelled run at the
-  #                      tip, one with no successful descendant, a skipped run,
-  #                      and every other conclusion that is not a verdict.
+  #                      descendant. It refuses one at the tip, one with no
+  #                      successful descendant, a skipped run, and every other
+  #                      conclusion that is not a verdict.
   #   publish.yml        acts only on a CI run whose conclusion is `success`
-  #                      for that run's own head sha. A cancelled run never
-  #                      publishes, and the next green head does.
+  #                      for that run's own head sha.
   #   cd-rollback.yml    acts only on a failed job. A cancelled run is not one.
   #   deploy/cd/fresh-check.sh  moves production forward by ancestry only.
   #   tools/cigate       a release cut from a cancelled sha is refused.
-  #   `blocking lane`    still fails on any needed job that was skipped or
-  #                      cancelled, so a run that was cut short is never green.
+  #   `blocking lane`    fails on any needed job that was skipped or cancelled,
+  #                      so a run that was cut short is never green.
   #
-  # WHAT THIS COSTS, stated rather than discovered. A burst of pushes ends with
-  # one full run, on the newest head, and the commits before it carry a
-  # cancelled run and no verdict of their own, so releasing means releasing from
-  # the newer head. And if pushes keep
-  # arriving faster than a run takes, nothing finishes while they do:
-  # mainverdict answers `waiting` for ninety minutes and then refuses, which is
-  # how somebody finds out.
+  # WHAT THIS COSTS. A merge that lands while a run is going waits for it, so its
+  # own verdict, its build, and a rollback if it broke production, come later by
+  # up to the length of one run. If production is broken and cannot wait, cancel
+  # the run on main by hand and the waiting one starts.
   #
   # There is no clause for tags because this workflow does not run on one. The
   # `on:` block above is a push to main and a pull request and nothing else.
@@ -80,7 +72,7 @@ concurrency:
   # human's push to a Dependabot branch, is judged by author and not by branch,
   # so it keeps the group of its own ref.
   group: ${{ github.ref == 'refs/heads/main' && 'ci-main' || (github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' && 'ci-dependabot') || format('{0}-{1}', github.workflow, github.ref) }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 # Read, and only read. No job in this workflow writes anything back, and a
 # token that could is a token an action pulled from the internet could use.
@@ -2617,8 +2609,8 @@ jobs:
               range="$BASE..HEAD"
             fi
           elif [ -n "${BEFORE:-}" ]; then
-            # NOT "$BEFORE..HEAD". A newer push cancels the run on an older head,
-            # so BEFORE can be a commit no run ever judged, and its commits
+            # NOT "$BEFORE..HEAD". A newer push replaces the run of an older head
+            # that was still waiting, so BEFORE can be a commit no run ever judged, and its commits
             # would then be checked by nobody. The range starts at the newest
             # main commit whose CI push run concluded success and is an
             # ancestor of this one. Fails closed when there is none, which
@@ -2691,8 +2683,8 @@ jobs:
               range="$BASE..HEAD"
             fi
           elif [ -n "${BEFORE:-}" ]; then
-            # NOT "$BEFORE..HEAD". A newer push cancels the run on an older head,
-            # so BEFORE can be a commit no run ever judged, and its commits
+            # NOT "$BEFORE..HEAD". A newer push replaces the run of an older head
+            # that was still waiting, so BEFORE can be a commit no run ever judged, and its commits
             # would then be checked by nobody. The range starts at the newest
             # main commit whose CI push run concluded success and is an
             # ancestor of this one. Fails closed when there is none, which

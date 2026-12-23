@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # judged-base.sh - Find the newest main commit whose CI push run concluded success.
 #
-# CI on main cancels the run of an older head when a newer push arrives, so a
+# On main a newer push replaces the run of an older head that still waits, so a
 # push run's github.event.before can be a commit that was never judged. Range-
 # based checks must instead cover everything since the newest main commit whose
 # CI push run concluded success.
