@@ -62,6 +62,8 @@ export interface NativeApp {
   pressTwice(at: Node): Promise<void>;
   /** type replaces what a field holds. */
   type(into: Node, text: string): Promise<void>;
+  /** typed is called once a form is filled, to put away what covers the screen. */
+  typed?(): Promise<void>;
   /** back does what the platform offers everywhere: the edge swipe and the pull
    *  down on iOS, the system Back on Android, Escape on a desktop. */
   back(): Promise<void>;

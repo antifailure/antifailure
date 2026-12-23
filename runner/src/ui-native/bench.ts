@@ -144,17 +144,17 @@ export class Bench {
   /** fill types an answer in every field, agrees to what has to be agreed to,
    *  and gives back the screen as it then is. */
   async fill(screen: Screen, leave?: number): Promise<Screen> {
-    const list = fields(screen); let now = screen;
+    const list = fields(screen); let now = screen; let typed = false;
     for (const [i, f] of list.entries()) {
       if (i === leave) continue;
       const here = again(now, f);
       if (!here) continue;
       const text = this.answer(f.name, f.node.secret === true, i);
       if (here.node.value === text) continue;
-      await this.app.type(here.node, text);
+      await this.app.type(here.node, text); typed = true;
       await this.alive(`Type in "${f.name}"`);
-      now = await this.look(`Type in "${f.name}"`);
     }
+    if (typed) { await this.app.typed?.(); now = await this.look('Fill in the form'); }
     for (const c of controls(now).filter((c) => ['switch', 'checkbox'].includes(c.role) && !c.node.checked && /\b(?:accept|agree|terms|consent|confirm)\b/i.test(c.name))) {
       await this.press(again(now, c)!, `Press "${c.name}"`); now = await this.look(`Press "${c.name}"`);
     }

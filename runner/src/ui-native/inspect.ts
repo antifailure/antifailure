@@ -14,12 +14,12 @@
 import { scrubReported } from '../observe.ts';
 import { newLines, saysFailure, saysSuccess } from '../ui/words.ts';
 import type { Condition } from '../ui/types.ts';
-import type { Backend } from './backend.ts';
+import type { Backend, Call } from './backend.ts';
 import { Bench, Fallen, Lost, OutOfTime, said, Silent, type Clock, type Limits, type Settled, type Step } from './bench.ts';
 import { isBad, isWrite, leaks, legible, loadedBadly, lost, MAY_DO_NOTHING, quote, samePlace, seen, sender, sentBadly, SENDS, SIGNS_IN, trouble, unnamed, unreachable, type Seen } from './judge.ts';
 import { changed, contrast } from './pixels.ts';
 import { leaveAlone } from './safe.ts';
-import { again, all, content, controls, fields, inside, key, kin, placeName, words, type Control } from './tree.ts';
+import { again, all, content, controls, fields, inside, key, kin, placeName, usable, words, type Control } from './tree.ts';
 import type { Look, NativeApp, NativeFinding, NativeReport, Screen } from './types.ts';
 
 /** How much is looked at. Counts and never minutes, so that it is the same work
@@ -98,7 +98,7 @@ export async function inspectNative(job: NativeJob): Promise<NativeReport> {
     const same = (a: Seen, b: Seen) => a.kind === b.kind && a.control === b.control;
     for (const s of first) {
       if (s.severity === 'defect' && second && !second.some((o) => same(o, s))) { missing.add(`${s.kind.replaceAll('_', ' ')} was seen once on ${at} and not when it was tried again, so it is not reported.`); continue; }
-      found.push({ s, at, path, ...(condition ? { condition } : {}) });
+      found.push({ s, at, path: s.how ? [...path, s.how] : path, ...(s.condition ?? condition ? { condition: s.condition ?? condition! } : {}) });
     }
   };
 
@@ -213,40 +213,47 @@ export async function inspectNative(job: NativeJob): Promise<NativeReport> {
     const { path, name } = state; const list = fields(state.screen); const form = sender(state.screen);
     const send: Step | undefined = form && !leaveAlone(form.name) ? { kind: 'send', role: form.role, name: form.name, nth: form.nth } : undefined;
 
-    // How people set their device up.
-    const normal: { cut?: readonly string[] } = {};
-    await ask(`how ${name} is drawn`, name, steps(path), async () => {
-      const s = (await bench.go(path, state.key)).screen; const cut = await app.cut(s);
-      if (cut) normal.cut = cut.map((c) => c.name); else missing.add('Whether text is cut short was not checked, because this machine cannot tell.');
-      const own = new Set(controls(s).map((c) => c.name));
-      return [...(cut ?? []).filter((c) => own.has(c.name)).map((c) => seen('text_truncated', `${quote(c.name)} is cut short on its own button: it shows ${quote(c.shows)}.`, 'Give the name room, or use a shorter one.', { control: c.name })), ...await faint(s, '')];
-    });
-    for (const l of LOOKS) {
-      await ask(`${name} when ${l.because}`, name, steps(path, l.how), async () => {
+    // How people set their device up, on one walk, one setting after another. An
+    // application that closes under one of them is opened again for the next.
+    await ask(`${name} as people set their device up`, name, steps(path), async () => {
+      const out: Seen[] = []; let before: Screen | undefined;
+      const open = async () => { before = (await bench.go(path, state.key)).screen; return before; };
+      const s = await open(); const cut = await app.cut(s); const own = new Set(controls(s).map((c) => c.name));
+      if (!cut) missing.add('Whether text is cut short was not checked, because this machine cannot tell.');
+      out.push(...(cut ?? []).filter((c) => own.has(c.name)).map((c) => seen('text_truncated', `${quote(c.name)} is cut short on its own button: it shows ${quote(c.shows)}.`, 'Give the name room, or use a shorter one.', { control: c.name })), ...await faint(s, ''));
+      for (const l of LOOKS) {
+        const more = { how: l.how, ...(l.look === 'large_text' ? { condition: 'text_large' as const } : {}) }; const add = (all: readonly Seen[]) => out.push(...all.map((x) => ({ ...x, ...more })));
         try {
-          const before = (await bench.go(path, state.key)).screen;
-          if (!await app.look(l.look)) { missing.add(`This surface has no ${l.look.replaceAll('_', ' ')} setting that can be changed here.`); return []; }
+          const was = before ?? await open();
+          if (!await app.look(l.look)) { missing.add(`This application has no ${l.look.replaceAll('_', ' ')} setting that can be changed from here.`); continue; }
           const to = await bench.settle(l.how); await bench.alive(l.how);
-          const out = [...unreachable(before, to.screen, `When ${l.because}`), ...await faint(to.screen, `When ${l.because}, `)];
-          if (l.look === 'large_text' && normal.cut) out.push(...((await app.cut(to.screen)) ?? []).filter((c) => !normal.cut!.includes(c.name)).map((c) => seen('text_breaks_when_larger', `With larger text ${quote(c.name)} is cut short: it shows ${quote(c.shows)}.`, 'Let the text wrap and its container grow.', { control: c.name })));
-          if (path.length > 0 && !samePlace(before, to.screen) && key(to.screen) === states[0]!.key) out.push(seen('lost_under_setting', `When ${l.because}, the application goes back to its first screen.`, 'Keep where the person was.'));
-          return out;
-        } finally { await app.look('normal'); }
-      }, l.look === 'large_text' ? 'text_large' : undefined);
-    }
-
-    // What somebody typed.
-    if (list.some((f) => !f.node.secret)) {
-      for (const l of [...LOOKS, { look: 'left' as const, because: 'leaving the application and coming back', how: 'Go to another application and come back' }]) {
-        await ask(`what was typed on ${name} after ${l.because}`, name, steps(path, 'Fill in the form', l.how), async () => {
-          try {
-            const typed = await bench.fill((await bench.go(path, state.key)).screen);
-            if (!(l.look === 'left' ? await app.leaveAndReturn() : await app.look(l.look))) return [];
-            const to = await bench.settle(l.how); await bench.alive(l.how);
-            return lost(typed, to.screen, l.because);
-          } finally { if (l.look !== 'left') await app.look('normal'); }
-        });
+          add(unreachable(was, to.screen, `When ${l.because}`));
+          // Only this one changes colours. A picture taken while the screen
+          // turns shows it halfway.
+          if (l.look === 'dark') add(await faint(to.screen, `When ${l.because}, `));
+          if (l.look === 'large_text' && cut) add(((await app.cut(to.screen)) ?? []).filter((c) => !cut.some((x) => x.name === c.name)).map((c) => seen('text_breaks_when_larger', `With larger text ${quote(c.name)} is cut short: it shows ${quote(c.shows)}.`, 'Let the text wrap and its container grow.', { control: c.name })));
+          if (path.length > 0 && !samePlace(was, to.screen) && key(to.screen) === states[0]!.key) { add([seen('lost_under_setting', `When ${l.because}, the application goes back to its first screen.`, 'Keep where the person was.')]); before = undefined; }
+        } catch (e) { const f = fell(e); if (!f) throw e; add(f); before = undefined; } finally { await app.look('normal'); }
+        if (before) { const back = await bench.settle(l.how); if (samePlace(back.screen, before)) before = back.screen; else before = undefined; }
       }
+      return out;
+    });
+
+    // What somebody typed, on one walk as well.
+    if (list.some((f) => !f.node.secret)) {
+      await ask(`what was typed on ${name}`, name, steps(path, 'Fill in the form'), async () => {
+        const out: Seen[] = []; let typed: Screen | undefined;
+        for (const l of [...LOOKS, { look: 'left' as const, because: 'leaving the application and coming back', how: 'Go to another application and come back' }]) {
+          try {
+            typed ??= await bench.fill((await bench.go(path, state.key)).screen);
+            if (!(l.look === 'left' ? await app.leaveAndReturn() : await app.look(l.look))) continue;
+            const to = await bench.settle(l.how); await bench.alive(l.how);
+            const gone = lost(typed, to.screen, l.because); out.push(...gone.map((x) => ({ ...x, how: l.how })));
+            if (gone.length > 0 || !samePlace(typed, to.screen)) typed = undefined;
+          } catch (e) { const f = fell(e); if (!f) throw e; out.push(...f.map((x) => ({ ...x, how: l.how }))); typed = undefined; } finally { if (l.look !== 'left') await app.look('normal'); }
+        }
+        return out;
+      });
       if (send && list.length > 1) await ask(`what was typed on ${name} after one mistake`, name, steps(path, `Fill in everything but "${list.at(-1)!.name}"`, `Press "${send.name}"`), async () => {
         const typed = await bench.fill((await bench.go(path, state.key)).screen, list.length - 1); const calls = bench.since();
         await bench.press(bench.at(typed, send), said(send)); await bench.alive(said(send)); const to = await bench.settle(said(send));
@@ -263,26 +270,29 @@ export async function inspectNative(job: NativeJob): Promise<NativeReport> {
     for (const s of [...(twice ? [twice] : []), ...others]) {
       let waited: Seen[] = [];
       await ask(`${quote(s.name)} pressed twice on ${name}`, name, steps(path, `${said(s)}, twice quickly`), async () => {
-        const times = async (how: 'press' | 'pressTwice') => {
-          const here = (await bench.go(path, state.key)).screen; const ready = s.kind === 'send' ? await bench.fill(here) : here; const calls = bench.since();
-          backend?.mode('slow'); await bench.press(bench.at(ready, s), said(s), how); await bench.alive(said(s));
-          if (how === 'press' && calls().some(isWrite) && backend!.waiting() > 0) {
-            const now = await bench.look(said(s)); const still = all(now).filter((l) => !all(ready).includes(l)).length === 0;
-            if (still && backend!.waiting() > 0 && calls().every((c) => c.status === undefined)) waited = [seen('no_feedback', `After pressing ${quote(s.name)} nothing shows that it is being sent until the answer comes.`, 'Show that it is working, and do not let it be pressed again.', { control: s.name })];
-          }
-          const to = await bench.settle(said(s)); backend?.mode('pass');
-          const by = new Map<string, number>();
-          // The same key on both says that the second is not to be done again.
-          for (const c of calls().filter((c) => isWrite(c) && !c.once)) { const k = `${c.method} ${c.path} ${c.body}`; by.set(k, (by.get(k) ?? 0) + 1); }
-          const typed = fields(ready).filter((f) => !f.node.secret && (f.node.value ?? '').length > 3).map((f) => f.node.value!);
-          const lines = newLines(words(ready), words(to.screen)).split('\n').filter((l) => typed.some((t) => l.includes(t))).length;
-          return { by, lines };
-        };
-        waited = []; const one = await times('press'); const two = await times('pressTwice');
-        const again = [...two.by].find(([k, n]) => n > (one.by.get(k) ?? 1) && n > 1);
-        const fix = 'Turn the control off while the request is out, or give both the same key.';
-        if (again) return [seen('double_submit', `Pressing ${quote(s.name)} twice quickly sends ${again[0].split(' ').slice(0, 2).join(' ').split('?')[0]} ${again[1]} times.`, fix, { control: s.name, measured: { times: again[1] } })];
-        if (one.lines > 0 && two.lines >= 2 * one.lines) return [seen('double_submit', `Pressing ${quote(s.name)} twice quickly adds the same thing twice.`, 'Do nothing on the second press until the first is done.', { control: s.name })];
+        const ready = async () => { const here = (await bench.go(path, state.key)).screen; return s.kind === 'send' ? bench.fill(here) : here; };
+        const sent = (all: readonly Call[]) => { const by = new Map<string, number>(); for (const c of all.filter((c) => isWrite(c) && !c.once)) { const k = `${c.method} ${c.path} ${c.body}`; by.set(k, (by.get(k) ?? 0) + 1); } return by; };
+        const added = (before: Screen, after: Screen) => { const typed = fields(before).filter((f) => !f.node.secret && (f.node.value ?? '').length > 3).map((f) => f.node.value!); return newLines(words(before), words(after)).split('\n').filter((l) => typed.some((t) => l.includes(t))).length; };
+        waited = [];
+        const first = await ready(); const calls = bench.since(); backend?.mode('held');
+        await bench.press(bench.at(first, s), said(s)); await bench.alive(said(s));
+        for (let n = 0; n < 10 && !calls().some(isWrite); n++) await bench.clock.sleep(200);
+        if (calls().some(isWrite)) {
+          // It is out and nobody has answered. What the screen makes of that is
+          // looked at, and then it is pressed again if it still can be. Where the
+          // same key goes with both, the second is known for what it is.
+          await bench.clock.sleep(1_000); const now = await bench.look(said(s)); const one = sent(calls());
+          if (all(now).join() === all(first).join() && calls().every((c) => c.status === undefined)) waited = [seen('no_feedback', `After pressing ${quote(s.name)} nothing shows that it is being sent until the answer comes.`, 'Show that it is working, and do not let it be pressed again.', { control: s.name })];
+          const there = again(now, s);
+          if (!there || !usable(there.node) || !samePlace(now, first)) return [];
+          await bench.press(there, said(s)); await bench.alive(said(s)); await bench.clock.sleep(1_500);
+          const hit = [...sent(calls())].find(([k, n]) => n > (one.get(k) ?? n)); backend?.mode('pass');
+          return hit ? [seen('double_submit', `Pressing ${quote(s.name)} again before the answer comes sends ${hit[0].split(' ').slice(0, 2).join(' ').split('?')[0]} ${hit[1]} times.`, 'Turn the control off while the request is out, or give both the same key.', { control: s.name, measured: { times: hit[1] } })] : [];
+        }
+        backend?.mode('pass'); const one = added(first, (await bench.settle(said(s))).screen);
+        if (one === 0) return [];
+        const second = await ready(); await bench.press(bench.at(second, s), said(s), 'pressTwice'); await bench.alive(said(s));
+        if (added(second, (await bench.settle(said(s))).screen) >= 2 * one) return [seen('double_submit', `Pressing ${quote(s.name)} twice quickly adds the same thing twice.`, 'Do nothing on the second press until the first is done.', { control: s.name })];
         return [];
       });
       for (const w of waited) found.push({ s: w, at: name, path: steps(path, said(s)) });

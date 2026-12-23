@@ -3,7 +3,7 @@
 
 import { placeholderIn, rawErrorIn } from '../ui/leak.ts';
 import { saysEmpty, saysFailure, saysRefused, saysSuccess } from '../ui/words.ts';
-import type { Severity } from '../ui/types.ts';
+import type { Condition, Severity } from '../ui/types.ts';
 import type { Call } from './backend.ts';
 import { UI_KINDS } from '../ui/types.ts';
 import { NATIVE_KINDS, type NativeKind, type Node, type Screen } from './types.ts';
@@ -12,6 +12,8 @@ import { again, BARS, controls, content, every, fields, front, inside, key, plac
 export interface Seen {
   readonly kind: NativeKind; readonly severity: Severity; readonly control?: string; readonly detail: string; readonly fix: string;
   readonly measured?: Readonly<Record<string, number | string>>;
+  /** how and condition are what was done last, when one walk asked several things. */
+  readonly how?: string; readonly condition?: Condition;
 }
 export function seen(kind: NativeKind, detail: string, fix: string, more: { readonly control?: string; readonly severity?: Severity; readonly measured?: Readonly<Record<string, number | string>> } = {}): Seen {
   return { kind, severity: more.severity ?? { ...UI_KINDS, ...NATIVE_KINDS }[kind], detail, fix, ...(more.control !== undefined ? { control: more.control } : {}), ...(more.measured ? { measured: more.measured } : {}) };

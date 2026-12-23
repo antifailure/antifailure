@@ -76,10 +76,13 @@ const cases: readonly (readonly [string, Make, readonly string[], Parameters<typ
   ['a screen after signing in with nothing to press', (_h) => { let name = ''; let on = false; return { view: () => (on ? [title('Welcome back'), text('Balance 42.00')] : [title('Ledger'), field('Email', name, (v) => { name = v; }), button('Sign in', () => { if (name) on = true; })]) }; }, ['no_feedback Sign in']],
   ['a screen after sending with no way out', (_h) => { let name = ''; let on = false; let says = 'All are kept'; return { view: () => (on ? [title('Order kept'), text('Thank you')] : [title('Order'), field('Name', name, (v) => { name = v; }), text(says), button('Send', () => { if (name) on = true; else says = 'Fill in the fields marked below and try again.'; })]) }; }, ['no_way_back']],
   ['rows that are only read', pages({ home: () => [title('Home'), group('table', [group('cell', [text('Water the ferns')]), group('cell', [text('Call the plumber')])], { scrolls: true })] }), []],
+  ['a line that appears in a list is not another screen', (h) => { let says = ''; return { view: () => [title('Home'), group('table', [...(says ? [group('cell', [text(says)])] : []), group('cell', [button('Check', () => { says = 'Checked.'; void h; })])], { scrolls: true })] }; }, []],
   ['forty rows of data', pages({ home: (go) => [title('Home'), group('table', Array.from({ length: 40 }, (_, i) => group('cell', [button(`Parcel for ${'abcdefghij'[i % 10]}${i}`, () => go('about'))])), { scrolls: true })], about }), []],
   ['a form that behaves', form(), []],
   ['a form that is sent twice', form({ twice: true }), ['double_submit Save']],
   ['a form sent twice with one key', form({ twice: true, key: true }), []],
+  ['a list that grows twice', (_h) => { let v = ''; const rows: string[] = []; return { view: () => [title('Things'), field('Name', v, (x) => { v = x; }), button('Add item', () => { if (v) rows.push(v); }), ...rows.map((r) => text(r))] }; }, ['double_submit Add item', 'no_feedback Add item']],
+  ['a list that empties its field', (_h) => { let v = ''; let says = 'All kept'; const rows: string[] = []; return { view: () => [title('Things'), field('Name', v, (x) => { v = x; }), text(says), button('Add item', () => { if (v) { rows.push(v); v = ''; } else says = 'Enter a name.'; }), ...rows.map((r) => text(r))] }; }, []],
   ['a form that lies', form({ lies: true }), ['false_success Save', 'false_success Save']],
   ['a form that says nothing of a failure', form({ quiet: true }), ['silent_failure Save', 'silent_failure Save']],
   ['a form that spins for ever', form({ spins: true }), ['stuck_loading Save', 'stuck_loading Save']],
@@ -116,7 +119,7 @@ test('names that only sound like it are pressed', async () => {
 });
 test('one row of a long list is pressed, and every row of a short one', async () => {
   const pressed = async (n: number) => { const hit = new Set<string>(); let on = 0; await inspectFake(() => ({ view: () => [title('Home'), text(`Seen ${on}`), group('table', 'abcdefghijklm'.slice(0, n).split('').map((x) => group('cell', [button(`Parcel ${x}`, () => { hit.add(x); on++; })])), { scrolls: true })] })); return hit.size; };
-  assert.equal(await pressed(13), 1); assert.equal(await pressed(4), 4);
+  assert.equal(await pressed(13), 1); assert.equal(await pressed(10), 10);
 });
 test('a run that is stopped is not a pass and not a fail, and names what it did not do', async () => {
   const broken = pages({ home: (go) => [title('Home'), button('Export'), button('About', () => go('about'))], about });

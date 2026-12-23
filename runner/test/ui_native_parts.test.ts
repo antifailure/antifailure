@@ -94,14 +94,14 @@ test('the stand in passes everything on, counts it, and fails when told to', asy
   const asked: string[] = [];
   const real = createServer((req, res) => { let b = ''; req.on('data', (d) => { b += d; }); req.on('end', () => { asked.push(`${req.method} ${req.url} ${req.headers.host} ${b}`); if (req.url === '/go') { res.writeHead(302, { location: `http://${req.headers.host}/there` }).end(); return; } res.writeHead(201, { 'x-kept': 'yes' }).end(`got ${b}`); }); });
   await new Promise<void>((r) => real.listen(0, '127.0.0.1', r)); const host = `127.0.0.1:${(real.address() as AddressInfo).port}`;
-  const b = (await openBackend(`http://${host}/base/`, 300))!; t.after(async () => { await b.close(); real.close(); });
+  const b = (await openBackend(`http://${host}/base/`))!; t.after(async () => { await b.close(); real.close(); });
   const post = (body: string) => fetch(`${b.url}/things`, { method: 'POST', body });
   const r = await post('one'); assert.equal(r.status, 201); assert.equal(r.headers.get('x-kept'), 'yes'); assert.equal(await r.text(), 'got one');
   assert.deepEqual(asked, [`POST /base/things ${host} one`]);
   await post('one'); await post('two'); const c = b.calls(); assert.equal(c[0]!.body, c[1]!.body); assert.notEqual(c[0]!.body, c[2]!.body); assert.equal(c[0]!.status, 201);
   const hop = await fetch(new URL('/go', b.url), { redirect: 'manual' }); assert.equal(hop.headers.get('location'), new URL('/there', b.url).href);
   const before = asked.length; b.mode('error'); assert.equal((await post('x')).status, 500); b.mode('cut'); await assert.rejects(post('x')); assert.equal(asked.length, before, 'a failure never reaches the environment'); assert.equal(b.calls().at(-1)!.status, 0);
-  b.mode('slow'); const t0 = Date.now(); const late = post('y'); await new Promise((ok) => setTimeout(ok, 100)); assert.equal(b.waiting(), 1); await late; assert.ok(Date.now() - t0 >= 290); await new Promise((ok) => setTimeout(ok, 50)); assert.equal(b.waiting(), 0);
+  b.mode('held'); let came = false; const late = post('y').then((r) => { came = true; return r.status; }); await new Promise((ok) => setTimeout(ok, 200)); assert.equal(b.waiting(), 1); assert.equal(came, false); assert.equal(asked.length, before + 1, 'it was asked at once'); b.mode('pass'); assert.equal(await late, 201); await new Promise((ok) => setTimeout(ok, 50)); assert.equal(b.waiting(), 0);
   assert.equal(await openBackend('https://example.test'), undefined);
 });
 

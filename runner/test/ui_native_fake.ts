@@ -9,7 +9,7 @@ import type { Image, Life, Look, NativeApp, NativeReport, Node, Screen } from '.
 
 export class World implements Clock {
   t = 0; #due: { at: number; run: () => void }[] = [];
-  readonly calls: Call[] = []; #mode: Mode = 'pass'; #open = 0;
+  readonly calls: Call[] = []; #mode: Mode = 'pass'; #open = 0; #held: (() => void)[] = [];
   answers: (method: string, path: string, body: string) => { status: number; body?: unknown } = () => ({ status: 200 });
   now(): number { return this.t; }
   after(ms: number, run: () => void): void { this.#due.push({ at: this.t + ms, run }); }
@@ -24,16 +24,16 @@ export class World implements Clock {
     this.t = end; for (let i = 0; i < 5; i++) await Promise.resolve();
   }
   /** drop forgets what a closed application was still waiting for. */
-  drop(): void { this.#due = []; this.#open = 0; }
+  drop(): void { this.#due = []; this.#held = []; this.#open = 0; }
   ask(method: string, path: string, body = '', once = ''): Promise<{ ok: boolean; body: unknown }> {
     const call: Call = { method, path, body, once }; this.calls.push(call); this.#open++; const mode = this.#mode;
-    return new Promise((ok, no) => this.after(mode === 'slow' ? 3_000 : 50, () => {
+    return new Promise((ok, no) => this.after(50, () => { const answer = () => {
       this.#open--;
       if (mode === 'cut') { call.status = 0; no(new Error('cut')); return; }
       const a = mode === 'error' ? { status: 500 } : this.answers(method, path, body); call.status = a.status; ok({ ok: a.status < 400, body: (a as { body?: unknown }).body });
-    }));
+    }; if (mode === 'held' && this.#mode === 'held') this.#held.push(answer); else answer(); }));
   }
-  backend(): Backend { return { url: 'http://fake', mode: (m) => { this.#mode = m; }, calls: () => this.calls, waiting: () => this.#open, close: async () => undefined }; }
+  backend(): Backend { return { url: 'http://fake', mode: (m) => { this.#mode = m; if (m !== 'held') for (const go of this.#held.splice(0)) go(); }, calls: () => this.calls, waiting: () => this.#open, close: async () => undefined }; }
 }
 
 export interface Part { readonly node: Partial<Node> & { readonly role: string }; readonly on?: () => void; readonly set?: (v: string) => void; readonly faint?: boolean | Look; readonly off?: Look; readonly cut?: Look | true; readonly parts?: readonly Part[] }

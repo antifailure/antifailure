@@ -32,7 +32,7 @@ export async function openIOS(target: IOSTarget, serverURL: string, sessionTimeo
   // The driver waits for an application to be idle before it answers, which one
   // with a spinner never is. Waiting is the inspection's own business.
   await ask('/appium/settings', { settings: { waitForIdleTimeout: 0, animationCoolOffTimeout: 0 } });
-  let pasted = ''; let look: 'normal' | 'large_text' | 'dark' | 'turned' = 'normal';
+  let window = { x: 0, y: 0, width: 0, height: 0 }; let pasted = ''; let look: 'normal' | 'large_text' | 'dark' | 'turned' = 'normal';
   const clipboard = async () => (await simctl('pbpaste', id).catch(() => ({ stdout: '' }))).stdout;
 
   const app: NativeApp = {
@@ -52,9 +52,9 @@ export async function openIOS(target: IOSTarget, serverURL: string, sessionTimeo
       const info = await session.execute('mobile: activeAppInfo') as { bundleId?: string };
       return info.bundleId === bundle ? 'front' : info.bundleId === 'com.apple.springboard' ? 'home' : 'away';
     },
-    async screen(): Promise<Screen> { return fromIOS(await session.source()); },
+    async screen(): Promise<Screen> { const s = fromIOS(await session.source()); window = s.window; return s; },
     async press(at) {
-      const b = at.bounds; const s = await app.screen(); const w = s.window;
+      const b = at.bounds; const w = window;
       const [x, y] = b ? [b.x + b.width / 2, b.y + b.height / 2] : [0, 0];
       // A tap goes to a place and meets whatever is there, as a finger does.
       if (b && at.visible !== false && x > 0 && y > 0 && x < w.width && y < w.height) { await session.execute('mobile: tap', [{ x, y }]); return; }
@@ -69,9 +69,9 @@ export async function openIOS(target: IOSTarget, serverURL: string, sessionTimeo
     async type(into, text) {
       const el = await element(into);
       await session.click(el); await session.clear(el); await session.sendKeys(el, text);
-      // The keys cover the lower half of the screen, and a person puts them away.
-      await session.execute('mobile: hideKeyboard', [{ keys: ['Done', 'done'] }]).catch(() => undefined);
     },
+    // The keys cover the lower half of the screen, and a person puts them away.
+    async typed() { await session.execute('mobile: hideKeyboard', [{ keys: ['Done', 'done'] }]).catch(() => undefined); },
     async back() {
       const before = await app.screen(); const w = before.window;
       await session.execute('mobile: dragFromToForDuration', [{ duration: 0.1, fromX: 1, fromY: w.height / 2, toX: w.width * 0.9, toY: w.height / 2 }]);

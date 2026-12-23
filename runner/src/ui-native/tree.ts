@@ -102,10 +102,10 @@ export function kin(c: Control): string {
   const row = c.parents.findLast((p) => ['cell', 'row', 'listitem'].includes(roleOf(p)));
   const list = c.parents.findLast((p) => LISTS.has(roleOf(p)));
   if (list && (row || c.role === 'cell' || c.role === 'row')) {
-    // Rows with the same parts are rows of data. A settings list has rows with
-    // names of its own, and a short one is read as that.
-    const rows = (list.children ?? []).filter((r) => ['cell', 'row', 'listitem'].includes(roleOf(r)));
-    if (rows.length > 8) return `${c.role}|in a row|${row ? every({ root: row, title: '', window: ZERO }).findIndex((x) => x.node === c.node) : 0}`;
+    // One row of plain text stands for the others, and so does one of many that
+    // are made of the same control.
+    const many = [...placed(list)].filter((p) => roleOf(p.node) === c.role).length > 12;
+    if (c.role === 'cell' || c.role === 'row' || many) return `${c.role}|in a row|${row ? every({ root: row, title: '', window: ZERO }).findIndex((x) => x.node === c.node) : 0}`;
   }
   return `${c.role}|${plain(c.name)}|${c.name ? '' : c.nth}`;
 }
@@ -114,7 +114,7 @@ const ZERO: Rect = { x: 0, y: 0, width: 0, height: 0 };
 /** key is where somebody is, whatever the numbers on it say today. */
 export function key(s: Screen): string {
   const open = front(s);
-  const what = [...new Set(every(s).filter((c) => c.node.visible !== false).map(kin))].sort();
+  const what = [...new Set(every(s).filter((c) => c.node.visible !== false && c.role !== 'cell' && c.role !== 'row').map(kin))].sort();
   return JSON.stringify([plain(s.title), open === s.root ? '' : `${roleOf(open)} ${plain(open.name)}`, what, fields(s).map((f) => plain(f.name)),
     // With nothing to press or type, only the words say which place this is.
     what.length + fields(s).length === 0 ? content(s).slice(0, 3).map(plain) : [...placed(open)].filter((p) => roleOf(p.node) === 'heading' && p.node.visible !== false).map((p) => plain(p.node.name))]);
