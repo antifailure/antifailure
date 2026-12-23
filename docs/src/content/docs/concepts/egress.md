@@ -47,6 +47,38 @@ With `sandbox`, your app only holds a placeholder. The proxy replaces it with th
 key that `credential` names. `sandbox` and `emulate` need a rule of their own and
 are refused as the default.
 
+## The test browser
+
+The browser that runs your workflows follows the same rules. It opens your
+application directly. Everything else a page asks for goes through the proxy.
+
+A workflow that signs in on another company's page needs a rule for that page:
+
+```yaml
+egress:
+  default: block
+  rules:
+    - host: login.example.com
+      mode: allow
+      note: "the sign in page our workflow uses"
+```
+
+Without it the workflow does not pass, and its result opens with the host and the
+rule to add. The report lists every host your pages asked for and no rule mentions,
+as one block to paste. Look for sign in pages, payment forms and scripts that come
+from another host. A rule for `api.stripe.com` does not cover `js.stripe.com`.
+
+A host that no workflow needed, such as a font, is a warning. Add it with
+`mode: block` to stop hearing about it.
+
+In `sandbox` mode the browser reaches the provider without the sandbox key, because
+your customers' browsers do not have it. If the page sends a key of its own, the
+report says so: that key is in your front end, where every visitor can read it.
+
+A page can reach the addresses your services are published on, and nothing else on
+the machine that runs the test. The names your services use for each other, such as
+`http://api:4000`, do not work in a page.
+
 ## Check a rule
 
 ```sh

@@ -193,6 +193,12 @@ func (p *proxy) inspectTLS(conn net.Conn, br *bufio.Reader, sni string) {
 	})
 	_ = server.SetDeadline(time.Now().Add(30 * time.Second))
 	if err := server.Handshake(); err != nil {
+		// The test browser hangs up on a certificate it does not know, and comes back
+		// to accept it. That is nobody's refusal, and counting it would report every
+		// mocked host as one the rules forgot.
+		if p.parent != nil {
+			return
+		}
 		// A client that pins its own certificate lands here. It is reported as
 		// its own thing rather than as a policy refusal, because the fix is a
 		// rule change and not a code change, and calling it blocked would send
@@ -253,6 +259,13 @@ func (p *proxy) serveInspected(w net.Conn, req *http.Request, host string) bool 
 		TLS: true, Mode: string(d.Mode), Rule: d.RuleHost, Reason: d.Reason(),
 		Allowed: d.Allowed(), Via: "inspect",
 	}
+	if refuseNestedTunnel(&rec, req.Method) {
+		rec.Duration = time.Since(started).String()
+		p.emit(rec)
+		writeRawForbidden(w, rec.Reason+"\n")
+		return false
+	}
+	p.notePageCredential(&rec, req, d)
 	// The tripwire runs before anything is forwarded, in every mode. A
 	// credential that can act on production must not reach an environment
 	// running unreviewed code against a copy of production data.
@@ -268,6 +281,9 @@ func (p *proxy) serveInspected(w net.Conn, req *http.Request, host string) bool 
 		rec.Status = http.StatusForbidden
 		rec.Allowed = false
 		rec.Reason = "This request carries a live credential: " + livekey.Describe(found)
+		if rec.Credential != "" {
+			rec.Credential = carriedYes
+		}
 		rec.Duration = time.Since(started).String()
 		p.emit(rec)
 		writeRawForbidden(w, refusalForLiveCredential(preq, found))
@@ -375,6 +391,18 @@ func (p *proxy) serveInspected(w net.Conn, req *http.Request, host string) bool 
 	rec.Duration = time.Since(started).String()
 	p.emit(rec)
 	return !resp.Close && !req.Close
+}
+
+// refuseNestedTunnel refuses a CONNECT sent inside a connection this sidecar is
+// reading, and reports whether it did. The rules decided about the outer host. A
+// tunnel inside it would lead somewhere they never saw.
+func refuseNestedTunnel(rec *record, method string) bool {
+	if method != http.MethodConnect {
+		return false
+	}
+	rec.Mode, rec.Allowed, rec.Status = string(schema.ModeBlock), false, http.StatusForbidden
+	rec.Reason = "This request asked for a tunnel inside a connection that is already inspected, which is refused."
+	return true
 }
 
 // hopByHop are the headers that belong between two endpoints of a connection

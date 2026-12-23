@@ -164,3 +164,94 @@ func TestObserve_NamesTheHostsNothingLookedInside(t *testing.T) {
 	require.Equal(t, []string{"af.servicebus.windows.net"}, c.StreamHosts,
 		"the broker connected to twice is named once, and the HTTPS host is not named at all")
 }
+
+// The browser's requests are counted with everything else, and judged on their own.
+func TestTheBrowsersHostsAreCountedAndOnlyWarn(t *testing.T) {
+	policy := report.Policy{EgressSurprise: report.LevelFail}
+	decisions := []local.Decision{
+		{Host: "login.example.test", Mode: "allow", Rule: "login.example.test", Allowed: true, Browser: true},
+		{Host: "fonts.example.test", Mode: "block", Browser: true},
+		{Host: "ads.example.test", Mode: "block", Rule: "ads.example.test", Browser: true},
+		{Host: "pay.example.test", Mode: "sandbox", Rule: "pay.example.test", Allowed: true, Browser: true, Credential: "no"},
+	}
+	e := egress.Summarise(decisions)
+	require.Equal(t, 2, e.Allowed)
+	require.Equal(t, 2, e.Refused)
+	require.Empty(t, e.Surprises)
+	require.Equal(t, []string{"fonts.example.test"}, e.BrowserSurprises)
+	require.Zero(t, e.Unsubstituted, "the page carried none")
+	require.Zero(t, egress.Observe(decisions).SandboxUnsubstituted)
+
+	f := egress.Finding(e, policy)
+	require.NotNil(t, f)
+	require.Equal(t, report.LevelWarn, f.Level)
+	require.Contains(t, f.Fix, "under Outbound")
+	require.Nil(t, egress.Finding(e, report.Policy{EgressSurprise: report.LevelIgnore}))
+	run := report.Run{Egress: e, Findings: []report.Finding{*f}}
+	require.Contains(t, run.Markdown(), "Outbound: 2 allowed, 2 refused")
+	require.Contains(t, run.Markdown(), "```yaml\n    - host: fonts.example.test\n      mode: allow\n```")
+
+	// A service that asks for the same host is the failure it always was.
+	e = egress.Summarise(append(decisions, local.Decision{Host: "fonts.example.test", Mode: "block"}))
+	require.Equal(t, []string{"fonts.example.test"}, e.Surprises)
+	require.Empty(t, e.BrowserSurprises)
+	require.Equal(t, report.LevelFail, egress.Finding(e, policy).Level)
+
+	// Beside another host of a service's, it is still named.
+	e = egress.Summarise(append(decisions[:4:4], local.Decision{Host: "api.example.test", Mode: "block"}))
+	require.Contains(t, egress.Finding(e, policy).Detail, "asked the test browser for fonts.example.test")
+}
+
+// A page may carry the application's own key, which nobody replaces.
+func TestWhatAPageCarriedToASandboxIsSaid(t *testing.T) {
+	call := func(host, credential string, allowed bool) local.Decision {
+		return local.Decision{Host: host, Mode: "sandbox", Rule: host, Browser: true, Credential: credential, Allowed: allowed}
+	}
+	decisions := []local.Decision{
+		call("yes.example.test", "yes", true), call("no.example.test", "no", true),
+		call("live.example.test", "yes", false), call("unread.example.test", "unknown", true),
+		// The tunnel the requests came in, which is not a request.
+		call("yes.example.test", "", true),
+		{Host: "yes.example.test", Mode: "sandbox", Rule: "yes.example.test", Allowed: true, Substituted: true},
+	}
+	e := egress.Summarise(decisions)
+	require.Equal(t, 2, e.Sandbox)
+	require.Equal(t, 1, e.Substituted)
+	require.Equal(t, 1, e.Unsubstituted)
+	require.Equal(t, 1, e.BrowserUnsubstituted)
+	require.Equal(t, []string{"yes.example.test"}, e.UnsubstitutedHosts)
+	require.Equal(t, []string{"yes.example.test"}, e.BrowserCredentials)
+	require.Equal(t, []string{"live.example.test"}, e.BrowserLive)
+	require.Equal(t, []string{"unread.example.test"}, e.BrowserUnknown)
+	require.Equal(t, 1, e.Refused, "the live one did not leave")
+	body := report.Run{Egress: e}.Markdown()
+	require.Contains(t, body, "1 of those came from a page in the test browser, to yes.example.test")
+	require.Contains(t, body, "tried to send a live credential to live.example.test, and was refused")
+	require.Contains(t, body, "Could not tell whether a page sent a credential of its own to unread.example.test")
+	require.NotContains(t, body, "no.example.test")
+
+	c := egress.Observe(decisions)
+	require.Equal(t, 1, c.SandboxUnsubstituted)
+	require.Equal(t, 1, c.BrowserUnsubstituted)
+	require.Equal(t, 1, c.BrowserUnknown)
+	require.Contains(t, egress.CredentialFinding(c).Detail, "1 of them came from a page in the test browser")
+	require.Equal(t, "yes.example.test", egress.CredentialFinding(c).Where)
+	require.Nil(t, egress.CredentialFinding(egress.Observe(decisions[1:2])))
+}
+
+func TestAnotherPlaceOnThisMachineIsNotOfferedARule(t *testing.T) {
+	e := egress.Summarise([]local.Decision{{Host: "127.0.0.1:2375", Mode: "block", Browser: true}, {Host: "[::1]:9000", Mode: "block", Browser: true}})
+	require.Equal(t, []string{"127.0.0.1:2375", "[::1]:9000"}, e.BrowserLocal)
+	require.Empty(t, e.BrowserSurprises)
+	require.Nil(t, egress.Finding(e, report.Policy{EgressSurprise: report.LevelFail}))
+	body := report.Run{Egress: e}.Markdown()
+	require.Contains(t, body, "A page asked for 127.0.0.1:2375")
+	require.NotContains(t, body, "- host: 127.0.0.1")
+}
+
+// The block is pasted, so it is not escaped, so it takes nothing but names.
+func TestARuleToPasteIsOnlyEverAName(t *testing.T) {
+	body := report.Run{Egress: &report.Egress{BrowserSurprises: []string{"a.example.test", "```\n<b>x"}}}.Markdown()
+	require.Contains(t, body, "- host: a.example.test")
+	require.NotContains(t, body, "<b>x")
+}
