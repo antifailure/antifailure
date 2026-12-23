@@ -183,9 +183,24 @@ func transportFailure(cfg Config, err error) Result {
 	}
 	return Result{
 		Outcome:  OutcomeUnreachable,
-		Detail:   redactKey(err.Error(), ""),
+		Detail:   transportText(err),
 		NextStep: next,
 	}
+}
+
+// transportText is a transport error as it may be printed.
+//
+// net/http quotes the address it could not reach in the error it returns. It
+// replaces a password in that address and leaves a user name alone, and a
+// gateway token written as https://TOKEN@host is a user name. So the address
+// is taken out of the error and put back with everything before the host
+// masked, and what the transport said was wrong with it is kept.
+func transportText(err error) string {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return fmt.Sprintf("%s %q: %v", ue.Op, secret.RedactURL(ue.URL), ue.Err)
+	}
+	return err.Error()
 }
 
 func isTimeout(err error) bool {
@@ -218,6 +233,11 @@ func hostOf(rawURL string) string {
 func classify(cfg Config, status int, payload []byte) Result {
 	message := providerMessage(payload)
 	lower := strings.ToLower(message)
+	// The base URL as it may be printed. A gateway's address can carry a user
+	// and a password, or a token as its user name, and the two sentences below
+	// that name the whole address are printed by af model test and af doctor
+	// and returned to a caller of verify_model_key.
+	base := secret.RedactURL(cfg.BaseURL)
 
 	switch {
 	case status >= 200 && status < 300:
@@ -276,11 +296,11 @@ func classify(cfg Config, status int, payload []byte) Result {
 			return Result{
 				Outcome: OutcomeUnknownModel,
 				Detail: orDefault(message, fmt.Sprintf(
-					"%s answered 404 for %s.", cfg.BaseURL, cfg.Provider.Path)),
+					"%s answered 404 for %s.", base, cfg.Provider.Path)),
 				NextStep: fmt.Sprintf(
 					"Either %s does not serve %s, or it does not have a model called %q. "+
 						"%s must be the base of the API, without %s on the end.",
-					cfg.BaseURL, cfg.Provider.Path, cfg.Model,
+					base, cfg.Provider.Path, cfg.Model,
 					cfg.Provider.BaseURLVar, cfg.Provider.Path),
 			}
 		}
@@ -314,7 +334,7 @@ func classify(cfg Config, status int, payload []byte) Result {
 		Detail: orDefault(message, fmt.Sprintf(
 			"%s answered %d.", hostOf(cfg.BaseURL), status)),
 		NextStep: fmt.Sprintf("Check that %s is the base of an API compatible with %s.",
-			cfg.BaseURL, cfg.Provider.Display),
+			base, cfg.Provider.Display),
 	}
 }
 
