@@ -1506,8 +1506,9 @@ taken. ` + "`" + `ALTER ROLE` + "`" + ` and ` + "`" + `ALTER DATABASE` + "`" + `
 During a deploy, your previous release runs against the new schema for a while. If it
 still reads a column you dropped, those requests fail. Antifailure builds the previous
 release, runs it on the migrated branch, and runs its workflows. This works for SQL
-migrations. For Rails, Django, Alembic and Knex the new migrations are not applied, so do
-not rely on the result:
+migrations. For Rails, Django, Alembic and Knex the new migrations are not applied yet. The
+result is then ` + "`" + `blocked` + "`" + `, and the report lists it as something nobody could check. It does
+not say ready to merge. A failure looks like this:
 
 ` + "`" + "`" + "`" + `
 Rolling deploy compatibility:

@@ -2,6 +2,7 @@ package env
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -98,6 +99,11 @@ func (o *Orchestrator) rollingCheck(
 	if in.Golden == "" {
 		return blocked("%s", "the environment's golden is not known, and branching a different "+
 			"one would run the previous release against a database it was never going to meet")
+	}
+
+	// Before the previous release is built, because the answer cannot change.
+	if why := notApplied(in.Set); why != "" {
+		return blocked("%s", why)
 	}
 
 	ref, how, err := o.previousCommit(in.Config.Against)
@@ -575,6 +581,12 @@ func (o *Orchestrator) applyPending(
 		// the golden, which is the right state for a repository whose schema
 		// lives in the golden rather than in migration files.
 		return nil
+	}
+
+	// Asked again here, where the migrations are applied, so no caller can take
+	// an empty list of files for "nothing is pending".
+	if why := notApplied(set); why != "" {
+		return errors.New(why)
 	}
 
 	conn, err := pgx.Connect(ctx, url.Reveal())
