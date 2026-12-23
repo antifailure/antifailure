@@ -2,9 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DeterministicPlanner, answerFor, failureSentence, firstShown, freshIdentity, judge, judgeAll,
-  keywords, notFound, unmatchable,
+  keywords, notFound, observed, unmatchable,
   type Action, type Snapshot, type Workflow,
 } from '../src/workflow.ts';
+import { finaliseWorkflowResult } from '../src/execute.ts';
 
 /** A page, in the terms a decision is made in. */
 function page(over: Partial<Snapshot> = {}): Snapshot {
@@ -507,4 +508,26 @@ test('a number that is not on the page is never met, however it is written there
   assert.equal(judge('The table shows 3 rows', 'Table rows: Ada, Bo, Cy'), 'unclear', 'true perhaps, and not proven');
   assert.equal(judge('The table shows 3 rows', 'Table with 3 200 rows'), 'met', 'two cells side by side are two numbers');
   assert.equal(judge('The docs explain http2 and 2fa setup', 'Docs explain http2, 2fa setup'), 'met', 'a digit in a word belongs to the word');
+});
+
+// What is quoted from a page is cut somewhere, and scrubbed only when the result
+// is finished. Half a secret is one that the scrub does not know.
+test('no part of a secret is left where a quote from the page was cut', () => {
+  const pass = (text: string, from: 'start' | 'end', secret: string) => finaliseWorkflowResult({
+    workflow: { name: 'w', description: 'd', expect: [] }, steps: [], evidence: { console: [], failed: [] }, observed: {}, durationMs: 1, startedAt: '', finishedAt: '',
+    outcome: { verdict: 'fail', cause: 'expectation-not-met', detail: observed(text, from), attempts: [] },
+  } as unknown as Parameters<typeof finaliseWorkflowResult>[0], [secret]).outcome.detail;
+  const words = (n: number) => 'word '.repeat(60).slice(0, n - 1) + ' ';
+  for (const at of [130, 140, 146, 150, 152, 154, 156, 157, 158, 160]) for (const secret of ['Zx9Qw3Lp7Rt2Mv8Nb5Kc4', 'correct  horse battery staple']) {
+    const shown = secret.replace(/\s+/g, ' ');
+    // Four characters of one word are too many. Of a secret made of words, a
+    // whole word may stand, which is a word and no secret.
+    const size = secret.includes(' ') ? 10 : 4;
+    const parts = [...Array(shown.length - size + 1).keys()].map((i) => shown.slice(i, i + size));
+    for (const said of [pass(`${words(at)}${secret} and more words after it that go on`, 'start', secret), pass(`${words(80)}${secret} ${words(at).trim()}`, 'end', secret)]) {
+      assert.match(said, /word/, 'the quote is still there');
+      for (const p of parts) assert.ok(!said.includes(p), `${at}: ${JSON.stringify(p)} in ${said}`);
+    }
+  }
+  assert.match(observed(`${words(200)}end`, 'start'), /word\.\.\."$/, 'cut between two words');
 });

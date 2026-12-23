@@ -14,7 +14,7 @@ import {
   DeterministicPlanner, failureSentence, freshIdentity, judgeAll, notFound, observed, unmatchable,
   type Action, type Identity, type Planner, type Snapshot, type Workflow,
 } from './workflow.ts';
-import { Observation, reduceURL, scrubReported, type ObservedRequest } from './observe.ts';
+import { Observation, reduceURL, hideQuoted, scrubReported, type ObservedRequest } from './observe.ts';
 import type { Observed } from './observe.ts';
 import { classify, type Attempt, type Cause, type Outcome } from './verdict.ts';
 import { ModelPlanner } from './model.ts';
@@ -801,8 +801,9 @@ export function finaliseWorkflowResult(raw: RawWorkflowResult, known: readonly s
   // and the page wrote, so they are scrubbed with the outcome that holds them.
   const scrubbed: Outcome = {
     ...raw.outcome,
-    detail: scrub(raw.outcome.detail),
-    attempts: raw.outcome.attempts.map((a) => ({ ...a, detail: scrub(a.detail) })),
+    // A detail quotes what stood on the page, and a quote is cut somewhere.
+    detail: hideQuoted(scrub(raw.outcome.detail), known),
+    attempts: raw.outcome.attempts.map((a) => ({ ...a, detail: hideQuoted(scrub(a.detail), known) })),
   };
   const observed = raw.observed;
   return {

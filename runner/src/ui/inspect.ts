@@ -12,7 +12,7 @@ import { Session } from '../browser.ts';
 import { signIn, credentialsOf, type Persona } from '../login.ts';
 import type { InboxSource } from '../inbox.ts';
 import type { Viewport } from '../explore.ts';
-import { reduceURL, scrubReported } from '../observe.ts';
+import { reduceURL, hideCut, scrubReported } from '../observe.ts';
 import { runCondition } from './conditions.ts';
 import { goTo, mapFlows, template, type FlowMap, type FlowState } from './map.ts';
 import { population, describeUser, drawUser, type Crowd } from './population.ts';
@@ -312,15 +312,6 @@ interface Paused {
   readonly request: { readonly url: string; readonly method: string; readonly headers: Readonly<Record<string, string>> };
 }
 
-/** hideCut takes out the beginning of a secret that was cut short. What a page
- *  says is clipped where it is read, and a clip that falls inside a password
- *  leaves a part of it that is no longer the password anybody looks for. */
-export function hideCut(text: string, secrets: readonly string[]): string {
-  let out = text;
-  for (const s of secrets) for (let n = s.length - 1; n >= Math.max(4, Math.ceil(s.length / 3)); n--) out = out.replaceAll(s.slice(0, n), '[redacted]');
-  return out;
-}
-
 const ELSEWHERE = '<!doctype html><title>Another site</title><p>This is somebody else, and was not opened.</p>';
 /** sameHouse is whether an address belongs to the application: its own host on
  *  any port, a name under that host, or this machine when that is where the
@@ -394,3 +385,5 @@ export function gather(all: readonly UIFinding[]): UIFinding[] {
     return [{ ...f, detail: `${f.detail} ${n - 1} other pages have the same.`, measured: { ...f.measured, pages: n } }];
   });
 }
+
+export { hideCut };

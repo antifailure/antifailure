@@ -587,9 +587,14 @@ export function observed(text: string, from: 'start' | 'end'): string {
   const flat = text.replace(/\s+/g, ' ').trim();
   if (!flat) return 'No error was showing, and nothing else was either.';
   const cap = 160;
+  // Between two words and never inside one. The result is scrubbed of secrets
+  // when it is finished, and half a secret is one the scrub does not know.
+  const room = cap - 3;
   const cut = flat.length <= cap
     ? flat
-    : from === 'start' ? flat.slice(0, cap - 3) + '...' : '...' + flat.slice(flat.length - cap + 3);
+    : from === 'start'
+      ? flat.slice(0, room + 1).replace(/\S*$/, '').trimEnd() + '...'
+      : '...' + flat.slice(flat.length - room - 1).replace(/^\S*/, '').trimStart();
   return `No error was showing. Instead it showed: "${cut}"`;
 }
 
