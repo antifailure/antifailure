@@ -54,9 +54,9 @@ test('a defect met only in the time left over is shown, marked, and does not dec
 // One place gets every check. The other two that the change touches get the core
 // ones, are named, and still decide.
 test('a touched page past the limit is still looked at and still decides', { timeout: 600_000 }, async () => {
-  const r = await inspect({}, { maxMs: 200_000, changed: CHANGED, maxPages: 2 });
+  const r = await inspect({}, { maxMs: 200_000, changed: CHANGED, maxPages: 1 });
   assert.deepEqual(defects(r), ['layout_shift /orders', 'server_error /invite']); assert.equal(r.verdict, 'fail');
-  assert.equal(r.coreOnly.length, 2, r.coreOnly.join()); assert.deepEqual(r.unfinished, []);
+  assert.equal(r.coreOnly.length, 3, r.coreOnly.join()); assert.deepEqual(r.unfinished, []);
 });
 
 test('a change that names no page is looked for on every page, and what is found decides', { timeout: 600_000 }, async () => {
