@@ -70,6 +70,22 @@ function Approve() {
     );
   }
 
+  // A session nobody could read is not the same as being signed out. Offering
+  // "Continue with GitHub" then told somebody who is signed in to sign in, and
+  // said nothing about the answer that failed. The code stays as it was typed.
+  if (session.status === "error") {
+    return (
+      <Standalone title="Could not check your account" width={400} alert>
+        <Lede>
+          We could not check whether you are signed in. Nothing has been approved.
+        </Lede>
+        <div className="mt-6">
+          <Button onClick={session.reload}>Try again</Button>
+        </div>
+      </Standalone>
+    );
+  }
+
   if (!signedIn) {
     const back = code ? `/device?code=${encodeURIComponent(code)}` : "/device";
     return (
