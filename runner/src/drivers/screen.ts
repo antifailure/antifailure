@@ -35,8 +35,8 @@ import type { CursorKeyMode, KeyProtocol } from './keys.ts';
 /** Screen is one emulator, fed the bytes a program writes and read for what
  *  those bytes drew. */
 export class Screen {
-  readonly rows: number;
-  readonly cols: number;
+  rows: number;
+  cols: number;
   private readonly term: Terminal;
 
   /** Whether the terminal has been asked for win32-input-mode, the private
@@ -115,6 +115,53 @@ export class Screen {
    *  be sent. See keys.ts's win32KeyPress for why Windows is different. */
   keyProtocol(): KeyProtocol {
     return this.win32Input ? 'win32' : 'vt';
+  }
+
+  /** resize is a person dragging the window. The program is told by its
+   *  terminal, which the caller resizes as well. */
+  resize(rows: number, cols: number): void {
+    this.rows = rows;
+    this.cols = cols;
+    this.term.resize(cols, rows);
+  }
+
+  /** marked is the text of the row drawn in reverse or on a coloured ground,
+   *  which is how most full screen programs show where the person is. Absent
+   *  when no row is, or when more than one is and so none can be named. */
+  marked(): string | undefined {
+    const buffer = this.term.buffer.active;
+    const found: string[] = [];
+    for (let i = 0; i < this.rows; i++) {
+      const line = buffer.getLine(buffer.viewportY + i);
+      if (!line) continue;
+      let text = '';
+      for (let x = 0; x < line.length; x++) {
+        const cell = line.getCell(x);
+        if (cell && (cell.isInverse() || !cell.isBgDefault())) text += cell.getChars();
+      }
+      if (text.trim().length >= 2) found.push(text.trim());
+    }
+    return found.length === 1 ? found[0] : undefined;
+  }
+
+  /** look is everything a person could see a difference in: the text, how each
+   *  part of it is drawn, and where the cursor is. */
+  look(): string {
+    const buffer = this.term.buffer.active;
+    let out = `${buffer.cursorX},${buffer.cursorY}`;
+    for (let i = 0; i < this.rows; i++) {
+      const line = buffer.getLine(buffer.viewportY + i);
+      let style = '';
+      out += '\n';
+      for (let x = 0; line && x < line.length; x++) {
+        const cell = line.getCell(x);
+        if (!cell) continue;
+        const now = [cell.getFgColorMode(), cell.getFgColor(), cell.getBgColorMode(), cell.getBgColor(), cell.isBold(), cell.isDim(), cell.isInverse(), cell.isUnderline()].join();
+        if (now !== style) { out += `{${now}}`; style = now; }
+        out += cell.getChars() || ' ';
+      }
+    }
+    return out;
   }
 
   dispose(): void {

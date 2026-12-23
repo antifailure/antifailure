@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -41,15 +42,53 @@ type outageDoc struct {
 	Token string `json:"token"`
 }
 
-// inspects reports whether this run looks at the interface, and the routes the
-// code declares. There is nothing to turn on: an application with a page in it,
-// or a workflow that opens one, is inspected. A run narrowed to named workflows
-// is not, because somebody asked for those and nothing else.
-func (o *Orchestrator) inspects(opts TestOptions) (bool, []coverage.Route) {
+// inspection is one surface this run looks at by itself. A surface is added by
+// answering for it in inspections, and by asking for it in inspect.
+type inspection struct {
+	surface string
+	// routes are the pages the code declares, for the surface that has pages.
+	routes []coverage.Route
+}
+
+// inspects reports whether this run looks at anything by itself. There is
+// nothing to turn on. A run narrowed to named workflows does not, because
+// somebody asked for those and nothing else.
+func (o *Orchestrator) inspects(opts TestOptions) bool {
+	return len(o.inspections(opts)) > 0
+}
+
+// inspections are the surfaces to look at, in the order they are reported.
+func (o *Orchestrator) inspections(opts TestOptions) []inspection {
 	ui := o.opts.Manifest.UI
 	if len(opts.Only) > 0 || (ui != nil && ui.Enabled != nil && !*ui.Enabled) {
-		return false, nil
+		return nil
 	}
+	var out []inspection
+	if web, routes := o.inspectsPages(); web {
+		out = append(out, inspection{surface: uiinspect.SurfaceWeb, routes: routes})
+	}
+	if o.triesPrograms() && len(o.terminalDocs(nil)) > 0 {
+		out = append(out, inspection{surface: uiinspect.SurfaceTerminal})
+	}
+	return out
+}
+
+// EnvTryPrograms turns on that the command line programs of the manifest are used
+// in ways nobody wrote down. It is off unless it is 1, because it starts a
+// project's own programs with arguments the project did not write.
+const EnvTryPrograms = "AF_TRY_PROGRAMS"
+
+func (o *Orchestrator) triesPrograms() bool {
+	getenv := o.opts.Getenv
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	return getenv(EnvTryPrograms) == "1"
+}
+
+// inspectsPages reports whether there are pages, and the routes the code
+// declares: an application with a page in it, or a workflow that opens one.
+func (o *Orchestrator) inspectsPages() (bool, []coverage.Route) {
 	docs := o.workflowDocs(nil)
 	routes := coverage.Enumerate(o.opts.Root, o.opts.Manifest, coverage.DefaultDetectors()...).Routes
 	if len(docs) > 0 {
@@ -63,19 +102,11 @@ func (o *Orchestrator) inspects(opts TestOptions) (bool, []coverage.Route) {
 	return false, routes
 }
 
-// inspectUI maps and inspects the interface, from the change outward.
+// inspectUI maps and inspects the pages, from the change outward.
 func (o *Orchestrator) inspectUI(
 	ctx context.Context, runner string, base jobDocument, routes []coverage.Route,
 ) (*uiinspect.Report, error) {
-	duration := manifest.DefaultUIDuration
-	if ui := o.opts.Manifest.UI; ui != nil && ui.Duration != "" {
-		duration = ui.Duration
-	}
-	limit, err := manifest.ParseDuration(duration)
-	if err != nil {
-		return nil, err
-	}
-	doc := uiDoc{Seed: "ui", MaxMs: limit.Milliseconds()}
+	doc := uiDoc{}
 	for _, r := range routes {
 		if r.Kind == coverage.KindPage {
 			doc.Routes = append(doc.Routes, r.Pattern)
@@ -97,9 +128,48 @@ func (o *Orchestrator) inspectUI(
 		defer close()
 		doc.Outage = gate
 	}
-	base.Workflows, base.Terminal, base.Diversity, base.Live = nil, nil, nil, ""
-	base.UI = &doc
 	began := time.Now()
+	rep, err := o.askRunner(ctx, runner, base, doc)
+	if err != nil {
+		return nil, err
+	}
+	rep.Changed = doc.Changed
+	// Not having the log is not worth losing the inspection over. Without it a
+	// server error is reported as one, which is the strict reading.
+	if decisions, dErr := o.Decisions(ctx, -1); dErr == nil {
+		rep.Refused = refusals(decisions, began)
+	}
+	if note != "" {
+		rep.Missing = append([]string{note}, rep.Missing...)
+	}
+	return rep, nil
+}
+
+// inspectTerminal uses the programs the manifest names in the ways different
+// people do. The runner is told the surface, so the same list of programs is
+// inspected and not driven as workflows a second time.
+func (o *Orchestrator) inspectTerminal(ctx context.Context, runner string, base jobDocument) (*uiinspect.Report, error) {
+	base.Surface, base.Terminal = uiinspect.SurfaceTerminal, o.terminalDocs(nil)
+	// What a program prints is repeated in findings, and cut there. The runner
+	// takes these out before it cuts.
+	base.Secrets = o.opts.Redactor.Registered()
+	return o.askRunner(ctx, runner, base, uiDoc{})
+}
+
+// askRunner sends one inspection to the runner and reads the answer. It is the
+// same for every surface: which one it is stands in the document.
+func (o *Orchestrator) askRunner(ctx context.Context, runner string, base jobDocument, doc uiDoc) (*uiinspect.Report, error) {
+	duration := manifest.DefaultUIDuration
+	if ui := o.opts.Manifest.UI; ui != nil && ui.Duration != "" {
+		duration = ui.Duration
+	}
+	limit, err := manifest.ParseDuration(duration)
+	if err != nil {
+		return nil, err
+	}
+	doc.Seed, doc.MaxMs = "ui", limit.Milliseconds()
+	base.Workflows, base.Diversity, base.Live = nil, nil, ""
+	base.UI = &doc
 	out, err := o.invokeRunner(ctx, runner, base)
 	if err != nil {
 		return nil, err
@@ -118,15 +188,6 @@ func (o *Orchestrator) inspectUI(
 		return nil, aferrors.Coded(aferrors.AFAGT003,
 			"detail", "the runner returned no inspection of the interface, so it is older than this engine. Run af runner install")
 	}
-	rep.Changed = doc.Changed
-	// Not having the log is not worth losing the inspection over. Without it a
-	// server error is reported as one, which is the strict reading.
-	if decisions, dErr := o.Decisions(ctx, -1); dErr == nil {
-		rep.Refused = refusals(decisions, began)
-	}
-	if note != "" {
-		rep.Missing = append([]string{note}, rep.Missing...)
-	}
 	return rep, nil
 }
 
@@ -141,46 +202,88 @@ func refusals(decisions []local.Decision, since time.Time) []uiinspect.Refusal {
 	return out
 }
 
-// InspectInterface maps the interface from the change outward and gives each
+// InspectInterface looks at every surface this project has and gives each
 // finding its level. It answers nil when there is nothing to inspect.
 //
 // It is the last thing done to an environment. It submits every form, fails
 // requests and stops the database, so anything measured after it would be a
 // measurement of what it did.
 func (o *Orchestrator) InspectInterface(ctx context.Context, opts TestOptions) (*uiinspect.Report, []report.Finding, error) {
-	inspect, routes := o.inspects(opts)
-	if !inspect {
+	surfaces := o.inspections(opts)
+	if len(surfaces) == 0 {
 		return nil, nil, nil
 	}
-	o.progress("mapping every flow from the change outward")
-	rep, err := o.runInspection(ctx, opts, routes)
-	// Once, here, so that a terminal, a pull request and an agent asking over
-	// MCP are all handed the same clean words.
-	rep.Redact(o.opts.Redactor.String)
-	return rep, uiinspect.Findings(rep, o.opts.Manifest.UI, report.Configure(o.opts.Manifest.Policy)), err
+	reps := make([]*uiinspect.Report, len(surfaces))
+	errs := make([]error, len(surfaces))
+	base, err := o.inspectionJob(ctx, opts)
+	// From the last to the first, because the pages come first in the report and
+	// theirs is the one that stops the database.
+	for i := len(surfaces) - 1; i >= 0; i-- {
+		if errs[i] = err; err == nil {
+			reps[i], errs[i] = o.inspect(ctx, opts.RunnerPath, base, surfaces[i])
+		}
+	}
+	var findings []report.Finding
+	policy := report.Configure(o.opts.Manifest.Policy)
+	for _, rep := range reps {
+		// Once, here, so that a terminal, a pull request and an agent asking over
+		// MCP are all handed the same clean words.
+		rep.Redact(o.opts.Redactor.String)
+		// One that did not come back is a finding of its own, whatever the
+		// others found.
+		findings = append(findings, uiinspect.Findings(rep, o.opts.Manifest.UI, policy)...)
+		if err != nil {
+			// Nothing could be asked of any of them, which is one thing to say.
+			break
+		}
+	}
+	return uiinspect.Join(reps), findings, errors.Join(distinct(errs)...)
 }
 
-func (o *Orchestrator) runInspection(ctx context.Context, opts TestOptions, routes []coverage.Route) (*uiinspect.Report, error) {
+// distinct is each error once: what stopped every surface is said one time.
+func distinct(errs []error) []error {
+	var out []error
+	for _, e := range errs {
+		if e != nil && !slices.Contains(out, e) {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+func (o *Orchestrator) inspect(ctx context.Context, runner string, base jobDocument, on inspection) (*uiinspect.Report, error) {
+	switch on.surface {
+	case uiinspect.SurfaceTerminal:
+		o.progress("using each command line program the way different people do")
+		return o.inspectTerminal(ctx, runner, base)
+	default:
+		o.progress("mapping every flow from the change outward")
+		return o.inspectUI(ctx, runner, base, on.routes)
+	}
+}
+
+// inspectionJob is the part of the job every surface shares.
+func (o *Orchestrator) inspectionJob(ctx context.Context, opts TestOptions) (jobDocument, error) {
 	status, err := o.Status(ctx)
 	if err != nil {
-		return nil, err
+		return jobDocument{}, err
 	}
 	if status.URL == "" {
-		return nil, aferrors.Coded(aferrors.AFAGT001,
+		return jobDocument{}, aferrors.Coded(aferrors.AFAGT001,
 			"detail", "nothing is running for this branch; bring it up with 'af up' first")
 	}
 	provisioned, err := o.ProvisionPersonas(ctx)
 	if err != nil {
-		return nil, err
+		return jobDocument{}, err
 	}
 	artifacts := filepath.Join(o.opts.Root, StateDir, "artifacts", o.envID)
 	if err := os.MkdirAll(artifacts, 0o755); err != nil {
-		return nil, err
+		return jobDocument{}, err
 	}
-	return o.inspectUI(ctx, opts.RunnerPath, documentFor(runnerJob{
+	return documentFor(runnerJob{
 		BaseURL: status.URL, Artifacts: artifacts, Personas: o.personaDocs(provisioned),
 		WorkDir: o.opts.Root, Headless: !opts.Headed,
-	}, selfPath()), routes)
+	}, selfPath()), nil
 }
 
 // openOutageGate listens for the runner to ask for the database to be stopped

@@ -1244,7 +1244,7 @@ const QUIET_TURNS = 5;
  *  and `release` handles what it leaves open. `close` is idempotent and must be
  *  called when the workflow is over, so a program that never exits does not
  *  leave the handle behind. */
-function holdTheTail(child: unknown): { close(): void } {
+export function holdTheTail(child: unknown): { close(): void } {
   const parts = child as UnixTerminalParts;
   if (process.platform === 'win32' || !parts._pty || !parts._socket) return { close() {} };
   let held = -1;
@@ -1336,7 +1336,7 @@ interface WindowsAgent {
  *  it names the console rather than a pid, and closing the pipes after it lets
  *  go of what node-pty keeps. The pause between them gives the close a moment
  *  to reach ConPTY over the pipe it is about to lose. */
-async function release(child: { kill(): void }, exited: boolean): Promise<void> {
+export async function release(child: { kill(): void }, exited: boolean): Promise<void> {
   if (process.platform !== 'win32') {
     if (!exited) child.kill();
     return;

@@ -33,6 +33,7 @@ import { iosPlatform, listSimulators, prepareSimulator, iosTargetFor } from './d
 import {
   androidPlatform, avds, bootEmulator, devices, installApk, toolsPresent,
 } from './drivers/android.ts';
+import { inspectSurface } from './surfaces.ts';
 import { parseJobDocument, type JobDocument, type MobileDoc } from './jobdoc.ts';
 
 const exec = promisify(execFile);
@@ -244,6 +245,16 @@ async function main(): Promise<number> {
   // built, and a run that asks for it is refused here rather than returning an
   // empty, misleadingly green result.
   const surface: Surface = doc.surface ?? 'web';
+  // An inspection of a surface without pages is the whole job. What the job
+  // carries is there to be inspected, and is not driven as workflows as well.
+  const inspected = await inspectSurface(doc);
+  if (inspected) {
+    const none = { passed: 0, failed: 0, flaky: 0, blocked: 0, unverified: 0 };
+    live.done(none);
+    await live.close();
+    await emit({ results: [], explorations: [], ui: inspected, ...none });
+    return 0;
+  }
   let results: WorkflowResult[] = [];
   let explorations: Exploration[] = [];
   let ui: UIReport | undefined;

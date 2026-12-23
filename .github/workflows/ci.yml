@@ -1219,7 +1219,7 @@ jobs:
     name: runner
     needs: machine
     runs-on: ${{ needs.machine.outputs.label }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -1249,6 +1249,17 @@ jobs:
         # this is the only thing standing between a type error and a run.
         run: npx tsc --noEmit
         working-directory: runner
+
+      # The programs these tests try out are kept in by the engine's own binary,
+      # so the tests need the one from this commit.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: engine/go.mod
+          cache-dependency-path: engine/go.sum
+
+      - name: Build the engine
+        run: go build -o ../bin/af ./cmd/af
+        working-directory: engine
 
       - name: Test
         # `npm test` rather than the command spelled out, so runner/package.json

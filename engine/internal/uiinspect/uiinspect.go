@@ -38,6 +38,8 @@ type UserRate struct {
 
 // Finding is one thing the interface did wrong, or one cost it puts on some.
 type Finding struct {
+	// Surface is where URL is: an address, or a command as a person types it.
+	Surface      string         `json:"surface,omitempty"`
 	Kind         string         `json:"kind"`
 	Severity     string         `json:"severity"`
 	URL          string         `json:"url"`
@@ -54,6 +56,12 @@ type Finding struct {
 
 // Report is the `ui` field of the runner's result document.
 type Report struct {
+	// Surface is what was inspected. Empty is the pages, which a runner that
+	// knows of nothing else does not say.
+	Surface string `json:"surface,omitempty"`
+	// Also are the inspections of the project's other surfaces. See Join.
+	Also []*Report `json:"also,omitempty"`
+
 	Seed       string    `json:"seed"`
 	Persona    string    `json:"persona"`
 	Verdict    string    `json:"verdict"`
@@ -97,7 +105,8 @@ func Decode(raw json.RawMessage) (*Report, error) {
 		return nil, err
 	}
 	out := Report(*doc.plain)
-	out.Findings = nil
+	// A runner answers for one surface at a time.
+	out.Findings, out.Also = nil, nil
 	unread := 0
 	for _, r := range doc.Findings {
 		var f Finding
@@ -105,6 +114,7 @@ func Decode(raw json.RawMessage) (*Report, error) {
 			unread++
 			continue
 		}
+		f.Surface = out.Surface
 		out.Findings = append(out.Findings, scrubbed(f))
 	}
 	// The runner scrubs all of this already. It is done again here because a
@@ -163,6 +173,9 @@ func (r *Report) Redact(clean func(string) string) {
 	all(r.Map.Flows)
 	all(r.Map.Unreached)
 	all(r.Map.Refused)
+	for _, other := range r.Also {
+		other.Redact(clean)
+	}
 	// A finding names the host that was refused, and an application chooses it.
 	for i := range r.Refused {
 		r.Refused[i].Host = clean(r.Refused[i].Host)
@@ -182,7 +195,13 @@ func (r *Report) Redact(clean func(string) string) {
 
 // scrubbed is a finding with every address in its text reduced.
 func scrubbed(f Finding) Finding {
-	f.URL = urlshape.Reduce(f.URL)
+	if f.Surface == SurfaceTerminal {
+		// A command is not an address, and reduced as one it would lose its
+		// arguments, which are the way to see the finding.
+		f.URL = words(f.URL)
+	} else {
+		f.URL = urlshape.Reduce(f.URL)
+	}
 	f.Control = words(f.Control)
 	f.Condition = words(f.Condition)
 	f.Detail = words(f.Detail)
@@ -372,6 +391,9 @@ func Title(f Finding) string {
 	if f.Condition != "" {
 		name += " under " + strings.ReplaceAll(f.Condition, "_", " ")
 	}
+	if f.Surface == SurfaceTerminal {
+		return name + " in " + f.URL
+	}
 	return name + " on " + f.URL
 }
 
@@ -390,6 +412,9 @@ func Unfinished(r *Report) []string {
 		return nil
 	}
 	var out []string
+	for _, other := range r.Also {
+		out = append(out, Unfinished(other)...)
+	}
 	if strings.HasPrefix(r.Detail, inspectionStopped) {
 		out = append(out, "The inspection of the interface stopped before the end")
 	}
@@ -405,6 +430,17 @@ func Unfinished(r *Report) []string {
 // It names what was not reached beside what was, so the line cannot be read as
 // more than it is.
 func Summary(r *Report, cfg *schema.UI) string {
+	s := summaryOf(r, cfg)
+	for _, other := range r.Also {
+		s += " " + summaryOf(other, cfg)
+	}
+	return s
+}
+
+func summaryOf(r *Report, cfg *schema.UI) string {
+	if r.Surface == SurfaceTerminal {
+		return terminalSummary(r, cfg)
+	}
 	if r.Verdict == "skipped" || r.Verdict == "blocked" {
 		return "Interface: " + r.Detail
 	}

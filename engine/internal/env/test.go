@@ -485,7 +485,7 @@ type personaDoc struct {
 func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport, error) {
 	// A manifest with checks or invariants and nothing to drive has no use for
 	// the environment, the runner or a browser: return before they are asked for.
-	inspect, _ := o.inspects(opts)
+	inspect := o.inspects(opts)
 	if len(o.workflowDocs(opts.Only))+len(o.terminalDocs(opts.Only)) == 0 && !inspect && o.declaresChecksOrInvariants() {
 		return &TestReport{Invariants: o.invariantResults(ctx)}, nil
 	}

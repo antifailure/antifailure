@@ -742,6 +742,9 @@ test-runner:
     if [ "$(uname -s)" = "Darwin" ] && [ -z "${CI:-}" ] && [ -z "${AF_REQUIRE_DESKTOP:-}" ]; then
       export AF_SKIP_DESKTOP=1
     fi
+    # The programs that are tried out in these tests are kept in by the engine's
+    # own binary, and only Linux can do that.
+    if [ "$(uname -s)" = "Linux" ]; then (cd engine && go build -o ../bin/af ./cmd/af); fi
     npm --prefix runner test
 
 # The optional SDK and a real agent replay, including negative controls.
