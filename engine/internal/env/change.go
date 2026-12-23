@@ -16,6 +16,8 @@ type ChangeOptions struct {
 	// DiffPath reads the diff from a file instead of from git, for a system
 	// that already has one and a checkout that may not have the base ref.
 	DiffPath string
+	// WorkingTree measures the files as they are on disk, committed or not.
+	WorkingTree bool
 	// Getenv is how the base ref is discovered from the job's environment.
 	Getenv func(string) string
 }
@@ -33,14 +35,21 @@ type ChangeOptions struct {
 // would eventually disagree about what a diff touched, and the one nobody ran
 // in anger would be the one that was wrong.
 func (o *Orchestrator) Change(ctx context.Context, opts ChangeOptions) (*change.Profile, error) {
-	return change.ForRepo(ctx, o.opts.Manifest, change.Source{
-		Root:     o.opts.Root,
-		Base:     opts.Base,
-		Head:     opts.Head,
-		DiffPath: opts.DiffPath,
-		Getenv:   opts.Getenv,
-		Progress: o.progress,
-	})
+	return change.ForRepo(ctx, o.opts.Manifest, o.changeSource(opts))
+}
+
+// changeSource is the one place a change is described to the reader, so that
+// every question asked of it is asked of the same files.
+func (o *Orchestrator) changeSource(opts ChangeOptions) change.Source {
+	return change.Source{
+		Root:        o.opts.Root,
+		Base:        opts.Base,
+		Head:        opts.Head,
+		DiffPath:    opts.DiffPath,
+		WorkingTree: opts.WorkingTree,
+		Getenv:      opts.Getenv,
+		Progress:    o.progress,
+	}
 }
 
 // DependencyFiles reads the same diff Change classifies and returns the
@@ -56,19 +65,12 @@ func (o *Orchestrator) Change(ctx context.Context, opts ChangeOptions) (*change.
 // file is dropped here rather than handed on, so the family reads only what it
 // is meant to.
 func (o *Orchestrator) DependencyFiles(ctx context.Context, opts ChangeOptions) ([]change.File, error) {
-	files, _, _, _, err := change.Read(ctx, change.Source{
-		Root:     o.opts.Root,
-		Base:     opts.Base,
-		Head:     opts.Head,
-		DiffPath: opts.DiffPath,
-		Getenv:   opts.Getenv,
-		Progress: o.progress,
-	})
+	files, _, _, _, err := change.Read(ctx, o.changeSource(opts))
 	if err != nil {
 		return nil, err
 	}
 	var deps []change.File
-	for _, f := range files {
+	for _, f := range change.WithRemoved(files) {
 		if change.SurfaceOf(f.Path, o.opts.Manifest) == change.SurfaceDependency {
 			deps = append(deps, f)
 		}
@@ -93,19 +95,12 @@ func (o *Orchestrator) DependencyFiles(ctx context.Context, opts ChangeOptions) 
 // surface already includes a service's own code and excludes the config and
 // docs a review has nothing to say about.
 func (o *Orchestrator) CodeFiles(ctx context.Context, opts ChangeOptions) ([]change.File, error) {
-	files, _, _, _, err := change.Read(ctx, change.Source{
-		Root:     o.opts.Root,
-		Base:     opts.Base,
-		Head:     opts.Head,
-		DiffPath: opts.DiffPath,
-		Getenv:   opts.Getenv,
-		Progress: o.progress,
-	})
+	files, _, _, _, err := change.Read(ctx, o.changeSource(opts))
 	if err != nil {
 		return nil, err
 	}
 	var code []change.File
-	for _, f := range files {
+	for _, f := range change.WithRemoved(files) {
 		switch change.SurfaceOf(f.Path, o.opts.Manifest) {
 		case change.SurfaceCode, change.SurfaceAuth, change.SurfaceSchema:
 			code = append(code, f)
@@ -124,5 +119,8 @@ func (o *Orchestrator) CodeFiles(ctx context.Context, opts ChangeOptions) ([]cha
 // lines alone, so a file it cannot fetch context for is reviewed narrowly, never
 // dropped.
 func (o *Orchestrator) FileContent(ctx context.Context, head, path string) (string, bool, error) {
+	if head == change.WorkingTree {
+		return change.FileOnDisk(ctx, o.opts.Root, path)
+	}
 	return change.FileAtRef(ctx, o.opts.Root, head, path)
 }
