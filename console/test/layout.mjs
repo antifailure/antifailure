@@ -21,6 +21,11 @@
 // writes (runner/src/execute.ts), sentences and a long command line, because a
 // short tidy fixture is the one that fits.
 //
+// It then opens the phone menu at 375px and drives it with real key presses
+// and a real tap: focus stays in the menu, the page behind it is inert, and
+// Escape, a tap on the backdrop and a window widened to the desktop layout
+// each close it. See checkMenu.
+//
 // It REFUSES rather than skipping. No build, no browser, a width the emulation
 // did not apply, or a page that never rendered the fixture each fail the run,
 // because a layout check that could not look and says nothing reads exactly
@@ -136,6 +141,170 @@ async function measure(client, sessionId, base, width) {
   return null;
 }
 
+// ---------------------------------------------------------------------------
+// The phone menu, driven with real key presses and a real tap.
+//
+// THE FAILURE THIS EXISTS FOR. The customer console's phone menu was a hand
+// rolled overlay. Tab past Sign out walked into the page hidden behind the
+// scrim, a screen reader read that page as if the menu were not there, and
+// the scrim was a second "Close the menu" button, an invisible control first
+// in the tab order. None of that is visible in a screenshot, so it is checked
+// by pressing the keys.
+// ---------------------------------------------------------------------------
+
+const MENU_WIDTH = 375;
+
+const MENU_STATE = `(() => {
+  const opener = document.querySelector('button[aria-label="Open the menu"]');
+  const dialog = document.querySelector("dialog[aria-label=Menu]");
+  const main = document.querySelector("main");
+  const active = document.activeElement;
+  // An inert page cannot take focus, so try to give it some and see if it took.
+  let mainTookFocus = null;
+  const target = main?.querySelector("a[href], button, input, [tabindex]");
+  if (dialog?.open && target) {
+    target.focus();
+    mainTookFocus = document.activeElement === target;
+    if (dialog.contains(active)) active.focus();
+  }
+  return {
+    ready: opener !== null && main !== null,
+    hasDialog: dialog !== null,
+    open: dialog?.open ?? false,
+    modal: dialog?.matches(":modal") ?? false,
+    focusInMenu: dialog?.contains(document.activeElement) ?? false,
+    // Past the last stop a modal dialog hands focus to the browser's own
+    // controls, as every native modal does, and the document reports body.
+    focusInBrowser: document.activeElement === document.body || document.activeElement === null,
+    focusOnOpener: document.activeElement === opener,
+    focused: (document.activeElement?.getAttribute("aria-label") || document.activeElement?.textContent || "").trim().slice(0, 40),
+    closers: [...document.querySelectorAll('button[aria-label="Close the menu"]')].length,
+    mainTookFocus,
+    overflow: document.body.style.overflow,
+    stops: dialog ? dialog.querySelectorAll("a[href], button").length : 0,
+  };
+})()`;
+
+// Enter activates a button only when the key press carries its text, which is
+// how a real keyboard's press arrives.
+async function key(client, sessionId, name, code, keyCode) {
+  for (const type of ["keyDown", "keyUp"]) {
+    const text = type === "keyDown" && name === "Enter" ? { text: "\r" } : {};
+    await client.send(
+      "Input.dispatchKeyEvent",
+      { type, key: name, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode, ...text },
+      sessionId,
+    );
+  }
+}
+
+async function state(client, sessionId) {
+  const { result } = await client.send("Runtime.evaluate", { expression: MENU_STATE, returnByValue: true }, sessionId);
+  return result.value;
+}
+
+async function openMenu(client, sessionId) {
+  await client.send(
+    "Runtime.evaluate",
+    { expression: `document.querySelector('button[aria-label="Open the menu"]').focus()` },
+    sessionId,
+  );
+  await key(client, sessionId, "Enter", "Enter", 13);
+  await sleep(150);
+  return state(client, sessionId);
+}
+
+async function checkMenu(client, sessionId, base) {
+  // A headless tab that does not think it has focus renders no frames, and
+  // the media query change that closes the menu on a wider window is delivered
+  // with a frame. Without this the widening check fails on correct code.
+  await client.send("Emulation.setFocusEmulationEnabled", { enabled: true }, sessionId);
+  await client.send(
+    "Emulation.setDeviceMetricsOverride",
+    { width: MENU_WIDTH, height: 800, deviceScaleFactor: 1, mobile: false },
+    sessionId,
+  );
+  await client.send("Page.navigate", { url: `${base}/runs?run=${fixture.runId}` }, sessionId);
+  let s = null;
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    await sleep(100);
+    s = await state(client, sessionId);
+    if (s?.ready) break;
+  }
+  if (!s?.ready) {
+    fail(`menu at ${MENU_WIDTH}: the phone menu button never rendered, so nothing was checked`);
+    return;
+  }
+
+  const problems = [];
+  s = await openMenu(client, sessionId);
+  if (!s.hasDialog || !s.open || !s.modal) {
+    fail(`menu at ${MENU_WIDTH}: the menu did not open as a modal dialog (${JSON.stringify(s)})`);
+    return;
+  }
+  if (!s.focusInMenu) problems.push(`opening the menu left focus on "${s.focused}", not in the menu`);
+  if (s.closers !== 1) problems.push(`${s.closers} "Close the menu" buttons, expected the one in the panel`);
+  if (s.mainTookFocus !== false) problems.push("the page behind the menu took focus, so it is not inert");
+  if (s.overflow !== "hidden") problems.push(`the page behind the menu can scroll (overflow "${s.overflow}")`);
+
+  // Every stop in the menu and then round again. Focus may step out to the
+  // browser's own controls past the last stop, but never onto the page.
+  let wrapped = false;
+  for (let press = 0; press < s.stops * 2 + 2; press += 1) {
+    await key(client, sessionId, "Tab", "Tab", 9);
+    const now = await state(client, sessionId);
+    if (now.focusInBrowser) continue;
+    if (!now.focusInMenu) {
+      problems.push(`Tab ${press + 1} moved focus out of the menu, to "${now.focused}"`);
+      break;
+    }
+    if (press >= s.stops) wrapped = true;
+  }
+  if (!wrapped && problems.length === 0) problems.push("Tab never came back round into the menu");
+
+  await key(client, sessionId, "Escape", "Escape", 27);
+  await sleep(150);
+  s = await state(client, sessionId);
+  if (s.open) problems.push("Escape did not close the menu");
+  if (!s.focusOnOpener) problems.push(`after Escape focus is on "${s.focused}", not the menu button`);
+  if (s.overflow === "hidden") problems.push("the page is still locked after Escape");
+
+  // A tap on the backdrop, left of the right aligned panel.
+  s = await openMenu(client, sessionId);
+  if (!s.open) problems.push("the menu did not open a second time");
+  for (const type of ["mousePressed", "mouseReleased"]) {
+    await client.send(
+      "Input.dispatchMouseEvent",
+      { type, x: 12, y: 400, button: "left", clickCount: 1 },
+      sessionId,
+    );
+  }
+  await sleep(150);
+  s = await state(client, sessionId);
+  if (s.open) problems.push("a tap on the backdrop did not close the menu");
+  if (!s.focusOnOpener) problems.push(`after a backdrop tap focus is on "${s.focused}", not the menu button`);
+
+  // Widening past the phone layout with the menu open. The drawer is hidden
+  // there, and a hidden modal still makes the page inert, so it has to close.
+  s = await openMenu(client, sessionId);
+  if (!s.open) problems.push("the menu did not open a third time");
+  await client.send(
+    "Emulation.setDeviceMetricsOverride",
+    { width: 1120, height: 800, deviceScaleFactor: 1, mobile: false },
+    sessionId,
+  );
+  await sleep(250);
+  s = await state(client, sessionId);
+  if (s.open) problems.push("widening the window to the desktop layout left the hidden menu open over an inert page");
+  if (s.overflow === "hidden") problems.push("the page is still locked after widening the window");
+
+  if (problems.length > 0) fail(`menu at ${MENU_WIDTH}: ${problems.join("; ")}`);
+  else
+    console.log(
+      `layout: menu at ${MENU_WIDTH} ok, it holds focus, the page behind is inert, Escape, the backdrop and a wider window close it`,
+    );
+}
+
 async function main() {
   if (!existsSync(path.join(out, "runs.html"))) {
     fail("console/out/runs.html does not exist. Build the console first: npm run build");
@@ -179,6 +348,7 @@ async function main() {
       if (problems.length > 0) fail(`${width}: ${problems.join("; ")}`);
       else console.log(`layout: ${width} ok, nothing in the verdicts is clipped (document ${m.docWidth}px)`);
     }
+    await checkMenu(client, sessionId, base);
   } finally {
     client?.close();
     server.close();

@@ -353,6 +353,13 @@ function NavDrawer({
         e.preventDefault();
         onClose();
       }}
+      // A close the browser makes on its own still reaches the parent, so
+      // its state and the element never disagree about whether this is open.
+      // The customer console's MenuDrawer says why. `open` is false when the
+      // effect above closed it, so that close is not echoed back.
+      onClose={() => {
+        if (open) onClose();
+      }}
       onClick={(e) => {
         // The backdrop is this element's own pseudo element, so a click on it
         // targets the dialog. Anything inside the panel stops before here.
