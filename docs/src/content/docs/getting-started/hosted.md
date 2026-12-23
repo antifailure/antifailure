@@ -15,7 +15,8 @@ The control plane is an optional server for teams. It adds:
 * A queue, limits and history.
 
 If it is down, your tests keep working. `af` saves its updates and sends them
-when the server is back.
+when the server is back. You can still delete environments, because the cleanup
+log is on your machine.
 
 ## Connect your machine
 
