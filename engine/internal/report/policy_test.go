@@ -97,7 +97,7 @@ func TestMarkdown_AFindingCarriesItsRuleNameRatherThanACode(t *testing.T) {
 	out := r.Markdown()
 	require.Contains(t, out, "`not_null_without_default`")
 	require.Contains(t, out, "on `orders`")
-	require.Contains(t, out, "Instead: add the column nullable first")
+	require.Contains(t, out, "Fix: add the column nullable first")
 }
 
 func TestMarkdown_AFindingsFixIsNotTruncatedLikeATableCell(t *testing.T) {
@@ -112,7 +112,7 @@ func TestMarkdown_AFindingsFixIsNotTruncatedLikeATableCell(t *testing.T) {
 	r.Findings = []report.Finding{{
 		Rule: "migration_lock", Level: report.LevelWarn, Title: "a lock", Fix: fix,
 	}}
-	require.Contains(t, r.Markdown(), "Instead: "+fix)
+	require.Contains(t, r.Markdown(), "Fix: "+fix)
 }
 
 func TestMarkdown_AFindingCannotFillTheWholeComment(t *testing.T) {

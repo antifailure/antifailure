@@ -1,0 +1,392 @@
+package report
+
+import (
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+// Unfinished is one check that was meant to run and has no answer, from any part
+// of the run that has no field of its own for that. Every entry keeps the report
+// from saying ready to merge.
+type Unfinished struct {
+	// Check says what was meant to happen, in words a stranger can read.
+	Check string `json:"check"`
+	// Reason says why there is no answer, when that is known.
+	Reason string `json:"reason,omitempty"`
+}
+
+// gap is one thing this run did not check. The first line of the report, the
+// list of what could not be checked and the count of what was not are all read
+// from gaps(), so they cannot disagree.
+type gap struct {
+	kind gapKind
+	// n and the two phrases are this gap's share of the line of counts.
+	n         int
+	one, many string
+	// line is the sentence that names it. finding is used instead when a finding
+	// already says it. Both are empty when another part of the report does.
+	line    string
+	finding *Finding
+}
+
+type gapKind string
+
+const (
+	gapSkipped        gapKind = "skipped"
+	gapStopped        gapKind = "stopped"
+	gapUnfinished     gapKind = "unfinished"
+	gapNeverRan       gapKind = "workflows never ran"
+	gapNoWorkflow     gapKind = "no workflow"
+	gapWorkflow       gapKind = "workflow"
+	gapFlaky          gapKind = "only flaky"
+	gapCheck          gapKind = "check"
+	gapInvariant      gapKind = "invariant"
+	gapLoad           gapKind = "load"
+	gapExploration    gapKind = "exploration"
+	gapMasking        gapKind = "masking"
+	gapChaos          gapKind = "chaos"
+	gapFault          gapKind = "fault"
+	gapFinding        gapKind = "finding"
+	gapNote           gapKind = "note"
+	gapExpectedNote   gapKind = "expected note"
+	gapExpectedChecks gapKind = "checksums off"
+	gapRoutes         gapKind = "routes"
+)
+
+// gapRule says what one kind of gap does to the answer, and why.
+type gapRule struct {
+	// expected is a gap a healthy run has: the report may say ready to merge, and
+	// still lists it. False is a check that was meant to run and did not.
+	expected bool
+	why      string
+}
+
+// gapRules sorts every kind. A kind that is not here is not expected, so a gap
+// added without a decision keeps the report from saying ready to merge.
+var gapRules = map[gapKind]gapRule{
+	gapSkipped:     {why: "the whole run was refused, so nothing was checked"},
+	gapStopped:     {why: "nothing that needs a running application was checked"},
+	gapUnfinished:  {why: "the part that sent it says the check was meant to run"},
+	gapNeverRan:    {why: "the manifest asks for more workflows than came back"},
+	gapNoWorkflow:  {why: "nothing used the application"},
+	gapWorkflow:    {why: "the workflow started and never reached an answer"},
+	gapFlaky:       {why: "no workflow gave the same answer twice"},
+	gapCheck:       {why: "the command never started, so it says nothing"},
+	gapInvariant:   {why: "nobody read the data"},
+	gapLoad:        {why: "the manifest asks for load and none was measured"},
+	gapExploration: {why: "the manifest asks for a goal that has no complete result"},
+	gapMasking:     {why: "nobody knows whether real data is in the copy"},
+	gapChaos:       {why: "the manifest asks for faults and none was injected"},
+	gapFault:       {why: "a declared fault did not happen, so the recovery was not seen"},
+	gapFinding:     {why: "the finding itself says that something could not be looked at"},
+	gapNote:        {why: "nobody has said that this note is expected, and a check that did not run is reported as a note"},
+
+	gapExpectedNote: {expected: true, why: "expectedNotes says why, note by note"},
+	gapExpectedChecks: {expected: true, why: "a setting of the project's own database, the same on every run: " +
+		"the recovery was checked, and a torn page is the one thing it could not have shown"},
+	gapRoutes: {expected: true, why: "no run opens every route, and policy.coverage is where a project sets the share it wants"},
+}
+
+func (g gap) expected() bool { return gapRules[g.kind].expected }
+
+// expectedNotes are the notes a healthy run carries. Each is matched from its
+// first word, because a note can end in an error's own text and that text must
+// not be able to excuse it. Anything not here is a check that did not run.
+var expectedNotes = []struct {
+	starts *regexp.Regexp
+	why    string
+}{
+	{regexp.MustCompile(`^no baseline, so query counts are not compared`), "nobody has saved a baseline to compare with"},
+	{regexp.MustCompile(`^\d+ statements? this run shows could not be compared: `), "the saved baseline is too old or too short to hold them"},
+	{regexp.MustCompile(`^\d+ statements? reported as new may have run before`), "the comparison ran, and this says how sure it is"},
+	{regexp.MustCompile(`^the base and this change are the same commit`), "a commit has no difference from itself"},
+	{regexp.MustCompile(`^every lock timing here was measured against this branch's own row counts`), "the locks were measured, and this says how far the number goes"},
+	{regexp.MustCompile(`^the \w+ held on \S+ for \S+ could not be put against production's row count`), "the lock was measured, and this says how far the number goes"},
+	{regexp.MustCompile(`^no ledger table was found on the branch under `), "every migration was rehearsed, including the ones already applied"},
+	{regexp.MustCompile(`^(Rails migrations are Ruby|Django migrations are Python|Alembic revisions are Python|Knex migrations are JavaScript)`), "the migrations were rehearsed with the project's own command"},
+	{regexp.MustCompile(`^turned off in the manifest: `), "the project turned the check off"},
+	{regexp.MustCompile(`^the database checks did not run, because insights\.enabled is false`), "the project turned the checks off"},
+	{regexp.MustCompile(`^the plan diff had nothing to compare: migration rehearsal is off`), "the project turned the rehearsal off"},
+	{regexp.MustCompile(`^the migrations were not rehearsed, because --no-rehearsal was given`), "the person who started the run turned it off"},
+	{regexp.MustCompile(`^code review skipped: no model key configured`), "the project has not set the review up"},
+	{regexp.MustCompile(`^the \S+ security family was not run: this edition does not license `), "the check is not part of this edition"},
+	{regexp.MustCompile(`^Interface: \d+ screens, `), "the inspection finished, and this is its size"},
+	{regexp.MustCompile(`^Interface: .* rather than a page, so there is no interface to inspect\.$`), "the application has no pages"},
+	{regexp.MustCompile(`^personalities: \d+ built in used`), "it describes how the workflows were driven"},
+	{regexp.MustCompile(`^load ran at the same time as the agents, `), "both were measured, and this says how they affect each other"},
+	{regexp.MustCompile(`^a model invented \d+ responses outside any workflow's run`), "no answer in this report depends on them"},
+	{regexp.MustCompile(`^the run's recordings stayed on this machine`), "a recording is not a check"},
+	{regexp.MustCompile(`^the \S+ for \S+ was not uploaded: `), "a recording is not a check"},
+	{regexp.MustCompile(`^the remaining recordings were not sent, `), "a recording is not a check"},
+	{regexp.MustCompile(`^the drafted manifest assumed `), "it says what the draft chose"},
+	{regexp.MustCompile(`^drafted checks, no environment will be brought up`), "the project has checks and no services"},
+	{regexp.MustCompile(`^the side-effect base environment is still up`), "the comparison ran, and something was left behind"},
+}
+
+func noteKind(note string) gapKind {
+	note = plainNote(note)
+	for _, e := range expectedNotes {
+		if e.starts.MatchString(note) {
+			return gapExpectedNote
+		}
+	}
+	return gapNote
+}
+
+// interfaceNote opens the one note that reaches this package already written
+// with AsText, because it quotes the names of pages.
+const interfaceNote = "Interface: "
+
+var undoText = strings.NewReplacer(
+	"&amp;", "&", "&lt;", "<", "&gt;", ">", `\\`, `\`, `\*`, "*", `\_`, "_",
+	`\[`, "[", `\]`, "]", `\~`, "~", `\|`, "|", `\#`, "#", "@\u200b", "@",
+)
+
+// plainNote is a note on one line, without the escaping it may have arrived with.
+func plainNote(note string) string {
+	if strings.HasPrefix(note, interfaceNote) {
+		note = undoText.Replace(note)
+	}
+	return strings.Join(strings.Fields(note), " ")
+}
+
+// prose is a sentence that may quote an error, a page or a file in the change,
+// written as text.
+func prose(s string) string { return AsText(flatten(s)) }
+
+// proseWithCode is prose that keeps its code spans. Words inside a closed span
+// are never markup, and words outside one are written as text. With a backtick
+// left over there is no telling which is which, so all of it is text. Two
+// backticks together are the same: they open a span that one backtick does not
+// close, so counting single ones would take markup for code.
+func proseWithCode(s string) string {
+	if strings.Contains(s, "``") {
+		return prose(s)
+	}
+	parts := strings.Split(flatten(s), "`")
+	if len(parts)%2 == 0 {
+		return prose(s)
+	}
+	for i := range parts {
+		if i%2 == 0 {
+			parts[i] = AsText(parts[i])
+		}
+	}
+	return strings.Join(parts, "`")
+}
+
+// notLookedWords end the name of a rule that means nobody looked.
+var notLookedWords = []string{
+	"not_checked", "unchecked", "unverified", "unevaluated", "unavailable",
+	"unreadable", "unmeasured", "not_run", "incomplete", "inconclusive",
+}
+
+// couldNotLook reports whether a finding means that nobody looked, and not that
+// somebody looked and it was wrong. A new check says so with NotChecked, or with
+// the last words of its rule. The rules named here are the older ones whose
+// names do neither, and gate.ChaosUnverified lists the same ones.
+func couldNotLook(f Finding) bool {
+	switch f.Rule {
+	case "chaos.recovery.no_crash", "chaos.recovery.no_replay",
+		"chaos.integrity.checksums_off", "chaos.durability.inconsistent_ledger",
+		"chaos.invariant.already_violated",
+		"chaos.fault.refused", "chaos.fault.unsafe", "chaos.fault.not_undone":
+		return true
+	}
+	// The kinds under ui. are named after the defect. ui.code_not_checked is a
+	// form that accepts a wrong code, which is a finding about the application.
+	if strings.HasPrefix(f.Rule, "ui.") {
+		return f.NotChecked || f.Rule == "ui.unverified"
+	}
+	return f.NotChecked || slices.ContainsFunc(notLookedWords, func(word string) bool {
+		rest, ok := strings.CutSuffix(f.Rule, word)
+		return ok && (rest == "" || strings.HasSuffix(rest, "_") || strings.HasSuffix(rest, "."))
+	})
+}
+
+// gaps is everything this run did not check, of both kinds.
+func (r Run) gaps() []gap {
+	var out []gap
+	add := func(kind gapKind, n int, one, many, line string) {
+		if n > 0 {
+			out = append(out, gap{kind: kind, n: n, one: one, many: many, line: line})
+		}
+	}
+	reason := func(line, why string) string {
+		if why == "" {
+			return line
+		}
+		return line + " " + prose(why)
+	}
+
+	// These two are printed whole, above the list.
+	if r.Skipped != "" {
+		out = append(out, gap{kind: gapSkipped, one: "everything, because this run was refused before it started"})
+	}
+	if r.Stopped != "" {
+		out = append(out, gap{kind: gapStopped, one: "everything that needs the application running"})
+	}
+	for _, u := range r.Unfinished {
+		line := prose(u.Check)
+		if u.Reason != "" {
+			line += ": " + prose(u.Reason)
+		}
+		add(gapUnfinished, 1, "check that did not finish", "checks that did not finish", line)
+	}
+
+	missing := r.Declared - len(r.Workflows)
+	line := plural(missing, "workflow", "workflows") + " in antifailure.yaml never ran."
+	if r.Stopped != "" || r.Skipped != "" {
+		line = ""
+	}
+	add(gapNeverRan, missing, "workflow that never ran", "workflows that never ran", line)
+	if r.Declared == 0 && len(r.Workflows)+len(r.Checks) == 0 && !r.checksStandIn() && r.Stopped == "" && r.Skipped == "" {
+		out = append(out, gap{kind: gapNoWorkflow, one: "the application, because no workflow ran", line: "No workflow ran, because antifailure.yaml has none."})
+	}
+	out = append(out, r.unfinishedWorkflows()...)
+	if len(r.workflowsWith(VerdictFlaky)) > 0 && len(r.workflowsWith(VerdictPass)) == 0 {
+		out = append(out, gap{kind: gapFlaky, one: "whether any workflow passes every time", line: "No workflow passed every time it was tried."})
+	}
+
+	// A check has two answers. Any other word is no answer.
+	for _, c := range r.Checks {
+		if v := read(c.Verdict); v != VerdictPass && v != VerdictFail {
+			add(gapCheck, 1, "check that could not be run", "checks that could not be run",
+				reason(fmt.Sprintf("Check %s could not be run.", codeSpan(c.Name)), c.Detail))
+		}
+	}
+	for _, i := range r.Invariants {
+		if i.Error != "" {
+			add(gapInvariant, 1, "invariant that could not be asked", "invariants that could not be asked",
+				fmt.Sprintf("Invariant %s could not be checked%s: %s The policy.unevaluated setting in antifailure.yaml decides whether this fails the check.",
+					codeSpan(i.Name), checksNote(i), prose(i.Error)))
+		}
+	}
+	const underLoad = "behaviour under load"
+	if l := r.Load; l != nil && l.Unavailable != "" {
+		out = append(out, gap{kind: gapLoad, one: underLoad, line: "Load was inconclusive: " + prose(l.Unavailable)})
+	} else if l != nil && l.Sent == 0 {
+		out = append(out, gap{kind: gapLoad, one: underLoad, line: "Load sent no requests, so it measured nothing."})
+	}
+	if r.Exploration.Incomplete() {
+		line := r.Exploration.unfinished()
+		if r.Stopped != "" {
+			line = ""
+		}
+		out = append(out, gap{kind: gapExploration, one: "all of the exploration", line: line})
+	}
+	if v := r.Verification; v != nil && v.Unavailable != "" {
+		out = append(out, gap{kind: gapMasking, one: "whether the data is masked",
+			line: "Masking was not checked on this branch: " + prose(v.Unavailable)})
+	}
+
+	findings := append(r.findingsAt(LevelFail, true), r.findingsAt(LevelWarn, true)...)
+	if c := r.Chaos; c != nil {
+		if c.Skipped != "" {
+			out = append(out, gap{kind: gapChaos, one: "recovery from a fault", line: "No fault was injected: " + prose(c.Skipped)})
+		}
+		for _, f := range c.Faults {
+			told := slices.ContainsFunc(findings, func(x Finding) bool { return x.Where == f.Name })
+			if (f.Injected && f.Error == "") || told {
+				continue
+			}
+			add(gapFault, 1, "fault that did not finish", "faults that did not finish",
+				reason(fmt.Sprintf("Fault %s did not finish.", codeSpan(f.Name)), f.Error))
+		}
+	}
+	for _, f := range findings {
+		// These two count things that are already in the list, one by one.
+		repeats := (f.Rule == "unevaluated" || f.Rule == "workflows_unverified") &&
+			slices.ContainsFunc(out, func(g gap) bool { return !g.expected() && g.one != "" })
+		g := gap{kind: gapFinding, finding: &f}
+		// A project that set the rule to fail has said that it is not normal.
+		if f.Rule == "chaos.integrity.checksums_off" && f.Level == LevelWarn {
+			// Counted with the warnings, where it is listed.
+			g.kind = gapExpectedChecks
+		} else if !repeats {
+			g.n, g.one, g.many = 1, "finding that says something could not be checked", "findings that say something could not be checked"
+		}
+		out = append(out, g)
+	}
+
+	if c := r.Coverage; c != nil && c.Total > c.Exercised {
+		out = append(out, gap{kind: gapRoutes, one: fmt.Sprintf("%d of %d routes were not opened", c.Total-c.Exercised, c.Total)})
+	}
+	for _, note := range r.allNotes() {
+		kind := noteKind(note)
+		if kind == gapNote {
+			add(kind, 1, "other check that did not run", "other checks that did not run", prose(plainNote(note)))
+		} else {
+			add(kind, 1, "normal limit", "normal limits", prose(plainNote(note)))
+		}
+	}
+	return out
+}
+
+// allNotes is every note the run carries, once. The database checks hand the same
+// sentence to the migration and to the statistics.
+func (r Run) allNotes() []string {
+	all := slices.Clone(r.Notes)
+	if r.Migration != nil {
+		all = append(all, r.Migration.Notes...)
+	}
+	if r.Insights != nil {
+		all = append(all, r.Insights.Missing...)
+	}
+	var out []string
+	for _, n := range all {
+		if strings.TrimSpace(n) != "" && !slices.Contains(out, n) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// unfinishedWorkflows names the workflows with no answer, one line for each
+// reason. A sign in page that did not load stops every workflow behind it for
+// the same reason, and nineteen copies of one sentence hide the other one.
+func (r Run) unfinishedWorkflows() []gap {
+	type reason struct{ said, detail string }
+	names := map[reason][]string{}
+	var order []reason
+	for _, w := range r.Workflows {
+		var said string
+		switch read(w.Verdict) {
+		case VerdictBlocked:
+			said = "did not finish"
+		case VerdictUnverified:
+			said = "ran and proved nothing either way"
+		default:
+			continue
+		}
+		k := reason{said, w.Detail}
+		if _, seen := names[k]; !seen {
+			order = append(order, k)
+		}
+		names[k] = append(names[k], codeSpan(w.Name))
+	}
+	out := make([]gap, 0, len(order))
+	for _, k := range order {
+		var line string
+		n := len(names[k])
+		switch {
+		case n == 1:
+			line = "Workflow " + names[k][0]
+		case n <= 3:
+			line = "Workflows " + andList(names[k])
+		default:
+			line = fmt.Sprintf("%d workflows, named in the table below,", n)
+		}
+		line += " " + k.said
+		if k.detail != "" {
+			line += ": " + prose(k.detail)
+		} else {
+			line += "."
+		}
+		out = append(out, gap{kind: gapWorkflow, n: n, line: line,
+			one: "workflow that did not reach an answer", many: "workflows that did not reach an answer"})
+	}
+	return out
+}

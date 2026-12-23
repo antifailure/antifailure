@@ -62,7 +62,7 @@ func TestChecks_VerdictArithmetic(t *testing.T) {
 			},
 			wantVerdict:    report.VerdictWarn,
 			wantUnverified: false,
-			wantHeadline:   "Nothing failed, and 1 finding to look at.",
+			wantHeadline:   "Nothing failed, with 1 warning.",
 		},
 		{
 			name: "no workflows, one check failed at fail",
@@ -151,7 +151,7 @@ func TestChecks_VerdictArithmetic(t *testing.T) {
 			},
 			wantVerdict:    report.VerdictWarn,
 			wantUnverified: false,
-			wantHeadline:   "Nothing failed, and 1 finding to look at.",
+			wantHeadline:   "Nothing failed, with 1 warning.",
 		},
 		{
 			name: "a workflow that did not run is still a gap when a check passed",
