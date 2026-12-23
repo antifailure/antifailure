@@ -2,6 +2,7 @@
 
 import { useCallback, useState } from "react";
 import { mutate, query, useApi } from "@/lib/api";
+import { manageableLogin, memberKey, memberLabel } from "@/lib/member-identity";
 import { withoutRemoved, type Removed } from "@/lib/members-view";
 import { useSessionContext } from "@/components/session";
 import { may } from "@/lib/roles";
@@ -27,12 +28,14 @@ import {
 } from "@/components/ui";
 
 interface Member {
-  github_login: string;
+  /** Null for an account from SSO or SCIM, which has no GitHub identity. */
+  github_login: string | null;
   name: string | null;
   avatar_url: string | null;
   role: string;
   source: string;
   created_at: string;
+  user_id: string;
 }
 
 interface Invitation {
@@ -368,10 +371,13 @@ function Invitations({ csrf, mayManage }: { csrf: string; mayManage: boolean }) 
 
 function RolePicker({
   member,
+  login,
   csrf,
   onChanged,
 }: {
   member: Member;
+  /** The login members.setRole names the member by. */
+  login: string;
   csrf: string;
   onChanged: () => void;
 }) {
@@ -382,7 +388,7 @@ function RolePicker({
   return (
     <div className="flex items-center gap-2">
       <select
-        aria-label={`Role for ${member.github_login}`}
+        aria-label={`Role for ${login}`}
         value={role}
         disabled={busy}
         onChange={async (e) => {
@@ -396,7 +402,7 @@ function RolePicker({
           // still for a round trip and then changes.
           setRole(next);
           try {
-            await mutate("members.setRole", { githubLogin: member.github_login, role: next }, csrf);
+            await mutate("members.setRole", { githubLogin: login, role: next }, csrf);
             onChanged();
           } catch (err) {
             setRole(previous);
@@ -566,7 +572,7 @@ function Members() {
                     </thead>
                     <tbody>
                       {live.map((m) => (
-                        <Row key={m.github_login}>
+                        <Row key={memberKey(m)}>
                           <Td>
                             <span className="flex items-center gap-2.5">
                               {m.avatar_url ? (
@@ -580,12 +586,12 @@ function Members() {
                                 />
                               ) : (
                                 <span className="grid h-[22px] w-[22px] shrink-0 place-items-center rounded-full border border-rule text-[10px] font-semibold uppercase text-muted">
-                                  {m.github_login.slice(0, 1)}
+                                  {memberLabel(m).slice(0, 1)}
                                 </span>
                               )}
                               <span className="min-w-0">
-                                <span className="block truncate text-ink">{m.github_login}</span>
-                                {m.name ? (
+                                <span className="block truncate text-ink">{memberLabel(m)}</span>
+                                {m.name && m.name !== memberLabel(m) ? (
                                   <span className="block truncate text-[12px] text-dim">
                                     {m.name}
                                   </span>
@@ -594,12 +600,16 @@ function Members() {
                             </span>
                           </Td>
                           <Td label="Role">
-                            {mayManage ? (
+                            {/* A member with no GitHub login is one the identity
+                                provider manages, and the server's role and
+                                removal calls cannot name them. */}
+                            {mayManage && manageableLogin(m) !== null ? (
                               <RolePicker
                                 // Keyed by the role the server reports, so a role
                                 // Sync from GitHub changed is the one on screen.
                                 key={m.role}
                                 member={m}
+                                login={manageableLogin(m) ?? ""}
                                 csrf={csrf}
                                 onChanged={reloadMembership}
                               />
@@ -612,10 +622,12 @@ function Members() {
                             <When value={m.created_at} />
                           </Td>
                           {mayManage ? (
-                            <Td label="Remove">
-                              <Button variant="danger" onClick={() => setRemoving(m)}>
-                                Remove
-                              </Button>
+                            <Td label={manageableLogin(m) !== null ? "Remove" : undefined}>
+                              {manageableLogin(m) !== null ? (
+                                <Button variant="danger" onClick={() => setRemoving(m)}>
+                                  Remove
+                                </Button>
+                              ) : null}
                             </Td>
                           ) : null}
                         </Row>
@@ -633,7 +645,7 @@ function Members() {
 
       <Confirm
         open={removing !== null}
-        title={`Remove ${removing?.github_login}?`}
+        title={`Remove ${removing ? memberLabel(removing) : ""}?`}
         confirmLabel="Remove them"
         busy={busy}
         error={error}
@@ -643,20 +655,21 @@ function Members() {
         }}
         onConfirm={async () => {
           const m = removing;
-          if (!m) return;
+          const login = m ? manageableLogin(m) : null;
+          if (!m || login === null) return;
           setBusy(true);
           setError(null);
           // Hidden in the list on screen only. See lib/members-view.ts.
           const shown = state.data;
-          if (shown) setRemoved((r) => new Map(r).set(m.github_login, shown));
+          if (shown) setRemoved((r) => new Map(r).set(memberKey(m), shown));
           try {
-            await mutate("members.remove", { githubLogin: m.github_login }, csrf);
+            await mutate("members.remove", { githubLogin: login }, csrf);
             setRemoving(null);
             reloadMembership();
           } catch (err) {
             setRemoved((r) => {
               const next = new Map(r);
-              next.delete(m.github_login);
+              next.delete(memberKey(m));
               return next;
             });
             setError(saidWrong(err));
