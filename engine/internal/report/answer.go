@@ -1,0 +1,121 @@
+package report
+
+// The three answers to "may this change merge".
+const (
+	MayMergeYes = "yes"
+	MayMergeNo  = "no"
+	// MayMergeUnknown is a run with a check that has no answer. It is not a yes.
+	MayMergeUnknown = "could_not_tell"
+)
+
+// The kinds of gap, for a caller that has its own words for each.
+const (
+	GapSkipped     = string(gapSkipped)
+	GapStopped     = string(gapStopped)
+	GapUnfinished  = string(gapUnfinished)
+	GapNeverRan    = string(gapNeverRan)
+	GapNoWorkflow  = string(gapNoWorkflow)
+	GapWorkflow    = string(gapWorkflow)
+	GapFlaky       = string(gapFlaky)
+	GapCheck       = string(gapCheck)
+	GapInvariant   = string(gapInvariant)
+	GapLoad        = string(gapLoad)
+	GapExploration = string(gapExploration)
+	GapMasking     = string(gapMasking)
+	GapChaos       = string(gapChaos)
+	GapFault       = string(gapFault)
+	GapFinding     = string(gapFinding)
+	GapNote        = string(gapNote)
+)
+
+// Answer is the opening of the pull request comment as data, for a caller that
+// does not render the comment.
+//
+// MayMerge, Says and Because are fixed words and counts. They quote nothing from
+// the change, the application or an error, so a caller may show them as they are.
+type Answer struct {
+	// MayMerge is MayMergeYes, MayMergeNo or MayMergeUnknown.
+	MayMerge string
+	// Says is the same answer in the words the comment uses.
+	Says string
+	// Because is the sentence under it.
+	Because string
+	// Gaps are the checks that were meant to run and have no answer. A normal
+	// limit, which a healthy run has too, is not one of them.
+	Gaps []Gap
+}
+
+// Gap is one check, or one sort of check, with no answer.
+type Gap struct {
+	// Kind is one of the Gap constants.
+	Kind string
+	// Says is a fixed sentence for the kind.
+	Says  string
+	Count int
+	// Name and Reason are exactly as the run carries them, not escaped and not
+	// cut. The change, the application or a database can choose every word. So a
+	// caller redacts first, then cuts, then escapes. A terminal may print Reason.
+	// Nothing that a model reads may carry it.
+	Name   string
+	Reason string
+}
+
+// gapSays names each kind of gap that keeps a run from saying ready to merge.
+var gapSays = map[gapKind]string{
+	gapSkipped:     "Nothing was checked.",
+	gapStopped:     "The environment did not start, so nothing that needs the application was checked.",
+	gapUnfinished:  "A check did not finish.",
+	gapNeverRan:    "A workflow in antifailure.yaml never ran.",
+	gapNoWorkflow:  "No workflow ran, because antifailure.yaml has none.",
+	gapWorkflow:    "A workflow did not reach an answer.",
+	gapFlaky:       "No workflow passed every time.",
+	gapCheck:       "A command under checks could not be run.",
+	gapInvariant:   "An invariant could not be checked.",
+	gapLoad:        "Load was not measured.",
+	gapExploration: "The exploration did not finish.",
+	gapMasking:     "Nobody checked whether the data is masked.",
+	gapChaos:       "No fault was injected.",
+	gapFault:       "A fault did not finish.",
+	gapFinding:     "A finding says that something could not be checked.",
+	gapNote:        "Another check did not run.",
+}
+
+// Answer reads the same readiness the comment prints, so the two cannot
+// disagree about one run.
+func (r Run) Answer() Answer {
+	said := r.readiness()
+	out := Answer{MayMerge: MayMergeUnknown, Says: string(said)}
+	switch said {
+	case ready:
+		out.MayMerge, out.Because = MayMergeYes, r.because(said)
+	case notReady:
+		out.MayMerge, out.Because = MayMergeNo, r.because(said)
+	case couldNotTell:
+		out.Because = "Some checks have no answer. This is not a pass."
+		switch {
+		case r.Skipped != "":
+			out.Because = "Nothing was checked. This is not a pass."
+		case r.Stopped != "":
+			out.Because = "The environment did not start. This is not a pass."
+		}
+	}
+	for _, g := range r.gaps() {
+		if g.expected() {
+			continue
+		}
+		about := g.about
+		if len(about) == 0 {
+			about = []subject{{}}
+		}
+		for _, s := range about {
+			n := 1
+			if len(about) == 1 {
+				n = max(g.n, 1)
+			}
+			out.Gaps = append(out.Gaps, Gap{
+				Kind: string(g.kind), Says: gapSays[g.kind], Count: n, Name: s.name, Reason: s.reason,
+			})
+		}
+	}
+	return out
+}
