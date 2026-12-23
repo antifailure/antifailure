@@ -254,7 +254,7 @@ func (e *Engine) logf(format string, args ...any) {
 func view(run Run, cursor string) (*Result, *Fault) {
 	out := &Result{
 		Kind: "rehearsal_result", RunID: run.ID, Tool: run.Tool,
-		Status: run.Status, Phase: run.Phase,
+		Status: run.Status, Phase: run.Phase, CancelRequested: run.CancelRequested,
 		Verdict: run.Verdict, NativeVerdict: run.NativeVerdict,
 	}
 	if out.Verdict == "" {
@@ -296,6 +296,21 @@ func view(run Run, cursor string) (*Result, *Fault) {
 
 // summaryForIncomplete says in words what a run that produced no result is.
 func summaryForIncomplete(run Run) string {
+	if run.CancelRequested && !run.Status.terminal() {
+		// Cancelling is a request, and teardown can take minutes. Without
+		// this a run being stopped reads exactly like one that is not, and a
+		// caller either cancels again in a loop or concludes its cancel was
+		// lost.
+		last := "it has not reported a phase yet"
+		if run.Phase != "" {
+			last = "the last phase it reported was " + run.Phase
+		}
+		return fmt.Sprintf(
+			"A stop was requested: this rehearsal stops at the next safe point and "+
+				"tears down the environment it created, and %s. It settles as cancelled "+
+				"unless it finishes first, so keep polling rather than cancelling again. "+
+				"INCONCLUSIVE here means not yet known.", last)
+	}
 	switch run.Status {
 	case StatusQueued:
 		return "This rehearsal has been accepted and has not started yet. " +
