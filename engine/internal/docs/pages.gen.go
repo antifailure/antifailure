@@ -26794,7 +26794,7 @@ These two tools, ` + "`" + `teardown_environment` + "`" + ` and ` + "`" + `apply
 
 ### ` + "`" + `inspect_goldens` + "`" + ` and ` + "`" + `prepare_golden` + "`" + `
 
-A golden is a masked copy of your production database.
+These tools manage the masked copies of your production database.
 
 ` + "`" + `inspect_goldens` + "`" + ` lists the ones this project can use. One that failed the
 personal data scan, or that belongs to another project, is listed but cannot be
@@ -26803,7 +26803,7 @@ used.
 ` + "`" + `prepare_golden` + "`" + ` gets or checks one, and returns a ` + "`" + `run_id` + "`" + `. ` + "`" + `pull` + "`" + ` downloads a
 published one and scans it here. ` + "`" + `refresh` + "`" + ` reads production, masks the data and
 publishes a new one. It needs the production credential. ` + "`" + `verify` + "`" + ` scans an
-existing one again. The scan can never be skipped, and a golden that fails it is
+existing one again. The scan can never be skipped, and a copy that fails it is
 never published.
 
 Real values the scan finds are never in the result.

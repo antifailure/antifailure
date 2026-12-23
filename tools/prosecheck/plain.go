@@ -40,6 +40,7 @@ var plainPages = []string{
 	"docs/src/content/docs/guides/model-keys.md",
 	"docs/src/content/docs/guides/build.md",
 	"docs/src/content/docs/reference/errors.md",
+	"docs/src/content/docs/reference/mcp.md",
 	"www/lib/nav.ts",
 	"www/app/about/page.tsx",
 	"www/app/pricing/page.tsx",
