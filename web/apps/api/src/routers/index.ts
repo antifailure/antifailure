@@ -637,6 +637,36 @@ const runsRouter = router({
 
 const MODES: readonly Mode[] = ['block', 'allow', 'capture', 'mock', 'sandbox', 'synth']
 
+/**
+ * Why a proposed rule's host is not a host, or null when it is one.
+ *
+ * The engine compiles anything without a star, an @ or a bad port as an exact
+ * host, so api.stripe.com/v1 and https://api.stripe.com/x compiled cleanly.
+ * No request ever has a host like that, so the rule went into the approval
+ * queue and, once approved, into the effective policy enforcing nothing,
+ * while the page showed it as policy. This refuses only text that can never
+ * match a request. Whatever it lets through is compiled exactly as before,
+ * so no rule covers a host it did not cover already.
+ */
+function ruleHostProblem(host: string): string | null {
+  const h = host.trim()
+  const hostOnly = 'Enter the host only, like api.stripe.com.'
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(h)) {
+    return `${hostOnly} A rule names a host, so the scheme in front of it can never match a request.`
+  }
+  if (/[/?#]/.test(h)) {
+    return `${hostOnly} A rule names a host, so a path after it can never match a request. Paths go in paths.`
+  }
+  if (/\s/.test(h)) return `${hostOnly} A host has no spaces in it.`
+  // In brackets the engine keeps the text as an exact host unless "]:port"
+  // follows, so a bare bracketed address or a port that is not a number
+  // never matches. An address with no port is written without brackets.
+  if (h.startsWith('[') && !/^\[[^\]]+\]:[0-9]+$/.test(h)) {
+    return `${hostOnly} An address in brackets takes a port, as a number, and without one it is written bare.`
+  }
+  return null
+}
+
 const networkRouter = router({
   effective: orgProcedure('environments.view')
     .input(z.object({ repository: z.string().optional() }))
@@ -672,7 +702,9 @@ const networkRouter = router({
       return {
         decision,
         chain,
-        inspectsHost: engine.inspectsHost(input.host, input.port ?? 0),
+        // TLS inspection is about a request over TLS. A plain http request is
+        // decided on port 80, so a rule on 443 says nothing about it.
+        inspectsHost: input.tls === false ? false : engine.inspectsHost(input.host, input.port ?? 0),
       }
     }),
 
@@ -703,6 +735,8 @@ const networkRouter = router({
     )
     .mutation(async ({ ctx, input }) => {
       const c = ctx as OrgContext
+      const problem = ruleHostProblem(input.host)
+      if (problem !== null) throw new TRPCError({ code: 'BAD_REQUEST', message: problem })
       // Compiled before it is stored. A rule that the engine would refuse must
       // not sit in the control plane looking like policy: the page would show
       // an enforcement that no environment is applying.
