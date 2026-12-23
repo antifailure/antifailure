@@ -7,11 +7,11 @@
 # the two runs in question carried an empty job list, so not one check ran on
 # either commit. It was found the next morning by reading the API by hand.
 #
-# ci.yml now puts every push to main in one concurrency group and cancels the
-# run on an older head when a newer push arrives. That is deliberate, and
-# mainverdict judges such a cancelled commit by ancestry: it counts when a newer
-# commit completed `success`, because that run checked it too. What this still
-# catches is a cancellation with no successful commit above it, a skipped or
+# ci.yml puts every push to main in one concurrency group. A run that started
+# finishes, and one that still waits is cancelled when a newer push arrives. That
+# is deliberate, and mainverdict judges such a cancelled commit by ancestry: it
+# counts when a newer commit completed `success`, because that run checked it
+# too. What this still catches is a cancellation with no successful commit above it, a skipped or
 # timed out run, a run stuck past the grace, and a commit that never got a run.
 # A run can also be cancelled by hand, a job can hit its own timeout-minutes,
 # GitHub can report `stale`, and the concurrency expression can be edited back

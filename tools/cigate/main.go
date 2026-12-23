@@ -34,8 +34,9 @@
 // not a pass.
 //
 // SUPERSEDING IS THE USUAL CAUSE ON MAIN NOW. ci.yml puts every push to main in
-// one concurrency group and cancels the run on an older head when a newer push
-// arrives, because the newer head contains it and answers the same question.
+// one concurrency group. A run that started finishes, and one that still waits is
+// cancelled when a newer push arrives, because the newer head contains it and
+// answers the same question.
 // The cancelled run is not a verdict about its own commit, so this refuses it,
 // and the right release is the newer head once it is green. A run stopped by
 // hand and a job that hit its own timeout-minutes are spelled the same way.
@@ -148,8 +149,8 @@ var refusals = map[string]string{
 	"cancelled": "CI on this commit was cancelled, so it never reached a verdict. Several " +
 		"unrelated things are spelled that way: a job that hit its own timeout-minutes, a run " +
 		"somebody stopped by hand, and a run superseded by a newer push on the same branch. " +
-		"None of them says the commit is good. ci.yml cancels the run on an older head of " +
-		"main when a newer push arrives, so on main a cancelled run is usually that: release " +
+		"None of them says the commit is good. On main a run that still waits is cancelled " +
+		"when a newer push arrives, so there a cancelled run is usually that: release " +
 		"from the newer commit, which contains this one, once its CI is green. Otherwise " +
 		"re-run CI on this commit and re-run this release once it is green.",
 	"timed_out":       "CI on this commit ran out of time and never reached a verdict.",

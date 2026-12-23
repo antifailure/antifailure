@@ -645,7 +645,7 @@ jobs:
         run: ./deploy/cd/reseal-check-runbook_test.sh
 
       - name: The commit range checks start at the last commit CI judged
-        # A newer push cancels the run on an older head, so github.event.before
+        # A newer push replaces a waiting run on an older head, so github.event.before
         # can name a commit nothing judged. tools/ci/judged-base.sh finds the
         # newest main commit whose CI run succeeded; this proves it across
         # three pushes where the middle two were cancelled, and that a force

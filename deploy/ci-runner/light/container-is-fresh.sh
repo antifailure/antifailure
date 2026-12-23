@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# GitHub's runner runs this before the first step, so its lines are in the log
-# of every job here. It fails the job when the container is not a fresh one or
-# the job could read the runner's private key.
+# ../job-started.sh runs this before the first step, so its line is in the log of
+# every job here. It says no when the container is not a fresh one or the job
+# could read the runner's private key.
 set -euo pipefail
 work=/home/runner/work
 left="$(find "$work" -type f -not -path "$work/_*" 2>/dev/null | head -5)"

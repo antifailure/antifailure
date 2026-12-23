@@ -13,7 +13,11 @@ reaches() { timeout 5 bash -c "exec 3<>/dev/tcp/$1/$2" 2> /dev/null; }
 # closed one.
 if curl -fsS -m 20 -o /dev/null https://api.github.com/zen; then right "GitHub answers"; else wrong "GitHub does not answer"; fi
 if [ "$(id -u)" = 1001 ]; then right "a job is the user $(id -un)"; else wrong "a job is the user $(id -un)"; fi
-if /af/scripts/job-started.sh; then right "the lines above open every job"; else wrong "a job would be refused"; fi
+if /af/scripts/container-is-fresh.sh; then right "the line above opens every job"; else wrong "a job would be refused"; fi
+
+# The machine decides who may run here, whatever a workflow file says.
+# worker.sh asked this before it started us, as this user. Here it is on record.
+if /af/scripts/guard-check.sh; then right "a pull request from a fork is refused, and our own is not"; else wrong "the check that keeps forks out does not work"; fi
 
 refused "becoming root" sudo -n true
 for file in .runner .credentials .credentials_rsaparams; do refused "reading the registration, $file" cat "/af/registration/$file"; done

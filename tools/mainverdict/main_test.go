@@ -645,7 +645,7 @@ func TestCancelledNewerThanSuccessRefuses(t *testing.T) {
 func TestCancelledWithNewerInProgressWithinGraceWaits(t *testing.T) {
 	commits := []commit{
 		commitAt("aaaainprogress", 10*time.Minute), // newest: in_progress, within grace
-		commitAt("bbbbcancelled", 30*time.Minute),  // older: cancelled, within grace (90 min)
+		commitAt("bbbbcancelled", 30*time.Minute),  // older: cancelled, within grace
 	}
 	runs := []run{
 		runFor("aaaainprogress", "in_progress", ""),
@@ -669,8 +669,8 @@ func TestCancelledWithNewerInProgressWithinGraceWaits(t *testing.T) {
 
 func TestCancelledWithNewerInProgressPastGraceRefuses(t *testing.T) {
 	commits := []commit{
-		commitAt("aaaainprogress", 2*time.Hour), // newest: in_progress, past grace (90 min)
-		commitAt("bbbbcancelled", 3*time.Hour),  // older: cancelled
+		commitAt("aaaainprogress", 4*time.Hour), // newest: in_progress, past grace
+		commitAt("bbbbcancelled", 5*time.Hour),  // older: cancelled
 	}
 	runs := []run{
 		runFor("aaaainprogress", "in_progress", ""),
@@ -724,8 +724,8 @@ func TestFailureWithNoSuccessfulDescendantPasses(t *testing.T) {
 func TestCancelledChainOlderThanGraceUnderYoungInProgressRefuses(t *testing.T) {
 	commits := []commit{
 		commitAt("aaaainprogress", 10*time.Minute), // newest: in_progress, within grace
-		commitAt("bbbbcancel1", 3*time.Hour),       // older: cancelled, past grace (90 min)
-		commitAt("ccccancel2", 4*time.Hour),        // even older: cancelled, past grace
+		commitAt("bbbbcancel1", 4*time.Hour),       // older: cancelled, past grace
+		commitAt("ccccancel2", 5*time.Hour),        // even older: cancelled, past grace
 	}
 	runs := []run{
 		runFor("aaaainprogress", "in_progress", ""),
@@ -752,7 +752,7 @@ func TestCancelledChainOlderThanGraceUnderYoungInProgressRefuses(t *testing.T) {
 func TestYoungCancelledUnderYoungInProgressWaits(t *testing.T) {
 	commits := []commit{
 		commitAt("aaaainprogress", 10*time.Minute), // newest: in_progress, within grace
-		commitAt("bbbbcancelled", 30*time.Minute),  // older: cancelled, within grace (90 min)
+		commitAt("bbbbcancelled", 30*time.Minute),  // older: cancelled, within grace
 	}
 	runs := []run{
 		runFor("aaaainprogress", "in_progress", ""),
@@ -778,9 +778,9 @@ func TestYoungCancelledUnderYoungInProgressWaits(t *testing.T) {
 func TestThreeCancelledChainOlderThanGraceUnderYoungInProgressRefuses(t *testing.T) {
 	commits := []commit{
 		commitAt("aaaainprogress", 10*time.Minute), // newest: in_progress, within grace
-		commitAt("bbbbcancel1", 2*time.Hour),       // older: cancelled, past grace
-		commitAt("ccccancel2", 3*time.Hour),        // even older: cancelled, past grace
-		commitAt("ddddcancel3", 4*time.Hour),       // oldest: cancelled, past grace
+		commitAt("bbbbcancel1", 4*time.Hour),       // older: cancelled, past grace
+		commitAt("ccccancel2", 5*time.Hour),        // even older: cancelled, past grace
+		commitAt("ddddcancel3", 6*time.Hour),       // oldest: cancelled, past grace
 	}
 	runs := []run{
 		runFor("aaaainprogress", "in_progress", ""),
@@ -862,5 +862,20 @@ func TestAGreenAncestorDoesNotJudgeANoRunCommitAboveIt(t *testing.T) {
 	_, findings, _ := decide(commits, runs, ciWorkflow, defaultGrace, now, false)
 	if findings[0].Answer == pass {
 		t.Fatal("an older green commit judged a newer one")
+	}
+}
+
+// A run on main waits for the one before it. Two of the longest runs seen, one
+// behind the other, are still a wait. A run nobody finished is still refused.
+func TestACommitThatWaitedForTheRunBeforeItIsNotRefused(t *testing.T) {
+	for age, want := range map[time.Duration]answer{
+		152 * time.Minute: waiting,
+		181 * time.Minute: refuse,
+	} {
+		r := runFor("aaaaaaaa", "in_progress", "")
+		_, findings, _ := decide([]commit{commitAt("aaaaaaaa", age)}, []run{r}, ciWorkflow, defaultGrace, now, false)
+		if len(findings) != 1 || findings[0].Answer != want {
+			t.Errorf("after %s: got %+v, want one finding that says %s", age, findings, want)
+		}
 	}
 }

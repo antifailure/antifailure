@@ -37,4 +37,6 @@ end_job() {
 }
 
 "$here/job-allowed.sh" || end_job
+# Only the light runners have this one.
+if [ -e "$here/container-is-fresh.sh" ]; then "$here/container-is-fresh.sh" || end_job; fi
 exit 0

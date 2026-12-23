@@ -85,11 +85,12 @@ const (
 	// Sized against how long CI actually takes on this repository rather than
 	// against how long it ought to. The engine job alone runs about fourteen
 	// minutes, twelve jobs queue behind every other branch in flight, and a
-	// main run measured on 2026-09-08 took fifty five minutes end to end. A
-	// grace shorter than the slowest real run turns a busy night into a false
+	// commit also waits for the run before its own, which is not cancelled. In
+	// the night of 2026-12-23 the two longest runs on main took 73 and 79
+	// minutes from start to end, which is 152 one behind the other. A grace shorter than the slowest real run turns a busy night into a false
 	// alarm, and a watchdog that cries on a busy night is one people learn to
 	// ignore.
-	defaultGrace = 90 * time.Minute
+	defaultGrace = 3 * time.Hour
 	// One page. Twenty commits of window against a hundred runs of history is
 	// four runs per commit before the page can fail to reach, and a commit
 	// carries one push run plus its re-runs, which keep the same object rather

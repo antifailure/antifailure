@@ -15,7 +15,8 @@ image=af-ci-runner:current
 docker image inspect "$image" > /dev/null 2>&1 || { echo "$image is not here, ../install.sh builds it" >&2; exit 1; }
 
 install -d -m 0755 "$lib"
-install -m 0755 "$here"/{run,start,worker,job-started,check-job,network,programs}.sh "$lib/"
+install -m 0755 "$here"/{run,start,worker,container-is-fresh,check-job,network,programs}.sh \
+  "$here"/../{job-started,job-allowed,guard-check}.sh "$lib/"
 install -d -m 0755 "$home"
 install -d -m 0700 "$home/registration" "$home/check"
 "$lib/programs.sh"
@@ -38,7 +39,7 @@ for i in $(seq 1 "$count"); do
     -v "$(readlink -f "$home/programs/current"):/af/programs:ro" -v "$home/registration/.new:/out" "$image" -c "
       set -e
       cp -r /af/programs /opt/af-runner && cd /opt/af-runner
-      ./config.sh --unattended --replace --disableupdate --url https://github.com/antifailure/antifailure \
+      ./config.sh --unattended --replace --disableupdate --no-default-labels --url https://github.com/antifailure/antifailure \
         --token \"\$RUNNER_TOKEN\" --name af-ci-light-$i --labels af-ci-light --work /home/runner/work > /dev/null
       install -m 0600 .runner .credentials .credentials_rsaparams /out/"
   mv "$home/registration/.new" "$dir"

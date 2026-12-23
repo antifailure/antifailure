@@ -79,9 +79,10 @@ it is why nothing that publishes or deploys runs here.
 GitHub's runner carries on when that script is missing or broken, so a runner
 starts only when `guard-check.sh` has seen it refuse a fork.
 
-Open: a job that may run here is root in its container, and the runner's own
-folder is kept between jobs. So a job of ours could take this check out for the
-jobs after it. A fork's job never gets that far.
+Open, on the large runners: a job that may run here is root in its container,
+and the runner's own folder is kept between jobs. So a job of ours could take
+this check out for the jobs after it. A fork's job never gets that far, and on
+the light runners no job can.
 
 The machine's Azure identity can turn this one machine on and off and nothing
 else. Jobs cannot reach the address that hands out its token.
