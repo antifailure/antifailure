@@ -97,6 +97,14 @@ describe('the home page', () => {
     assert.match(motion, /prefers-reduced-motion: reduce/)
   })
 
+  it('keeps moving on a phone that is slow while the page loads', () => {
+    // a slow start switches the motion off only where a mouse is; a phone draws less sharply instead
+    const motion = source(`${STACK}motion.js`)
+    const slow = motion.slice(motion.indexOf('gaps.sort((a, b) => a - b)[3] > 110'))
+    assert.match(slow.slice(0, 400), /if \(mouse\) \{\s*if \(!paused\) pause\(true\);\s*\} else per = 1;/)
+    assert.match(motion, /const mouse = matchMedia\("\(hover: hover\) and \(pointer: fine\)"\)\.matches;/)
+  })
+
   it('has its own section ids, so no saved edit of the page before it lands in it', () => {
     const ids = [...source('components/cms/HomePage.tsx').matchAll(/\{ id: "([^"]+)"/g)].map((m) => m[1]!)
     assert.equal(ids.length, 8)
