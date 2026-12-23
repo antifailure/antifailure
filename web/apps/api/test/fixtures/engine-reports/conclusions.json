@@ -97,9 +97,7 @@
    "InterfaceInspected": false,
    "Notes": null,
    "conclusion": {
-    "answer": "not_ready",
-    "check_failed": "fail",
-    "unevaluated": "fail"
+    "answer": "not_ready"
    },
    "Skipped": "",
    "nothing_to_check": "why",
@@ -1997,9 +1995,7 @@
    "InterfaceInspected": false,
    "Notes": null,
    "conclusion": {
-    "answer": "ready",
-    "check_failed": "fail",
-    "unevaluated": "fail"
+    "answer": "ready"
    },
    "Skipped": "",
    "nothing_to_check": "why",
@@ -2036,9 +2032,7 @@
    "InterfaceInspected": false,
    "Notes": null,
    "conclusion": {
-    "answer": "could_not_tell",
-    "check_failed": "fail",
-    "unevaluated": "fail"
+    "answer": "could_not_tell"
    },
    "Skipped": "a fork",
    "Duration": "",
@@ -2074,9 +2068,7 @@
    "InterfaceInspected": false,
    "Notes": null,
    "conclusion": {
-    "answer": "could_not_tell",
-    "check_failed": "fail",
-    "unevaluated": "fail"
+    "answer": "could_not_tell"
    },
    "Skipped": "a fork",
    "nothing_to_check": "why",
@@ -2721,9 +2713,7 @@
    "InterfaceInspected": false,
    "Notes": null,
    "conclusion": {
-    "answer": "not_ready",
-    "check_failed": "warn",
-    "unevaluated": "warn"
+    "answer": "not_ready"
    },
    "Skipped": "",
    "nothing_to_check": "why",
@@ -4624,9 +4614,7 @@
    "InterfaceInspected": false,
    "Notes": null,
    "conclusion": {
-    "answer": "ready",
-    "check_failed": "warn",
-    "unevaluated": "warn"
+    "answer": "ready"
    },
    "Skipped": "",
    "nothing_to_check": "why",
@@ -4663,9 +4651,7 @@
    "InterfaceInspected": false,
    "Notes": null,
    "conclusion": {
-    "answer": "could_not_tell",
-    "check_failed": "warn",
-    "unevaluated": "warn"
+    "answer": "could_not_tell"
    },
    "Skipped": "a fork",
    "Duration": "",
@@ -4701,9 +4687,7 @@
    "InterfaceInspected": false,
    "Notes": null,
    "conclusion": {
-    "answer": "could_not_tell",
-    "check_failed": "warn",
-    "unevaluated": "warn"
+    "answer": "could_not_tell"
    },
    "Skipped": "a fork",
    "nothing_to_check": "why",
@@ -5348,9 +5332,7 @@
    "InterfaceInspected": false,
    "Notes": null,
    "conclusion": {
-    "answer": "not_ready",
-    "check_failed": "ignore",
-    "unevaluated": "ignore"
+    "answer": "not_ready"
    },
    "Skipped": "",
    "nothing_to_check": "why",
@@ -7174,9 +7156,7 @@
    "InterfaceInspected": false,
    "Notes": null,
    "conclusion": {
-    "answer": "ready",
-    "check_failed": "ignore",
-    "unevaluated": "ignore"
+    "answer": "ready"
    },
    "Skipped": "",
    "nothing_to_check": "why",
@@ -7213,9 +7193,7 @@
    "InterfaceInspected": false,
    "Notes": null,
    "conclusion": {
-    "answer": "could_not_tell",
-    "check_failed": "ignore",
-    "unevaluated": "ignore"
+    "answer": "could_not_tell"
    },
    "Skipped": "a fork",
    "Duration": "",
@@ -7251,9 +7229,7 @@
    "InterfaceInspected": false,
    "Notes": null,
    "conclusion": {
-    "answer": "could_not_tell",
-    "check_failed": "ignore",
-    "unevaluated": "ignore"
+    "answer": "could_not_tell"
    },
    "Skipped": "a fork",
    "nothing_to_check": "why",

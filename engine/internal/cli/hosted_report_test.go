@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"flag"
 	"maps"
@@ -98,6 +99,23 @@ func hostedRuns() map[string]report.Run {
 	return runs
 }
 
+// written is the pair of files that af ci leaves for the action. They come from
+// writeReport itself, so an answer that it does not write is missing here too.
+func written(t *testing.T, run report.Run) (string, json.RawMessage) {
+	t.Helper()
+	md, js := filepath.Join(t.TempDir(), "report.md"), filepath.Join(t.TempDir(), "report.json")
+	writeReport(&Env{Clock: clock.New(), Getenv: func(string) string { return "" },
+		Out: NewOutput(&strings.Builder{}, &strings.Builder{})}, run, md, js)
+	comment, err := os.ReadFile(md)
+	require.NoError(t, err)
+	var compact bytes.Buffer
+	encoded, err := os.ReadFile(js)
+	require.NoError(t, err)
+	require.NoError(t, json.Compact(&compact, encoded))
+	require.Contains(t, compact.String(), `"conclusion":{"answer":`)
+	return string(comment), compact.Bytes()
+}
+
 func TestHostedReports_AreWhatTheControlPlaneTests(t *testing.T) {
 	var rows []hostedReport
 	runs := hostedRuns()
@@ -113,11 +131,10 @@ func TestHostedReports_AreWhatTheControlPlaneTests(t *testing.T) {
 					}
 				}
 				run.Findings = append(run.Findings, checkFindings(run, gate)...)
+				run.Conclusion = run.Conclude(gate)
 			}
-			run.Conclusion = run.Conclude(gate)
-			encoded, err := json.Marshal(run)
-			require.NoError(t, err)
-			_, rest, ok := strings.Cut(run.Comment(), "### Antifailure: ")
+			comment, encoded := written(t, run)
+			_, rest, ok := strings.Cut(comment, "### Antifailure: ")
 			require.True(t, ok)
 			heading, _, _ := strings.Cut(rest, "\n")
 			rows = append(rows, hostedReport{Name: string(level) + ", " + name, Heading: heading, Fails: ciExit(run) != nil, Report: encoded})
