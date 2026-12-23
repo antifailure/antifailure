@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DeterministicPlanner, answerFor, failureSentence, firstShown, freshIdentity, judge, judgeAll,
-  keywords, unmatchable,
+  keywords, mentions, unmatchable,
   type Action, type Snapshot, type Workflow,
 } from '../src/workflow.ts';
 
@@ -233,8 +233,9 @@ test('a quoted expectation is not satisfied by its own words being scattered abo
   const sentence = 'Use a public http or https link without credentials.';
   assert.equal(judge(`"${sentence}"`, scattered), 'unmet');
   assert.equal(judge(`"${sentence}"`, `Something. ${sentence} Try it again`), 'met');
-  // And the unquoted form is exactly the reading that made this necessary.
-  assert.equal(judge(sentence, scattered), 'met');
+  // Unquoted, the scattered words used to be a pass. They are not an answer.
+  assert.equal(judge(sentence, scattered), 'unclear');
+  assert.equal(mentions(sentence, scattered), true, 'the control: the words really are all there');
 });
 
 // THE CASE THAT FOUND THIS, and it is the one line that must never regress.
@@ -444,8 +445,8 @@ test('firstShown matches what must never show as a string, never by its sense', 
   // trip it.
   const healthy = 'No deploy has failed, no error was raised.';
   assert.equal(firstShown(['Error: deploy failed'], healthy), undefined);
-  assert.equal(judge('Error: deploy failed', healthy), 'met',
-    'the control: by sense this healthy screen does match, which is why sense is not used');
+  assert.equal(mentions('Error: deploy failed', healthy), true,
+    'the control: this healthy screen has every word, which is why words are not used');
 
   // Case and runs of whitespace are forgiven, exactly as for a quoted
   // expectation, and the quotes are optional.

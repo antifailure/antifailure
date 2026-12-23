@@ -384,10 +384,7 @@ workflows:
       # one of them on screen and the workflow passed over a card reading
       # "That did not load".
       #
-      # On its own rather than in a phrase, and that is forced. The checker
-      # takes the meaningful words of an expectation and needs two thirds of
-      # them, so "Branch State Created" scores two out of three on the broken
-      # page and passes. One word that is absent scores zero.
+      # On its own, so the report names the one word that is missing.
       - "Created"
       # The row personas.mjs puts there. Headings are on the page whether or not
       # the list under them is right: with every live environment filtered out
