@@ -82,6 +82,8 @@ type fakeCopy struct {
 	secret string
 	// checkSays, when set, is why every check fails.
 	checkSays string
+	// browserNotes and unwatched are what the test browser had to say.
+	browserNotes, unwatched []string
 }
 
 // fails is an error that quotes a secret, or nil when the copy keeps none.
@@ -112,6 +114,8 @@ func (f *fakeCopy) ReadChange(_ context.Context, onDisk bool) {
 }
 
 func (f *fakeCopy) Thresholds() (float64, float64) { return 0, 0 }
+func (f *fakeCopy) BrowserNotes() []string         { return f.browserNotes }
+func (f *fakeCopy) BrowserUnwatched() []string     { return f.unwatched }
 
 func (f *fakeCopy) result() *env.Result {
 	if !f.up {
@@ -559,6 +563,26 @@ func TestALockingMigrationFailsBothCommandsWithTheSameFinding(t *testing.T) {
 	require.Contains(t, ci.Run.Findings, lock()[0])
 	require.Contains(t, printed.String(), "orders is locked for 2.0s")
 	require.Contains(t, printed.String(), "Not ready to merge")
+}
+
+// The outbound counts are not the whole account when a browser went around the
+// rules, and a reader of either command has to be told.
+func TestBothCommandsSayWhatTheBrowserHadToSay(t *testing.T) {
+	forTest, forCI := newFakeCopy("app.js"), newFakeCopy("app.js")
+	for _, f := range []*fakeCopy{forTest, forCI} {
+		f.browserNotes, f.unwatched = []string{"a page was refused a host"}, []string{"the runner is older"}
+	}
+	e := checkEnv(t, &bytes.Buffer{})
+	out, err := testCopy(context.Background(), e, forTest, forTest.m, e.WorkDir, CheckOptions{})
+	require.NoError(t, err)
+	ci, err := afCI(t, context.Background(), forCI)
+	require.NoError(t, err)
+
+	for name, run := range map[string]report.Run{"af test": out.Run, "af ci": ci.Run} {
+		require.Contains(t, run.Notes, "a page was refused a host", name)
+		require.NotNil(t, run.Egress, name)
+		require.Equal(t, []string{"the runner is older"}, run.Egress.BrowserUnwatched, name)
+	}
 }
 
 func TestAfCI_LooksAtEverythingWhateverTheChangeIs(t *testing.T) {
