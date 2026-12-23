@@ -152,6 +152,8 @@ export function mount() {
   const on = (target, name, fn, options) => target.addEventListener(name, fn, { ...options, signal });
   const phone = matchMedia("(max-width: 860px)").matches;
   const moves = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+  // a mouse, not a finger: only there can a picture lean towards the pointer and play again when it comes
+  const mouse = matchMedia("(hover: hover) and (pointer: fine)").matches;
   const PIC = phone ? TALL : WIDE;
   const headerHeight = 64;
 
@@ -172,8 +174,10 @@ export function mount() {
   const pics = $$(".hm [data-pic]").filter((f) => f.clientWidth && PIC[f.dataset.pic]);
   const state = new Map(pics.map((f) => [f, { t: f.dataset.pic === "hero" ? 0.4 : 0, x: 0, y: 0, tx: 0, ty: 0 }]));
   const say = $("#herosay");
-  // sharpness, lowered once on a computer without a graphics chip
+  // sharpness, lowered once on a computer without a graphics chip or a slow phone
   let cap = 2;
+  // pictures drawn in one frame; a slow phone draws one
+  let per = 2;
 
   const draw = (f, W0 = 0, H0 = 0) => {
     const name = f.dataset.pic;
@@ -269,7 +273,7 @@ export function mount() {
     const w = Math.max(0, ...seen.map((f) => f.clientWidth));
     const h = Math.max(0, ...seen.map((f) => f.clientHeight));
     // two pictures a frame at most, so the page scrolls smoothly on a small laptop too
-    for (let i = 0; i < Math.min(2, seen.length); i++) draw(seen[turn++ % seen.length], w, h);
+    for (let i = 0; i < Math.min(per, seen.length); i++) draw(seen[turn++ % seen.length], w, h);
     frame = requestAnimationFrame(tick);
   };
   const go = () => {
@@ -330,7 +334,7 @@ export function mount() {
     });
 
     // the picture leans a little towards the pointer, and plays again when the pointer comes back to it
-    if (matchMedia("(hover: hover) and (pointer: fine)").matches) {
+    if (mouse) {
       for (const f of pics) {
         const area = f.closest(".cell") || f;
         const q = state.get(f);
@@ -378,7 +382,8 @@ export function mount() {
     }
 
     /* A computer without a graphics chip needs a third of a second for one picture, and every tap would wait for it.
-       So the page looks once how fast it is. If it is that slow, it shows the finished pictures and draws fewer points. */
+       So the page looks once how fast it is. If it is that slow, a computer shows the finished pictures and draws fewer
+       points. A phone measures slow while the page is still loading, so it only draws less sharply and keeps moving. */
     const gaps = [];
     let before = 0;
     const look = (t) => {
@@ -388,7 +393,10 @@ export function mount() {
       if (gaps.length < 7) return requestAnimationFrame(look);
       if (gaps.sort((a, b) => a - b)[3] > 110) {
         cap = 1;
-        if (!paused) pause(true);
+        // a phone is slowest while the page loads, so it keeps moving, less sharp and one picture a frame
+        if (mouse) {
+          if (!paused) pause(true);
+        } else per = 1;
       }
     };
     setTimeout(() => requestAnimationFrame(look), 400);
