@@ -314,8 +314,9 @@ func (p Policy) LockLevel(heldMS float64) Level {
 // six months later is the rule name, which is also the manifest key that
 // decides what it does.
 type Finding struct {
-	// FromPage says the words quote a page of the application, which chooses
-	// them. They are written out as text in a comment, never as markup.
+	// FromPage says the words quote something the change or its application
+	// chose: a page, a name in a migration, a message of a build or a database.
+	// They are written out as text in a comment, never as markup.
 	FromPage bool `json:"-"`
 	// NotChecked says that this finding reports something nobody could look at,
 	// and not something that was looked at and is wrong. The report then never

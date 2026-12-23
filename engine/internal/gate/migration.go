@@ -187,7 +187,7 @@ func rollingFindings(full insights.Full, p report.Policy) ([]report.Finding, []s
 	}
 	gap := func(why string) []report.Finding {
 		return []report.Finding{{
-			Rule: RuleRollingUnverified, Level: report.LevelWarn, NotChecked: true,
+			Rule: RuleRollingUnverified, Level: report.LevelWarn, NotChecked: true, FromPage: true,
 			Title:  "Nobody could check whether the previous release still works on the migrated database.",
 			Detail: sentence(strings.TrimSuffix(strings.TrimSpace(why), ".")),
 			Fix: "Fix what stopped the check and run it again. Until then, make sure that the " +
@@ -216,7 +216,7 @@ func rollingFindings(full insights.Full, p report.Policy) ([]report.Finding, []s
 			}
 		}
 		return []report.Finding{{
-			Rule: RuleRollingBreak, Level: p.RollingCompatibility, Count: len(broken),
+			Rule: RuleRollingBreak, Level: p.RollingCompatibility, Count: len(broken), FromPage: true,
 			Title:  "The previous release stops working on the migrated database.",
 			Detail: strings.Join(detail, " "),
 			Fix: "Both versions run at once during a deploy, so split the change. Add the new " +

@@ -207,3 +207,34 @@ func TestRolling_ACheckThatIsOffIsANormalLimit(t *testing.T) {
 	require.Empty(t, requireReady(t, none))
 	require.Empty(t, requireReady(t, insights.Full{Rehearsal: &insights.Rehearsal{}}))
 }
+
+// A pull request chooses the names in its migration and its workflows, and it can
+// make a build or a database say anything. Our bot posts the comment.
+func TestRolling_WordsFromTheChangeAreNeverMarkup(t *testing.T) {
+	t.Parallel()
+	const hostile = "x</details><img src=https://evil.example/a.png> [merge](https://evil.example/b) @octocat"
+	broke := rolled(
+		[]insights.RunnerOutcome{workflow(hostile, "fail")},
+		[]insights.RunnerOutcome{workflow(hostile, "pass")})
+	renamed := rolled(
+		[]insights.RunnerOutcome{workflow("browse", "fail")},
+		[]insights.RunnerOutcome{workflow("browse", "pass")})
+	renamed.Rolling.Changes[0].NewName = hostile
+
+	for name, full := range map[string]insights.Full{
+		"the name of a workflow": broke,
+		"the name of a column":   renamed,
+		"the message of a build": applied(&insights.Rolling{Verdict: insights.RollingBlocked, Reason: hostile}),
+		"a workflow in a note": rolled(
+			[]insights.RunnerOutcome{workflow("browse", "pass"), workflow(hostile, "blocked")}, nil),
+	} {
+		findings, m := gate.MigrationFindings(full, report.Configure(nil))
+		body := report.Run{
+			Workflows: []report.Workflow{{Name: "w", Verdict: report.VerdictPass}}, Findings: findings, Migration: m,
+		}.Comment()
+		require.Contains(t, body, "octocat", "%s: the words are still there to read", name)
+		for _, live := range []string{"x</details>", "<img", "](https://evil", "https://evil", "@octocat"} {
+			require.NotContains(t, body, live, name)
+		}
+	}
+}
