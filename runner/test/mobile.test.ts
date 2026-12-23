@@ -782,3 +782,33 @@ test('a phone screen that loads into something to tap is driven, not judged', as
     server.close();
   }
 });
+
+test('a model reads the expectation against the phone screen, and what it cost is counted', async () => {
+  const read = async (answer: string, quote: string, limit?: number) => {
+    const server = await appium(0, PHONE_LOADING, phoneJournal('transfer.posted'));
+    try {
+      const [result] = await runMobile({
+        platform: fixturePhone, serverURL: server.url,
+        artifacts: mkdtempSync(join(tmpdir(), 'af-mob-')),
+        settle: { budgetMs: 100, quietMs: 10 },
+        ...(limit === undefined ? {} : { maxSteps: limit }),
+        workflows: [{ ...READ_ON_PHONE, expect: ['Money that was sent is listed'] }],
+        model: { provider: 'anthropic', apiKey: 'not-a-real-key', model: 'test' },
+        complete: async () => ({
+          text: JSON.stringify({ answers: [{ n: 1, answer, quotes: [quote] }] }),
+          usage: { inputTokens: 5, outputTokens: 2 }, from: 'provider',
+        }),
+      });
+      return result!;
+    } finally {
+      server.close();
+    }
+  };
+  const pass = await read('met', 'transfer.posted');
+  assert.equal(pass.outcome.verdict, 'pass', pass.outcome.detail);
+  assert.equal(pass.usage?.calls, 1);
+  assert.equal((await read('not met', 'transfer.posted')).outcome.verdict, 'fail');
+  assert.equal((await read('met', 'transfer.reversed')).outcome.verdict, 'unverified');
+  assert.equal((await read('met', 'transfer.posted', 0)).outcome.verdict, 'pass',
+    'the screen a spent budget ends on is read as well');
+});

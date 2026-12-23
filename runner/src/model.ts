@@ -20,6 +20,7 @@ import { CassetteMiss } from './cassette.ts';
 import { UsageMeter } from './usage.ts';
 import type { CallUsage } from './usage.ts';
 import { preamble, type Assignment } from './personality.ts';
+import { ExpectationReader, proof, type Reading } from './expect.ts';
 
 /** Which provider a key belongs to. */
 export type Provider = 'anthropic' | 'openai';
@@ -122,31 +123,60 @@ export class ModelPlanner implements Planner {
   readonly #fallback: Planner | undefined;
   readonly #personality: Assignment | undefined;
   readonly #meter: UsageMeter | undefined;
+  readonly #reader: ExpectationReader;
 
   constructor(
     config: ModelConfig, complete: Complete = callModel, fallback?: Planner,
-    personality?: Assignment, meter?: UsageMeter,
+    personality?: Assignment, meter?: UsageMeter, redact?: (text: string) => string,
   ) {
     this.#config = config;
     this.#complete = complete;
     this.#fallback = fallback;
     this.#personality = personality;
     this.#meter = meter;
+    this.#reader = new ExpectationReader(config, complete, meter, redact);
+  }
+
+  /** read decides the expectations against what the page shows. */
+  read(workflow: Workflow, snapshot: Snapshot): Promise<Reading> {
+    return this.#reader.read(workflow.expect, snapshot.text);
+  }
+
+  /** finished ends the workflow only when the page shows what was expected.
+   *
+   * Three things can say a workflow is done: the words on the page, the model
+   * that was driving, and the planner behind it. None of them looked for each
+   * expectation, and a model that has just pressed the last button is inclined
+   * to believe it worked. */
+  async #finished(workflow: Workflow, snapshot: Snapshot, claimed: string): Promise<Action> {
+    if (workflow.expect.length === 0) return { kind: 'done', why: claimed };
+    const reading = await this.read(workflow, snapshot);
+    return reading.judgement === 'met'
+      ? { kind: 'done', why: proof(reading) }
+      : { kind: 'stuck', why: `The steps ended here: ${claimed}` };
+  }
+
+  async #fallBack(
+    planner: Planner, workflow: Workflow, snapshot: Snapshot, history: readonly Action[],
+  ): Promise<Action> {
+    const action = await planner.next(workflow, snapshot, history);
+    return action.kind === 'done' ? this.#finished(workflow, snapshot, action.why) : action;
   }
 
   async next(
     workflow: Workflow, snapshot: Snapshot, history: readonly Action[],
   ): Promise<Action> {
-    // Checked before asking, because a page that already satisfies the
-    // workflow does not need a model to say so, and every request that is not
-    // made is a second and a fraction of a cent nobody spends.
+    // Read before asking what to do next, because a page that already shows
+    // everything needs no next step. The words alone only say it is worth
+    // reading: a comment on the page can hold the very sentence.
     if (judgeAll(workflow.expect, snapshot.text) === 'met') {
-      return { kind: 'done', why: 'Every expectation is visible on the page.' };
+      const reading = await this.read(workflow, snapshot);
+      if (reading.judgement === 'met') return { kind: 'done', why: proof(reading) };
     }
 
     let completed: Completion;
     try {
-      completed = normalize(await this.#complete(prompt(workflow, snapshot, history, this.#personality), this.#config));
+      completed = answerOf(await this.#complete(prompt(workflow, snapshot, history, this.#personality), this.#config));
     } catch (err) {
       // A cassette with no recording for this page is not a model outage, and
       // falling back would hide it: the run would quietly become a
@@ -159,7 +189,7 @@ export class ModelPlanner implements Planner {
       // A model that is unreachable is not evidence about the application. The
       // deterministic planner carries on if there is one, and if there is not
       // the run is stuck, which is blocked rather than failed.
-      if (this.#fallback) return this.#fallback.next(workflow, snapshot, history);
+      if (this.#fallback) return this.#fallBack(this.#fallback, workflow, snapshot, history);
       return {
         kind: 'stuck',
         why: `The model could not be reached: ${err instanceof Error ? err.message : String(err)}`,
@@ -173,10 +203,11 @@ export class ModelPlanner implements Planner {
 
     const decision = parseDecision(completed.text);
     if (!decision) {
-      if (this.#fallback) return this.#fallback.next(workflow, snapshot, history);
+      if (this.#fallback) return this.#fallBack(this.#fallback, workflow, snapshot, history);
       return { kind: 'stuck', why: noDecision(completed, this.#config.maxTokens ?? DEFAULT_MAX_TOKENS) };
     }
-    return toAction(decision, snapshot, this.#fallback === undefined);
+    const action = toAction(decision, snapshot, this.#fallback === undefined);
+    return action.kind === 'done' ? this.#finished(workflow, snapshot, action.why) : action;
   }
 }
 
@@ -313,10 +344,10 @@ function clip(s: string, max = 400): string {
   return s.length <= max ? s : s.slice(0, max) + `\n... (${s.length - max} more characters)`;
 }
 
-/** normalize turns a bare answer into a Completion, so a complete that still
+/** answerOf turns a bare answer into a Completion, so a complete that still
  *  returns a string works exactly as it did before the answer learned to
  *  carry usage. A Completion passes through unchanged. */
-function normalize(result: string | Completion): Completion {
+export function answerOf(result: string | Completion): Completion {
   return typeof result === 'string' ? { text: result } : result;
 }
 

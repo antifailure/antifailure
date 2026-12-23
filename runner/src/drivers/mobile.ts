@@ -19,10 +19,14 @@
 import { judgeAll, DeterministicPlanner, freshIdentity, anchored,
   type Action, type Planner, type Snapshot, type Workflow } from '../workflow.ts';
 import { classify, type Attempt, type Cause } from '../verdict.ts';
+import { ExpectationReader } from '../expect.ts';
+import type { Complete, ModelConfig } from '../model.ts';
+import { UsageMeter } from '../usage.ts';
 import { finalJudgement, stepsExhausted, type WorkflowResult } from '../execute.ts';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { nullSink, type LiveSink } from '../live.ts';
+import { removeSecrets } from '../observe.ts';
 import { snapshotFrom, type AxLocation, type AxNode } from './ax.ts';
 import { Patience, withSettling, type SettleOptions } from './settle.ts';
 import {
@@ -74,6 +78,10 @@ export interface MobileJob {
   readonly artifacts: string;
   readonly live?: LiveSink;
   readonly planner?: Planner;
+  /** model reads the expectations against the screen. It does not choose what
+   *  to tap: the deterministic planner drives a phone. */
+  readonly model?: ModelConfig;
+  readonly complete?: Complete;
   /** How long session creation may take. The first iOS session on a machine
    *  builds WebDriverAgent with xcodebuild, which is minutes, not seconds. */
   readonly sessionTimeoutMs?: number;
@@ -203,7 +211,12 @@ async function runOneMobile(
   };
 
   sink.agent(desc, 'connecting');
-  const planner = job.planner ?? new DeterministicPlanner(freshIdentity(workflow.name));
+  const identity = freshIdentity(workflow.name);
+  const planner = job.planner ?? new DeterministicPlanner(identity);
+  const meter = new UsageMeter();
+  const reader = job.model
+    ? new ExpectationReader(job.model, job.complete, meter, (text) => removeSecrets(text, [identity.password]))
+    : undefined;
   const limit = workflow.maxSteps ?? job.maxSteps ?? DEFAULT_MAX_STEPS;
 
   let session: WebDriverSession | undefined;
@@ -249,7 +262,8 @@ async function runOneMobile(
         // was looking for are on the screen, and finalJudgement is what
         // decides whether that is a pass, so both surfaces reach a verdict
         // through exactly one function.
-        stopped = finalJudgement(workflow, snapshot, action.why, steps);
+        stopped = finalJudgement(
+          workflow, snapshot, action.why, steps, await reader?.read(workflow.expect, snapshot.text));
         break;
       }
       if (action.kind === 'stuck') {
@@ -277,7 +291,9 @@ async function runOneMobile(
           snapshot = settled.snapshot;
           continue;
         }
-        stopped = withSettling(finalJudgement(workflow, settled.snapshot, action.why, steps), settled);
+        stopped = withSettling(finalJudgement(
+          workflow, settled.snapshot, action.why, steps,
+          await reader?.read(workflow.expect, settled.snapshot.text)), settled);
         break;
       }
 
@@ -344,7 +360,9 @@ async function runOneMobile(
       // miss a workflow that succeeded on its final press. The loop's last
       // read is that read, and it gets the same patience as any verdict.
       const settled = await patience.beforeVerdict(read, snapshot);
-      outcome = withSettling(stepsExhausted(workflow, settled.snapshot, limit, steps), settled);
+      outcome = withSettling(stepsExhausted(
+        workflow, settled.snapshot, limit, steps,
+        await reader?.read(workflow.expect, settled.snapshot.text)), settled);
     }
   } catch (err) {
     outcome = {
@@ -366,6 +384,7 @@ async function runOneMobile(
   };
   const classified = classify([attempt]);
   sink.agent(desc, 'ended', classified.verdict);
+  const usage = meter.snapshot();
   return {
     workflow: workflow.name,
     outcome: classified,
@@ -374,6 +393,7 @@ async function runOneMobile(
     durationMs: Date.now() - started,
     startedAt: new Date(started).toISOString(),
     finishedAt: new Date().toISOString(),
+    ...(usage ? { usage } : {}),
   };
 }
 

@@ -269,6 +269,8 @@ async function main(): Promise<number> {
       // command line tool under test would talk to whatever the developer's
       // shell points at, which is either nothing or, far worse, production.
       env: { AF_BASE_URL: doc.base_url },
+      ...(model ? { model } : {}),
+      ...(complete ? { complete } : {}),
     });
   }
   if (surface === 'desktop') {
@@ -325,6 +327,8 @@ async function main(): Promise<number> {
       serverURL: doc.mobile?.server ?? DEFAULT_APPIUM_SERVER,
       artifacts: doc.artifacts,
       live,
+      ...(model ? { model } : {}),
+      ...(complete ? { complete } : {}),
     })];
     driven = true;
   }
