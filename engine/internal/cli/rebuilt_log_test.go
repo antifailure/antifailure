@@ -17,7 +17,10 @@ import (
 // no log when they are nil.
 func projectWithLog(t *testing.T, log []byte) (dir, path string) {
 	t.Helper()
-	dir = t.TempDir()
+	// The full name of the folder. Windows can hand out a short one, such as
+	// RUNNER~1, and the message prints the full one.
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "antifailure.yaml"), []byte(`version: 1
 name: rebuilt-log
 services:
