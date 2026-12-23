@@ -666,6 +666,7 @@ refused at the line rather than treated as the weakest one.
 | `migration_lock.fail_ms` | `2000` | Fail on a lock held at least this long. Must not be below `warn_ms`. |
 | `migration_failed` | `fail` | The migrations did not apply to a branch of the golden. |
 | `migration_rewrite` | `warn` | Postgres rewrote a table. |
+| `rolling_compatibility` | `fail` | The previous release breaks on the migrated database. A workflow counts only when it passes without the migrations. If nobody could check, the report says so as a warning. `ignore` drops both. |
 | `migration_lint` | `warn` | Any of the seventeen migration lint rules. |
 | `plan_regression` | `warn` | A query plan got worse. |
 | `query_regression` | `warn` | A statement runs more often or slower than the baseline. |

@@ -106,6 +106,8 @@ var expectedNotes = []struct {
 	{regexp.MustCompile(`^the \w+ held on \S+ for \S+ could not be put against production's row count`), "the lock was measured, and this says how far the number goes"},
 	{regexp.MustCompile(`^no ledger table was found on the branch under `), "every migration was rehearsed, including the ones already applied"},
 	{regexp.MustCompile(`^(Rails migrations are Ruby|Django migrations are Python|Alembic revisions are Python|Knex migrations are JavaScript)`), "the migrations were rehearsed with the project's own command"},
+	{regexp.MustCompile(`^the previous release was not run on the migrated database: (these migrations only add|the previous release already has) `), "nothing in the change can break it"},
+	{regexp.MustCompile(`^the previous release works on the migrated database, and these workflows gave no answer there: `), "at least one workflow proved it, and this names the others"},
 	{regexp.MustCompile(`^turned off in the manifest: `), "the project turned the check off"},
 	{regexp.MustCompile(`^the database checks did not run, because insights\.enabled is false`), "the project turned the checks off"},
 	{regexp.MustCompile(`^the plan diff had nothing to compare: migration rehearsal is off`), "the project turned the rehearsal off"},

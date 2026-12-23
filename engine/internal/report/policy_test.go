@@ -143,6 +143,7 @@ func TestConfigure_ANilBlockIsTheGateTheProductDescribes(t *testing.T) {
 	require.Equal(t, report.LevelFail, p.Cleanup)
 	require.Equal(t, report.LevelFail, p.Masking)
 	require.Equal(t, report.LevelFail, p.MigrationFailed)
+	require.Equal(t, report.LevelFail, p.RollingCompatibility)
 	require.Equal(t, report.LevelWarn, p.MigrationLint)
 	require.Equal(t, report.LevelWarn, p.MigrationRewrite)
 	require.Equal(t, report.LevelWarn, p.PlanRegression)

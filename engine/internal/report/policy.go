@@ -65,13 +65,16 @@ type Policy struct {
 	LockFailMS       float64
 	MigrationFailed  Level
 	MigrationRewrite Level
-	MigrationLint    Level
-	PlanRegression   Level
-	QueryRegression  Level
-	LoadRegression   Level
-	EgressSurprise   Level
-	Masking          Level
-	Cleanup          Level
+	// RollingCompatibility is the previous release breaking on the migrated
+	// database.
+	RollingCompatibility Level
+	MigrationLint        Level
+	PlanRegression       Level
+	QueryRegression      Level
+	LoadRegression       Level
+	EgressSurprise       Level
+	Masking              Level
+	Cleanup              Level
 	// WorkflowsUnverified is a whole run in which no workflow reached a
 	// verdict about the application. Not a per workflow level: one blocked
 	// workflow stays uncounted, because a gap in our tooling must not read as
@@ -152,13 +155,16 @@ func Configure(in *schema.Policy) Policy {
 		LockWarnMS: DefaultLockWarnMS, LockFailMS: DefaultLockFailMS,
 		MigrationFailed:  LevelFail,
 		MigrationRewrite: LevelWarn,
-		MigrationLint:    LevelWarn,
-		PlanRegression:   LevelWarn,
-		QueryRegression:  LevelWarn,
-		LoadRegression:   LevelWarn,
-		EgressSurprise:   LevelFail,
-		Masking:          LevelFail,
-		Cleanup:          LevelFail,
+		// Fail by default. The previous release passed the same workflow without
+		// the migrations, so the break is proved, and customers would meet it.
+		RollingCompatibility: LevelFail,
+		MigrationLint:        LevelWarn,
+		PlanRegression:       LevelWarn,
+		QueryRegression:      LevelWarn,
+		LoadRegression:       LevelWarn,
+		EgressSurprise:       LevelFail,
+		Masking:              LevelFail,
+		Cleanup:              LevelFail,
 		// Fail by default, because the default has to be the one that does not
 		// lie. A project that genuinely has no workflows yet can set this to
 		// warn and have that choice recorded in its manifest, which is better
@@ -210,6 +216,7 @@ func Configure(in *schema.Policy) Policy {
 	}
 	set(&p.MigrationFailed, in.MigrationFailed)
 	set(&p.MigrationRewrite, in.MigrationRewrite)
+	set(&p.RollingCompatibility, in.RollingCompatibility)
 	set(&p.MigrationLint, in.MigrationLint)
 	set(&p.PlanRegression, in.PlanRegression)
 	set(&p.QueryRegression, in.QueryRegression)

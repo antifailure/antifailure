@@ -28,7 +28,9 @@ func newRehearseMigrationTool(p *Project, eng *Engine, run rehearseMigrations) *
 			"production data and report what they would do. Call it when your change " +
 			"adds or edits a migration. It returns which statements were slow, which " +
 			"tables Postgres rewrote, and which locks were held and for how long. It " +
-			"also returns lint warnings based on production's table sizes. It never " +
+			"also returns lint warnings based on production's table sizes. If a " +
+			"migration removes or narrows something, it runs your previous release on " +
+			"the migrated database and reports the workflows that break. It never " +
 			"touches a real database and uses no production credential. The limits " +
 			"come from antifailure.yaml and cannot be set from here. It takes " +
 			"minutes, so it returns a run_id at once. Poll it with get_rehearsal_run. " +
@@ -118,8 +120,11 @@ func runMigrationRehearsal(
 		Findings: page,
 		Metrics:  migrationMetrics(full, migration, p.Gate),
 		Evidence: migrationEvidence(full, migration, file),
-		Detail:   safeMigration(migration),
 		Security: securityOfRehearsal(at.readFrom(ctx, p.Root, migrationFiles(full)), full, findings),
+	}
+	if doc := safeMigration(migration); doc != nil {
+		doc.PreviousRelease = describePreviousRelease(full.Rolling)
+		body.Detail = doc
 	}
 
 	native := nativeVerdict(full, findings)
@@ -184,6 +189,9 @@ func nativeVerdict(full insights.Full, findings []report.Finding) string {
 	switch {
 	case fail > 0:
 		return report.VerdictFail
+	case slices.ContainsFunc(findings, func(f report.Finding) bool { return f.NotChecked }):
+		// A warning alone is a PASS here, and this one says that nobody looked.
+		return report.VerdictUnverified
 	case warn > 0:
 		return report.VerdictWarn
 	default:
@@ -306,6 +314,12 @@ func migrationSummary(
 			warn, plural(warn, "finding is", "findings are"))
 	default:
 		b.WriteString("Nothing the project's policy treats as a problem. ")
+	}
+
+	for _, f := range findings {
+		if f.NotChecked {
+			fmt.Fprintf(&b, "%s Until somebody has, this is no pass. ", f.Title)
+		}
 	}
 
 	if withheld > 0 {

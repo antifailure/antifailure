@@ -114,6 +114,9 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 		{"Django migrations are Python and only", "../insights/migrations.go", "Django migrations are Python"},
 		{"Alembic revisions are Python, so", "../insights/migrations.go", "Alembic revisions are Python"},
 		{"Knex migrations are JavaScript, so", "../insights/migrations.go", "Knex migrations are JavaScript"},
+		{"the previous release was not run on the migrated database: these migrations only add things", "../env/insights.go", "these migrations only add things"},
+		{"the previous release was not run on the migrated database: the previous release already has every migration", "../gate/migration.go", "the previous release was not run on the migrated database: "},
+		{"the previous release works on the migrated database, and these workflows gave no answer there: pay", "../gate/migration.go", "the previous release works on the migrated database, and these workflows gave no answer there: "},
 		{"turned off in the manifest: the plan diff", "../gate/migration.go", "turned off in the manifest: "},
 		{"the database checks did not run, because insights.enabled is false", "../cli/ci.go", "the database checks did not run, because insights.enabled is false"},
 		{"the plan diff had nothing to compare: migration rehearsal is off, so", "../insights/run.go", "the plan diff had nothing to compare: migration rehearsal is off"},
@@ -152,6 +155,7 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 
 	for _, note := range []string{
 		"a note nobody has sorted",
+		"the previous release was not run on the migrated database: the image would not build",
 		"the security access probe could not run, so the authenticated authorization differential was not exercised: x",
 		"the security router could not read the change, so no security check ran: x",
 		"the authz security family could not complete, so it reached no verdict: x",
