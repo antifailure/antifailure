@@ -9,7 +9,7 @@
 import type { Page as PWPage } from 'playwright';
 import { destructive } from '../explore.ts';
 import { fillForm, settle } from './conditions.ts';
-import { controls, find, type Control } from './control.ts';
+import { controls, find, mayEnd, type Control } from './control.ts';
 import { goTo, look, place, take, type Action, type FlowState } from './map.ts';
 import { probe } from './probe.ts';
 import type { Watched } from './sweep.ts';
@@ -300,7 +300,7 @@ export async function signOutHolds(o: { readonly open: () => Promise<Watched>; r
     if (await box.count() > 0) { await box.fill(draft, { timeout: 2_000 }).catch(() => undefined); await pw.waitForTimeout(1_200); }
     const out: Action = { kind: 'press', name: o.name, nth: 0 };
     const c = (await controls(pw)).find((x) => x.name === o.name); if (!c) return { observations: [], missing: [] };
-    await take(pw, { ...out, role: c.role }, o.seed);
+    await mayEnd(pw); await take(pw, { ...out, role: c.role }, o.seed);
     if (await text(pw) === before) return { observations: [], missing: [`"${o.name}" on ${o.state.place} did not lead anywhere, so what is left open after it was not checked.`] };
     // Under a key with somebody's name or number in it, it is that person's and
     // waits for them. Under one plain word it waits for whoever is next.
