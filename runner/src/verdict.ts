@@ -47,6 +47,11 @@ export type Cause =
   /** An exploration ran to the end of its budget and observed the
    *  application. Findings, if there were any, are attached to it. */
   | 'explored'
+  /** The workflow met a control the runner has no way to use, such as a browser dialog.
+   *  Blocked, and apart from runner-failure because the engine judges it by
+   *  policy.unevaluated: any page can put such a control in the way, so it must not make
+   *  a build green. */
+  | 'control-not-usable'
   /** A workflow was stopped by a budget its manifest declared before it
    *  reached a verdict: the time the whole workflow may take, the steps one
    *  attempt may take when the page it reached did not show what was expected,
@@ -78,6 +83,7 @@ const VERDICT_FOR_CAUSE: Record<Cause, Verdict> = {
   'application-error': 'fail',
   'runner-failure': 'blocked',
   'environment-incomplete': 'blocked',
+  'control-not-usable': 'blocked',
   'synthesized-response': 'unverified',
   'page-unreadable': 'unverified',
   'budget-exhausted': 'blocked',
@@ -132,7 +138,10 @@ export function classify(attempts: readonly Attempt[]): Outcome {
 
   // A blocked or unverified attempt is about the environment rather than the
   // application, and it does not become a pass because a retry got luckier.
-  const blocking = attempts.find(
+  const unusable = attempts.find((a) => a.cause === 'control-not-usable');
+  // The control comes first, whichever attempt met it, because the engine judges it and
+  // lets the others be.
+  const blocking = unusable ?? attempts.find(
     (a) => a.cause === 'runner-failure' || a.cause === 'environment-incomplete'
       || a.cause === 'budget-exhausted',
   );
@@ -153,6 +162,15 @@ export function classify(attempts: readonly Attempt[]): Outcome {
         `to call either way.`,
       attempts,
       reproduction: [],
+    };
+  }
+  // Main called the first of these a fail, so a pass after it was flaky. It still is: the
+  // same workflow met the control once and not the next time.
+  if (anyPassed && unusable) {
+    return {
+      verdict: 'flaky', cause: last.cause,
+      detail: `This workflow passed on one attempt and not on another. ${unusable.detail}`,
+      attempts, reproduction: [],
     };
   }
   if (anyPassed && unproven) {

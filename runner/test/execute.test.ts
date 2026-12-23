@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  BUDGET_SPENT, budgetDetail, finalJudgement, sessionsFor, withinBudget,
+  BUDGET_SPENT, budgetDetail, finalJudgement, finished, sessionsFor, withinBudget,
 } from '../src/execute.ts';
 import type { Persona } from '../src/login.ts';
-import type { Snapshot, Workflow } from '../src/workflow.ts';
+import { judgeAll, meetsAll, notFound, type Snapshot, type Workflow } from '../src/workflow.ts';
 
 // Which sessions a workflow holds, and in what order.
 //
@@ -251,4 +251,12 @@ test('a budget detail names the budget, how far in, the attempt and the last ste
 test('withinBudget settles to the work when it finishes in time, and to the spent marker when it does not', async () => {
   assert.equal(await withinBudget(Promise.resolve('done'), 1_000), 'done');
   assert.equal(await withinBudget(new Promise<string>(() => undefined), 20), BUDGET_SPENT);
+});
+
+test('nothing to expect is never met, never named as missing, and never a pass', () => {
+  assert.equal(judgeAll([], 'Any page at all'), 'unclear');
+  assert.equal(meetsAll([], 'Any page at all'), false);
+  assert.doesNotMatch(notFound([], 'Any page at all'), /undefined/);
+  const none = { name: 'w', description: 'Look.', expect: [] };
+  assert.equal(finished(none, emptySnapshot, 'A model says it is done.', []).cause, 'page-unreadable');
 });

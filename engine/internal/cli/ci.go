@@ -308,6 +308,7 @@ change.`),
 				for _, f := range []*report.Finding{
 					workflowsUnverifiedFinding(run, gate),
 					unevaluatedFinding(run, gate),
+					report.BlockedWorkflowFinding(run, gate),
 					egressFinding(run.Egress, gate),
 					maskingFinding(run.Verification, gate),
 					loadFinding(run.Load, gate),
@@ -958,11 +959,7 @@ func verificationOf(rep verify.Report) (*report.Verification, string) {
 func reportWorkflows(results []env.WorkflowResult) []report.Workflow {
 	out := make([]report.Workflow, 0, len(results))
 	for _, r := range results {
-		out = append(out, report.Workflow{
-			Name: r.Workflow, Verdict: r.Outcome.Verdict, Cause: r.Outcome.Cause, Detail: r.Outcome.Detail,
-			Steps: r.Outcome.Reproduction, Trace: r.Evidence.Trace,
-			Visited: r.Visited, Requests: exploreRequests(r.Requests),
-		})
+		out = append(out, r.ForReport())
 	}
 	return out
 }
