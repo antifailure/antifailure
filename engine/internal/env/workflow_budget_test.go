@@ -22,7 +22,7 @@ import (
 func budgetManifest(duration string) *schema.Manifest {
 	return &schema.Manifest{Name: "app", Workflows: []schema.Workflow{{
 		Name: "welcome", Description: "Open the welcome page.",
-		Expect:    []string{"The account is created and the session is signed in."},
+		Expect:    []string{"Your account is created and you are signed in."},
 		StartPath: "/", Budget: &schema.Budget{Steps: 12, Duration: duration},
 	}}}
 }
