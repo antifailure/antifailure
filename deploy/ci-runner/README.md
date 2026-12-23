@@ -37,6 +37,34 @@ back through a copy of Docker Hub kept on the permanent disk, which is filled
 from Google's public copy because Docker Hub limits how often one address may
 download.
 
+## The light runners
+
+Some jobs take seconds: the ones that add up the results of others, and the
+small checks. Behind the heavy jobs they waited longer than on GitHub's
+machines. They decide whether a change may merge, so they also must not share
+anything with a job that ran a change's code. `light/` gives them runners of
+their own, with the label `af-ci-light`.
+
+A light runner starts a new container for every job and throws it away after it.
+The container has no folder, cache or Docker of another job, no privileges, at
+most 4 processors and 8 GB of memory, and a network that reaches the internet
+but not this machine, its other runners or Azure's identity address. The job
+cannot read the key the runner signs in to GitHub with. `light/check-job.sh`
+tries each of these, and `light/install.sh` starts nothing when one is possible.
+
+What this does not stop is somebody who can push a branch and sets out to break
+out of one of the privileged runners above. That reaches the whole machine.
+
+As root on the machine, with a registration token on stdin:
+
+```sh
+./light/install.sh 3
+```
+
+It builds nothing and touches no other runner. Then set the repository variable
+`AF_CI_LIGHT` to `on`. With any other value these jobs run at GitHub. Turn it
+off before `light/remove.sh`, because a job for a label nobody has waits a day.
+
 ## Who may run here
 
 Only pull requests from branches of this repository. The `machine` job in

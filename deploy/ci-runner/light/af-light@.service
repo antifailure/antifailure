@@ -1,0 +1,21 @@
+[Unit]
+Description=Antifailure light CI runner %i, a new container for every job
+After=docker.service network-online.target
+Requires=docker.service
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+# Without its network rules a runner does not start.
+ExecStartPre=/usr/local/lib/af-light/network.sh
+ExecStartPre=-/usr/local/lib/af-light/programs.sh
+ExecStartPre=-/usr/bin/docker rm -f af-light-%i
+ExecStart=/usr/local/lib/af-light/run.sh %i
+ExecStop=/usr/bin/docker stop -t 60 af-light-%i
+Restart=always
+RestartSec=2
+TimeoutStartSec=900
+TimeoutStopSec=90
+
+[Install]
+WantedBy=multi-user.target

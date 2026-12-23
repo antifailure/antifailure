@@ -95,6 +95,17 @@ jobs:
   # GitHub's as well, so a broken machine makes CI slower and never stops it.
   #
   # The repository variable AF_CI_MACHINE turns it off when it is not `on`.
+  #
+  # `light` is for the jobs that take seconds: the ones that add up results and
+  # the small checks. They have runners of their own on our machine, which start
+  # a new container for every job (deploy/ci-runner/light), because behind the
+  # heavy jobs they waited longer than at GitHub. The variable AF_CI_LIGHT sends
+  # them there when it is `on`. They go to GitHub when this job gave no answer,
+  # and when somebody runs them again, because our machine may be off by then.
+  #
+  # Every required check that waits for this job has an `if` that runs it after
+  # this job failed. GitHub skips it otherwise, and counts a required check that
+  # was skipped as passed. TestNoRequiredCheckCanBeSkipped holds that.
   machine:
     name: machine
     runs-on: ubuntu-latest
@@ -103,6 +114,7 @@ jobs:
       id-token: write
     outputs:
       label: ${{ steps.pick.outputs.label }}
+      light: ${{ steps.pick.outputs.light }}
     env:
       OURS: >-
         ${{ vars.AF_CI_MACHINE == 'on'
@@ -124,6 +136,7 @@ jobs:
         id: pick
         env:
           LOGIN: ${{ steps.login.outcome }}
+          LIGHT: ${{ vars.AF_CI_LIGHT }}
         run: |
           set -uo pipefail
           label=ubuntu-latest
@@ -134,7 +147,9 @@ jobs:
               echo "::warning title=Our CI machine did not start::this run uses GitHub's machines instead, which is slower and otherwise the same."
             fi
           fi
-          echo "label=$label" | tee -a "$GITHUB_OUTPUT"
+          light=ubuntu-latest
+          if [ "$label" = af-ci ] && [ "$LIGHT" = on ]; then light=af-ci-light; fi
+          printf '%s\n' "label=$label" "light=$light" | tee -a "$GITHUB_OUTPUT"
 
   # The original single engine job (31 minutes, timeout 45) was split into
   # parallel jobs so each runs under about 8 minutes, plus a build cache that
@@ -1170,9 +1185,10 @@ jobs:
 
   engine:
     name: engine
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.run_attempt == 1 && needs.machine.outputs.light || 'ubuntu-latest' }}
     timeout-minutes: 10
     needs:
+      - machine
       - engine-tests
       - engine-static
       - engine-lint
@@ -1223,7 +1239,8 @@ jobs:
   runner:
     name: runner
     needs: machine
-    runs-on: ${{ needs.machine.outputs.label }}
+    if: ${{ !cancelled() }}
+    runs-on: ${{ needs.machine.outputs.label || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1270,7 +1287,8 @@ jobs:
   www:
     name: www
     needs: machine
-    runs-on: ${{ needs.machine.outputs.label }}
+    if: ${{ !cancelled() }}
+    runs-on: ${{ needs.machine.outputs.label || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1872,9 +1890,9 @@ jobs:
 
   control-plane:
     name: control plane
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.run_attempt == 1 && needs.machine.outputs.light || 'ubuntu-latest' }}
     timeout-minutes: 10
-    needs: [control-plane-tests, control-plane-checks]
+    needs: [machine, control-plane-tests, control-plane-checks]
     if: ${{ !cancelled() }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -2071,9 +2089,10 @@ jobs:
   # stay blocking.
   edition-boundary:
     name: edition boundary
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.run_attempt == 1 && needs.machine.outputs.light || 'ubuntu-latest' }}
     timeout-minutes: 10
     needs:
+      - machine
       - edition-boundary-binary
     if: ${{ !cancelled() }}
     steps:
@@ -2358,9 +2377,10 @@ jobs:
 
   enterprise:
     name: enterprise
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.run_attempt == 1 && needs.machine.outputs.light || 'ubuntu-latest' }}
     timeout-minutes: 10
     needs:
+      - machine
       - enterprise-go
       - enterprise-web
     if: ${{ !cancelled() }}
@@ -2392,7 +2412,9 @@ jobs:
   # scan is its own job below, and this one no longer claims to be it.
   documents:
     name: the documents and the site tell the truth
-    runs-on: ubuntu-latest
+    needs: machine
+    if: ${{ !cancelled() }}
+    runs-on: ${{ github.run_attempt == 1 && needs.machine.outputs.light || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       # These four read what the deploy is built from: the hostnames the site is
@@ -2413,6 +2435,9 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: engine/go.mod
+          # A light runner keeps nothing, and a cache saved from it would push
+          # main's caches out of GitHub's limit.
+          cache: ${{ runner.environment == 'github-hosted' }}
           cache-dependency-path: engine/go.sum
 
       - name: The self-hosting inputs are the ones v1.0.0 promised
@@ -2491,7 +2516,9 @@ jobs:
   # arrangement that actually mattered.
   credentials:
     name: no credentials in the tree
-    runs-on: ubuntu-latest
+    needs: machine
+    if: ${{ !cancelled() }}
+    runs-on: ${{ github.run_attempt == 1 && needs.machine.outputs.light || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -2499,6 +2526,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: engine/go.mod
+          cache: ${{ runner.environment == 'github-hosted' }}
           cache-dependency-path: engine/go.sum
 
       - name: Nothing in the repository looks like a live credential
@@ -2512,8 +2540,9 @@ jobs:
     # Only on a pull request, because it needs one to read: the field list is
     # checked against a real pull request rather than against a fixture, and on
     # a push to main there is none to point at.
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
+    needs: machine
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+    runs-on: ${{ github.run_attempt == 1 && needs.machine.outputs.light || 'ubuntu-latest' }}
     timeout-minutes: 5
     # Reads only, and each one is a read this check makes: the pull request,
     # the check runs on its head, and the commit statuses on the same commit.
@@ -2530,6 +2559,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: engine/go.mod
+          cache: ${{ runner.environment == 'github-hosted' }}
           cache-dependency-path: engine/go.sum
 
       - name: Every field name the merge command uses is one the API has
@@ -2557,7 +2587,9 @@ jobs:
 
   authorship:
     name: commits are attributed to their author
-    runs-on: ubuntu-latest
+    needs: machine
+    if: ${{ !cancelled() }}
+    runs-on: ${{ github.run_attempt == 1 && needs.machine.outputs.light || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -3233,9 +3265,10 @@ jobs:
   # every pull request now, so a skip there means it did not check anything.
   blocking-lane:
     name: blocking lane
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.run_attempt == 1 && needs.machine.outputs.light || 'ubuntu-latest' }}
     timeout-minutes: 5
     needs:
+      - machine
       - engine
       - control-plane
       - runner
