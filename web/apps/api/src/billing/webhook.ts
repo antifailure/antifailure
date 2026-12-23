@@ -129,6 +129,10 @@ export interface StripeEvent {
   created: Date
   /** data.object, the thing the event is about. */
   object: Record<string, unknown>
+  /** data.previous_attributes, when the delivery carries one: what the fields
+   *  that changed said before. Absent on a replay, which stores the object
+   *  alone. */
+  previous?: Record<string, unknown>
 }
 
 /** Reads the envelope, or null when it is not one. Null rather than a throw:
@@ -147,12 +151,19 @@ export function parseStripeEvent(raw: string): StripeEvent | null {
   const id = typeof body.id === 'string' ? body.id : ''
   const type = typeof body.type === 'string' ? body.type : ''
   const created = typeof body.created === 'number' ? body.created : Number(body.created)
-  const data = body.data as { object?: unknown } | undefined
+  const data = body.data as { object?: unknown; previous_attributes?: unknown } | undefined
   const object = data?.object
   if (!id || !type || !Number.isFinite(created)) return null
   if (object === null || typeof object !== 'object' || Array.isArray(object)) return null
 
-  return { id, type, created: new Date(created * 1000), object: object as Record<string, unknown> }
+  const event: StripeEvent = {
+    id, type, created: new Date(created * 1000), object: object as Record<string, unknown>,
+  }
+  const previous = data?.previous_attributes
+  if (previous !== null && typeof previous === 'object' && !Array.isArray(previous)) {
+    event.previous = previous as Record<string, unknown>
+  }
+  return event
 }
 
 /** What one delivery did, for the response and for a log line. */
@@ -263,7 +274,7 @@ export async function handleStripeDelivery(
     // organization too. Take its lock before any entity lock, including the
     // event update's foreign-key check, to match reconciliation's order.
     await db.execute(sql`SELECT id FROM organizations WHERE id = ${orgId}::uuid FOR UPDATE`)
-    const applied = await apply(db, clock, config, orgId, event, analytics)
+    const applied = await apply(db, clock, config, orgId, customerId, event, analytics)
     await db.execute(sql`
       UPDATE billing_events
       SET org_id = ${orgId}::uuid, outcome = ${applied.outcome},
@@ -314,7 +325,7 @@ export async function resolvePending(
       created: row.event_created_at instanceof Date ? row.event_created_at : new Date(row.event_created_at),
       object: row.payload,
     }
-    const applied = await apply(db, clock, config, orgId, event, analytics)
+    const applied = await apply(db, clock, config, orgId, customerId, event, analytics)
     await db.execute(sql`
       UPDATE billing_events
       SET org_id = ${orgId}::uuid, outcome = ${applied.outcome},
@@ -352,6 +363,8 @@ async function apply(
   clock: Clock,
   config: StripeConfig,
   orgId: string,
+  /** The customer the caller's scoping was established for. */
+  customerId: string,
   event: StripeEvent,
   analytics: Analytics,
 ): Promise<Outcome> {
@@ -376,7 +389,7 @@ async function apply(
 
     case 'payment_method.attached':
     case 'payment_method.detached':
-      return writePaymentMethod(db, clock, orgId, event)
+      return writePaymentMethod(db, clock, orgId, customerId, event)
 
     case 'checkout.session.completed':
       return {
@@ -600,17 +613,17 @@ async function writePaymentMethod(
   db: Db,
   clock: Clock,
   orgId: string,
+  customerId: string,
   event: StripeEvent,
 ): Promise<Outcome> {
   const id = typeof event.object.id === 'string' ? event.object.id : ''
   if (!id) return { outcome: 'ignored', detail: 'the payment method has no id' }
 
-  // detached carries the customer it was detached FROM, and attached carries
-  // the one it was attached to. The scoping already proved which customer this
-  // delivery is about, so the column is written from that rather than from a
-  // field whose meaning changes with the event type.
-  const customerId = customerOf(event)
-  if (!customerId) return { outcome: 'ignored', detail: 'the payment method names no customer' }
+  // The customer is the one the caller's scoping proved this delivery is
+  // about, handed in rather than read off the object again. An attached
+  // payment method names its customer. A detached one names nobody, and on a
+  // replay the stored object is all there is, so reading the object here
+  // ignored every detach that had waited for its organization.
 
   const card = event.object.card as Record<string, unknown> | undefined
   const detached = event.type === 'payment_method.detached'
@@ -636,6 +649,12 @@ async function writePaymentMethod(
       last_event_at = excluded.last_event_at,
       updated_at = ${now}
     WHERE payment_methods.last_event_at < excluded.last_event_at
+       -- Stripe's times are whole seconds, so an attach and the detach that
+       -- follows it can carry the same one. A detached payment method cannot
+       -- be attached again, so on a tie the detach is the later of the two.
+       OR (payment_methods.last_event_at = excluded.last_event_at
+           AND excluded.detached_at IS NOT NULL
+           AND payment_methods.detached_at IS NULL)
     RETURNING id`)
 
   if (rows.length === 0) {
@@ -649,12 +668,26 @@ async function writePaymentMethod(
 /**
  * The Stripe customer an event is about.
  *
- * Every object this control plane acts on carries one, and Stripe sends it
- * either as an identifier or, when somebody expanded it, as an object. A reader
- * that assumed one shape would work until the day anybody turned expansion on.
+ * Every object this control plane acts on carries one, with the one exception
+ * handled below, and Stripe sends it either as an identifier or, when somebody
+ * expanded it, as an object. A reader that assumed one shape would work until
+ * the day anybody turned expansion on.
  */
 function customerOf(event: StripeEvent): string | null {
-  const raw = event.object.customer
+  const named = customerIn(event.object.customer)
+  if (named) return named
+  // A detached payment method is the one object that stops naming its
+  // customer in the very event that is about that customer. Stripe sends it as
+  // it stands after the detach, with `customer` null, and puts the customer it
+  // was taken from in previous_attributes. Read only for this event: anywhere
+  // else a previous customer is history rather than ownership, and filing an
+  // event under it would write into an organization the object has left.
+  if (event.type === 'payment_method.detached') return customerIn(event.previous?.customer)
+  return null
+}
+
+/** A customer as an identifier or as an expanded object, or null. */
+function customerIn(raw: unknown): string | null {
   if (typeof raw === 'string' && raw !== '') return raw
   if (raw !== null && typeof raw === 'object') {
     const id = (raw as { id?: unknown }).id
