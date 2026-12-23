@@ -261,7 +261,10 @@ export async function exchangeWorkflowIdentity(
         'grants access rather than the signature.',
     )
   }
-  if (rows.installedOrgs.length === 0) {
+  // The organization that holds the claim must itself be among those with a
+  // live installation. Two organizations can hold installations on one
+  // account, and each one's installation speaks only for that organization.
+  if (!rows.installedOrgs.includes(binding.org_id)) {
     throw new ExchangeRefused(
       'installation_suspended',
       403,
