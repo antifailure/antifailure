@@ -384,6 +384,31 @@ func (c *Client) Credentials(ctx context.Context, id string) (Credentials, error
 	return out, nil
 }
 
+// RotateCredentials gives a branch's database user a new password and waits
+// until the credentials call answers with it. Xata answers the request before
+// the rotation is done.
+func (c *Client) RotateCredentials(ctx context.Context, id string, current Credentials) error {
+	path := c.branchesPath() + "/" + url.PathEscape(id) + "/credentials/rotate"
+	if err := c.do(ctx, http.MethodPost, path, map[string]string{"username": current.Username}, nil); err != nil {
+		return err
+	}
+	for waited := time.Duration(0); ; waited += c.pollInterval() {
+		now, err := c.Credentials(ctx, id)
+		if err != nil {
+			return err
+		}
+		if now.Password != "" && now.Password != current.Password {
+			return nil
+		}
+		if waited >= c.pollTimeout() {
+			return fmt.Errorf("db.xata: branch %s still had its old password %s after Xata accepted a rotation", id, waited)
+		}
+		if err := c.sleep(ctx, c.pollInterval()); err != nil {
+			return err
+		}
+	}
+}
+
 // ConnectionString is the credentials call reduced to the one value the engine
 // hands an environment, as a secret.
 //

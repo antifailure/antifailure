@@ -180,33 +180,16 @@ func TestBranchingAMissingGoldenSaysMissingAndAnUnfinishedOneSaysUnverified(t *t
 }
 
 func TestBranchingIsIdempotentByEnvironment(t *testing.T) {
-	var creates atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPost {
-			creates.Add(1)
-		}
-		writeJSON(w, map[string]any{
-			"branches": []map[string]any{
-				{"id": "br-gold", "name": "af-gv-gv-20260101000000-abcd1234"},
-				{"id": "br-env", "name": "af-env-env-1", "parent_id": "br-gold"},
-			},
-			"annotations": map[string]any{
-				"br-gold": map[string]any{"value": map[string]string{
-					"antifailure-version": "gv_20260101000000_abcd1234",
-				}},
-				"br-env": map[string]any{"value": map[string]string{
-					"antifailure-env":  "env-1",
-					"antifailure-from": "gv_20260101000000_abcd1234",
-				}},
-			},
-		})
-	}))
-	defer srv.Close()
+	f := newFakeNeon(t)
+	f.branch("br-gold", "af-gv-g", "br-main", "of the golden")
+	f.branch("br-env", "af-env-env-1", "br-gold", "of the copy")
+	f.annotate("br-env", "antifailure-env", "env-1")
 
-	b, err := testProvider(t, srv.URL).Branch(context.Background(), "gv_20260101000000_abcd1234", "env-1")
+	b, err := f.provider().Branch(context.Background(), "g", "env-1")
 	require.NoError(t, err)
 	require.Equal(t, "br-env", b.ProviderRef)
-	require.Equal(t, int32(0), creates.Load(), "a second branch was created for an environment that had one")
+	require.Empty(t, f.created, "a second branch was created for an environment that had one")
+	require.Empty(t, f.resets, "a password somebody may be connected with was changed for nothing")
 }
 
 func TestTheConcurrencyLimitFailsFastRatherThanHanging(t *testing.T) {

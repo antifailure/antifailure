@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"strconv"
@@ -9,12 +10,13 @@ import (
 	"time"
 
 	"github.com/antifailure/antifailure/engine/pkg/provider"
+	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
-// databaseRelays are fixed byte relays, not a protocol that accepts a target.
-// PostgreSQL begins TLS with an SSLRequest before its ClientHello. Copying
-// bytes to the orchestrator's destination preserves that negotiation without
-// inspecting credentials, changing certificates or depending on TLS SNI.
+// databaseRelays go to one fixed address each, and pass on only a connection
+// that asks for the route's own database there. See database_opening.go.
+// Everything after the opening is copied byte for byte: no credential is
+// inspected and no certificate is changed.
 type databaseRelays struct {
 	listeners []net.Listener
 	cancel    context.CancelFunc
@@ -88,10 +90,9 @@ func (p *proxy) startDatabaseRelays(
 func (p *proxy) relayDatabase(ctx context.Context, client net.Conn, route provider.DatabaseRoute) {
 	defer func() { _ = client.Close() }()
 	started := time.Now()
-	host, port, _ := net.SplitHostPort(route.Upstream)
-	upstreamPort, _ := strconv.Atoi(port)
+	host, port := upstreamPort(route)
 	rec := record{
-		Event: "decision", Method: "CONNECT", Host: host, Port: upstreamPort,
+		Event: "decision", Method: "CONNECT", Host: host, Port: port,
 		Mode: "allow", Allowed: true, Via: "transparent",
 		HostOnly: true,
 		Reason:   "the orchestrator selected this fixed database endpoint",
@@ -119,5 +120,26 @@ func (p *proxy) relayDatabase(ctx context.Context, client net.Conn, route provid
 		_ = upstream.Close()
 	})
 	defer stop()
-	rec.Bytes = pipe(client, upstream)
+	_ = client.SetDeadline(time.Now().Add(databaseOpeningTimeout))
+	_ = upstream.SetDeadline(time.Now().Add(databaseOpeningTimeout))
+	sent, finished, err := openDatabase(client, upstream, route)
+	rec.Bytes = sent
+	if err != nil {
+		rec.Error = err.Error()
+		var refused *refusedDatabase
+		if errors.As(err, &refused) {
+			rec.Mode, rec.Allowed, rec.Reason, rec.Error = string(schema.ModeBlock), false, refused.reason, ""
+			if refused.asked != "" {
+				rec.Host = refused.asked
+			}
+			refuseDatabase(client, refused)
+		}
+		return
+	}
+	if finished {
+		return
+	}
+	_ = client.SetDeadline(time.Time{})
+	_ = upstream.SetDeadline(time.Time{})
+	rec.Bytes += pipe(client, upstream)
 }

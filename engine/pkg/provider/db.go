@@ -122,6 +122,11 @@ type Caps struct {
 	// itself. The engine still runs its own verification scan afterwards,
 	// because a provider's masking is a claim and verification is a check.
 	ProviderMasking bool
+	// SharedAddress reports that the provider answers for many databases at
+	// one network address and picks one from what the client says, as Neon does
+	// from the server name in TLS. An environment's traffic then goes through
+	// only when it names the environment's own branch.
+	SharedAddress bool
 	// PooledEndpoints reports whether ConnPooled is available.
 	PooledEndpoints bool
 	// Subsetting reports whether the provider can start a refresh from an

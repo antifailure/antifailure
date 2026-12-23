@@ -31,8 +31,9 @@ neither can be discovered from the other, so a manifest with one of them is
 refused when it is validated rather than left to fail at the first refresh.
 
 `database.api_key_env` names the variable holding an API key with the
-`branch:read`, `branch:write` and `credentials:read` scopes. The third is the
-one that returns a branch's connection string. It defaults to `XATA_API_KEY`.
+`branch:read`, `branch:write`, `credentials:read` and `credentials:write`
+scopes. The third is the one that returns a branch's connection string, and the
+fourth gives a copy a password of its own. It defaults to `XATA_API_KEY`.
 
 `database.version` has to be the major your project's root branch runs. A
 candidate inherits its parent's image, so a refresh asks the candidate's server
@@ -63,6 +64,16 @@ The attestation, the rules hash and the provenance are written into a
 so whoever holds an environment can read what was scanned and what was found.
 Xata's branch object has no annotation map, and its one free text field holds a
 golden version identifier and cannot hold an attestation.
+
+## What keeps an environment away from production
+
+Xata does not say whether a child branch starts with its parent's password. So
+the provider compares the two. A golden or an environment that opens with the
+password of a branch above it is given a new one, on that branch only, before
+anything connects. A key without `credentials:write` is refused at that point.
+The environment's database connection also goes through a relay that refuses a
+connection asking for any other database than its own copy, and writes what was
+asked for into the egress log.
 
 ## What is declared, and why
 

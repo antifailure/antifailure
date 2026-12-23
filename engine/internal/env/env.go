@@ -2169,7 +2169,8 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 		switch {
 		case !isLocalBranch:
 			var nerr error
-			insideURL, insideMigrateURL, databaseRoutes, nerr = relayDatabaseURLs(dbURL, migrateURL, o.opts.Manifest.Egress)
+			insideURL, insideMigrateURL, databaseRoutes, nerr = relayDatabaseURLs(
+				dbURL, migrateURL, o.opts.Manifest.Egress, s.dbProv.Capabilities().SharedAddress)
 			return nerr
 		case !s.runtime.Capabilities().AttachesLocalDatabase:
 			// A database that is a container on this machine and a runtime that

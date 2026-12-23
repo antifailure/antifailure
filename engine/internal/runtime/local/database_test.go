@@ -196,11 +196,11 @@ func TestDatabaseRelayRealPostgresTLSAndContainment(t *testing.T) {
 			httpCA, err := envcert.Generate("http-"+owner, time.Now())
 			require.NoError(t, err)
 			upstream := relayPostgres(t, ctx, cli, edge.Network.ID, owner, databaseCA)
-			routes := []provider.DatabaseRoute{{Port: 45000, Upstream: net.JoinHostPort(upstream, "5432")}, {Port: 45002, Upstream: net.JoinHostPort(upstream, "5432")}}
+			routes := []provider.DatabaseRoute{{Port: 45000, Upstream: net.JoinHostPort(upstream, "5432"), ServerName: relayFixtureHostname}, {Port: 45002, Upstream: net.JoinHostPort(upstream, "5432"), ServerName: relayFixtureHostname}}
 			forgedURL := ""
 			if inspectionCA {
 				forged := relayPostgres(t, ctx, cli, edge.Network.ID, owner, httpCA)
-				routes = append(routes, provider.DatabaseRoute{Port: 45001, Upstream: net.JoinHostPort(forged, "5432")})
+				routes = append(routes, provider.DatabaseRoute{Port: 45001, Upstream: net.JoinHostPort(forged, "5432"), ServerName: relayFixtureHostname})
 				forgedURL = relayURL(relayFixtureHostname, 45001, "af_relay_app", "verify-full")
 			}
 			query := "SELECT value || '|' || current_user || '|' || (SELECT ssl::text FROM pg_stat_ssl WHERE pid=pg_backend_pid()) FROM af_relay_migrated"
@@ -261,7 +261,7 @@ exec tail -f /dev/null`
 			}, time.Minute, 200*time.Millisecond)
 			assert.Contains(t, output, "AF-DB-NONROOT")
 			assert.Contains(t, output, "AF-DB-GOOD:migrated|af_relay_app|true")
-			assert.Contains(t, output, "AF-DB-ALIAS:migrated|af_relay_app|true", "changing the client hostname selected another destination")
+			assert.Contains(t, output, "AF-DB-ALIAS:failed", "the relay passed on a connection that asked for another database")
 			assert.Contains(t, output, "AF-DB-DIRECT:contained")
 			if inspectionCA {
 				assert.Contains(t, output, "AF-DB-FORGERY:refused", "the sidecar's HTTP CA authenticated a database server")
