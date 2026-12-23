@@ -15,8 +15,10 @@ import { sql } from 'drizzle-orm'
 import type { Db } from '@antifailure/db'
 import { router, orgProcedure, audit, type OrgContext } from '../trpc.ts'
 import { AddressRefused } from '../alerts/address.ts'
-import { isTimeZone, nextFireAt } from '../alerts/schedule.ts'
-import { enqueue, runsUrl, sealDestination } from '../alerts/store.ts'
+import { canonicalTimeZone, nextFireAt } from '../alerts/schedule.ts'
+import {
+  enqueue, lockAlerts, MAX_ORG_CHANNELS, MAX_ORG_TIMERS, runsUrl, sealDestination, stoppedBecause,
+} from '../alerts/store.ts'
 import { workflowFile } from './dispatch.ts'
 
 /** Channels one repository may have. */
@@ -26,6 +28,14 @@ const repository = z.string().min(1).max(255)
 
 const refuse = (code: 'BAD_REQUEST' | 'NOT_FOUND' | 'PRECONDITION_FAILED', message: string): TRPCError =>
   new TRPCError({ code, message })
+
+/** Before anything is added or sent: one at a time for an organization, and not
+ *  while it is suspended or being deleted. */
+async function openForChanges(db: Db, orgId: string): Promise<void> {
+  await lockAlerts(db, orgId)
+  const why = await stoppedBecause(db, orgId)
+  if (why !== null) throw refuse('PRECONDITION_FAILED', `${why} Its timers and alerts cannot be changed.`)
+}
 
 async function repositoryNamed(db: Db, fullName: string): Promise<{ id: string; default_branch: string }> {
   const [row] = await db.execute<{ id: string; default_branch: string }>(sql`
@@ -140,7 +150,8 @@ export const alertsRouter = router({
       repository,
       /** On the clock of timeZone, such as 02:30. */
       time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'a time such as 02:30'),
-      timeZone: z.string().min(1).max(64).refine(isTimeZone, 'the name of a time zone, such as Europe/Berlin'),
+      timeZone: z.string().max(64).refine(
+        (name) => canonicalTimeZone(name) !== null, 'the name of a time zone, such as Europe/Berlin'),
       /** Names out of the manifest. Empty means all of them. The workflow file
        *  takes them as one list with commas, so a name cannot have one in it. */
       workflows: z.array(z.string().trim().min(1).max(200).regex(/^[^,]*$/, 'a name without a comma')).max(50).default([]),
@@ -150,14 +161,22 @@ export const alertsRouter = router({
       const c = ctx as OrgContext
       const atMinute = Number(input.time.slice(0, 2)) * 60 + Number(input.time.slice(3))
       const now = c.clock.now()
-      const nextAt = nextFireAt(atMinute, input.timeZone, now)
+      const timeZone = canonicalTimeZone(input.timeZone)!
+      const nextAt = nextFireAt(atMinute, timeZone, now)
       return c.pool.withTenant(c.tenant, async (db) => {
+        await openForChanges(db, c.actor.orgId)
         const repo = await repositoryNamed(db, input.repository)
+        const [others] = await db.execute<{ n: number }>(sql`
+          SELECT count(*)::int AS n FROM check_schedules
+          WHERE org_id = ${c.actor.orgId} AND repository_id <> ${repo.id}`)
+        if (others!.n >= MAX_ORG_TIMERS) {
+          throw refuse('PRECONDITION_FAILED', `An organization can have ${MAX_ORG_TIMERS} timers. Turn one off first.`)
+        }
         await db.execute(sql`
           INSERT INTO check_schedules
             (org_id, repository_id, at_minute, time_zone, workflows, workflow_file,
              next_fire_at, created_by)
-          VALUES (${c.actor.orgId}, ${repo.id}, ${atMinute}, ${input.timeZone},
+          VALUES (${c.actor.orgId}, ${repo.id}, ${atMinute}, ${timeZone},
                   ${sql.param(input.workflows)}::text[], ${input.workflowFile},
                   ${nextAt.toISOString()}::timestamptz, ${c.actor.userId})
           ON CONFLICT (repository_id) DO UPDATE SET
@@ -168,7 +187,7 @@ export const alertsRouter = router({
         await audit(db, c, {
           action: 'alerts.timer_set', targetType: 'repository', targetId: input.repository,
           detail: {
-            time: input.time, timeZone: input.timeZone, workflows: input.workflows,
+            time: input.time, timeZone, workflows: input.workflows,
           },
         })
         return { nextAt: nextAt.toISOString() }
@@ -226,11 +245,16 @@ export const alertsRouter = router({
         }
       }
       return c.pool.withTenant(c.tenant, async (db) => {
+        await openForChanges(db, c.actor.orgId)
         const repo = await repositoryNamed(db, input.repository)
-        const [count] = await db.execute<{ n: number }>(sql`
-          SELECT count(*)::int AS n FROM alert_channels WHERE repository_id = ${repo.id}`)
-        if (count!.n >= MAX_CHANNELS) {
+        const [count] = await db.execute<{ here: number; all: number }>(sql`
+          SELECT count(*) FILTER (WHERE repository_id = ${repo.id})::int AS here, count(*)::int AS all
+          FROM alert_channels WHERE org_id = ${c.actor.orgId}`)
+        if (count!.here >= MAX_CHANNELS) {
           throw refuse('PRECONDITION_FAILED', `A repository can have ${MAX_CHANNELS} places to send results. Remove one first.`)
+        }
+        if (count!.all >= MAX_ORG_CHANNELS) {
+          throw refuse('PRECONDITION_FAILED', `An organization can have ${MAX_ORG_CHANNELS} places to send results. Remove one first.`)
         }
         if (input.kind === 'mail') {
           const member = await db.execute(sql`SELECT 1 FROM members WHERE user_id = ${input.userId!}::uuid`)
@@ -277,6 +301,7 @@ export const alertsRouter = router({
     .mutation(async ({ ctx, input }) => {
       const c = ctx as OrgContext
       return c.pool.withTenant(c.tenant, async (db) => {
+        await openForChanges(db, c.actor.orgId)
         const [channel] = await db.execute<{ repository: string; branch: string; waiting: boolean }>(sql`
           SELECT r.full_name AS repository, coalesce(c.branch, r.default_branch) AS branch,
                  EXISTS (SELECT 1 FROM alert_messages m

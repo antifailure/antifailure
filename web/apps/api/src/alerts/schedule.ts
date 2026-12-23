@@ -8,29 +8,31 @@
 const HOUR_MS = 60 * 60 * 1000
 const DAY_MS = 24 * HOUR_MS
 
-const formats = new Map<string, Intl.DateTimeFormat>()
+/** One format for each time zone there is, by the name Intl gives it. Intl takes
+ *  a name in any mix of letter cases, so a key somebody typed would let this grow
+ *  without an end. Exported so that a test can count it. */
+export const formats = new Map<string, Intl.DateTimeFormat>()
 
 function formatFor(timeZone: string): Intl.DateTimeFormat {
-  let format = formats.get(timeZone)
-  if (!format) {
-    format = new Intl.DateTimeFormat('en-US', {
-      timeZone, hourCycle: 'h23',
-      year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric',
-    })
-    formats.set(timeZone, format)
-  }
+  const known = formats.get(timeZone)
+  if (known) return known
+  const format = new Intl.DateTimeFormat('en-US', {
+    timeZone, hourCycle: 'h23',
+    year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric',
+  })
+  formats.set(format.resolvedOptions().timeZone, format)
   return format
 }
 
-/** Whether this is the name of a time zone, such as Europe/Berlin. An offset such
- *  as +02:00 is not one, because it is wrong for half of the year. */
-export function isTimeZone(name: string): boolean {
-  if (!/^[A-Za-z][A-Za-z0-9_+/-]*$/.test(name)) return false
+/** The one name of a time zone, such as Europe/Berlin for EUROPE/berlin, or null
+ *  when there is no such zone. An offset such as +02:00 is not a zone, because it
+ *  is wrong for half of the year. This is what is stored. */
+export function canonicalTimeZone(name: string): string | null {
+  if (!/^[A-Za-z][A-Za-z0-9_+/-]{0,63}$/.test(name)) return null
   try {
-    formatFor(name)
-    return true
+    return new Intl.DateTimeFormat('en-US', { timeZone: name }).resolvedOptions().timeZone
   } catch {
-    return false
+    return null
   }
 }
 

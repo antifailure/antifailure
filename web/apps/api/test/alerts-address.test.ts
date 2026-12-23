@@ -9,7 +9,7 @@ import { after, before, beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { AddressRefused, isPublicAddress, readWebhookAddress } from '../src/alerts/address.ts'
 import { createSender, SendFailed, signatureOf } from '../src/alerts/send.ts'
-import { nextFireAt, isTimeZone } from '../src/alerts/schedule.ts'
+import { canonicalTimeZone, formats, nextFireAt } from '../src/alerts/schedule.ts'
 import { slackPayload, mailMessage, type AlertBody } from '../src/alerts/message.ts'
 import { RECEIVER_HOST, startReceiver, type Receiver } from './alertreceiver.ts'
 
@@ -195,8 +195,23 @@ describe('when a timer is due', () => {
     it(why, () => assert.equal(next(at, zone, after), want))
   }
   it('knows a time zone from something else', () => {
-    for (const good of ['UTC', 'Europe/Berlin', 'America/Argentina/Buenos_Aires']) assert.equal(isTimeZone(good), true, good)
-    for (const bad of ['', 'Mars/Base', '+02:00', 'Europe/Berlin; DROP']) assert.equal(isTimeZone(bad), false, bad)
+    assert.equal(canonicalTimeZone('EUROPE/berlin'), 'Europe/Berlin')
+    assert.equal(canonicalTimeZone('UTC'), 'UTC')
+    for (const bad of ['', 'Mars/Base', '+02:00', 'Europe/Berlin; DROP', 'E'.repeat(65)]) {
+      assert.equal(canonicalTimeZone(bad), null, bad)
+    }
+  })
+  it('a thousand spellings of one time zone are kept once', () => {
+    const letters = [...'Pacific/Chatham']
+    const spellings = new Set(Array.from({ length: 1000 }, (_, n) =>
+      letters.map((c, i) => ((n >> ((i < 7 ? i : i - 1) % 10)) & 1 ? c.toUpperCase() : c.toLowerCase())).join('')))
+    assert.ok(spellings.size > 900)
+    const before = formats.size
+    for (const zone of spellings) {
+      assert.equal(canonicalTimeZone(zone), 'Pacific/Chatham')
+      nextFireAt(0, zone, new Date('2026-06-01T00:00:00Z'))
+    }
+    assert.equal(formats.size, before + 1)
   })
 })
 

@@ -68,7 +68,7 @@ const WORKLOAD = "/load?workload=workload-0";
 /** The pages a row in a list leads to, and the list it is in. */
 const FROM_A_ROW = { [ENVIRONMENT]: "/environments", [RUN]: "/runs", [WORKLOAD]: "/load" };
 const PAGES = [
-  "/environments", ENVIRONMENT, "/runs", RUN, PULL_REQUEST, "/load", WORKLOAD, "/masking",
+  "/environments", ENVIRONMENT, "/runs", RUN, PULL_REQUEST, "/load", WORKLOAD, "/alerts", "/masking",
   "/network", "/audit", "/members", "/plan", "/keys", "/settings",
 ];
 

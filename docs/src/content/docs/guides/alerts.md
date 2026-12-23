@@ -51,6 +51,8 @@ The address is encrypted when you save it, and nobody can read it back. The page
 shows its host and its last four characters. Press **Send a test** to see a
 message arrive.
 
+An organization can have 50 timers and 50 addresses, and a repository 10 addresses.
+
 ## When a message is sent
 
 You get one message when:
@@ -137,6 +139,10 @@ Answer with any status from 200 to 299 within ten seconds. For anything else
 Antifailure tries again after 30 seconds, then less and less often, up to every 30
 minutes. It gives up on a message after a day. Messages arrive in the order they
 were written, so later ones wait for the first.
+
+Nothing starts and nothing is sent while your organization is suspended. The settings
+stay, and a message that was waiting goes when the suspension ends. When you delete
+your organization, its timers and addresses are removed together with its keys.
 
 Antifailure sends only to public addresses. It refuses an address inside a private
 network, also when a public name points at one. It does not follow a redirect.

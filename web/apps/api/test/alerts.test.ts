@@ -19,6 +19,9 @@
 //   the run reports after that              a message that it is good again
 //   the end before the start                the end stands
 //   the server stops while it asks GitHub   it asks again, for the same run
+//   a receiver never answers, a timer due   the timer starts in time
+//   suspended while a message waits         nothing is sent until it is lifted
+//   deleted while a message waits           nothing is sent, and it is taken away
 //
 // Results arrive the way an engine sends them, over /v1/events. Nothing here
 // writes a verdict into the database.
@@ -34,7 +37,11 @@ import { startReceiver, RECEIVER_HOST, type Receiver } from './alertreceiver.ts'
 import { GitHubUnavailable } from '../src/auth/github.ts'
 import { keyringFrom } from '../src/providers/seal.ts'
 import { reseal } from '../src/providers/reseal.ts'
-import { KEEP_TRYING_MS, LATEST_START_MS, runAlertsOnce, startAlertsWorker, type AlertDeps } from '../src/alerts/worker.ts'
+import {
+  BUDGET_MS, KEEP_TRYING_MS, LATEST_START_MS, runAlertsOnce, runTimersOnce, startAlertsWorker, type AlertDeps,
+} from '../src/alerts/worker.ts'
+import { MAX_ORG_CHANNELS, MAX_ORG_TIMERS } from '../src/alerts/store.ts'
+import { advanceDeletion } from '../src/enterprise/deletion.ts'
 import { START_WAIT_MS } from '../src/alerts/scheduled.ts'
 
 const hasDatabase = await available()
@@ -99,7 +106,10 @@ describe('the timer and the alerts', {
     for (const o of orgs.splice(0)) await dropOrg(h.admin, o.orgId)
   })
 
-  const pass = (): Promise<void> => runAlertsOnce(deps)
+  const pass = async (with_: AlertDeps = deps): Promise<void> => {
+    await runTimersOnce(with_)
+    await runAlertsOnce(with_)
+  }
 
   async function ok(path: string, input: unknown, session = owner, type: 'query' | 'mutation' = 'mutation'): Promise<any> {
     const res = await callProcedure(h, session, path, type, input)
@@ -370,12 +380,12 @@ describe('the timer and the alerts', {
 
   it('one channel that is down does not hold up another', async () => {
     await webhook()
-    const { id } = await webhook()
+    await webhook()
     await result({ pay: 'fail' })
     let calls = 0
     await runAlertsOnce({ ...deps, send: async (m) => { if (calls++ === 0) throw new Error('down'); await deps.send(m) }, log: () => {} })
     assert.equal(receiver.received.length, 1)
-    assert.equal((await get()).channels.find((c: any) => c.id === id).lastMessage.state, 'sent')
+    assert.deepEqual((await get()).channels.map((c: any) => c.lastMessage.state).sort(), ['sent', 'waiting'])
   })
 
   it('Slack gets text, and a member gets a mail', async () => {
@@ -413,6 +423,10 @@ describe('the timer and the alerts', {
   // -------------------------------------------------------------------------
   // The timer
   // -------------------------------------------------------------------------
+
+  const suspend = () => h.admin`
+    UPDATE organizations SET suspended_at = now(), suspended_reason = 'testing' WHERE id = ${org.orgId}`
+  const lift = () => h.admin`UPDATE organizations SET suspended_at = NULL WHERE id = ${org.orgId}`
 
   /** Sets a timer two minutes from now and returns when it is due. */
   async function timer(workflows: string[] = []): Promise<Date> {
@@ -479,12 +493,14 @@ describe('the timer and the alerts', {
     until(new Date(due.getTime() + 3 * DAY + HOUR))
     // The first pass is the one a server makes when it starts.
     const worker = startAlertsWorker(deps)
+    await eventually('the note of the missed run', async () => (await runs()).length > 0)
     await worker.stop()
     assert.equal(mine().length, 0, 'three days late is not run')
     assert.equal((await runs()).length, 1)
 
     until(new Date(due.getTime() + 4 * DAY + HOUR))
     const restarted = startAlertsWorker(deps)
+    await eventually('the run', () => mine().length > 0)
     await restarted.stop()
     assert.equal(mine().length, 1, 'one hour late is run')
   })
@@ -521,17 +537,43 @@ describe('the timer and the alerts', {
 
   it('a suspended organization does not start a run', async () => {
     const due = await timer()
-    await h.admin`UPDATE organizations SET suspended_at = now(), suspended_reason = 'testing' WHERE id = ${org.orgId}`
+    await suspend()
     until(due)
     await pass()
     assert.equal(mine().length, 0)
-    assert.match((await runs())[0].detail, /suspended.*testing/)
+    assert.equal((await runs()).length, 0)
+    // The day it is lifted, the timer goes on from there.
+    await lift()
+    await pass()
+    assert.equal(mine().length, 0)
+    until(new Date(due.getTime() + DAY))
+    await pass()
+    assert.equal(mine().length, 1)
+  })
+
+  it('a run that was written before the suspension does not start after it', async () => {
+    const due = await timer()
+    until(due)
+    const real = h.github.dispatchWorkflow
+    try {
+      h.github.dispatchWorkflow = async () => { throw new GitHubUnavailable('down', { mayHaveActed: false }) }
+      await pass()
+    } finally {
+      h.github.dispatchWorkflow = real
+    }
+    await suspend()
+    h.clock.advance(HOUR)
+    await pass()
+    await lift()
+    await pass()
+    assert.equal(mine().length, 0)
+    assert.deepEqual([(await runs())[0].state, (await runs())[0].detail], ['not_started', 'This organization is suspended.'])
   })
 
   it('a plan that does not include the hosted service does not start a run', async () => {
     const due = await timer()
     until(due)
-    await runAlertsOnce({ ...deps, hostedRequiredPlan: 'enterprise' })
+    await pass({ ...deps, hostedRequiredPlan: 'enterprise' })
     assert.equal(mine().length, 0)
     assert.equal((await runs())[0].state, 'not_started')
   })
@@ -713,6 +755,198 @@ describe('the timer and the alerts', {
   })
 
   // -------------------------------------------------------------------------
+  // One organization and the others
+  // -------------------------------------------------------------------------
+
+  /** A sender that never comes back for this organization's receiver. */
+  function deadSender(): { deps: AlertDeps; hanging: Promise<void>; release: () => void } {
+    let begun = (): void => {}
+    let release = (): void => {}
+    const hanging = new Promise<void>((done) => { begun = done })
+    const released = new Promise<void>((done) => { release = done })
+    return {
+      hanging, release: () => release(),
+      deps: {
+        ...deps,
+        send: async (m) => {
+          if (!m.url.pathname.startsWith('/dead')) return deps.send(m)
+          begun()
+          await released
+          throw new Error('released')
+        },
+        log: () => {},
+      },
+    }
+  }
+  const deadChannel = () => ok('alerts.addChannel', {
+    repository: org.repository, kind: 'webhook', address: `https://${RECEIVER_HOST}:${receiver.port}/dead-abcd`,
+  })
+  async function eventually(what: string, is: () => boolean | Promise<boolean>): Promise<void> {
+    const end = Date.now() + 5_000
+    while (!(await is())) {
+      assert.ok(Date.now() < end, `${what} did not happen in five seconds`)
+      await new Promise((r) => setTimeout(r, 20))
+    }
+  }
+
+  it('ORDER a receiver that never answers, and a timer of another organization that is due: it starts in time', async () => {
+    await deadChannel()
+    await result({ pay: 'fail' })
+    const dead = deadSender()
+    const worker = startAlertsWorker(dead.deps, 25)
+    try {
+      await dead.hanging
+      org = await newOrg('neighbour')
+      owner = await signInAs(h, org, 'owner')
+      until(await timer())
+      await eventually('the run of the other organization', () => mine().length === 1)
+    } finally {
+      dead.release()
+      await worker.stop()
+    }
+  })
+
+  it('a receiver that never answers does not keep a message from another organization', async () => {
+    await deadChannel()
+    await result({ pay: 'fail' })
+    org = await newOrg('neighbour')
+    owner = await signInAs(h, org, 'owner')
+    token = await engineToken(org)
+    await webhook()
+    await result({ pay: 'fail' })
+    const dead = deadSender()
+    const sending = runAlertsOnce(dead.deps)
+    try {
+      await dead.hanging
+      await eventually('the message of the other organization', () => receiver.received.length === 1)
+    } finally {
+      dead.release()
+      await sending
+    }
+  })
+
+  it('an organization full of dead receivers is left after its time, and the next pass begins with the rest', async () => {
+    const ids: string[] = []
+    for (let i = 0; i < 8; i += 1) ids.push((await webhook()).id)
+    await result({ pay: 'fail' })
+    let calls = 0
+    const slow: AlertDeps = {
+      ...deps, log: () => {},
+      send: async () => { calls += 1; h.clock.advance(BUDGET_MS / 2); throw new Error('no answer') },
+    }
+    await runAlertsOnce(slow)
+    assert.ok(calls >= 2 && calls < 8, `${calls} sends in one pass`)
+    const tried = async (): Promise<number> => (await h.admin`
+      SELECT 1 FROM alert_messages WHERE org_id = ${org.orgId} AND attempts > 0`).length
+    for (let before = await tried(); before < 8; before = await tried()) {
+      // By now the ones that failed are due again as well.
+      h.clock.advance(HOUR)
+      await runAlertsOnce(slow)
+      assert.ok((await tried()) >= Math.min(8, before + 2), 'the pass began with the ones that had failed')
+    }
+  })
+
+  it('ORDER two workers at once: one run and one message for each organization', async () => {
+    const all: Org[] = []
+    for (const label of ['one', 'two', 'three']) {
+      org = await newOrg(label)
+      all.push(org)
+      owner = await signInAs(h, org, 'owner')
+      token = await engineToken(org)
+      await webhook()
+      await result({ pay: 'fail' })
+      await timer()
+    }
+    h.clock.advance(3 * MINUTE)
+    const workers = [startAlertsWorker(deps, 10), startAlertsWorker(deps, 10)]
+    const started = () => h.github.dispatches.filter((d) => all.some((o) => o.repository === d.repository)).length
+    await eventually('three runs and three messages', () => started() >= 3 && receiver.received.length >= 3)
+    await new Promise((r) => setTimeout(r, 300))
+    await Promise.all(workers.map((w) => w.stop()))
+    assert.equal(started(), 3)
+    assert.equal(receiver.received.length, 3)
+  })
+
+  it('ORDER suspended while a message waits: nothing is sent, and it goes when the suspension is lifted', async () => {
+    await webhook()
+    receiver.answer = 503
+    await result({ pay: 'fail' })
+    await pass()
+    receiver.received.length = 0
+    receiver.answer = 200
+    await suspend()
+    h.clock.advance(HOUR)
+    await pass()
+    assert.equal(receiver.received.length, 0)
+    const refused = await callProcedure(h, owner, 'alerts.addChannel', 'mutation',
+      { repository: org.repository, kind: 'webhook', address: 'https://receiver.example/x' })
+    assert.equal(errorCode(refused.body), 'PRECONDITION_FAILED')
+    await lift()
+    await pass()
+    assert.equal(receiver.received.length, 1)
+  })
+
+  it('ORDER deleted while a message waits: nothing is sent, and the address and the timer are taken away and counted', async () => {
+    await webhook()
+    await webhook('release')
+    const due = await timer()
+    receiver.answer = 503
+    await result({ pay: 'fail' })
+    await pass()
+    receiver.received.length = 0
+    receiver.answer = 200
+    // Not suspended, to show that the deletion alone is enough.
+    await h.admin`
+      INSERT INTO organization_deletions (org_id, org_slug, org_name, requested_by_label)
+      VALUES (${org.orgId}, ${org.slug}, 'alerts', 'the test')`
+    until(new Date(due.getTime() + HOUR))
+    await pass()
+    assert.equal(receiver.received.length, 0)
+    assert.equal(mine().length, 0)
+
+    const deletion = { pool: h.pool, clock: h.clock, github: h.github, stripe: null, log: () => {} }
+    const revoked = async () => (await h.admin<{ detail: any }[]>`
+      SELECT detail FROM audit_entries
+      WHERE org_id = ${org.orgId} AND action = 'organization.deletion_revoked_credentials'`)[0]?.detail
+    for (let i = 0; i < 4 && !(await revoked()); i += 1) await advanceDeletion(deletion, org.orgId)
+    assert.equal((await revoked()).alertAddresses, 2)
+    assert.equal((await revoked()).timers, 1)
+    for (const table of ['alert_channels', 'alert_messages', 'check_schedules']) {
+      assert.equal((await h.admin`SELECT 1 FROM ${h.admin(table)} WHERE org_id = ${org.orgId}`).length, 0, table)
+    }
+  })
+
+  it('an organization has a limit, and two people who add the last one at once do not pass it', async () => {
+    await h.admin`
+      INSERT INTO repositories (org_id, full_name)
+      SELECT ${org.orgId}, ${org.slug} || '/more-' || n FROM generate_series(1, ${MAX_ORG_TIMERS - 1}) n`
+    await h.admin`
+      INSERT INTO check_schedules (org_id, repository_id, at_minute, time_zone, next_fire_at)
+      SELECT org_id, id, 0, 'UTC', '2100-01-01' FROM repositories WHERE org_id = ${org.orgId} AND id <> ${org.repoId}`
+    await h.admin`
+      INSERT INTO alert_channels (org_id, repository_id, kind, user_id)
+      SELECT org_id, id, 'mail', ${owner.userId} FROM repositories
+      WHERE org_id = ${org.orgId} AND id <> ${org.repoId} LIMIT ${MAX_ORG_CHANNELS - 1}`
+    await h.admin`INSERT INTO repositories (org_id, full_name) VALUES (${org.orgId}, ${`${org.slug}/last`})`
+    const codes = async (path: string, input: object) => (await Promise.all(
+      [org.repository, `${org.slug}/last`].map((repository) =>
+        callProcedure(h, owner, path, 'mutation', { repository, ...input }))))
+      .map((r) => errorCode(r.body)).sort()
+    assert.deepEqual(await codes('alerts.setTimer', { time: '02:30', timeZone: 'UTC' }), ['PRECONDITION_FAILED', null])
+    assert.deepEqual(await codes('alerts.addChannel', { kind: 'webhook', address: 'https://receiver.example/x' }),
+      ['PRECONDITION_FAILED', null])
+    const [n] = await h.admin<{ timers: number; channels: number }[]>`
+      SELECT (SELECT count(*)::int FROM check_schedules WHERE org_id = ${org.orgId}) AS timers,
+             (SELECT count(*)::int FROM alert_channels WHERE org_id = ${org.orgId}) AS channels`
+    assert.deepEqual({ ...n }, { timers: MAX_ORG_TIMERS, channels: MAX_ORG_CHANNELS })
+  })
+
+  it('a time zone is stored by its one name', async () => {
+    await ok('alerts.setTimer', { repository: org.repository, time: '02:30', timeZone: 'eUROPE/bERLIN' })
+    assert.equal((await get()).timer.timeZone, 'Europe/Berlin')
+  })
+
+  // -------------------------------------------------------------------------
   // Who may see and change it
   // -------------------------------------------------------------------------
 
@@ -738,7 +972,7 @@ describe('the timer and the alerts', {
       UPDATE alert_channels SET (ciphertext, nonce) =
         (SELECT ciphertext, nonce FROM alert_channels WHERE id = ${id}) WHERE id = ${other.id}`
     await result({ pay: 'fail' }, { branch: 'release' })
-    await runAlertsOnce({ ...deps, log: () => {} })
+    await pass({ ...deps, log: () => {} })
     assert.equal(receiver.received.length, 0)
   })
 

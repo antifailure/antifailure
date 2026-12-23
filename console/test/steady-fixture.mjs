@@ -152,6 +152,13 @@ const busy = {
   "subscriptions.invoices": { invoices: times(5, (i) => ({ stripe_invoice_id: `in_${i}`, number: `AF-00${i}`, status: "paid", amount_due: "49900", amount_paid: "49900", currency: "usd", hosted_invoice_url: "https://example.com/invoice", created_at: at(i * 30) })) },
   "workloads.list": times(8, (i) => ({ id: `w${i}`, slug: `workload-${i}`, name: `Checkout mix ${i}`, kind: "observed_load", description: null, repository, archived_at: null, created_at: at(i), latest_version: 2, runs: "12", last_state: "succeeded", last_verdict: "pass", last_run_at: at(i) })),
   "workloads.runs": times(10, (i) => ({ id: `wr${i}`, workload_slug: `workload-${i}`, kind: "observed_load", version: 2, state: "succeeded", verdict: "pass", env_id: `pr-${1482 - i}-web`, repository, requested_at: at(i) })),
+  "alerts.get": {
+    repository, defaultBranch: "main", canStoreAddress: true, canSendMail: true,
+    timer: { time: "02:30", timeZone: "Europe/Berlin", workflows: [], workflowFile: "antifailure.yml", nextAt: at(-1) },
+    runs: times(7, (i) => ({ id: `t${i}`, dueAt: at(i), state: i === 3 ? "not_started" : "finished", verdict: i === 3 ? null : i % 2 ? "fail" : "pass", detail: i === 3 ? "This organization has no active GitHub App installation, so there is no repository to dispatch a workflow in." : null })),
+    channels: times(3, (i) => ({ id: `c${i}`, kind: ["slack", "webhook", "mail"][i], branch: i === 1 ? "release" : null, host: ["hooks.slack.com", "alerts.example.com", null][i], last4: i < 2 ? "a1b2" : null, person: i === 2 ? "Person 1" : null, lastMessage: i === 2 ? null : { state: i ? "waiting" : "sent", error: i ? "alerts.example.com answered 503." : null, at: at(i) } })),
+    knownWorkflows: ["sign-up", "checkout"],
+  },
   "workloads.get": {
     workload: { id: "w0", slug: "workload-0", name: "Checkout mix 0", kind: "observed_load", description: "What checkout sees on a weekday.", repository, archived_at: null, created_at: at(0), latest_version: 2, runs: "12", last_state: "succeeded", last_verdict: "pass", last_run_at: at(0) },
     versions: times(4, (i) => ({ id: `wv${i}`, version: 4 - i, body: { kind: "observed_load" }, note: null, created_at: at(i), created_by: "ada" })),
@@ -201,6 +208,7 @@ const fresh = {
   "subscriptions.current": { ...billing, plan: "free", customer: null, subscription: null, liveSubscriptions: 0, paymentMethod: null },
   "subscriptions.invoices": { invoices: [] },
   "workloads.list": [],
+  "alerts.get": { ...busy["alerts.get"], timer: null, runs: [], channels: [], knownWorkflows: [] },
   "workloads.runs": [],
   "runs.report": { ...busy["runs.report"], counts: null, markdown: null },
   "org.artifactStorage": { ...busy["org.artifactStorage"], enabled: false, usedBytes: 0, kept: 0 },

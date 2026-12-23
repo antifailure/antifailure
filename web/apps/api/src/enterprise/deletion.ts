@@ -59,6 +59,7 @@ import type { GitHubClient } from '../auth/github.ts'
 import type { Billing } from '../billing/index.ts'
 import { LIVE_STATUSES } from '../billing/plans.ts'
 import { StripeError } from '../billing/stripe.ts'
+import { removeAlerts } from '../alerts/store.ts'
 import { buildExport } from './export.ts'
 
 /** How long the export stays downloadable after the organization is gone. */
@@ -881,6 +882,9 @@ async function revokeCredentials(deps: DeletionDeps, orgId: string): Promise<boo
     const sessions = await db.execute<{ id: string }>(sql`
       UPDATE sessions SET revoked_at = ${now}
       WHERE org_id = ${orgId}::uuid AND revoked_at IS NULL RETURNING id`)
+    // An address that alerts go to is a credential of somebody else's system, and
+    // a timer starts runs.
+    const alerts = await removeAlerts(db, orgId)
     await db.execute(sql`
       UPDATE github_installations SET suspended_at = ${now}, updated_at = ${now}
       WHERE suspended_at IS NULL`)
@@ -908,6 +912,8 @@ async function revokeCredentials(deps: DeletionDeps, orgId: string): Promise<boo
         engineTokens: tokens.length,
         providerKeys: keys.length,
         sessions: sessions.length,
+        alertAddresses: alerts.channels,
+        timers: alerts.timers,
         installations: removed,
         installationsSeen: installations.length,
       },

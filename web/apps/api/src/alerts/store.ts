@@ -19,6 +19,48 @@ import { hostOf, readWebhookAddress } from './address.ts'
 import type { AlertBody, Change } from './message.ts'
 import { newSigningSecret } from './send.ts'
 
+/** Timers and addresses one organization may have, over all its repositories. */
+export const MAX_ORG_TIMERS = 50
+export const MAX_ORG_CHANNELS = 50
+
+/**
+ * Makes everything that adds or takes away an organization's timers and addresses
+ * wait for each other, until the transaction ends. Two people who add the last
+ * allowed one at the same moment both see room for it without this, and one that is
+ * added while a deletion takes them away would be left behind.
+ */
+export async function lockAlerts(db: Db, orgId: string): Promise<void> {
+  await db.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`alerts:${orgId}`}, 0))`)
+}
+
+/** Why nothing may start or be sent for an organization, or null. A suspension
+ *  can be lifted, so the settings stay and nothing uses them. A deletion that is
+ *  under way is the same until it takes them away. */
+export async function stoppedBecause(db: Db, orgId: string): Promise<string | null> {
+  const [row] = await db.execute<{ suspended: boolean; leaving: boolean }>(sql`
+    SELECT o.suspended_at IS NOT NULL AS suspended,
+           EXISTS (SELECT 1 FROM organization_deletions d
+                   WHERE d.org_id = o.id AND d.cancelled_at IS NULL AND d.purged_at IS NULL) AS leaving
+    FROM organizations o WHERE o.id = ${orgId}::uuid`)
+  if (!row) return 'This organization is gone.'
+  if (row.leaving) return 'This organization is being deleted.'
+  return row.suspended ? 'This organization is suspended.' : null
+}
+
+/** Takes away every timer and every address, with what waits to be sent there. */
+export async function removeAlerts(db: Db, orgId: string): Promise<{ timers: number; channels: number }> {
+  await lockAlerts(db, orgId)
+  const timers = await db.execute(sql`
+    DELETE FROM check_schedules WHERE org_id = ${orgId}::uuid RETURNING id`)
+  const channels = await db.execute(sql`
+    DELETE FROM alert_channels WHERE org_id = ${orgId}::uuid RETURNING id`)
+  // A run that was written and not yet started must not start.
+  await db.execute(sql`
+    UPDATE scheduled_check_runs SET state = 'not_started', detail = 'This organization is being deleted.'
+    WHERE org_id = ${orgId}::uuid AND state = 'starting'`)
+  return { timers: timers.length, channels: channels.length }
+}
+
 export type ChannelKind = 'slack' | 'webhook' | 'mail'
 
 // ---------------------------------------------------------------------------

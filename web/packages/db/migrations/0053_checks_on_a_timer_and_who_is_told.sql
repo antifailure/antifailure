@@ -21,11 +21,13 @@
 -- so that a person can recognise it.
 --
 -- WHAT IT DOES TO PRODUCTION. It creates five empty tables and changes no
--- existing one. The references take a short lock on organizations, users,
--- members and repositories, against writers and not against readers.
--- lock_timeout means that it gives up and is run again, and never makes
--- everybody else queue behind it. The code that is serving while this runs does
--- not know the tables.
+-- existing one, and reads no rows, so its length does not depend on how much is
+-- stored. The references take SHARE ROW EXCLUSIVE on organizations, users,
+-- members and repositories until it commits, which stops writers of those four
+-- and no reader. It waits at most five seconds for each of those locks. Then it
+-- gives up, changes nothing and is run again, so nobody queues behind it for
+-- longer. The code that is serving while this runs does not know the tables and
+-- keeps working on the new schema.
 
 BEGIN;
 

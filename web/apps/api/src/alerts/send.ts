@@ -17,7 +17,7 @@
 // pages from inside the network.
 
 import { createHmac, randomBytes } from 'node:crypto'
-import { lookup as dnsLookup } from 'node:dns/promises'
+import { Resolver } from 'node:dns/promises'
 import { request } from 'node:https'
 import { isIP, type LookupFunction } from 'node:net'
 import { hostOf, isPublicAddress } from './address.ts'
@@ -41,8 +41,13 @@ export interface SenderOptions {
   ca?: string
 }
 
+/** Asks the name server itself. The ordinary lookup of Node runs in the few threads
+ *  that the whole process shares, so four names that nobody answers for would stop
+ *  every other lookup of this server, the one for GitHub included. */
 async function resolveAll(host: string): Promise<string[]> {
-  return (await dnsLookup(host, { all: true, verbatim: true })).map((a) => a.address)
+  const resolver = new Resolver({ timeout: 2_000, tries: 2 })
+  const answers = await Promise.allSettled([resolver.resolve4(host), resolver.resolve6(host)])
+  return answers.flatMap((a) => (a.status === 'fulfilled' ? a.value : []))
 }
 
 export function createSender(options: SenderOptions = {}): Sender {

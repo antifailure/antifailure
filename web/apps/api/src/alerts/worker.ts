@@ -1,16 +1,27 @@
 // The worker behind the timer and the alerts.
 //
-// One pass does five things for each organization that has something to do: it
-// writes a run for each timer that is due, asks GitHub to start it, gives up on
-// runs that never reported, works out what each channel is owed, and sends what is
-// waiting. Everything it needs to remember is a row, so a server that stops in the
-// middle of a pass is continued by the next one, and two servers at once share the
-// work through row locks.
+// TWO LOOPS, BECAUSE ONE WAITS FOR STRANGERS. The first writes a run for each timer
+// that is due, asks GitHub to start it, and gives up on runs that never reported.
+// The second works out what each channel is owed and sends what is waiting. A
+// receiver is a customer's own server and may take ten seconds to say nothing, so
+// nothing in the first loop waits for the second.
+//
+// Inside the second, one organization cannot use up the time of the others. A few
+// are served at once, each for a limited time, and what is left is for the next
+// pass. A channel that did not take a message is left alone for longer each time,
+// and the messages behind that one wait with it.
+//
+// Everything the worker needs to remember is a row, so a server that stops in the
+// middle is continued by the next one, and two servers at once share the work
+// through row locks.
 //
 // A run may be asked for twice, and a message may be sent twice, in one case only:
 // the server stopped between the call and the note that it was made. The other
 // choice is that it may not happen at all. A second run reports against the same
 // row and changes nothing, and a second message carries the same id.
+//
+// An organization that is suspended or being deleted is looked up in the
+// transaction of every step, so nothing is started and nothing is sent for it.
 
 import { TRPCError } from '@trpc/server'
 import { sql } from 'drizzle-orm'
@@ -21,13 +32,15 @@ import type { Clock } from '../clock.ts'
 import { HOSTED_ACCESS_MESSAGE, hasHostedAccess, type HostedRequiredPlan } from '../hosted.ts'
 import type { Keyring } from '../providers/seal.ts'
 import {
-  dispatch, installationFor, refuseOverLimits, refuseWhileFrozen, refuseWhileSuspended, type Acting,
+  dispatch, installationFor, refuseOverLimits, refuseWhileFrozen, type Acting,
 } from '../routers/dispatch.ts'
 import { mailMessage, slackPayload, webhookPayload, type AlertBody } from './message.ts'
 import { nextFireAt } from './schedule.ts'
 import { engineRunId, START_WAIT_MS } from './scheduled.ts'
 import { SendFailed, signatureOf, type Sender } from './send.ts'
-import { evaluate, openDestination, runsUrl, type ChannelKind, type ChannelRow } from './store.ts'
+import {
+  evaluate, openDestination, runsUrl, stoppedBecause, type ChannelKind, type ChannelRow,
+} from './store.ts'
 
 const POLL_MS = 15_000
 /** How long one server holds a run or a message while it makes a call. */
@@ -37,8 +50,14 @@ export const LATEST_START_MS = 6 * 60 * 60 * 1000
 const START_ATTEMPTS = 5
 /** How long a message is tried for. */
 export const KEEP_TRYING_MS = 24 * 60 * 60 * 1000
-/** Messages to one channel in one pass, so that a backlog is not the only work. */
-const SEND_BATCH = 20
+/** Organizations served at once by each loop. Every one of them may hold a
+ *  database connection, and the requests of the console need some too. */
+const ORGS_AT_ONCE = 4
+/** Channels of one organization that are sent to at once. */
+const CHANNELS_AT_ONCE = 3
+/** How long one organization is served in one pass before the next one is. Nothing
+ *  new is begun after it, and what is under way ends by its own timeout. */
+export const BUDGET_MS = 20_000
 
 export interface AlertDeps {
   pool: Pool
@@ -60,25 +79,47 @@ const later = (now: Date, ms: number): string => new Date(now.getTime() + ms).to
 const backoff = (attempts: number): number =>
   Math.min(30_000 * 2 ** Math.max(0, attempts - 1), 30 * 60_000)
 
-/** One pass over everything that is due. */
-export async function runAlertsOnce(deps: AlertDeps): Promise<void> {
-  const at = deps.clock.now().toISOString()
-  const orgs = await deps.pool.withSweeper((db) => db.execute<{ org_id: string }>(sql`
-    SELECT org_id FROM check_schedules WHERE next_fire_at <= ${at}::timestamptz
-    UNION SELECT org_id FROM scheduled_check_runs
-      WHERE state IN ('starting', 'asked', 'running') AND look_at <= ${at}::timestamptz
-    UNION SELECT org_id FROM alert_channels`))
-  for (const { org_id: orgId } of orgs) {
+type Step = (deps: AlertDeps, orgId: string, go: () => boolean) => Promise<void>
+
+/** Runs `work` for every item, at most `limit` at a time, while `go` allows it. */
+async function atOnce<T>(items: T[], limit: number, go: () => boolean, work: (item: T) => Promise<void>): Promise<void> {
+  const left = [...items]
+  await Promise.all(Array.from({ length: Math.min(limit, left.length) }, async () => {
+    while (left.length > 0 && go()) await work(left.shift()!)
+  }))
+}
+
+async function serve(deps: AlertDeps, orgs: { org_id: string }[], steps: Step[], signal?: AbortSignal): Promise<void> {
+  await atOnce([...orgs], ORGS_AT_ONCE, () => !signal?.aborted, async ({ org_id: orgId }) => {
+    const until = deps.clock.monotonicMs() + BUDGET_MS
+    const go = (): boolean => !signal?.aborted && deps.clock.monotonicMs() < until
     // One organization's trouble must not keep the others from being served, and
     // one step's must not keep the next step from running.
-    for (const step of [fireDue, startRuns, giveUpOnSilentRuns, evaluateChannels, sendWaiting]) {
+    for (const step of steps) {
       try {
-        await step(deps, orgId)
+        await step(deps, orgId, go)
       } catch (err) {
         (deps.log ?? console.error)(`alerts: ${step.name} failed for organization ${orgId}`, err)
       }
     }
-  }
+  })
+}
+
+/** One pass over the timers that are due and the runs that are open. */
+export async function runTimersOnce(deps: AlertDeps, signal?: AbortSignal): Promise<void> {
+  const at = deps.clock.now().toISOString()
+  const orgs = await deps.pool.withSweeper((db) => db.execute<{ org_id: string }>(sql`
+    SELECT org_id FROM check_schedules WHERE next_fire_at <= ${at}::timestamptz
+    UNION SELECT org_id FROM scheduled_check_runs
+      WHERE state IN ('starting', 'asked', 'running') AND look_at <= ${at}::timestamptz`))
+  await serve(deps, orgs, [fireDue, startRuns, giveUpOnSilentRuns], signal)
+}
+
+/** One pass over the channels: what each is owed, and what is waiting for it. */
+export async function runAlertsOnce(deps: AlertDeps, signal?: AbortSignal): Promise<void> {
+  const orgs = await deps.pool.withSweeper((db) => db.execute<{ org_id: string }>(sql`
+    SELECT DISTINCT org_id FROM alert_channels`))
+  await serve(deps, orgs, [evaluateChannels, sendWaiting], signal)
 }
 
 // ---------------------------------------------------------------------------
@@ -88,6 +129,7 @@ export async function runAlertsOnce(deps: AlertDeps): Promise<void> {
 async function fireDue(deps: AlertDeps, orgId: string): Promise<void> {
   const now = deps.clock.now()
   await deps.pool.withTenant({ orgId }, async (db) => {
+    const stopped = await stoppedBecause(db, orgId)
     const due = await db.execute<{
       id: string; repository_id: string; at_minute: number; time_zone: string; workflows: string[]
       workflow_file: string; next_fire_at: Date | string; default_branch: string; archived: boolean
@@ -99,7 +141,9 @@ async function fireDue(deps: AlertDeps, orgId: string): Promise<void> {
       FOR UPDATE OF s SKIP LOCKED`)
     for (const s of due) {
       const dueAt = new Date(s.next_fire_at)
-      if (!s.archived) {
+      // The timer moves on all the same, so that nothing is due in a heap on the
+      // day a suspension is lifted.
+      if (!s.archived && stopped === null) {
         // The run is written in the transaction that moves the timer on. So a
         // timer never moves without a run, and never writes two for one time.
         const missed = now.getTime() - dueAt.getTime() > LATEST_START_MS
@@ -122,25 +166,49 @@ async function fireDue(deps: AlertDeps, orgId: string): Promise<void> {
   })
 }
 
-async function startRuns(deps: AlertDeps, orgId: string): Promise<void> {
-  const now = deps.clock.now()
-  const claimed = await deps.pool.withTenant({ orgId }, (db) => db.execute<{
-    id: string; repository_id: string; repository: string; branch: string; workflows: string[]
-    workflow_file: string; attempts: number; created_by: string | null
-  }>(sql`
-    WITH due AS (
-      SELECT id FROM scheduled_check_runs
-      WHERE state = 'starting' AND look_at <= ${now.toISOString()}::timestamptz
-      FOR UPDATE SKIP LOCKED
-    )
-    UPDATE scheduled_check_runs s
-    SET attempts = s.attempts + 1, look_at = ${later(now, LEASE_MS)}::timestamptz
-    FROM due, repositories r WHERE s.id = due.id AND r.id = s.repository_id
-    RETURNING s.id, s.repository_id, r.full_name AS repository, s.branch, s.workflows,
-              s.workflow_file, s.attempts,
-              (SELECT created_by FROM check_schedules c WHERE c.id = s.schedule_id) AS created_by`))
+interface Starting extends Record<string, unknown> {
+  id: string
+  repository_id: string
+  repository: string
+  branch: string
+  workflows: string[]
+  workflow_file: string
+  attempts: number
+  created_by: string | null
+}
 
-  for (const run of claimed) {
+/** Takes one run that has to be started. One at a time, because the lease begins
+ *  here and GitHub may be slow for the one before it. */
+async function claimStart(deps: AlertDeps, orgId: string): Promise<Starting | null> {
+  const now = deps.clock.now()
+  return deps.pool.withTenant({ orgId }, async (db) => {
+    const stopped = await stoppedBecause(db, orgId)
+    if (stopped !== null) {
+      await db.execute(sql`
+        UPDATE scheduled_check_runs SET state = 'not_started', detail = ${stopped}
+        WHERE state = 'starting'`)
+      return null
+    }
+    const [run] = await db.execute<Starting>(sql`
+      WITH due AS (
+        SELECT id FROM scheduled_check_runs
+        WHERE state = 'starting' AND look_at <= ${now.toISOString()}::timestamptz
+        ORDER BY look_at LIMIT 1 FOR UPDATE SKIP LOCKED
+      )
+      UPDATE scheduled_check_runs s
+      SET attempts = s.attempts + 1, look_at = ${later(now, LEASE_MS)}::timestamptz
+      FROM due, repositories r WHERE s.id = due.id AND r.id = s.repository_id
+      RETURNING s.id, s.repository_id, r.full_name AS repository, s.branch, s.workflows,
+                s.workflow_file, s.attempts,
+                (SELECT created_by FROM check_schedules c WHERE c.id = s.schedule_id) AS created_by`)
+    return run ?? null
+  })
+}
+
+async function startRuns(deps: AlertDeps, orgId: string, go: () => boolean): Promise<void> {
+  while (go()) {
+    const run = await claimStart(deps, orgId)
+    if (!run) return
     const next = await startOne(deps, orgId, run)
     await deps.pool.withTenant({ orgId }, (db) => db.execute(sql`
       UPDATE scheduled_check_runs
@@ -153,20 +221,16 @@ async function startRuns(deps: AlertDeps, orgId: string): Promise<void> {
 }
 
 async function startOne(
-  deps: AlertDeps, orgId: string,
-  run: {
-    id: string; repository_id: string; repository: string; branch: string; workflows: string[]
-    workflow_file: string; attempts: number; created_by: string | null
-  },
+  deps: AlertDeps, orgId: string, run: Starting,
 ): Promise<{ state: 'asked' | 'starting' | 'not_started'; detail: string | null; wait: number }> {
   const c: Acting = {
     pool: deps.pool, clock: deps.clock, github: deps.github, requestId: `timer ${run.id}`,
     actor: { orgId, userId: run.created_by }, tenant: { orgId },
   }
   try {
-    // The same refusals a person meets when they press the button.
+    // The same refusals a person meets when they press the button. The one for a
+    // suspended organization was made when this run was claimed.
     await refuseWhileFrozen(c)
-    await refuseWhileSuspended(c)
     await c.pool.withTenant(c.tenant, async (db) => {
       const [org] = await db.execute<{ plan: string }>(sql`
         SELECT plan FROM organizations WHERE id = ${orgId}`)
@@ -204,22 +268,25 @@ async function startOne(
 
 async function giveUpOnSilentRuns(deps: AlertDeps, orgId: string): Promise<void> {
   const now = deps.clock.now().toISOString()
-  await deps.pool.withTenant({ orgId }, (db) => db.execute(sql`
-    UPDATE scheduled_check_runs SET state = 'no_report', finished_at = ${now}::timestamptz
-    WHERE state IN ('asked', 'running') AND look_at <= ${now}::timestamptz`))
+  await deps.pool.withTenant({ orgId }, async (db) => {
+    if (await stoppedBecause(db, orgId) !== null) return
+    await db.execute(sql`
+      UPDATE scheduled_check_runs SET state = 'no_report', finished_at = ${now}::timestamptz
+      WHERE state IN ('asked', 'running') AND look_at <= ${now}::timestamptz`)
+  })
 }
 
 // ---------------------------------------------------------------------------
 // The alerts
 // ---------------------------------------------------------------------------
 
-async function channelsOf(db: Db): Promise<{ id: string }[]> {
-  return db.execute<{ id: string }>(sql`SELECT id FROM alert_channels ORDER BY created_at, id`)
-}
-
-async function evaluateChannels(deps: AlertDeps, orgId: string): Promise<void> {
-  for (const { id } of await deps.pool.withTenant({ orgId }, channelsOf)) {
+async function evaluateChannels(deps: AlertDeps, orgId: string, go: () => boolean): Promise<void> {
+  const channels = await deps.pool.withTenant({ orgId }, (db) => db.execute<{ id: string }>(sql`
+    SELECT id FROM alert_channels ORDER BY created_at, id`))
+  for (const { id } of channels) {
+    if (!go()) return
     await deps.pool.withTenant({ orgId }, async (db) => {
+      if (await stoppedBecause(db, orgId) !== null) return
       // The lock is what makes the difference one server's to tell.
       const [channel] = await db.execute<ChannelRow>(sql`
         SELECT c.id, c.repository_id, r.full_name AS repository,
@@ -245,12 +312,18 @@ interface Waiting extends Record<string, unknown> {
   key_version: string | null
 }
 
-async function sendWaiting(deps: AlertDeps, orgId: string): Promise<void> {
-  for (const { id } of await deps.pool.withTenant({ orgId }, channelsOf)) {
-    for (let sent = 0; sent < SEND_BATCH; sent += 1) {
-      if (!(await sendNext(deps, orgId, id))) break
-    }
-  }
+async function sendWaiting(deps: AlertDeps, orgId: string, go: () => boolean): Promise<void> {
+  // The one that has waited longest first. A channel that fails gets a later time,
+  // so the next pass begins with the ones this pass did not reach.
+  const due = await deps.pool.withTenant({ orgId }, (db) => db.execute<{ id: string }>(sql`
+    SELECT channel_id AS id FROM (
+      SELECT DISTINCT ON (channel_id) channel_id, look_at, seq FROM alert_messages
+      WHERE state = 'waiting' ORDER BY channel_id, seq
+    ) first
+    WHERE look_at <= ${deps.clock.now().toISOString()}::timestamptz ORDER BY look_at, seq`))
+  await atOnce([...due], CHANNELS_AT_ONCE, go, async ({ id }) => {
+    while (go() && await sendNext(deps, orgId, id));
+  })
 }
 
 /** Sends the oldest message that waits for a channel. False when there is none, or
@@ -258,7 +331,9 @@ async function sendWaiting(deps: AlertDeps, orgId: string): Promise<void> {
  *  "good again" before "failed". */
 async function sendNext(deps: AlertDeps, orgId: string, channelId: string): Promise<boolean> {
   const now = deps.clock.now()
-  const [message] = await deps.pool.withTenant({ orgId }, (db) => db.execute<Waiting>(sql`
+  const message = await deps.pool.withTenant({ orgId }, async (db) => {
+    if (await stoppedBecause(db, orgId) !== null) return null
+    const [claimed] = await db.execute<Waiting>(sql`
     WITH oldest AS (
       SELECT id, look_at FROM alert_messages
       WHERE channel_id = ${channelId}::uuid AND state = 'waiting' ORDER BY seq LIMIT 1
@@ -272,7 +347,9 @@ async function sendNext(deps: AlertDeps, orgId: string, channelId: string): Prom
     FROM claimed, alert_channels c LEFT JOIN users u ON u.id = c.user_id AND u.suspended_at IS NULL
     WHERE m.id = claimed.id AND c.id = m.channel_id
     RETURNING m.id, m.channel_id, m.body, m.attempts, m.created_at, c.kind, u.email,
-              c.ciphertext, c.nonce, c.key_version`))
+              c.ciphertext, c.nonce, c.key_version`)
+    return claimed ?? null
+  })
   if (!message) return false
 
   let error: string | null = null
@@ -327,22 +404,28 @@ async function deliver(deps: AlertDeps, orgId: string, m: Waiting): Promise<void
 // The clock of the server
 // ---------------------------------------------------------------------------
 
-/** Starts with a pass, so that what came due while the server was down does not
- *  wait. One server never runs two passes at once. */
-export function startAlertsWorker(deps: AlertDeps): { stop(): Promise<void> } {
-  let active: Promise<void> | null = null
-  const tick = (): void => {
-    active ??= runAlertsOnce(deps)
-      .catch((err) => (deps.log ?? console.error)('alerts: the pass could not finish', err))
-      .finally(() => { active = null })
-  }
-  const timer = setInterval(tick, POLL_MS)
-  timer.unref()
-  tick()
+/** Starts both loops with a pass, so that what came due while the server was down
+ *  does not wait. One server never runs two passes of the same loop at once, and
+ *  the two loops never wait for each other. */
+export function startAlertsWorker(deps: AlertDeps, pollMs = POLL_MS): { stop(): Promise<void> } {
+  const stopping = new AbortController()
+  const loops = [runTimersOnce, runAlertsOnce].map((pass) => {
+    let active: Promise<void> | null = null
+    const tick = (): void => {
+      active ??= pass(deps, stopping.signal)
+        .catch((err) => (deps.log ?? console.error)(`alerts: ${pass.name} could not finish`, err))
+        .finally(() => { active = null })
+    }
+    const timer = setInterval(tick, pollMs)
+    timer.unref()
+    tick()
+    return { timer, running: () => active }
+  })
   return {
     async stop() {
-      clearInterval(timer)
-      await active
+      stopping.abort()
+      for (const { timer } of loops) clearInterval(timer)
+      await Promise.all(loops.map((loop) => loop.running()))
     },
   }
 }
