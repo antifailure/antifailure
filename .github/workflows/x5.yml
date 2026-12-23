@@ -41,6 +41,6 @@ jobs:
       - uses: ./
         env:
           AF_BIN_DIR: ${{ runner.temp }}/af-release/bin
-          X5_EVENT: ''
+          X5_EVENT: '|.pull_request.head.repo.full_name="somebody/antifailure"'
       - if: always()
         run: command -v af; af version || true; head -c 3000 report.md || true
