@@ -308,3 +308,17 @@ func TestTheInterfaceNoteIsEscapedOnce(t *testing.T) {
 	require.Contains(t, with(func(r *Run) { r.Notes = []string{AsText(summary)} }).Markdown(), line)
 	require.Contains(t, with(func(r *Run) { r.Notes = []string{summary} }).Markdown(), line, "and one that was not escaped is")
 }
+
+// A run never opens a second web service for its share of routes, so naming the one it
+// left out is a normal limit and not a check that did not run.
+func TestAServiceLeftOutOfTheShareIsNoGap(t *testing.T) {
+	t.Parallel()
+	const note = "The 3 routes of site are not counted, because a run opens shop"
+	r := with(func(r *Run) {
+		r.Coverage = &coverage.Report{Total: 1, Exercised: 1, Ratio: 1, Notes: []string{note}}
+	})
+	require.Contains(t, r.Markdown(), note)
+	for _, g := range r.gaps() {
+		require.True(t, g.expected(), "%+v", g)
+	}
+}

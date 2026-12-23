@@ -528,17 +528,20 @@ Each route belongs to the web service that serves it. That is read from the
 service's ` + "`" + `path` + "`" + ` and from what its Dockerfile copies, and there is nothing to
 configure. Two services that each have a ` + "`" + `/pricing` + "`" + ` have two routes.
 
-- A page is exercised only when the run reached it in the service it opened. A
-  page of another web service stays in the total and is listed as not reached.
-- A route that cannot be tied to one service counts for every service, and the
-  report names its folder.
-- A cron counts wherever it is declared.
+The share is counted over the routes a run can reach:
 
-In such a project the share can be lower than it was in earlier versions, which
-counted two pages with the same path as one and counted a visit for either
-service. A ` + "`" + `min_ratio` + "`" + ` that a run used to meet can now be missed. Run
-` + "`" + `af coverage --refresh` + "`" + ` and set the minimum from the share it prints. A project
-with one web service sees no change.
+- the routes of the service it opens,
+- the routes that cannot be tied to one service, whose folders the report names,
+- every cron, wherever it is declared.
+
+The routes of another web service are not in the share. The report says how many
+there are and which service they belong to.
+
+A project with two or more web services can see its share change with this. It
+used to count the pages of all of them, so it can rise now. It used to count a
+visit for whichever service had a page with that path, so it can also fall. If you
+set ` + "`" + `min_ratio` + "`" + `, run ` + "`" + `af coverage --refresh` + "`" + ` and choose it from the share that
+prints. A project with one web service sees no change.
 
 ## What the number does not say
 

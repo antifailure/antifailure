@@ -224,12 +224,22 @@ func contentsOf(root string, svc schema.Service) imageContents {
 	return imageContents{context: context, copied: copied, ignore: ig}
 }
 
-// readInside reads a file of the project, and refuses a path that leaves it.
+// readInside reads a file of the project. A name that leaves the project, a link that
+// leads out of it and a file over the limit are refused. Whoever opens a pull request
+// chooses all three. A link to nothing is refused too, because it is not the same as
+// having no such file.
 func readInside(root, rel string) ([]byte, error) {
 	if !fs.ValidPath(rel) {
-		return nil, fmt.Errorf("%s is outside the project", rel)
+		return nil, errOutsideRoot
 	}
-	return fs.ReadFile(os.DirFS(root), rel)
+	file := filepath.Join(root, filepath.FromSlash(rel))
+	body, err := readProjectFile(root, file, maxSourceBytes)
+	if os.IsNotExist(err) {
+		if _, lerr := os.Lstat(file); lerr == nil {
+			return nil, errNotRegular
+		}
+	}
+	return body, err
 }
 
 // isBuildOutput reports a folder that a build writes. It can be in the checkout from
@@ -295,6 +305,35 @@ func copiedPaths(dockerfile string) (paths []string, ok bool) {
 		}
 	}
 	return paths, true
+}
+
+// counted are the routes a run can reach, and a note for each web service it does not
+// open. Those would lower the share however good the tests are, and a project would
+// fail its minimum for pages that no run of it could open. A scheduled job counts
+// wherever it lives, because it is started there.
+func (inv Inventory) counted() (routes []Route, notes []string) {
+	others := map[string]int{}
+	for _, r := range inv.Routes {
+		if r.Service == "" || r.Service == inv.Opened || r.Kind == KindCron {
+			routes = append(routes, r)
+		} else {
+			others[r.Service]++
+		}
+	}
+	names := make([]string, 0, len(others))
+	for name := range others {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		verb := "are"
+		if others[name] == 1 {
+			verb = "is"
+		}
+		notes = append(notes, fmt.Sprintf("The %s of %s %s not counted, because a run opens %s",
+			countOf(others[name], "route"), name, verb, inv.Opened))
+	}
+	return routes, notes
 }
 
 // OpenedRoutes are the routes that can be at the address a run opens: those of the

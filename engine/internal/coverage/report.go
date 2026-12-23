@@ -112,7 +112,8 @@ type Report struct {
 	// ByKind holds one entry for each of page, api and cron that has routes, in
 	// that order.
 	ByKind []KindTotals `json:"by_kind"`
-	// Routes holds every inventory route. Untouched routes come first, then
+	// Routes holds every route that is counted. The ones of a web service that the
+	// run does not open are left out, and a note says how many. Untouched routes come first, then
 	// targeted, then exercised. Within each group, when a profile is used, the
 	// routes with the largest production Share come first. Otherwise, and for
 	// ties, routes are ordered by kind, then pattern, then method.
@@ -164,19 +165,8 @@ const maxUnmatchedObserved = 20
 // requests divided by the requests of all matched profile lines, so the shares
 // describe the traffic the inventory can see.
 func Compute(inv Inventory, visits []Visit, opts Options) Report {
-	routes := inv.Routes
+	routes, notCounted := inv.counted()
 	n := len(routes)
-	// A run opens the address of one service, so a page of the same name in another
-	// one was not opened by it. A scheduled job is started wherever it lives.
-	match := func(method, path string) []int {
-		var here []int
-		for _, i := range Match(routes, method, path) {
-			if s := routes[i].Service; s == "" || inv.Opened == "" || s == inv.Opened || routes[i].Kind == KindCron {
-				here = append(here, i)
-			}
-		}
-		return here
-	}
 
 	observed := make([]map[string]bool, n)
 	declared := make([]map[string]bool, n)
@@ -189,7 +179,7 @@ func Compute(inv Inventory, visits []Visit, opts Options) Report {
 		if path == "" {
 			continue
 		}
-		idx := match(method, path)
+		idx := Match(routes, method, path)
 		if len(idx) == 0 {
 			if v.Observed && !isStaticAsset(path) {
 				unmatched[Sanitize(method+" "+displayPath(path))] = true
@@ -309,11 +299,13 @@ func Compute(inv Inventory, visits []Visit, opts Options) Report {
 	rep.ProfileUnmatched = profileUnmatched
 	rep.Detected = append([]string(nil), inv.Detected...)
 
-	notes := append([]string(nil), inv.Notes...)
+	notes := append(append([]string(nil), inv.Notes...), notCounted...)
 	if opts.ProfileNote != "" {
 		notes = append(notes, opts.ProfileNote)
 	}
-	if n == 0 {
+	if n == 0 && len(notCounted) > 0 {
+		notes = append(notes, "no route was found in the service a run opens, so no coverage ratio can be stated")
+	} else if n == 0 {
 		notes = append(notes, "the inventory is empty, so no coverage ratio can be stated")
 	}
 	if profileUnmatched > 0 {

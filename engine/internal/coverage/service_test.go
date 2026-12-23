@@ -70,8 +70,11 @@ func TestTwoWebServicesKeepTheirOwnPages(t *testing.T) {
 	// The run was at the shop. The site's page of the same name was not opened, and
 	// neither was one that only the site has.
 	rep := Compute(inv, []Visit{{Source: "w", Method: "GET", Path: "/pricing", Observed: true}, {Source: "w", Method: "GET", Path: "/about", Observed: true}}, Options{})
-	require.Equal(t, 6, rep.Total)
+	require.Equal(t, 3, rep.Total, "the share is of the pages at the address that was opened")
 	require.Equal(t, 1, rep.Exercised)
+	require.InDelta(t, 1.0/3, rep.Ratio, 0.001)
+	require.Equal(t, 3, rep.ByKind[0].Total)
+	require.Contains(t, rep.Notes, "The 3 routes of site are not counted, because a run opens shop")
 	for _, r := range rep.Routes {
 		require.Equal(t, r.Service == "shop" && r.Pattern == "/pricing", r.Status == StatusExercised, "%s %s", r.Service, r.Pattern)
 	}
@@ -176,4 +179,108 @@ func TestAScheduledJobCountsWhereverItLives(t *testing.T) {
 	inv := Enumerate(project(t, nil, nil), m, DefaultDetectors()...)
 	require.Equal(t, []string{"nightly /jobs/nightly"}, served(inv))
 	require.Equal(t, 1, Compute(inv, []Visit{{Source: "cron", Method: inv.Routes[0].Method, Path: "/jobs/nightly", Observed: true}}, Options{}).Exercised)
+}
+
+// The share says how much of the opened service a run reached. Another service in the
+// repository must not lower it, or a project fails its minimum for pages that no run of
+// it could open.
+func TestAnotherServiceDoesNotLowerTheShare(t *testing.T) {
+	t.Parallel()
+	root := project(t, nil, map[string][]string{"shop": {"", "cart"}, "site": {"", "a", "b", "c"}, "lab": {"try"}})
+	shop := web("shop", "shop", nil)
+	visits := []Visit{{Method: "GET", Path: "/", Observed: true}, {Method: "GET", Path: "/cart", Observed: true}, {Method: "GET", Path: "/try", Observed: true}}
+	nightly := schema.Service{Name: "nightly", Kind: schema.ServiceCron, HealthPath: "/jobs/nightly", Schedule: "0 3 * * *"}
+	compute := func(services ...schema.Service) Report {
+		return Compute(Enumerate(root, &schema.Manifest{Services: services}, DefaultDetectors()...), visits, Options{MinRatio: 0.7})
+	}
+	two := compute(shop, web("site", "site", nil))
+	require.Equal(t, 3, two.Total, "its own two, and the one nobody claims")
+	require.Equal(t, 3, two.Exercised)
+	require.False(t, two.BelowMinimum)
+	// The minimum still says no: a page of the opened service that was not reached
+	// counts, and so does a scheduled job.
+	other := compute(web("site", "site", nil), shop)
+	require.Equal(t, 5, other.Total)
+	require.Equal(t, 2, other.Exercised)
+	require.True(t, other.BelowMinimum)
+	require.Contains(t, other.Notes, "The 2 routes of shop are not counted, because a run opens site")
+	require.Equal(t, 4, compute(shop, web("site", "site", nil), nightly).Total)
+
+	none := compute(web("api", "api", nil), shop, web("site", "site", nil), web("lab", "lab", nil))
+	require.Zero(t, none.Total)
+	require.False(t, none.BelowMinimum)
+	require.Contains(t, none.Notes, "The 1 route of lab is not counted, because a run opens api")
+	require.Contains(t, none.Notes, "no route was found in the service a run opens, so no coverage ratio can be stated")
+}
+
+// Whoever opens a pull request writes the Dockerfile, .dockerignore and what they link
+// to. A link out of the project could make this read any file of the machine.
+func TestAFileOutsideTheProjectIsNeverRead(t *testing.T) {
+	t.Parallel()
+	const secret = "COPY console ./ hidden-word-1234\n"
+	outside := filepath.Join(t.TempDir(), "outside")
+	require.NoError(t, os.WriteFile(outside, []byte("FROM node\n"+secret), 0o644))
+	docker := &schema.Build{Strategy: "dockerfile", Dockerfile: "Dockerfile"}
+	m := &schema.Manifest{Services: []schema.Service{web("api", "api", docker), web("site", "www", nil)}}
+	apps := map[string][]string{"console": {"runs"}, "www": {"pricing"}}
+	files := func() map[string]string {
+		return map[string]string{"api/main.js": "", "real/Dockerfile": "FROM node\nCOPY console ./\n", "real/ignore": "console\n"}
+	}
+	known, unknown := []string{"api /runs", "site /pricing"}, []string{" /runs", "site /pricing"}
+	link := func(root, to, name string) {
+		if err := os.Symlink(to, filepath.Join(root, name)); err != nil {
+			t.Skipf("no links here: %v", err)
+		}
+	}
+	for name, c := range map[string]struct {
+		prepare func(root string)
+		want    []string
+	}{
+		"a Dockerfile linked out of the project": {func(root string) { link(root, outside, "Dockerfile") }, unknown},
+		"a Dockerfile linked inside it":          {func(root string) { link(root, filepath.Join("real", "Dockerfile"), "Dockerfile") }, known},
+		"a Dockerfile linked to nothing":         {func(root string) { link(root, "gone", "Dockerfile") }, unknown},
+		"a .dockerignore linked out": {func(root string) {
+			link(root, filepath.Join("real", "Dockerfile"), "Dockerfile")
+			link(root, outside, ".dockerignore")
+		}, unknown},
+		"a .dockerignore linked inside it": {func(root string) {
+			link(root, filepath.Join("real", "Dockerfile"), "Dockerfile")
+			link(root, filepath.Join("real", "ignore"), ".dockerignore")
+		}, unknown},
+		"a .dockerignore linked to nothing": {func(root string) {
+			link(root, filepath.Join("real", "Dockerfile"), "Dockerfile")
+			link(root, "gone", ".dockerignore")
+		}, unknown},
+	} {
+		root := project(t, files(), apps)
+		c.prepare(root)
+		inv := Enumerate(root, m, DefaultDetectors()...)
+		require.Equal(t, c.want, served(inv), name)
+		require.NotContains(t, strings.Join(inv.Notes, "\n"), "hidden-word", name)
+	}
+	// The one that ignores the console is read, and says so for sure.
+	root := project(t, files(), apps)
+	link(root, filepath.Join("real", "Dockerfile"), "Dockerfile")
+	link(root, filepath.Join("real", "ignore"), ".dockerignore")
+	require.Equal(t, no, contentsOf(root, m.Services[0]).has("console/app/runs/page.tsx"))
+}
+
+func TestAnOversizedFileIsNotRead(t *testing.T) {
+	t.Parallel()
+	docker := &schema.Build{Strategy: "dockerfile", Dockerfile: "Dockerfile"}
+	m := &schema.Manifest{Services: []schema.Service{web("api", "api", docker), web("site", "www", nil)}}
+	apps := map[string][]string{"console": {"runs"}, "www": {"pricing"}}
+	const body = "FROM node\nCOPY console ./\n"
+	fill := func(to int64) string { return strings.Repeat("#", int(to)-len(body)-1) + "\n" }
+	for name, c := range map[string]struct {
+		files map[string]string
+		want  string
+	}{
+		"at the limit":             {map[string]string{"Dockerfile": body + fill(maxSourceBytes)}, "api /runs"},
+		"a Dockerfile above it":    {map[string]string{"Dockerfile": body + fill(maxSourceBytes+1)}, " /runs"},
+		"a .dockerignore above it": {map[string]string{"Dockerfile": body, ".dockerignore": fill(maxSourceBytes + 100)}, " /runs"},
+	} {
+		c.files["api/main.js"] = ""
+		require.Contains(t, served(Enumerate(project(t, c.files, apps), m, DefaultDetectors()...)), c.want, name)
+	}
 }
