@@ -190,6 +190,7 @@ runner/artifacts/
 /publishcheck
 /relpack
 /reltar
+/repomap
 /runbookcheck
 /sbomcheck
 /routecheck

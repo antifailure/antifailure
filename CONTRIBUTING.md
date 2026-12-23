@@ -3,6 +3,9 @@
 Thank you for being here. This document is short on ceremony and long on the
 few things that actually matter for a project that touches production data.
 
+[AGENTS.md](AGENTS.md) is a map of the repository: the parts, the files that ten common jobs
+touch, and which files are generated. It is written for coding agents and works for people too.
+
 ## How a change ships
 
 1. Push to `main`, or merge a pull request into it.
