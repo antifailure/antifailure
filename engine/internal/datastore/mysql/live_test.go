@@ -472,8 +472,8 @@ func TestRefresh_RefusesAnUnreadSecretNoRuleCovered(t *testing.T) {
 	})
 	require.NoError(t, err)
 	_, masked, report, err := refresh(unruled)
-	require.Len(t, masked.CopiedUnchanged, 2,
-		"precondition: both columns must be ones no rule covered, or this proves nothing")
+	require.Len(t, masked.CopiedUnchanged, 1,
+		"precondition: the spatial column must be one no rule covered, or this proves nothing")
 	require.ErrorContains(t, err, "vault.private_spot still holds "+verify.DetectorUnreadSensitive,
 		"an unmasked secret the scanner could not read was published")
 	var refused []string
@@ -481,8 +481,8 @@ func TestRefresh_RefusesAnUnreadSecretNoRuleCovered(t *testing.T) {
 		require.Equal(t, verify.DetectorUnreadSensitive, f.Detector)
 		refused = append(refused, f.Column)
 	}
-	require.Equal(t, []string{"private_spot", "signing_key"}, refused,
-		"the binary key and the spatial column must both be refused, each through its own path")
+	require.Equal(t, []string{"private_spot"}, refused,
+		"the spatial column must be refused; the binary key is hashed now, so the scan has nothing of it to refuse")
 	after, err := p.ListGoldens(ctx)
 	require.NoError(t, err)
 	require.Len(t, after, len(before), "a refused refresh published a golden")

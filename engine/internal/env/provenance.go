@@ -10,6 +10,7 @@ import (
 
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/verify"
+	"github.com/antifailure/antifailure/engine/pkg/provider"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -234,6 +235,42 @@ func (o *Orchestrator) provenanceOf() (provenance, error) {
 		p.Subset = subsetIdentity(db.Subset)
 	}
 	return p, nil
+}
+
+// goldenFromOldDefaults says that a golden here was made for this project by a
+// version whose built in decisions copied text no rule names. It is not
+// branched, because its recipe is another one, and a refusal that says only that
+// no golden fits would not tell anybody that the old one still holds that text.
+func (o *Orchestrator) goldenFromOldDefaults(goldens []provider.GoldenVersion) string {
+	old, err := o.LegacyGoldenIdentity()
+	if err != nil {
+		return ""
+	}
+	for _, g := range goldens {
+		if g.Provenance == old {
+			return "golden " + g.ID + " was made by an earlier version of af, which copied a NOT NULL text column " +
+				"that no rule names as it was. It is not used. Make a new one with 'af golden refresh', " +
+				"then delete the old one with 'af golden gc --keep 1 --yes': it still holds that text"
+		}
+	}
+	return ""
+}
+
+// LegacyGoldenIdentity is what this project's goldens recorded before the version
+// of the built in decisions was part of it. af golden gc counts those goldens as
+// this project's, because they still hold text and nothing else would ever
+// remove them.
+func (o *Orchestrator) LegacyGoldenIdentity() (string, error) {
+	p, err := o.provenanceOf()
+	if err != nil {
+		return "", err
+	}
+	declared, err := o.declaredRules()
+	if err != nil {
+		return "", err
+	}
+	p.Rules = legacyRulesHash(declared)
+	return p.digest(), nil
 }
 
 // subsetIdentity describes the slice a manifest asks for, and is empty when it

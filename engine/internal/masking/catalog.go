@@ -170,6 +170,17 @@ type ColumnInfo struct {
 	// Nullable reports whether the column accepts null, which decides whether
 	// nullify is available for it.
 	Nullable bool
+	// Category is pg_type.typcategory: S for every kind of text, whatever its
+	// name is and whatever extension or domain it came from, and C for a
+	// composite. Empty for a store that has no such thing.
+	Category string
+	// Domain reports that the type is a domain, which can carry a constraint of
+	// its own that no table level CHECK shows.
+	Domain bool
+	// InUnique reports that some unique index reads this column, together with
+	// others or inside an expression. A replacement that can repeat would
+	// collide there, and the run would stop partway.
+	InUnique bool
 	// Unique reports whether a unique constraint or index covers this column
 	// alone. A transform that does not preserve uniqueness cannot be used on
 	// one, because the update would fail halfway through and leave the table
@@ -237,12 +248,14 @@ SELECT ns.nspname, cl.relname, att.attname,
        END AS data_type,
        format_type(att.atttypid, att.atttypmod) AS sql_type,
        format_type(att.atttypid, NULL) AS bare_type,
-       NOT att.attnotnull AS nullable,
+       NOT (att.attnotnull OR ty.typnotnull) AS nullable,
        att.attgenerated <> '' OR att.attidentity <> '' AS generated,
        att.attnum,
        -- An enum, or an array of one: a fixed list of names, not free text.
        (ty.typtype = 'e' OR (ty.typtype = 'b' AND ty.typelem <> 0 AND
           EXISTS (SELECT 1 FROM pg_type e WHERE e.oid = ty.typelem AND e.typtype = 'e'))) AS is_enum,
+       ty.typcategory::text AS category,
+       ty.typtype = 'd' AS is_domain,
        -- A partitioned parent holds no rows of its own and carries no access
        -- method, and masking addresses one through the parent, so reading
        -- relam off the parent alone would report "" for a tree whose leaves
@@ -284,11 +297,11 @@ ORDER BY ns.nspname, cl.relname, att.attnum`
 	byTable := map[string]*Table{}
 	var order []string
 	for rows.Next() {
-		var schema, table, column, dataType, sqlType, bareType, accessMethod string
-		var nullable, generated, isEnum bool
+		var schema, table, column, dataType, sqlType, bareType, category, accessMethod string
+		var nullable, generated, isEnum, isDomain bool
 		var position int
 		if err := rows.Scan(&schema, &table, &column, &dataType, &sqlType, &bareType, &nullable, &generated,
-			&position, &isEnum, &accessMethod); err != nil {
+			&position, &isEnum, &category, &isDomain, &accessMethod); err != nil {
 			return nil, fmt.Errorf("masking: reading the catalog: %w", err)
 		}
 		key := schema + "." + table
@@ -304,6 +317,7 @@ ORDER BY ns.nspname, cl.relname, att.attnum`
 		}
 		byTable[key].Columns = append(byTable[key].Columns, ColumnInfo{
 			Name: column, Type: dataType, SQLType: sqlType, BareType: bareType, Nullable: nullable, Generated: generated, Enum: isEnum,
+			Category: category, Domain: isDomain,
 		})
 	}
 	if err := rows.Err(); err != nil {
@@ -437,6 +451,48 @@ WHERE idx.indisunique AND array_length(idx.indkey::int[], 1) = 1
 				} else {
 					t.Columns[i].Unique = true
 				}
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	return readInUnique(ctx, conn, tables)
+}
+
+// readInUnique marks every column a unique index reads. A column inside an
+// expression, as in lower(email), or in a predicate, is not in indkey, and the
+// index depends on it, so both are asked.
+func readInUnique(ctx context.Context, conn *pgx.Conn, tables map[string]*Table) error {
+	rows, err := conn.Query(ctx, `
+SELECT DISTINCT ns.nspname, cl.relname, att.attname
+FROM pg_index idx
+JOIN pg_class cl ON cl.oid = idx.indrelid
+JOIN pg_namespace ns ON ns.oid = cl.relnamespace
+JOIN pg_attribute att ON att.attrelid = idx.indrelid AND att.attnum > 0
+WHERE idx.indisunique
+  AND ns.nspname NOT IN ('pg_catalog', 'information_schema')
+  AND (att.attnum = ANY (idx.indkey::int2[])
+       OR EXISTS (SELECT 1 FROM pg_depend d
+                  WHERE d.classid = 'pg_class'::regclass AND d.objid = idx.indexrelid
+                    AND d.refclassid = 'pg_class'::regclass AND d.refobjid = idx.indrelid
+                    AND d.refobjsubid = att.attnum))`)
+	if err != nil {
+		return fmt.Errorf("masking: reading unique indexes: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var schema, table, column string
+		if err := rows.Scan(&schema, &table, &column); err != nil {
+			return fmt.Errorf("masking: reading unique indexes: %w", err)
+		}
+		t, ok := tables[schema+"."+table]
+		if !ok {
+			continue
+		}
+		for i := range t.Columns {
+			if t.Columns[i].Name == column {
+				t.Columns[i].InUnique = true
 			}
 		}
 	}
