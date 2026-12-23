@@ -191,14 +191,17 @@ type Runner struct {
 	// engine's environment. Tests set it to control the values.
 	LookupEnv func(string) (string, bool)
 
-	// InstallPackages lets the runner install a Node project's locked packages
-	// when a check needs them and they are missing. The caller sets it in a CI
+	// InstallPackages lets the runner install a Node or Python project's locked
+	// packages when a check needs them and they are missing. The caller sets it in a CI
 	// job, where the checkout is fresh and nobody else will.
 	InstallPackages bool
 
 	// installed holds what installing in each directory came to, so that three
 	// checks of one project install once and give the same reason.
 	installed map[string]string
+	// python holds the virtual environment made for each Python project. Run
+	// removes them all when it ends.
+	python map[string]pythonPackages
 
 	// headOnce and headSHA hold the commit Root is checked out at, read once for
 	// the whole Runner so a run of many checks does not start git once per check.
@@ -211,6 +214,7 @@ type Runner struct {
 // was running is blocked as not run, and so is every check after it, so the
 // report says what did not happen rather than leaving rows out.
 func (r *Runner) Run(ctx context.Context, specs []Spec) []Result {
+	defer r.removePython()
 	results := make([]Result, 0, len(specs))
 	for _, s := range specs {
 		if err := ctx.Err(); err != nil {

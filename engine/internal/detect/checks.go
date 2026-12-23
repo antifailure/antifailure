@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/antifailure/antifailure/engine/internal/check"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -236,8 +237,8 @@ func pytestIn(r *Repo, dir string) (pytestDeclaration, bool) {
 			return pytestDeclaration{at(c.file), c.file + " configures pytest.", High}, true
 		}
 	}
-	for _, name := range []string{"pyproject.toml", "requirements.txt", "requirements-dev.txt",
-		"requirements/dev.txt", "Pipfile", "setup.py", "setup.cfg"} {
+	names := append([]string{"pyproject.toml"}, check.PythonRequirements...)
+	for _, name := range append(names, "Pipfile", "setup.py", "setup.cfg") {
 		if body, ok := r.ReadString(at(name)); ok && pytestDepRe.MatchString(body) {
 			return pytestDeclaration{at(name), name + " declares pytest as a dependency.", Medium}, true
 		}
@@ -252,7 +253,8 @@ func pythonCheckFindings(r *Repo, n *checkNamer) []Finding {
 	seen := map[string]bool{}
 	var dirs []string
 	for _, p := range checkFiles(r, "pyproject.toml", "pytest.ini", "setup.cfg", "tox.ini",
-		"requirements.txt", "requirements-dev.txt", "Pipfile", "setup.py") {
+		"requirements.txt", "requirements-dev.txt", "requirements-test.txt", "dev-requirements.txt",
+		"test-requirements.txt", "Pipfile", "setup.py") {
 		if d := dirOf(p); !seen[d] {
 			seen[d] = true
 			dirs = append(dirs, d)
