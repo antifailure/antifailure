@@ -1004,6 +1004,17 @@
       "planned": false
     },
     {
+      "code": "AF-DB-052",
+      "area": "DB",
+      "areaName": "Database",
+      "message": "The sessions of real people could not be removed from the copy of the database, so the copy is not used: {reason}",
+      "resolution": "Fix the cause and run again. If a table refers to a session table, add it to auth.sessions in antifailure.yaml to empty it as well. If a permission is missing, let the database user truncate the table.",
+      "docs": "https://antifailure.dev/docs/guides/personas",
+      "retryable": false,
+      "exitCode": 1,
+      "planned": false
+    },
+    {
       "code": "AF-DET-001",
       "area": "DET",
       "areaName": "Detection",

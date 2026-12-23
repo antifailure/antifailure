@@ -399,7 +399,7 @@ func TestEnrolledFactorProducesCodesTheApplicationWouldAccept(t *testing.T) {
 		"the code the runner would type is not the code the stored secret produces")
 }
 
-func TestTruncateSessionsRemovesLiveLoginsFromTheGolden(t *testing.T) {
+func TestEmptySessionsRemovesLiveLoginsFromTheCopy(t *testing.T) {
 	conn, done := requireDatabase(t)
 	defer done()
 	freshSupabase(t, conn)
@@ -422,9 +422,9 @@ func TestTruncateSessionsRemovesLiveLoginsFromTheGolden(t *testing.T) {
 		VALUES (gen_random_uuid(), '11111111-1111-1111-1111-111111111111', 'hash');`)
 	require.NoError(t, err)
 
-	a := personas.NewSQLAdapter(conn, personas.SchemeSupabase, "Antifailure")
-	emptied, err := a.TruncateSessions(ctx)
+	result, err := personas.EmptySessions(ctx, conn, nil)
 	require.NoError(t, err)
+	emptied := result.Tables
 	require.Contains(t, emptied, "auth.sessions")
 	require.Contains(t, emptied, "auth.refresh_tokens")
 	require.Contains(t, emptied, "auth.one_time_tokens")
@@ -454,9 +454,9 @@ func TestTablesTheSchemeDescribesButTheApplicationDoesNotHaveAreSkipped(t *testi
 	_, err := conn.Exec(ctx, "DROP TABLE auth.one_time_tokens")
 	require.NoError(t, err)
 
-	a := personas.NewSQLAdapter(conn, personas.SchemeSupabase, "Antifailure")
-	emptied, err := a.TruncateSessions(ctx)
+	result, err := personas.EmptySessions(ctx, conn, nil)
 	require.NoError(t, err)
+	emptied := result.Tables
 	require.NotContains(t, emptied, "auth.one_time_tokens")
 	require.Contains(t, emptied, "auth.sessions")
 }

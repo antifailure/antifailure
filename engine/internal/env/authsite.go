@@ -179,8 +179,12 @@ func (o *Orchestrator) applyAuthSite(ctx context.Context, s *session, result *Re
 // environment down and returns the original coded error so the exit code and
 // the next step come from the catalog.
 func (o *Orchestrator) removeAfterMailRefusal(ctx context.Context, s *session, cause error) error {
-	msg := "the branch's mail could not be switched away from production's provider, so the environment is being removed: " +
-		o.opts.Redactor.String(cause.Error())
+	return o.removeAfter(ctx, s, cause, "the branch's mail could not be switched away from production's provider")
+}
+
+// removeAfter removes an environment that must not stay, and says why.
+func (o *Orchestrator) removeAfter(ctx context.Context, s *session, cause error, why string) error {
+	msg := why + ", so the environment is being removed: " + o.opts.Redactor.String(cause.Error())
 	o.progress(msg)
 	o.emit(s, events.LevelWarn, events.Warning, msg)
 

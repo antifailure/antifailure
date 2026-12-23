@@ -86,6 +86,10 @@ func (o *Orchestrator) publishGolden(
 	if merr := o.clearMailOnBranch(ctx, s, branch); merr != nil {
 		return merr
 	}
+	// What is published can be restored by anybody who reads the store.
+	if _, err := o.emptySessions(ctx, s, branch, true); err != nil {
+		return err
+	}
 
 	url, err := s.dbProv.ConnString(ctx, branch, provider.ConnDirect)
 	if err != nil {

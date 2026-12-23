@@ -1134,6 +1134,18 @@ This environment's database is in use by another checkout ({checkout}). Its leas
 | Retryable | No. Retrying the same operation unchanged will fail the same way. |
 | More | [providers/supabase](/docs/providers/supabase) |
 
+### AF-DB-052
+
+The sessions of real people could not be removed from the copy of the database, so the copy is not used: {reason}
+
+**What to do.** Fix the cause and run again. If a table refers to a session table, add it to auth.sessions in antifailure.yaml to empty it as well. If a permission is missing, let the database user truncate the table.
+
+| | |
+| --- | --- |
+| Exit code | `1` |
+| Retryable | No. Retrying the same operation unchanged will fail the same way. |
+| More | [guides/personas](/docs/guides/personas) |
+
 ## Detection
 
 ### AF-DET-001

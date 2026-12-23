@@ -387,6 +387,11 @@ func (o *Orchestrator) bringUpPreviousRelease(
 	if migrateErr != nil {
 		return nil, release, migrateErr
 	}
+	// Nobody real may be signed in to the copy. After the migrations, so under the names
+	// they left, and before anything starts on it and the personas are made.
+	if _, err := prev.emptySessions(ctx, s, branch, true); err != nil {
+		return nil, release, err
+	}
 
 	// After the migrations rather than before, which is the order af up uses:
 	// a persona is a row in a table the migrations create, and on a golden
