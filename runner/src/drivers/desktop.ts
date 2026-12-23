@@ -37,7 +37,7 @@ import {
   type Action, type Planner, type Snapshot, type Workflow,
 } from '../workflow.ts';
 import { finalJudgement, stepsExhausted, type WorkflowResult } from '../execute.ts';
-import { classify, type Attempt, type Cause } from '../verdict.ts';
+import { classify, failingAttempt, type Attempt, type Cause } from '../verdict.ts';
 import { ModelPlanner } from '../model.ts';
 import { nullSink, type LiveSink } from '../live.ts';
 import { childEnvironment } from './childenv.ts';
@@ -183,6 +183,9 @@ async function runOneDesktop(
   const desc = { id: workflow.name, workflow: workflow.name, surface: 'desktop' as const };
   const attempts: Attempt[] = [];
   const steps: string[] = [];
+  // The steps of the attempt a flaky result reports, by the rule classify
+  // uses to pick its detail, so the two describe the same attempt.
+  let failingSteps: string[] | undefined;
   const tries = Math.max(1, job.attempts ?? 1);
 
   for (let attempt = 1; attempt <= tries; attempt++) {
@@ -198,6 +201,7 @@ async function runOneDesktop(
       attempts.push({ cause: result.cause, detail: result.detail, durationMs: Date.now() - at });
       steps.length = 0;
       steps.push(...taken);
+      if (failingSteps === undefined && failingAttempt(attempts) === attempts.length - 1) failingSteps = [...taken];
       if (result.cause === 'succeeded') break;
     } catch (err) {
       // Everything that reaches here is the runner's own failure or the
@@ -217,7 +221,7 @@ async function runOneDesktop(
   return {
     workflow: workflow.name,
     outcome,
-    steps,
+    steps: outcome.verdict === 'flaky' && failingSteps ? failingSteps : steps,
     evidence: { console: [], failed: [] },
     durationMs: Date.now() - started,
     startedAt: new Date(started).toISOString(),
