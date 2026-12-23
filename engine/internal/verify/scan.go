@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -215,7 +216,7 @@ func Scan(ctx context.Context, conn *pgx.Conn, opts Options) (Report, error) {
 
 // PostgresSource reads a Postgres through a pgx connection.
 func PostgresSource(conn *pgx.Conn) Source {
-	return NewSource(Postgres, func(ctx context.Context, sql string, yield func(Row) error) error {
+	return &postgresSource{conn: conn, Source: NewSource(Postgres, func(ctx context.Context, sql string, yield func(Row) error) error {
 		rows, err := conn.Query(ctx, sql)
 		if err != nil {
 			return err
@@ -235,7 +236,84 @@ func PostgresSource(conn *pgx.Conn) Source {
 			}
 		}
 		return rows.Err()
-	})
+	})}
+}
+
+// postgresSource is the Postgres statements, and the one thing about reading a
+// Postgres that no statement says: whether the role was shown the whole table.
+//
+// A row security policy filters what a role reads and raises nothing when it
+// does. A superuser, a role with BYPASSRLS and a table's owner are exempt, but a
+// table that says FORCE ROW LEVEL SECURITY holds its owner to its policies too,
+// and a policy written for the application is usually keyed on a setting only
+// the application makes, so a scan as that role can be shown no rows at all.
+//
+// Such a table is not sampled. It is refused column by column, as a column the
+// scan could not read, which is what it is. That lands it in the report's
+// skipped list, and a report with anything in that list is not clean.
+type postgresSource struct {
+	Source
+	conn *pgx.Conn
+	// filtered holds the tables a policy applies to for the connected role,
+	// each as its schema and its name with a zero byte between, which neither
+	// can contain. Nil until it has been read.
+	filtered map[string]bool
+}
+
+// Columns lists the columns and reads which tables a policy filters, so that
+// the answer is in hand before the first column is sampled.
+func (s *postgresSource) Columns(ctx context.Context) ([]Column, error) {
+	columns, err := s.Source.Columns(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.readFiltered(ctx); err != nil {
+		return nil, err
+	}
+	return columns, nil
+}
+
+// Sample reads a column, unless a policy decides which of its rows this role
+// may see.
+func (s *postgresSource) Sample(ctx context.Context, c Column, limit int, yield func(Row) error) error {
+	if s.filtered == nil {
+		if err := s.readFiltered(ctx); err != nil {
+			return err
+		}
+	}
+	if s.filtered[c.Schema+"\x00"+c.Table] {
+		return errors.New("row security applies to the role this scan is connected as, so it would be shown only " +
+			"the rows a policy allows and the rest would pass unread; scan as a superuser or as a role with BYPASSRLS")
+	}
+	return s.Source.Sample(ctx, c, limit, yield)
+}
+
+// readFiltered asks the server which tables a policy applies to for this role.
+// row_security_active is the server's own answer, so the rule for who is exempt
+// is not repeated here.
+func (s *postgresSource) readFiltered(ctx context.Context) error {
+	rows, err := s.conn.Query(ctx, `
+SELECT n.nspname::text, c.relname::text
+FROM pg_catalog.pg_class c
+JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+WHERE c.relrowsecurity AND pg_catalog.row_security_active(c.oid)`)
+	if err != nil {
+		return fmt.Errorf("verify: reading which tables row security filters for this role: %w", err)
+	}
+	defer rows.Close()
+	filtered := map[string]bool{}
+	for rows.Next() {
+		var schema, table string
+		if err := rows.Scan(&schema, &table); err != nil {
+			return fmt.Errorf("verify: reading which tables row security filters for this role: %w", err)
+		}
+		filtered[schema+"\x00"+table] = true
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("verify: reading which tables row security filters for this role: %w", err)
+	}
+	s.filtered = filtered
+	return nil
 }
 
 // asBytes renders one scanned value as the bytes the detectors read.
