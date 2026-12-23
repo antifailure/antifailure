@@ -192,6 +192,18 @@ describe('bootstrapping the first operator', {
     )
   })
 
+  it('refuses an address that sign-in would not take as an operator\'s', async () => {
+    await emptyTheRootSlot()
+    // Longer than an operator's address can be, or holding a character none
+    // holds: an operator made with it could never sign in.
+    for (const email of [`${'a'.repeat(321 - '@example.test'.length)}@example.test`, 'ops\tteam@example.test']) {
+      await assert.rejects(
+        () => bootstrapOperator({ adminUrl, email, name: 'X', password: PASSWORD }),
+        (err: unknown) => err instanceof OperatorBootstrapRefused && /not an email address/.test(err.message),
+      )
+    }
+  })
+
   it('writes nothing on a dry run', async () => {
     await emptyTheRootSlot()
     const email = freshEmail('dry')

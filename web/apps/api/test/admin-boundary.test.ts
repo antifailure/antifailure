@@ -14,7 +14,8 @@
 
 import { test, describe, before, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
+import nodeCrypto, { randomUUID } from 'node:crypto'
+import { syncBuiltinESMExports } from 'node:module'
 import { sql } from 'drizzle-orm'
 import { appendAdminAudit } from '@antifailure/db'
 import {
@@ -230,6 +231,168 @@ describe('operator sign-in', { skip: hasDb ? false : 'no Postgres at AF_TEST_DAT
     }
     assert.equal(unknownMessage, wrongMessage)
     assert.ok(unknownMessage.length > 0)
+  })
+
+  test('a refused password costs the same work whoever the address belongs to', async (t) => {
+    // Every refusal gives the same words, and each one also does the same
+    // work. The scrypt is nearly all of what a refusal costs, so every kind of
+    // refusal runs it and waits for it, whoever the address belongs to.
+    //
+    // Counted rather than timed: a test that measures a duration measures the
+    // machine. And counted at scrypt itself rather than at the comparison that
+    // calls it, so no path through sign-in can pass by calling something that
+    // then skips the work. session.ts imports scrypt by name, and
+    // syncBuiltinESMExports is what makes a binding imported that way see the
+    // counter placed on the module, and see the original again afterwards.
+    //
+    // A derivation that is started and not waited for costs the answer
+    // nothing, so each one also records whether it had finished by the time
+    // the refusal came back. The real scrypt still does the work underneath.
+    const suspended = `susp-${randomUUID().slice(0, 8)}@example.test`
+    const bare = `bare-${randomUUID().slice(0, 8)}@example.test`
+    const { hash, salt } = await hashPassword(password)
+    await h.admin`
+      INSERT INTO admin_users (email, name, role, password_hash, password_salt, suspended_at)
+      VALUES (${suspended}, 'Suspended', 'support', ${hash}, ${salt}, now())`
+    await h.admin`
+      INSERT INTO admin_users (email, name, role) VALUES (${bare}, 'Unprovisioned', 'support')`
+
+    type Derivation = { saltBytes: number; keyBytes: number; cost: unknown; finished: boolean }
+    let derived: Derivation[] = []
+    const realScrypt = nodeCrypto.scrypt as (...args: unknown[]) => void
+    const counting = (...args: unknown[]): void => {
+      const callback = args.pop() as (err: Error | null, key: Buffer) => void
+      const [, derivedWith, keyBytes, cost] = args as [unknown, Buffer, number, unknown]
+      const derivation: Derivation = {
+        saltBytes: derivedWith.length,
+        keyBytes,
+        cost: cost ?? null,
+        finished: false,
+      }
+      derived.push(derivation)
+      realScrypt(...args, (err: Error | null, key: Buffer) => {
+        derivation.finished = true
+        callback(err, key)
+      })
+    }
+    const derivations = t.mock.method(nodeCrypto, 'scrypt', counting as typeof nodeCrypto.scrypt)
+    syncBuiltinESMExports()
+    try {
+      // What one refused attempt asked scrypt for: how many keys, at what
+      // cost each, and whether the answer waited for them. The salt and the
+      // key are sized, never compared, because a salt is different on every
+      // row and the work does not depend on which. Copied the moment the
+      // refusal arrives, so a derivation that finishes afterwards cannot
+      // change what this attempt is recorded as having waited for.
+      const workFor = async (address: string): Promise<Derivation[]> => {
+        derived = []
+        await assert.rejects(
+          () => adminSignIn(h.pool, { email: address, password: 'wrong' }, h.clock.now()),
+          AdminSignInError,
+        )
+        return derived.map((derivation) => ({ ...derivation }))
+      }
+
+      const wrongPassword = await workFor(email)
+      assert.equal(
+        wrongPassword.length,
+        1,
+        'the control: a wrong password against a live operator derives exactly one key, and if it does not then this test is counting nothing',
+      )
+      assert.equal(
+        wrongPassword[0]!.finished,
+        true,
+        'the control: a wrong password is refused only after its key is derived, and if it is not then this test cannot tell work done from work started',
+      )
+      assert.deepEqual(
+        await workFor(`nobody-${randomUUID().slice(0, 8)}@example.test`),
+        wrongPassword,
+        'an address with no operator account was refused without the work a wrong password costs, so it answers sooner than a real one',
+      )
+      assert.deepEqual(
+        await workFor(suspended),
+        wrongPassword,
+        'a suspended operator was refused without the work a wrong password costs, so it answers sooner than a live one',
+      )
+      assert.deepEqual(
+        await workFor(bare),
+        wrongPassword,
+        'an operator with no password yet was refused without the work a wrong password costs, so it answers sooner than a provisioned one',
+      )
+    } finally {
+      derivations.mock.restore()
+      syncBuiltinESMExports()
+    }
+  })
+
+  test('what is typed as an address is bounded before it reaches the chain', async () => {
+    // A failed attempt is recorded under the address it named, on the one
+    // route that needs no session, in a table that is append only. Only an
+    // address an operator could hold is recorded as one; anything else is
+    // recorded by its length, and is refused in the usual words.
+    const lastFailure = async () => {
+      const [entry] = await h.admin<
+        { actor_label: string; detail: { reason: string; typedCharacters?: number } }[]
+      >`
+        SELECT actor_label, detail FROM admin_audit_entries
+        WHERE action = 'admin.signin_failed' ORDER BY seq DESC LIMIT 1`
+      return entry!
+    }
+
+    const long = `${'a'.repeat(5000)}@example.test`
+    await assert.rejects(
+      () => adminSignIn(h.pool, { email: long, password: 'wrong' }, new Date()),
+      AdminSignInError,
+    )
+    const tooLong = await lastFailure()
+    assert.equal(
+      tooLong.actor_label,
+      'not an address',
+      `only an address an operator could hold is recorded as one (${long.length} characters typed)`,
+    )
+    // Its length is what is worth knowing about it, and is all that is kept.
+    assert.deepEqual(tooLong.detail, { reason: 'no operator account', typedCharacters: long.length })
+
+    // A NUL is a character no text column holds. Refused as a credential, in
+    // the same words as every other refusal, and still recorded.
+    const withNul = 'a\u0000b@example.test'
+    await assert.rejects(
+      () => adminSignIn(h.pool, { email: withNul, password: 'wrong' }, new Date()),
+      (err: unknown) =>
+        err instanceof AdminSignInError &&
+        err.message === 'That email and password do not match an operator account.',
+    )
+    assert.deepEqual(await lastFailure(), {
+      actor_label: 'not an address',
+      detail: { reason: 'no operator account', typedCharacters: withNul.length },
+    })
+
+    // A line separator or a direction override is no character an operator's
+    // address holds either, and is recorded the same way.
+    for (const odd of ['a\u2028b@example.test', '\u202ea@example.test']) {
+      await assert.rejects(
+        () => adminSignIn(h.pool, { email: odd, password: 'wrong' }, new Date()),
+        AdminSignInError,
+      )
+      assert.deepEqual(await lastFailure(), {
+        actor_label: 'not an address',
+        detail: { reason: 'no operator account', typedCharacters: odd.length },
+      })
+    }
+
+    // The control: the longest address an operator can hold is still recorded
+    // under its own text, because that entry is the signal somebody is being
+    // targeted and it has to name who.
+    const longest = `${'b'.repeat(320 - '@example.test'.length)}@example.test`
+    assert.equal(longest.length, 320)
+    await assert.rejects(
+      () => adminSignIn(h.pool, { email: longest, password: 'wrong' }, new Date()),
+      AdminSignInError,
+    )
+    assert.deepEqual(await lastFailure(), {
+      actor_label: longest,
+      detail: { reason: 'no operator account' },
+    })
   })
 
   test('a suspended operator cannot sign in, and the reason is recorded', async () => {
