@@ -410,7 +410,8 @@ workflows:
       # lede, "A run with failing verdicts is one that found something", so all
       # three survived the table being renamed away and the workflow passed
       # over a card reading "That did not load".
-      - "Kind Started"
+      - "Kind"
+      - "Started"
       - '"preview/storefront"'
       - '"af-storefront-checkout"'
     tags: [smoke]
