@@ -616,18 +616,3 @@ func draftPersonaName(personas []schema.Persona) string {
 	}
 	return ""
 }
-
-// exploreRequests converts the requests a workflow result carries into the shape
-// the report and an exploration share, so one reader serves both. A nil input
-// stays nil: an older runner that emitted no requests must read as no
-// observation, and an empty slice would read as a workflow that sent nothing.
-func exploreRequests(in []env.ObservedRequest) []explore.Request {
-	if in == nil {
-		return nil
-	}
-	out := make([]explore.Request, 0, len(in))
-	for _, r := range in {
-		out = append(out, explore.Request{Method: r.Method, Path: r.Path})
-	}
-	return out
-}

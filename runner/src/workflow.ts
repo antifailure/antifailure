@@ -16,6 +16,7 @@
 
 import { CONTROL } from './login.ts';
 import type { Page } from './login.ts';
+import type { Barrier } from './barriers.ts';
 
 /** What a workflow asks for. */
 export interface Workflow {
@@ -126,6 +127,9 @@ export interface Snapshot {
    *  every mobile tree say. runner/src/drivers/settle.ts refuses to call a
    *  busy screen settled, however still it looks. */
   readonly busy?: boolean;
+  /** barriers are the controls that stood in the way and that the runner could not
+   *  use. Absent when there were none. See barriers.ts. */
+  readonly barriers?: readonly Barrier[];
 }
 
 /** Decides what to do next. */
@@ -567,6 +571,7 @@ export function failureSentence(text: string): string | undefined {
  * unclear one is a different fact and a met one is not missing at all.
  */
 export function notFound(expectations: readonly string[], text: string): string {
+  if (expectations.length === 0) return 'Nothing was expected.';
   const missing = expectations.filter((e) => judge(e, text) === 'unmet');
   const names = (missing.length > 0 ? missing : expectations).map(quoteExpectation);
   const said = names.length === 1 ? `${names[0]} was not found.`
