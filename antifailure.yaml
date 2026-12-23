@@ -1182,6 +1182,19 @@ checks:
     command: tools/dogfood/suites/enterprise.sh
     timeout: 20m
 
+  # The two scripts are in tools/dogfood/suites, because each is more than one
+  # command. Each works on its own, so they can run at the same time as others.
+  - name: control-plane-tests
+    description: The tests of the control plane and its packages pass, against a real Postgres.
+    command: tools/dogfood/suites/plane.sh
+    # Two halves side by side. The longer one took 9 minutes on a busy machine.
+    timeout: 20m
+
+  - name: website-tests
+    description: The website and its API pass their tests, and no link on the built site is broken.
+    command: tools/dogfood/suites/website.sh
+    timeout: 10m
+
 policy:
   # This is an availability smoke with no timing baseline. An observed error
   # rate breach must fail dogfood rather than leave a warning beside success.

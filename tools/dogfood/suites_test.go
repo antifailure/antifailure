@@ -44,7 +44,8 @@ func TestTheSuitesRunWhatCIRuns(t *testing.T) {
 		require.Contains(t, ci, both.line)
 		require.Contains(t, both.script, both.line)
 	}
-	require.Contains(t, enterprise, "-c fsync=off", "with syncs these tests wait for whatever else uses the disk")
+	require.Contains(t, read("suites/postgres.sh"), "-c fsync=off", "with syncs these tests wait for whatever else uses the disk")
+	require.Contains(t, enterprise, "start_postgres enterprise")
 	require.Contains(t, ci, "cd tools && go test ./... -count=1 -timeout 5m")
 	require.Contains(t, manifest, "args: [test, ./..., -count=1, -timeout, 5m]")
 }

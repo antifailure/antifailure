@@ -54,6 +54,10 @@ jobs:
           - enterprise-one-masked-column-is-enough
           - edition-community-binary-has-paid-code
           - edition-tools-need-the-paid-folder
+          - plane-member-approves-own-network-rule
+          - plane-expired-invitations-hold-seats
+          - www-marketplaces-page-is-gone
+          - www-opt-out-is-forgotten
     uses: ./.github/workflows/dogfood.yml
     with:
       plant: ${{ matrix.plant }}
