@@ -1,0 +1,338 @@
+package masking
+
+import (
+	"context"
+	"fmt"
+	"strings"
+)
+
+// A column no rule names is replaced, whatever text it holds and whether or not
+// it accepts NULL.
+//
+// It used to be emptied only when it accepts NULL. A NOT NULL column was copied
+// as it was, with a line in the plan saying so, and the plan of a real
+// application had fifty of those: sessions, log messages, customer numbers. A
+// line in a plan is read once and a default runs every time.
+//
+// DefaultsVersion is part of a golden's recipe. It goes up when the built in
+// decisions change what a golden holds, so that a golden made before is refused
+// and made again, and is never branched as though nothing had changed.
+const DefaultsVersion = 2
+
+// replaceUnknown gives a column nothing recognised the replacement its type
+// takes. It returns false for a type that holds no text, which is left to the
+// caller to report.
+func replaceUnknown(a *Assignment, c, cc ColumnInfo) bool {
+	const because = "No rule names this column, so "
+	set := func(transform, why string) bool {
+		a.Transform, a.Link, a.Suggest = transform, "", ""
+		a.Why = because + why
+		return true
+	}
+	if list, ok := unreadableList(a.Table, c); ok {
+		return set("empty_list", "the list, which holds "+list+", is replaced by an empty one.")
+	}
+	switch strings.ToLower(cc.Type) {
+	case "json", "jsonb":
+		return set("empty_json", "it is emptied: free-form JSON holds whatever the code that wrote it decided to include.")
+	case "text", "character varying", "character", "xml":
+		switch {
+		case inUnique(c) || (c.ForeignKey != "" && !c.Nullable):
+			// The same transform on a key and on the column that references it
+			// gives both the same replacement.
+			if limit, ok := charLimit(c); ok && limit < remapShort && inUnique(c) {
+				a.tight = true
+				a.Problem = fmt.Sprintf("no rule names this column, a unique index covers it, and %s has no room for a replacement that is sure to be unique, "+
+					"so it is refused and not copied. If it holds codes and nothing about a person, as a table of countries does, keep it with "+
+					"'af mask decide %s.%s preserve --why \"...\"'", typeName(c), a.Table, c.Name)
+				return true
+			}
+			return set("string_remap", "it is replaced by other letters and digits. It is unique or refers to another table, and no two values get the same replacement.")
+		case c.Nullable:
+			return set("nullify", "it is emptied: a column nobody has classified is not one anybody has confirmed is safe.")
+		default:
+			return set("free_text", "it is replaced by made up text of the same length. It cannot hold null.")
+		}
+	case "inet", "cidr":
+		if inUnique(c) {
+			return set(uniqueAddress, "it is replaced by an address from a documentation range. A unique index covers it, and no two values get the same replacement.")
+		}
+		return set("ip", "it is replaced by an address from a documentation range: an address locates a person.")
+	}
+	if a.Table.Engine != "" && a.Table.Engine != enginePostgres {
+		raw := strings.ToLower(c.Type)
+		if strings.HasPrefix(raw, "map(") {
+			return set("empty_list", "it is replaced by an empty map.")
+		}
+		return false
+	}
+	switch bareTypeName(c.SQLType) {
+	case "hstore", "tsvector", "ltree":
+		if inUnique(c) {
+			return false
+		}
+		return set("empty_string", "it is emptied: a "+bareTypeName(c.SQLType)+" holds the words of whatever was written to it.")
+	}
+	if c.Category == "C" && c.Nullable {
+		return set("nullify", "it is emptied: a composite value can hold text in any of its fields.")
+	}
+	return false
+}
+
+// charLimit is the most characters a column can hold, when its type says so.
+func charLimit(c ColumnInfo) (int, bool) {
+	t := strings.ToLower(strings.TrimSpace(c.SQLType))
+	for _, prefix := range []string{"character varying(", "character(", "varchar(", "char("} {
+		var n int
+		if strings.HasPrefix(t, prefix) {
+			if _, err := fmt.Sscanf(t[len(prefix):], "%d", &n); err == nil {
+				return n, true
+			}
+		}
+	}
+	return 0, false
+}
+
+// uniqueAddress writes an IPv6 documentation address with 96 bits of choice,
+// where the ip transform has 256 answers for every IPv4 address there is.
+const uniqueAddress = patternPrefix + "^2001:db8(?::[0-9a-f]{4}){6}$"
+
+// holdsText reports a type that can carry something somebody wrote, and that
+// must therefore never be copied without a decision. A number, a date, an enum
+// and a shape on a map are not among them. They are still listed by the plan
+// when nothing decided them.
+func holdsText(t Table, c, cc ColumnInfo) bool {
+	if c.Enum {
+		return false
+	}
+	if _, ok := unreadableList(t, c); ok {
+		return true
+	}
+	switch strings.ToLower(cc.Type) {
+	case "text", "character varying", "character", "json", "jsonb", "xml", "bytea", "inet", "cidr":
+		return true
+	case "array":
+		elem, _ := arrayElementType(c)
+		return textElement(elem)
+	}
+	if t.Engine != "" && t.Engine != enginePostgres {
+		raw := strings.ToLower(c.Type)
+		for _, holder := range []string{"map(", "tuple(", "variant(", "nested(", "dynamic", "json", "object("} {
+			if strings.HasPrefix(raw, holder) {
+				return holder != "tuple(" && holder != "variant(" && holder != "nested(" || strings.Contains(raw, "string")
+			}
+		}
+		return false
+	}
+	switch bareTypeName(c.SQLType) {
+	case "hstore", "tsvector", "ltree":
+		return true
+	}
+	return c.Category == "C"
+}
+
+// refuseCopies is the last word: a column that can hold text and that nothing
+// replaces is a problem with a name, and never a copy.
+func refuseCopies(a Assignment, cc ColumnInfo) Assignment {
+	if a.Problem != "" || a.Transform != "" || a.Column.Generated || !holdsText(a.Table, a.Column, cc) {
+		return a
+	}
+	a.Problem = fmt.Sprintf("no rule names this column, it can hold text, and nothing built in writes a safe value of type %s here, "+
+		"so it is refused and not copied. Write a rule for it, or preserve once you have decided its values are not personal data",
+		typeName(a.Column))
+	a.Unmatched = false
+	return a
+}
+
+// inUnique reports a column that any unique index reads, alone or with others.
+func inUnique(c ColumnInfo) bool { return c.Unique || c.UniquePartial || c.InUnique }
+
+// bareTypeName is a type's own name, without its schema or its parameters.
+func bareTypeName(sqlType string) string {
+	t := strings.ToLower(strings.TrimSpace(sqlType))
+	if i := strings.IndexByte(t, '('); i >= 0 {
+		t = t[:i]
+	}
+	if i := strings.LastIndexByte(t, '.'); i >= 0 {
+		t = t[i+1:]
+	}
+	return strings.Trim(t, `"`)
+}
+
+// typeName is the type as the schema declares it, for a sentence.
+func typeName(c ColumnInfo) string {
+	if c.SQLType != "" {
+		return c.SQLType
+	}
+	return strings.ToLower(c.Type)
+}
+
+// unreadableList reports a list whose elements can hold text and that no
+// element transform rewrites, and what it holds. A list of numbers, dates or
+// enum labels is not one.
+func unreadableList(t Table, c ColumnInfo) (string, bool) {
+	if c.Enum {
+		return "", false
+	}
+	if t.Engine != "" && t.Engine != enginePostgres {
+		raw := strings.ToLower(c.Type)
+		if strings.HasPrefix(raw, "array(") && (strings.Contains(raw, "string") || strings.Contains(raw, "json") || strings.Contains(raw, "dynamic")) {
+			return "text", true
+		}
+		return "", false
+	}
+	elem, isArray := arrayElementType(c)
+	if !isArray || textElement(elem) {
+		return "", false
+	}
+	base := bareTypeName(elem)
+	if knownStructural(ColumnInfo{Type: base}) || strings.HasPrefix(base, "timestamp") || strings.HasPrefix(base, "time ") ||
+		strings.HasPrefix(base, "bit") || strings.HasPrefix(base, "interval") {
+		return "", false
+	}
+	return elem, true
+}
+
+// proveDomain asks the database whether a replacement is legal in a column whose
+// type is a domain, which can carry a constraint of its own. The candidates are
+// the ones a CHECK gets, and the first that is legal is used.
+func proveDomain(a Assignment, cc ColumnInfo, prober CheckProber, probeKey *Key) Assignment {
+	if !a.Column.Domain || a.Problem != "" || !a.Rewrites() || a.Transform == "nullify" || a.ChecksProven {
+		return a
+	}
+	refuse := func(why string) Assignment {
+		a.Transform, a.Link, a.Unmatched = "", "", false
+		a.Problem = fmt.Sprintf("no rule names this column, its type %s is a domain, and %s, so it is refused and not copied. Write a rule for it, or preserve once you have decided its values are not personal data",
+			typeName(a.Column), why)
+		return a
+	}
+	if prober == nil && a.Column.Nullable {
+		a.Transform, a.Link = "nullify", ""
+		return a
+	}
+	if prober == nil {
+		return refuse("what it accepts could not be tested because planning had no database connection")
+	}
+	// Always true, which leaves the question every evaluation asks first: does
+	// the value cast to the column's type.
+	legal := []Check{{Name: typeName(a.Column), Expr: "true", Definition: "CHECK (true)", Columns: []string{a.Column.Name}}}
+	winner, tried, err := proveChecks(context.Background(), prober, a, cc, legal, probeKey)
+	if err != nil || winner == "" {
+		return refuse("no replacement passed. Tried: " + strings.Join(tried, ", "))
+	}
+	a.Transform, a.Link = winner, ""
+	return a
+}
+
+// settleTextKeys decides the text columns that hold another table's key, once
+// every column has its decision.
+//
+// Replacing one on its own would point its rows at nothing. Three cases, and in
+// none of them does the real value of a replaced key stay behind:
+//   - the key it points at is replaced and the constraint cascades: the database
+//     writes the new value here, and writing it a second time would break it;
+//   - the key it points at is kept, by a rule or because it is of a type that is:
+//     this is that same value, so it is kept too;
+//   - the key it points at is replaced and does not cascade: adoptParentTransforms
+//     has paired the two, or the plan refuses the parent by name.
+//
+// It repeats until nothing changes, because the kept child of one key can be the
+// parent of the next.
+func settleTextKeys(out []Assignment) []Assignment {
+	at := assignmentIndex(out)
+	follows := map[int]bool{}
+	for changed := true; changed; {
+		changed = false
+		for i := range out {
+			c := &out[i]
+			if !c.unknown || (!c.Rewrites() && !c.tight) || c.Transform == "nullify" {
+				continue
+			}
+			for _, ref := range keysOf(*c) {
+				k := indexOf(ref.ChildColumns, c.Column.Name)
+				if k < 0 || k >= len(ref.ParentColumns) {
+					continue
+				}
+				j, ok := at[ref.Parent][ref.ParentColumns[k]]
+				if !ok {
+					continue
+				}
+				p := out[j]
+				if candidate(p) && !follows[j] {
+					if !ref.Cascades() {
+						continue
+					}
+					keepKey(c, fmt.Sprintf("It references %s.%s, and the database writes the replaced value here itself (ON UPDATE CASCADE).", ref.Parent, p.Column.Name))
+					follows[i] = true
+				} else if follows[j] {
+					if !ref.Cascades() {
+						continue
+					}
+					keepKey(c, fmt.Sprintf("It references %s.%s, and the database writes the replaced value here itself (ON UPDATE CASCADE).", ref.Parent, p.Column.Name))
+					follows[i] = true
+				} else if !p.Column.Generated && (p.Transform == PreserveTransform || (p.Transform == "" && p.Problem == "")) {
+					keepKey(c, fmt.Sprintf("It references %s.%s, which is kept, so it holds the same value and is kept with it.", ref.Parent, p.Column.Name))
+				} else {
+					continue
+				}
+				changed = true
+				break
+			}
+		}
+	}
+	for i := range follows {
+		c := &out[i]
+		if referencedWithoutCascade(c.Table, c.Column.Name) {
+			c.Problem = "the database replaces this key itself through ON UPDATE CASCADE, and another foreign key references it without ON UPDATE CASCADE, " +
+				"so the update would be refused partway. Make that constraint ON UPDATE CASCADE too, or keep the column it references with a preserve rule"
+		}
+	}
+	return out
+}
+
+// keysOf is every foreign key the column is part of. A store that reads its keys
+// column by column gives each as a key of one column. Nothing cascades there,
+// because the masking session switches its key checks off.
+func keysOf(a Assignment) []Reference {
+	if len(a.Table.References) > 0 || a.Column.ForeignKey == "" {
+		return a.Table.References
+	}
+	i := strings.LastIndexByte(a.Column.ForeignKey, '.')
+	if i < 0 {
+		return nil
+	}
+	return []Reference{{Child: a.Table.String(), ChildColumns: []string{a.Column.Name},
+		Parent: a.Column.ForeignKey[:i], ParentColumns: []string{a.Column.ForeignKey[i+1:]}, OnUpdate: "a"}}
+}
+
+func keepKey(c *Assignment, why string) {
+	c.tight = false
+	c.Transform, c.Link, c.Suggest = PreserveTransform, "", ""
+	c.Unmatched, c.FromDefault = false, true
+	c.Problem, c.refusal = "", nil
+	c.Why = why
+}
+
+func indexOf(list []string, want string) int {
+	for i, s := range list {
+		if s == want {
+			return i
+		}
+	}
+	return -1
+}
+
+// ReplacedByDefault names the text columns the plan replaces only because no
+// rule names them, as schema.table.column. When an application stops working on
+// a masked copy, these are the columns to look at first.
+func (p Plan) ReplacedByDefault() []string {
+	var out []string
+	for _, t := range p.Tables {
+		for _, a := range t.Columns {
+			if a.unknown {
+				out = append(out, a.Table.String()+"."+a.Column.Name)
+			}
+		}
+	}
+	return out
+}

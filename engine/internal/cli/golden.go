@@ -457,6 +457,16 @@ databases too. Their containers stay, so run 'af down' for them.`),
 				inUse = inUseResult
 			}
 
+			legacy, err := o.LegacyGoldenIdentity()
+			if err != nil {
+				return err
+			}
+			for i := range goldens {
+				if goldens[i].Provenance == legacy {
+					goldens[i].Provenance = mine
+				}
+			}
+
 			plan := planGoldenGC(goldens, mine, all, effective, inUse)
 
 			return runGoldenGC(cmd.Context(), env, goldenSweep{

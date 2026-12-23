@@ -400,6 +400,9 @@ change.`),
 				// anybody who can read the pull request can read it.
 				run.Workflows = nil
 				run.Stopped = e.Redactor.String(upErr.Error())
+				if note := o.MaskedByDefaultNote(ctx); note != "" {
+					run.Notes = append(run.Notes, note)
+				}
 				finish()
 				return stoppedExit(e, upErr, keyResults)
 			}

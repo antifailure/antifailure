@@ -2844,6 +2844,11 @@ func (o *Orchestrator) database(ctx context.Context, s *session) (string, provid
 	}
 	want := prov.digest()
 	version, refused := pickGolden(goldens, want)
+	if version == "" {
+		if old := o.goldenFromOldDefaults(goldens); old != "" {
+			o.progress(old)
+		}
+	}
 	// A configured source and nothing to branch is a refusal rather than an
 	// empty database.
 	//
