@@ -808,6 +808,18 @@ async function withdrawFork(
 // Starting and stopping work
 // ---------------------------------------------------------------------------
 
+/** What the check on a fork says until somebody has read the commit. */
+function howToApprove(headSha: string): string {
+  return (
+    `This pull request is from a fork, and ${shortSha(headSha)} has not been approved. ` +
+    `A maintainer who has read this exact commit adds the \`${FORK_APPROVAL_LABEL}\` label, ` +
+    `and the approval covers that commit alone: the next push withdraws it. ` +
+    `A fork's own job cannot report a result whatever is granted, because GitHub gives ` +
+    `it a read-only token and no workflow identity, so after approving, start a run from ` +
+    `the console or from the Actions tab.`
+  )
+}
+
 /** Whether the generation already there goes back to the queue. */
 function requeue(cancelledBefore: string | null) {
   return sql`EXCLUDED.state = 'queued' AND (pr_generations.state = 'blocked'
@@ -908,12 +920,7 @@ async function startGeneration(
       // would leave the pull request with no check at all and nothing saying why.
       const blocked =
         pr.from_fork && pr.approved_sha !== headSha
-          ? `This pull request is from a fork, and ${shortSha(headSha)} has not been approved. ` +
-            `A maintainer who has read this exact commit adds the \`${FORK_APPROVAL_LABEL}\` label, ` +
-            `and the approval covers that commit alone: the next push withdraws it. ` +
-            `A fork's own job cannot report a result whatever is granted, because GitHub gives ` +
-            `it a read-only token and no workflow identity, so after approving, start a run from ` +
-            `the console or from the Actions tab.`
+          ? howToApprove(headSha)
           : null
 
       const rows = await db.execute<{
@@ -1478,6 +1485,56 @@ interface CheckRunPayload {
 }
 
 /**
+ * Whether Re-run was pressed on the commit of a fork that nobody has approved.
+ *
+ * Whoever presses it may push to the repository, and still does not mean "I have
+ * read this stranger's code". So a fork needs its approval here as it does on a
+ * push: for exactly this commit, while it is the head of an open pull request, and
+ * with the label on at GitHub now. Without it nothing is started, and the check
+ * says how to approve.
+ */
+async function rerequestNeedsApproval(
+  deps: LifecycleDeps,
+  login: string,
+  repository: string,
+  headSha: string,
+): Promise<DeliveryResult | null> {
+  const found = await deps.pool.withGitHubAccount(login, async (db) => {
+    const rows = await db.execute<{ id: string; org_id: string; number: number; approved_sha: string | null }>(sql`
+      SELECT g.id, g.org_id, p.number, p.approved_sha
+      FROM pr_generations g
+      JOIN pull_requests p ON p.id = g.pull_request_id
+      JOIN repositories r ON r.id = p.repository_id
+      WHERE r.full_name = ${repository} AND g.head_sha = ${headSha} AND p.from_fork
+      ORDER BY g.queued_at DESC LIMIT 1`)
+    return rows[0] ? { ...rows[0], installationId: await installationFor(db, repository) } : null
+  })
+  if (!found) return null
+  if (
+    found.approved_sha === headSha && found.installationId !== null &&
+    (await stillApproved(deps, found.installationId, repository, found.number, headSha))
+  ) {
+    return null
+  }
+  await deps.pool.withGitHubAccount(login, async (db) => {
+    const now = deps.clock.now().toISOString()
+    await db.execute(sql`
+      UPDATE pr_generations
+      SET state = 'blocked', detail = ${howToApprove(headSha)}, verdict = NULL,
+          finished_at = coalesce(finished_at, ${now}), updated_at = ${now},
+          callback_hash = NULL, callback_expires_at = NULL
+      WHERE id = ${found.id}::uuid`)
+  })
+  await requestTeardownFor(deps, login, found.id, 'its commit is not approved', true)
+  await publish(deps, login, found.id)
+  return {
+    handled: true,
+    detail: `${shortSha(headSha)} is from a fork and not approved, so nothing was run again`,
+    orgId: found.org_id,
+  }
+}
+
+/**
  * Whether a late press of Re-run has nothing left to do.
  *
  * Taken twice it would count a second attempt and void the credential of the job
@@ -1572,6 +1629,9 @@ async function handleRerequest(
     if (settled) return settled
   }
 
+  const refused = await rerequestNeedsApproval(deps, login, repository, headSha)
+  if (refused) return refused
+
   const reopened = await deps.pool.withGitHubAccount(login, async (db) => {
     const repo = await repositoryByName(db, repository)
     if (!repo) return null
@@ -1603,6 +1663,8 @@ async function handleRerequest(
       WHERE p.id = g.pull_request_id
         AND p.repository_id = ${repo.id}::uuid
         AND g.head_sha = ${headSha}
+        -- Again here, because the label can come off after the question above.
+        AND (NOT p.from_fork OR p.approved_sha = ${headSha})
       RETURNING g.id, g.workflow_run_id::text AS workflow_run_id, g.attempt`)
     return {
       orgId: repo.org_id,

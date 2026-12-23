@@ -609,6 +609,77 @@ describe('GitHub events that arrive late', {
     assert.equal(hub.runs.get(id)!.run_attempt, 2)
   })
 
+  test('Re-run on a fork needs the approval of exactly that commit, and our own branch needs none', async () => {
+    const press = async (pr: FakePull, on = pr.sha) => {
+      const id = run(on, { status: 'completed', conclusion: 'success' })
+      await h.admin`UPDATE pr_generations SET workflow_run_id = ${id}, finished_at = ${h.clock.now()},
+        state = CASE WHEN state = 'blocked' THEN state ELSE 'failed' END WHERE head_sha = ${on}`
+      await heard('check_run', rerun(on))
+      return { state: (await generation(on))!.state, detail: (await generation(on))!.detail, runs: hub.runs.get(id)!.run_attempt }
+    }
+    const approve = async (pr: FakePull) => {
+      pr.labels = [FORK_APPROVAL_LABEL]
+      await heard('pull_request', event('labeled', pr, label))
+    }
+
+    const bare = fork()
+    await heard('pull_request', event('opened', bare))
+    const without = await press(bare)
+    assert.equal(without.state, 'blocked')
+    assert.equal(without.runs, 1, 'a stranger\'s code was run and nobody had approved it')
+    assert.match(without.detail!, new RegExp(FORK_APPROVAL_LABEL))
+
+    const pushed = fork()
+    await heard('pull_request', event('opened', pushed))
+    await approve(pushed)
+    const older = pushed.sha
+    pushed.sha = sha()
+    await heard('pull_request', event('synchronize', pushed))
+    assert.deepEqual([(await press(pushed)).state, (await press(pushed)).runs], ['blocked', 1], 'the label was for an older commit')
+    const old = await press(pushed, older)
+    assert.deepEqual([old.state, old.runs], ['blocked', 1], 'the older commit is not the one the label is on now')
+
+    const silent = fork()
+    await heard('pull_request', event('opened', silent))
+    await approve(silent)
+    silent.labels = []
+    const gone = await press(silent)
+    assert.deepEqual([gone.state, gone.runs], ['blocked', 1], 'the label came off and nobody told us')
+
+    const right = fork()
+    await heard('pull_request', event('opened', right))
+    await approve(right)
+    const good = await press(right)
+    assert.deepEqual([good.state, good.runs], ['queued', 2])
+
+    const ours = opened()
+    await heard('pull_request', event('opened', ours))
+    const own = await press(ours)
+    assert.deepEqual([own.state, own.runs], ['queued', 2])
+  })
+
+  test('the label comes off between the question and the Re-run', async () => {
+    const pr = fork()
+    await heard('pull_request', event('opened', pr))
+    pr.labels = [FORK_APPROVAL_LABEL]
+    await heard('pull_request', event('labeled', pr, label))
+    const id = run(pr.sha, { status: 'completed', conclusion: 'success' })
+    await h.admin`UPDATE pr_generations SET state = 'failed', workflow_run_id = ${id} WHERE head_sha = ${pr.sha}`
+    let once = true
+    hub.intercept = async (method, path, res) => {
+      if (!once || method !== 'GET' || !path.endsWith(`/pulls/${pr.number}`)) return false
+      once = false
+      const answer = event('x', pr).pull_request
+      pr.labels = []
+      await heard('pull_request', event('unlabeled', pr, label))
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(answer))
+      return true
+    }
+    await heard('check_run', rerun(pr.sha))
+    assert.equal(hub.runs.get(id)!.run_attempt, 1)
+    assert.notEqual((await generation(pr.sha))!.state, 'queued')
+  })
+
   test('a lost Re-run still runs, and not after the pull request moved on', async () => {
     const pr = opened()
     await heard('pull_request', event('opened', pr))
