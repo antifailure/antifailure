@@ -218,8 +218,10 @@ func TestProbe_TheOwnerIsExcusedOnlyWhenNobodyElseGetsIt(t *testing.T) {
 		} {
 			t.Run(name+", in a "+kind, func(t *testing.T) {
 				t.Parallel()
-				tc.planted.OwnerOnly = tc.looked
-				fs := probe(t, ev, tc.planted)
+				// A copy, because the page and the response run side by side.
+				planted := tc.planted
+				planted.OwnerOnly = tc.looked
+				fs := probe(t, ev, planted)
 				if tc.want == "" {
 					require.Empty(t, fs)
 					return
