@@ -11,6 +11,8 @@ import {
 import type { Request as PWRequest, Response as PWResponse } from 'playwright';
 import * as nodePath from 'node:path';
 import type { Page } from './login.ts';
+import { SignInForm } from './signinform.ts';
+import { seesSignIn } from './signinlook.ts';
 import type { Snapshot } from './workflow.ts';
 import type { SessionBundle } from './inbox.ts';
 import { applySessionBundle } from './sessionstore.ts';
@@ -937,6 +939,8 @@ export class Session {
       async installSession(bundle: SessionBundle, baseURL: string) {
         await applySessionBundle(self.#context, bundle, baseURL);
       },
+      seesSignIn: (baseURL) => seesSignIn(self.#page, baseURL),
+      signInForm: (baseURL, secrets) => new SignInForm(self.#page, inFlight, baseURL, secrets),
     };
   }
 

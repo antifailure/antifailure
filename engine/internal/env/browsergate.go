@@ -31,6 +31,8 @@ type gateDoc struct {
 	// port. The browser goes to these directly and to nothing else, so another port
 	// of this machine or a neighbouring name is asked about like any other place.
 	Own []string `json:"own"`
+	// Typing says at which other hosts a test user may sign in. See typingRules.
+	Typing []typingRule `json:"typing,omitempty"`
 }
 
 // openBrowserGate listens for the runner's browser. When nothing can carry its
@@ -70,7 +72,7 @@ func (o *Orchestrator) openBrowserGate(ctx context.Context, job jobDocument) (*g
 		closeRuntime()
 		return nil, nil, err
 	}
-	return &gateDoc{Proxy: "http://" + address, Own: own}, func() {
+	return &gateDoc{Proxy: "http://" + address, Own: own, Typing: typingRules(o.opts.Manifest)}, func() {
 		stop()
 		closeRuntime()
 	}, nil

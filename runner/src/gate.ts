@@ -11,6 +11,7 @@
 // way past it. A proxy is asked every time, by the browser's network code.
 
 import type { BrowserContext, Page, Request } from 'playwright';
+import type { TypingRule } from './typing.ts';
 
 /** What the engine sends. */
 export interface GateDoc {
@@ -18,6 +19,8 @@ export interface GateDoc {
   /** own are the addresses the application answers on, each a host and a port. They
    *  are reached directly. */
   readonly own: readonly string[];
+  /** typing says at which other hosts a test user may sign in. See typing.ts. */
+  readonly typing?: readonly TypingRule[];
 }
 
 /** The gate of this process. One process does one job, and every browser it opens

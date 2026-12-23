@@ -10,6 +10,7 @@
 import type { Message, InboxSource, Match, SessionBundle } from './inbox.ts';
 import { waitFor, EngineOutputError, InboxTimeout } from './inbox.ts';
 import { totpCode, secondsIntoWindow, PERIOD } from './totp.ts';
+import { sawText, type Outcome, type SignInForm, type Wanted, type Who } from './signinform.ts';
 
 /** How a persona signs in.
  *
@@ -35,6 +36,10 @@ export type LoginStrategy =
 export interface Persona {
   readonly name: string;
   readonly email: string;
+  /** The name it signs in with, for a page that asks for a username. The engine
+   *  sends the persona's own `username` attribute. Without one, the address is
+   *  typed there, which is what an application that signs in by address expects. */
+  readonly username?: string;
   /** The number an sms code is sent to. Present only for sms_code, and the
    *  reason it exists at all: the inbox routes a captured text by recipient,
    *  and the recipient of a text is a number rather than an address. Waiting
@@ -95,6 +100,12 @@ export interface Page {
   /** Puts a signed in session into the browser's own storage, the way the
    *  application's auth library would have, without using the sign in page. */
   installSession?(bundle: SessionBundle, baseURL: string): Promise<void>;
+  /** Whether the page shows a form to sign in with, and by what. It only looks. */
+  seesSignIn?(baseURL: string): Promise<{ readonly proof: string } | undefined>;
+  /** The form to sign in with, found by what the page shows rather than by one exact
+   *  label. Every real browser page has it, and then every sign in goes through it;
+   *  a page without it is driven by the names in FIELD. */
+  signInForm?(baseURL: string, secrets: readonly string[]): SignInForm;
 }
 
 /** What a sign in attempt produced. */
@@ -114,8 +125,9 @@ export interface LoginResult {
 
 /** credentialsOf lists the values a persona holds that must never appear in a
  *  report: its address, its number, its password and its second factor seed.
- *  Name, role, tenant and the sign in path are labels and paths, not
- *  credentials, so they are not here. */
+ *  Name, username, role, tenant and the sign in path are labels and paths, not
+ *  credentials, so they are not here. A username is often an ordinary word such
+ *  as admin, and taking it out would blank every address and sentence with it. */
 export function credentialsOf(persona: Persona): string[] {
   return [persona.email, persona.phone, persona.password, persona.totpSecret]
     .filter((value): value is string => typeof value === 'string' && value !== '');
@@ -222,17 +234,52 @@ const PROBE_MS = 2_000;
  * form it just found rather than navigating again.
  */
 async function openSignIn(
-  page: Page, baseURL: string, first: string | undefined, wanted: RegExp,
-): Promise<{ readonly path: string | null; readonly tried: readonly string[] }> {
+  page: Page, form: SignInForm | undefined, persona: Persona, baseURL: string,
+  first: string | undefined,
+): Promise<{ readonly path: string | null; readonly tried: readonly string[]; readonly detail: string }> {
   const tried: string[] = [];
+  const seen: string[] = [];
+  const wanted = wantedBy(persona);
   const candidates = first ? [first, ...SIGN_IN_PATHS] : [...SIGN_IN_PATHS];
   for (const path of candidates) {
     if (tried.includes(path)) continue;
     tried.push(path);
     await page.goto(join(baseURL, path));
-    if (await page.has(wanted, PROBE_MS)) return { path, tried };
+    if (!form) {
+      if (await page.has(wanted === 'phone' ? FIELD.phone : FIELD.email, PROBE_MS)) return { path, tried, detail: '' };
+      continue;
+    }
+    const missing = await form.find(wanted, whoIs(persona), PROBE_MS);
+    if (missing === undefined) return { path, tried, detail: '' };
+    const away = form.elsewhere();
+    // An application sends people to its hosted sign in from every page, so the first
+    // one says it, and going on would only open that place again.
+    if (away) return { path: null, tried, detail: `${path} on ${baseURL} leads somewhere else, so nothing was typed for ${persona.name}. ${away}` };
+    seen.push(...missing);
   }
-  return { path: null, tried };
+  return {
+    path: null, tried,
+    // The environment's problem rather than the change's, and named by path rather
+    // than by regex. A run that says which addresses were tried and what was on them
+    // is one somebody can fix; a run that says `locator.fill: Timeout 10000ms` is one
+    // somebody reruns.
+    detail: `No sign-in form was found for ${persona.name}. Tried ${tried.join(', ')} on ${baseURL}. ${form ? sawText(seen) : `None of them showed a field for ${wanted === 'phone' ? 'a phone number' : 'an email address'}.`}`,
+  };
+}
+
+/** An sms code is asked for by number, a link or a mailed code by address, and
+ *  everything else comes with a password. */
+function wantedBy(persona: Persona): Wanted {
+  if (persona.login === 'sms_code') return 'phone';
+  return persona.login === 'magic_link' || persona.login === 'email_code' ? 'email' : 'password';
+}
+
+function whoIs(persona: Persona): Who {
+  return {
+    email: persona.email,
+    ...(persona.username ? { username: persona.username } : {}),
+    ...(persona.phone ? { phone: persona.phone } : {}),
+  };
 }
 
 /** watermark is the highest sequence the inbox holds right now.
@@ -340,39 +387,25 @@ export async function signIn(
     };
   }
 
-  // An sms code is asked for by number and everything else by address, so the
-  // field that says "this is the sign-in form" differs by strategy.
-  const wanted = persona.login === 'sms_code' ? FIELD.phone : FIELD.email;
   // The persona's own path outranks the workflow's, because the persona knows
   // where its form is and the workflow only knows where it is going.
+  const form = page.signInForm?.(options.baseURL, credentialsOf(persona));
   const found = await openSignIn(
-    page, options.baseURL, persona.signInPath ?? options.signInPath, wanted,
+    page, form, persona, options.baseURL, persona.signInPath ?? options.signInPath,
   );
-  if (found.path === null) {
-    // The environment's problem rather than the change's, and named by path
-    // rather than by regex. A run that says which addresses were tried is one
-    // somebody can fix; a run that says `locator.fill: Timeout 10000ms` is one
-    // somebody reruns.
-    return {
-      ok: false, blocked: true,
-      detail:
-        `No sign-in form was found for ${persona.name}. Tried ${found.tried.join(', ')} ` +
-        `on ${options.baseURL}, and none of them showed a field labelled for an ` +
-        `${persona.login === 'sms_code' ? 'phone number' : 'email address'}.`,
-    };
-  }
+  if (found.path === null) return { ok: false, blocked: true, detail: found.detail };
 
   switch (persona.login) {
     case 'password':
-      return signInWithPassword(page, persona, timeoutMs);
+      return signInWithPassword(page, form, persona, timeoutMs);
     case 'magic_link':
-      return signInWithLink(page, persona, options.inbox, timeoutMs, options.after ?? 0);
+      return signInWithLink(page, form, persona, options.inbox, timeoutMs, options.after ?? 0);
     case 'email_code':
-      return signInWithCode(page, persona, options.inbox, timeoutMs, options.after ?? 0);
+      return signInWithCode(page, form, persona, options.inbox, timeoutMs, options.after ?? 0);
     case 'sms_code':
-      return signInWithCode(page, persona, options.inbox, timeoutMs, options.after ?? 0);
+      return signInWithCode(page, form, persona, options.inbox, timeoutMs, options.after ?? 0);
     case 'totp':
-      return signInWithTOTP(page, persona, timeoutMs, options.now);
+      return signInWithTOTP(page, form, persona, timeoutMs, options.now);
     default:
       return {
         ok: false, blocked: true,
@@ -381,8 +414,63 @@ export async function signIn(
   }
 }
 
+/** enter fills in and sends the form that says who is signing in, with the password
+ *  when the persona has one to give. It answers only when it could not. */
+async function enter(
+  page: Page, form: SignInForm | undefined, persona: Persona,
+): Promise<LoginResult | undefined> {
+  const wanted = wantedBy(persona);
+  if (form) {
+    const why = await form.enter(wanted, whoIs(persona), persona.password);
+    return why === undefined ? undefined
+      : { ok: false, blocked: true, detail: `${persona.name} could not sign in at ${page.url()}. ${why}` };
+  }
+  await page.fill(wanted === 'phone' ? FIELD.phone : FIELD.email, wanted === 'phone' ? persona.phone ?? '' : persona.email);
+  if (wanted === 'password') await page.fill(FIELD.password, persona.password ?? '');
+  await page.click(wanted === 'password' ? CONTROL.signIn : CONTROL.sendLink);
+  return undefined;
+}
+
+/** CodeNotTyped says why, in words that hold nothing secret. */
+class CodeNotTyped extends Error {}
+
+/** enterCode types a one time code and sends it. It throws when no field takes it. */
+async function enterCode(page: Page, form: SignInForm | undefined, code: string): Promise<void> {
+  if (form) {
+    const typed = await form.enterCode(code, 10_000);
+    if (typed === true) return;
+    throw typed === false ? new Error('the page showed no field for a code') : new CodeNotTyped(typed);
+  }
+  await page.fill(FIELD.code, code);
+  await page.click(CONTROL.signIn);
+}
+
+/** judged says what came of a sign in, in words. */
+function judged(page: Page, form: SignInForm, persona: Persona, came: Outcome): LoginResult {
+  const used = form.note() ? ` ${form.note()}` : '';
+  switch (came.kind) {
+    case 'in':
+      return { ok: true, blocked: false, detail: `Signed in as ${persona.name}.${used}` };
+    case 'refused':
+      return {
+        ok: false, blocked: false,
+        detail: `Signing in as ${persona.name} was refused by the application. ${came.said ? `It says "${came.said}".` : 'It showed the form to sign in with again.'}${used}`,
+      };
+    case 'code':
+      return {
+        ok: false, blocked: true,
+        detail: `The application asked ${persona.name} for a one time code after the first step. Set login: totp for a persona with an authenticator, or login: email_code or sms_code for one that is sent a code.`,
+      };
+    default:
+      return {
+        ok: false, blocked: false,
+        detail: `After signing in as ${persona.name}, the page did not show that it worked. ${came.said} The last address was ${page.url()}.${used}`,
+      };
+  }
+}
+
 async function signInWithPassword(
-  page: Page, persona: Persona, timeoutMs: number,
+  page: Page, form: SignInForm | undefined, persona: Persona, timeoutMs: number,
 ): Promise<LoginResult> {
   if (!persona.password) {
     // The environment's problem, not the application's. A persona with no
@@ -393,14 +481,13 @@ async function signInWithPassword(
       detail: `The persona ${persona.name} signs in with a password and has none set.`,
     };
   }
-  await page.fill(FIELD.email, persona.email);
-  await page.fill(FIELD.password, persona.password);
-  await page.click(CONTROL.signIn);
-  return settle(page, timeoutMs, persona);
+  const stopped = await enter(page, form, persona);
+  if (stopped) return stopped;
+  return settle(page, form, timeoutMs, persona);
 }
 
 async function signInWithLink(
-  page: Page, persona: Persona, inbox: InboxSource | undefined,
+  page: Page, form: SignInForm | undefined, persona: Persona, inbox: InboxSource | undefined,
   timeoutMs: number, after: number,
 ): Promise<LoginResult> {
   if (!inbox) {
@@ -412,8 +499,8 @@ async function signInWithLink(
   // Before the button, never after. A message already in the inbox is not the
   // answer to a request that has not been made yet.
   const floor = await watermark(inbox, after);
-  await page.fill(FIELD.email, persona.email);
-  await page.click(CONTROL.sendLink);
+  const stopped = await enter(page, form, persona);
+  if (stopped) return stopped;
 
   const want: Match = { to: persona.email, hasLink: true };
   let message: Message;
@@ -458,7 +545,7 @@ async function signInWithLink(
       secrets: linkSecrets(message.link),
     };
   }
-  const done = await settle(page, timeoutMs, persona);
+  const done = await settle(page, form, timeoutMs, persona);
   return { ...done, secrets: linkSecrets(message.link) };
 }
 
@@ -477,7 +564,7 @@ function browserReason(err: unknown): string {
 }
 
 async function signInWithCode(
-  page: Page, persona: Persona, inbox: InboxSource | undefined,
+  page: Page, form: SignInForm | undefined, persona: Persona, inbox: InboxSource | undefined,
   timeoutMs: number, after: number,
 ): Promise<LoginResult> {
   if (!inbox) {
@@ -502,8 +589,8 @@ async function signInWithCode(
   // Before the button, for the reason on watermark. A one time code is spent
   // the same way a link is.
   const floor = await watermark(inbox, after);
-  await page.fill(persona.login === 'sms_code' ? FIELD.phone : FIELD.email, recipient);
-  await page.click(CONTROL.sendLink);
+  const stopped = await enter(page, form, persona);
+  if (stopped) return stopped;
 
   let message: Message;
   try {
@@ -526,8 +613,9 @@ async function signInWithCode(
   }
   const minted = [message.code];
   try {
-    await page.fill(FIELD.code, message.code);
-  } catch {
+    await enterCode(page, form, message.code);
+  } catch (err) {
+    if (err instanceof CodeNotTyped) return { ok: false, blocked: true, detail: err.message, secrets: minted };
     return {
       ok: false,
       blocked: true,
@@ -535,12 +623,11 @@ async function signInWithCode(
       secrets: minted,
     };
   }
-  await page.click(CONTROL.signIn);
-  return { ...(await settle(page, timeoutMs, persona)), secrets: minted };
+  return { ...(await settle(page, form, timeoutMs, persona)), secrets: minted };
 }
 
 async function signInWithTOTP(
-  page: Page, persona: Persona, timeoutMs: number, now?: () => number,
+  page: Page, form: SignInForm | undefined, persona: Persona, timeoutMs: number, now?: () => number,
 ): Promise<LoginResult> {
   if (!persona.totpSecret) {
     // The environment's problem, not the application's. A persona that signs
@@ -560,9 +647,16 @@ async function signInWithTOTP(
 
   // A second factor comes after the password, which is the flow every
   // application implements: credentials, then the challenge.
-  await page.fill(FIELD.email, persona.email);
-  await page.fill(FIELD.password, persona.password);
-  await page.click(CONTROL.signIn);
+  const stopped = await enter(page, form, persona);
+  if (stopped) return stopped;
+
+  if (form) {
+    const came = await form.outcome('password', whoIs(persona), timeoutMs);
+    // Signed in without being challenged is a finding: see below.
+    if (came.kind === 'in') return unchallenged(persona);
+    if (came.kind !== 'code') return judged(page, form, persona, came);
+    return answerChallenge(page, form, persona, persona.totpSecret, timeoutMs, now);
+  }
 
   // The challenge field is what says the password was accepted. Waiting for
   // either it or a refusal distinguishes "wrong password" from "no second
@@ -587,14 +681,24 @@ async function signInWithTOTP(
     // second factor, and that is worth reporting as a finding rather than
     // quietly passing, because "mfa: true" in the manifest says it should
     // have been asked for.
-    return {
-      ok: false, blocked: false,
-      detail:
-        `${persona.name} has a second factor enrolled and the application signed them in ` +
-        `without asking for it.`,
-    };
+    return unchallenged(persona);
   }
+  return answerChallenge(page, form, persona, persona.totpSecret, timeoutMs, now);
+}
 
+function unchallenged(persona: Persona): LoginResult {
+  return {
+    ok: false, blocked: false,
+    detail:
+      `${persona.name} has a second factor enrolled and the application signed them in ` +
+      `without asking for it.`,
+  };
+}
+
+async function answerChallenge(
+  page: Page, form: SignInForm | undefined, persona: Persona, secret: string,
+  timeoutMs: number, now?: () => number,
+): Promise<LoginResult> {
   const clock = now ?? Date.now;
   // A code produced at the very end of a window is one the application may
   // reject by the time it is typed. Waiting out the last two seconds is much
@@ -606,7 +710,7 @@ async function signInWithTOTP(
 
   let code: string;
   try {
-    code = totpCode(persona.totpSecret, clock());
+    code = totpCode(secret, clock());
   } catch (err) {
     return {
       ok: false, blocked: true,
@@ -616,8 +720,9 @@ async function signInWithTOTP(
   }
 
   try {
-    await page.fill(FIELD.code, code);
+    await enterCode(page, form, code);
   } catch (err) {
+    if (err instanceof CodeNotTyped) return { ok: false, blocked: true, detail: err.message, secrets: [code] };
     // Returned with the code, for the reason the magic link's failure is: the
     // browser's error for a field it found and could not type into quotes the
     // value, and a throw left the caller without the code to scrub it by.
@@ -630,8 +735,7 @@ async function signInWithTOTP(
       secrets: [code],
     };
   }
-  await page.click(CONTROL.signIn);
-  return { ...(await settle(page, timeoutMs, persona)), secrets: [code] };
+  return { ...(await settle(page, form, timeoutMs, persona)), secrets: [code] };
 }
 
 /** settle waits for the page to say whether it worked.
@@ -641,7 +745,10 @@ async function signInWithTOTP(
  * reported as its own thing, because "the page never said" is a different
  * problem from "the password was wrong".
  */
-async function settle(page: Page, timeoutMs: number, persona: Persona): Promise<LoginResult> {
+async function settle(
+  page: Page, form: SignInForm | undefined, timeoutMs: number, persona: Persona,
+): Promise<LoginResult> {
+  if (form) return judged(page, form, persona, await form.outcome(wantedBy(persona), whoIs(persona), timeoutMs));
   const found = await page.waitForAny([...SIGNED_IN, ...STILL_OUT], timeoutMs);
   if (found === null) {
     return {

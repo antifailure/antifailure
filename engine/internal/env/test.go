@@ -463,8 +463,11 @@ type accessOwnerDoc struct {
 }
 
 type personaDoc struct {
-	Name     string `json:"name"`
-	Email    string `json:"email"`
+	Name  string `json:"name"`
+	Email string `json:"email"`
+	// Username is what the persona types where a page asks for a username: its own
+	// `username` attribute, which is also the column the account is made with.
+	Username string `json:"username,omitempty"`
 	Phone    string `json:"phone,omitempty"`
 	Password string `json:"password,omitempty"`
 	Role     string `json:"role,omitempty"`
@@ -1355,7 +1358,7 @@ func (o *Orchestrator) personaDocs(provisioned *personas.Result) []personaDoc {
 		}
 		doc := personaDoc{
 			Name: p.Name, Email: p.Email, Phone: p.Phone, Role: p.Role, Login: login,
-			Tenant: p.Tenant, SignInPath: p.SignInPath,
+			Tenant: p.Tenant, SignInPath: p.SignInPath, Username: p.Attributes["username"],
 		}
 
 		// Taken from what provisioning actually created, rather than derived

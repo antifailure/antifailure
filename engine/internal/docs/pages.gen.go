@@ -12990,6 +12990,38 @@ personas:
     sign_in_path: /admin
 ` + "`" + "`" + "`" + `
 
+### How the form is found
+
+Antifailure looks for the password field and takes the field before it as the
+name. It reads the field's ` + "`" + `autocomplete` + "`" + `, type, name, label and placeholder, in
+the common languages. If the page asks for the name first, it continues to the
+page with the password. If the page only has a "Log in" button, it presses it.
+
+A password is typed only into a password field, in a form that signs in. It is
+never typed into a sign up form on the same page. If no form fits, nothing is
+typed. The report then lists the fields on the page and why each was passed over.
+
+A name, password or code is typed only in your app. If your users sign in on another host,
+such as Auth0 or Clerk, allow that host in the [network rules](/docs/concepts/egress):
+
+` + "`" + "`" + "`" + `yaml
+egress:
+  rules:
+    - host: your-team.auth0.com
+      mode: allow
+` + "`" + "`" + "`" + `
+
+If a page asks for a username, set it as an attribute. Without one, the email
+address is typed there.
+
+` + "`" + "`" + "`" + `yaml
+personas:
+  - name: owner
+    email: owner@example.test
+    attributes:
+      username: olive
+` + "`" + "`" + "`" + `
+
 ### ` + "`" + `attributes` + "`" + `
 
 Use these to reach a state that is slow to click through, such as a user who has not
