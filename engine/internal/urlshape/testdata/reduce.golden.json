@@ -128,5 +128,35 @@
     "in": "/a?b=1#it's-here",
     "out": "/a?b=",
     "why": "an apostrophe inside a fragment is dropped with the fragment"
+  },
+  {
+    "in": "/customers/anna@example.com/orders",
+    "out": "/customers/:token/orders",
+    "why": "an email address in a path is a customer"
+  },
+  {
+    "in": "/customers/anna%40example.com",
+    "out": "/customers/:token",
+    "why": "and it is one when it is escaped"
+  },
+  {
+    "in": "/open/anna%2540example.com",
+    "out": "/open/:token",
+    "why": "and when it is escaped twice"
+  },
+  {
+    "in": "/open/a%2540b.c%25zz",
+    "out": "/open/:token",
+    "why": "and when the rest of it cannot be decoded"
+  },
+  {
+    "in": "/@anna/posts",
+    "out": "/:token/posts",
+    "why": "a handle names a person"
+  },
+  {
+    "in": "/s?anna@example.com=1&q=2",
+    "out": "/s?:token=&q=",
+    "why": "an email address used as a parameter name"
   }
 ]
