@@ -11,7 +11,7 @@ const LINKS = {
   docsHome: `${SITE}/docs`,
   quickstart: `${SITE}/docs/getting-started/quickstart`,
   mcp: `${SITE}/docs/reference/mcp`,
-  pricing: '/pricing',
+  pricing: '/#cost',
   product: '/product',
   architecture: '/product',
   blog: '/blog',

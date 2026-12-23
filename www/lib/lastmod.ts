@@ -116,10 +116,6 @@ function sourcesFor(routePath: string): string[] {
     // The page restates SECURITY.md, so an edit to the policy is an edit to
     // the page even when no www file changed.
     candidates.push("app/security/page.tsx", "components/pages/security/security.jsx", "../SECURITY.md");
-  } else if (routePath === "/pricing") {
-    // data.js reads lib/plan-facts.ts, so a change to a published limit moves
-    // the date as well as a change to the words.
-    candidates.push("app/pricing/page.tsx", "components/pages/pricing", "lib/plan-facts.ts");
   } else if (routePath === "/about") {
     candidates.push("app/about/page.tsx", "components/pages/about");
   } else if (routePath === "/careers") {

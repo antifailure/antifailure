@@ -429,32 +429,7 @@
   margin-top: 14px;
   font-size: 16px;
 }
-:where(.hm) .cost dl {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0px, 1fr));
-  margin-bottom: 0px;
-}
-:where(.hm) .cost dl > div {
-  padding: 18px 18px 20px;
-  font-size: 16px;
-}
-:where(.hm) .cost dl > div + div {
-  border-left: 1px solid var(--pg-line-2);
-}
-:where(.hm) .cost dt {
-  font-weight: 500;
-}
-:where(.hm) .cost .price {
-  margin: 30px 0px 10px;
-  font-size: clamp(28px, 2.7vw, 46px);
-  line-height: 1;
-  letter-spacing: -0.05em;
-  white-space: nowrap;
-}
-:where(.hm) .cost .price small {
-  font-size: 15px;
-  letter-spacing: -0.01em;
-}
+
 :where(.hm) .next .sec {
   display: grid;
   grid-template-columns: minmax(0px, 1.25fr) minmax(0px, 1fr);
@@ -615,30 +590,7 @@
     gap: 12px;
     padding-top: 12px;
   }
-  :where(.hm) .cost dl {
-    grid-template-columns: minmax(0px, 1fr);
-  }
-  :where(.hm) .cost dl > div {
-    display: grid;
-    grid-template-columns: minmax(0px, 1fr) auto;
-    align-items: baseline;
-    gap: 2px 12px;
-    padding: 11px 14px 12px;
-  }
-  :where(.hm) .cost dl > div + div {
-    border-left: 0px;
-    border-top: 1px solid var(--pg-line-2);
-  }
-  :where(.hm) .cost .price {
-    margin: 0px;
-    font-size: 25px;
-  }
-  :where(.hm) .cost dd:last-child {
-    grid-column: 1 / -1;
-    font-size: 15px;
-    line-height: 1.4;
-    color: var(--pg-ink-2);
-  }
+
   :where(.hm) .cost .head p {
     margin-top: 10px;
   }
@@ -676,9 +628,7 @@
   :where(.hm) .cmd code {
     font-size: 12px;
   }
-  :where(.hm) .cost dl > div {
-    grid-template-columns: minmax(0px, 1fr);
-  }
+  
 }
 :where(.hm) .about {
   grid-row: 1 / span 2;
@@ -892,12 +842,7 @@
   .hm .who > div p:first-child {
     line-height: 1.5;
   }
-  .hm .cost dl > div {
-    padding: 24px;
-  }
-  .hm .cost .price {
-    margin: var(--g) 0 12px;
-  }
+
   .hm .next .acts {
     margin-top: 24px;
   }
@@ -928,9 +873,7 @@
   .hm .cost .head p {
     margin-top: 12px;
   }
-  .hm .cost dl > div {
-    padding: 16px;
-  }
+  
   .hm .next .acts {
     margin-top: var(--g);
   }
@@ -966,9 +909,7 @@
     letter-spacing: -0.06em;
     max-width: 8em;
   }
-  .hm .cost .price {
-    font-size: clamp(25px, 2.35vw, 42px);
-  }
+  
   .hm .cost .head .more {
     padding-top: 20px;
   }
@@ -1008,21 +949,7 @@
     margin-top: 20px;
   }
 }
-.hm .cost dl > div {
-  display: flex;
-  flex-direction: column;
-}
-@media (min-width: 861px) {
-  .hm .cost .price {
-    margin-top: auto;
-    padding-top: var(--g);
-  }
-}
-@media (max-width: 860px) {
-  .hm .cost dl > div {
-    display: grid;
-  }
-}
+
 :where(.hm) .whole {
   padding: clamp(40px, 4vw, 68px) var(--side) clamp(44px, 4.4vw, 76px);
   --d: clamp(9px, 0.9vw, 13px);
@@ -1356,21 +1283,6 @@
 }
 .hm .bx-found {
   padding-bottom: 8px;
-}
-/* Three plans side by side on a small laptop: the price keeps its line and "a month" goes under it. */
-@media (min-width: 861px) and (max-width: 1100px) {
-  .hm .cost dl > div {
-    padding-inline: 16px;
-  }
-  .hm .cost .price {
-    margin-top: 0;
-    font-size: 23px;
-  }
-  .hm .cost .price small {
-    display: block;
-    min-height: 20px;
-    margin-top: 8px;
-  }
 }
 /* The buttons come first in the closing section, the command for the terminal under them. */
 @media (min-width: 861px) {
@@ -2004,5 +1916,167 @@
     height: clamp(200px, 25vw, 290px);
     object-fit: contain;
     object-position: 0 50%;
+  }
+}
+
+/* ---------- what it costs ---------- */
+.hm .deal {
+  display: grid;
+  align-items: stretch;
+}
+.hm .deal > div {
+  padding: clamp(20px, 1.9vw, 34px);
+}
+.hm .cost .head > .shot {
+  max-width: 440px;
+  margin-top: 28px;
+}
+.hm .deal h3 {
+  font-size: clamp(40px, 3.7vw, 64px);
+  letter-spacing: -0.055em;
+  line-height: 1;
+}
+.hm .deal h3 + p {
+  margin-top: 10px;
+  font-size: clamp(16px, 1.25vw, 19px);
+  line-height: 1.35;
+}
+.hm .deal .free {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+.hm .deal .free ul {
+  display: grid;
+  gap: 12px;
+  width: 100%;
+  margin: 22px 0 24px;
+  padding-top: 22px;
+  border-top: 1px solid var(--pg-line-2);
+  font-size: 16px;
+  line-height: 1.35;
+}
+.hm .deal .free .go {
+  margin-top: auto;
+}
+.hm .deal .paid {
+  border-top: 1px solid var(--pg-ink);
+  background: var(--pg-mark);
+}
+.hm .deal .ask {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 20px;
+  align-items: end;
+}
+.hm .deal .ask .go {
+  grid-area: 1 / 2 / 3 / 3;
+  align-self: center;
+}
+.hm .deal .paid ul {
+  display: grid;
+  gap: 16px 28px;
+  margin-top: 22px;
+  padding-top: 22px;
+  border-top: 1px solid oklch(0.17 0.012 160 / 0.4);
+}
+.hm .deal li {
+  display: flex;
+  gap: 12px;
+}
+.hm .deal li svg {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin-top: 1px;
+}
+.hm .deal li path {
+  fill: none;
+  stroke: var(--pg-ink);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.hm .deal li b {
+  font-weight: 500;
+  font-size: 18px;
+  letter-spacing: -0.02em;
+  line-height: 1.3;
+}
+.hm .deal li p {
+  margin-top: 2px;
+  font-size: 16px;
+  line-height: 1.35;
+}
+.hm .deal .terms {
+  margin-top: 20px;
+  font-size: 14px;
+  line-height: 1.4;
+}
+@media (max-width: 860px) {
+  .hm .deal .free ul {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin: 16px 0 18px;
+    padding-top: 16px;
+  }
+}
+@media (max-width: 479px) {
+  .hm .deal .ask {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+    row-gap: 0;
+  }
+  .hm .deal .ask .go {
+    grid-area: auto;
+    margin-top: 18px;
+  }
+}
+@media (min-width: 600px) {
+  .hm .deal .paid ul {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (min-width: 861px) {
+  .hm .deal {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2.7fr);
+  }
+  .hm .deal .paid {
+    border-top: 0;
+    border-left: 1px solid var(--pg-ink);
+  }
+}
+@media (min-width: 861px) and (max-width: 1240px) {
+  .hm .cost.cost.sec {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .hm .cost.cost .head {
+    display: grid;
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+    grid-template-rows: auto auto 1fr;
+    align-items: start;
+    gap: 14px 32px;
+  }
+  .hm .cost .head > .shot {
+    grid-area: 1 / 2 / 4 / 3;
+    max-width: 330px;
+    margin: 0 0 0 auto;
+  }
+}
+@media (min-width: 1241px) {
+  .hm .cost.cost.sec {
+    align-items: stretch;
+  }
+  .hm .cost.cost .head {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 16px;
+    height: auto;
+  }
+  .hm .cost.cost .head > * {
+    margin-top: 0;
+  }
+  .hm .cost.cost .head > .shot {
+    margin-top: auto;
   }
 }

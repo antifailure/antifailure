@@ -43,7 +43,7 @@ const CONTACT_DETAILS = {
     icon: CalendarIcon,
     body: "See Antifailure on a deployment relevant to your team. We will walk through setup, test coverage, and results.",
     action: "Book a demo",
-    secondary: { text: "Compare plans", href: "/pricing" },
+    secondary: { text: "See what it costs", href: "/#cost" },
   },
 } as const;
 

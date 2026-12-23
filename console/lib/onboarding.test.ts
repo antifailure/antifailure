@@ -152,7 +152,7 @@ test("a limit is written with its unit, and a bare count without one", () => {
 });
 
 test("each tier carries a short tag saying how it is come by, and the tag is never a price", () => {
-  // www/components/pages/pricing/data.js marks its bands illustrative
+  // The site says what paying starts at and that the rest depends on the customer,
   // and subscriptions.current exposes no amount, so the metadata beside the
   // name says how the plan arrives and never what it costs.
   assert.deepEqual(

@@ -76,7 +76,7 @@ export const HEADER_MENUS: HeaderMenu[] = [
     ],
   },
   { id: "docs", text: "Docs", href: "/docs" },
-  { id: "pricing", text: "Pricing", href: "/pricing" },
+  { id: "pricing", text: "Pricing", href: "/#cost" },
   {
     id: "resources",
     text: "Resources",
@@ -161,7 +161,7 @@ export const FOOTER_MENUS: { id: string; heading: string; items: FooterItem[] }[
       { id: "mcp", text: "MCP reference", href: "/docs/reference/mcp" },
       { id: "case-studies", text: "Case studies", href: "/case-studies" },
       { id: "solutions", text: "Use cases", href: "/solutions" },
-      { id: "pricing", text: "Pricing", href: "/pricing" },
+      { id: "pricing", text: "Pricing", href: "/#cost" },
       { id: "status", text: "Status", href: STATUS_URL },
     ],
   },
