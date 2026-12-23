@@ -2825,8 +2825,9 @@ export function createServer(options: ServerOptions) {
       )
     } catch (err) {
       // A real failure on our side. GitHub writes a 500 into its delivery log and
-      // does not send the event again by itself, so the log is where it can still
-      // be found and asked for.
+      // does not send the event again by itself. github/redeliver.ts reads that
+      // log and asks for it, so a database that was briefly unreachable does not
+      // lose an installation nothing else would report.
       //
       // The claim goes back first. A claim that survived a failure would be
       // read as "handled" by the retry, so one transient error would turn into

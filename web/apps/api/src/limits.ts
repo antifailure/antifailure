@@ -364,12 +364,11 @@ export const ENDPOINT_LIMITS: Record<string, EndpointLimit> = {
 
   // GitHub's own deliveries, keyed by address because a delivery carries no
   // token. Generous: an organization adding twenty repositories at once sends a
-  // burst, and a refused delivery is one GitHub retries with backoff for a
-  // while and then abandons, which loses an installation nothing else will
-  // tell us about.
+  // burst, and GitHub does not send a refused delivery again by itself. It comes
+  // back only when github/redeliver.ts asks for it, minutes later.
   'POST /webhooks/github': {
     rate: 20, burst: 200, key: 'ip',
-    reason: 'GitHub sends bursts when an installation changes, and a delivery lost to a rate limit is an installation this control plane never learns about. The signature check runs before any work, so an unsigned flood is cheap to refuse.',
+    reason: 'GitHub sends bursts when an installation changes, and a delivery refused by a rate limit is an installation this control plane learns about minutes late. The signature check runs before any work, so an unsigned flood is cheap to refuse.',
   },
   'POST /webhooks/stripe': {
     rate: 20, burst: 200, key: 'ip',

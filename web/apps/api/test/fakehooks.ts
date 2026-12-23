@@ -388,7 +388,7 @@ export class FakeHooks {
           `{"id":${a.id},"guid":"${a.guid}","delivered_at":"${a.deliveredAt.toISOString()}",` +
           `"redelivery":${a.redelivery},"duration":0.2,"status":${JSON.stringify(a.status)},` +
           `"status_code":${a.statusCode},"event":"${a.event}","action":${JSON.stringify(a.action)},` +
-          `"installation_id":null,"repository_id":null,"throttled_at":null}`,
+          `"installation_id":${(JSON.parse(a.body) as { installation?: { id?: number } }).installation?.id ?? null},"repository_id":null,"throttled_at":null}`,
       )
       .join(',')}]`
     json(200, body, after ? { link: `<${this.base}/app/hook/deliveries?per_page=${size}&cursor=v1_${after.id}>; rel="next"` } : {})

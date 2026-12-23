@@ -1,8 +1,8 @@
 // Handling one delivery once, however many times it arrives.
 //
-// GitHub does not send a failed delivery again by itself. One comes back when it
-// is asked for, for example by a person pressing Redeliver, and then it carries
-// the same identifier it had the first time.
+// GitHub does not send a failed delivery again by itself. What brings one back is
+// this control plane asking for it, in redeliver.ts, or a person pressing
+// Redeliver. Either way it carries the same identifier it had the first time.
 //
 // The HMAC over the raw body says a delivery is genuine. It says nothing at all
 // about it being NEW. A delivery captured off the wire, or out of GitHub's own
@@ -107,7 +107,10 @@ export async function claimDelivery(
                 ${delivery.event}, ${delivery.action}, ${heldSince}, ${heldSince})
         ON CONFLICT (delivery_id) DO NOTHING
         RETURNING delivery_id`)
-      if (inserted.length > 0) return { status: 'claimed', heldSince, late: null } as const
+      const failures = await db.execute<{ first_failed_at: Date | string }>(sql`
+        SELECT first_failed_at FROM github_redeliveries WHERE delivery_id = ${delivery.deliveryId}`)
+      const failedAt = failures[0] ? new Date(failures[0].first_failed_at) : null
+      if (inserted.length > 0) return { status: 'claimed', heldSince, late: failedAt } as const
 
       const rows = await db.execute<ClaimRow>(sql`
         SELECT handled_at, outcome, received_at, received_at::text AS received_at_text,
@@ -164,7 +167,12 @@ export async function claimDelivery(
           retryAfterSeconds: Math.ceil(CLAIM_TAKEOVER_MS / 1000),
         } as const
       }
-      return { status: 'claimed', heldSince, late: new Date(row.first_received_at ?? row.received_at) } as const
+      const abandonedAt = new Date(row.first_received_at ?? row.received_at)
+      return {
+        status: 'claimed',
+        heldSince,
+        late: failedAt && failedAt < abandonedAt ? failedAt : abandonedAt,
+      } as const
     },
   )
 }
