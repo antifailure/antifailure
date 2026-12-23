@@ -22,6 +22,7 @@ $ af login
   Approve it at https://app.antifailure.dev/device
 
   Waiting for approval...
+  Approved. Storing the credential...
 
   Signed in as somebody in antifailure (admin)
   Token stored in the operating system keyring, under "antifailure"
@@ -54,16 +55,16 @@ over TLS and writes it straight to the credential store.
 By default: reading environments and runs, and writing events. It cannot manage
 members, change policy, or touch a provider key.
 
-That default is the point. A laptop signed in months ago and since lost holds a
-token that can read what happened and record what it did, and nothing that costs
-money or changes a secret.
+It can spend money in one way. If your organization has stored a model provider key,
+any valid token can make model calls through the control plane, up to the monthly
+cap. Revoke the token of a laptop you lose.
 
 ### Asking for more
 
-`--scope` asks for a capability beyond the default:
+`--scope` replaces the default list, so name every scope you need:
 
 ```
-af login --scope providers.write
+af login --scope environments.view,runs.view,events.write,providers.view,providers.write
 ```
 
 The scopes that exist are `environments.view`, `runs.view`, `events.write`,
@@ -135,6 +136,8 @@ In this order:
 2. The credential `af login` stored.
 3. A GitHub Actions workflow identity, exchanged for a short lived credential.
 
+`af whoami`, `af provider` and `af token` use only the credential `af login` stored.
+
 The environment wins because exporting a token is somebody deliberately
 overriding what is on the machine, usually to debug or because they are in CI.
 CI should use an engine token in the environment, or the workflow identity, and
@@ -142,8 +145,8 @@ not `af login`: the device grant needs a person, by design.
 
 ## When the credential cannot be stored
 
-The token is minted the moment somebody approves, before this machine has
-written it anywhere. If the write then fails, which on macOS means a keychain
+The token is made when this terminal collects it, just after somebody approves and
+before this machine has written it anywhere. If the write then fails, which on macOS means a keychain
 that will not take one, `af login` tells the control plane to revoke the token
 it has just been given and says so:
 

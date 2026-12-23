@@ -110,8 +110,8 @@ floats or as the base64 form the official SDKs ask for when you leave
 `encoding_format` out. Speech returns a short, silent, valid audio file in the
 format asked for, so an ffmpeg step downstream has something to decode.
 
-Every answer is obviously synthetic, and none of it echoes the prompt. The
-limits are stated in the pack and in `af net log`:
+Every answer is obviously synthetic, and none of it echoes the prompt. The limits
+are:
 
 - Tool and function calling answer in plain text, because the pack cannot read
   the tools array.

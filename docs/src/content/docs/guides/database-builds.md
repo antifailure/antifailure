@@ -28,7 +28,10 @@ Varied: one thing, the database build.
 
 ## Step 1: declare the build under test
 
-`database.image` is the build every environment for this project runs.
+`database.image` is the build the next golden is made on, and an environment runs the
+build its golden was made on. After you change `database.image`, run
+`af golden refresh` and then `af down`. Without that, environments keep running the
+old build.
 
 ```yaml
 database:
@@ -79,7 +82,8 @@ says so.
 
 ### Which build writes the pages is a choice, and it is probably the one you care about
 
-There is one golden and one build made it: the build `database.image` names. The
+There is one golden and one build made it: the build `database.image` named when the
+golden was made. The
 side that names a different image OPENS a data directory it did not write. So the
 two arrangements answer two different questions, and the flags let you pick.
 
@@ -95,8 +99,8 @@ writer on every run, so you never have to remember which way round you ran it.
 ### Tear the environment down before you change the build
 
 If an environment is already up for this project, its database branch is running
-whichever build it was started with, and the comparison refuses rather than
-measuring it:
+whichever build it was started with. When `--image` names another build, the
+comparison refuses:
 
 ```
 AF-DB-045: The environment orders-api-w-database-image-90c66a is already running
@@ -106,9 +110,10 @@ pgvector/pgvector:pg17.
 
 `af down` and run it again. The branch is not replaced for you, because a branch
 is copy on write and replacing one destroys everything written since it was made,
-to answer a question about measurement. It is not adopted either, which is the
-point: a run that asked for one build and quietly measured another would report a
-difference and name the wrong reason for it.
+to answer a question about measurement.
+
+The comparison does not notice an edited `database.image`. It then measures the old
+build under the new name, so always run `af down` after changing it.
 
 ## Step 3: read the throughput and the distribution
 

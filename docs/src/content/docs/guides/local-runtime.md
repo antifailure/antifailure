@@ -6,7 +6,8 @@ sidebar:
 ---
 
 Locally, an environment is a set of containers on two Docker networks: an inner
-one the services share, and an outer one only the egress proxy can reach. A
+one the services share, and an outer one that only the egress proxy and the port
+forwarders join. A
 service has no route to the internet except through the proxy, which is what
 makes the policy an enforced boundary rather than a configuration file.
 
@@ -92,7 +93,7 @@ second image, no base image, and no package download.
 ## A service that never becomes ready
 
 ```
-AF-RUN-004 Service web did not become ready within 180s.
+AF-RUN-004 Service web did not become ready within 3m0s.
 ```
 
 Readiness is an HTTP request to `health_path`, defaulting to `/`. Any status
@@ -147,7 +148,9 @@ AF_EMULATOR_READY_TIMEOUT=6m af up
 
 A container that exits instead of binding is usually a command the image does not
 have or a companion container the emulator refuses to start without. `af logs`
-does not carry an emulator's output, and `docker logs af-emu-<name>-<env>` does.
+does not carry an emulator's output. Read it with
+`docker logs af-emu-<name>-<env>` while `af up` is still waiting, because the
+container is removed when `af up` gives up.
 
 ## A service that exits immediately
 
@@ -231,8 +234,8 @@ killed rather than allowed to take the machine down with it. That is the half
 of the promise this runtime can keep, and it is the half that matters on a
 laptop, where the failure being reproduced is one environment starving another.
 
-The check runs before the network is created, so an environment this machine
-cannot hold leaves nothing behind for `af down` to find.
+The check runs before any service starts. The database branch and the networks may
+already exist by then, so run `af down` after this refusal.
 
 **What it does not account for.** Docker reserves nothing. A container with no
 memory limit, which is most of them and every container this machine was
@@ -254,9 +257,10 @@ the state directory is required.
 AF-RUN-020 Docker has no room left for the environment: no space left on device
 ```
 
-`af golden gc` reclaims goldens nothing branched from, which is usually the
-larger number with the Docker provider, since each one is an image. `docker
-system prune` handles what belongs to Docker rather than to Antifailure.
+`af golden gc` lists the goldens past the number you keep, and
+`af golden gc --yes` removes them. It keeps any golden an environment is branched
+from. With the Docker provider each golden is an image, so this is usually the
+larger number. `docker system prune` handles what belongs to Docker rather than to Antifailure.
 
 ## Two runs at once
 
@@ -266,8 +270,9 @@ AF-RUN-003 Another Antifailure process holds the lock for this branch (process
 ```
 
 Two `af up` runs on one branch would race on the same names and both fail in
-ways neither explains, so the second waits. If the first died without releasing
-it, `af down` cleans up.
+ways neither explains, so the second stops at once with this message. Run it again
+when the first has finished. If the first process died, the next command takes the
+lock over by itself.
 
 Related: [the journal](/docs/concepts/journal), [egress](/docs/concepts/egress),
 [building](/docs/guides/build).

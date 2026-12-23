@@ -39,14 +39,11 @@ records how many bytes arrived and their type.
 
 ## Nothing matched
 
-```
-AF-NET-010 No mock matched GET /v1/companies/find on api.clearbit.com.
-  Next: Add a fixture for it, or change the rule to another mode.
-```
+Your application receives a 404. The body names the request and gives a route you
+can paste into a pack. `af net log` shows it too.
 
-The request is refused rather than answered with something invented, because a
-plausible wrong answer is worse than a refusal: it produces a green run that
-proves nothing.
+Nothing is invented for it, because a plausible wrong answer is worse than a
+refusal: it produces a green run that proves nothing.
 
 Three ways forward: record the fixture, use [`synth`](/docs/guides/synth) if the
 shape matters more than the content, or set the host to `block` and check what
@@ -84,10 +81,10 @@ run.
 never read, so a credential in them cannot reach a recording. Response headers
 are not kept either, except the media type.
 
-**Which bodies are kept.** Text, JSON, XML and form encoded responses, and a
-response compressed with gzip, which is decoded for the copy only. The copy is
-capped at 256 KiB. A body over the cap, or one in another type such as an image
-or a PDF, is not kept: the route answers with no body, and the command says which
+**Which bodies are kept.** Plain text, JSON, XML, event stream and form encoded
+responses, and a response compressed with gzip, which is decoded for the copy only. The copy is
+capped at 256 KiB. A body over the cap, or one in another type such as HTML,
+an image or a PDF, is not kept: the route answers with no body, and the command says which
 route and why. A body in a type the sanitizer cannot read as structure is dropped
 the same way, because a stub is safe to commit and a leaked token is not.
 
@@ -106,7 +103,7 @@ a credential never reaches the container log, and the copy kept under
 `.antifailure/recordings` is already clean. The sanitizer works from shapes, so
 read the pack before you commit it.
 
-**Markup.** A body that holds XML or HTML is cleaned element by element. When a
+**Markup.** A body that holds XML is cleaned element by element. When a
 credential name and its value sit in different elements, or a token is split
 across elements, the whole value is replaced instead of cleaned in place. A
 recorded page that shows a credential-named tag as escaped text followed by more

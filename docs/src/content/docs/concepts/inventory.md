@@ -32,7 +32,7 @@ anybody.
 | `auth` | Whether each declared persona actually has a row in the branch, and whether the way it signs in can be carried out here. |
 | `runtime` | Where the environment runs. |
 | `traffic` | Which routes a load run would actually send, measured against the committed traffic profile of what production served, and how fast it sends against production's own rate. With no profile both are `unmeasured` and say so: four routes somebody wrote by hand used to report as a reproduction of production's traffic. |
-| `datastores` | Every datastore in the environment other than the primary database, and whether anything reproduced its contents. One the manifest declares `golden` and this environment branched reports what the branch holds and which golden it came from, the way `database` does. One declared `golden` that nothing branched is `absent`. The others are `unmeasured` by name. |
+| `datastores` | Every datastore in the environment other than the primary database, and whether anything reproduced its contents. One the manifest declares `golden` and this environment branched reports what the branch holds and which golden it came from, the way `database` does. One declared `golden` that nothing branched is `absent`. One declared `empty`, `derived` or `topics_only` is `substituted` when the environment did what it asks. |
 | `topology` | How many instances of each service are running, against how many the manifest asked for. |
 
 Nothing is estimated and nothing is a constant somebody typed because the
@@ -74,11 +74,10 @@ The cases that produce it today:
   answers depends on the host the application reaches.
 - A persona created through a provider's own API rather than in the branch,
   which nothing here can read without calling it.
-- A datastore other than the primary database whose declared stance is not
-  `golden`. Nothing here starts a second store, rebuilds one from the branch or
-  creates a topic in one, so whether an `empty` store came up empty on purpose
-  is genuinely unknown. A store declared `golden` is not in this list: it is
-  `absent`, and the next section says why.
+- A `derived` or `topics_only` datastore whose rebuild or topic command this
+  environment's run did not record. Run `af up` again.
+- A datastore left to a `provider`, when no service has its name. Nothing here
+  starts it or asks about it.
 - A service that names no instance count, in the `topology` dimension. It runs
   one because one is what an omitted key means, not because anything compared
   that against production.
@@ -108,9 +107,11 @@ and about neither. One averaged number hides whichever of those is yours,
 which is why the score comes after the table and carries its own definition
 every time it is printed.
 
-## Third party reproduction is mostly low today, and says so
+## Third party hosts and mock packs
 
-Only one mock pack ships, for Stripe. A host in `mock` mode with no pack
+Twelve mock packs ship: `anthropic`, `azure-speech`, `elevenlabs`, `fal`,
+`instagram`, `linkedin`, `openai`, `replicate`, `stripe`, `tiktok`, `x` and
+`youtube`. A host in `mock` mode with no pack
 answering it is `absent`, and the report says exactly that: every request to it
 is refused with a 404. A host in `mock` mode with a pack that keeps what was
 created is a better reproduction than one whose pack returns canned answers,
@@ -274,8 +275,12 @@ the dimension before an `af up` that branches it fails with `AF-FID-001`, which
 is a fact about the environment. A store the environment did branch has its
 provenance measured and its data reported as an unknown, so requiring the
 dimension takes it to `AF-FID-002` naming the `data` component, which is the
-honest answer rather than a pass. Any store on another stance is unmeasured and
-takes the whole dimension to `AF-FID-002` naming it, for the same reason.
+honest answer rather than a pass. A store on another stance that did what it asks
+counts as not reproduced.
+
+With a second store the dimension also has a `cross store` line, which says whether
+one person is masked the same way in every store. While that is unmeasured the
+result is `AF-FID-002`. It needs two datastores that name a `source_url_env`.
 
 `topology` is measurable for every service that names an instance count, and a
 count that is short fails with `AF-FID-001`. A manifest where some service

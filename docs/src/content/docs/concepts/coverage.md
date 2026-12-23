@@ -70,9 +70,9 @@ report without another full run.
 
 ## Draft what is missing
 
-`af coverage --draft` drafts a workflow for each group of page routes no run has
-reached. `af init` does the same at the start: beside the three templated
-workflows, it adds up to five stubs for the page groups it finds, tagged `draft`.
+`af coverage --draft` drafts a workflow for each group of page routes the last run
+did not reach. `af init` does the same at the start: beside the one to three
+templated workflows, it adds up to five stubs for the page groups it finds, tagged `draft`.
 
 A group is the first static segment of a page's path. `/pricing` and
 `/pricing/faq` are one group, `/` is the group `home`, and the stub opens the
@@ -83,15 +83,18 @@ A person copies a stub in after they have written its `expect` list.
 
 The limits are part of the feature:
 
-- A stub is a starting point for a person, not a test. It has no `expect`, and
-  nothing runs it as a check until one is written.
+- A stub is a starting point for a person. It has no `expect`, so it cannot pass.
+  Once it is in `antifailure.yaml`, `af test` does run it. The result is
+  `unverified`, or a failure if the page answers with an error. The stubs `af init`
+  writes are already in that file, so write their `expect` or delete them.
 - A group that has only dynamic pages, such as `/posts/[id]`, is not drafted,
   because the page cannot be opened without an example id. The report names the
   pages so a workflow can be written by hand.
-- A group that a workflow already starts in is reported as covered, and a
-  workflow with the same name is never overwritten or duplicated.
+- A group is reported as covered when a workflow already starts at the page the
+  stub would open. A workflow with the same name is never overwritten or duplicated.
 - A page behind sign in is recognized only when a Next.js `middleware` file
   declares it in its `matcher`. A matcher that covers almost every path gives
   no list of protected pages, and the output says so. A stub for a page under a
-  protected prefix gets the `member` persona; the others get the persona every
+  protected prefix gets the `member` persona, or the first one declared when there is
+  no `member`; the others get the persona every
   workflow without one gets.

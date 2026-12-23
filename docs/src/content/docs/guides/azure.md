@@ -42,8 +42,7 @@ blob, queue and table are registered separately against the same image.
 The shape turned out better than the constraint that produced it. An
 environment starts the emulators its egress rules name, so a manifest that
 touches blob only starts one container and pays for one, and a refusal is
-written per service: a request to Azure Files is refused with Files named,
-rather than with "Azure" named.
+written per host: a request to Azure Files is refused with its hostname named.
 
 ## The account name travels in the host
 
@@ -53,16 +52,16 @@ hosted S3 URL carries the bucket. The sidecar rewrites the destination and
 **preserves the Host header**, and Azurite reads the account out of that header
 when the host is a name rather than an address.
 
-So nothing needs to tell Azurite which account it is serving through a flag.
-`AZURITE_ACCOUNTS` is deliberately not set, because the account an environment
-needs is whichever one its substituted credential names, and that is a property
-of the manifest rather than of this build.
+Azurite serves one account here, `devstoreaccount1`, with the development key
+Microsoft publishes. Give your application that account name and key in the
+environment. `AZURITE_ACCOUNTS` is not set, so an application with another account
+name written into its code does not work against the emulator.
 
-The credential is substituted, not passed through. A request signed with a key
-the environment recognises as live is refused before it leaves, and the
-emulator has no route out in any case: it attaches to the environment's inner
-network, which is created `internal`, so having nowhere to send a credential is
-a property of the network rather than a promise.
+The credential your application sends is passed to the emulator unchanged. A Shared
+Key request carries a signature and not the key, so the sidecar cannot tell whether
+the key behind it is a live one. The emulator has no route out: it attaches to the
+environment's inner network, which is created `internal`, so a credential it
+receives goes no further.
 
 ## What it costs per environment
 
@@ -133,22 +132,16 @@ Microsoft publishes an emulator for it and this build does not start one, for
 two measured reasons and one that is not about cost at all.
 
 **Its wire protocol may not reach an emulator at all.** Every Azure Service Bus
-SDK defaults to AMQP 1.0 on port 5672, which is not HTTP. A rule in emulate
-mode makes the sidecar terminate the connection and read an HTTP request out of
-it, so an AMQP connection would be dropped rather than forwarded. Service Bus
-also speaks HTTP on 5300, and that path would work.
+SDK defaults to AMQP 1.0 on port 5672, which is not HTTP. The sidecar does not read
+HTTP on that port. It decides the connection on the TLS server name alone, and an
+emulate rule there is refused. Service Bus also speaks HTTP on 5300.
 
-This is the reason that would matter most, and it is **NOT CONFIRMED BY
-EXPERIMENT**. It was reasoned from `policy.inspectMode` and the sidecar's
-`http.ReadRequest` by the lane that owns the routing, and neither that lane nor
-this one has driven an AMQP client at an emulate rule. It is recorded here
-because a reader deciding whether to wait for Service Bus deserves to know the
-strongest argument against it exists, and recorded as unconfirmed because it
-has not been run.
+This comes from reading the sidecar's code. Nobody has run an AMQP client against an
+emulate rule.
 
-**It cannot be declared yet.** `mcr.microsoft.com/azure-messaging/servicebus-emulator`
-requires a SQL Server container beside it, which it dials on startup, and an
-emulator declaration carries one image. Nothing here can express a companion.
+**It needs a second container.** `mcr.microsoft.com/azure-messaging/servicebus-emulator`
+requires a SQL Server container beside it, which it dials on startup. An emulator
+declaration can name such a companion, and this build does not declare the pair.
 
 **It refuses to start until somebody accepts a EULA.** Started bare, with no
 environment set, it exits with code 133 in 47 seconds and says so: the
@@ -184,14 +177,13 @@ queue**, and the **Cosmos DB Table API** is not Table Storage: it speaks the
 same protocol on `table.cosmos.azure.com` but its partitioning and throughput
 behaviour is what a Cosmos user is testing, and Azurite is not that.
 
-## Declared storage resources are not created in the twin, and a run says so
+## Declared storage resources are not created in the twin
 
-`af up` creates the cloud resources production's infrastructure as code declares
-inside the emulators, before any service starts. It does not do that for Azure,
-and this is where a reader finds that out rather than from a twin that is
-quietly missing a container.
+The Azure emulators start empty. `af up` does not create the containers, queues or
+tables your infrastructure code declares, and it does not report them as missing.
+Create them from a migration or a startup step.
 
-Azurite validates the Shared Key signature on every request. A request to create
+Creating them would need a key. Azurite validates the Shared Key signature on every request. A request to create
 a blob container, addressed the way an environment addresses one, is refused:
 
 ```
@@ -205,15 +197,7 @@ x-ms-error-code: AuthorizationFailure
 
 Signing needs the storage account's key, and the account credential an
 application receives is a substituted credential the manifest decides, so
-nothing in the engine holds one to sign with. LocalStack and both Google
-emulators answer an unsigned request, which is why those are seeded and this is
-not.
-
-So `azurerm_storage_container`, `azurerm_storage_queue` and
-`azurerm_storage_table` are reported as unmeasured, each carrying that reason,
-and the emulator itself is still started and still answers the application. The
-container the application expects is the thing that is missing, and a run names
-it.
+nothing in the engine holds one to sign with.
 
 One trap is worth recording for whoever closes this. With production style
 addressing the account is in the hostname, and Azurite then refuses a path that

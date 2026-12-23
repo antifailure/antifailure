@@ -40,9 +40,9 @@ that was never about the mechanism.
 
 ## Priority
 
-A pull request marked ready for review is worth more than a draft, and a
-re-run of a branch that already has an environment is worth less than a branch
-with none. The scheduler knows both.
+Work has three priorities: interactive for pull requests, then scheduled, then batch
+for load runs. A newer run on a branch replaces an older one that is still waiting.
+Drafts are not treated differently.
 
 ## Capacity
 

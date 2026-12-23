@@ -60,7 +60,7 @@ memory.
 | Buckets | create, list, get, update, empty, delete |
 | Objects | upload (multipart or raw body, `x-upsert`), replace, download, public download, info, exists, list with prefixes and folders, remove one or many, move, copy |
 | Signed URLs | sign one or many, download with the token, create a signed upload URL, upload with the token |
-| Reads | `Range` requests, `ETag`, `Last-Modified`, `Content-Disposition` for `download` |
+| Reads | `Range` requests, `ETag`, `Last-Modified`, `Content-Disposition` for `download` on signed URLs |
 
 Per-bucket `file_size_limit` and `allowed_mime_types` are enforced. Whole
 environment limits are 64 MiB per object, 256 MiB in total, 1000 buckets and
@@ -68,9 +68,8 @@ environment limits are 64 MiB per object, 256 MiB in total, 1000 buckets and
 
 ## Who may read what
 
-No key is verified. The application presents production keys, and a production
-key never reaches the emulator: the sidecar refuses a live one first. What the
-emulator reads from a key is its role. A JWT's `role` claim is read without
+No key is verified, and a production key is accepted. It is not stored, logged or
+sent anywhere. What the emulator reads from a key is its role. A JWT's `role` claim is read without
 checking the signature, `sb_secret_` keys count as the service role, and
 everything else, including `sb_publishable_` keys and a request with no key, is
 anonymous. The service role reads any bucket. An anonymous caller reads only a
@@ -82,9 +81,10 @@ public bucket, and a private one answers `Bucket not found`, as Supabase does.
   deletes are accepted from any caller. A bug that depends on a policy refusing
   a write does not show up here.
 - **Resumable uploads, image transformations, the S3 protocol, `list-v2`,
-  versioning, vector storage and Iceberg.** Each is answered `501` with a message
+  vector storage and Iceberg.** Each is answered `501` with a message
   that says it is not emulated, so an application using one fails where you can
-  see it.
+  see it. Object versions are not kept either. A `transform` option on a signed URL is ignored, and the original image is
+  served.
 - **Persistence.** Objects live in memory and are gone with the environment.
   Production's buckets are not recreated, so an application that assumes a bucket
   exists must create it, as it would against a new Supabase project.
