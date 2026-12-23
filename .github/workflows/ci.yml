@@ -598,6 +598,11 @@ jobs:
           ./deploy/cd/changed-since_test.sh
           ./deploy/cd/rollback_test.sh
 
+      - name: Our CI machine runs only pull requests from our own branches
+        # A pull request from a fork brings its own workflow file, which can ask
+        # for our machine by name, so the machine refuses it itself.
+        run: ./deploy/ci-runner/job-allowed_test.sh
+
       - name: The deploy refuses an environment that cannot run this edition
         # cd.yml deploys the enterprise image, whose entry point exits before it
         # listens without AF_EE_SSO_KEY. This runs the check that stands either
