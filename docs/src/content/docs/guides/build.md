@@ -46,7 +46,7 @@ The full log is printed when a build fails.
 ### No strategy was found
 
 ```
-AF-BLD-010 No build strategy could be detected for worker.
+AF-BLD-010 No way to build worker was found.
 ```
 
 Nothing in the folder says what the service is. Point `build.context` at the right folder, or add
@@ -57,8 +57,8 @@ a `Dockerfile` and set `strategy: dockerfile`.
 ```
 AF-BLD-003 The build context for web is over 2.0 GiB at data/dump.bin, above the
 2.0 GiB limit.
-AF-BLD-004 The build context for web holds more than 200000 files;
-node_modules/.cache/x is where the count was reached.
+AF-BLD-004 The build context for web has more than 200000 files. The limit was
+reached at node_modules/.cache/x.
 ```
 
 The limits are 2 GiB and 200,000 files. From 256 MiB, the build continues and names the largest

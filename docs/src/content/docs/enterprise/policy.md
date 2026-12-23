@@ -11,11 +11,11 @@ A policy is an organisation rule checked before an environment is created. It
 can refuse.
 
 ```
-AF-EE-010 Organization policy no-unmasked-goldens refuses this environment:
-the golden gv_20260826120000_a1b2c3d4 was published without a verification
-attestation.
-  Next: Ask an organization administrator to review no-unmasked-goldens, or
-  bring the repository into compliance.
+AF-EE-010 Your organization's policy no-unmasked-goldens does not allow this
+environment: the golden gv_20260826120000_a1b2c3d4 was published without a
+verification attestation.
+  Next: Change the repository to follow the policy, or ask an organization
+  administrator to review no-unmasked-goldens.
 ```
 
 ## Writing the policy down

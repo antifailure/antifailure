@@ -183,10 +183,12 @@ both if a login happened before the keyring worked.
 that reads it says so with one code:
 
 ```
-AF-SEC-006 The credential stored in /Users/you/.antifailure/credentials/https---app.antifailure.dev.json
-           is not in this tool's format: invalid character 'K' looking for beginning of value
-  Next: Sign in again with 'af login', which replaces it. Nothing but 'af login'
-        writes there, so if another tool or a hand edit did, move that aside first.
+AF-SEC-006 The credential stored in
+           /Users/you/.antifailure/credentials/https---app.antifailure.dev.json
+           is not in a format Antifailure can read: invalid character 'K'
+           looking for beginning of value
+  Next: Run 'af login' to replace it. If another tool or a manual edit wrote
+        that file, move it aside first.
   More: https://antifailure.dev/docs/guides/signing-in
 ```
 

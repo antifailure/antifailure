@@ -145,8 +145,8 @@ only if the key belongs to a tenant that is not production.** Without it, Antifa
 refuses to create users:
 
 ```
-AF-DB-020 Personas cannot be provisioned because clerk creates users only
-through its own API, and no sandbox tenant is configured.
+AF-DB-020 Test users cannot be created, because clerk only creates users
+through its own API and no sandbox tenant is configured.
 ```
 
 `af init` never sets it for you.

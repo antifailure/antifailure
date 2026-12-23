@@ -85,8 +85,8 @@ names the variable and the services.
 ## Nothing found
 
 ```
-AF-SEC-001 The variables STRIPE_SECRET_KEY are declared in the manifest but
-were not found in any configured source.
+AF-SEC-001 antifailure.yaml needs the variables STRIPE_SECRET_KEY, but no
+configured source has them.
   Next: Add them to one of the searched sources: this shell's environment,
   .env (not present), the encrypted local store (no passphrase is set).
 ```
@@ -112,8 +112,8 @@ sealed with AES-256-GCM. There is no command that prints a stored value: a store
 that can print its contents is one screenshot away from not being a store.
 
 ```
-AF-SEC-004 The encrypted local store has no passphrase: no system keyring
-answered and AF_SECRET_PASSPHRASE is not set.
+AF-SEC-004 The encrypted local secret store has no passphrase. No system
+keyring answered and AF_SECRET_PASSPHRASE is not set.
 ```
 
 Set `AF_SECRET_PASSPHRASE`, which is what CI does. On a workstation the
@@ -130,11 +130,11 @@ passphrase everybody knows only looks encrypted.
 ## A credential that stopped working
 
 ```
-AF-SEC-002 The credential for Azure Key Vault at https://af.vault.azure.net
-was rejected after one refresh: Key Vault answered 403 Forbidden.
-  Next: Rotate the credential and store the new value where it reads it. A
-  rejection that survives a refresh is a credential that was revoked or was
-  never right, so retrying will not help.
+AF-SEC-002 Azure Key Vault at https://af.vault.azure.net rejected its
+credential, even after one refresh: Key Vault answered 403 Forbidden.
+  Next: Create a new credential and store it where Azure Key Vault at
+  https://af.vault.azure.net reads it. Retrying will not help, because the
+  current one is revoked or wrong.
 ```
 
 One renewal, once per process, then reported. Every store that holds a token
@@ -149,8 +149,8 @@ authenticate. See [enterprise secret stores](/docs/enterprise/secrets).
 ## A live key where a sandbox key belongs
 
 ```
-AF-SEC-003 The value supplied for STRIPE_SECRET_KEY carries a live credential
-prefix, and STRIPE_SECRET_KEY is configured for sandbox use.
+AF-SEC-003 The value of STRIPE_SECRET_KEY looks like a live credential, but
+STRIPE_SECRET_KEY is set up for sandbox use.
 ```
 
 See [sandbox credentials](/docs/guides/sandbox). Checked before anything starts.

@@ -447,7 +447,7 @@ func newRootCommand(env *Env) *cobra.Command {
 
 	root := &cobra.Command{
 		Use:   "af",
-		Short: "A disposable copy of your production stack for every pull request",
+		Short: "A temporary copy of your app for every pull request",
 		Long: strings.TrimSpace(`
 Antifailure makes a temporary copy of your app, called an environment, so you
 can test a change before you merge it. It has your services and a copy of your

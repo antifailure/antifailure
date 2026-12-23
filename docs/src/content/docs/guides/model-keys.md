@@ -40,8 +40,8 @@ Credential Manager on Windows. A machine with no keyring uses an encrypted file 
 `.antifailure`. That needs a passphrase in `AF_SECRET_PASSPHRASE`, which has no default:
 
 ```
-AF-SEC-004 The encrypted local store has no passphrase: no system keyring
-answered and AF_SECRET_PASSPHRASE is not set.
+AF-SEC-004 The encrypted local secret store has no passphrase. No system
+keyring answered and AF_SECRET_PASSPHRASE is not set.
 ```
 
 The command tells you which one it used.

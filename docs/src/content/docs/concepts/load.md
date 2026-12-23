@@ -122,7 +122,7 @@ default is 14 days.
 ## Limits that fail the run
 
 ```
-AF-LOD-011 Load exceeded 2 thresholds the manifest sets.
+AF-LOD-011 The load test went over 2 of the limits in antifailure.yaml.
 ```
 
 `p95_increase: 0.25` fails a route that is more than 25 percent slower than production.
@@ -131,7 +131,7 @@ Without either, the setting is refused. If no route had a p95 to compare with, t
 exits with an error:
 
 ```
-AF-LOD-016 The p95_increase threshold proved nothing: no baseline for any of
+AF-LOD-016 The p95_increase limit could not be checked: no baseline for any of
 the 4 routes the run sent, so nothing was compared.
 ```
 

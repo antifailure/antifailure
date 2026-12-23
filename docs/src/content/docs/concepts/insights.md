@@ -83,8 +83,8 @@ Locks held while the migrations ran:
 | The migrations could not be run, or no migration tool was found | `AF-DB-033` | `7` |
 
 ```
-AF-DB-030 Migrations failed on the branch: relation "users_email_key" already
-exists
+AF-DB-030 Your migrations failed on the test database: relation
+"users_email_key" already exists
 ```
 
 If no tool is found, set `database.migrations.dir` to your migrations directory. To

@@ -42,9 +42,10 @@ with `prefixed_id`, which the scan accepts.
 ## When it finds something
 
 ```
-AF-MSK-002 Verification found data matching payment-card in public.orders.notes.
-  Next: Add a masking rule for public.orders.notes and refresh the golden. The
-  value itself is never printed.
+AF-MSK-002 The scan of the masked copy found data matching payment-card in
+public.orders.notes.
+  Next: Add a masking rule for public.orders.notes, then run 'af golden
+  refresh'. The value itself is never printed.
 ```
 
 The value is never printed or logged. Add a rule and refresh:
@@ -81,10 +82,11 @@ The scan fails when it cannot read a column, no rule covers it, and its name
 suggests a secret:
 
 ```
-AF-MSK-013 Verification could not read public.sso_connection_secrets.sp_private_key
-(bytea), no masking rule covers it, and its name says it holds a secret.
-  Next: Give public.sso_connection_secrets.sp_private_key a rule in
-  masking.yaml, nullify or hash_hex, and refresh the golden.
+AF-MSK-013 public.sso_connection_secrets.sp_private_key (bytea) may hold a
+secret, judging by its name. The scan could not read it and no masking rule
+covers it.
+  Next: Add a rule for public.sso_connection_secrets.sp_private_key to
+  masking.yaml, either nullify or hash_hex. Then run 'af golden refresh'.
 ```
 
 The words it checks in table and column names are `secret`, `key`, `token`,
@@ -101,10 +103,9 @@ first.
 a copy that was never scanned fails:
 
 ```
-AF-MSK-001 The golden gv_20260826120000_a1b2c3d4 has no valid verification
-attestation and cannot be branched.
-  Next: Run 'af golden verify gv_...'; a golden is branchable only once
-  verification has passed.
+AF-MSK-001 The masked copy gv_20260826120000_a1b2c3d4 has no valid report that
+it passed the scan for personal data, so no environment can use it.
+  Next: Run 'af golden verify gv_20260826120000_a1b2c3d4' to scan it.
 ```
 
 **`af golden verify` does not withdraw a copy.** If a later scan of a published

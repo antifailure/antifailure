@@ -99,8 +99,8 @@ whichever build it was started with, and the comparison refuses rather than
 measuring it:
 
 ```
-AF-DB-045: The environment orders-api-w-database-image-90c66a is already running
-a database branch on the build the golden was made on and this run asked for
+AF-DB-045: The environment orders-api-w-database-image-90c66a already runs its
+database on the build the golden was made on, but this run asked for
 pgvector/pgvector:pg17.
 ```
 
@@ -319,10 +319,10 @@ tool will say, so it is a finding of its own rather than an environment that
 would not start.
 
 ```
-AF-DB-044: The build postgres:16-alpine could not open the data directory of
-golden gv_20260927070738148927_rebase20, and the server said: 2026-09-27
-07:08:10.280 UTC [1] FATAL:  database files are incompatible with server /
-2026-09-27 07:08:10.280 UTC [1] DETAIL:  The data directory was initialized by
+AF-DB-044: The database build postgres:16-alpine could not open the data in
+the masked copy gv_20260927070738148927_rebase20. The server said: 2026-09-27
+07:08:10.280 UTC [1] FATAL: database files are incompatible with server /
+2026-09-27 07:08:10.280 UTC [1] DETAIL: The data directory was initialized by
 PostgreSQL version 17, which is not compatible with this version 16.15.
 ```
 

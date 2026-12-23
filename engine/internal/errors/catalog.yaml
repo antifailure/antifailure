@@ -27,22 +27,22 @@
 errors:
   - code: AF-RPL-001
     area: RPL
-    message: "Your replay evidence could not be prepared: {detail}"
-    next_step: "Inspect the incident, supply the named prerequisite, and retry. No replay verdict was reached."
+    message: "The evidence for this replay could not be prepared: {detail}"
+    next_step: "Fix what the message names, then run the replay again. There is no replay result yet."
     docs: guides/agent-replay
     retryable: false
     exit_code: 3
   - code: AF-RPL-002
     area: RPL
-    message: "Your replay is inconclusive: {detail}"
-    next_step: "Inspect the replay report and recover any pending environments before retrying."
+    message: "The replay has no clear result: {detail}"
+    next_step: "Read the replay report and clean up any environments it lists as pending. Then run the replay again."
     docs: guides/agent-replay
     retryable: false
     exit_code: 7
   - code: AF-RPL-003
     area: RPL
-    message: "Your candidate did not satisfy the saved outcome assertion."
-    next_step: "Inspect the candidate outcome, fix the agent, and run the same scenario again."
+    message: "Your changed agent did not produce the outcome the saved scenario expects."
+    next_step: "Read the agent's outcome in the report and fix the agent. Then run the same scenario again."
     docs: guides/agent-replay
     retryable: false
     exit_code: 8
@@ -56,37 +56,37 @@ errors:
     exit_code: 3
   - code: AF-MAN-002
     area: MAN
-    message: "The manifest at {path} is not valid: {detail}"
-    next_step: "Fix the reported line, then run 'af doctor' to revalidate."
+    message: "The antifailure.yaml at {path} is not valid: {detail}"
+    next_step: "Fix the reported line, then run 'af doctor' to check the file again."
     docs: reference/manifest
     retryable: false
     exit_code: 3
   - code: AF-MAN-003
     area: MAN
-    message: "The manifest at {path} declares schema version {found}, which this build does not understand."
-    next_step: "Check the build you are running with 'af version' and install the build that supports version {found}."
+    message: "The antifailure.yaml at {path} uses schema version {found}, which this build of Antifailure does not understand."
+    next_step: "Run 'af version' to see your build, then install one that supports version {found}."
     docs: reference/manifest
     retryable: false
     exit_code: 3
   - code: AF-MAN-005
     area: MAN
-    message: "The manifest at {path} is larger than the {limit} limit."
-    next_step: "Split the configuration or remove generated content; a manifest describes services, it does not contain them."
+    message: "The antifailure.yaml at {path} is larger than the {limit} limit."
+    next_step: "Remove generated or copied content from the file. It should only describe your services."
     docs: reference/manifest
     retryable: false
     exit_code: 3
   - code: AF-MAN-006
     planned: true
     area: MAN
-    message: "The path {path} in the manifest resolves outside the repository."
-    next_step: "Use a path relative to the repository root, with no leading slash and no parent directory segments."
+    message: "The path {path} in antifailure.yaml points outside the repository."
+    next_step: "Use a path relative to the repository root, without a leading slash or '..'."
     docs: reference/manifest
     retryable: false
     exit_code: 3
   - code: AF-MAN-007
     area: MAN
-    message: "A manifest already exists at {path}, and af init does not merge into one."
-    next_step: "Edit the file to change it, or run 'af init --force' to replace it with a fresh detection. --force discards every edit in the file, so read it first."
+    message: "An antifailure.yaml already exists at {path}, and af init does not change an existing file."
+    next_step: "Edit the file yourself, or run 'af init --force' to replace it. --force discards every edit in the file, so read it first."
     docs: reference/manifest
     retryable: false
     exit_code: 3
@@ -95,7 +95,7 @@ errors:
   - code: AF-DET-001
     area: DET
     message: "No application could be detected in {path}."
-    next_step: "Declare your services by hand in antifailure.yaml; the manifest reference lists the minimum fields."
+    next_step: "Add your services to antifailure.yaml by hand. The antifailure.yaml reference lists the minimum fields."
     docs: concepts/detection
     retryable: false
     exit_code: 3
@@ -109,21 +109,21 @@ errors:
     exit_code: 3
   - code: AF-DET-004
     area: DET
-    message: "Detection could not decide {question}, and there is no default to fall back on."
-    next_step: "Answer it with --answer {id}=<value>, or run 'af init' from a terminal so it can ask."
+    message: "af init could not work out {question}, and there is no default."
+    next_step: "Answer it with --answer {id}=<value>, or run 'af init' in a terminal so it can ask you."
     docs: concepts/detection
     retryable: false
     exit_code: 3
   - code: AF-DET-005
     area: DET
-    message: "Detection produced a draft that is not a valid manifest, so nothing was written and {path} does not exist: {detail}"
-    next_step: "The detail names the field that was refused and why. Correct that value in the file detection read it from, then run af init again. If nothing in the repository is wrong, this is a defect in Antifailure and worth reporting with the detail above."
+    message: "The antifailure.yaml that af init generated is not valid, so nothing was written to {path}: {detail}"
+    next_step: "The message names the field and the reason. Correct that value in the project file it came from, then run af init again. If your project is correct, report this as a bug in Antifailure and include the message."
     docs: concepts/detection
     retryable: false
     exit_code: 3
   - code: AF-DET-006
     area: DET
-    message: "--answer {id}=... does not name anything in this repository."
+    message: "--answer {id}=... does not match any question about this repository."
     next_step: "Use one of: {known}"
     docs: concepts/detection
     retryable: false
@@ -131,14 +131,14 @@ errors:
   - code: AF-DET-010
     area: DET
     message: "The changed files between {base} and {head} could not be read: {detail}"
-    next_step: "Fetch the base branch before running 'af change'. A checkout cloned one commit deep shares no history with it, which is what 'fetch-depth: 0' fixes in a GitHub Actions job."
+    next_step: "Fetch the base branch, then run 'af change' again. In a GitHub Actions job, set 'fetch-depth: 0' on the checkout step."
     docs: concepts/change-analysis
     retryable: false
     exit_code: 3
   - code: AF-DET-011
     area: DET
     message: "The diff at {path} could not be read: {detail}"
-    next_step: "Produce it with 'git diff --unified=0 base...head'; this reads git's own unified format and nothing else."
+    next_step: "Create the file with 'git diff --unified=0 base...head'. Only git's unified diff format is supported."
     docs: concepts/change-analysis
     retryable: false
     exit_code: 3
@@ -146,43 +146,43 @@ errors:
   # Secrets
   - code: AF-SEC-001
     area: SEC
-    message: "The variables {names} are declared in the manifest but were not found in any configured source."
+    message: "antifailure.yaml needs the variables {names}, but no configured source has them."
     next_step: "Add them to one of the searched sources: {sources}."
     docs: guides/secrets
     retryable: false
     exit_code: 3
   - code: AF-SEC-002
     area: SEC
-    message: "The credential for {source} was rejected after one refresh: {detail}"
-    next_step: "Rotate the credential and store the new value where {source} reads it. A rejection that survives a refresh is a credential that was revoked or was never right, so retrying will not help."
+    message: "{source} rejected its credential, even after one refresh: {detail}"
+    next_step: "Create a new credential and store it where {source} reads it. Retrying will not help, because the current one is revoked or wrong."
     docs: guides/secrets
     retryable: false
     exit_code: 4
   - code: AF-SEC-003
     area: SEC
-    message: "The value supplied for {name} carries a live credential prefix, and {name} is configured for sandbox use."
-    next_step: "Point {name} at a sandbox credential; the environment must never hold a live key."
+    message: "The value of {name} looks like a live credential, but {name} is set up for sandbox use."
+    next_step: "Set {name} to a sandbox credential. Never put a live key in an environment."
     docs: guides/secrets
     retryable: false
     exit_code: 6
   - code: AF-SEC-005
     area: SEC
     message: "The variable {name} could not be looked up: {detail}"
-    next_step: "Fix the source named in the message, or export {name} in this shell, which is the first source the chain reads and beats the one that failed."
+    next_step: "Fix the source named in the message, or export {name} in this shell. The shell is checked first."
     docs: guides/secrets
     retryable: false
     exit_code: 3
   - code: AF-SEC-006
     area: SEC
-    message: "The credential stored in {location} is not in this tool's format: {detail}"
-    next_step: "Sign in again with 'af login', which replaces it. Nothing but 'af login' writes there, so if another tool or a hand edit did, move that aside first."
+    message: "The credential stored in {location} is not in a format Antifailure can read: {detail}"
+    next_step: "Run 'af login' to replace it. If another tool or a manual edit wrote that file, move it aside first."
     docs: guides/signing-in
     retryable: false
     exit_code: 3
   - code: AF-SEC-007
     area: SEC
-    message: "The sandbox credential {name} is declared by {services} with a scope or from more than one place, so it would need more than one value, and the egress proxy holds one value per credential for the whole environment."
-    next_step: "Give every service that declares {name} the same source and no scope. The proxy substitutes the credential into every request to that provider whichever service sent it, so a value that belongs to one service cannot be kept to that service."
+    message: "The sandbox credential {name} would need more than one value, because {services} declare it with a scope or from different places. An environment can hold only one value per credential."
+    next_step: "Give every service that declares {name} the same source and no scope. All services in the environment share this value when they call that provider."
     docs: guides/secrets
     retryable: false
     exit_code: 3
@@ -195,8 +195,8 @@ errors:
     exit_code: 1
   - code: AF-SEC-004
     area: SEC
-    message: "The encrypted local store has no passphrase: no system keyring answered and AF_SECRET_PASSPHRASE is not set."
-    next_step: "Set AF_SECRET_PASSPHRASE, or store the passphrase in the system keyring on a platform that has one. There is deliberately no default: a store encrypted with a passphrase everybody knows only looks encrypted."
+    message: "The encrypted local secret store has no passphrase. No system keyring answered and AF_SECRET_PASSPHRASE is not set."
+    next_step: "Set AF_SECRET_PASSPHRASE, or store the passphrase in your system keyring if your system has one. There is no default passphrase."
     docs: guides/secrets
     retryable: false
     exit_code: 3
@@ -205,7 +205,7 @@ errors:
   - code: AF-DB-001
     planned: true
     area: DB
-    message: "The database provider {provider} is not registered in this build."
+    message: "This build of Antifailure has no database provider called {provider}."
     next_step: "Set database.provider to one of: {available}."
     docs: providers/databases
     retryable: false
@@ -219,22 +219,22 @@ errors:
     exit_code: 5
   - code: AF-DB-003
     area: DB
-    message: "The source database is Postgres {found}, and this provider supports {supported}."
-    next_step: "Set database.version to one of {supported} if the source is one of those, or point database.provider at one that handles Postgres {found}. The docker provider builds a golden in the stock postgres image, so it handles every major that image is published for."
+    message: "The source database is Postgres {found}, but this provider supports {supported}."
+    next_step: "Set database.version to the source's version if {supported} includes it. Otherwise set database.provider to one that supports Postgres {found}. The docker provider supports every major version that has a stock postgres image."
     docs: providers/databases
     retryable: false
     exit_code: 3
   - code: AF-DB-004
     area: DB
-    message: "The golden version {version} no longer exists."
-    next_step: "Run 'af golden list' to see what exists, or 'af golden refresh' to make one. 'af up' chooses a version itself."
+    message: "The masked copy {version} no longer exists."
+    next_step: "Run 'af golden list' to see the masked copies you have, or 'af golden refresh' to make one. 'af up' picks a version for you."
     docs: concepts/goldens
     retryable: false
     exit_code: 5
   - code: AF-DB-005
     area: DB
-    message: "The golden version {version} is still referenced by {count} environments and cannot be collected."
-    next_step: "Run 'af down' on those environments first, or leave the version in place."
+    message: "The masked copy {version} cannot be deleted, because {count} environments still use it."
+    next_step: "Run 'af down' on those environments first, or keep this version."
     docs: concepts/goldens
     retryable: false
     exit_code: 6
@@ -247,293 +247,293 @@ errors:
     exit_code: 5
   - code: AF-DB-014
     area: DB
-    message: "No database branch exists for {env}."
-    next_step: "Run 'af up' to create one. This is not a missing golden: nothing has been branched for this environment yet."
+    message: "The environment {env} has no database yet."
+    next_step: "Run 'af up' to create one."
     docs: concepts/goldens
     retryable: false
     exit_code: 5
   - code: AF-DB-013
     area: DB
     message: "The database seed command failed: {detail}"
-    next_step: "Run the command yourself against an empty database of the same version. It is: {command}"
+    next_step: "Run this command yourself against an empty database of the same version to see the error: {command}"
     docs: concepts/goldens
     retryable: false
     exit_code: 5
   - code: AF-DB-012
     area: DB
-    message: "No golden here was made for this project, and {count} were made for something else."
-    next_step: "Run 'af golden refresh' to make one from the source this manifest names. A golden is chosen by the project it was made for, the database it was copied from, the masking rules, the subset and the Postgres version, so one belonging to another project on this machine is never branched here."
+    message: "No masked copy here was made for this project. {count} were made for something else."
+    next_step: "Run 'af golden refresh' to make one from the source in antifailure.yaml. A masked copy only matches if the project, source database, masking rules, subset and Postgres version are all the same."
     docs: concepts/goldens
     retryable: false
     exit_code: 5
   - code: AF-DB-015
     area: DB
-    message: "The published golden {version} in {store} was made for a different project."
-    next_step: "Name a version this project published with 'af golden pull <version>', or run 'af golden refresh' on a machine that can reach the source. A store is shared, so the newest object in it is not necessarily yours."
+    message: "The published masked copy {version} in {store} belongs to a different project."
+    next_step: "Run 'af golden pull <version>' with a version this project published. Or run 'af golden refresh' on a machine that can reach the source database."
     docs: concepts/goldens
     retryable: false
     exit_code: 5
   - code: AF-DB-016
     area: DB
-    message: "database.source_url_env names {variable}, and no configured source has a value for it."
-    next_step: "Put the read only connection string of the database to copy in one of the searched sources: export {variable} in this shell, add it to .env, or run 'af secret set {variable}'. To build a golden with no production behind it, remove database.source_url_env and set database.seed instead."
+    message: "database.source_url_env names {variable}, but no configured source has a value for it."
+    next_step: "Set {variable} to a read only connection string for the database to copy. Export it in this shell, add it to .env, or run 'af secret set {variable}'. To work without a production database, remove database.source_url_env and set database.seed."
     docs: concepts/goldens
     retryable: false
     exit_code: 3
   - code: AF-DB-007
     area: DB
-    message: "The source database uses the extension {extension}, and the Postgres the golden is built in does not carry it."
-    next_step: "Set database.image to an image whose Postgres carries {extension}, such as pgvector/pgvector:pg17 or postgis/postgis:17-3.5, and add {extension} to database.extensions so it is created before the copy runs. An extension loaded at server start rather than created in a database, such as timescaledb, citus or pg_cron, also goes in database.preload_libraries. The stock postgres image the docker provider builds from otherwise carries the contrib modules and nothing else, which is why this is the default answer rather than the only one; a hosted provider whose Postgres already has {extension} is the other."
+    message: "The source database uses the extension {extension}, but the Postgres image for the masked copy does not include it."
+    next_step: "Set database.image to an image that includes {extension}, such as pgvector/pgvector:pg17 or postgis/postgis:17-3.5, and add {extension} to database.extensions. If the extension loads when the server starts, such as timescaledb, citus or pg_cron, also add it to database.preload_libraries. You can also use a hosted provider whose Postgres already has {extension}."
     docs: concepts/goldens
     retryable: false
     exit_code: 3
   - code: AF-DB-008
     area: DB
-    message: "The database provider {provider} at {endpoint} rejected the configured credential."
-    next_step: "Check the value of the variable named by database.api_key_env; the provider answered 401, so the credential reached it and was refused rather than being missing."
+    message: "The database provider {provider} at {endpoint} rejected your credential."
+    next_step: "Check the value of the variable named by database.api_key_env. The provider received it and answered 401."
     docs: providers/databases
     retryable: false
     exit_code: 4
   - code: AF-DB-009
     area: DB
-    message: "The Database Lab Engine at {endpoint} has no snapshot to build a golden from: {detail}"
-    next_step: "Wait for the engine's own data retrieval to finish, then refresh again; its progress is at GET /instance/retrieval."
+    message: "The Database Lab Engine at {endpoint} has no snapshot to copy from: {detail}"
+    next_step: "Wait for the engine to finish retrieving its data, then refresh again. GET /instance/retrieval shows its progress."
     docs: providers/dblab
     retryable: true
     exit_code: 5
   - code: AF-DB-010
     planned: true
     area: DB
-    message: "The storage pool has {available} free and the operation needs {needed}."
-    next_step: "Run 'af golden gc' to see which versions nothing references, then 'af golden gc --yes' to reclaim them, or grow the pool."
+    message: "The storage pool has {available} free, but this needs {needed}."
+    next_step: "Run 'af golden gc' to list masked copies that nothing uses, then 'af golden gc --yes' to delete them. You can also grow the pool."
     docs: concepts/goldens
     retryable: false
     exit_code: 5
   - code: AF-DB-011
     area: DB
-    message: "The subset could not be taken: {detail}"
-    next_step: "Run 'af explain' to see the effective subset block, and check that the seed table and its predicate name columns this database has."
+    message: "The related rows chosen by your subset settings could not be copied: {detail}"
+    next_step: "Run 'af explain' to see the subset settings in use. Check that the seed table and the columns in its predicate exist in this database."
     docs: concepts/subsetting
     retryable: false
     exit_code: 4
   - code: AF-DB-020
     area: DB
-    message: "Personas cannot be provisioned because {provider} creates users only through its own API, and no sandbox tenant is configured."
-    next_step: "Point auth.url or auth.domain at a sandbox, development or staging tenant and set auth.sandbox: true, so that personas are never created in production."
+    message: "Test users cannot be created, because {provider} only creates users through its own API and no sandbox tenant is configured."
+    next_step: "Set auth.url or auth.domain to a sandbox, development or staging tenant, and set auth.sandbox: true. Never use your production tenant."
     docs: guides/personas
     retryable: false
     exit_code: 3
   - code: AF-DB-021
     area: DB
-    message: "{provider} rejected the admin token used to create personas."
-    next_step: "Check that the variable named by auth.token_env holds a key for the sandbox tenant with permission to create users."
+    message: "{provider} rejected the admin token used to create test users."
+    next_step: "Check the variable named by auth.token_env. It must hold a key for the sandbox tenant that is allowed to create users."
     docs: guides/personas
     retryable: false
     exit_code: 4
   - code: AF-DB-025
     area: DB
-    message: "Personas cannot be provisioned in {provider} because the admin token it was given is empty."
-    next_step: "Set the variable auth.token_env names to the tenant's admin token. A hosted persona's password is derived from that token, so an empty one is refused rather than used as a key."
+    message: "Test users cannot be created in {provider}, because the admin token is empty."
+    next_step: "Set the variable named by auth.token_env to the sandbox tenant's admin token."
     docs: guides/personas
     retryable: false
     exit_code: 4
   - code: AF-DB-022
     area: DB
-    message: "No table that looks like a users table was found, so there is nowhere to create the personas that sign in."
-    next_step: "Name the table with auth.table if it is there under a name this did not recognise, use auth.adapter: seed to have the personas seeded instead, or give a persona 'login: none' if it never signs in, in which case no account is needed."
+    message: "No users table was found, so the test users that sign in could not be created."
+    next_step: "Set auth.table to the name of your users table. If you create users another way, set auth.adapter: seed to run your own command for each test user. If a test user never signs in, give it 'login: none' under personas."
     docs: guides/personas
     retryable: false
     exit_code: 3
   - code: AF-DB-031
     area: DB
-    message: "The migration finding {rule} fails this project's policy: {detail}"
-    next_step: "The report above names the table and the statement. Fix the migration, or lower the rule to 'warn' in the manifest's policy block."
+    message: "The migration check {rule} fails this project's policy: {detail}"
+    next_step: "The report above names the table and the statement. Fix the migration, or set the rule to 'warn' in the policy block of antifailure.yaml."
     docs: concepts/verdicts
     retryable: false
     exit_code: 8
   - code: AF-DB-017
     area: DB
-    message: "The role in the connection string cannot read all of the source database: {detail}"
-    next_step: "Grant what is listed, in every schema and not only public: 'GRANT USAGE ON SCHEMA <schema> TO <role>', 'GRANT SELECT ON ALL TABLES IN SCHEMA <schema> TO <role>', and the same for ALL SEQUENCES. Anything listed as row level security needs 'ALTER ROLE <role> BYPASSRLS' instead, which no grant provides."
+    message: "The role in the connection string cannot read the whole source database: {detail}"
+    next_step: "Grant the access listed above, in every schema and not only public: 'GRANT USAGE ON SCHEMA <schema> TO <role>', 'GRANT SELECT ON ALL TABLES IN SCHEMA <schema> TO <role>', and the same for ALL SEQUENCES. For anything listed as row level security, run 'ALTER ROLE <role> BYPASSRLS', because a grant is not enough."
     docs: concepts/goldens
     retryable: false
     exit_code: 4
   - code: AF-DB-018
     area: DB
-    message: "Row level security stops pg_dump from reading the source as this role: {detail}"
-    next_step: "Copy as a role that is exempt, with 'ALTER ROLE <role> BYPASSRLS', or as the owner of the tables where row level security is not forced. Postgres refuses rather than filtering because a dump taken under a policy carries only the rows that role can see, and nothing in it would say so."
+    message: "Row level security stops pg_dump from reading the source database with this role: {detail}"
+    next_step: "Run 'ALTER ROLE <role> BYPASSRLS', or connect as the owner of the tables if row level security is not forced on them."
     docs: concepts/goldens
     retryable: false
     exit_code: 4
   - code: AF-DB-019
     area: DB
     message: "{program} stopped while copying the source database: {detail}"
-    next_step: "Run {program} yourself against the same connection string to see the whole transcript, or run this command again with -v. The copy only ever reads the source, so nothing in it was changed."
+    next_step: "Run this command again with -v, or run {program} yourself with the same connection string, to see the full output. Your source database was only read, so nothing in it changed."
     docs: concepts/goldens
     retryable: false
     exit_code: 5
   - code: AF-DB-023
     area: DB
-    message: "The source database answered and refused the connection: {detail}"
-    next_step: "Check the value of the variable named by database.source_url_env. The host and port are right, because a server replied, so it is the user, the password or the database name that is not."
+    message: "The source database refused the connection: {detail}"
+    next_step: "Check the user, password and database name in the variable named by database.source_url_env. The host and port are right, because a server replied."
     docs: concepts/goldens
     retryable: false
     exit_code: 4
   - code: AF-DB-024
     area: DB
-    message: "The value of the variable named by database.source_url_env is not a connection string: {detail}"
-    next_step: "Give it the URL form, 'postgres://user:password@host:5432/dbname', with any character outside A to Z, 0 to 9 and '-._~' in the password percent encoded."
+    message: "The variable named by database.source_url_env does not hold a valid connection string: {detail}"
+    next_step: "Use the form 'postgres://user:password@host:5432/dbname'. In the password, percent encode any character outside A to Z, 0 to 9 and '-._~'."
     docs: concepts/goldens
     retryable: false
     exit_code: 3
   - code: AF-DB-030
     area: DB
-    message: "Migrations failed on the branch: {detail}"
-    next_step: "The rehearsal names the statement that failed and times the ones before it. Fix the migration and push again: a migration that fails on a branch with production's shape is one that would have failed in production."
+    message: "Your migrations failed on the test database: {detail}"
+    next_step: "The report names the statement that failed. Fix the migration and push again. It could fail the same way in production."
     docs: concepts/insights
     retryable: false
     exit_code: 5
   - code: AF-DB-032
     area: DB
-    message: "The previous release does not survive this migration: {detail}"
-    next_step: "A rolling deploy runs both releases at once, so make the change backward compatible: add the new column and write to both, migrate the readers, and drop the old one in a later deploy."
+    message: "The previous version of your app breaks after this migration: {detail}"
+    next_step: "Both versions run at once during a rolling deploy, so split the change. Add the new column and write to both, then move the readers over, then drop the old column in a later deploy."
     docs: concepts/insights
     retryable: false
     exit_code: 8
   - code: AF-DB-033
     area: DB
-    message: "The migrations were not rehearsed, so this run says nothing about them: {detail}"
-    next_step: "The report above names what was missing. Fix that, or pass --no-rehearsal to say the run is deliberately without it: a check that could not run must not exit like one that passed."
+    message: "Your migrations were not tested in this run: {detail}"
+    next_step: "The report above names what was missing. Fix that and run again, or pass --no-rehearsal to skip the migration test on purpose."
     docs: concepts/insights
     retryable: false
     exit_code: 7
   - code: AF-DB-034
     area: DB
     message: "The Postgres server named by {variable}, at {host}, could not be reached: {detail}"
-    next_step: "The pgurl provider keeps goldens and branches on a server you name, which is not your source database. Check that {variable} holds a connection string for a server this machine can reach."
+    next_step: "Check that {variable} holds a connection string for a server this machine can reach. The pgurl provider keeps masked copies and environment databases on this server. It is separate from your source database."
     docs: providers/pgurl
     retryable: true
     exit_code: 5
   - code: AF-DB-035
     area: DB
-    message: "The role {role} on {host} may not create databases."
-    next_step: "The pgurl provider makes one database per golden and one per environment, so the role named by {variable} needs CREATEDB. Run: ALTER ROLE {role} CREATEDB, as a role that may grant it. A managed Postgres that gives you no such role cannot hold the goldens: keep it as database.source_url_env, which needs read access only, and point {variable} at a Postgres you administer."
+    message: "The role {role} on {host} is not allowed to create databases."
+    next_step: "Run: ALTER ROLE {role} CREATEDB, as a role that may grant it. The pgurl provider needs this for the role in {variable}, because it creates a database for each masked copy and each environment. If your managed Postgres does not allow it, point {variable} at a Postgres you administer. You can still use the managed one as database.source_url_env, which only needs read access."
     docs: providers/pgurl
     retryable: false
     exit_code: 3
   - code: AF-DB-036
     area: DB
-    message: "The database {database} on {host} was not created by Antifailure and will not be dropped or written to."
-    next_step: "Rename or remove that database yourself if it is disposable, or point the provider at a server that does not already hold one by that name. Nothing here is deleted on the strength of its name."
+    message: "Antifailure did not create the database {database} on {host}, so it will not write to it or drop it."
+    next_step: "Rename the database, or remove it yourself if you do not need it. You can also point the provider at a server that has no database with that name."
     docs: providers/pgurl
     retryable: false
     exit_code: 3
   - code: AF-DB-037
     area: DB
-    message: "The role {role} on {host} may not create databases, and {vendor} does not let you grant it."
-    next_step: "On {vendor} the fix AF-DB-035 gives is not available: {reason}. Keep {vendor} as database.source_url_env, which needs read access only, and point {variable} at a Postgres you administer, which is where the goldens and the branches are made. The verdict was read from {citation}."
+    message: "The role {role} on {host} is not allowed to create databases, and {vendor} does not let you grant it."
+    next_step: "Point {variable} at a Postgres you administer, where the masked copies and environment databases can be created. The fix in AF-DB-035 does not work on {vendor}: {reason}. You can still use {vendor} as database.source_url_env, which only needs read access. Source: {citation}."
     docs: providers/managed-postgres
     retryable: false
     exit_code: 3
   - code: AF-DB-038
     area: DB
-    message: "The image {image} declares {volume} as a volume, and the golden's data directory {datadir} is inside it."
-    next_step: "A golden is the container's filesystem committed, and anything written under a declared volume is written to an anonymous volume instead, so this image would publish a golden holding no rows and report success. Use an image that does not declare a volume over that path, or rebuild yours without it."
+    message: "The image {image} cannot hold a masked copy, because it declares {volume} as a volume and the data directory {datadir} is inside it."
+    next_step: "Use an image that does not declare a volume over that path, or rebuild yours without it. Data in a declared volume is not saved with the image, so the masked copy would be empty."
     docs: providers/databases
     retryable: false
     exit_code: 3
   - code: AF-DB-039
     area: DB
-    message: "The image {image} runs Postgres {found} and database.version declares {declared}."
-    next_step: "Set database.version to {found}, or name an image built on {declared}. The two are checked rather than trusted because every branch of this golden would run a Postgres your application does not, and nothing later in the run would notice."
+    message: "The image {image} runs Postgres {found}, but database.version is {declared}."
+    next_step: "Set database.version to {found}, or use an image built on {declared}."
     docs: providers/databases
     retryable: false
     exit_code: 3
   - code: AF-DB-040
     area: DB
-    message: "The extension {extension} named by database.extensions could not be created in the image {image}."
-    next_step: "Name an image that carries {extension} and set database.image to it, or drop {extension} from database.extensions. An extension is files on the server's disk before it is anything in a database, so no amount of SQL adds one the image does not have: pgvector/pgvector, postgis/postgis and timescale/timescaledb are the published images for the common ones."
+    message: "The extension {extension} from database.extensions could not be created in the image {image}."
+    next_step: "Set database.image to an image that includes {extension}, or remove {extension} from database.extensions. Common images are pgvector/pgvector, postgis/postgis and timescale/timescaledb."
     docs: providers/databases
     retryable: false
     exit_code: 3
   - code: AF-DB-041
     area: DB
-    message: "Nothing reached the golden: the verification read 0 tables, and {origin} declares where its contents come from."
-    next_step: "Check what {origin} names: a seed command that exits 0 without writing, or a source database that turns out to be empty, both produce this. Then refresh again. The golden is not published and nothing can branch it, which is the point: a golden that holds nothing and reports itself verified is worse than one that fails, because the word verified is what the next environment relies on. To build a golden with no data behind it deliberately, declare neither database.source_url_env nor database.seed; a project that declares neither gets the schema its migrations build and no rows, and that is supported."
+    message: "The masked copy is empty: the check found 0 tables. Its data should come from {origin}."
+    next_step: "Check {origin}, then refresh again. The seed command may exit 0 without writing anything, or the source database may be empty. This copy was not published, so no environment can use it. If you want a database with no data, remove both database.source_url_env and database.seed. You then get the tables your migrations create and no rows."
     docs: concepts/goldens
     retryable: false
     exit_code: 3
 
   - code: AF-DB-042
     area: DB
-    message: "database.data_filesystem.size_bytes asks for {declared} bytes and the Docker daemon reports {memory} bytes of memory."
-    next_step: "Lower database.data_filesystem.size_bytes to under half of that, or give the daemon more memory. The filesystem that key asks for is held in memory, which is what stops a disk_fill fault reaching the machine's disk; one larger than the machine would move the same problem from the disk to the memory, and a daemon killed for memory takes every other environment on it too."
+    message: "database.data_filesystem.size_bytes asks for {declared} bytes, but Docker has {memory} bytes of memory."
+    next_step: "Lower database.data_filesystem.size_bytes to under half of Docker's memory, or give Docker more memory. This filesystem is held in memory, so one that is too large can crash Docker and every environment on it."
     docs: guides/chaos
     retryable: false
     exit_code: 3
   - code: AF-DB-043
     area: DB
-    message: "The data directory does not fit in the filesystem database.data_filesystem.size_bytes asks for: {used} bytes of data into {declared} bytes."
-    next_step: "Raise database.data_filesystem.size_bytes above the size of the data directory, with room left over for the fault to fill. The copy is refused rather than truncated, because half a data directory is a database that starts and is missing rows."
+    message: "The database does not fit in the size set by database.data_filesystem.size_bytes: it has {used} bytes of data and the limit is {declared} bytes."
+    next_step: "Raise database.data_filesystem.size_bytes above the size of the data directory, and leave room for the fault to fill."
     docs: guides/chaos
     retryable: false
     exit_code: 3
   - code: AF-DB-044
     area: DB
-    message: "The build {image} could not open the data directory of golden {version}, and the server said: {said}"
-    next_step: "Read this as a finding about the two builds rather than as an environment that failed to start: one build wrote that data directory and the other would not open it. READ THE SERVER'S OWN WORDS ABOVE FIRST, because they name the cause and this list does not. A catalog version, a block size, a WAL format or a page layout one build does not accept all produce this, and so does a build that cannot take ownership of the directory, which says so as a permission or access error rather than as a format one. For a format disagreement, compare the two builds' pg_controldata output, or build the golden on the build you are comparing against by setting database.image to it. For an access error, the build has to be one whose entrypoint can chown the data directory, which the published images do as root before dropping privileges. Nothing was measured, and nothing can be until both builds read the same rows."
+    message: "The database build {image} could not open the data in the masked copy {version}. The server said: {said}"
+    next_step: "Read the server's message above first, because it names the cause. If it reports a format problem, compare the pg_controldata output of the two builds, or set database.image to the build you are comparing against and make the masked copy again. If it reports a permission or access error, use a build whose entrypoint can chown the data directory, as the published images do. Nothing was measured."
     docs: providers/databases
     retryable: false
     exit_code: 7
   - code: AF-DB-045
     area: DB
-    message: "The environment {env} is already running a database branch on {running} and this run asked for {asked}."
-    next_step: "Tear the environment down with 'af down' and run the comparison again, or drop the image flag to measure the build it is already on. The branch is not replaced automatically: it is copy on write, so anything written since it was branched would be destroyed to answer a question about measurement, and it is not adopted either, because a run that asked for one build and measured another would report a difference and name the wrong reason for it."
+    message: "The environment {env} already runs its database on {running}, but this run asked for {asked}."
+    next_step: "Run 'af down' and then run the comparison again. This deletes anything written to the environment's database. To keep it, remove the image flag and measure the build it already uses."
     docs: concepts/load
     retryable: false
     exit_code: 7
   - code: AF-DB-046
     area: DB
-    message: "The MySQL at {host} did not complete a verified TLS connection, which a source on another machine requires: {detail}"
-    next_step: "Give the server a certificate this machine trusts for {host}, which is the fix. If you accept the risk instead, say so in the address with ?tls=preferred, ?tls=skip-verify or ?tls=false; each lets anyone between here and {host} read the credential in the address and the unmasked rows it returns, which is why none of them is chosen for you."
+    message: "The MySQL server at {host} did not complete a verified TLS connection, which is required for a source on another machine: {detail}"
+    next_step: "Give the server a certificate this machine trusts for {host}. If you accept the risk, add ?tls=preferred, ?tls=skip-verify or ?tls=false to the address. With any of these, someone between this machine and {host} can read the password and your unmasked rows."
     docs: providers/datastores
     retryable: false
     exit_code: 3
   - code: AF-DB-047
     area: DB
-    message: "Supabase answered the request to create branch {name} with the default branch of project {project}, which is production itself, and created no preview branch."
-    next_step: "Run the command again, because a project's first branch request can register production as its default branch instead of creating one; nothing was connected to, written or deleted, and the default branch now carrying the name {name} can be renamed back in the Supabase dashboard under Branches."
+    message: "Supabase did not create the preview branch {name}. It returned the default branch of project {project}, which is your production database."
+    next_step: "Run the command again. Supabase can do this on a project's first branch request. Antifailure did not connect to, write to or delete anything. If the default branch is now called {name}, rename it back in the Supabase dashboard under Branches."
     docs: providers/supabase
     retryable: false
     exit_code: 5
   - code: AF-DB-048
     area: DB
-    message: "The Supabase branch {branch} is the default branch of project {project}, which is production itself, so the request to {action} it was refused and nothing was sent."
-    next_step: "Check which branch this environment or golden records with 'af env list' and the Branches page of the Supabase dashboard; a default branch that carries an af- name can be renamed back there and is never changed by Antifailure."
+    message: "The Supabase branch {branch} is the default branch of project {project}, which is your production database. The request to {action} it was refused and nothing was sent."
+    next_step: "Check which branch this environment or masked copy uses, with 'af env list' and the Branches page of the Supabase dashboard. If your default branch has a name that starts with af-, rename it back there. Antifailure never changes it."
     docs: providers/supabase
     retryable: false
     exit_code: 6
 
   - code: AF-DB-049
     area: DB
-    message: "A request to {action} a Supabase branch was refused because no branch id was given, and nothing was sent."
-    next_step: "This is a fault in how the command found this environment's branch, not in your configuration. Run 'af env list' to see whether the environment has a database branch recorded, and report the command you ran."
+    message: "A request to {action} a Supabase branch had no branch id, so it was not sent."
+    next_step: "This is a bug in Antifailure, and your configuration is fine. Run 'af env list' to see whether the environment has a database branch, then report the command you ran."
     docs: providers/supabase
     retryable: false
     exit_code: 1
 
   - code: AF-DB-050
     area: DB
-    message: "The Supabase branch for this environment could not be switched away from the project's mail provider ({reason}), so the environment was removed. Antifailure sent no mail."
-    next_step: "Run 'af up' again. If it fails the same way, check that the Supabase access token may edit auth settings of branch projects, and run 'af env list' to confirm nothing was left behind."
+    message: "The environment was removed, because its Supabase branch could not be disconnected from your project's mail provider ({reason}). Antifailure sent no mail."
+    next_step: "Run 'af up' again. If it fails the same way, check that your Supabase access token may edit auth settings of branch projects. Run 'af env list' to confirm nothing was left behind."
     docs: providers/supabase
     retryable: true
     exit_code: 1
 
   - code: AF-DB-051
     area: DB
-    message: "The environment's database belongs to another running checkout ({checkout}) and cannot be used. Run 'af down' in that checkout, or wait until the lease expires at {expiry}."
-    next_step: "Run 'af down' in the other checkout, or wait until the lease expires. If the other checkout is on another machine, you must wait for the lease to expire."
+    message: "This environment's database is in use by another checkout ({checkout}). Its lease expires at {expiry}."
+    next_step: "Run 'af down' in the other checkout, or wait until the lease expires. If the other checkout is on another machine, you must wait."
     docs: providers/supabase
     retryable: false
     exit_code: 1
@@ -541,30 +541,30 @@ errors:
   # Masking
   - code: AF-MSK-001
     area: MSK
-    message: "The golden {version} has no valid verification attestation and cannot be branched."
-    next_step: "Run 'af golden verify {version}'; a golden is branchable only once verification has passed."
+    message: "The masked copy {version} has no valid report that it passed the scan for personal data, so no environment can use it."
+    next_step: "Run 'af golden verify {version}' to scan it."
     docs: concepts/verification
     retryable: false
     exit_code: 7
   - code: AF-MSK-002
     area: MSK
-    message: "Verification found data matching {detector} in {table}.{column}."
-    next_step: "Add a masking rule for {table}.{column} and refresh the golden. The value itself is never printed."
+    message: "The scan of the masked copy found data matching {detector} in {table}.{column}."
+    next_step: "Add a masking rule for {table}.{column}, then run 'af golden refresh'. The value itself is never printed."
     docs: concepts/verification
     retryable: false
     exit_code: 7
   - code: AF-MSK-003
     planned: true
     area: MSK
-    message: "The masking rule for {table}.{column} names a column that does not exist in the schema."
-    next_step: "Remove the rule or correct the name; 'af mask plan' lists the columns it found."
+    message: "The masking rule for {table}.{column} names a column that does not exist."
+    next_step: "Correct the name or remove the rule. 'af mask plan' lists the columns it found."
     docs: concepts/masking
     retryable: false
     exit_code: 3
   - code: AF-MSK-004
     planned: true
     area: MSK
-    message: "Masking would violate the check constraint {constraint} on {table}.{column}."
+    message: "Masking {table}.{column} would break the check constraint {constraint}."
     next_step: "Choose a format preserving transform for {table}.{column} that satisfies {constraint}."
     docs: reference/transforms
     retryable: false
@@ -572,16 +572,16 @@ errors:
   - code: AF-MSK-005
     planned: true
     area: MSK
-    message: "Masking is only permitted on a golden candidate, and {target} is a source database."
-    next_step: "Run masking against a golden candidate; the engine never rewrites a source."
+    message: "Masking was refused, because {target} is a source database."
+    next_step: "Run masking on a copy. Antifailure never rewrites a source database."
     docs: concepts/masking
     retryable: false
     exit_code: 6
   - code: AF-MSK-007
     planned: true
     area: MSK
-    message: "The transform on {table}.{column} produced duplicate values under the unique constraint {constraint}."
-    next_step: "Use a transform that preserves uniqueness, such as email or uuid_remap, for {table}.{column}."
+    message: "Masking {table}.{column} produced duplicate values, which the unique constraint {constraint} does not allow."
+    next_step: "Use a transform that keeps values unique, such as email or uuid_remap, for {table}.{column}."
     docs: reference/transforms
     retryable: false
     exit_code: 7
@@ -589,7 +589,7 @@ errors:
     planned: true
     area: MSK
     message: "The columns {columns} hold free text and have no masking rule."
-    next_step: "Give each column a rule, or allowlist it explicitly if it is known to hold no personal data."
+    next_step: "Add a masking rule for each column. If a column never holds personal data, allowlist it."
     docs: concepts/masking
     retryable: false
     exit_code: 7
@@ -604,22 +604,22 @@ errors:
     exit_code: 1
   - code: AF-BLD-005
     area: BLD
-    message: "The build for service {service} failed after {duration}, and its Dockerfile is {dockerfile} inside a build context rooted at the repository."
-    next_step: "If the Dockerfile expects to be built from its own directory, which is what 'docker build {dir}' does, set build.context to {dir} for this service. Otherwise read the build log above; the first error line names the step that failed."
+    message: "The build for service {service} failed after {duration}. It used {dockerfile} with the repository root as the build context."
+    next_step: "If the Dockerfile expects to be built from its own directory, as with 'docker build {dir}', set build.context to {dir} for this service. Otherwise read the build log above. The first error line names the step that failed."
     docs: reference/manifest
     retryable: false
     exit_code: 1
   - code: AF-BLD-006
     area: BLD
-    message: "The Docker endpoint refused the build request for service {service} before opening a build log: {detail}"
-    next_step: "Nothing was built and no build log exists. Correct what the message names, then run 'af up' again. If it names a Dockerfile, its path is resolved inside build.context, and .dockerignore can exclude it."
+    message: "Docker refused the build request for service {service}: {detail}"
+    next_step: "Fix what the message names, then run 'af up' again. If it names a Dockerfile, check that the path is correct inside build.context and that .dockerignore does not exclude it. Nothing was built, so no build log exists."
     docs: guides/build
     retryable: false
     exit_code: 1
   - code: AF-BLD-007
     area: BLD
-    message: "The build request for service {service} ended before a build log opened: {detail}"
-    next_step: "Nothing was built and no build log exists. If Docker is unreachable, run 'af doctor'. For a cancellation or temporary Docker failure, run 'af up' again."
+    message: "The build request for service {service} ended early: {detail}"
+    next_step: "Run 'af up' again if the build was cancelled or Docker had a temporary problem. If Docker is unreachable, run 'af doctor'. Nothing was built, so no build log exists."
     docs: guides/build
     retryable: true
     exit_code: 1
@@ -639,23 +639,23 @@ errors:
     exit_code: 3
   - code: AF-BLD-004
     area: BLD
-    message: "The build context for {service} holds more than {count} files; {path} is where the count was reached."
-    next_step: "Add the generated directories to .dockerignore; a build context should hold source, not output."
+    message: "The build context for {service} has more than {count} files. The limit was reached at {path}."
+    next_step: "Add generated directories to .dockerignore."
     docs: guides/build
     retryable: false
     exit_code: 3
   - code: AF-BLD-010
     area: BLD
-    message: "No build strategy could be detected for {service}."
-    next_step: "Add a Dockerfile to {path}, or set services.{service}.build to a strategy the reference lists."
+    message: "No way to build {service} was found."
+    next_step: "Add a Dockerfile to {path}, or set services.{service}.build to a strategy from the antifailure.yaml reference."
     docs: guides/build
     retryable: false
     exit_code: 3
 
   - code: AF-BLD-011
     area: BLD
-    message: "The Dockerfile {dockerfile} for {service} is excluded from the build context by .dockerignore."
-    next_step: "Add '!{dockerfile}' to .dockerignore. The file exists, and the build sends a filtered copy of the tree to the daemon, so a path the ignore file excludes is not there to build from."
+    message: ".dockerignore excludes {dockerfile}, the Dockerfile for {service}, so Docker cannot build it."
+    next_step: "Add '!{dockerfile}' to .dockerignore."
     docs: guides/build
     retryable: false
     exit_code: 3
@@ -664,35 +664,35 @@ errors:
   - code: AF-BLD-012
     area: BLD
     message: "The Dockerfile {dockerfile} for {service} is outside the build context {context}."
-    next_step: "Widen build.context, or move the Dockerfile inside it. A build cannot read a file the context does not carry."
+    next_step: "Set build.context to a directory that contains the Dockerfile, or move the Dockerfile inside the current one."
     docs: guides/build
     retryable: false
     exit_code: 4
   - code: AF-BLD-013
     area: BLD
-    message: "The migrate command for service {service} runs {binary}, which {image} does not contain."
-    next_step: "Add a Dockerfile for {service} that installs {binary}, or point build.image at an image that has it, or remove migrate and let the golden carry the schema; af golden refresh brings in newer migrations."
+    message: "The migrate command for service {service} runs {binary}, but {image} does not contain it."
+    next_step: "Add a Dockerfile for {service} that installs {binary}, or set build.image to an image that has it. You can also remove migrate and take the tables from the masked copy. In that case, run af golden refresh to bring in newer migrations."
     docs: guides/build
     retryable: false
     exit_code: 3
   - code: AF-BLD-014
     area: BLD
     message: "The build cache setting {variable} is not usable: {detail}."
-    next_step: "Give each cache entry a type, such as type=local,src=DIR or type=registry,ref=IMAGE, separate entries with one semicolon, and set AF_BUILDX_BUILDER to a docker-container builder. Unset the cache variables to build without a cache."
+    next_step: "Give each cache entry a type, such as type=local,src=DIR or type=registry,ref=IMAGE. Separate entries with one semicolon, and set AF_BUILDX_BUILDER to a docker-container builder. To build without a cache, unset the cache variables."
     docs: guides/github
     retryable: false
     exit_code: 3
   - code: AF-RUN-001
     area: RUN
-    message: "The command '{command}' is not available in this version."
-    next_step: "Run 'af --help' for the commands this binary carries and 'af version' for which build it is. 'af update' replaces it in place with the newest build, which may carry more."
+    message: "The command '{command}' is not available in this version of af."
+    next_step: "Run 'af --help' to list the commands, and 'af version' to see your version. 'af update' installs the newest version, which may have more commands."
     docs: reference/cli
     retryable: false
     exit_code: 2
   - code: AF-RUN-002
     area: RUN
-    message: "The Docker daemon at {endpoint} could not be reached."
-    next_step: "Start Docker and run 'af doctor' to confirm; on macOS that is Docker Desktop."
+    message: "Docker could not be reached at {endpoint}."
+    next_step: "Start Docker, then run 'af doctor' to check it. On macOS, start Docker Desktop."
     docs: guides/local-runtime
     retryable: true
     exit_code: 5
@@ -705,8 +705,8 @@ errors:
     exit_code: 1
   - code: AF-RUN-040
     area: RUN
-    message: "The environment could not be placed: {detail}"
-    next_step: "Run 'af doctor' to check the runtime, then 'af down' to clear anything left behind."
+    message: "The environment could not be started: {detail}"
+    next_step: "Run 'af doctor' to check your setup, then 'af down' to remove anything left behind."
     docs: guides/local-runtime
     retryable: true
     exit_code: 1
@@ -719,29 +719,29 @@ errors:
     exit_code: 3
   - code: AF-RUN-042
     area: RUN
-    message: "Service {service} depends on {missing}, which the manifest does not declare."
+    message: "Service {service} depends on {missing}, but antifailure.yaml has no service with that name."
     next_step: "Add a service called {missing}, or correct the depends_on entry."
     docs: reference/manifest
     retryable: false
     exit_code: 3
   - code: AF-RUN-043
     area: RUN
-    message: "This cluster is not containing the environment: {detail}"
-    next_step: "Use a cluster whose CNI enforces NetworkPolicy rather than only accepting it, then run 'af up' again."
+    message: "This Kubernetes cluster could not be shown to block the environment's network traffic: {detail}"
+    next_step: "Use a cluster whose network plugin (CNI) enforces NetworkPolicy, then run 'af up' again. Some plugins accept a policy and do not enforce it."
     docs: guides/kubernetes-runtime
     retryable: false
     exit_code: 3
   - code: AF-RUN-044
     area: RUN
-    message: "This runtime cannot do that: {detail}"
-    next_step: "Use the runtime that supports it, or run the command against an environment placed by one that does."
+    message: "The runtime this environment uses does not support that: {detail}"
+    next_step: "Use a runtime that supports it, or run the command on an environment started by one that does."
     docs: guides/kubernetes-runtime
     retryable: false
     exit_code: 3
   - code: AF-RUN-045
     area: RUN
-    message: "{kind} {name} was not created by this runtime, so it was not removed."
-    next_step: "Remove it yourself if you meant to, or use an environment id this runtime placed. 'af env list' shows the ones it owns."
+    message: "Antifailure did not create the {kind} {name}, so it was left alone."
+    next_step: "Remove it yourself if you do not need it, or use a different environment id. 'af env list' shows the environments Antifailure created."
     docs: guides/kubernetes-runtime
     retryable: false
     exit_code: 3
@@ -754,64 +754,64 @@ errors:
     exit_code: 3
   - code: AF-RUN-047
     area: RUN
-    message: "This runtime cannot place the sizes the manifest asks for: {detail}"
-    next_step: "Lower resources.cpu or resources.memory on the services named, run fewer environments on this machine, or place it somewhere with room."
+    message: "There is not enough room for the CPU or memory that antifailure.yaml asks for: {detail}"
+    next_step: "Lower resources.cpu or resources.memory for the services named, run fewer environments on this machine, or use a larger machine."
     docs: reference/manifest
     retryable: true
     exit_code: 1
   - code: AF-RUN-048
     area: RUN
-    message: "The egress sidecar image could not be obtained: {detail}"
-    next_step: "Official builds fetch this image in seconds. Set AF_PROXY_IMAGE_TIMEOUT higher if this machine is slow, or name an image you host in AF_PROXY_IMAGE so nothing is compiled here."
+    message: "The image for the network proxy could not be downloaded or built: {detail}"
+    next_step: "If this machine is slow, set AF_PROXY_IMAGE_TIMEOUT higher. You can also set AF_PROXY_IMAGE to an image you host, so nothing is built here."
     docs: guides/local-runtime
     retryable: true
     exit_code: 1
   - code: AF-RUN-049
     area: RUN
-    message: "The {emulator} emulator started but never accepted a connection at {address} within {timeout}, so the environment was torn down: {detail}"
-    next_step: "Nothing is listening inside that container yet. Run the image by hand and watch how long it takes to bind {address}, then raise AF_EMULATOR_READY_TIMEOUT if it needs longer than the default. A container that exits instead of binding is a wrong command or a missing companion."
+    message: "The {emulator} emulator started but did not accept connections at {address} within {timeout}, so the environment was removed: {detail}"
+    next_step: "Run the image yourself and time how long it takes to listen on {address}. If it needs longer than the default, raise AF_EMULATOR_READY_TIMEOUT. If the container exits, check its command and whether it needs another container."
     docs: guides/local-runtime
     retryable: true
     exit_code: 1
   - code: AF-RUN-050
     area: RUN
-    message: "The manifest declares no service called {service}, so there is no output by that name to show. The services it declares are {declared}."
-    next_step: "Name one of those, or run 'af logs' with no name to read every service."
+    message: "antifailure.yaml has no service called {service}. Its services are {declared}."
+    next_step: "Use one of those names, or run 'af logs' with no name to read every service."
     docs: reference/manifest
     retryable: false
     exit_code: 2
   - code: AF-RUN-051
     area: RUN
-    message: "{service} is {what}, not a service, so it writes no output that 'af logs' can show."
-    next_step: "What the services saw of it, a refused connection or a failed migration, is in their own output. Run 'af logs' with no name to read every service: {declared}."
+    message: "{service} is {what}, not a service, so 'af logs' has no output to show for it."
+    next_step: "Run 'af logs' with no name to read every service: {declared}. Connection errors and failed migrations appear there."
     docs: reference/manifest
     retryable: false
     exit_code: 2
   - code: AF-RUN-052
     area: RUN
-    message: "The environment's network could not be created, because Docker has no address range left to give it: {detail}"
-    next_step: "Run 'af env prune --orphaned' to list the Antifailure environments nothing is attached to, and 'af env prune --orphaned --yes' to remove exactly those. 'af doctor' counts them too. Networks another tool made are never touched: if the daemon is full of those, 'docker network ls' names them, and widening default-address-pools in Docker's daemon settings makes room for more."
+    message: "The environment's network could not be created, because Docker has no free address range: {detail}"
+    next_step: "Run 'af env prune --orphaned' to list Antifailure environments that nothing uses, then 'af env prune --orphaned --yes' to remove them. 'af doctor' counts them too. This never touches networks from other tools. If those use up the ranges, list them with 'docker network ls', or widen default-address-pools in Docker's daemon settings."
     docs: guides/local-runtime
     retryable: true
     exit_code: 1
   - code: AF-RUN-053
     area: RUN
-    message: "The manifest declares no scheduled route called {service}. The ones it declares are {declared}."
-    next_step: "Name one of those. 'af cron list' shows each with its schedule, method and path."
+    message: "antifailure.yaml has no scheduled route called {service}. Its scheduled routes are {declared}."
+    next_step: "Use one of those names. 'af cron list' shows the schedule, method and path of each."
     docs: guides/webhooks
     retryable: false
     exit_code: 2
   - code: AF-RUN-054
     area: RUN
-    message: "The scheduled route {service} could not be fired: {detail}"
-    next_step: "'af cron list' says what each scheduled route calls and why one cannot be fired. A route needs a web service to call, named in its depends_on or the only web service, and that service has to be running: 'af up' brings it up."
+    message: "The scheduled route {service} could not be called: {detail}"
+    next_step: "Run 'af cron list' to see what each route calls and what is stopping it. A route needs a running web service. Name it in depends_on if you have more than one, and start it with 'af up'."
     docs: guides/webhooks
     retryable: true
     exit_code: 1
   - code: AF-RUN-055
     area: RUN
-    message: "The scheduled route {service} was fired and its answer was not the one asked for: {detail}"
-    next_step: "The response is in the output above. Read the route's own log with 'af logs', and fire it again once the route is fixed."
+    message: "The scheduled route {service} was called, but it did not answer as expected: {detail}"
+    next_step: "Read the response above and the service's output in 'af logs'. Fix the route, then call it again."
     docs: guides/webhooks
     retryable: false
     exit_code: 8
@@ -846,8 +846,8 @@ errors:
   - code: AF-RUN-011
     planned: true
     area: RUN
-    message: "The local state database at {path} is corrupt."
-    next_step: "A backup was written to {backup}. The database was rebuilt, so it now tracks nothing: run 'af env list' to see what is still running and 'af env prune --older-than 0s --yes' to remove all of it."
+    message: "Antifailure's local database at {path} was corrupt, so it was replaced with an empty one."
+    next_step: "Run 'af env list' to see what is still running. To remove all of it, run 'af env prune --older-than 0s --yes'. The old database was saved to {backup}."
     docs: concepts/journal
     retryable: false
     exit_code: 1
@@ -860,8 +860,8 @@ errors:
     exit_code: 5
   - code: AF-RUN-030
     area: RUN
-    message: "The environment could not be torn down completely; {count} resources are still recorded."
-    next_step: "Run 'af down' again once the provider is reachable; the journal remembers what is left."
+    message: "The environment was not completely removed. Resources left: {count}."
+    next_step: "Run 'af down' again once the provider is reachable. The cleanup log remembers what is left."
     docs: concepts/journal
     retryable: true
     exit_code: 10
@@ -870,56 +870,56 @@ errors:
   - code: AF-MSK-010
     area: MSK
     message: "Masking could not run: {detail}"
-    next_step: "The detail names what stopped it, column by column wherever masking had a schema to read, and each of those problems carries its own remedy: give the column a rule that preserves it, or change the table so masking can address a row in it. 'af mask plan' prints the same decisions for every column at once, and it reads the schema of a branch, so it has one to read only once 'af up' has made it."
+    next_step: "Fix each problem listed above. Give the column a rule that preserves it, or change the table so masking can address a row in it. Once 'af up' has created an environment, 'af mask plan' shows what happens to every column."
     docs: concepts/masking
     retryable: false
     exit_code: 3
   - code: AF-MSK-011
     area: MSK
-    message: "Verification could not read {table}.{column}, so the golden was not verified: {detail}"
-    next_step: "Grant the scanner read access to {table}.{column} and refresh the golden. A column the scan could not read is not a column that passed."
+    message: "The scan could not read {table}.{column}, so the masked copy cannot be used: {detail}"
+    next_step: "Give the scanner read access to {table}.{column}, then run 'af golden refresh'."
     docs: concepts/verification
     retryable: false
     exit_code: 7
   - code: AF-MSK-012
     area: MSK
-    message: "There is already a masking file at {path}, and 'af mask init' would overwrite the rules in it."
-    next_step: "Edit the file, or pass --force to replace it with rules written from the schema."
+    message: "A masking file already exists at {path}, and 'af mask init' would overwrite its rules."
+    next_step: "Edit the file yourself, or pass --force to replace your rules with new ones based on the schema."
     docs: concepts/masking
     retryable: false
     exit_code: 3
   - code: AF-MSK-013
     area: MSK
-    message: "Verification could not read {table}.{column} ({type}), no masking rule covers it, and its name says it holds a secret."
-    next_step: "Give {table}.{column} a rule in masking.yaml, nullify or hash_hex, and refresh the golden. A column the scan cannot read is masked by the rules or by nothing."
+    message: "{table}.{column} ({type}) may hold a secret, judging by its name. The scan could not read it and no masking rule covers it."
+    next_step: "Add a rule for {table}.{column} to masking.yaml, either nullify or hash_hex. Then run 'af golden refresh'."
     docs: concepts/verification
     retryable: false
     exit_code: 7
   - code: AF-MSK-014
     area: MSK
-    message: "The same identifier does not mask to the same value in every store: {detail}"
-    next_step: "Give the two columns one rule, or one link, so both sides derive their subkey from the same identity. Until they do, a join across the two stores returns the wrong person and every report built on it is plausible."
+    message: "The same identifier is masked to different values in two databases: {detail}"
+    next_step: "Give both columns the same masking rule or the same link. Until you do, joins between the two databases return the wrong people."
     docs: concepts/masking
     retryable: false
     exit_code: 7
   - code: AF-MSK-015
     area: MSK
-    message: "The cross store check did not compare every store it was given: {detail}"
-    next_step: "Give each datastore a source_url_env naming the variable that holds its connection string, export those variables, and make every store reachable from here. A store that was not compared is not a store that agreed."
+    message: "Some databases were left out of the check that compares masking between them: {detail}"
+    next_step: "Set source_url_env on each datastore to the variable that holds its connection string. Export those variables, and check that this machine can reach every database."
     docs: concepts/masking
     retryable: false
     exit_code: 1
   - code: AF-MSK-016
     area: MSK
     message: "Masking was interrupted before it finished: {detail}"
-    next_step: "Run it again against a fresh copy: 'af golden refresh' starts again from the source, and a branch that was partly masked has to be recreated with 'af down' and then 'af up' first, because masking a value that is already masked changes it."
+    next_step: "Start again from a fresh copy. For a masked copy, run 'af golden refresh'. For an environment, run 'af down' and then 'af up'. Do not mask the same data twice, because that changes values that are already masked."
     docs: concepts/masking
     retryable: true
     exit_code: 9
   - code: AF-NET-001
     area: NET
-    message: "The request to {host} was blocked by rule {rule}."
-    next_step: "Add an egress rule for {host} with the mode you intend, or leave it blocked."
+    message: "The request to {host} was blocked by the network rule {rule}."
+    next_step: "If your app needs {host}, add a rule for it under egress in antifailure.yaml. Otherwise leave it blocked."
     docs: concepts/egress
     retryable: false
     exit_code: 6
@@ -933,8 +933,8 @@ errors:
   - code: AF-NET-004
     planned: true
     area: NET
-    message: "A request to {host} carried a live credential in the {header} header and was blocked."
-    next_step: "Replace the credential with a sandbox key; an environment must never hold a live one."
+    message: "A request to {host} was blocked, because its {header} header held a live credential."
+    next_step: "Use a sandbox key. Never put a live key in an environment."
     docs: concepts/egress
     retryable: false
     exit_code: 6
@@ -949,15 +949,15 @@ errors:
   - code: AF-NET-010
     area: NET
     message: "No mock matched {method} {path} on {host}."
-    next_step: "A fixture skeleton was written to {suggestion}. Fill it in and run again."
+    next_step: "Fill in the example response that was written to {suggestion}, then run again."
     docs: guides/mocking
     retryable: false
     exit_code: 6
   - code: AF-NET-020
     planned: true
     area: NET
-    message: "{host} rejected the environment certificate, which usually means the client pins its own."
-    next_step: "Set the host to ALLOW so that its traffic is not intercepted, or disable pinning in the client for previews."
+    message: "{host} rejected the environment's certificate. The client probably accepts only its own certificate (certificate pinning)."
+    next_step: "Set the host to ALLOW so its traffic is not intercepted, or turn off certificate pinning in the client for test environments."
     docs: concepts/egress
     retryable: false
     exit_code: 6
@@ -972,8 +972,8 @@ errors:
   - code: AF-NET-030
     planned: true
     area: NET
-    message: "The synthesis model returned no usable response for {method} {path}."
-    next_step: "SYNTH is an escape hatch, not a pass. Write a fixture for this endpoint instead."
+    message: "The AI model did not return a usable response for {method} {path}."
+    next_step: "Write a mock response for this endpoint. SYNTH answers are made up by a model, so do not rely on them as a pass."
     docs: guides/synth
     retryable: true
     exit_code: 5
@@ -981,29 +981,29 @@ errors:
   # Agent
   - code: AF-AGT-001
     area: AGT
-    message: "The agent runner could not be started: {detail}"
+    message: "Antifailure's runner could not be started: {detail}"
     next_step: "Run 'af doctor' to check that the runner and its browsers are installed."
     docs: concepts/agents
     retryable: true
     exit_code: 1
   - code: AF-AGT-003
     area: AGT
-    message: "The agent runner produced no readable output: {detail}"
-    next_step: "This is the runner's own failure and not the application's; the output above is what it printed."
+    message: "Antifailure's runner returned no output that could be read: {detail}"
+    next_step: "Read the output above to see what went wrong in the runner. Your app did not cause this."
     docs: concepts/agents
     retryable: true
     exit_code: 1
   - code: AF-AGT-004
     area: AGT
-    message: "The agent runner could not be found: {detail}"
-    next_step: "Install it with 'af runner install' (a binary built from source has no runner beside it: use 'af runner install --from <your antifailure checkout>/runner'), or point at a checkout with --runner."
+    message: "Antifailure's runner could not be found: {detail}"
+    next_step: "Install it with 'af runner install'. If you built Antifailure from source, use 'af runner install --from <your antifailure checkout>/runner', or point at a checkout with --runner."
     docs: concepts/agents
     retryable: false
     exit_code: 3
   - code: AF-AGT-002
     area: AGT
-    message: "Workflow {workflow} failed: the application did not do what the workflow expected."
-    next_step: "Read that workflow's steps and trace for what the page showed instead. A failure is evidence about the application, so fix the application or the expectation rather than the budget."
+    message: "Workflow {workflow} failed: your app did not do what the workflow expected."
+    next_step: "Read the workflow's steps and trace to see what the page showed. Then fix the app, or correct what the workflow expects."
     docs: guides/workflows
     retryable: false
     exit_code: 8
@@ -1023,8 +1023,8 @@ errors:
     exit_code: 5
   - code: AF-AGT-007
     area: AGT
-    message: "Something that should have been verified was not: {detail}"
-    next_step: "Read the rows above for what stopped each one: a workflow that reached no verdict, or an invariant or check that was blocked or never evaluated. A run that verified nothing is not a passing run. 'policy.workflows_unverified: warn' records the choice if the project has no workflows yet, and 'policy.unevaluated: warn' does the same for invariants and checks that were not evaluated."
+    message: "Something that should have been checked was not: {detail}"
+    next_step: "The rows above say what stopped each workflow, invariant or check. Fix those, then run again. To accept this, set 'policy.workflows_unverified: warn' if the project has no workflows yet, or 'policy.unevaluated: warn' for invariants and checks."
     docs: concepts/verdicts
     retryable: false
     exit_code: 9
@@ -1037,28 +1037,28 @@ errors:
     exit_code: 8
   - code: AF-NET-013
     area: NET
-    message: "The environment tried to reach {hosts}, which nothing in the manifest mentions."
-    next_step: "Add an egress rule for it with the mode you intend, or set policy.egress_surprise to 'warn' to let the attempt through the check."
+    message: "The environment tried to reach {hosts}, which antifailure.yaml does not mention."
+    next_step: "Add a rule for it under egress. To let the check pass without one, set policy.egress_surprise to 'warn'."
     docs: concepts/verdicts
     retryable: false
     exit_code: 6
   - code: AF-NET-012
     area: NET
     message: "The webhook could not be delivered to {service}: {detail}"
-    next_step: "Run 'af status' to check the service is up, and check the path against the manifest's webhook_path."
+    next_step: "Run 'af status' to check that the service is up. Then check that webhook_path in antifailure.yaml is the right path."
     docs: guides/webhooks
     retryable: true
     exit_code: 1
   - code: AF-AGT-024
     area: AGT
-    message: "Workflow {workflow} was stopped by its budget before it reached a verdict: {detail}"
-    next_step: "Raise budget.steps or budget.duration for {workflow} if the flow is genuinely that long, or read its trace to see where it waited or went in circles. A workflow stopped by its budget is blocked, never a pass and never a failure of the change."
+    message: "Workflow {workflow} reached its limit before it finished: {detail}"
+    next_step: "If the flow really is that long, raise budget.steps or budget.duration for {workflow}. Otherwise read its trace to see where it waited or repeated itself. This counts as blocked. It is not a pass, and it does not mean your change failed."
     docs: guides/workflows
     retryable: false
     exit_code: 9
   - code: AF-AGT-025
     area: AGT
-    message: "The agent runner's browser cannot start: {detail}"
+    message: "The browser for Antifailure's runner cannot start: {detail}"
     next_step: "{next_step}"
     docs: concepts/agents
     retryable: false
@@ -1066,7 +1066,7 @@ errors:
   - code: AF-AGT-026
     area: AGT
     message: "Check {check} failed: {detail}"
-    next_step: "Run the same command with the same arguments yourself and read its output. A failing check is evidence about the change, so fix the code or the expectation; 'policy.check_failed: warn' records an accepted failure."
+    next_step: "Run the same command yourself and read its output. Then fix the code or what the check expects. To accept the failure, set 'policy.check_failed: warn'."
     docs: guides/cli-or-library
     retryable: false
     exit_code: 8
@@ -1087,35 +1087,35 @@ errors:
   - code: AF-AGT-012
     area: AGT
     message: "Invariant {invariant} does not hold: {detail}"
-    next_step: "The rows the statement returned are the violation. Run it against the branch to see them all."
+    next_step: "Run the statement against the environment's database to see every row that breaks the rule."
     docs: guides/invariants
     retryable: false
     exit_code: 8
   - code: AF-AGT-020
     area: AGT
     message: "There is nothing to explore: {detail}"
-    next_step: "Add a goal under explore in the manifest, and set explore.enabled to true."
+    next_step: "Add a goal under explore in antifailure.yaml, and set explore.enabled to true."
     docs: concepts/exploration
     retryable: false
     exit_code: 3
   - code: AF-AGT-021
     area: AGT
-    message: "No goal named {goal} is declared under explore."
-    next_step: "Run 'af explain' to see the goals this manifest declares, then check the spelling."
+    message: "There is no goal called {goal} under explore."
+    next_step: "Run 'af explain' to see the goals in antifailure.yaml, then check the spelling."
     docs: concepts/exploration
     retryable: false
     exit_code: 2
   - code: AF-AGT-022
     area: AGT
-    message: "The exploration cannot run as {persona}: the manifest declares {personas}."
-    next_step: "Pass one of the declared persona names to --persona, or add the persona to the manifest and run 'af up' so it exists."
+    message: "There is no test user called {persona}. antifailure.yaml declares {personas}."
+    next_step: "Pass one of those names to --persona. Or add the test user under personas and run 'af up' to create it."
     docs: concepts/exploration
     retryable: false
     exit_code: 2
   - code: AF-AGT-023
     area: AGT
-    message: "The exploration cannot be steered that way: {detail}"
-    next_step: "A start path begins with /, a viewport is phone, tablet, desktop or WIDTHxHEIGHT, and a budget is a step count or a duration such as 5m. 'af explore --help' states the sizes."
+    message: "One of the options for this exploration is not valid: {detail}"
+    next_step: "A start path begins with /. A viewport is phone, tablet, desktop or WIDTHxHEIGHT. A budget is a step count or a duration such as 5m. 'af explore --help' lists the sizes."
     docs: concepts/exploration
     retryable: false
     exit_code: 2
@@ -1123,122 +1123,122 @@ errors:
   # Load
   - code: AF-LOD-010
     area: LOD
-    message: "Load could not be generated: {detail}"
-    next_step: "Bring the environment up with 'af up', and check the load section of the manifest."
+    message: "The load test could not run: {detail}"
+    next_step: "Start the environment with 'af up', then check the load section of antifailure.yaml."
     docs: concepts/load
     retryable: false
     exit_code: 3
   - code: AF-LOD-011
     area: LOD
-    message: "Load exceeded {count} thresholds the manifest sets."
-    next_step: "The breaches are listed above, worst first. Raise the threshold or fix the regression."
+    message: "The load test went over {count} of the limits in antifailure.yaml."
+    next_step: "They are listed above, worst first. Fix the slowdown, or raise the limit."
     docs: concepts/load
     retryable: false
     exit_code: 8
   - code: AF-LOD-012
     area: LOD
     message: "There is no load source called {source}."
-    next_step: "Use otel for an OpenTelemetry trace export, access_log for a combined format log, or none. Both file sources read source_config.path."
+    next_step: "Use otel for an OpenTelemetry trace export, access_log for a combined format log, or none. otel and access_log read the file at source_config.path."
     docs: concepts/load
     retryable: false
     exit_code: 3
   - code: AF-LOD-013
     area: LOD
     message: "The scenario at {path} could not be read: {detail}"
-    next_step: "Fix the document, then run 'af doctor' to revalidate the manifest."
+    next_step: "Fix the scenario file, then run 'af doctor' to check it again."
     docs: concepts/load
     retryable: false
     exit_code: 3
   - code: AF-LOD-014
     area: LOD
-    message: "{count} scenario assertions did not hold."
-    next_step: "Each one is listed above with what it measured. Fix the regression, or change what the scenario asks for."
+    message: "{count} scenario assertions failed."
+    next_step: "Each one is listed above with its measured value. Fix the regression, or change what the scenario expects."
     docs: concepts/load
     retryable: false
     exit_code: 8
   - code: AF-LOD-015
     area: LOD
-    message: "The scenario {scenario} proved nothing: {detail}"
-    next_step: "A scenario is blocked when a route it sends is not named in load.safe_routes, and unverified when an assertion names a step that nothing sent. Both are fixed in the manifest or in the scenario document."
+    message: "The scenario {scenario} checked nothing: {detail}"
+    next_step: "If the scenario was blocked, add the routes it sends to load.safe_routes. If an assertion could not be measured, correct the step name it uses in the scenario file."
     docs: concepts/load
     retryable: false
     exit_code: 3
   - code: AF-LOD-016
     area: LOD
-    message: "The p95_increase threshold proved nothing: {detail}"
-    next_step: "The threshold divides a measured p95 by production's own p95 for that route, and only a trace export carries one. Read the traffic with source: otel, or judge the run on error_rate alone."
+    message: "The p95_increase limit could not be checked: {detail}"
+    next_step: "This limit needs production's own p95 for each route, which only a trace export has. Set source: otel, or use error_rate alone."
     docs: concepts/load
     retryable: false
     exit_code: 3
   - code: AF-LOD-017
     area: LOD
     message: "The SQL workload could not be run: {detail}"
-    next_step: "Bring the environment up with 'af up', then check the load.sql section of the manifest and the workload document it names."
+    next_step: "Start the environment with 'af up'. Then check the load.sql section of antifailure.yaml and the workload file it names."
     docs: concepts/sql-workloads
     retryable: false
     exit_code: 3
   - code: AF-LOD-018
     area: LOD
-    message: "The SQL workload's clients could not all connect: {detail}"
-    next_step: "Lower load.sql.clients, or raise max_connections on the database. A run at a concurrency nobody chose measures nothing, so this refuses rather than running with fewer."
+    message: "Some clients of the SQL workload could not connect, so it did not run: {detail}"
+    next_step: "Lower load.sql.clients, or raise max_connections on the database."
     docs: concepts/sql-workloads
     retryable: true
     exit_code: 5
   - code: AF-LOD-019
     area: LOD
-    message: "The statement statistics could not be read: {detail}"
-    next_step: "A derived mix needs pg_stat_statements. Start the database with -c shared_preload_libraries=pg_stat_statements, or declare the workload with load.sql.source set to declared."
+    message: "The database's query statistics could not be read: {detail}"
+    next_step: "Start the database with -c shared_preload_libraries=pg_stat_statements. Or list the queries yourself and set load.sql.source to declared."
     docs: concepts/sql-workloads
     retryable: false
     exit_code: 3
   - code: AF-LOD-020
     area: LOD
-    message: "No statement could be taken from the statistics: {detail}"
-    next_step: "Send traffic at the environment first so the branch records what it ran, allow writes with load.sql.writes, or declare the workload instead."
+    message: "No query to run was found in the database's statistics: {detail}"
+    next_step: "Send some traffic to the environment first, so the database records queries. You can also allow writes with load.sql.writes, or list the queries yourself."
     docs: concepts/sql-workloads
     retryable: false
     exit_code: 3
   - code: AF-LOD-021
     area: LOD
-    message: "The SQL workload proved nothing: {detail}"
-    next_step: "A run that committed no transaction has measured neither throughput nor latency. The errors above say why each attempt failed."
+    message: "The SQL workload measured nothing: {detail}"
+    next_step: "Read the reason above, and any errors listed with it. If no transaction was committed, fix what stopped them, then run again."
     docs: concepts/sql-workloads
     retryable: false
     exit_code: 3
   - code: AF-LOD-022
     area: LOD
-    message: "{count} SQL workload thresholds were breached."
-    next_step: "Each one is listed above with what it measured. Fix the regression, or change what the manifest asks for."
+    message: "The SQL workload went over {count} of the limits in antifailure.yaml."
+    next_step: "Each one is listed above with its measured value. Fix the regression, or raise the limit."
     docs: concepts/sql-workloads
     retryable: false
     exit_code: 8
   - code: AF-LOD-023
     area: LOD
-    message: "The base branch comparison exceeded thresholds the manifest sets: {detail}"
-    next_step: "Read the per route table in the report: it names the base branch p95 and this build's beside each other. Raise the limit under load.comparison.thresholds if the change is deliberate, and remember a difference between two sequential runs on one host is not a controlled experiment."
+    message: "This build went over your limits when compared with the base branch: {detail}"
+    next_step: "The table of routes in the report shows the p95 of both versions. Fix the slowdown, or raise the limit under load.comparison.thresholds if the change is deliberate. The two versions ran one after the other on one machine, so small differences can be noise."
     docs: concepts/load
     retryable: false
     exit_code: 8
   - code: AF-LOD-024
     area: LOD
-    message: "The base branch comparison judged nothing: {detail}"
-    next_step: "Every declared threshold went unmeasured, which is not a clean comparison. Check that both sides sent the same routes: a route served on one side only has no counterpart to be compared against, and a run that sent nothing has none at all."
+    message: "The comparison with the base branch measured nothing: {detail}"
+    next_step: "Check that both versions received traffic on the same routes. A route that exists in only one version cannot be compared."
     docs: concepts/load
     retryable: false
     exit_code: 3
   - code: AF-LOD-001
     planned: true
     area: LOD
-    message: "The load target {target} is not an environment this engine created."
-    next_step: "Point the load run at an environment from 'af status'. Load is never generated against an external host."
+    message: "Antifailure did not create {target}, so it will not send load to it."
+    next_step: "Use an environment from 'af status'. Load is never sent to an outside host."
     docs: concepts/load
     retryable: false
     exit_code: 6
   - code: AF-LOD-002
     planned: true
     area: LOD
-    message: "The load run was aborted after the error rate exceeded {threshold} for {duration}."
-    next_step: "The service is failing under this load. The report above shows the first failing endpoint."
+    message: "The load test was stopped, because the error rate stayed above {threshold} for {duration}."
+    next_step: "Your service is failing under this load. The report above shows the first endpoint that failed."
     docs: concepts/load
     retryable: false
     exit_code: 8
@@ -1246,71 +1246,71 @@ errors:
   # Differential oracle
   - code: AF-ORC-001
     area: ORC
-    message: "The manifest declares no oracle block, so there is nothing to compare."
-    next_step: "Add an oracle block with at least one probe; the manifest reference has the shape."
+    message: "antifailure.yaml has no oracle block, so there is nothing to compare with the last version."
+    next_step: "Add an oracle block with at least one probe. The antifailure.yaml reference shows the format."
     docs: concepts/oracle
     retryable: false
     exit_code: 3
   - code: AF-ORC-002
     area: ORC
-    message: "The oracle is on and declares no requests to send."
-    next_step: "Add at least one entry under oracle.probes. Both versions have to receive the same requests in the same order, so the plan is written down rather than discovered."
+    message: "The comparison with the last version has no requests to send."
+    next_step: "Add at least one request under oracle.probes. Both versions receive the same requests in the same order."
     docs: concepts/oracle
     retryable: false
     exit_code: 3
   - code: AF-ORC-003
     area: ORC
-    message: "The baseline revision could not be resolved: {detail}"
-    next_step: "Set the base_ref of whichever block asked for the comparison, oracle.base_ref or load.comparison.base_ref, to a branch, tag, or commit this checkout can see, and fetch it if it is a remote ref. The flag that overrides either is --baseline."
+    message: "The version to compare against could not be found: {detail}"
+    next_step: "Set oracle.base_ref or load.comparison.base_ref to a branch, tag or commit that exists in this checkout. Fetch it first if it is only on the remote. The --baseline flag overrides both settings."
     docs: concepts/oracle
     retryable: false
     exit_code: 3
   - code: AF-ORC-004
     area: ORC
-    message: "The baseline and the candidate are both {commit}, so there is nothing to compare."
-    next_step: "Commit the change, or point oracle.base_ref at the revision you meant to compare against."
+    message: "Both versions are {commit}, so there is nothing to compare."
+    next_step: "Commit your change, or set oracle.base_ref to the version you want to compare against."
     docs: concepts/oracle
     retryable: false
     exit_code: 3
   - code: AF-ORC-005
     area: ORC
-    message: "The baseline revision {commit} could not be checked out: {detail}"
-    next_step: "Check that the commit is present in this clone; a shallow clone often is not deep enough to reach it."
+    message: "The version to compare against, {commit}, could not be checked out: {detail}"
+    next_step: "Check that this clone contains the commit. If it is a shallow clone, fetch more history."
     docs: concepts/oracle
     retryable: true
     exit_code: 5
   - code: AF-ORC-006
     area: ORC
-    message: "There is no web service to send requests to in the {side} environment."
-    next_step: "Declare a service of kind web in the manifest; the oracle compares HTTP responses and needs somewhere to send them."
+    message: "The {side} environment has no web service to send requests to."
+    next_step: "Add a service with kind web to antifailure.yaml. The comparison sends it HTTP requests."
     docs: concepts/oracle
     retryable: false
     exit_code: 3
   - code: AF-ORC-007
     area: ORC
-    message: "The baseline environment did not come up: {detail}"
-    next_step: "Bring the baseline revision up on its own with 'af up' from a checkout of it to see the build or migration failure in full."
+    message: "The environment for the version to compare against did not start: {detail}"
+    next_step: "Check out that version and run 'af up' there to see the full build or migration error."
     docs: concepts/oracle
     retryable: true
     exit_code: 5
   - code: AF-ORC-008
     area: ORC
-    message: "The {side} branch could not be read for comparison: {detail}"
-    next_step: "Check the branch is reachable, or turn the contents comparison off with oracle.database.enabled: false to compare responses alone."
+    message: "The {side} database could not be read for the comparison: {detail}"
+    next_step: "Check that the database is reachable. To compare only responses, set oracle.database.enabled: false."
     docs: concepts/oracle
     retryable: true
     exit_code: 5
   - code: AF-ORC-009
     area: ORC
-    message: "The golden version {version} the comparison pinned is no longer present or no longer verified."
-    next_step: "Run the comparison again; both sides branch one golden and the one the candidate used has gone."
+    message: "The masked copy {version} that this comparison needs is gone or no longer verified."
+    next_step: "Run the comparison again. Both versions must use the same masked copy."
     docs: concepts/oracle
     retryable: true
     exit_code: 5
   - code: AF-ORC-010
     area: ORC
-    message: "The candidate behaves differently from the baseline: {detail}"
-    next_step: "Read the differences above. Each one is either the change you meant to make or a regression; raise oracle.fail_on if this class of difference is expected."
+    message: "Your change behaves differently from the last version: {detail}"
+    next_step: "Read the differences above and fix any you did not intend. If you expect this kind of difference, raise oracle.fail_on."
     docs: concepts/oracle
     retryable: false
     exit_code: 8
@@ -1319,8 +1319,8 @@ errors:
   - code: AF-GH-001
     planned: true
     area: GH
-    message: "The webhook signature did not verify."
-    next_step: "Confirm that the webhook secret stored for this installation matches the one configured in GitHub."
+    message: "The signature on a GitHub webhook is not valid."
+    next_step: "Check that the webhook secret stored for this installation matches the one in GitHub."
     docs: guides/github
     retryable: false
     exit_code: 4
@@ -1341,8 +1341,8 @@ errors:
     exit_code: 6
   - code: AF-GH-004
     area: GH
-    message: "The github block could not be added to {path}, so the manifest was left as it was: {detail}"
-    next_step: "Add 'github: {mode: actions, comment: true, fork_policy: label}' to the manifest by hand, then run 'af explain' to check it."
+    message: "The github block could not be added to {path}, so the file was not changed: {detail}"
+    next_step: "Add 'github: {mode: actions, comment: true, fork_policy: label}' to antifailure.yaml by hand, then run 'af explain' to check it."
     docs: getting-started/pull-requests
     retryable: false
     exit_code: 3
@@ -1351,30 +1351,30 @@ errors:
   - code: AF-CP-001
     planned: true
     area: CP
-    message: "The control plane at {url} could not be reached."
-    next_step: "Antifailure works without it. Run af logout, or unset AF_CONTROL_PLANE_URL, to work fully locally."
+    message: "The Antifailure control plane at {url} could not be reached."
+    next_step: "To work without it, run af logout or unset AF_CONTROL_PLANE_URL. Antifailure still runs locally."
     docs: self-hosting/control-plane
     retryable: true
     exit_code: 5
   - code: AF-CP-002
     planned: true
     area: CP
-    message: "The control plane rejected this engine's token."
-    next_step: "Run 'af token create ci' and set AF_CONTROL_PLANE_TOKEN to what it prints. The old one was revoked, expired, or belongs to a different control plane."
+    message: "The Antifailure control plane rejected this machine's token."
+    next_step: "Run 'af token create ci' and set AF_CONTROL_PLANE_TOKEN to what it prints. The old token was revoked, has expired, or belongs to a different control plane."
     docs: self-hosting/control-plane
     retryable: false
     exit_code: 4
   - code: AF-CP-003
     area: CP
     message: "The control plane could not complete this request."
-    next_step: "Retry once. If it fails again, quote the requestId the response carries: it is the only thing that ties the answer to a log line."
+    next_step: "Try once more. If it fails again, report it with the requestId from the response."
     docs: self-hosting/control-plane
     retryable: true
     exit_code: 5
   - code: AF-CP-004
     area: CP
     message: "The control plane refused this request as a possible cross-site request."
-    next_step: "Reload the page so the console fetches a fresh session token, then try again. If it happens again, quote the requestId the response carries: it is the only thing that ties the answer to a log line."
+    next_step: "Reload the page and try again. If it fails again, report it with the requestId from the response."
     docs: self-hosting/control-plane
     retryable: false
     exit_code: 4
@@ -1390,8 +1390,8 @@ errors:
     exit_code: 5
   - code: AF-INF-002
     area: INF
-    message: "The provider rate limited this operation and asked to wait {retry_after}."
-    next_step: "The engine retries automatically. If this persists, lower the concurrency in the manifest."
+    message: "The provider is limiting how often it can be called, and asked to wait {retry_after}."
+    next_step: "Antifailure retries by itself. If this keeps happening, lower the concurrency in antifailure.yaml."
     docs: providers/limits
     retryable: true
     exit_code: 5
@@ -1401,7 +1401,7 @@ errors:
     planned: true
     area: EE
     message: "The enterprise license could not be verified."
-    next_step: "Reinstall the license with 'af license install'; the token may have been truncated in transit."
+    next_step: "Install the license again with 'af license install'. The token may have been cut off when it was copied."
     docs: enterprise/licensing
     retryable: false
     exit_code: 4
@@ -1423,29 +1423,29 @@ errors:
     exit_code: 4
   - code: AF-EE-004
     area: EE
-    message: "The license covers {seats} seats and they are all in use."
+    message: "All {seats} seats on your license are in use."
     next_step: "Remove an inactive member, or ask for more seats at https://antifailure.dev/contact. No existing member was removed."
     docs: enterprise/licensing
     retryable: false
     exit_code: 6
   - code: AF-EE-010
     area: EE
-    message: "Organization policy {policy} refuses this environment: {detail}"
-    next_step: "Ask an organization administrator to review {policy}, or bring the repository into compliance."
+    message: "Your organization's policy {policy} does not allow this environment: {detail}"
+    next_step: "Change the repository to follow the policy, or ask an organization administrator to review {policy}."
     docs: enterprise/policy
     retryable: false
     exit_code: 6
   - code: AF-EE-011
     area: EE
-    message: "This manifest declares {count} placement targets and {feature} is not licensed here."
-    next_step: "Reduce runtime.targets to one, or install a license carrying {feature}. Nothing was created, and every setting in the manifest is preserved."
+    message: "antifailure.yaml lists {count} places to run environments, and your license does not include {feature}."
+    next_step: "Reduce runtime.targets to one, or install a license that includes {feature}. Nothing was created, and antifailure.yaml was not changed."
     docs: enterprise/runtimes
     retryable: false
     exit_code: 4
   - code: AF-EE-012
     area: EE
-    message: "The provider {provider} needs the {feature} feature: {reason}"
-    next_step: "Install a licence that includes {feature}, or use a provider built into the engine. Nothing was created, and removing what already exists is never refused for this reason."
+    message: "The provider {provider} needs a license with the {feature} feature: {reason}"
+    next_step: "Install a license that includes {feature}, or use a built in provider. Nothing was created. You can still remove what already exists."
     docs: enterprise/licensing
     retryable: false
     exit_code: 6
@@ -1453,23 +1453,23 @@ errors:
   # Scheduling
   - code: AF-SCH-001
     area: SCH
-    message: "No runtime satisfies the placement requirement {requirement}."
-    next_step: "Declare a target under runtime.targets carrying that tag, or relax runtime.requires. Nothing was created."
+    message: "No place to run this environment meets the requirement {requirement}."
+    next_step: "Add a target with that tag under runtime.targets, or relax runtime.requires. Nothing was created."
     docs: enterprise/runtimes
     retryable: false
     exit_code: 5
   - code: AF-SCH-003
     area: SCH
-    message: "No placement target could take this environment: {detail}"
-    next_step: "The detail says which targets were tried and why each was refused. Fix the one you expect to work, or add a target that can take it. Nothing was created."
+    message: "None of the places in runtime.targets could run this environment: {detail}"
+    next_step: "The message says why each target was refused. Fix the one you expect to work, or add another. Nothing was created."
     docs: enterprise/runtimes
     retryable: true
     exit_code: 5
   - code: AF-SCH-002
     planned: true
     area: SCH
-    message: "The organization is at its concurrent environment limit ({limit}); this run is queued at position {position}."
-    next_step: "It will start automatically. Tear down an unused environment to start sooner."
+    message: "Your organization is at its limit of {limit} environments at once. This run is number {position} in the queue."
+    next_step: "It will start by itself. To start sooner, remove an environment you no longer need."
     docs: concepts/scheduling
     retryable: true
     exit_code: 5
@@ -1478,65 +1478,65 @@ errors:
   # Fidelity
   - code: AF-FID-001
     area: FID
-    message: "The environment does not reproduce {dimension}, which the manifest requires: {detail}"
-    next_step: "Fix what the inventory names, or remove {dimension} from fidelity.require."
+    message: "The environment does not match production on {dimension}, which antifailure.yaml requires: {detail}"
+    next_step: "Fix what the message names, or remove {dimension} from fidelity.require."
     docs: concepts/inventory
     retryable: false
     exit_code: 6
   - code: AF-FID-002
     area: FID
-    message: "{dimension} is required and could not be measured, so it is neither met nor broken: {detail}"
-    next_step: "Run 'af fidelity' to see what could not be measured, and fix that before trusting the requirement."
+    message: "antifailure.yaml requires {dimension} to match production, but it could not be measured: {detail}"
+    next_step: "Run 'af fidelity' to see what could not be measured. Fix that, then run again."
     docs: concepts/inventory
     retryable: false
     exit_code: 1
   - code: AF-CPL-001
     area: CPL
-    message: "No control plane token is configured."
+    message: "No token for the Antifailure control plane is configured."
     next_step: "Run 'af login' then 'af token create ci', and set AF_CONTROL_PLANE_TOKEN to what it prints. Everything except this command works without one."
     docs: self-hosting/control-plane
     retryable: false
     exit_code: 3
   - code: AF-CPL-002
     area: CPL
-    message: "The control plane has no environment called {env}."
-    next_step: "Check the identifier with 'af env list', or confirm the engine that created it was sending events to this control plane."
+    message: "The Antifailure control plane has no environment called {env}."
+    next_step: "Check the name with 'af env list'. If it is right, check that the machine that created it was sending events to this control plane."
     docs: self-hosting/control-plane
     retryable: false
     exit_code: 4
   - code: AF-CPL-003
     planned: true
     area: CPL
-    message: "The control plane could not be reached: {detail}"
-    next_step: "Environments keep working without it; events are buffered and sent when it returns. Check AF_CONTROL_PLANE_URL and the network."
+    message: "The Antifailure control plane could not be reached: {detail}"
+    next_step: "Check AF_CONTROL_PLANE_URL and your network. Environments keep working. Events are held and sent when the control plane returns."
     docs: self-hosting/control-plane
     retryable: true
     exit_code: 5
   - code: AF-CPL-004
     area: CPL
     message: "This machine is not signed in to {origin}."
-    next_step: "Run '{command}' to sign in from this terminal. Nothing else in the engine needs a sign in; only the commands that read or write your own account do."
+    next_step: "Run '{command}' to sign in. You only need this for commands that use your account."
     docs: self-hosting/control-plane
     retryable: false
     exit_code: 4
   - code: AF-CPL-005
     area: CPL
-    message: "The sign in to {origin} on this machine expired."
-    next_step: "Run '{command}' to sign in again. The expired credential stays stored until a new sign in replaces it, so every command that needs one says this until you do."
+    message: "Your sign in to {origin} on this machine expired."
+    next_step: "Run '{command}' to sign in again."
     docs: self-hosting/control-plane
     retryable: false
     exit_code: 4
   - code: AF-CPL-006
     area: CPL
-    message: "{origin} no longer accepts the sign in stored on this machine."
-    next_step: "Run '{command}' to sign in again. The token was revoked, or you were removed from the organization it belonged to; the control plane does not say which."
+    message: "{origin} no longer accepts the sign in saved on this machine."
+    next_step: "Run '{command}' to sign in again. Your token was revoked, or you were removed from its organization."
     docs: self-hosting/control-plane
     retryable: false
     exit_code: 4
   - code: AF-CPL-007
     area: CPL
-    message: "The sign in to {origin} does not carry the scope this command needs: {detail}"
-    next_step: "Run '{command}' and approve the scope in the browser. A sign in without it succeeds and then fails here again, which reads as the fix not working."
+    message: "Your sign in to {origin} does not include the permission this command needs: {detail}"
+    next_step: "Run '{command}' and approve the permission in the browser."
     docs: self-hosting/control-plane
     retryable: false
     exit_code: 4
@@ -1544,64 +1544,64 @@ errors:
   # Workloads
   - code: AF-WLD-001
     area: WLD
-    message: "There is no workload kind called {kind}."
-    next_step: "Use one of {known}, spelled the way the control plane spells it."
+    message: "There is no workload type called {kind}."
+    next_step: "Use one of {known}, spelled exactly like that."
     docs: concepts/workloads
     retryable: false
     exit_code: 2
   - code: AF-WLD-002
     area: WLD
-    message: "The {kind} kind cannot set {knobs}."
-    next_step: "Remove it from the workload version. The command that kind runs has no flag for it, so honouring it would be a promise the run cannot keep."
+    message: "The {kind} workload type cannot set {knobs}."
+    next_step: "Remove it from the workload version. The command this workload runs has no flag for it."
     docs: concepts/workloads
     retryable: false
     exit_code: 2
   - code: AF-WLD-003
     area: WLD
-    message: "The {knob} value {value} is not what this workload's command takes: {detail}"
+    message: "{value} is not a valid value for {knob}: {detail}"
     next_step: "Correct the value in the workload version, then run it again."
     docs: concepts/workloads
     retryable: false
     exit_code: 2
   - code: AF-WLD-004
     area: WLD
-    message: "The {kind} kind must name what it runs: {detail}"
-    next_step: "List the scenarios or goals the workload selects, by the names the manifest declares."
+    message: "The {kind} workload type must name what it runs: {detail}"
+    next_step: "List the scenarios or goals to run, using their names from antifailure.yaml."
     docs: concepts/workloads
     retryable: false
     exit_code: 2
   - code: AF-WLD-010
     area: WLD
-    message: "The exploration {exploration} cannot be promoted: {detail}"
-    next_step: "Promote an exploration that reached its goal. One that was blocked has no journey to compile."
+    message: "The exploration {exploration} cannot be turned into a workflow: {detail}"
+    next_step: "Choose an exploration that reached its goal. A blocked one has no steps to save."
     docs: concepts/workloads
     retryable: false
     exit_code: 3
   - code: AF-WLD-011
     area: WLD
     message: "These two workload results cannot be compared: {detail}"
-    next_step: "Compare two runs of the same workload kind. A mix and a browser workflow measure different things and a difference between them would be arithmetic on unlike numbers."
+    next_step: "Compare two runs of the same type of workload."
     docs: concepts/workloads
     retryable: false
     exit_code: 2
   - code: AF-WLD-012
     area: WLD
     message: "The workload found a failure: {detail}"
-    next_step: "The result document above names what failed. Reproduce it with the command it carries."
+    next_step: "The result above names what failed and has a command to reproduce it."
     docs: concepts/workloads
     retryable: false
     exit_code: 8
   - code: AF-WLD-013
     area: WLD
-    message: "The workload proved nothing: {detail}"
-    next_step: "A run that measured nothing is not a run that found nothing. The result says which routes were refused or which selection matched no declared name."
+    message: "The workload checked nothing: {detail}"
+    next_step: "Read the result above. It says which routes were refused, or which name in your selection does not exist."
     docs: concepts/workloads
     retryable: false
     exit_code: 7
   - code: AF-WLD-014
     area: WLD
     message: "The workload did not finish: {detail}"
-    next_step: "The environment was torn down where the run asked for it. Run it again, or raise the deadline."
+    next_step: "Run it again, or raise the deadline. If you asked for the environment to be removed after the run, it was."
     docs: concepts/workloads
     retryable: true
     exit_code: 9
@@ -1614,15 +1614,15 @@ errors:
   # binary.
   - code: AF-EXT-001
     area: EXT
-    message: "This build cannot honor one of its own extension registrations: {detail}"
-    next_step: "Fix the registration in the binary that made it. Nothing was created."
+    message: "This build of Antifailure has an extension it cannot use: {detail}"
+    next_step: "Fix the extension's registration in the code that built this binary. Nothing was created."
     docs: contributing/provider-authoring
     retryable: false
     exit_code: 3
   - code: AF-EXT-002
     area: EXT
-    message: "The registered {socket} {name} returned nothing and reported no error."
-    next_step: "Fix the registration to return either something usable or an error saying why it could not. Nothing was created."
+    message: "The {socket} extension {name} returned nothing and reported no error."
+    next_step: "Fix the extension so it returns a usable value or an error. Nothing was created."
     docs: contributing/provider-authoring
     retryable: false
     exit_code: 3
@@ -1643,15 +1643,15 @@ errors:
   # finding carries a location and a bounded description and nothing else.
   - code: AF-DSC-001
     area: DSC
-    message: "The security check {rule} proved a vulnerability against the sanitized twin: {detail}"
-    next_step: "Open the finding for the location it was proved at and its fix, then re-run the rehearsal. The offending value is never shown; it lives in the copy of production."
+    message: "The security check {rule} found a vulnerability in your app and proved it in the test environment: {detail}"
+    next_step: "Open the finding to see where it is and how to fix it, then run the test again. The exposed value is never shown."
     docs: concepts/security
     retryable: false
     exit_code: 7
   - code: AF-DSC-002
     area: DSC
-    message: "The security check {rule} refused this change on policy grounds: {detail}"
-    next_step: "Open the finding for what to change. If the change is intended, set its key in the manifest's policy block. The offending value is never shown."
+    message: "The security check {rule} does not allow this change: {detail}"
+    next_step: "Open the finding to see what to change. If the change is intended, set its key in the policy block of antifailure.yaml. The exposed value is never shown."
     docs: concepts/security
     retryable: false
     exit_code: 6
@@ -1667,64 +1667,64 @@ errors:
   # codes and never one.
   - code: AF-CHS-001
     area: CHS
-    message: "A fault names the target {target}, which this environment does not have: {detail}"
-    next_step: "Name a target the environment is running. 'af status' lists them, and 'af chaos list' lists the ones a fault may reach."
+    message: "A fault targets {target}, which this environment does not have: {detail}"
+    next_step: "Use a target the environment is running. 'af status' lists them, and 'af chaos list' lists the ones a fault can reach."
     docs: guides/chaos
     retryable: false
     exit_code: 3
   - code: AF-CHS-002
     area: CHS
-    message: "The fault kind {kind} cannot be run as written: {detail}"
-    next_step: "Correct the fault in the manifest's chaos block. The reference page lists each kind and the parameters it requires."
+    message: "The {kind} fault is not set up correctly: {detail}"
+    next_step: "Correct the fault in the chaos block of antifailure.yaml. The reference page lists the settings each kind needs."
     docs: guides/chaos
     retryable: false
     exit_code: 3
   - code: AF-CHS-003
     area: CHS
     message: "The fault {fault} could not be injected into {target}: {detail}"
-    next_step: "Read what the container said. A fault that could not be injected has measured nothing, so the run reports that rather than a recovery."
+    next_step: "Read the container's error above and fix it. Recovery was not tested."
     docs: guides/chaos
     retryable: true
     exit_code: 5
   - code: AF-CHS-004
     area: CHS
-    message: "The fault {fault} was applied to {target} and changed nothing: {detail}"
-    next_step: "A fault that changes nothing makes every recovery check that follows it meaningless, so it is refused rather than reported as survived. Fix the fault, or the environment it is aimed at."
+    message: "The fault {fault} had no effect on {target}: {detail}"
+    next_step: "Fix the fault, or the environment it targets, then run again. Recovery was not tested."
     docs: guides/chaos
     retryable: false
     exit_code: 7
   - code: AF-CHS-005
     area: CHS
-    message: "The fault {fault} is refused because its effect would reach past {target}: {detail}"
-    next_step: "A fault may only affect the environment that declared it. For disk_fill that means the data directory needs a filesystem of its own, which database.data_filesystem.size_bytes gives it: declare a size that holds the database with room left to fill, and the fill lands inside the environment instead of on the machine's disk. Narrow the fault if the refusal was the cap rather than the layout."
+    message: "The fault {fault} was refused, because it would affect more than {target}: {detail}"
+    next_step: "Limit the fault to this environment. For disk_fill, set database.data_filesystem.size_bytes to a size that holds the database with room left to fill. The fault then fills that space and leaves your machine's disk alone. If the message says the fault is over a limit, make the fault smaller."
     docs: guides/chaos
     retryable: false
     exit_code: 3
   - code: AF-CHS-006
     area: CHS
     message: "The database did not come back within {timeout} after the fault {fault}: {detail}"
-    next_step: "Read the database's own log for how far recovery reached. A database that never came back has not passed a recovery check and has not failed one either."
+    next_step: "Read the database's log to see how far recovery got. The recovery checks have no result."
     docs: guides/chaos
     retryable: false
     exit_code: 7
   - code: AF-CHS-007
     area: CHS
-    message: "Faults are not available on the {provider} runtime."
-    next_step: "Run the chaos suite against the local runtime, which is the one whose containers this engine can reach."
+    message: "Faults cannot be used on the {provider} runtime."
+    next_step: "Run the chaos tests on the local runtime."
     docs: guides/chaos
     retryable: false
     exit_code: 3
   - code: AF-CHS-008
     area: CHS
-    message: "Recovery after {fault} lost data the client was told was committed: {detail}"
-    next_step: "Open the finding for how many acknowledged commits are missing. This is a durability failure in the database or its configuration, not in the rehearsal."
+    message: "The database lost data after {fault}, although it had confirmed the data was saved: {detail}"
+    next_step: "Open the finding to see how many commits are missing. The cause is in the database or its configuration."
     docs: guides/chaos
     retryable: false
     exit_code: 7
   - code: AF-CHS-009
     area: CHS
-    message: "The chaos suite could not establish what it set out to check after {fault}: {detail}"
-    next_step: "An unverified recovery is not a passed one. Read what could not be measured and fix that before trusting the result."
+    message: "Recovery after {fault} could not be fully checked: {detail}"
+    next_step: "Read what could not be measured, fix it, then run again. Do not treat this as a pass."
     docs: guides/chaos
     retryable: false
     exit_code: 6

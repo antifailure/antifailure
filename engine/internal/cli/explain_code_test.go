@@ -32,7 +32,7 @@ func TestExplainErrorCodeTextShape(t *testing.T) {
 
 	lines := []string{
 		"AF-SEC-001",
-		"The variables <names> are declared in the manifest but were not found in any configured source.",
+		"antifailure.yaml needs the variables <names>, but no configured source has them.",
 		"What to do:",
 		"  Add them to one of the searched sources: <sources>.",
 		"Exit code: 3",

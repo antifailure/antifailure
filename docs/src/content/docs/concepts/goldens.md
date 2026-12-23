@@ -107,9 +107,11 @@ Antifailure tells them apart by what made them:
 If you change any of these, older copies no longer match and you need a refresh:
 
 ```
-AF-DB-012 No golden here was made for this project, and 3 were made for
+AF-DB-012 No masked copy here was made for this project. 3 were made for
 something else.
-  Next: Run 'af golden refresh' to make one from the source this manifest names.
+  Next: Run 'af golden refresh' to make one from the source in
+  antifailure.yaml. A masked copy only matches if the project, source
+  database, masking rules, subset and Postgres version are all the same.
 ```
 
 Each run says which copy it used:
@@ -154,10 +156,10 @@ machine that pulled it, and gets a new version name there.
 A copy made for another project is refused before it is restored:
 
 ```
-AF-DB-015 The published golden gv_20260901033741_74234e98 in the local store at
-/srv/goldens was made for a different project.
-  Next: Name a version this project published with 'af golden pull <version>',
-  or run 'af golden refresh' on a machine that can reach the source.
+AF-DB-015 The published masked copy gv_20260901033741_74234e98 in the local
+store at /srv/goldens belongs to a different project.
+  Next: Run 'af golden pull <version>' with a version this project published.
+  Or run 'af golden refresh' on a machine that can reach the source database.
 ```
 
 Two limits to know:
@@ -180,9 +182,9 @@ It always keeps the newest scanned copy. A version that an environment still use
 is refused:
 
 ```
-AF-DB-005 The golden version gv_20260826120000_a1b2c3d4 is still referenced by
-2 environments and cannot be collected.
-  Next: Run 'af down' on those environments first, or leave the version in place.
+AF-DB-005 The masked copy gv_20260826120000_a1b2c3d4 cannot be deleted,
+because 2 environments still use it.
+  Next: Run 'af down' on those environments first, or keep this version.
 ```
 
 To remove every copy, including the newest:
