@@ -49,8 +49,8 @@ So what an environment does with a store's contents is DECLARED per store:
 | --- | --- | --- |
 | `golden` | A masked, verified copy that environments branch from | `source_url_env`, the variable holding production's connection string |
 | `empty` | Starts with nothing in it, on purpose | `because`, in the words of whoever chose it |
-| `derived` | Rebuilt from another store once that one is ready | `from`, naming that store |
-| `topics_only` | Topics and consumer groups, with no messages | |
+| `derived` | Rebuilt from another store once that one is ready | `from`, naming that store, and `rebuild`, with the `service` and the `command` that build it |
+| `topics_only` | Topics and consumer groups, with no messages | `topics`, with the topics to create |
 
 **There is no default, and a datastore that declares no stance is refused at
 validation.** That is the whole design. An empty store nobody chose and an
@@ -69,12 +69,24 @@ denominator rather than outside the fraction.
 
 ## What a stance does today
 
-The `golden` stance is brought up: the store is refreshed, masked, verified,
-attested and branched like the primary database. Any other stance is validated,
-carried into the report, and announced at `af up` as a store this build did not
-start, by name and by stance. It is said out loud rather than skipped silently,
-because an unimplemented stance that says nothing is the same failure as an
-undeclared empty store wearing a manifest entry.
+`af up` acts on all four:
+
+- `golden`: the store is refreshed, masked, verified, attested and branched like
+  the primary database. `af` starts it for you.
+- `empty`: your service starts and nothing is put in it. `af up` prints the store's
+  name and your `because`.
+- `derived`: your services start, then the `rebuild` command runs once in the image
+  of the service it names.
+- `topics_only`: your services start, then the topics and consumer groups you listed
+  are created. No messages are copied. This works for Kafka. Any other engine is
+  refused.
+
+If a rebuild or a topic command fails, `af up` fails.
+
+A store that is not `golden` needs a service with the same name in
+`antifailure.yaml`, because that service is what runs it. Without one the file is
+refused. The exception is a store that names a `provider`: it is accepted, `af`
+does not start it, and the fidelity report says it could not be checked.
 
 ## What ships
 

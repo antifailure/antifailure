@@ -61,12 +61,14 @@ clean run: it means nobody looked.
 
 ## Reproducible from the seed
 
-Every choice an exploration makes comes from its seed, and every duration from
-the injected clock. The same seed against the same application takes the same
-path, step for step, and finds the same things.
+Every choice an exploration makes comes from its seed. The same seed against an
+application that answers the same way takes the same path, step for step.
 
-That is the difference between a finding you can act on and one you have to
-take on trust. Each result carries the command that replays it:
+Times are measured on the machine's own clock, so they change from run to run.
+A `slow_response` finding can appear in one run and not in the next, and a run
+that reaches its time limit can stop at a different step.
+
+Each result carries the command that replays it:
 
 ```
 af explore --only upgrade-a-plan --seed upgrade-a-plan
