@@ -72,3 +72,27 @@ func TestOnlyAFindingAboutTheInterfaceIsLetOff(t *testing.T) {
 		})
 	}
 }
+
+// The record above is typed by hand, and it had a list that the real one left out
+// when it was empty. So every clean run with a finding that comes and goes was
+// red, and the exception had never once let one off. This one is written by the
+// code that writes it in CI.
+func TestTheRecordOfARealRunIsUnderstood(t *testing.T) {
+	const report = `{"Findings":[{"Rule":"ui.blank_page","Level":"fail"}],"Workflows":[{"Name":"w","Verdict":"pass"}]}`
+	said := func(findings []string) (string, error) {
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "dogfood-report.md"), []byte("it found something"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "dogfood-report.json"), []byte(report), 0o600))
+		require.NoError(t, writeRecord(filepath.Join(dir, "dogfood-record.json"), &Run{
+			Steps: []Step{{Name: "ci", ExitCode: 8}, {Name: "oracle"}, {Name: "scenarios"}},
+			Swept: true, Events: map[string]int{"env.destroyed": 2}, Findings: findings,
+		}))
+		out, err := exec.Command("bash", "only-findings.sh", dir).CombinedOutput()
+		return string(out), err
+	}
+	out, err := said(nil)
+	require.NoError(t, err, out)
+	out, err = said([]string{"No event log under .antifailure."})
+	require.Error(t, err, out)
+	require.Contains(t, out, "No event log")
+}
