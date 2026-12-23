@@ -1,0 +1,6 @@
+version: 1
+name: x5-label
+checks:
+  - name: unit-tests
+    command: node
+    args: [--test]

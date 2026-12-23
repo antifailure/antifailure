@@ -1,0 +1,12 @@
+name: Antifailure
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
+permissions:
+  contents: read
+  pull-requests: write
+  id-token: write
+# No secrets and no control plane: this throwaway project needs neither.
+jobs:
+  check:
+    uses: ./.github/workflows/check.yml
