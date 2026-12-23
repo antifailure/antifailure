@@ -1502,13 +1502,18 @@ It also reports each table that Postgres rewrote, which copies every row while
 nothing can read the table. This needs a superuser. Many hosted databases do not
 allow that, and the report then says so.
 
-Locks are sampled every 250 milliseconds, so each time can be off by about that much,
-and a short lock can be missed:
+Locks are sampled every 250 milliseconds, so each time can be off by about that much.
+When the rehearsal applies the SQL files itself, it reads the locks once more before each
+` + "`" + `COMMIT` + "`" + `. A table that is seen locked only then is listed as "too short to time":
 
 ` + "`" + "`" + "`" + `
 Locks held while the migrations ran:
   orders   AccessExclusiveLock for at least 1.2s, with another session waiting on it
 ` + "`" + "`" + "`" + `
+
+A migrate command of your own commits when it wants, so a lock it holds only briefly can be
+missed. When no sample saw a lock, the report says the locks were not observed. That does
+not mean that none was taken.
 
 ### Exit codes
 
