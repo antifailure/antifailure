@@ -1,0 +1,210 @@
+package report
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/antifailure/antifailure/engine/internal/explore"
+)
+
+// readiness is the answer a pull request comment opens with.
+//
+// It is not Verdict. Verdict decides the exit status, and by default it says fail
+// for a run that looked at nothing, because that run must not go green. A person
+// reading the comment has to be told which of the two happened: a check that
+// failed is something to fix in the change, and a check that did not run is not.
+type readiness string
+
+const (
+	ready        readiness = "Ready to merge"
+	notReady     readiness = "Not ready to merge"
+	couldNotTell readiness = "Could not tell if this is ready to merge"
+)
+
+// readiness never says ready while something the run set out to check has no
+// answer, whatever the policy let through. A project that sets
+// workflows_unverified to warn has accepted the gap, and has not closed it.
+func (r Run) readiness() readiness {
+	switch {
+	case r.Skipped != "":
+		return couldNotTell
+	case r.blockers() > 0:
+		return notReady
+	case slices.ContainsFunc(r.gaps(), func(g gap) bool { return !g.expected() }):
+		return couldNotTell
+	}
+	return ready
+}
+
+// blockers counts what was looked at and found wrong, and stops the merge.
+func (r Run) blockers() int {
+	return len(r.workflowsWith(VerdictFail)) + r.InvariantsViolated() + len(r.findingsAt(LevelFail, false))
+}
+
+// because is the sentence under the answer.
+func (r Run) because(answer readiness) string {
+	switch answer {
+	case ready:
+		return r.Headline()
+	case notReady:
+		var parts []string
+		if n := len(r.workflowsWith(VerdictFail)); n > 0 {
+			parts = append(parts, plural(n, "workflow", "workflows")+" failed")
+		}
+		if n := r.InvariantsViolated(); n > 0 {
+			parts = append(parts, plural(n, "invariant", "invariants")+" did not hold")
+		}
+		if n := len(r.findingsAt(LevelFail, false)); n > 0 {
+			noun := []string{"problem", "problems"}
+			if len(parts) > 0 {
+				noun = []string{"other problem", "other problems"}
+			}
+			parts = append(parts, plural(n, noun[0], noun[1])+" to fix")
+		}
+		return andList(parts) + "."
+	}
+	const notAPass = " This is not a pass."
+	if r.Stopped != "" {
+		return "The environment did not start." + notAPass
+	}
+	switch r.Verdict() {
+	case VerdictBlocked, VerdictUnverified, VerdictFail:
+		return r.Headline() + notAPass
+	}
+	// A warning or a flaky workflow outranks a gap in Verdict, so its headline
+	// says nothing about the gap.
+	return "Nothing failed, but some checks have no answer." + notAPass
+}
+
+func (r Run) workflowsWith(verdict string) []Workflow {
+	var out []Workflow
+	for _, w := range r.Workflows {
+		if read(w.Verdict) == verdict {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// findingsAt is the findings at one level, split into the ones that found
+// something wrong and the ones that could not look.
+func (r Run) findingsAt(level Level, unlooked bool) []Finding {
+	var out []Finding
+	for _, f := range r.Findings {
+		if f.Level == level && couldNotLook(f) == unlooked {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// tally is the one line of counts: what was checked and how it came out, what was
+// meant to run and did not, and what a healthy run leaves out as well. The last
+// two are kept apart. A run where every check finished used to say that five
+// things were not checked, on every pull request, and nobody reads a line that
+// always says the same.
+func (r Run) tally() string {
+	var did, not []string
+	count := func(to *[]string, n int, one, many string) {
+		if n > 0 {
+			*to = append(*to, plural(n, one, many))
+		}
+	}
+	count(&did, len(r.workflowsWith(VerdictPass)), "workflow passed", "workflows passed")
+	count(&did, len(r.workflowsWith(VerdictFail)), "workflow failed", "workflows failed")
+	count(&did, len(r.workflowsWith(VerdictFlaky)), "workflow passed only sometimes", "workflows passed only sometimes")
+	if n := r.checksWith(VerdictPass); n > 0 {
+		did = append(did, plural(n, "check passed", "checks passed")+cachedClause(r.cachedPasses()))
+	}
+	count(&did, r.checksWith(VerdictFail), "check failed", "checks failed")
+	count(&did, r.invariantsHeld(), "invariant held", "invariants held")
+	count(&did, r.InvariantsViolated(), "invariant did not hold", "invariants did not hold")
+	count(&did, len(r.findingsAt(LevelFail, false)), "problem found", "problems found")
+	count(&did, len(r.warnings()), "warning", "warnings")
+
+	// One phrase for each sort of gap, in the order the gaps come.
+	total := map[string]int{}
+	many := map[string]string{}
+	var order []string
+	routes, limits := "", 0
+	for _, g := range r.gaps() {
+		if g.kind == gapRoutes {
+			routes = g.one
+			continue
+		}
+		if g.expected() {
+			limits += g.n
+			continue
+		}
+		if g.one == "" {
+			continue
+		}
+		if _, seen := many[g.one]; !seen {
+			order = append(order, g.one)
+			many[g.one] = g.many
+		}
+		total[g.one] += g.n
+	}
+	for _, one := range order {
+		if many[one] == "" {
+			not = append(not, one)
+			continue
+		}
+		count(&not, total[one], one, many[one])
+	}
+
+	line := "**Checked:** nothing."
+	if len(did) > 0 {
+		line = "**Checked:** " + strings.Join(did, ", ") + "."
+	}
+	if len(not) > 0 {
+		line += " **Not checked:** " + strings.Join(not, "; ") + "."
+	} else {
+		line += " Every check that was meant to run has an answer."
+	}
+	more := plural(limits, "more is", "more are") + " listed below"
+	switch {
+	case routes != "" && limits > 0:
+		line += " **Normal limits:** " + routes + ", and " + more + "."
+	case routes != "":
+		line += " **Normal limits:** " + routes + "."
+	case limits > 0:
+		line += fmt.Sprintf(" **Normal limits:** %d, listed below.", limits)
+	}
+	return line
+}
+
+// unfinished says which goals have no complete result.
+func (e *Exploration) unfinished() string {
+	var names []string
+	for _, name := range e.Declared {
+		complete := slices.ContainsFunc(e.Results, func(x explore.Exploration) bool {
+			return x.Name == name && completeResult(x)
+		})
+		if !complete {
+			names = append(names, codeSpan(name))
+		}
+	}
+	line := "The exploration did not finish."
+	if len(names) > 0 {
+		line = "The exploration has no complete result for " + andList(names) + "."
+	}
+	if e.Unavailable != "" {
+		line += " " + AsText(flatten(e.Unavailable))
+	}
+	return line
+}
+
+// andList joins words the way a sentence does.
+func andList(parts []string) string {
+	switch len(parts) {
+	case 0:
+		return ""
+	case 1:
+		return parts[0]
+	case 2:
+		return parts[0] + " and " + parts[1]
+	}
+	return strings.Join(parts[:len(parts)-1], ", ") + ", and " + parts[len(parts)-1]
+}

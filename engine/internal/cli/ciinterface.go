@@ -145,6 +145,9 @@ func (r interfaceResult) apply(e *Env, run *report.Run, ui *schema.UI) []report.
 	} else if r.report != nil {
 		run.InterfaceInspected = r.report.Verdict == "pass" || r.report.Verdict == "fail"
 		run.Notes = append(run.Notes, report.AsText(e.Redactor.String(uiinspect.Summary(r.report, ui))))
+		for _, u := range uiinspect.Unfinished(r.report) {
+			run.Unfinished = append(run.Unfinished, report.Unfinished{Check: e.Redactor.String(u)})
+		}
 	}
 	return r.findings
 }

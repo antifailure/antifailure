@@ -94,25 +94,57 @@ function fence(headSha: string, attempt: number): string {
   return `${COMMENT_MARKER} sha=${headSha} attempt=${attempt} -->`
 }
 
+const READY = 'Ready to merge'
+
+/** The answers engine/internal/report/readiness.go writes. A report from an
+ *  older engine has another heading, and then the state's own title leads. */
+const ANSWERS = [READY, 'Not ready to merge', 'Could not tell if this is ready to merge']
+
+function answerOf(report: string): string | null {
+  const first = report.split('\n', 1)[0]!.trim()
+  return ANSWERS.find((answer) => first === `### Antifailure: ${answer}`) ?? null
+}
+
 export function commentBody(input: CommentInput): string {
   const shape = checkShapeFor(input.state, input.timedOut)
   const lines: string[] = [fence(input.headSha, input.attempt), '']
 
-  lines.push(`### Antifailure: ${shape.title}`)
-  lines.push('')
-  lines.push(
-    `This is about commit \`${shortSha(input.headSha)}\`. ` +
-      (shape.status === 'completed'
-        ? shape.passes
-          ? 'Nothing here blocks the merge.'
-          : 'This does not pass, so a branch rule requiring Antifailure will hold the merge.'
-        : 'It is not finished, so nothing below is final.'),
-  )
-  lines.push('')
+  // The report opens with its own answer, and it knows more than the state does:
+  // a run can pass its check while part of it never ran. "Every check passed"
+  // above "Could not tell" left the reader to choose. So the report's answer is
+  // the heading, except when it is better than the check's own conclusion, which
+  // is then the one to believe.
+  const report = input.reportMarkdown ? stripEngineMarker(input.reportMarkdown) : ''
+  const answer = answerOf(report)
+  const reportLeads =
+    answer !== null && shape.status === 'completed' && (shape.passes || answer !== READY)
 
-  if (input.detail) {
-    lines.push(input.detail)
+  if (reportLeads) {
+    lines.push(reachable(report), '')
+    lines.push(
+      `This is about commit \`${shortSha(input.headSha)}\`. ` +
+        (shape.passes
+          ? 'The Antifailure check is green, so it does not hold the merge.'
+          : 'The Antifailure check is not green, so a branch rule requiring it will hold the merge.'),
+      '',
+    )
+  } else {
+    lines.push(`### Antifailure: ${shape.title}`)
     lines.push('')
+    lines.push(
+      `This is about commit \`${shortSha(input.headSha)}\`. ` +
+        (shape.status === 'completed'
+          ? shape.passes
+            ? 'Nothing here blocks the merge.'
+            : 'This does not pass, so a branch rule requiring Antifailure will hold the merge.'
+          : 'It is not finished, so nothing below is final.'),
+    )
+    lines.push('')
+
+    if (input.detail) {
+      lines.push(input.detail)
+      lines.push('')
+    }
   }
 
   if (input.checksUnavailable) {
@@ -124,8 +156,8 @@ export function commentBody(input: CommentInput): string {
     lines.push(environment, '')
   }
 
-  if (input.reportMarkdown) {
-    lines.push(reachable(stripEngineMarker(input.reportMarkdown)))
+  if (report && !reportLeads) {
+    lines.push(reachable(report))
     lines.push('')
   }
 

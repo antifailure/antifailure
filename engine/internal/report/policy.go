@@ -310,10 +310,14 @@ type Finding struct {
 	// FromPage says the words quote a page of the application, which chooses
 	// them. They are written out as text in a comment, never as markup.
 	FromPage bool `json:"-"`
-	Rule     string
-	Level    Level
-	Title    string
-	Detail   string
+	// NotChecked says that this finding reports something nobody could look at,
+	// and not something that was looked at and is wrong. The report then never
+	// says ready to merge, at any level.
+	NotChecked bool `json:"not_checked,omitempty"`
+	Rule       string
+	Level      Level
+	Title      string
+	Detail     string
 	// Fix is what to write instead, when there is something to write.
 	Fix string
 	// Count is how many things this finding covers: hosts, resources,

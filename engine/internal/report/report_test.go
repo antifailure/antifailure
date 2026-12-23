@@ -70,7 +70,7 @@ func TestMarkdown_ABlockedRunSaysItDoesNotCount(t *testing.T) {
 	require.Contains(t, body, "not counted against this change")
 }
 
-func TestMarkdown_StepsAreFoldedAndOnlyForFailures(t *testing.T) {
+func TestMarkdown_AFailuresStepsAreAboveTheFoldAndAPassHasNone(t *testing.T) {
 	t.Parallel()
 	body := run(
 		report.Workflow{Name: "passing", Verdict: "pass", Steps: []string{"1. do a thing"}},
@@ -78,11 +78,12 @@ func TestMarkdown_StepsAreFoldedAndOnlyForFailures(t *testing.T) {
 			Trace: "/tmp/broken.trace.zip"},
 	).Markdown()
 
-	require.Contains(t, body, "<details><summary>How to see <code>broken</code> yourself")
-	require.Contains(t, body, "2. press Buy")
-	require.Contains(t, body, "/tmp/broken.trace.zip")
-	require.NotContains(t, body, "<code>passing</code> yourself",
-		"a passing workflow needs no reproduction steps")
+	above, _, folded := strings.Cut(body, "<details>")
+	require.True(t, folded)
+	require.Contains(t, above, "**Workflow `broken` failed.**")
+	require.Contains(t, above, "1. open /\n2. press Buy\n")
+	require.Contains(t, above, "/tmp/broken.trace.zip")
+	require.NotContains(t, body, "do a thing", "a passing workflow needs no reproduction steps")
 }
 
 func TestMarkdown_ATableCellStaysACell(t *testing.T) {
@@ -232,7 +233,7 @@ func TestMarkdown_SaysWhenInsightsCouldNotLook(t *testing.T) {
 	r.Insights = &report.Insights{Missing: []string{"pg_stat_statements is not installed"}}
 	md := r.Markdown()
 	require.Contains(t, md, "could not look")
-	require.Contains(t, md, "pg_stat_statements")
+	require.Contains(t, md, report.AsText("pg_stat_statements is not installed"))
 	require.NotContains(t, md, "no table read end to end")
 
 	clean := run(report.Workflow{Name: "sign in", Verdict: "pass"})
@@ -298,7 +299,7 @@ func TestAnInvariantThatCouldNotBeCheckedIsNotHeldAgainstTheChange(t *testing.T)
 
 	md := run.Markdown()
 	require.Contains(t, md, "could not be checked")
-	require.Contains(t, md, "policy.unevaluated decides whether that counts against the change.")
+	require.Contains(t, md, "The policy.unevaluated setting in antifailure.yaml decides whether this fails the check.")
 	require.NotContains(t, md, "does not hold")
 }
 

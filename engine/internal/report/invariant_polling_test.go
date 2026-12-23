@@ -63,7 +63,7 @@ func TestMarkdown_AnErrorDuringPollingSaysHowManyChecksWereMade(t *testing.T) {
 		Name: "jobs-finish", Error: "AF-AGT-010 Invariant jobs-finish did not finish.", Attempts: 4,
 	}).Markdown()
 	require.Contains(t, md, "Invariant `jobs-finish` could not be checked (after 4 checks): AF-AGT-010")
-	require.Contains(t, md, "policy.unevaluated decides whether that counts against the change.")
+	require.Contains(t, md, "The policy.unevaluated setting in antifailure.yaml decides whether this fails the check.")
 }
 
 // A violation without polling keeps its old heading exactly.

@@ -1,0 +1,310 @@
+package report
+
+import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/antifailure/antifailure/engine/internal/coverage"
+)
+
+func good() Run { return Run{Workflows: []Workflow{{Name: "a", Verdict: VerdictPass}}} }
+
+func with(change func(*Run)) Run {
+	r := good()
+	change(&r)
+	return r
+}
+
+// One row for each kind of gap, and what it does to the first line. The answer
+// and the counts are read from the same list, so each row checks both.
+func TestEveryGapHasARow(t *testing.T) {
+	t.Parallel()
+	rows := []struct {
+		kind    gapKind
+		answer  readiness
+		run     Run
+		counted string
+	}{
+		{gapSkipped, couldNotTell, with(func(r *Run) { r.Skipped = "a fork" }), "everything, because this run was refused before it started"},
+		{gapStopped, couldNotTell, with(func(r *Run) { r.Stopped = "boom" }), "everything that needs the application running"},
+		{gapUnfinished, couldNotTell, with(func(r *Run) {
+			r.Unfinished = []Unfinished{{Check: "Every page at phone width", Reason: "time ran out"}}
+		}), "1 check that did not finish"},
+		{gapNeverRan, couldNotTell, with(func(r *Run) { r.Declared = 3 }), "2 workflows that never ran"},
+		{gapNoWorkflow, couldNotTell, Run{}, "the application, because no workflow ran"},
+		{gapWorkflow, couldNotTell, with(func(r *Run) { r.Workflows = append(r.Workflows, Workflow{Name: "b", Verdict: "blocked"}) }), "1 workflow that did not reach an answer"},
+		{gapFlaky, couldNotTell, Run{Workflows: []Workflow{{Name: "b", Verdict: "flaky"}}}, "whether any workflow passes every time"},
+		{gapCheck, couldNotTell, with(func(r *Run) { r.Checks = []Check{{Name: "types", Verdict: "blocked"}} }), "1 check that could not be run"},
+		{gapInvariant, couldNotTell, with(func(r *Run) { r.Invariants = []Invariant{{Name: "i", Error: "refused"}} }), "1 invariant that could not be asked"},
+		{gapLoad, couldNotTell, with(func(r *Run) { r.Load = &Load{Sent: 4, Unavailable: "interrupted"} }), "behaviour under load"},
+		{gapExploration, couldNotTell, with(func(r *Run) { r.Exploration = &Exploration{Declared: []string{"g"}} }), "all of the exploration"},
+		{gapMasking, couldNotTell, with(func(r *Run) { r.Verification = &Verification{Unavailable: "no branch"} }), "whether the data is masked"},
+		{gapChaos, couldNotTell, with(func(r *Run) { r.Chaos = &Chaos{Skipped: "no docker"} }), "recovery from a fault"},
+		{gapFault, couldNotTell, with(func(r *Run) { r.Chaos = &Chaos{Faults: []ChaosFault{{Name: "f", Error: "refused"}}} }), "1 fault that did not finish"},
+		{gapFinding, couldNotTell, with(func(r *Run) {
+			r.Findings = []Finding{{Rule: "security.secret_exposure.not_checked", Level: LevelWarn, Title: "Some files were not checked."}}
+		}), "1 finding that says something could not be checked"},
+		{gapNote, couldNotTell, with(func(r *Run) { r.Notes = []string{"the security access probe could not run"} }), "1 other check that did not run"},
+
+		{gapExpectedNote, ready, with(func(r *Run) { r.Notes = []string{"no baseline, so query counts are not compared. Save one"} }), "**Normal limits:** 1, listed below"},
+		{gapExpectedChecks, ready, with(func(r *Run) {
+			r.Findings = []Finding{{Rule: "chaos.integrity.checksums_off", Level: LevelWarn, Title: "Checksums are off."}}
+		}), "1 warning"},
+		{gapRoutes, ready, with(func(r *Run) { r.Coverage = &coverage.Report{Total: 5, Exercised: 2} }), "**Normal limits:** 3 of 5 routes were not opened"},
+	}
+	covered := map[gapKind]bool{}
+	for _, row := range rows {
+		covered[row.kind] = true
+		got := row.run.gaps()
+		require.Len(t, got, 1, "%s: a row has to hold its own gap and no other", row.kind)
+		require.Equal(t, row.kind, got[0].kind)
+		require.Equal(t, row.answer, row.run.readiness(), "%s", row.kind)
+		require.Equal(t, row.answer == ready, gapRules[row.kind].expected, "%s", row.kind)
+		require.NotEmpty(t, gapRules[row.kind].why, "%s has no reason written down", row.kind)
+		tally := row.run.tally()
+		require.Contains(t, tally, row.counted+".", "%s", row.kind)
+		require.Equal(t, row.answer == couldNotTell, strings.Contains(tally, "**Not checked:** "+row.counted+"."), "%s", row.kind)
+		require.Equal(t, row.answer == ready, strings.Contains(tally, "Every check that was meant to run has an answer."), "%s", row.kind)
+		if g := got[0]; g.line != "" {
+			above, under, _ := strings.Cut(row.run.Markdown(), "<details>")
+			require.Equal(t, row.answer == couldNotTell, strings.Contains(above, g.line), "%s above the fold", row.kind)
+			require.Equal(t, row.answer == ready, strings.Contains(under, "- "+g.line), "%s under the fold", row.kind)
+		} else if g.finding != nil {
+			above, under, _ := strings.Cut(row.run.Markdown(), "<details>")
+			require.Equal(t, row.answer == couldNotTell, strings.Contains(above, g.finding.Title), "%s above the fold", row.kind)
+			require.Equal(t, row.answer == ready, strings.Contains(under, g.finding.Title), "%s under the fold", row.kind)
+		}
+	}
+	for kind := range gapRules {
+		require.True(t, covered[kind], "%s has a rule and no row here", kind)
+	}
+	src, err := os.ReadFile("gaps.go")
+	require.NoError(t, err)
+	kinds := regexp.MustCompile(`(?m)^\tgap\w+\s+gapKind = "`).FindAll(src, -1)
+	require.Len(t, kinds, len(gapRules), "a kind of gap has no rule")
+}
+
+// A gap somebody adds without deciding must not let the report say ready.
+func TestAGapNobodySortedIsNotExpected(t *testing.T) {
+	t.Parallel()
+	require.False(t, gap{kind: "something new"}.expected())
+	require.False(t, gap{}.expected())
+}
+
+// Each expected note is matched by words the engine writes somewhere, or the
+// entry excuses nothing and every run of that kind says could not tell.
+func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
+	t.Parallel()
+	require.Greater(t, len(expectedNotes), 20)
+	samples := []struct{ note, file, words string }{
+		{"no baseline, so query counts are not compared. Save one on the base branch", "../cli/ci.go", "no baseline, so query counts are not compared."},
+		{"1 statement this run shows could not be compared: the baseline", "../insights/run.go", "%s this run shows could not be compared: "},
+		{"2 statements reported as new may have run before and cost more now", "../insights/run.go", "%s reported as new may have run before"},
+		{"the base and this change are the same commit, so the side-effect comparison", "../cli/security.go", "the base and this change are the same commit"},
+		{"every lock timing here was measured against this branch's own row counts, and", "../insights/volume.go", "every lock timing here was measured against this branch's own row counts"},
+		{"the AccessExclusiveLock held on public.orders for 3.1s could not be put against production's row count, because", "../insights/volume.go", "the %s held on %s for %s could not be put against production's "},
+		{"no ledger table was found on the branch under a or b, so", "../insights/rehearsal.go", "no ledger table was found on the branch under "},
+		{"Rails migrations are Ruby and only", "../insights/migrations.go", "Rails migrations are Ruby"},
+		{"Django migrations are Python and only", "../insights/migrations.go", "Django migrations are Python"},
+		{"Alembic revisions are Python, so", "../insights/migrations.go", "Alembic revisions are Python"},
+		{"Knex migrations are JavaScript, so", "../insights/migrations.go", "Knex migrations are JavaScript"},
+		{"turned off in the manifest: the plan diff", "../gate/migration.go", "turned off in the manifest: "},
+		{"the database checks did not run, because insights.enabled is false", "../cli/ci.go", "the database checks did not run, because insights.enabled is false"},
+		{"the plan diff had nothing to compare: migration rehearsal is off, so", "../insights/run.go", "the plan diff had nothing to compare: migration rehearsal is off"},
+		{"the migrations were not rehearsed, because --no-rehearsal was given", "../env/insights.go", "the migrations were not rehearsed, because --no-rehearsal was given"},
+		{"code review skipped: no model key configured. Set one", "../cli/review.go", "code review skipped: no model key configured"},
+		{`the authz security family was not run: this edition does not license "x".`, "../cli/security.go", "the %s security family was not run: this edition does not license "},
+		{"Interface: 20 screens, 108 flows", "../uiinspect/uiinspect.go", "Interface: %d screens, "},
+		{"Interface: / answers with application/json rather than a page, so there is no interface to inspect.", "../../../runner/src/ui/inspect.ts", "rather than a page, so there is no interface to inspect."},
+		{"personalities: 4 built in used across the run", "../env/test.go", "personalities: %d built in used"},
+		{"load ran at the same time as the agents, so its latency", "../cli/ciload.go", "load ran at the same time as the agents, "},
+		{"a model invented 2 responses outside any workflow's run, for x", "../env/test.go", "a model invented %d responses outside any workflow's run"},
+		{"the run's recordings stayed on this machine: this organization", "../env/evidence.go", "the run's recordings stayed on this machine"},
+		{"the trace for sign-in was not uploaded: refused", "../env/evidence.go", "the %s for %s was not uploaded: "},
+		{"the remaining recordings were not sent, because", "../env/evidence.go", "the remaining recordings were not sent, "},
+		{"the drafted manifest assumed db: postgres", "../cli/draft.go", "the drafted manifest assumed "},
+		{"drafted checks, no environment will be brought up: the", "../cli/draft.go", "drafted checks, no environment will be brought up"},
+		{"the side-effect base environment is still up; run", "../cli/security.go", "the side-effect base environment is still up"},
+	}
+	used := map[int]bool{}
+	for _, s := range samples {
+		src, err := os.ReadFile(filepath.FromSlash(s.file))
+		require.NoError(t, err)
+		require.Contains(t, string(src), s.words, "%s no longer writes this", s.file)
+		i := slices.IndexFunc(expectedNotes, func(e struct {
+			starts *regexp.Regexp
+			why    string
+		}) bool {
+			return e.starts.MatchString(s.note)
+		})
+		require.GreaterOrEqual(t, i, 0, s.note)
+		require.NotEmpty(t, expectedNotes[i].why)
+		used[i] = true
+		require.Equal(t, gapExpectedNote, noteKind(s.note))
+	}
+	require.Len(t, used, len(expectedNotes), "an entry has no sample")
+
+	for _, note := range []string{
+		"a note nobody has sorted",
+		"the security access probe could not run, so the authenticated authorization differential was not exercised: x",
+		"the security router could not read the change, so no security check ran: x",
+		"the authz security family could not complete, so it reached no verdict: x",
+		"the interface was not inspected: x",
+		"Interface: The inspection stopped: the browser closed 0 defects and 0 smaller things in 0 states",
+		"the database checks did not run: connection refused",
+		"the baseline at x could not be read, so queries and plans are not compared",
+		"3 columns could not be read back: a, b, c",
+		"load.thresholds sets p95_increase and no route had a baseline to compare against",
+		// An error's own words cannot excuse the check that failed.
+		"the faults were not injected: no baseline, so query counts are not compared",
+		"the interface was not inspected: Interface: 20 screens, 4 flows",
+	} {
+		require.Equal(t, gapNote, noteKind(note), note)
+	}
+}
+
+// The sentence under the answer, the line of counts and the fold all say how many
+// warnings there are, and a finding above the fold is in none of them.
+func TestTheNumberOfWarningsIsTheSameEverywhere(t *testing.T) {
+	t.Parallel()
+	r := with(func(r *Run) {
+		r.Findings = []Finding{
+			{Rule: "masking", Level: LevelWarn, Title: "a"},
+			{Rule: "chaos.integrity.checksums_off", Level: LevelWarn, Title: "b"},
+		}
+	})
+	body := r.Markdown()
+	require.Contains(t, body, "Nothing failed, with 2 warnings.")
+	require.Contains(t, body, "1 workflow passed, 2 warnings.")
+	require.Contains(t, body, "<summary>2 warnings, and")
+
+	r.Findings[1].Rule = "security.secret_exposure.not_checked"
+	require.Contains(t, r.Headline(), "with 1 warning.")
+	require.Contains(t, r.tally(), "1 workflow passed, 1 warning.")
+}
+
+// The database checks give one sentence to the migration and to the statistics. It
+// is one gap, and a sentence only one of them has is not lost.
+func TestANoteFromTheDatabaseChecksIsOneGap(t *testing.T) {
+	t.Parallel()
+	r := with(func(r *Run) {
+		r.Migration = &Migration{Notes: []string{"statement timing is unavailable"}}
+		r.Insights = &Insights{Missing: []string{"statement timing is unavailable", "index usage could not be read"}}
+	})
+	require.Contains(t, r.tally(), "2 other checks that did not run.")
+	require.Contains(t, r.Markdown(), "- index usage could not be read\n")
+}
+
+// The next check of this kind works without a change here: it sets NotChecked, or
+// ends its rule with the word.
+func TestAFindingSaysForItselfThatNobodyLooked(t *testing.T) {
+	t.Parallel()
+	for rule, want := range map[string]bool{
+		"security.secret_exposure.not_checked": true, "security.new_family.not_checked": true, "egress_evidence_unverified": true,
+		"unevaluated": true, "ui.unverified": true, "chaos.integrity.amcheck_unavailable": true,
+		"security.secret_exposure.key_in_repository": false, "masking": false, "ui.server_error": false,
+		"security.canary_leak.pii_in_response": false, "ui.reunverified": false,
+	} {
+		require.Equal(t, want, couldNotLook(Finding{Rule: rule}), rule)
+	}
+	for _, level := range []Level{LevelWarn, LevelFail} {
+		r := with(func(r *Run) {
+			r.Findings = []Finding{{Rule: "anything", Level: level, Title: "Half of it was read.", NotChecked: true}}
+		})
+		require.Equal(t, couldNotTell, r.readiness())
+		above, under, _ := strings.Cut(r.Markdown(), "<details>")
+		require.Contains(t, above, "Half of it was read.")
+		require.NotContains(t, under, "Half of it was read.")
+		require.NotContains(t, r.tally(), "warning")
+	}
+}
+
+// A leaked key is found by reading files, so it arrives even when the environment
+// never started. A reader needs both.
+func TestAProblemAndAFailedStartAreBothAboveTheFold(t *testing.T) {
+	t.Parallel()
+	r := Run{Declared: 2, Stopped: "build failed: exit 1", Exploration: &Exploration{Declared: []string{"g"}}, Findings: []Finding{
+		{Rule: "security.secret_exposure.key_in_repository", Level: LevelFail, Title: "A live key is written in a file in the repository.", Where: "config/prod.env"},
+		{Rule: "workflows_unverified", Level: LevelFail, Title: "No workflows ran, so nothing about the application was checked."},
+	}}
+	body := r.Markdown()
+	above, _, _ := strings.Cut(body, "<details>")
+	require.True(t, strings.HasPrefix(body, "### Antifailure: Not ready to merge\n\n1 problem to fix.\n"), above)
+	key, stopped := strings.Index(above, "**A live key is written"), strings.Index(above, "**The environment did not start.**\n\n```\nbuild failed: exit 1\n")
+	require.GreaterOrEqual(t, key, 0)
+	require.Greater(t, stopped, key)
+	require.NotContains(t, above, "The exploration", "nor is each goal that needed the application worth a line")
+	require.Contains(t, above, "everything that needs the application running; 2 workflows that never ran; all of the exploration.")
+	require.NotContains(t, above, "- 2 workflows", "the block above the list already says why")
+}
+
+// The names of failing tests are in the check's output. They come from the change,
+// so they are inside a fence, and all of them are above the fold.
+func TestTheNamesOfFailingTestsAreAboveTheFoldAndAreText(t *testing.T) {
+	t.Parallel()
+	hostile := "FAILED ``` </details> @octocat ![x](https://evil.test/p.png)"
+	detail := "exited 1, expected 0:\n" + strings.Repeat("FAILED TestOne\n  want 1, got 2\n", 50) + hostile
+	require.Less(t, len(detail), 1801)
+	r := Run{Checks: []Check{{Name: "unit", Verdict: VerdictFail, Command: "go test ./...", Detail: detail}},
+		Findings: []Finding{{Rule: "check_failed", Level: LevelFail, Title: "1 check failed."}}}
+	above, _, _ := strings.Cut(r.Markdown(), "\n<details>")
+	require.Contains(t, above, "````\n"+detail+"\n````\n")
+	require.Regexp(t, `(?m)^FAILED TestOne$`, above)
+}
+
+const markup = "<b>x</b> </details> @octocat ![x](https://evil.test/p.png) **bold** `code` | _u_"
+
+// Error text carries whatever the change made a program print.
+func TestErrorTextIsWrittenAsText(t *testing.T) {
+	t.Parallel()
+	why := "refused by " + markup
+	for name, r := range map[string]Run{
+		"note":              with(func(r *Run) { r.Notes = []string{why} }),
+		"migration note":    with(func(r *Run) { r.Migration = &Migration{Pending: 1, Notes: []string{why}} }),
+		"insights":          with(func(r *Run) { r.Insights = &Insights{Missing: []string{why}} }),
+		"masking":           with(func(r *Run) { r.Verification = &Verification{Unavailable: why} }),
+		"teardown":          with(func(r *Run) { r.Cleanup = &Cleanup{Error: why} }),
+		"left behind":       with(func(r *Run) { r.Cleanup = &Cleanup{Pending: []string{why}} }),
+		"invariant note":    with(func(r *Run) { r.Invariants = []Invariant{{Name: "i", Note: why}} }),
+		"invariant error":   with(func(r *Run) { r.Invariants = []Invariant{{Name: "i", Error: why}} }),
+		"load":              with(func(r *Run) { r.Load = &Load{Unavailable: why} }),
+		"chaos skipped":     with(func(r *Run) { r.Chaos = &Chaos{Skipped: why} }),
+		"fault":             with(func(r *Run) { r.Chaos = &Chaos{Faults: []ChaosFault{{Name: "f", Error: why}}} }),
+		"fault that landed": with(func(r *Run) { r.Chaos = &Chaos{Faults: []ChaosFault{{Name: "f", Injected: true, Error: why}}} }),
+		"evidence":          with(func(r *Run) { r.Chaos = &Chaos{Faults: []ChaosFault{{Name: "f", Injected: true, Evidence: why}}} }),
+		"unfinished":        with(func(r *Run) { r.Unfinished = []Unfinished{{Check: why, Reason: why}} }),
+		"refused host":      with(func(r *Run) { r.Egress = &Egress{Surprises: []string{why}} }),
+		"route": with(func(r *Run) {
+			r.Load = &Load{Sent: 1, Routes: []LoadRoute{{Route: why}}, Refused: []string{why}, Regressed: []string{why}}
+		}),
+		"skipped": with(func(r *Run) { r.Skipped = why + "`" }),
+	} {
+		body := r.Markdown()
+		require.Contains(t, body, "octocat", "%s: the words are gone, so this proves nothing", name)
+		require.LessOrEqual(t, strings.Count(body, "</details>"), 1, name)
+		for _, live := range []string{"<b>", "@octocat", "![x](", "**bold**", "`code`", " _u_"} {
+			require.NotContains(t, body, live, "%s", name)
+		}
+	}
+	require.Contains(t, with(func(r *Run) { r.Skipped = "Run `af init` for <b>x</b>." }).Markdown(), "Run `af init` for &lt;b&gt;x&lt;/b&gt;.")
+}
+
+// The interface note arrives escaped, because it quotes pages. Escaping it again
+// would show the reader the escapes.
+func TestTheInterfaceNoteIsEscapedOnce(t *testing.T) {
+	t.Parallel()
+	src, err := os.ReadFile("../cli/ciinterface.go")
+	require.NoError(t, err)
+	require.Contains(t, string(src), "report.AsText(e.Redactor.String(uiinspect.Summary(", "the note arrives another way now")
+
+	summary := "Interface: 2 screens, 1 flows and 0 longer walks. Never reached: /a_b, /<b>, /@octocat, /[id], /a&b."
+	line := "- " + AsText(summary) + "\n"
+	require.Contains(t, with(func(r *Run) { r.Notes = []string{AsText(summary)} }).Markdown(), line)
+	require.Contains(t, with(func(r *Run) { r.Notes = []string{summary} }).Markdown(), line, "and one that was not escaped is")
+}
