@@ -4,11 +4,39 @@ import assert from "node:assert/strict";
 
 const source = readFileSync(new URL("../components/Shell.tsx", import.meta.url), "utf8");
 
-test("the mobile drawer returns focus to the control that opened it", () => {
-  // The browser check proves the interaction. This guard keeps both ends of
-  // the focus handoff on the same ref when the drawer is edited later.
+test("the mobile drawer is a modal dialog, which returns focus to the control that opened it", () => {
+  // The browser check in test/layout.mjs proves the interaction. This guard
+  // keeps the drawer on the native modal when it is edited later: showModal
+  // is what holds focus and makes the page inert, and close() is what hands
+  // focus back to the menu button.
   assert.deepEqual(
-    [source.includes("ref={opener}"), source.includes("opener.current?.focus()")],
-    [true, true],
+    [source.includes("<dialog"), source.includes("el.showModal()"), source.includes("el.close()")],
+    [true, true, true],
   );
+});
+
+test("the mobile drawer has one Close the menu button, not a scrim that is a second one", () => {
+  // The old overlay's full screen scrim was a button labelled Close the menu,
+  // an invisible control first in the tab order. The dialog's backdrop is not
+  // focusable, and a click on it is caught on the dialog itself.
+  const drawer = source.slice(source.indexOf("function MenuDrawer("), source.indexOf("export function Shell("));
+  assert.equal(drawer.split('aria-label="Close the menu"').length - 1, 1);
+  assert.ok(drawer.includes("e.target === ref.current"));
+});
+
+test("both mobile drawers tell their parent about a close the browser made on its own", () => {
+  // Chrome can deliver a close request as a cancel that cannot be prevented,
+  // and then the dialog shuts without onCancel's preventDefault mattering. An
+  // onClose that reaches the parent keeps the open state and the element
+  // agreeing, so the menu button still opens it next time. The guard on
+  // `open` keeps the effect's own close() from being echoed back.
+  const admin = readFileSync(new URL("../components/AdminShell.tsx", import.meta.url), "utf8");
+  for (const [name, file, from, to] of [
+    ["MenuDrawer", source, "function MenuDrawer(", "export function Shell("],
+    ["NavDrawer", admin, "function NavDrawer(", "\nexport "],
+  ] as const) {
+    const start = file.indexOf(from);
+    const drawer = file.slice(start, file.indexOf(to, start + from.length));
+    assert.ok(/onClose=\{\(\) => \{\s*if \(open\) onClose\(\);\s*\}\}/.test(drawer), `${name} has no guarded onClose`);
+  }
 });
