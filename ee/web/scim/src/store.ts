@@ -143,13 +143,20 @@ function condition(filter: Filter, columns: Record<string, string>): Sql {
       // Compared as text for the string operators, so that a filter on a
       // boolean or a uuid column does not fail on a type mismatch.
       const asText = sql`${sql.raw(column)}::text`
+      // userName is not case exact, and the store holds it trimmed and in lower
+      // case under a CHECK constraint. So the value is folded here the way a
+      // create or an update folds it, rather than the column: the comparison
+      // stays the plain equality the unique index answers, and a directory that
+      // holds Ada@Example.Test finds the ada@example.test it provisioned. Every
+      // other attribute is compared exactly, as before.
+      const exact = column === 'user_name' ? String(value).trim().toLowerCase() : String(value)
       switch (filter.operator) {
         case 'eq':
-          return value === null ? sql`${sql.raw(column)} IS NULL` : sql`${asText} = ${String(value)}`
+          return value === null ? sql`${sql.raw(column)} IS NULL` : sql`${asText} = ${exact}`
         case 'ne':
           return value === null
             ? sql`${sql.raw(column)} IS NOT NULL`
-            : sql`${asText} IS DISTINCT FROM ${String(value)}`
+            : sql`${asText} IS DISTINCT FROM ${exact}`
         // Case-insensitively, because SCIM says these operators are, and
         // because a directory that sends Ada@Example.Test and a store that
         // holds ada@example.test must still match.
