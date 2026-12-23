@@ -73,9 +73,10 @@ than the change.
 
 When no file that git tracks differs from the base, and there is no new one, no
 page is reached. In a pipeline this needs the name of the branch the change goes
-to. GitHub gives it for a pull request, in `GITHUB_BASE_REF`. In any other pipeline
-set that variable to the target branch and fetch the branch. Without it the base
-would be a guess, and defects count as they do for any other change.
+to. GitHub gives it for a pull request, in `GITHUB_BASE_REF`. Elsewhere, set that
+variable to the target branch in the pipeline of the merge request, and only
+there, and fetch the branch. Without it the base would be a guess, and defects
+count as they do for any other change.
 
 An inspection that could not run is reported as one, and never as a clean pass.
 

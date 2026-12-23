@@ -147,17 +147,18 @@ func (o *Orchestrator) isTheTarget(base string) bool {
 // branch is heads/main, which is no longer equal to anything.
 func (o *Orchestrator) onTheBase(ctx context.Context, branch, from string) bool {
 	full, err := o.askGit(ctx, "rev-parse", "--symbolic-full-name", branch)
-	if err != nil || full == "" {
+	// An origin/HEAD that holds a commit and not the name of a branch says
+	// nothing about which branch this is.
+	if err != nil || full == "" || strings.HasSuffix(full, "/HEAD") {
 		return true
 	}
 	name := strings.TrimPrefix(strings.TrimPrefix(full, "refs/remotes/origin/"), "refs/heads/")
 	if here, err := o.askGit(ctx, "symbolic-ref", "--quiet", "HEAD"); err == nil {
 		return strings.TrimPrefix(here, "refs/heads/") == name
 	}
-	// A commit and not a branch, which a pull request is as well.
-	if o.getenv("GITHUB_BASE_REF") != "" {
-		return false
-	}
+	// A commit and not a branch. A pull request always has one of its own, even
+	// when it is empty. The variable that names the target is not asked: somebody
+	// may set it for every pipeline, the ones on main too.
 	head, err := o.askGit(ctx, "rev-parse", "HEAD")
 	return err != nil || head == from
 }

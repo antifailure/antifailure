@@ -130,22 +130,55 @@ func TestASubmoduleThatMovedIsADifferenceEvenWhenItIsHidden(t *testing.T) {
 }
 
 func TestTheBaseBranchComparedWithItselfProvesNothing(t *testing.T) {
-	c := pullRequest(t)
-	c.git("checkout", "-q", "main")
-	require.False(t, c.extent().same, "on the branch")
-	c.git("tag", "main")
-	c.git("tag", "origin/main")
-	require.False(t, c.extent().same, "on the branch, beside tags of the same name")
-	c.git("checkout", "-q", "work")
-	require.True(t, c.extent().same, "the control: another branch, beside the same tags")
-	c.git("tag", "-d", "main", "origin/main")
-	c.git("checkout", "-q", "main")
-	c.git("checkout", "-q", "--detach")
-	require.False(t, c.extent().same, "on a commit, and nobody says which branch")
-	c.env["CI"], c.env["GITHUB_REF_NAME"], c.env["GITHUB_REF_TYPE"] = "true", "v1.2.0", "tag"
-	require.False(t, c.extent().same, "on a tag of main")
-	c.env["GITHUB_REF_NAME"], c.env["GITHUB_BASE_REF"] = "12/merge", "main"
-	require.True(t, c.extent().same, "a pull request")
+	onMain := func(t *testing.T) checkout {
+		c := pullRequest(t)
+		c.git("checkout", "-q", "main")
+		return c
+	}
+	t.Run("on the branch", func(t *testing.T) { require.False(t, onMain(t).extent().same) })
+	t.Run("on the branch, beside tags of the same name", func(t *testing.T) {
+		c := onMain(t)
+		c.git("tag", "main")
+		c.git("tag", "origin/main")
+		require.False(t, c.extent().same)
+		c.git("checkout", "-q", "work")
+		require.True(t, c.extent().same, "the control: another branch, beside the same tags")
+	})
+	t.Run("on its commit, with nobody naming a branch", func(t *testing.T) {
+		c := onMain(t)
+		c.git("checkout", "-q", "--detach")
+		require.False(t, c.extent().same)
+	})
+	t.Run("on its commit, in a pipeline that names main as the target every time", func(t *testing.T) {
+		c := onMain(t)
+		c.git("checkout", "-q", "--detach")
+		c.env["CI"], c.env["GITHUB_BASE_REF"] = "true", "main"
+		require.False(t, c.extent().same)
+	})
+	t.Run("on a tag of it", func(t *testing.T) {
+		c := onMain(t)
+		c.git("tag", "v1.2.0")
+		c.git("checkout", "-q", "v1.2.0")
+		c.env["CI"], c.env["GITHUB_REF_NAME"], c.env["GITHUB_REF_TYPE"] = "true", "v1.2.0", "tag"
+		require.False(t, c.extent().same)
+	})
+	t.Run("the control: a pull request with an empty commit of its own", func(t *testing.T) {
+		c := pullRequest(t)
+		c.commit("--allow-empty")
+		c.git("checkout", "-q", "--detach")
+		c.env["CI"], c.env["GITHUB_REF_NAME"], c.env["GITHUB_BASE_REF"] = "true", "12/merge", "main"
+		require.True(t, c.extent().same)
+	})
+	t.Run("a default branch that is found through origin/HEAD", func(t *testing.T) {
+		c := pullRequest(t)
+		c.git("push", "-q", "origin", "HEAD:refs/heads/trunk")
+		c.git("remote", "set-head", "origin", "trunk")
+		require.True(t, c.extent().same, "the control: work is not trunk")
+		c.git("checkout", "-qb", "trunk")
+		require.False(t, c.extent().same)
+		c.git("update-ref", "--no-deref", "refs/remotes/origin/HEAD", "HEAD")
+		require.False(t, c.extent().same, "origin/HEAD holds a commit, which names no branch")
+	})
 }
 
 func TestAChangeThatCouldNotBeReadSaysSoAndProvesNothing(t *testing.T) {
@@ -193,6 +226,15 @@ func TestATagCannotStandInForTheBaseBranch(t *testing.T) {
 	c.commit()
 	c.git("tag", "origin/main")
 	require.False(t, c.extent().same)
+}
+
+func TestATagLikeTheBaseBranchDoesNotTurnAnUnchangedPullRequestRed(t *testing.T) {
+	c := pullRequest(t)
+	c.commit("--allow-empty")
+	c.git("tag", "origin/main", "HEAD~2")
+	c.env["CI"], c.env["GITHUB_BASE_REF"] = "true", "main"
+	same, _ := c.orchestrator().noDifference(context.Background())
+	require.True(t, same)
 }
 
 func TestSeveralMergeBasesProveNothing(t *testing.T) {
