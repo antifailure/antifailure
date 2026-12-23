@@ -143,14 +143,16 @@ func (o *Orchestrator) isTheTarget(base string) bool {
 
 // onTheBase reports a branch compared with itself, which proves nothing: on the
 // main branch every run is identical to its base, and would never fail again.
+// The names are the full ones. With a tag called main, git's short name for the
+// branch is heads/main, which is no longer equal to anything.
 func (o *Orchestrator) onTheBase(ctx context.Context, branch, from string) bool {
-	name := branch
-	if full, err := o.askGit(ctx, "rev-parse", "--abbrev-ref", branch); err == nil && full != "" {
-		name = full
+	full, err := o.askGit(ctx, "rev-parse", "--symbolic-full-name", branch)
+	if err != nil || full == "" {
+		return true
 	}
-	name = strings.TrimPrefix(name, "origin/")
-	if here, err := o.askGit(ctx, "symbolic-ref", "--quiet", "--short", "HEAD"); err == nil {
-		return here == name
+	name := strings.TrimPrefix(strings.TrimPrefix(full, "refs/remotes/origin/"), "refs/heads/")
+	if here, err := o.askGit(ctx, "symbolic-ref", "--quiet", "HEAD"); err == nil {
+		return strings.TrimPrefix(here, "refs/heads/") == name
 	}
 	// A commit and not a branch, which a pull request is as well.
 	if o.getenv("GITHUB_BASE_REF") != "" {

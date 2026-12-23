@@ -133,6 +133,13 @@ func TestTheBaseBranchComparedWithItselfProvesNothing(t *testing.T) {
 	c := pullRequest(t)
 	c.git("checkout", "-q", "main")
 	require.False(t, c.extent().same, "on the branch")
+	c.git("tag", "main")
+	c.git("tag", "origin/main")
+	require.False(t, c.extent().same, "on the branch, beside tags of the same name")
+	c.git("checkout", "-q", "work")
+	require.True(t, c.extent().same, "the control: another branch, beside the same tags")
+	c.git("tag", "-d", "main", "origin/main")
+	c.git("checkout", "-q", "main")
 	c.git("checkout", "-q", "--detach")
 	require.False(t, c.extent().same, "on a commit, and nobody says which branch")
 	c.env["CI"], c.env["GITHUB_REF_NAME"], c.env["GITHUB_REF_TYPE"] = "true", "v1.2.0", "tag"
