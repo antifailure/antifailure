@@ -1140,6 +1140,9 @@ func branchName(e *Env, override string) string {
 }
 
 func commitSHA(e *Env) string {
+	if head := pullRequestHead(e); head != "" {
+		return head
+	}
 	if sha := e.Getenv("GITHUB_SHA"); sha != "" {
 		return sha
 	}
