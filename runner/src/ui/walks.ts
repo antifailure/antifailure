@@ -169,12 +169,13 @@ export function walker(o: Omit<WalkRun, 'maxMs' | 'maxWalks'>): Walker {
       while (batch.length < Math.min(atOnce, upTo - walks)) { const n = source.next(); if (n.done) { ended = 'every walk taken'; break; } batch.push(n.value); }
       if (batch.length === 0) break;
       const results = await inBatches(batch, atOnce, (w) => one(w));
-      // Something that could not be used is tried again alone and with more time,
+      // Whatever broke, or did not get to its last step, is tried again alone and with more time,
       // because on a busy machine the first answer is about the machine.
       for (const [i, r] of results.entries()) {
-        if (!r.found.some((f) => f.kind === 'breaks_after' && f.confidence === 'medium') || said.has(`${knownKey(r.found.at(-1)!)}|${r.found.at(-1)!.control ?? ''}`)) continue;
+        const broke = r.found.find((f) => f.kind === 'breaks_after');
+        if (broke ? said.has(`${knownKey(broke)}|${broke.control ?? ''}`) : !r.lost || part.maxWalks === undefined) continue;
         const again = await one(batch[i]!, PATIENT);
-        if (!again.found.some((f) => f.kind === 'breaks_after')) steadied.add(walkName(batch[i]!));
+        if (broke && !again.found.some((f) => f.kind === 'breaks_after')) steadied.add(walkName(batch[i]!));
         results[i] = again;
       }
       batch.forEach((w, i) => {
@@ -219,7 +220,9 @@ export function walker(o: Omit<WalkRun, 'maxMs' | 'maxWalks'>): Walker {
       p.watch.did(`taking "${last.action.name}" at the end of a walk`);
       const before = p.pw.url();
       let failed: string | undefined;
-      try { await take(p.pw, last.action, o.seed, patience); } catch (e) { failed = (e instanceof Error ? e.message : String(e)).split('\n')[0]!; }
+      // A link after which nothing began says nothing about where it leads: the old
+      // page is still there, and would be read as the one it led to.
+      try { if (!await take(p.pw, last.action, o.seed, patience) && last.to !== last.from) failed = 'nothing came of it'; } catch (e) { failed = (e instanceof Error ? e.message : String(e)).split('\n')[0]!; }
       const got = await look(p.pw); const now = place(got);
       const text = await p.pw.evaluate(() => document.body.innerText).catch(() => '');
       const found = [...(await p.watch.take()).observations, ...(await o.inspect?.(p.pw).catch(() => undefined))?.observations ?? []];

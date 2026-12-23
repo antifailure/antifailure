@@ -78,3 +78,22 @@ test('a change that works and breaks something three steps away', async () => {
   assert.equal(good.walks, 24); assert.equal(good.ended, 'budget');
   assert.ok(good.unseen > 0 && good.unseen <= 1);
 });
+
+// On a busy machine a page stands still for a while after a press. This one has
+// a sentence about a failure on it, so read as the page the link led to it looks
+// like one that broke.
+test('a page that had not gone yet is not read as the one it led to', { timeout: 120_000 }, async () => {
+  let slow = false;
+  const app = createServer((q, r) => {
+    r.writeHead(200, { 'content-type': 'text/html' });
+    r.end(`<!doctype html><html lang="en"><body>${q.url === '/team' ? '<h1>Team</h1><p>Three people</p>' : `<h1>Home</h1><p>Something went wrong with your order last week. It is on its way now.</p><a href="/team">Team</a>${slow ? '<script>document.querySelector("a").onclick = (e) => { e.preventDefault(); setTimeout(() => { location.href = "/team"; }, 5_000); }</script>' : ''}`}</body></html>`);
+  });
+  await new Promise<void>((ok) => app.listen(0, '127.0.0.1', ok));
+  try {
+    const open = async () => { const c = await browser.newContext(); const pw = await c.newPage(); return { pw, watch: await Watch.attach(c, pw), close: () => c.close() }; };
+    const start = `http://127.0.0.1:${(app.address() as { port: number }).port}/`;
+    const map = await mapFlows({ open, starts: [start], seed: 's' }); assert.ok(map.states.some((s) => s.place === '/team'));
+    slow = true; const got = await takeWalks({ open, map, changed: [], seed: 's', known: new Set(), maxMs: 60_000, maxWalks: 2 });
+    assert.deepEqual(got.observations, []); assert.match(got.missing.join(), /could not be finished the first time and could the second/, 'the control: it was too slow the first time');
+  } finally { app.closeAllConnections(); app.close(); }
+});
