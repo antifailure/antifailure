@@ -3130,7 +3130,7 @@ what keeps it from reading as a pass is ` + "`" + `AF-LOD-015` + "`" + ` below a
 the summary.
 
 ` + "`" + "`" + "`" + `
-AF-LOD-014 3 scenario checks failed.
+AF-LOD-014 3 scenario assertions failed.
 AF-LOD-015 The scenario impatient_upgrade checked nothing: it did not run, 1
 request is not named in safe_routes
 ` + "`" + "`" + "`" + `
@@ -16411,8 +16411,8 @@ that reads it says so with one code:
 ` + "`" + "`" + "`" + `
 AF-SEC-006 The credential stored in
            /Users/you/.antifailure/credentials/https---app.antifailure.dev.json
-           is not in a format af can read: invalid character 'K' looking for
-           beginning of value
+           is not in a format Antifailure can read: invalid character 'K'
+           looking for beginning of value
   Next: Run 'af login' to replace it. If another tool or a manual edit wrote
         that file, move it aside first.
   More: https://antifailure.dev/docs/guides/signing-in
@@ -25677,7 +25677,7 @@ Antifailure's runner returned no output that could be read: {detail}
 
 Antifailure's runner could not be found: {detail}
 
-**What to do.** Install it with 'af runner install'. If you built af from source, use 'af runner install --from <your antifailure checkout>/runner', or point at a checkout with --runner.
+**What to do.** Install it with 'af runner install'. If you built Antifailure from source, use 'af runner install --from <your antifailure checkout>/runner', or point at a checkout with --runner.
 
 | | |
 | --- | --- |
@@ -25783,7 +25783,7 @@ There is no goal called {goal} under explore.
 
 ### AF-AGT-022
 
-There is no test user called {persona}. antifailure.yaml has {personas}.
+There is no test user called {persona}. antifailure.yaml declares {personas}.
 
 **What to do.** Pass one of those names to --persona. Or add the test user under personas and run 'af up' to create it.
 
@@ -26893,7 +26893,7 @@ The provider {provider} needs a license with the {feature} feature: {reason}
 
 ### AF-EXT-001
 
-This build of af has an extension it cannot use: {detail}
+This build of Antifailure has an extension it cannot use: {detail}
 
 **What to do.** Fix the extension's registration in the code that built this binary. Nothing was created.
 
@@ -27033,7 +27033,7 @@ The scenario at {path} could not be read: {detail}
 
 ### AF-LOD-014
 
-{count} scenario checks failed.
+{count} scenario assertions failed.
 
 **What to do.** Each one is listed above with its measured value. Fix the regression, or change what the scenario expects.
 
@@ -27047,7 +27047,7 @@ The scenario at {path} could not be read: {detail}
 
 The scenario {scenario} checked nothing: {detail}
 
-**What to do.** If the scenario was blocked, add the routes it sends to load.safe_routes. If a check could not be measured, correct the step name it uses in the scenario file.
+**What to do.** If the scenario was blocked, add the routes it sends to load.safe_routes. If an assertion could not be measured, correct the step name it uses in the scenario file.
 
 | | |
 | --- | --- |
@@ -27191,7 +27191,7 @@ The antifailure.yaml at {path} is not valid: {detail}
 
 ### AF-MAN-003
 
-The antifailure.yaml at {path} uses schema version {found}, which this build of af does not understand.
+The antifailure.yaml at {path} uses schema version {found}, which this build of Antifailure does not understand.
 
 **What to do.** Run 'af version' to see your build, then install one that supports version {found}.
 
@@ -27813,7 +27813,7 @@ antifailure.yaml has no service called {service}. Its services are {declared}.
 
 ### AF-RUN-051
 
-{service} is {what}. 'af logs' only shows the output of services.
+{service} is {what}, not a service, so 'af logs' has no output to show for it.
 
 **What to do.** Run 'af logs' with no name to read every service: {declared}. Connection errors and failed migrations appear there.
 
@@ -27961,7 +27961,7 @@ The variable {name} could not be looked up: {detail}
 
 ### AF-SEC-006
 
-The credential stored in {location} is not in a format af can read: {detail}
+The credential stored in {location} is not in a format Antifailure can read: {detail}
 
 **What to do.** Run 'af login' to replace it. If another tool or a manual edit wrote that file, move it aside first.
 

@@ -290,7 +290,7 @@ what keeps it from reading as a pass is `AF-LOD-015` below and its own count in
 the summary.
 
 ```
-AF-LOD-014 3 scenario checks failed.
+AF-LOD-014 3 scenario assertions failed.
 AF-LOD-015 The scenario impatient_upgrade checked nothing: it did not run, 1
 request is not named in safe_routes
 ```

@@ -30,7 +30,7 @@ const (
 	AFAGT020 Code = "AF-AGT-020"
 	// There is no goal called {goal} under explore.
 	AFAGT021 Code = "AF-AGT-021"
-	// There is no test user called {persona}. antifailure.yaml has
+	// There is no test user called {persona}. antifailure.yaml declares
 	// {personas}.
 	AFAGT022 Code = "AF-AGT-022"
 	// One of the options for this exploration is not valid: {detail}
@@ -126,7 +126,8 @@ const (
 	AFCPL007 Code = "AF-CPL-007"
 
 	// Database
-	// This build of af has no database provider called {provider}.
+	// This build of Antifailure has no database provider called
+	// {provider}.
 	AFDB001 Code = "AF-DB-001"
 	// The source database at {host} could not be reached.
 	AFDB002 Code = "AF-DB-002"
@@ -306,7 +307,7 @@ const (
 	AFEE012 Code = "AF-EE-012"
 
 	// Extensions
-	// This build of af has an extension it cannot use: {detail}
+	// This build of Antifailure has an extension it cannot use: {detail}
 	AFEXT001 Code = "AF-EXT-001"
 	// The {socket} extension {name} returned nothing and reported no
 	// error.
@@ -352,7 +353,7 @@ const (
 	AFLOD012 Code = "AF-LOD-012"
 	// The scenario at {path} could not be read: {detail}
 	AFLOD013 Code = "AF-LOD-013"
-	// {count} scenario checks failed.
+	// {count} scenario assertions failed.
 	AFLOD014 Code = "AF-LOD-014"
 	// The scenario {scenario} checked nothing: {detail}
 	AFLOD015 Code = "AF-LOD-015"
@@ -384,7 +385,7 @@ const (
 	// The antifailure.yaml at {path} is not valid: {detail}
 	AFMAN002 Code = "AF-MAN-002"
 	// The antifailure.yaml at {path} uses schema version {found}, which
-	// this build of af does not understand.
+	// this build of Antifailure does not understand.
 	AFMAN003 Code = "AF-MAN-003"
 	// The antifailure.yaml at {path} is larger than the {limit} limit.
 	AFMAN005 Code = "AF-MAN-005"
@@ -549,7 +550,8 @@ const (
 	// antifailure.yaml has no service called {service}. Its services are
 	// {declared}.
 	AFRUN050 Code = "AF-RUN-050"
-	// {service} is {what}. 'af logs' only shows the output of services.
+	// {service} is {what}, not a service, so 'af logs' has no output to
+	// show for it.
 	AFRUN051 Code = "AF-RUN-051"
 	// The environment's network could not be created, because Docker has
 	// no free address range: {detail}
@@ -588,8 +590,8 @@ const (
 	AFSEC004 Code = "AF-SEC-004"
 	// The variable {name} could not be looked up: {detail}
 	AFSEC005 Code = "AF-SEC-005"
-	// The credential stored in {location} is not in a format af can read:
-	// {detail}
+	// The credential stored in {location} is not in a format Antifailure
+	// can read: {detail}
 	AFSEC006 Code = "AF-SEC-006"
 	// The sandbox credential {name} would need more than one value,
 	// because {services} declare it with a scope or from different places.
@@ -653,7 +655,7 @@ var catalog = map[Code]Entry{
 		Code:      AFAGT004,
 		Area:      "AGT",
 		Message:   "Antifailure's runner could not be found: {detail}",
-		NextStep:  "Install it with 'af runner install'. If you built af from source, use 'af runner install --from <your antifailure checkout>/runner', or point at a checkout with --runner.",
+		NextStep:  "Install it with 'af runner install'. If you built Antifailure from source, use 'af runner install --from <your antifailure checkout>/runner', or point at a checkout with --runner.",
 		Docs:      "concepts/agents",
 		Retryable: false,
 		ExitCode:  ExitConfiguration,
@@ -733,7 +735,7 @@ var catalog = map[Code]Entry{
 	AFAGT022: {
 		Code:      AFAGT022,
 		Area:      "AGT",
-		Message:   "There is no test user called {persona}. antifailure.yaml has {personas}.",
+		Message:   "There is no test user called {persona}. antifailure.yaml declares {personas}.",
 		NextStep:  "Pass one of those names to --persona. Or add the test user under personas and run 'af up' to create it.",
 		Docs:      "concepts/exploration",
 		Retryable: false,
@@ -1066,7 +1068,7 @@ var catalog = map[Code]Entry{
 	AFDB001: {
 		Code:      AFDB001,
 		Area:      "DB",
-		Message:   "This build of af has no database provider called {provider}.",
+		Message:   "This build of Antifailure has no database provider called {provider}.",
 		NextStep:  "Set database.provider to one of: {available}.",
 		Docs:      "providers/databases",
 		Retryable: false,
@@ -1633,7 +1635,7 @@ var catalog = map[Code]Entry{
 	AFEXT001: {
 		Code:      AFEXT001,
 		Area:      "EXT",
-		Message:   "This build of af has an extension it cannot use: {detail}",
+		Message:   "This build of Antifailure has an extension it cannot use: {detail}",
 		NextStep:  "Fix the extension's registration in the code that built this binary. Nothing was created.",
 		Docs:      "contributing/provider-authoring",
 		Retryable: false,
@@ -1777,7 +1779,7 @@ var catalog = map[Code]Entry{
 	AFLOD014: {
 		Code:      AFLOD014,
 		Area:      "LOD",
-		Message:   "{count} scenario checks failed.",
+		Message:   "{count} scenario assertions failed.",
 		NextStep:  "Each one is listed above with its measured value. Fix the regression, or change what the scenario expects.",
 		Docs:      "concepts/load",
 		Retryable: false,
@@ -1787,7 +1789,7 @@ var catalog = map[Code]Entry{
 		Code:      AFLOD015,
 		Area:      "LOD",
 		Message:   "The scenario {scenario} checked nothing: {detail}",
-		NextStep:  "If the scenario was blocked, add the routes it sends to load.safe_routes. If a check could not be measured, correct the step name it uses in the scenario file.",
+		NextStep:  "If the scenario was blocked, add the routes it sends to load.safe_routes. If an assertion could not be measured, correct the step name it uses in the scenario file.",
 		Docs:      "concepts/load",
 		Retryable: false,
 		ExitCode:  ExitConfiguration,
@@ -1894,7 +1896,7 @@ var catalog = map[Code]Entry{
 	AFMAN003: {
 		Code:      AFMAN003,
 		Area:      "MAN",
-		Message:   "The antifailure.yaml at {path} uses schema version {found}, which this build of af does not understand.",
+		Message:   "The antifailure.yaml at {path} uses schema version {found}, which this build of Antifailure does not understand.",
 		NextStep:  "Run 'af version' to see your build, then install one that supports version {found}.",
 		Docs:      "reference/manifest",
 		Retryable: false,
@@ -2461,7 +2463,7 @@ var catalog = map[Code]Entry{
 	AFRUN051: {
 		Code:      AFRUN051,
 		Area:      "RUN",
-		Message:   "{service} is {what}. 'af logs' only shows the output of services.",
+		Message:   "{service} is {what}, not a service, so 'af logs' has no output to show for it.",
 		NextStep:  "Run 'af logs' with no name to read every service: {declared}. Connection errors and failed migrations appear there.",
 		Docs:      "reference/manifest",
 		Retryable: false,
@@ -2578,7 +2580,7 @@ var catalog = map[Code]Entry{
 	AFSEC006: {
 		Code:      AFSEC006,
 		Area:      "SEC",
-		Message:   "The credential stored in {location} is not in a format af can read: {detail}",
+		Message:   "The credential stored in {location} is not in a format Antifailure can read: {detail}",
 		NextStep:  "Run 'af login' to replace it. If another tool or a manual edit wrote that file, move it aside first.",
 		Docs:      "guides/signing-in",
 		Retryable: false,

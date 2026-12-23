@@ -185,8 +185,8 @@ that reads it says so with one code:
 ```
 AF-SEC-006 The credential stored in
            /Users/you/.antifailure/credentials/https---app.antifailure.dev.json
-           is not in a format af can read: invalid character 'K' looking for
-           beginning of value
+           is not in a format Antifailure can read: invalid character 'K'
+           looking for beginning of value
   Next: Run 'af login' to replace it. If another tool or a manual edit wrote
         that file, move it aside first.
   More: https://antifailure.dev/docs/guides/signing-in

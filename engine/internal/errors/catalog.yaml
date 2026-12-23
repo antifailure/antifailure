@@ -63,7 +63,7 @@ errors:
     exit_code: 3
   - code: AF-MAN-003
     area: MAN
-    message: "The antifailure.yaml at {path} uses schema version {found}, which this build of af does not understand."
+    message: "The antifailure.yaml at {path} uses schema version {found}, which this build of Antifailure does not understand."
     next_step: "Run 'af version' to see your build, then install one that supports version {found}."
     docs: reference/manifest
     retryable: false
@@ -174,7 +174,7 @@ errors:
     exit_code: 3
   - code: AF-SEC-006
     area: SEC
-    message: "The credential stored in {location} is not in a format af can read: {detail}"
+    message: "The credential stored in {location} is not in a format Antifailure can read: {detail}"
     next_step: "Run 'af login' to replace it. If another tool or a manual edit wrote that file, move it aside first."
     docs: guides/signing-in
     retryable: false
@@ -205,7 +205,7 @@ errors:
   - code: AF-DB-001
     planned: true
     area: DB
-    message: "This build of af has no database provider called {provider}."
+    message: "This build of Antifailure has no database provider called {provider}."
     next_step: "Set database.provider to one of: {available}."
     docs: providers/databases
     retryable: false
@@ -782,7 +782,7 @@ errors:
     exit_code: 2
   - code: AF-RUN-051
     area: RUN
-    message: "{service} is {what}. 'af logs' only shows the output of services."
+    message: "{service} is {what}, not a service, so 'af logs' has no output to show for it."
     next_step: "Run 'af logs' with no name to read every service: {declared}. Connection errors and failed migrations appear there."
     docs: reference/manifest
     retryable: false
@@ -996,7 +996,7 @@ errors:
   - code: AF-AGT-004
     area: AGT
     message: "Antifailure's runner could not be found: {detail}"
-    next_step: "Install it with 'af runner install'. If you built af from source, use 'af runner install --from <your antifailure checkout>/runner', or point at a checkout with --runner."
+    next_step: "Install it with 'af runner install'. If you built Antifailure from source, use 'af runner install --from <your antifailure checkout>/runner', or point at a checkout with --runner."
     docs: concepts/agents
     retryable: false
     exit_code: 3
@@ -1107,7 +1107,7 @@ errors:
     exit_code: 2
   - code: AF-AGT-022
     area: AGT
-    message: "There is no test user called {persona}. antifailure.yaml has {personas}."
+    message: "There is no test user called {persona}. antifailure.yaml declares {personas}."
     next_step: "Pass one of those names to --persona. Or add the test user under personas and run 'af up' to create it."
     docs: concepts/exploration
     retryable: false
@@ -1151,7 +1151,7 @@ errors:
     exit_code: 3
   - code: AF-LOD-014
     area: LOD
-    message: "{count} scenario checks failed."
+    message: "{count} scenario assertions failed."
     next_step: "Each one is listed above with its measured value. Fix the regression, or change what the scenario expects."
     docs: concepts/load
     retryable: false
@@ -1159,7 +1159,7 @@ errors:
   - code: AF-LOD-015
     area: LOD
     message: "The scenario {scenario} checked nothing: {detail}"
-    next_step: "If the scenario was blocked, add the routes it sends to load.safe_routes. If a check could not be measured, correct the step name it uses in the scenario file."
+    next_step: "If the scenario was blocked, add the routes it sends to load.safe_routes. If an assertion could not be measured, correct the step name it uses in the scenario file."
     docs: concepts/load
     retryable: false
     exit_code: 3
@@ -1614,7 +1614,7 @@ errors:
   # binary.
   - code: AF-EXT-001
     area: EXT
-    message: "This build of af has an extension it cannot use: {detail}"
+    message: "This build of Antifailure has an extension it cannot use: {detail}"
     next_step: "Fix the extension's registration in the code that built this binary. Nothing was created."
     docs: contributing/provider-authoring
     retryable: false
